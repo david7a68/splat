@@ -24,7 +24,7 @@ pub struct NewEntry {
 }
 
 impl NewEntry {
-    fn shown_name(&self) -> &str {
+    pub fn shown_name(&self) -> &str {
         match self.name.trim() {
             "" => "New entry",
             name => name,
@@ -64,6 +64,15 @@ impl NewEntry {
             "" => format!("{name}.md"),
             folder => format!("{folder}/{name}.md"),
         }
+    }
+}
+
+impl Packages {
+    /// The name that the DM typed, else the folder.
+    pub fn shown_name(&self) -> &str {
+        let names = [self.creation.name.trim(), self.path.trim()];
+        let typed = names.into_iter().find(|name| !name.is_empty());
+        typed.unwrap_or("New package")
     }
 }
 

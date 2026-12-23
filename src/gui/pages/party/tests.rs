@@ -1130,7 +1130,7 @@ fn a_party_made_by_hand() {
     assert_eq!(level(&mut shell), "4", "the DM's value stays");
     shell.capture("party__15-changed-on-disk__960x640");
     assert!(!shell.update(|root, window, cx| root.should_close(window, cx)));
-    shell.click_through(&["Keep editing", "Load the file"]);
+    shell.click_through(&["id:close-stay", "Load the file"]);
     // A note with a wrong level arrives. It is named, and Ana stays.
     let broken = original.replace("level: 3", "level: three").replace(
         &shell.read_app(|app| app.party.by_hand.members()[0].id.to_string()),
@@ -1962,7 +1962,7 @@ fn party_sheet_review() {
     shell.type_in("Name", "Taryn");
     shell.click_through(&["Session", "Unsent sheet changes"]);
     shell.expect_words("HP: 57/62 HP, 5 temporary HP");
-    shell.open_draft("Character draft");
+    shell.open_draft("Taryn · Party");
     shell.expect_unclipped("id:party-hand-discard");
     shell.click("Name");
     shell.press("ctrl-a ctrl-c");

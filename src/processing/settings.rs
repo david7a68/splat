@@ -1217,9 +1217,26 @@ impl ProcessingSettings {
         }
     }
 
-    pub fn key_close_warning(&self) -> Option<String> {
+    pub fn changing_keys(&self) -> bool {
         let changing = |keys: &Keys| !matches!(keys.errand, None | Some((Errand::List, _)));
-        if self.keys.iter().any(changing) {
+        self.keys.iter().any(changing)
+    }
+
+    /// A pasted key that takes the place of a saved one needs an answer first.
+    pub fn can_save_on_close(&self) -> bool {
+        let mut slots = SLOTS.into_iter();
+        let replaces = slots.any(|slot| self.pasted_key(slot) && self.shown_key(slot).is_some());
+        !replaces && self.save_state().can_save()
+    }
+
+    /// The keys go to the password manager after this.
+    pub fn save_for_close(&mut self) -> bool {
+        self.save_settings();
+        !self.settings_unsaved()
+    }
+
+    pub fn key_close_warning(&self) -> Option<String> {
+        if self.changing_keys() {
             return Some("Closing now may interrupt saving or removing an API key.".into());
         }
         let mut names = Vec::new();
@@ -1368,6 +1385,17 @@ impl ProcessingSettings {
         self.set_prompt(Prompt::Clean, mine);
         self.saved.clean_prompt = theirs.to_owned();
         self.file = FileState::Conflict;
+    }
+
+    pub fn lock_keyring(&mut self, slot: Option<KeySlot>) {
+        let service = slot.and_then(|slot| self.draft.key_service(slot));
+        self.vault.lock(service.as_ref());
+    }
+
+    /// Counts the keys of a service in the test's keyring, also after the app has closed.
+    pub fn key_count(&self, slot: KeySlot) -> impl Fn() -> usize + use<> {
+        let keyring = self.vault.clone();
+        move || keyring.list(slot).map_or(0, |keys| keys.len())
     }
 
     pub fn simulate_failed_key_save(&mut self, slot: KeySlot) {

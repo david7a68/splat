@@ -657,7 +657,7 @@ fn library_browse() {
     manage_packages(&mut empty);
     empty.type_in("Package folder", "Sources/Weather");
     empty.press("escape");
-    empty.open_draft("Package draft");
+    empty.open_draft("Sources/Weather · Library");
     empty.expect_bounds("Package folder", "the empty scope shows the package draft");
     empty.capture("library-browse__06-empty-scope-package__1200x800");
     empty.click("Package folder");
@@ -753,7 +753,7 @@ fn library_author() {
     shell.click("id:content-add-package");
     assert_eq!(shell.page(), Page::Campaign);
     assert!(shell.library_dirty());
-    shell.open_draft("Library draft");
+    shell.open_draft("Ash Exposure · Library");
     shell.expect_unclipped("Markdown editor");
     shell.press("ctrl-s");
     loaded(&mut shell);
@@ -933,16 +933,16 @@ fn library_author_small() {
     shell.press("ctrl-end");
     shell.type_text(DRAFT_WORDS);
     shell.click("Read");
-    shell.open_draft("Entry draft");
+    shell.open_draft("Ember cat · Library");
     shell.expect_bounds("Create entry", "the unfinished entry opens over Read");
-    shell.open_draft("Library draft");
+    shell.open_draft("Ash Exposure · Library");
     shell.expect_bounds("Markdown editor", "the Library draft opens its own editor");
     assert!(shell.library_draft().contains(DRAFT_WORDS));
     assert!(shell.read_app(|app| app.library.entry_draft()));
     shell.capture("library-author__03-resumed-source__960x640");
     let first = package_folder(&mut shell);
     let (second, _) = same_name_package(&mut shell);
-    shell.open_draft("Entry draft");
+    shell.open_draft("Ember cat · Library");
     shell.click("id:library-new-place");
     shell.capture("library-author__04-same-name-destinations__960x640");
     shell.press("end enter");
@@ -976,7 +976,7 @@ fn library_author_small() {
     std::fs::write(&from, saved).unwrap();
     std::fs::remove_file(&to).unwrap();
     shell.focus_window_again();
-    shell.open_draft("Entry draft");
+    shell.open_draft("Ember cat · Library");
     shell.click("Discard “Ember cat”");
     assert!(!shell.read_app(|app| app.library.entry_draft()));
     assert!(shell.library_draft().contains(DRAFT_WORDS));
@@ -4391,7 +4391,7 @@ fn a_waiting_source_can_be_copied_and_retired_while_another_is_open() {
     assert_eq!(shell.library_draft(), "A second edit");
     shell.update_app(|app| app.campaigns.unregister_module(&module).unwrap());
     shell.click("id:rail-saved-drafts-trigger");
-    shell.click("Review Ashen Marches · Rules/Ash Exposure.md");
+    shell.click("Review Ashen Marches · Rules/Ash Exposure.md · Library");
     shell.click("Copy draft");
     shell.expect_clipboard(&draft, "copy the exact missing source");
     shell.click("Discard draft");
@@ -4403,7 +4403,7 @@ fn a_waiting_source_can_be_copied_and_retired_while_another_is_open() {
     });
     shell.click("id:rail-saved-drafts-trigger");
     shell.expect_target(
-        "Review Ashen Marches · Rules/Ash Exposure.md",
+        "Review Ashen Marches · Rules/Ash Exposure.md · Library",
         "the first source remains reachable",
     );
 }

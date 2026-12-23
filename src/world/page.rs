@@ -90,12 +90,22 @@ pub struct Place {
 }
 
 impl Place {
+    /// The tab of the page, or the view that covers it.
+    pub fn tab(&self) -> &'static str {
+        match (self.view, self.layout) {
+            (View::Canvases, _) => "Canvases",
+            (View::Questions, _) => "Questions",
+            (View::Problems, _) => PROBLEMS_TITLE,
+            (View::Reader, Layout::Places | Layout::Types) => "Outline",
+            (View::Reader, Layout::Directory(_)) => "Directory",
+            (View::Reader, Layout::Storylines | Layout::Reminders) => "Storylines",
+        }
+    }
+
     pub fn title(&self, index: &ContentIndex) -> Option<String> {
-        match self.view {
-            View::Canvases => Some("Canvases".into()),
-            View::Questions => Some("Questions".into()),
-            View::Problems => Some(PROBLEMS_TITLE.into()),
-            View::Reader => Some(index.shown_name(index.position(self.note?)?)),
+        match self.note.filter(|_| self.view == View::Reader) {
+            Some(note) => Some(index.shown_name(index.position(note)?)),
+            None => Some(self.tab().to_owned()),
         }
     }
 
@@ -120,11 +130,14 @@ impl Place {
         })
     }
 
+    /// One visit. The first note that opens in a tab replaces the visit of the empty tab.
     pub fn is(&self, other: &Self) -> bool {
-        self.note == other.note
-            && self.view == other.view
+        let empty = |place: &Self| place.view == View::Reader && place.note.is_none();
+        self.tab() == other.tab()
             && self.list_visit == other.list_visit
-            && self.passage == other.passage
+            && (empty(self)
+                || empty(other)
+                || self.note == other.note && self.passage == other.passage)
     }
 }
 
@@ -575,8 +588,8 @@ impl WorldPage {
         }
     }
 
-    pub fn place(&self) -> Option<Place> {
-        (self.at.note.is_some() || self.at.view != View::Reader).then(|| self.at.clone())
+    pub fn place(&self) -> Place {
+        self.at.clone()
     }
 
     pub fn shows(&self, place: &Place) -> bool {

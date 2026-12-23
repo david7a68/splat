@@ -2135,7 +2135,7 @@ fn world_broken_note_repair() {
     shell.show_page(Page::World);
     assert!(!shell.read_app(|app| app.world_page.repair_open("NPCs/Broken.md")));
     shell.click("Library");
-    shell.open_draft("Repair · NPCs/Broken.md");
+    shell.open_draft("NPCs/Broken.md · World");
     assert!(shell.read_app(|app| app.world_page.repair_open("NPCs/Broken.md")));
     shell.press("ctrl-s");
     assert_eq!(read_note(&path), fixed);
@@ -2154,7 +2154,7 @@ fn world_broken_note_repair() {
         });
     }
     shell.click("Library");
-    shell.open_draft("Repair · North/Road.md");
+    shell.open_draft("North/Road.md · World");
     assert!(shell.read_app(|app| app.world_page.repair_open("North/Road.md")));
     shell.reload_index(None);
     shell.type_in("Search the world", "Broken");
@@ -4719,6 +4719,20 @@ fn storylines_keep_private_reminders_after_the_party_moves_on() {
     shell.click("Storylines");
     shell.settle();
     shell.expect_world_note(story, "the journal opens its first story");
+    shell.click("Directory");
+    let back = shell.expect_unclipped("id:nav-back").center();
+    shell.hint_at(back, "Back to Storylines (Alt+Left)");
+    let tab = |shell: &mut Shell| shell.read_app(|app| app.world_page.place().tab());
+    for (key, expected) in [
+        ("alt-left", "Storylines"),
+        ("alt-left", "Outline"),
+        ("alt-right", "Storylines"),
+    ] {
+        shell.press(key);
+        assert_eq!(shell.page(), Page::World, "{key} stays in World");
+        assert_eq!(tab(&mut shell), expected, "{key} goes one tab");
+    }
+    shell.expect_world_note(story, "the tab comes back with its story");
     let linked = shell.read_app(|app| {
         let index = app.lookup.index().unwrap();
         let item = &index.items[index.position(story).unwrap()];

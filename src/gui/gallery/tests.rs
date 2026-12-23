@@ -34,7 +34,7 @@ fn gallery_layouts() {
             shell.expect_words(&format!("Last action · {act}"));
         }
         shell.press("ctrl-n");
-        shell.click("id:g-keep-editing");
+        shell.click("id:g-go-back");
         shell.expect_unclipped("id:g-picker-rematch");
         shell.click("List and editor");
         shell.capture_layout("gallery-editor");

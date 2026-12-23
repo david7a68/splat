@@ -510,8 +510,8 @@ fn controls<V: Host>(
                 "D&D Beyond has not confirmed changes to Mira.",
             )
             .action(
-                kit::Button::destructive("g-lose", "Close and lose changes")
-                    .on_click(press(cx, "Close and lose changes")),
+                kit::Button::destructive("g-lose", "Stop and close")
+                    .on_click(press(cx, "Stop and close")),
             )
             .action(
                 kit::Button::secondary("g-keep", "Keep running")
@@ -522,12 +522,12 @@ fn controls<V: Host>(
             div().w(px(320.0)).child(
                 kit::Message::new(kit::Tone::Warning, "Mira has unsaved changes.")
                     .action(
-                        kit::Button::secondary("g-narrow-keep", "Keep editing")
-                            .on_click(press(cx, "Keep editing")),
+                        kit::Button::secondary("g-narrow-keep", "Go back")
+                            .on_click(press(cx, "Go back")),
                     )
                     .action(
-                        kit::Button::destructive("g-narrow-lose", "Close and discard changes")
-                            .on_click(press(cx, "Close and discard changes")),
+                        kit::Button::destructive("g-narrow-lose", "Close without saving")
+                            .on_click(press(cx, "Close without saving")),
                     ),
             ),
         );
@@ -577,13 +577,10 @@ fn controls<V: Host>(
                 ))
                 .lead(kit::Button::quiet("g-compare", "Compare").on_click(close("Compare")))
                 .action(
-                    kit::Button::destructive("g-discard", "Close and lose changes")
-                        .on_click(close("Discard")),
+                    kit::Button::destructive("g-discard", "Close without saving")
+                        .on_click(close("Close without saving")),
                 )
-                .action(
-                    kit::Button::secondary("g-keep-editing", "Keep editing")
-                        .on_click(close("Keep editing")),
-                )
+                .action(kit::Button::secondary("g-go-back", "Go back").on_click(close("Go back")))
                 .action(
                     kit::Button::primary("g-save", "Save and close")
                         .on_click(close("Save and close")),

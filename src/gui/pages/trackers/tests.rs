@@ -225,7 +225,7 @@ fn the_first_house_rule() {
         "one draft after a folder move"
     );
     shell = shell.reopen("trackers-empty");
-    shell.open_draft("Tracker draft · Suspicion");
+    shell.open_draft("Suspicion · Trackers");
     shell.press("ctrl-s");
     shell.expect_words("Enter a whole number for Start.");
     shell.replace_in("Start", "2");
@@ -956,6 +956,12 @@ fn a_notice_from_its_mark_to_done() {
         let rules = &root.app.trackers.rules;
         ["rival_track", "wander_early"].map(|key| rules.table_name(key)) == ["Encounters"; 2]
     });
+    // The count stands before the key. The bell and the word stay in line with the other panels.
+    let item = shell.expect_unclipped("id:nav-trackers");
+    let count = shell.expect_unclipped("First due notice");
+    assert_eq!(item.left(), shell.expect_unclipped("id:nav-lookup").left());
+    assert!(item.right() <= count.left() && count.size.width >= px(24.));
+    assert!(count.right() <= shell.expect_unclipped("id:nav-lookup").right());
     shell.click("First due notice");
     shell.expect_focus("Roll Encounters (1, 1d6)");
     press_in_view(&mut shell, "Roll Encounters (2, 1d8)");
@@ -1051,7 +1057,7 @@ fn a_notice_from_its_mark_to_done() {
         words
     });
     shell.press("ctrl-t");
-    shell.open_draft("Trackers · Changes left unchecked");
+    shell.open_draft("Changes left unchecked · Trackers");
     shell.expect_unclipped(&*change);
     shell.expect_focus(&*change);
 }

@@ -1,11 +1,11 @@
 //! The rail: the campaign switcher, one place per page, the statuses, and the side panels.
 use super::{SplatRoot, icons, keys, kit, live_rolls, pages, theme};
-use crate::gui::kit::{Dropdown, IconButton, MenuButton, NavItem, Status, WithTooltip as _};
+use crate::gui::kit::{Dropdown, IconButton, MenuButton, NavItem, Status};
 use crate::gui::kit::{clicked, layer, secondary_text, status_link, v_flex};
 use crate::gui::theme::TypeFace;
 use crate::sessions::Clip;
 use crate::{CampaignTab, Page, PageTab, settings::Account, unsaved::Work};
-use gpui::{AnyElement, ClickEvent, Context, Div, IntoElement, ParentElement, Pixels, Role};
+use gpui::{ClickEvent, Context, Div, IntoElement, ParentElement, Pixels};
 use gpui::{Styled, Window, div, prelude::*, px};
 use splat_party::party_sync::live_rolls::Connection;
 use theme::{RAIL_ITEM_GAP, S, Type, XS, colors};
@@ -284,7 +284,7 @@ fn drafts(
 
 fn work_items(works: Vec<Work>, cx: &Context<SplatRoot>) -> impl Iterator<Item = kit::MenuItem> {
     works.into_iter().map(|work| {
-        let item = kit::MenuItem::keyed(work.key.clone(), work.name.clone());
+        let item = kit::MenuItem::keyed(work.key.clone(), work.label());
         let item = match &*work.advice {
             "" => item,
             advice => item.detail(advice.to_owned()),
@@ -299,39 +299,39 @@ fn details_on(id: &'static str, link: kit::status::StatusLink, details: Div) -> 
     }))
 }
 
-/// The account's line: two rows high, so a longer status never moves the others.
-fn account(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
+/// The account and its state, which lead to the account's settings. A DM who plays without
+/// D&D Beyond has no line.
+fn account(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<impl IntoElement> {
     let app = &root.app;
     let (account, state) = (app.settings.account(), app.settings.status());
-    if matches!(account, Account::RemovalFailed | Account::Failed) {
-        return status_link("rail-account", Status::of(&state))
-            .hint("Open Campaigns and account to see what failed and try again.")
-            .on_click(clicked(cx, |root| root.app.open_sign_in()))
-            .into_any_element();
-    }
     let hint = match account {
-        Account::SignedOut => "Signed out of D&D Beyond",
-        Account::NotConnected => {
-            "Not connected to D&D Beyond. Splat works without it. Connect in Settings to read a party."
+        Account::NotConnected => return None,
+        Account::RemovalFailed | Account::Failed => {
+            "Open Campaigns and account to see what failed and try again."
         }
-        Account::Connected => "Connected to D&D Beyond",
-        _ => app.settings.problem().unwrap_or(state.word),
-    }
-    .to_owned();
+        Account::Connected | Account::SignedOut => "Open Campaigns and account.",
+        _ => app
+            .settings
+            .problem()
+            .unwrap_or("Open Campaigns and account."),
+    };
     let updating = app.party.connected() && app.party.busy();
-    let second = updating.then_some("Updating");
-    let indent = theme::ICON_SLOT - XS;
-    v_flex()
-        .id("rail-account")
-        .pl(XS)
-        .role(Role::Label)
-        .aria_label(state.word)
-        .aria_description(hint.clone())
-        .with_tooltip(hint)
-        .min_h(Type::Small.line_px() * 2.0)
-        .child(kit::status(&Status::of(&state)))
-        .children(second.map(|words| div().pl(indent).child(secondary_text(words))))
-        .into_any_element()
+    let word = if updating { "Updating" } else { state.word };
+    let line = status_link(
+        "rail-account",
+        Status {
+            word: word.into(),
+            ..Status::of(&state)
+        },
+    );
+    let line = line
+        .hint(format!("D&D Beyond: {word}. {hint}"))
+        .on_click(clicked(cx, |root| root.app.open_sign_in()));
+    Some(
+        v_flex()
+            .child(secondary_text("D&D Beyond").pl(XS))
+            .child(line),
+    )
 }
 
 fn lower_group(
@@ -359,7 +359,7 @@ fn lower_group(
             .name("First due notice")
             .density(theme::Density::Read)
             .compact()
-            .reserve_label("0")
+            .warns()
             .hint(format!("{due} due. Show the first notice."))
             .on_click(clicked(cx, |root| {
                 let first = root.app.trackers.state.due.first();
@@ -373,10 +373,11 @@ fn lower_group(
         (_, true) => "Close Trackers (Ctrl+T)",
         _ => "The house rules’ trackers, beside this page (Ctrl+T)",
     };
+    let room = column(window).width(window.viewport_size().width, cx) - S * 2.0;
     let trackers = NavItem::new("nav-trackers", icons::BELL, "Trackers")
         .key("Ctrl+T")
         .selected(on_trackers)
-        .count(count)
+        .count(count, room)
         .hint(hint)
         .on_click(cx.listener(|root, _, window, cx| {
             root.trackers_key(window, cx);
@@ -389,7 +390,7 @@ fn lower_group(
         .selected(open && !waiting)
         .waiting(waiting)
         .hint(if app.campaigns.active_id().is_none() {
-            format!("{} (Ctrl+J)", keys::NOTES_SETUP)
+            "Notes belong to a campaign (Ctrl+J)".to_owned()
         } else if on_session {
             app.sessions.notes_hint()
         } else if waiting {
@@ -415,7 +416,7 @@ fn lower_group(
     });
     let wide = || div().flex_1().min_w_0();
     let account = kit::h_flex()
-        .child(wide().child(account(root, cx)))
+        .child(wide().children(account(root, cx)))
         .children(rolls);
     v_flex()
         .gap(RAIL_ITEM_GAP)

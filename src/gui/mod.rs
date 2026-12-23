@@ -398,7 +398,7 @@ impl SplatRoot {
             pages::screen::tiles_hidden(self);
         }
         pages::end_heading_asks(self);
-        if self.close_after_apply(applied, window, cx) {
+        if self.close_after_wait(applied, window, cx) {
             window.remove_window();
             return;
         }
@@ -407,12 +407,20 @@ impl SplatRoot {
         self.remember(cx);
     }
 
-    fn close_after_apply(
+    fn close_after_wait(
         &mut self,
         applied: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.app.close_state == CloseState::AfterKeys {
+            if self.app.processing.changing_keys() {
+                self.ctx.request_repaint();
+                return false;
+            }
+            self.app.close_state = CloseState::Open;
+            return self.should_close(window, cx);
+        }
         let CloseState::AfterApply(accepted) = &self.app.close_state else {
             return false;
         };
@@ -571,11 +579,11 @@ impl SplatRoot {
         if self.modal_open(window, cx) {
             return;
         }
-        if self.app.campaigns.active_id().is_none() {
-            self.app.lookup.close();
-            self.show_page(Page::Sessions, cx);
+        if self.app.campaigns.active_id().is_none() && self.app.page == Page::Sessions {
+            // The page itself asks for a campaign.
             if self.app.campaigns.all().is_empty() {
                 self.app.campaigns.focus_add();
+                cx.notify();
             } else {
                 kit::menu::open_popup("active-campaign", window, cx);
             }
@@ -815,6 +823,30 @@ impl SplatRoot {
         cx.notify();
     }
 
+    /// The way on from a panel that needs a campaign: the menu of campaigns, or the form for the
+    /// first one.
+    fn campaign_first(&self, id: &'static str, cx: &Context<Self>) -> kit::Button {
+        let add = self.app.campaigns.all().is_empty();
+        let label = match add {
+            true => "Go to campaign setup",
+            false => self.app.campaigns.switcher_label(),
+        };
+        let go = cx.listener(move |root, _, window, cx| {
+            if !add {
+                return kit::menu::open_popup("active-campaign", window, cx);
+            }
+            root.app.lookup.close();
+            root.app.sessions.notes_open = false;
+            if root.app.content_page().is_none() {
+                root.app.campaigns.focus_add();
+                cx.notify();
+            } else {
+                root.add_campaign_in_settings(cx);
+            }
+        });
+        kit::Button::secondary(id, label.to_owned()).on_click(go)
+    }
+
     fn no_campaign(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let page = self.app.page;
         let library = kit::Button::quiet("no-campaign-library", "Open the Library")
@@ -968,7 +1000,8 @@ impl SplatRoot {
             self.review_dialog(window, cx),
             copy.then(|| pages::library::render_copy_dialog(self, window, cx)),
             match self.app.close_state {
-                CloseState::AfterApply(_) => Some(close::waiting(window, cx)),
+                CloseState::AfterApply(_) => Some(close::waiting_for_apply(window, cx)),
+                CloseState::AfterKeys => Some(close::waiting_for_keys(window, cx)),
                 CloseState::Prompt(_) => Some(close::prompt(self, window, cx)),
                 CloseState::Open => None,
             },

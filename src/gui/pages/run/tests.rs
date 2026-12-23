@@ -671,7 +671,7 @@ fn unsent_words_stay_with_their_row() {
     shell.type_in("New encounter", "Ashfall Crossing");
     shell.show_page(Page::Timeline);
     shell.click("2 drafts");
-    shell.click_starting("Fight · ");
+    shell.click_starting(&format!("{RUN} · Paused fight"));
     shell.click(&format!("id:resume:{}", fight.display()));
     shell.advance_clock(std::time::Duration::from_secs(3));
     shell.settle();
@@ -704,8 +704,8 @@ fn unsent_words_stay_with_their_row() {
     shell.click("Back to fight");
     shell.show_page(Page::Timeline);
     shell.press("ctrl-q");
-    shell.expect_unclipped("Close and lose changes");
-    shell.click("Keep editing in Run");
+    shell.expect_unclipped("Close without saving");
+    shell.click("id:close-stay");
     shell.press("end");
     shell.type_text(" please");
     shell.press("enter");
@@ -1187,7 +1187,7 @@ fn a_sync_conflict_waits_for_the_dm() {
     assert!(!shell.close_window());
     shell.expect_contains("Choose which values to keep, or close and choose next time.");
     shell.capture("run-sync-conflict__03-close-with-pending-sync__1200x800");
-    whole(&mut shell, &["Close now", "Stay here"]);
+    whole(&mut shell, &["Close now", "id:close-stay"]);
     // Each line of the question opens the participant that it names.
     shell.update_app(|app| app.encounters.simulate_sync_conflict(PLAYER));
     for name in [PLAYER, HERO] {
@@ -1376,7 +1376,7 @@ fn a_linked_player_plays_from_the_sheet() {
     .unwrap();
     assert!(!shell.close_window());
     shell.expect_contains("sheet action for Iselle Marrowind");
-    shell.click_through(&["Stay here", "Stop sync", "id:confirm-stop-sync"]);
+    shell.click_through(&["id:close-stay", "Stop sync", "id:confirm-stop-sync"]);
     let dropped = "Sync stopped. The long rest did not go to D&D Beyond.";
     shell.expect_words(dropped);
     shell.click(HERO);

@@ -231,15 +231,17 @@ the panel. Distinguish a Lookup panel from a tile, text Undo from the last actio
 local drafts from work that needs a decision on close. In tables, Tab and Shift+Tab move between
 cells and Enter moves down.
 
-Reserve two `Small` lines below Settings for the account. A one-line status leaves the second
-line empty, so an account status that wraps never moves Lookup, Trackers, Notes or Settings. Rail statuses (recording, processing, unsaved words,
+Reserve two `Small` lines below Settings for the account: `D&D Beyond`, and under it the state, which
+leads to **Campaigns and account**. When no account was ever connected, the two lines stay empty, because
+Splat works without one and Settings and Party offer it. So the account never moves Lookup, Trackers, Notes or Settings. Rail statuses (recording, processing, unsaved words,
 sync) share one scrolling area between Campaign and Lookup. Show faults first, then waiting
 work, then information. Keep the page items and the lower controls fixed. Line up status icons
 with the page icons. Underline links that go straight to one item. Use a caret for a choice of
 destinations and an information button for details. A failed connection opens the account and its reason. Tab order follows
 reading order. Show `Trackers not read` in the status area only when the ledger, the manifest or
-a house rule note in play cannot be read. Otherwise show the Due count in the icon slot of
-`Trackers` while notices are due. Use `99+` for a larger count and give the full count in the
+a house rule note in play cannot be read. Otherwise show the Due count in
+the warning colour at the right of `Trackers`, before its key, while notices are due. The bell and the word
+stay where they are. In a narrow rail the key gives way to the count, and the hint still has it. Use `99+` for a larger count and give the full count in the
 hint. The count is a separate button, `First due notice`. Press it to show the first notice.
 The Trackers label opens or closes the panel, as Ctrl+T does, even when a notice is due.
 
@@ -478,7 +480,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Comparison (`comparison`) | `DraftComparison::new(id, draft, disk).source().file_first().compare(f)` | Aligns the two texts with `design::aligned`. Marks changed lines and hatches missing ones. Shows the count, Previous and Next, and a copy button on each side of the selected change. It follows the draft as the DM types. See [Keeping a draft](#keeping-a-draft) |
 | Empty state (`empty`) | `empty_state(glyph, title, body, Option<action>)`, `empty::with_link(glyph, title, (before, link, after), action)`, `empty::beside_form(glyph, title)`, `empty::steps(buttons)` | An empty pane or page: icon, serif title with no full stop (`Nothing planned yet`), purpose and one next step, at the top with normal padding. Omit the invitation to create while the creation form is open. `steps` separates first steps by `L` across and `S` down. A page’s own empty state comes from `pages::page_empty(page, …)`: its body starts with the page’s purpose line (`Page::purpose`), and the no-campaign state uses the same line |
 | Pager (`pager`) | `Pager::new(section, previous, next).count(words).name(words).on_turn(f)` or `.icons(name, f)` | Previous and next for a part that shows one page of a list |
-| Rail item (`nav`) | `NavItem::new(id, glyph, words).selected(bool).key(words).waiting(bool).count(Option<Button>).hint(..).on_click(f)` | The rail only. A page is selected with the fill and an accent bar. A press hides the hint until the pointer leaves the item, so the hint never covers the page that the press opened. With a key, the item is a panel beside the page: its accessible name is its word alone, and open is its expanded state |
+| Rail item (`nav`) | `NavItem::new(id, glyph, words).selected(bool).key(words).waiting(bool).count(Option<Button>, room).hint(..).on_click(f)` | The rail only. A page is selected with the fill and an accent bar. A press hides the hint until the pointer leaves the item, so the hint never covers the page that the press opened. With a key, the item is a panel beside the page: its accessible name is its word alone, and open is its expanded state |
 | NPC card (`npc_card`) | `npc_card::npc_parts(..)`, `npc_card::controls(..)`, `npc_card::actions(..)` | The rolled NPC and its rerolls, for a note's command and the DM screen's tile |
 | Tooltip (`tooltip`) | `.with_tooltip(words)` on an element with an id (`WithTooltip`), `tooltip::above(element, words)`, `tooltip::tip(words)`, `tooltip::anchored(id, words)`, `tooltip::anchored_named(id, words, name)` | Hints and blocked reasons. `above` keeps the element and the text below it in view. `anchored` shows without the pointer and stays clear of its control; the caller decides when to show it. `anchored_named` lets a test check its bounds |
 | Target | `named_target(element, role, label)`, `target(element, test_name)` | Give a custom control a role and a label the harness can also find. Use `target` only for test names, such as ids or layout markers |
@@ -1139,11 +1141,13 @@ dialog lists the work:
 
 - Each row names the object, its place and what would happen. Its link opens the editor. Advice that several
   rows share stands once above them.
-- `Stay here` has the keyboard first. Enter on it and Escape both give the keyboard back to the control the
-  DM came from. `Keep editing` opens the first named draft, and its accessible name says where.
-- `Save and close` shows only when every row can save, by each editor's own check. After a save that failed
-  in part, the dialog names what was saved.
-- `Close and lose changes` shows, in red, only for a real loss. A running operation gives `Stop and close`
+- `Go back` has the keyboard first. It opens the first named form, and its accessible name says which one and
+  where. Escape keeps the page, with the keyboard in the control the DM came from. With no form to finish,
+  `Go back` does the same.
+- `Save and close` shows only when every row can save, by each editor's own check. A pasted API key can, unless
+  it replaces a saved one. The window then waits for the password manager (`Closing after the save`) and stays
+  open when the key was not taken. After a save that failed in part, the dialog names what was saved.
+- `Close without saving` shows, in red, only for a real loss. A running operation gives `Stop and close`
   and says what it keeps. Otherwise the last choice is `Close now`.
 - When a file write fails, Splat checks that the local copy holds the current edit. Then the edit is safe and
   needs no row. If the copy is missing, old or unreadable, the edit stays in the dialog.
@@ -1172,7 +1176,8 @@ name. A rule and then `Close campaign` and `Add campaign` follow the campaigns.
 buttons step through the places the DM visited in this window.
 
 - A place is a page with its open World note and passage, session, saved encounter or group, run, Library
-  entry, event, sheet or inventory, or its Campaign, Settings or Encounters tab. The window records the place
+  entry, event, sheet or inventory, or its World, Campaign, Settings or Encounters tab. The first note that
+  opens in a World tab replaces the visit of the empty tab. The window records the place
   that it shows, so every way to move counts. Scrolling, moving the caret and a preview do not. One search in
   the Library is one visit while the DM types.
 - A place in Party has the current member, and whether the DM opened the sheet. Back opens no sheet that the DM
@@ -1180,7 +1185,8 @@ buttons step through the places the DM visited in this window.
 - A step opens its place as a link does. Unsaved work stays, and its page says why it holds. A place whose
   item is gone is skipped with no message. In World, a session and Templates, the keyboard goes back to the
   field or the text that had it there, with the caret after the words of a field.
-- The hint names the destination, and the shortcut only where it acts. An arrow with nowhere to go is dim and
+- The hint names the destination, and the shortcut only where it acts: `Back to Storylines (Alt+Left)`. When a
+  World note stays open, it names the tab. An arrow with nowhere to go is dim and
   says why. Right-click, Shift+F10 or the Menu key opens the visits in that direction, nearest first, under
   their pages. When two titles are equal, the row says where each one is.
 - A jump keeps the skipped visits in the other direction. A new visit clears Forward. After a step, a page or row
@@ -1275,7 +1281,9 @@ still decides.
   line, runs a command or sends a sheet change. A submit or a discard ends only that draft.
 
 **In the rail.** One muted line counts the work that waits for the DM: `1 draft`. Its menu has one row for each
-object and its editor. Two sessions with an unfinished scene are two rows. Text that Splat saves by itself is
+object and its editor: the name of the work, then its page (`The Burning Bridge · Encounters`,
+`Grey Ooze · Library`). Work with no name yet says what it is (`New entry · Library`), and a scene or a
+canvas card gives its first words. The locked campaign switcher has the same rows. Two sessions with an unfinished scene are two rows. Text that Splat saves by itself is
 not in it: only its editor says `Saving…` and `Saved`. The line turns to the `unsaved` tone when a file took no
 save or the draft file failed. Only a successful write of the file earns `Saved`.
 
@@ -1289,7 +1297,7 @@ save or the draft file failed. Only a successful write of the file earns `Saved`
   step. The advice for open work comes first. Splat retries a failed write by itself.
 - When this version cannot read the draft of a form, Splat keeps its text in a file, and names the form and
   the path.
-- A failed session note or template has its own line, which opens the same place as `Keep editing`.
+- A failed session note or template has its own line, which opens the same place as `Go back` in the close dialog.
 
 **A discard** takes one press and leaves a result with Undo. Show it only for a draft with changes. It asks
 first only when it would lose something that has no Undo, such as a pasted key.
@@ -3510,6 +3518,10 @@ version or their own. **Overwrite with my draft** asks first. A file that does n
 blocks the acts that would write it.
 
 ### Notes panel
+
+With no campaign open, Ctrl+J opens the panel on the same page. It says `Notes belong to a campaign.` and
+offers the list of campaigns, or the setup of the first one. On the Session page, which says so itself, the
+key opens the list.
 
 Ctrl+J opens the notes of the session in play beside any page, at **What happened**, and puts the caret there.
 The panel shows the note from that heading to its end; it is a view of the same draft as on the Session page.
