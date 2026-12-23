@@ -30,6 +30,26 @@ impl Stage {
     }
 }
 
+/// The session that the DM screen shows. The bar and each tile read this one answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OnScreen {
+    /// It is in play, and the tiles write in its note. The note can be missing.
+    Playing(Uuid),
+    /// It is not in play. The tiles read its note.
+    Next(Uuid),
+    /// The campaign has no session.
+    Nothing,
+}
+
+impl OnScreen {
+    pub fn session(self) -> Option<Uuid> {
+        match self {
+            Self::Playing(id) | Self::Next(id) => Some(id),
+            Self::Nothing => None,
+        }
+    }
+}
+
 /// What `Play session` asks before play starts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PlayQuestion {
@@ -206,9 +226,19 @@ impl Sessions {
         play.or(form).or_else(|| self.latest_destination())
     }
 
-    pub fn gv_opens_with(&mut self) -> Option<Uuid> {
+    pub fn on_screen(&mut self) -> OnScreen {
         self.note_places();
-        self.opens_with()
+        match self.explicit_play() {
+            Some(id) => OnScreen::Playing(id),
+            None => self.opens_with().map_or(OnScreen::Nothing, OnScreen::Next),
+        }
+    }
+
+    /// The session of today, or the newest, while the play of another one waits.
+    pub fn gv_instead(&mut self) -> Option<Uuid> {
+        self.note_places();
+        self.resume_offer()?;
+        self.latest_destination()
     }
 
     pub fn keep_section(&mut self, session: Uuid, section: Section) {
@@ -261,6 +291,11 @@ impl Sessions {
         if self.gv_locked() || self.draft_held() {
             return Some("Finish editing the open note first.");
         }
+        self.note_blocked(session)
+    }
+
+    /// Why Splat cannot tell which file is the note of this session.
+    fn note_blocked(&mut self, session: Uuid) -> Option<&'static str> {
         let Some(note) = self.gv_note_of(session) else {
             return Some("Splat cannot find this note.");
         };
@@ -284,6 +319,33 @@ impl Sessions {
         self.notes_open = notes;
         self.fresh_focus_in_panel();
         resumed
+    }
+
+    /// `Play session` on the DM screen.
+    pub fn play_shown(&mut self, session: Uuid) -> Result<(), String> {
+        self.play_at(&Resume {
+            session,
+            label: String::new(),
+            section: None,
+        })
+    }
+
+    /// A fight starts on the DM screen: the session that the screen shows goes in play first. The
+    /// answer says so, or why neither starts. Play needs no open note here, so words that wait in
+    /// another note do not stop the fight.
+    pub fn play_for_fight(&mut self) -> Result<Option<String>, String> {
+        let OnScreen::Next(id) = self.on_screen() else {
+            return Ok(None);
+        };
+        let blocked = self.play_blocked(Some(id));
+        if let Some(why) = blocked.or_else(|| self.note_blocked(id)) {
+            return Err(format!("The fight did not start. {why}"));
+        }
+        if !self.switch_play(id) {
+            return Err("The fight did not start. Splat could not play this session.".to_owned());
+        }
+        let label = self.label_of(id).unwrap_or_default();
+        Ok(Some(format!("Play of “{label}” started.")))
     }
 
     fn play_at(&mut self, place: &Resume) -> Result<(), String> {

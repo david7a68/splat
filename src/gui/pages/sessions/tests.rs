@@ -39,7 +39,7 @@ impl Shell {
         self.update_app(|app| app.sessions.gv_played())
     }
 
-    fn explicit_play(&mut self) -> Option<uuid::Uuid> {
+    pub(crate) fn explicit_play(&mut self) -> Option<uuid::Uuid> {
         self.update_app(|app| app.sessions.gv_explicit_play())
     }
 
@@ -47,7 +47,7 @@ impl Shell {
         self.read_app(|app| app.timeline.events().len())
     }
 
-    fn refresh_sessions(&mut self) {
+    pub(crate) fn refresh_sessions(&mut self) {
         self.update_and_notify(|root| root.app.sessions.refresh());
     }
 
@@ -236,11 +236,11 @@ fn load_note(shell: &mut Shell, words: &str) {
     shell.expect_note(words, "the disk check loaded the words");
 }
 
-fn set_note(shell: &mut Shell, words: &str) {
+pub(crate) fn set_note(shell: &mut Shell, words: &str) {
     shell.update_and_notify(|root| root.app.sessions.gv_note_set(words));
 }
 
-fn edit_on_disk_then_flush(shell: &mut Shell) {
+pub(crate) fn edit_on_disk_then_flush(shell: &mut Shell) {
     shell.update_and_notify(|root| {
         root.app.sessions.simulate_disk_change();
         root.app.sessions.flush();
@@ -2720,14 +2720,29 @@ fn resume_play_waits_for_the_dm() {
     shell.click_through(&[resume, "id:play-current", "Ferry"]);
     let mut shell = shell.reopen(name);
     shell.click("DM screen");
-    shell.expect_no_target(
-        "Play Session 2: The landing",
-        "one act goes on with the evening",
-    );
+    shell.expect_words("Last played");
+    shell.expect_contains("The boat.");
     assert_eq!(shell.explicit_play(), None);
     assert_ne!(shell.read_app(|app| app.sessions.current()), harbor);
-    assert!(!has_words(&mut shell, "The boat."));
     shell.capture("resume-play__01-offer__1200x800");
+    // The newest session is one press away in the menu.
+    shell.choose_menu(
+        "More actions for this session",
+        "Play “Session 2: The landing” instead",
+    );
+    assert_eq!(
+        (shell.page(), shell.explicit_play()),
+        (Page::Screen, landing)
+    );
+    shell.click_through(&["Prep", "id:nav-Session"]);
+    shell.open_session(harbor);
+    shell.choose_menu(
+        "More actions for this session",
+        "Switch play to this session",
+    );
+    shell.click_through(&["id:play-current", "Ferry"]);
+    let mut shell = shell.reopen(name);
+    shell.click("DM screen");
     shell.click(resume);
     shell.expect_contains("The boat.");
     assert_eq!(shell.read_app(|app| app.sessions.current()), harbor);
@@ -2835,16 +2850,11 @@ fn each_way_in_shows_the_session_that_waits() {
         if state == "Templates" && way == "id:nav-Session" {
             shell.click("Sessions");
         }
-        if way == "DM screen" && !waits {
-            let play = if old {
-                "Play Session 1: Harbor"
-            } else {
-                "Play Session 2: Mill"
-            };
-            shell.expect_unclipped(play);
-        } else {
-            assert_eq!(shell.selected_session(), shown);
-        }
+        let now = match way {
+            "DM screen" => shell.update_app(|app| app.sessions.on_screen().session()),
+            _ => shell.selected_session(),
+        };
+        assert_eq!(now, shown);
         assert_eq!(shell.has_target(resume), waits);
         let says = shell.has_text(|words| words.contains("Splat cannot find this note."));
         assert_eq!(says, gone);
@@ -2978,11 +2988,12 @@ fn resume_play_respects_the_fight_and_the_recording() {
     campaign(&mut shell, second);
     shell.expect_no_target("Resume session", "the other campaign has no offer");
     campaign(&mut shell, first);
-    let words = "Last played “Session 1: Ferry”.";
-    assert!(
-        shell.has_text(|line| line.ends_with(words)),
-        "the title is said once"
-    );
+    shell.expect_words("Last played");
+    let title = shell.expect_unclipped("id:play-current");
+    let bar = |words: &str, at: gpui::Bounds<gpui::Pixels>| {
+        words == "Session 1: Ferry" && at.center().y > title.top() && at.center().y < title.bottom()
+    };
+    assert!(shell.unique_text(bar).is_some(), "the title is said once");
     shell.open_session(station);
     shell.update_app(|app| app.processing.simulate_input("table.mic"));
     shell.click_through(&["Session", "Record", "Start recording"]);

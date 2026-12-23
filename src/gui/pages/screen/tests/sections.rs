@@ -1,5 +1,6 @@
 //! Section tabs: windows on a note's one draft. Most of these tests guard the DM's words.
 use super::*;
+use crate::gui::pages::sessions::tests::{edit_on_disk_then_flush, new_session_on_page, set_note};
 use crate::sessions::page::Played;
 use crate::world::texts::Place as Host;
 
@@ -318,6 +319,75 @@ fn a_composition_ends_in_the_words_it_began_in() {
     assert_eq!(fs::read_to_string(&path).unwrap(), typed);
     assert_eq!(fs::read_to_string(&other_file).unwrap(), other);
     assert!(!shows(&mut shell, "a").contains("Rain"));
+}
+
+/// Before play each tile reads the note of the session on the screen. It opens no note and
+/// writes nothing, and Enter says why. A tile in play does the same while another note waits.
+#[test]
+fn a_tile_that_cannot_write_reads_and_says_why() {
+    const TILES: &str = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+        { "id": "live", "col": 0, "row": 0, "cols": 4, "rows": 5, "tabs": [{ "id": "view", "kind": "current-scene" }] },
+        { "id": "log", "col": 4, "row": 0, "cols": 4, "rows": 5, "tabs": [
+            { "id": "view", "kind": "section", "heading": "What happened" }] },
+        { "id": "none", "col": 8, "row": 0, "cols": 4, "rows": 5, "tabs": [
+            { "id": "view", "kind": "section", "heading": "Rewards" }] } ] } ] }"#;
+    let words =
+        "## Dock\n\n- [ ] Find the key.\n\n## What happened\n\nThe ropes were cut.\n\n## Rewards\n";
+    let mut shell = plain_session_screen("screen-before-play", SIZES[1]);
+    write_screen(&mut shell, TILES);
+    load_session(&mut shell, words);
+    let session = shell.selected_session();
+    let path = session_file(&mut shell);
+    shell.click("End play");
+    shell.update_and_notify(|root| root.app.sessions.select(None));
+    shell.click("DM screen");
+    let file = fs::read(&path).unwrap();
+    let reads = |shell: &mut Shell| {
+        shell.expect_tile_text("live", "Find the key.", "the first section");
+        shell.expect_tile_text("log", "The ropes were cut.", "the log");
+        shell.expect_tile_text("none", "Nothing under “Rewards” yet.", "an empty section");
+    };
+    let refuses = |shell: &mut Shell, why: &str| {
+        for tile in ["alt-2 enter", "alt-3 enter"] {
+            shell.press(tile);
+            assert!(footer_words(shell).contains(why), "{tile}");
+            shell.type_text("Rain.");
+        }
+        shell.update_app(|app| app.sessions.flush());
+        assert_eq!(fs::read(&path).unwrap(), file, "nothing is written");
+    };
+    reads(&mut shell);
+    assert_eq!(shell.selected_session(), None, "a tile opens no note");
+    shell.capture("screen-before-play__01-reads__1920x1080");
+    refuses(&mut shell, "Play this session to write here.");
+    shell.click("Open task: Find the key.");
+    refuses(&mut shell, "Play this session to write here.");
+    let log = tile_box(&mut shell, "log");
+    click_in(&mut shell, "log", "Open note");
+    assert_eq!(
+        (shell.page(), shell.selected_session()),
+        (Page::Sessions, session)
+    );
+
+    // The words that wait in another note stop the writing, not the reading.
+    new_session_on_page(&mut shell, "The mill");
+    set_note(&mut shell, "Words in a conflict.\n");
+    edit_on_disk_then_flush(&mut shell);
+    shell.update_and_notify(|root| assert!(root.app.sessions.switch_play(session.unwrap())));
+    shell.click("DM screen");
+    assert_eq!(tile_box(&mut shell, "log"), log, "play moves no tile");
+    reads(&mut shell);
+    refuses(&mut shell, "The note open in Session has unsaved changes.");
+    shell.capture("screen-before-play__02-another-note-waits__1920x1080");
+    shell.click_through(&["Session", "Use disk version", "DM screen"]);
+    shell.press("alt-2 enter");
+    shell.type_text("Rain.");
+    shell.update_app(|app| app.sessions.flush());
+    let now = fs::read_to_string(&path).unwrap();
+    assert!(
+        now.contains("The ropes were cut.") && now.contains("Rain."),
+        "{now}"
+    );
 }
 
 #[test]

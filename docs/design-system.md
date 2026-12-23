@@ -2758,13 +2758,13 @@ note stays.
 
 **Play session** asks first in two cases: the session was **Played** and its date is past (**New session** or
 **Play again**; a session without a readable date asks nothing), or the play of another session waits
-(**Resume session** or **Play this session**). On the DM screen it opens the Session page with the question.
+(**Resume session** or **Play this session**).
 
 The campaign keeps the last session and live section. After a restart that session opens, still **In play**,
 on the Session page, the DM screen and in the Notes panel. It comes before a form that the last run left open:
 the form stays a draft, and a line at the foot of the page leads back to it. When no play waits, the three
 show the session whose form was left open, else the session of today or the newest. **Resume session** and
-**End play** stand in the header, in the play bar, on the DM screen with no grid and in the Notes panel, which
+**End play** stand in the header, in the play bar and in the Notes panel, which
 shows no other session while the offer waits. No new work goes to the session in play until the DM accepts.
 When the note is missing, unreadable, or in two files, the offer stands in its place and says why it must
 wait. **Resume session** shows its session first: it closes **Templates**, and a form without changes. When it
@@ -3076,23 +3076,29 @@ While a form on the Session page has unsaved fields, the panel waits and says wh
 
 ## The DM screen
 
-The DM screen shows **tiles** on a **grid** while a session is played. It is a ledger's spread, not a dashboard.
+The DM screen shows **tiles** on a **grid**. It is a ledger's spread, not a dashboard.
 A tile has no card, no fill and no radius in play: a `Label` title over a hairline, and its content on the page
 surface. Room and hairlines separate tiles.
 
-Without play, show `No session is being played` and say when a session plays. Offer, in this order:
+The grid stands in each state of play, and no tile moves when play starts. The **play bar** over it names the
+one session that every tile reads:
 
-- After a restart during play: `Resume session` and `End play`, in place of the next two. The title says
-  `The last session is still in play`.
-- `Play session · <name>` for the current session. It keeps the session's date.
-- `Resume fight · <name>` for one paused fight, or `Paused fights (N)`, which opens the choice in Encounters.
-  Resume runs the same checks as the plan and says why it refuses. Say where a resumed fight records its events,
-  also when there is no session.
-- `New session`, `View grid` and `Arrange`.
+| State | Play bar | Tiles |
+| --- | --- | --- |
+| In play | **Prep**, the session, its section, **Notes**, a paused fight, **End play** | Read and write its note |
+| Not in play: the session whose play waits after a restart, else the one of today, else the newest | The same, with `Last played` or the session's word and date, then **Play session**, or **End play** and **Resume session**, and a `⋯` menu | Read its note. Enter in a section and a press on a task say why they do not write |
+| No session | `No session yet`, a paused fight, **New session** | The session tiles say `No session yet`. The others work |
 
-**View grid** opens the campaign's readers and Lookup before play. Session tiles say
-`Play a session to use this tile.` **Session choices** goes back. `Play session` on the Session page opens the
-DM screen; a fight or a recording starts play without it.
+- `⋯` has **New session…**. While the play of one session waits, it also has **Play “…” instead** for the session
+  of today or the newest. Under 1,000 px of page width, **Notes** and the paused fight are in `⋯` before play.
+- When play cannot start, a line under the bar says why, with **Open Session**.
+- A fight that starts here before play puts the session of the bar in play first. The page of the fight says
+  `Play of “…” started.` When play cannot start, the fight does not start, and the result says why.
+- `Resume fight · <name>` is for one paused fight. `Paused fights (N)` opens the choice in Encounters. Resume runs
+  the same checks as the plan and says why it refuses.
+- A file that Splat cannot read shows its fault under the bar, in the place of the grid.
+- **Play session** on the Session page opens the DM screen. A fight or a recording that starts on another page
+  starts play too.
 
 ### Grids
 
@@ -3274,20 +3280,21 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 
 ### Current section tile
 
-- It shows the live section of the session in play, from just below its heading through its subheadings, with
+- It shows the live section of the session in the play bar, from just below its heading through its subheadings, with
   the scene's name above it and private reminders and their actions below a rule. The play bar, **Show in play**
   and **Resume** set the live section. The tile starts at the top when the live section changes.
-- It is read-only. A press on a task changes the session draft. The result in the screen footer has
+- It is read-only. A press on a task changes the draft of the session in play. The result in the screen footer has
   Undo. Undo and Redo check that the task line still has the same words.
 - The band offers **Show current section** when a tab or the scroll hides the tile, and **Add Current section
   tile** when the grid has none.
-- With no session note, show `No session note is being played.` and `Open Session`. Say when the live note is
-  missing or changed on disk.
+- With no session, show `No session yet` and `Open Session`. Say when the note is missing or changed on disk.
 
 ### Section tile
 
 - It shows and edits the words under one heading: a heading of **this session's** note, so the tile follows to
   the next session, or a heading of **a note** by its path.
+- Before play the tile reads this session's note, and opens no draft. In play it also only reads while the words of
+  another note wait for the DM. Enter says why it does not write.
 - **Change section…** and **Add tab → Section** open the headings in document order with the current one marked.
   A repeated name shows `Repeated` and cannot be chosen. **Choose another note…** opens the form: search by name
   or type a path, then choose or type a heading. A path that finds no note needs **Save without a matching

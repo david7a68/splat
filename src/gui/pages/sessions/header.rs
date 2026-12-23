@@ -162,7 +162,7 @@ pub(super) fn render(
         return kit::page_header("Templates", context, actions).into_any_element();
     }
     if let Some(id) = id.filter(|_| can_play) {
-        actions.extend(planner::play_controls(root, id, compact, window, cx));
+        actions.extend(planner::play_controls(root, id, compact, cx));
     }
     actions.extend(record);
     let editable = id.filter(|_| browsing);

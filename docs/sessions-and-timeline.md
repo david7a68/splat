@@ -6,7 +6,9 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
 
 - Choose **Play session** on the Session page. Starting or resuming a fight and
   starting a recording also start play. Opening History leaves play alone.
-- The **DM screen** shows the party, scene and notes together. Splat keeps
+- The **DM screen** shows the party, scene and notes together. Before play it
+  shows the next session to read, and **Play session** in its bar lets you
+  write in the same tiles. Splat keeps
   saved grids and tiles in `DM screen.json` in the campaign folder
   ([Obsidian file layouts](obsidian-file-layouts.md#dm-screen)).
 - Select a player, or press Enter on the party tile, to open the sheet on

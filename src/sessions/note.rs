@@ -1,5 +1,6 @@
 //! The open note: its focus, its caret, the edits of the page's editor, and the lines that
 //! other pages add to it.
+use super::play::OnScreen;
 use super::*;
 use crate::sessions::{NotShown, NoteView};
 use splat_content_ui::note_editor::{FreshLine, history::Change};
@@ -183,14 +184,15 @@ impl Sessions {
         );
     }
 
-    pub fn gv_played_snapshot(&mut self, played: Uuid) -> Option<Snapshot> {
-        if self.gv_explicit_play() != Some(played) {
+    /// The words of the session on the DM screen. Reading them opens no note.
+    pub fn gv_shown_snapshot(&mut self, shown: Uuid) -> Option<Snapshot> {
+        if self.on_screen().session() != Some(shown) {
             return None;
         }
-        if self.session_draft(played).is_some() {
+        if self.session_draft(shown).is_some() {
             return self.gv_note_snapshot().filter(|_| !self.gv_conflict());
         }
-        self.read_snapshot(played)
+        self.read_snapshot(shown)
     }
 
     pub fn gv_check_link(&self, base: BodyRevision) -> Result<(), crate::world::UnmakeError> {
@@ -209,10 +211,22 @@ impl Sessions {
         let Played::Session(played) = self.played_session() else {
             return None;
         };
-        if self.selected != Some(played) && !self.gv_locked() {
-            self.select(Some(played));
+        self.open_note(played)
+    }
+
+    /// Open the session on the DM screen for the page that the DM goes to.
+    pub fn gv_open_shown(&mut self) -> Option<Uuid> {
+        match self.on_screen() {
+            OnScreen::Next(next) if !self.draft_held() => self.open_note(next),
+            _ => self.gv_open_played(),
         }
-        (self.selected == Some(played) && self.draft.is_some()).then_some(played)
+    }
+
+    fn open_note(&mut self, session: Uuid) -> Option<Uuid> {
+        if self.selected != Some(session) && !self.gv_locked() {
+            self.select(Some(session));
+        }
+        (self.selected == Some(session) && self.draft.is_some()).then_some(session)
     }
 
     pub fn gv_composing(&mut self, session: Option<Uuid>) {

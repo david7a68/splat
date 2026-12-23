@@ -167,6 +167,78 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
     shell.expect_unclipped(in_table(TILE, "Open Session"));
 }
 
+/// Each way to a fight from the DM screen before play: the session on the screen goes in play
+/// first, and the page of the fight says so. A note that Splat cannot tell stops both.
+#[test]
+fn a_fight_from_the_screen_starts_play_first() {
+    const NAME: &str = "screen-fight-plays";
+    let mut shell = tonight(NAME, SIZES[1]);
+    let session = shell.selected_session();
+    let path = session_file(&mut shell);
+    let started = "Play of “Session 1: Ash on the Road” started.";
+    let close = |shell: &mut Shell| {
+        shell.update_and_notify(|root| {
+            let campaign = root.app.campaigns.active_campaign().unwrap();
+            root.app.close_shown_run(&campaign);
+        });
+        shell.click("DM screen");
+    };
+    let ways = [
+        format!("Continue fight for {SHRINE}"),
+        format!("Resume fight for {RUN}"),
+        format!("Start fight for {SHRINE}"),
+        "id:play-resume".to_owned(),
+    ];
+    for way in &ways {
+        shell.click_through(&["End play", "DM screen"]);
+        assert_eq!(shell.explicit_play(), None);
+        shell.click(&**way);
+        assert_eq!(
+            (shell.page(), shell.explicit_play()),
+            (Page::Run, session),
+            "{way}"
+        );
+        shell.expect_words(started);
+        if way == &ways[0] {
+            shell.capture("screen-fight-plays__01-run__1920x1080");
+        }
+        close(&mut shell);
+        shell.expect_absent(started, "the line ends with the page");
+    }
+
+    // Two files claim the session, then it has none.
+    let away = path.with_extension("away");
+    let twin = path.with_file_name("Twin.md");
+    fs::copy(&path, &twin).unwrap();
+    for (why, way) in [
+        ("Two files claim this session", &ways[2]),
+        ("Splat cannot find this note.", &ways[3]),
+    ] {
+        shell = shell.reopen(NAME);
+        shell.click("DM screen");
+        shell.refresh_sessions();
+        shell.expect_painted(why, "the bar says why before the press");
+        shell.click(&**way);
+        assert_eq!(
+            (shell.page(), shell.explicit_play()),
+            (Page::Screen, None),
+            "{why}"
+        );
+        assert!(!shell.read_app(|app| app.encounters.has_run()), "{why}");
+        let says = footer_words(&mut shell);
+        assert!(
+            says.contains("The fight did not start.") && says.contains(why),
+            "{says}"
+        );
+        if twin.exists() {
+            fs::remove_file(&twin).unwrap();
+            fs::rename(&path, &away).unwrap();
+        }
+    }
+    shell.expect_tile_text(TILE, "The session note is missing", "the tile says so too");
+    shell.capture("screen-fight-plays__02-missing__1920x1080");
+}
+
 #[test]
 fn a_group_joins_the_open_fight_and_the_keyboard_keeps_its_line() {
     let mut shell = tonight("screen-group-joins", SIZES[0]);

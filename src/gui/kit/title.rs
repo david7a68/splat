@@ -65,7 +65,7 @@ pub fn header(heading: Div, actions: Vec<Action>) -> Div {
         .child(kit::gap(L))
 }
 
-fn action_group(actions: Vec<Action>) -> Div {
+pub fn action_group(actions: Vec<Action>) -> Div {
     wrapping_row()
         .flex_none()
         .max_w_full()

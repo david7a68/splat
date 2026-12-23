@@ -235,7 +235,7 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
         Screen => {
             shell.click_through(&[
                 "DM screen",
-                "Arrange the DM screen",
+                "Arrange",
                 "Add tile",
                 "Section",
                 "Choose another note…",

@@ -54,27 +54,22 @@ fn play_shows_the_party_and_the_fight() {
     assert_eq!(shell.page(), Page::Party, "a player opens the sheet");
 }
 
+/// The grid stands in each state of play. The bar over it says which session it shows.
 #[test]
-fn the_page_with_no_session_in_play() {
+fn the_page_in_each_state_of_play() {
     let mut shell = at("screen-empty", SIZES[0]);
     shell.click("DM screen");
-    shell.expect_painted("No session is being played", "the empty state");
-    shell.expect_no_target("tile Party", "no tile shows");
-    shell.capture("screen-empty__01-not-played__960x1080");
-    write_screen(&mut shell, TWO_GRIDS);
-    shell.press("ctrl-2 f6");
-    let kept = shell.read_app(|app| app.screen_kept == crate::screen::Kept::default());
-    assert!(kept, "Ctrl+2 keeps no grid");
-    assert_eq!(focused_tile(&mut shell), None);
-
+    shell.expect_painted("No session yet", "the bar");
+    shell.expect_unclipped("tile Party");
+    shell.capture("screen-empty__01-no-session__960x1080");
     write_screen(&mut shell, BROKEN);
     shell.expect_painted("Splat cannot read line 3 of DM screen.json.", "the fault");
-    shell.click("Arrange the DM screen");
-    assert!(!arranging(&mut shell), "Arrange waits for the file");
+    shell.expect_unclipped("New session");
+    shell.capture("screen-empty__02-fault__960x1080");
     write_screen(&mut shell, TWO_GRIDS);
-    shell.click("Arrange the DM screen");
-    shell.expect_unclipped("tile Party");
-    shell.click("Done");
+    shell.press("ctrl-2");
+    shell.expect_grid("Notes", "a key shows a grid before play");
+    shell.press("ctrl-1");
 
     // The form that the DM began stays through a change of page.
     shell.click("New session");
@@ -92,8 +87,14 @@ fn the_page_with_no_session_in_play() {
     let id = shell.selected_session();
     let played = |shell: &mut Shell| shell.update_app(|app| app.sessions.gv_explicit_play());
     shell.expect_words("Planned");
-    let play = "Play Session 1: Harbor raid";
-    shell.click_through(&["DM screen", play]);
+    let play = "Play session";
+    shell.click("DM screen");
+    shell.expect_painted("Planned · 2025-12-24", "the state of the session");
+    shell.capture("play-state__planned__960x1080");
+    let party = shell.expect_unclipped("tile Party");
+    shell.click(play);
+    let now = shell.expect_unclipped("tile Party");
+    assert_eq!(now, party, "no tile moves when play starts");
     assert_eq!((shell.page(), played(&mut shell)), (Page::Screen, id));
     shell.click_through(&["id:play-current", "Open threads", "Prep"]);
     shell.expect_words("In play");
@@ -112,13 +113,16 @@ fn the_page_with_no_session_in_play() {
     shell.click("End play");
     assert_eq!((shell.page(), played(&mut shell)), (Page::Sessions, None));
 
-    // It was played, and its date is past: both Play buttons ask, whatever the page shows.
-    shell.click_through(&["Templates", "DM screen", play]);
+    // It was played, and its date is past: both Play buttons ask.
+    shell.click_through(&["Rename session", play]);
+    shell.expect_contains("Its date is 2025-12-24.");
+    shell.press("escape");
+    shell.click_through(&["DM screen", play]);
     shell.expect_contains("Its date is 2025-12-24.");
     shell.capture("play-state__asks__960x1080");
-    assert_eq!((shell.page(), played(&mut shell)), (Page::Sessions, None));
-    shell.press("escape");
-    shell.click_through(&["Rename session", "Play session", "id:play-question-new"]);
+    assert_eq!((shell.page(), played(&mut shell)), (Page::Screen, None));
+    shell.click("id:play-question-new");
+    assert_eq!(shell.page(), Page::Sessions);
     shell.type_in("Session title", "Storm");
     shell.click("Create session");
     let storm = shell.selected_session();
@@ -151,11 +155,20 @@ fn a_paused_fight_resumes_from_the_screen() {
     let mut shell = at("resume-bar", SIZES[0]);
     new_session_on_page(&mut shell, "The ferry");
     shell.update_app(|app| app.sessions.gv_note_set("## Watch\n\nKeep the lantern.\n"));
-    shell.click("Play session");
+    let session = shell.selected_session();
+    shell.click("DM screen");
     let path = shell.read_app(|app| app.encounters.paused_run().unwrap().path.clone());
     let bytes = fs::read(&path).unwrap();
     fs::remove_file(&path).unwrap();
-    shell.click("Resume fight");
+    // A narrow bar has the fight in its menu before play.
+    shell.click("More actions for this session");
+    let resume = shell.target_starting("Resume fight · ");
+    shell.click(&*resume);
+    assert_eq!(shell.explicit_play(), session, "play starts first");
+    shell.expect_painted(
+        "Play of “Session 1: The ferry” started. Splat",
+        "both results",
+    );
     assert_eq!(
         shell.page(),
         Page::Screen,
@@ -433,10 +446,24 @@ fn a_narrow_room_pans_and_shows_the_focused_tile() {
     assert!(handle.offset().x < px(0.0), "Alt+Page Down pans");
 }
 
-/// The six sizes of the starter grid, which has every place a table starts with.
+/// The six sizes of the starter grid, which has every place a table starts with. No tile moves
+/// when play starts.
 #[test]
 fn starter_grid_layout() {
-    let views = crate::gui::harness::layout("screen-starter", Seed::Campaign, harbour, |shell| {
+    let views = crate::gui::harness::layouts("screen-starter", Seed::Campaign, |shell| {
+        let places = |shell: &mut Shell| {
+            ["Party", "Current section", "What happened", "Lookup"].map(|name| tile(shell, name))
+        };
+        planned_harbour(shell);
+        shell.click("DM screen");
+        for name in ["Prep", "Play session", "More actions for this session"] {
+            shell.expect_unclipped(name);
+        }
+        shell.capture_layout("screen-planned");
+        let before = places(shell);
+        shell.click("Play session");
+        shell.capture_layout("screen-starter");
+        assert_eq!(places(shell), before, "play moves no tile");
         let party = tile(shell, "Party");
         let scene = tile(shell, "Current section");
         let log = tile(shell, "What happened");
