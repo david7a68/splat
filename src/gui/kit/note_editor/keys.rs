@@ -502,8 +502,8 @@ impl NoteState {
         let Some(beside) = model.neighbour(toward) else {
             return Some((None, Some(x), None));
         };
-        let edge = if up { area.top() } else { area.bottom() };
-        let row = self.probe.row_beside(edge, !up, seat.range());
+        // An open empty line beside a heading is higher than its row.
+        let row = self.probe.row_beside(area.center().y, !up, seat.range());
         let away = |stop: &(usize, Pixels)| f32::from((stop.1 - x).abs());
         let stop = row.as_ref().and_then(|row| {
             let stops = row.stops.iter();

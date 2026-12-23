@@ -1,6 +1,6 @@
 //! Quick actions and Due notices: the trackers' own acts from a tile, with their one result.
 use super::*;
-use crate::gui::pages::trackers::tests::{expect_focus, value};
+use crate::gui::pages::trackers::tests::value;
 use crate::trackers::view::AskedIn;
 
 const RACE_ACTIONS: &str = r#"[
@@ -114,6 +114,8 @@ fn a_quick_action_is_the_trackers_own_act() {
     // The amount: its digits are the field's, and the field belongs to this tile.
     let fourth = shell.expect_unclipped(SEAL);
     shell.press("3");
+    shell.focus_window_again();
+    assert_eq!(asking(&mut shell).as_deref(), Some(""));
     shell.type_text("2");
     shell.update_app(|app| app.trackers.end_asking(&AskedIn::Trackers, false));
     assert_eq!(asking(&mut shell).as_deref(), Some("2"));
@@ -364,7 +366,7 @@ fn a_new_quick_actions_tile_keeps_its_draft() {
     shell.click("DM screen");
     let empty = r#"{"version":2,"grids":[{"id":"table","name":"Table","tiles":[]}]}"#;
     write_screen(&mut shell, empty);
-    shell.click_through(&["Arrange the DM screen", "Add tile", "Quick actions"]);
+    shell.click_through(&["Arrange", "Add tile", "Quick actions"]);
     shell.click("Enter room · Elapsed race time");
     let mut shell = shell.reopen(name);
     shell.expect_index();
@@ -393,7 +395,7 @@ fn the_due_tile_is_the_trackers_due_list() {
     assert_eq!(rows::PLACED.get(), 0, "an unchanged frame reads no notice");
     // Reading opens the notice in Trackers and records nothing. A tick there shows here.
     shell.press("alt-2 down enter");
-    expect_focus(&mut shell, "Roll Rival Track");
+    shell.expect_focus("Roll Rival Track");
     assert_eq!(shell.due_count(), 1);
     shell.click("Crowd Favor +1");
     shell.expect_tile_text("due", "Done applies no changes", "one list of ticks");
@@ -505,9 +507,25 @@ fn trackers_in_the_lookup_tile_and_the_timeline_result() {
     let none = file.find(r#"{ "id": "none""#).unwrap();
     write_screen(&mut shell, &format!("{}{lookup} ] }} ] }}", &file[..none]));
     shell.press("ctrl-t");
+    shell.click("History of Elapsed race time");
+    shell.press("escape");
+    shell.expect_focus("History of Elapsed race time");
+    shell.press("ctrl-j");
+    assert!(shell.notes_open());
+    shell.click("History of Elapsed race time");
+    shell.press("alt-4");
+    assert!(tile_has_keyboard(&mut shell, "none"));
+    shell.press("escape");
+    shell.expect_focus("History of Elapsed race time");
+    assert!(shell.notes_open(), "the history took Escape first");
+    shell.press("escape");
+    assert!(!shell.notes_open(), "the next Escape closes Notes");
     shell.click(Query::under("trackers-scroll", "Cistern or Sands"));
+    shell.expect_text(Query::under("trackers-sign", "Bell is due"));
+    shell.expect_unclipped("id:trackers-show-due");
+    shell.capture("screen-trackers-lookup__hidden__1920x1080");
     shell.click("Show notice");
-    expect_focus(&mut shell, "Roll Rival Track");
+    shell.expect_focus("Roll Rival Track");
     // A roll that the DM types stays through another act and the rail.
     shell.type_in("Enter a roll for Rival Track", "6");
     shell.click(Query::under("trackers-scroll", "Enter room"));
@@ -535,4 +553,20 @@ fn trackers_in_the_lookup_tile_and_the_timeline_result() {
     shell.click("DM screen");
     shell.press("f6 ctrl-z");
     assert_eq!(clock(&mut shell), now - 10, "one ticket for the event");
+
+    // The words fit inside the tile, but the outer grid can hide them below its edge.
+    let deep = lookup.replace(r#""row": 4"#, r#""row": 30"#);
+    write_screen(&mut shell, &format!("{}{deep} ] }} ] }}", &file[..none]));
+    shell.click("First due notice");
+    shell.expect_no_target("id:trackers-show-due", "the Bell starts in view");
+    let search = shell.expect_unclipped("Find a tracker");
+    shell.update_and_notify(|root| {
+        let grid = &root.pages.screen.grid("table").scroll;
+        let down = grid.bounds().bottom() - search.bottom();
+        grid.set_offset(grid.offset() + gpui::point(px(0.0), down));
+    });
+    shell.expect_unclipped("Find a tracker");
+    shell.expect_text(Query::under("trackers-sign", "Bell is due"));
+    shell.click("id:trackers-show-due");
+    shell.expect_focus("Roll Rival Track");
 }

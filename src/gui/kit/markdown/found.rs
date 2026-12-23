@@ -25,6 +25,35 @@ pub(crate) struct Input {
 }
 
 impl Input {
+    fn len(&self) -> usize {
+        let map = self.projection.as_ref();
+        map.map_or(self.range.len(), |map| map.text().len())
+    }
+
+    pub(super) fn has_in_cell(&self, bytes: &Range<usize>) -> bool {
+        self.cell.is_some() && self.range.start <= bytes.start && bytes.end <= self.range.end
+    }
+
+    /// The places of the bytes of a passage that are in the text area.
+    pub(super) fn passage(
+        &self,
+        bytes: &Range<usize>,
+        clip: Bounds<Pixels>,
+        cx: &App,
+        each: impl FnMut(Bounds<Pixels>),
+    ) {
+        let range = bytes.start.max(self.range.start)..bytes.end.min(self.range.end);
+        let input = self.editor.read(cx);
+        let lines = AreaLines::visible(input, clip, self.len()).filter(|_| !range.is_empty());
+        if let Some(lines) = lines {
+            lines.each(
+                input,
+                &(self.local(range.start)..self.local(range.end)),
+                each,
+            );
+        }
+    }
+
     fn local(&self, source: usize) -> usize {
         let at = source.saturating_sub(self.range.start);
         self.projection.as_ref().map_or(at, |map| map.shown(at))
@@ -48,8 +77,7 @@ impl Input {
     ) {
         let input = self.editor.read(cx);
         let map = self.projection.as_ref();
-        let len = map.map_or(self.range.len(), |map| map.text().len());
-        let lines = AreaLines::visible(input, clip, len).filter(|_| self.cell.is_none());
+        let lines = AreaLines::visible(input, clip, self.len()).filter(|_| self.cell.is_none());
         let Some(lines) = lines else { return };
         let source = |at| self.range.start + map.map_or(at, |map| map.source(at, true));
         let visible = source(lines.shown.start)..source(lines.shown.end);
@@ -71,7 +99,8 @@ impl Input {
 pub(crate) struct Match {
     pub block: usize,
     pub place: Place,
-    /// Where its first letter stands in the source. It tells a match from the others in its row.
+    /// Where its first letter stands in the source (`Map::start`). It tells a match from the others in
+    /// its row.
     pub start: usize,
     /// The place to scroll to. The cells of a row share it.
     pub anchor: usize,
@@ -207,7 +236,7 @@ pub(super) fn matches(shown: &Shown<'_>, within: Range<usize>, query: &Needle) -
             Block::Paragraph(paragraph) => {
                 let words = &paragraph.words;
                 for bytes in searched(words, query) {
-                    let start = words.source.at(bytes.start, false).filter(|at| inside(*at));
+                    let start = words.source.start(bytes.start).filter(|at| inside(*at));
                     let Some(start) = start else { continue };
                     let source =
                         exact_source(&words.source, &words.text, bytes.clone(), shown.source);
@@ -234,7 +263,7 @@ pub(super) fn matches(shown: &Shown<'_>, within: Range<usize>, query: &Needle) -
                         };
                         let (text, map) = (&cell.words.text, &cell.words.source);
                         for bytes in in_words(text, &[], query) {
-                            let start = map.at(bytes.start, false).unwrap_or(*anchor);
+                            let start = map.start(bytes.start).unwrap_or(*anchor);
                             let source = exact_source(map, text, bytes, shown.source);
                             found.push(Match {
                                 anchor: *anchor,

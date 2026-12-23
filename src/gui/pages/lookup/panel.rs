@@ -377,7 +377,8 @@ pub(crate) fn open_action(
             cx.notify();
             if let Some(id) = member(&root.app) {
                 root.app.lookup.close();
-                return crate::gui::pages::party::open_member(root, id, cx);
+                crate::gui::pages::party::open_member(root, id, cx);
+                return;
             }
             let state = &root.pages.lookup;
             let written = state.written.as_ref();
@@ -566,6 +567,7 @@ fn recent(
             root.app.lookup.open_recent(&places[row]);
             super::focus_reader(root, window, cx);
             cx.notify();
+            true
         },
     )
     .indexed(move |_| index.clone());
@@ -633,10 +635,12 @@ fn result_keys(root: &mut SplatRoot, page: usize, focus: SearchFocus) -> kit::Ke
         page,
         |root: &mut SplatRoot| &mut root.pages.lookup.result_keys,
         move |root: &mut SplatRoot, row, window, cx| {
-            if root.app.lookup.open_result(shown, row) {
+            let opened = root.app.lookup.open_result(shown, row);
+            if opened {
                 super::focus_reader(root, window, cx);
                 cx.notify();
             }
+            opened
         },
     )
     .opens_as_it_moves(

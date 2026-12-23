@@ -142,16 +142,16 @@ impl Writes {
                 why: *why,
             };
         }
-        if let Some(changed) = self.look() {
-            return changed;
-        }
-        let changes: Vec<_> = self.files.values().cloned().collect();
+        let changes = match self.look() {
+            Ok(changes) => changes,
+            Err(changed) => return changed,
+        };
         if let Some(refused) = needed(&changes) {
             return refused;
         }
         let mut faults = Vec::new();
         if let Err(words) = file_batch::apply(&changes) {
-            return self.look().unwrap_or(Undone::Refused(words));
+            return self.look().err().unwrap_or(Undone::Refused(words));
         }
         let mut kept = Vec::new();
         for (path, made) in &self.archives {
@@ -167,13 +167,15 @@ impl Writes {
         Undone::Done { kept, faults }
     }
 
-    fn look(&self) -> Option<Undone> {
+    /// The changes back, each from the bytes that its file holds now.
+    fn look(&self) -> Result<Vec<Change>, Undone> {
         let changed = |path: &Path, refusal| {
-            Some(Undone::Changed {
+            Err(Undone::Changed {
                 path: path.to_owned(),
                 refusal,
             })
         };
+        let mut changes = Vec::new();
         for (path, net) in &self.files {
             if net.before.is_none()
                 && let Some(parent) = path.parent()
@@ -184,11 +186,15 @@ impl Writes {
                     Err(error) => return changed(path, Refusal::Unreadable(error)),
                 }
             }
-            if let Err(reason) = file_batch::holds(path, net.before.as_deref()) {
-                return changed(path, reason);
+            match file_batch::held(path, net.before.as_deref()) {
+                Ok(before) => changes.push(Change {
+                    before,
+                    ..net.clone()
+                }),
+                Err(reason) => return changed(path, reason),
             }
         }
-        None
+        Ok(changes)
     }
 }
 
@@ -199,6 +205,12 @@ mod tests {
     fn undo_keeps_outside_changes() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("note.md");
+        let mut s = saving();
+        assert!(matches!(s.write(&p, None, b"a\n"), Ok(())));
+        file_batch::write(&p, Some(b"a\n"), b"a\r\n").unwrap();
+        assert!(matches!(s.writes.undo(|_| None), Undone::Done { .. }));
+        assert!(!p.exists(), "other line endings are no change");
+        drop(s);
         let mut s = saving();
         assert!(matches!(s.write(&p, None, b"a"), Ok(())));
         assert!(matches!(s.write(&p, Some(b"a"), b"b"), Ok(())));

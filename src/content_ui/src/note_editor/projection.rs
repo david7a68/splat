@@ -1,7 +1,8 @@
 //! The words that the open text area shows are the Markdown without its marks. A gap collapses marks
 //! to one caret stop, and a pair keeps two marks together when an edit crosses one of them.
-use super::{comments, floor_boundary, parse, replaced_text};
+use super::{comments, floor_boundary, line_start, parse, replaced_text};
 use pulldown_cmark::{Event, LinkType, Tag, TagEnd};
+use std::collections::HashMap;
 use std::ops::Range;
 
 pub(super) fn copy_except(
@@ -140,6 +141,20 @@ impl Pair {
     }
 }
 
+/// The ranges in their order. Ranges that touch are one.
+fn joined(ranges: impl Iterator<Item = Range<usize>>) -> Vec<Range<usize>> {
+    let mut ranges: Vec<_> = ranges.collect();
+    ranges.sort_unstable_by_key(|range| range.start);
+    ranges.dedup_by(|next, last| {
+        let touch = next.start <= last.end;
+        if touch {
+            last.end = last.end.max(next.end);
+        }
+        touch
+    });
+    ranges
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Projection {
     text: String,
@@ -165,20 +180,7 @@ impl Projection {
         let local = |range: Range<usize>| {
             range.start.saturating_sub(start)..range.end.saturating_sub(start)
         };
-        let mut comments: Vec<_> = parsed
-            .comments
-            .into_iter()
-            .filter(inside)
-            .map(local)
-            .collect();
-        comments.sort_unstable_by_key(|range| range.start);
-        comments.dedup_by(|next, last| {
-            if next.start >= last.end {
-                return false;
-            }
-            last.end = last.end.max(next.end);
-            true
-        });
+        let comments = joined(parsed.comments.into_iter().filter(inside).map(local));
         // Nothing parsed inside a comment can own a second, independent mark.
         let overlaps = |r: &Range<usize>| {
             comments
@@ -198,14 +200,8 @@ impl Projection {
                 !overlaps(&(p.outer.start..p.inner.start)) && !overlaps(&(p.inner.end..p.outer.end))
             })
             .collect();
-        let mut prefixes: Vec<_> = parsed
-            .prefixes
-            .into_iter()
-            .filter(inside)
-            .map(local)
-            .filter(|r| !overlaps(r))
-            .collect();
-        prefixes.sort_unstable_by_key(|r| r.start);
+        let prefixes = parsed.prefixes.into_iter().filter(inside).map(local);
+        let prefixes = joined(prefixes.filter(|r| !overlaps(r)));
         let mut marks: Vec<_> = prefixes
             .iter()
             .chain(&comments)
@@ -379,7 +375,7 @@ impl Projection {
         if self.text.get(replaced.clone()) == Some(added) {
             return (range.clone(), source[range.clone()].to_owned(), range.end);
         }
-        // A joined line loses its quote and heading marks.
+        // A joined line loses its quote and heading marks and its indent.
         let left = if added.is_empty() {
             &source[..range.start]
         } else {
@@ -387,12 +383,8 @@ impl Projection {
         };
         if source[range.clone()].ends_with('\n') && !left.is_empty() && !left.ends_with('\n') {
             let first = self.prefixes.partition_point(|p| p.start < range.end);
-            for prefix in &self.prefixes[first..] {
-                if prefix.start != range.end {
-                    break;
-                }
-                range.end = prefix.end;
-            }
+            let prefix = self.prefixes.get(first).filter(|p| p.start == range.end);
+            range.end = prefix.map_or(range.end, |prefix| prefix.end);
         }
         let mut before = Vec::new();
         let mut after = Vec::new();
@@ -579,7 +571,10 @@ impl Marks {
         let mut marks = Self::default();
         let mut comments = comments::Marks::of(words);
         let mut inlines: Vec<Pair> = Vec::new();
-        let mut quoted_to = 0;
+        let (mut items, mut broke) = (0_usize, false);
+        // The end of the quote marks on each line, by the start of the line.
+        let mut quoted: HashMap<usize, usize> = HashMap::new();
+        let mut texts = Vec::new();
         let mut table = false;
         let events = parse(words);
         if seat.is_none() {
@@ -640,7 +635,33 @@ impl Marks {
                 *inner = inner.start.min(range.start)..range.end;
             }
             let raw = &words[range.clone()];
+            if let Event::Text(_) | Event::Code(_) | Event::Html(_) | Event::InlineHtml(_) = event {
+                texts.push(range.start);
+            }
+            // The depth of an item is the indent of its lines, so the blanks before them are a mark.
+            let block = matches!(
+                event,
+                Event::Start(Tag::Paragraph | Tag::Heading { .. } | Tag::BlockQuote(_))
+            );
+            let after_break = std::mem::replace(
+                &mut broke,
+                matches!(event, Event::SoftBreak | Event::HardBreak),
+            );
+            if items > 0 && (block || after_break) {
+                let line = line_start(words, range.start);
+                let before = &words[line..range.start];
+                // The parser starts an escaped letter after its escape.
+                let before = before.strip_suffix('\\').unwrap_or(before);
+                let marked = before.trim_end_matches([' ', '\t']);
+                if marked.trim_matches([' ', '\t', '>']).is_empty() {
+                    marks
+                        .prefixes
+                        .push(line + marked.len()..line + before.len());
+                }
+            }
             match event {
+                Event::Start(Tag::Item) => items += 1,
+                Event::End(TagEnd::Item) => items = items.saturating_sub(1),
                 Event::Start(Tag::Heading { .. }) => {
                     let lead = raw.len() - raw.trim_start_matches('#').len();
                     let rest = raw[lead..].trim_start_matches([' ', '\t']);
@@ -648,20 +669,19 @@ impl Marks {
                         marks.prefixes.push(range.start..range.end - rest.len());
                     }
                 }
-                Event::Start(Tag::BlockQuote(_)) if range.start >= quoted_to => {
-                    quoted_to = range.end;
-                    let mut at = range.start;
-                    for line in raw.split_inclusive('\n') {
-                        let mut tail = line;
-                        while let Some(more) =
-                            tail.trim_start_matches([' ', '\t']).strip_prefix('>')
-                        {
-                            tail = more.strip_prefix([' ', '\t']).unwrap_or(more);
+                // A quote has one `>` on each of its lines, after those of the quotes around it.
+                Event::Start(Tag::BlockQuote(_)) => {
+                    let mut line = line_start(words, range.start);
+                    for text in words[line..range.end].split_inclusive('\n') {
+                        let end = line + text.len();
+                        let from = quoted.get(&line).map_or(line, |to| *to).max(range.start);
+                        let rest = words[from..end].trim_start_matches([' ', '\t']);
+                        if let Some(rest) = rest.strip_prefix('>') {
+                            let rest = rest.strip_prefix([' ', '\t']).unwrap_or(rest);
+                            marks.prefixes.push(from..end - rest.len());
+                            quoted.insert(line, end - rest.len());
                         }
-                        if line.len() != tail.len() {
-                            marks.prefixes.push(at..at + line.len() - tail.len());
-                        }
-                        at += line.len();
+                        line = end;
                     }
                 }
                 Event::Start(
@@ -730,6 +750,12 @@ impl Marks {
                 _ => {}
             }
         }
+        // A mark holds no word: it ends where the parser starts the text of its line.
+        for mark in &mut marks.prefixes {
+            let first = texts.get(texts.partition_point(|at| *at < mark.start));
+            mark.end = first.map_or(mark.end, |first| mark.end.min(*first));
+        }
+        marks.prefixes.retain(|mark| !mark.is_empty());
         if let Some(c) = comments {
             marks.comments.extend(
                 c.comments()
@@ -763,6 +789,22 @@ mod tests {
             ("one\n## **two**", "\n", " ", "one **two**"),
             ("> a\n> ## %%no%%[b](c)", "\n", " ", "> a %%no%%[b](c)"),
             ("> one\n> two", "one\n", "start\n", "> start\n> two"),
+            // A `>` or a `#` that the parser reads as text is a word.
+            ("- Roll\n      >= 10", "\n", "", "- Roll>= 10"),
+            ("Roll\n    >= 10", "\n", "", "Roll    >= 10"),
+            ("> Roll\n>      >= 10", "\n", "", "> Roll     >= 10"),
+            (
+                "> ```\n> a\n> > b\n> ```",
+                "a\n",
+                "c",
+                "> ```\n> c> b\n> ```",
+            ),
+            ("Roll\n\n#gate\n---", "\n\n", " ", "Roll #gate\n---"),
+            ("> `5\n>     >= 9`", "\n", "", "> `5    >= 9`"),
+            // Each quote has one mark on a line, and none on a line that leaves it out.
+            ("> > one\n> > two", "\n", "", "> > onetwo"),
+            ("> > one\n> two", "\n", "", "> > onetwo"),
+            ("- > one\n  > two", "\n", "", "- > onetwo"),
             ("one\n## two", "one\n", "", "## two"),
             ("```\na\n> b\n```", "a\n", "c", "```\nc> b\n```"),
             ("**Mara Ash**", "Mara", "", " **Ash**"),
@@ -825,6 +867,11 @@ mod tests {
             ("> *one*\n> ~~two~~ and `three`", 0, "one\ntwo and three"),
             ("- one\n    - *two*", 12, "two"),
             ("****", 0, "****"),
+            ("- Ash\n  oak\n  - Elm", 2, "Ash\noak\n  - Elm"),
+            ("- Ash\n  \\> oak", 2, "Ash\n\\> oak"),
+            ("- Ash\n\n  > oak\n  > elm", 7, "oak\nelm"),
+            ("> - Ash\n>\n>   oak\n>   elm", 10, "oak\nelm"),
+            ("Ash\n  oak", 0, "Ash\n  oak"),
             ("```\n**raw**\n```", 0, "```\n**raw**\n```"),
             ("| A |\n|---|\n| **raw** |", 0, "| A |\n|---|\n| **raw** |"),
         ] {

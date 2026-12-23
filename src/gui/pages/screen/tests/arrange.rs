@@ -307,7 +307,9 @@ fn a_rename_waits_for_a_file_that_cannot_be_read() {
     shell.expect_painted("Splat cannot read line 1 of DM screen.json.", "the fault");
     shell.expect_painted("Your last change was not saved.", "and the answer");
     shell.capture("screen-arrange-fault__01-waiting__1920x1080");
+    shell.expect_focus("Open the folder");
     shell.press("enter");
+    assert_eq!(shell.page(), Page::Screen);
     file.expect_bytes(broken, "nothing is written over the fault");
     shell.outside_change(PLACES.as_bytes());
     shell.expect_unclipped("id:screen-rename-name");

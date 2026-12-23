@@ -325,6 +325,12 @@ fn state<'a>(window: &Window, cx: &'a mut App) -> &'a mut State {
     &mut layer::of(window, cx).selection
 }
 
+/// The page checks this after controls have had their press. A button's
+/// label can itself be part of the selection.
+pub(crate) fn pressed_words(window: &Window, cx: &mut App) -> bool {
+    matches!(&state(window, cx).gesture, Gesture::Pressed(press) if press.anchor.is_some())
+}
+
 fn seen(bounds: Bounds<Pixels>, window: &Window) -> Bounds<Pixels> {
     bounds.intersect(&window.content_mask().bounds)
 }
@@ -419,6 +425,8 @@ pub(crate) struct Label {
     pub(super) source: Option<(source::Recorder, Range<usize>, Rc<source::Map>)>,
     pub(super) links: Vec<(Range<usize>, PlaceLink)>,
     found: Option<find::InLine>,
+    /// The words with their own ground, such as code in a line.
+    pub(super) fills: (Vec<(Range<usize>, gpui::Hsla)>, super::draw::Grounds),
 }
 
 pub(super) type PlaceLink = Box<dyn Fn(Vec<Bounds<Pixels>>) -> Vec<AnyElement>>;
@@ -450,6 +458,7 @@ impl Label {
             source: None,
             links: Vec::new(),
             found: None,
+            fills: Default::default(),
         }
     }
 
@@ -596,10 +605,19 @@ impl Element for Label {
         if let Some((recorder, range, map)) = self.source.take() {
             recorder.words(layout.clone(), self.words.clone(), map, range);
         }
-        if self.links.is_empty() {
+        let (fills, grounds) = &self.fills;
+        if self.links.is_empty() && fills.is_empty() {
             return None;
         }
         let lines = Drawn::of(layout);
+        for (range, color) in fills {
+            for part in lines.iter().filter_map(|line| line.part(range)) {
+                grounds.add(part, *color, Pixels::ZERO, window);
+            }
+        }
+        if self.links.is_empty() {
+            return None;
+        }
         let of_link = |(at, (range, _)): (usize, &(Range<usize>, PlaceLink))| {
             let boxes = lines.iter().filter_map(|line| line.part(range));
             let boxes = boxes.map(|part| (at, part - bounds.origin));

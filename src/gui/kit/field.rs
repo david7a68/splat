@@ -80,6 +80,23 @@ impl<M: InputModeKind> FieldState<M> {
     }
 }
 
+fn keyboard<M: InputModeKind>(
+    id: &ElementId,
+    input: &Entity<InputBaseState<M>>,
+    window: &Window,
+    cx: &mut App,
+) -> gpui::FocusHandle {
+    let state = input.read(cx);
+    let keyboard = state.focus_handle(cx);
+    let caret = (state.selected_range(), state.is_selection_reversed());
+    if let Some((range, reversed)) = super::pane_step::field(id, &keyboard, caret, window, cx) {
+        input.update(cx, |state, cx| {
+            state.set_selected_range_with_direction(range, reversed, cx);
+        });
+    }
+    keyboard
+}
+
 #[derive(IntoElement)]
 pub struct TextField {
     id: ElementId,
@@ -273,7 +290,7 @@ pub(crate) fn clears_on_escape(window: &Window) -> bool {
     in_context("FilledSearch", window)
 }
 
-/// The keyboard is in a field that does something of its own on Escape.
+/// A field or its enclosing form handles Escape.
 pub(crate) fn has_own_escape(window: &Window) -> bool {
     in_context("OwnEscape", window)
 }
@@ -302,13 +319,13 @@ impl RenderOnce for TextField {
                 input.set_placeholder(set.placeholder.clone(), window, cx);
             }
         });
-        if set.focus.is_some() {
+        if set.focus.is_some() || super::pane_step::requested(&self.id, window, cx) {
             input.update(cx, |input, cx| input.focus(window, cx));
         }
         if set.focus == Some(FieldFocus::Select) {
             window.dispatch_action(Box::new(gpui_component::input::SelectAll), cx);
         }
-        let keyboard = input.read(cx).focus_handle(cx);
+        let keyboard = keyboard(&self.id, &input, window, cx);
         let focused = keyboard.is_focused(window);
         #[cfg(test)]
         if focused {
@@ -370,11 +387,14 @@ impl RenderOnce for TextField {
                     .on_click(move |_, window, cx| clear(window, cx)),
             )
         });
-        if set.search && !set.keeps_on_escape && !set.disabled && !value.is_empty() {
-            frame = frame.key_context("SplatTextField OwnEscape FilledSearch");
-        } else if escape.is_some() {
-            frame = frame.key_context("SplatTextField OwnEscape");
+        let mut context = input_context(TYPING, input.read(cx).is_composing());
+        if escape.is_some() {
+            context.add("OwnEscape");
         }
+        if set.search && !set.keeps_on_escape && !set.disabled && !value.is_empty() {
+            context.add("FilledSearch");
+        }
+        frame = frame.key_context(context);
         let words = div().flex_1().min_w_0().child(element);
         #[cfg(test)]
         let words = target(words, format!("{name} words"));
@@ -618,7 +638,7 @@ impl RenderOnce for TextEditor {
         if set.focus {
             input.update(cx, |input, cx| input.focus(window, cx));
         }
-        let keyboard = input.read(cx).focus_handle(cx);
+        let keyboard = keyboard(&self.id, &input, window, cx);
         let focused = keyboard.is_focused(window);
         let plain = if set.mono { Type::Mono } else { Type::Body };
         let ty = set.text_type.unwrap_or(plain);
@@ -638,6 +658,7 @@ impl RenderOnce for TextEditor {
             .text_size(ty.size_px())
             .line_height(ty.line_px());
         let mut frame = frame(focused, height, set.fill)
+            .key_context(input_context(TYPING, input.read(cx).is_composing()))
             .ty(ty)
             .text_color(colors().text)
             .items_start()
@@ -868,33 +889,6 @@ impl AreaLines {
     }
 }
 
-pub(super) fn section_rules(
-    input: Entity<TextareaState>,
-    rules: Rc<Vec<usize>>,
-    below: gpui::Pixels,
-) -> impl IntoElement {
-    const RULE_GAP: gpui::Pixels = super::markdown::SECTION_RULE_GAP;
-    super::on_paint(move |bounds, window, cx| {
-        let bounds = gpui::Bounds::new(
-            bounds.origin,
-            gpui::size(bounds.size.width, bounds.size.height + below),
-        );
-        let input = input.read(cx);
-        let Some(text) = input.text_bounds() else {
-            return;
-        };
-        let color = colors().rule;
-        window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
-            let lines = rules.iter();
-            for line in lines.filter_map(|&end| input.range_to_bounds(&(end..end))) {
-                let at = gpui::point(text.left(), line.bottom() + RULE_GAP);
-                let rule = gpui::Bounds::new(at, gpui::size(text.size.width, HAIRLINE_WIDTH));
-                window.paint_quad(gpui::fill(rule, color));
-            }
-        });
-    })
-}
-
 pub const CARET_WIDTH: gpui::Pixels = gpui::px(2.0);
 
 pub(super) fn caret_mark<M: InputModeKind>(input: Entity<InputBaseState<M>>) -> impl IntoElement {
@@ -944,6 +938,20 @@ pub(crate) fn compose_in_focused_field(text: &str, window: &mut Window, cx: &mut
 }
 
 const TYPING: &str = "SplatTextField";
+const COMPOSING: &str = "Composing";
+
+pub(super) fn input_context(name: &'static str, composing: bool) -> gpui::KeyContext {
+    let mut context = gpui::KeyContext::default();
+    context.add(name);
+    if composing {
+        context.add(COMPOSING);
+    }
+    context
+}
+
+pub(crate) fn composing(window: &Window) -> bool {
+    in_context(COMPOSING, window)
+}
 
 pub fn typing(window: &Window) -> bool {
     window
@@ -952,6 +960,7 @@ pub fn typing(window: &Window) -> bool {
         .any(|context| context.contains(TYPING) || context.contains("NoteEditor"))
 }
 
+/// `fill`: a document. It has no box and no ring, and its text cursor shows the keyboard.
 pub(super) fn frame(focused: bool, height: gpui::Pixels, fill: bool) -> Div {
     let c = colors();
     #[cfg(test)]
@@ -960,7 +969,6 @@ pub(super) fn frame(focused: bool, height: gpui::Pixels, fill: bool) -> Div {
     let probe: Option<gpui::Empty> = None;
     div()
         .children(probe)
-        .key_context(TYPING)
         .relative()
         .child(super::markdown::select::field())
         .flex()
@@ -971,7 +979,7 @@ pub(super) fn frame(focused: bool, height: gpui::Pixels, fill: bool) -> Div {
         .border(HAIRLINE_WIDTH)
         .border_color(gpui::transparent_black())
         .when(!fill, |frame| frame.bg(c.well).border_color(c.field_border))
-        .when(focused, |frame| {
+        .when(focused && !fill, |frame| {
             let ring = super::focus::stroke(c.focus).size_auto();
             frame.child(ring.inset(-HAIRLINE_WIDTH))
         })

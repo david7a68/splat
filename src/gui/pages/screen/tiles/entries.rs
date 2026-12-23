@@ -188,7 +188,9 @@ pub(crate) fn open_out(
         None => "Open in Lookup",
     };
     let open = tile::on(key, cx, move |root, _, window, cx| match &member {
-        Some((_, member)) => party::open_member(root, member.clone(), cx),
+        Some((_, member)) => {
+            party::open_member(root, member.clone(), cx);
+        }
         None => lookup_for_link(root, &from, window, cx, |root| {
             root.app.lookup.open_id(entry)
         }),

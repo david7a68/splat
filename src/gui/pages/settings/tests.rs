@@ -77,8 +77,13 @@ fn switcher_and_folder_locks_name_the_available_exit() {
     let held = format!("Splat did not read the list of campaigns. {reason} Then reload again.");
     assert_eq!(answer, held);
     shell.accessible("Status", &held);
-    let name = |shell: &mut Shell| shell.read_app(|app| app.campaigns.all()[1].name.clone());
-    assert_eq!(name(&mut shell), other.name);
+    let name_and_link = |shell: &mut Shell| {
+        let other = shell.read_app(|app| app.campaigns.all()[1].clone());
+        (other.name, other.dndbeyond_campaign_name.unwrap())
+    };
+    let link = other.dndbeyond_campaign_name.unwrap();
+    let renamed = "Renamed outside".to_owned();
+    assert_eq!(name_and_link(&mut shell), (renamed.clone(), link.clone()));
     shell.update(|root, _, cx| {
         let campaign = root.app.campaigns.active_campaign().unwrap();
         root.app.close_shown_run(&campaign);
@@ -87,9 +92,11 @@ fn switcher_and_folder_locks_name_the_available_exit() {
     let free = "Splat did not read the list of campaigns. Reload again.";
     assert_eq!(shell.reload_line(), free, "the fight holds nothing now");
     shell.accessible("Status", free);
-    assert_eq!(name(&mut shell), other.name, "it waits for the press");
+    let waits = name_and_link(&mut shell).1;
+    assert_eq!(waits, link, "the link waits for the press");
     assert_eq!(shell.reload_from_disk(), Shell::RELOADED);
-    assert_eq!(name(&mut shell), "Renamed outside");
+    let new_link = link.replace(&other.name, &renamed);
+    assert_eq!(name_and_link(&mut shell), (renamed, new_link));
     // The row says what the reload found. The line of the last press is gone with the page.
     const GONE: &str = "It was moved or deleted outside Splat.";
     std::fs::rename(&other.path, other.path.with_extension("away")).unwrap();
@@ -198,6 +205,10 @@ fn edit_details_discard_and_undo() {
     shell.type_text(" Draft");
     assert!(!shell.read_app(|app| app.campaigns.form_unchanged()));
     assert!(shell.update(|root, _, _| root.unsaved_items().is_empty()));
+    shell.press("escape");
+    assert_eq!(shell.read_app(|app| app.campaigns.editing()), None);
+    shell.click(&format!("id:campaign-edit-{}", first.id));
+    assert_eq!(campaign_name(&mut shell), format!("{} Draft", first.name));
     shell.click("Discard");
     assert_eq!(campaign_name(&mut shell), first.name);
     assert!(shell.has_target("Undo discard of Campaign details"));
@@ -217,6 +228,21 @@ fn edit_details_discard_and_undo() {
         format!("{} Renamed", other.name)
     );
     assert_eq!(shell.campaign().id, first.id);
+    // Another program gives the open campaign a name. The rail and a new session use it.
+    let file = first.path.join("Campaign.md");
+    let words = std::fs::read_to_string(&file).unwrap();
+    let words = words.replace(&*first.name, "Ash Coast");
+    shell.outside_change_of("Campaign.md", words.as_bytes(), |root| {
+        root.app.campaigns.switcher_label() == "Ash Coast"
+    });
+    shell.expect_unclipped("Active campaign: Ash Coast");
+    shell.capture("settings__14-renamed-outside__1200x800");
+    shell.click_through(&["Session", "New session"]);
+    shell.type_text("The Ford");
+    shell.press("ctrl-s");
+    let notes = shell.read_app(|app| app.sessions.gv_notes()[0].path.clone());
+    let note = std::fs::read_to_string(notes).unwrap();
+    assert!(note.contains(", Ash Coast\n"), "{note}");
 }
 #[test]
 fn remove_campaign_and_undo() {
@@ -343,7 +369,9 @@ fn add_the_first_campaign() {
     shell.click(&format!("id:campaign-edit-{}", added.id));
     assert!(shell.read_app(|app| app.campaigns.form_words().0 == "Salt Road"));
     shell.click("id:campaign-details-cancel");
-    crate::gui::pages::sessions::tests::new_session(&mut shell, "Winter court");
+    shell.click("New session");
+    shell.type_text("Winter court");
+    shell.click("Create session");
     let session = shell.read_app(|app| app.sessions.gv_selected().unwrap());
     shell.click_through(&["Settings", "Continue session"]);
     assert_eq!(

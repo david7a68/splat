@@ -115,10 +115,11 @@ impl Glance {
         }
     }
 
+    /// In the order that a DM asks for them. A narrow place leaves out the last ones ([`fullest`]).
     pub fn stats(&self) -> Vec<(&'static str, Option<i64>)> {
         let stats = [
-            ("AC", self.ac),
             ("PP", self.perception),
+            ("AC", self.ac),
             ("Ins", self.insight),
         ];
         let dc = self.spell_dc.map(|dc| ("DC", Some(dc)));
@@ -181,7 +182,7 @@ pub enum Names {
     Initial,
 }
 
-/// One way to draw every item of the bar.
+/// One way to draw every member in the bar and in the DM screen's tile.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Step {
     pub shown: usize,
@@ -190,24 +191,32 @@ pub struct Step {
     pub state_word: bool,
 }
 
-/// From the fullest bar down: the stats go one by one to AC, then the portraits, AC, the whole
-/// names, and the word of the HP state. HP always stays.
-pub fn steps(most: usize) -> Vec<Step> {
-    let step = |shown, portrait, names, state_word| Step {
+const fn step(shown: usize, portrait: bool, names: Names, state_word: bool) -> Step {
+    Step {
         shown,
         portrait,
         names,
         state_word,
-    };
-    let stats = (most.min(1)..=most).rev();
-    let stats = stats.map(|shown| step(shown, true, Names::First, true));
-    let narrow = [
-        step(most.min(1), false, Names::First, true),
-        step(0, false, Names::First, true),
-        step(0, false, Names::Initial, true),
-        step(0, false, Names::Initial, false),
-    ];
-    stats.chain(narrow).collect()
+    }
+}
+
+/// From the fullest down: DC and Insight go first, then the portraits, AC, the word of the HP
+/// state, the whole names, and passive Perception last. HP and the state's icon always stay.
+pub const STEPS: [Step; 8] = [
+    step(4, true, Names::First, true),
+    step(3, true, Names::First, true),
+    step(2, true, Names::First, true),
+    step(2, false, Names::First, true),
+    step(1, false, Names::First, true),
+    step(1, false, Names::First, false),
+    step(1, false, Names::Initial, false),
+    step(0, false, Names::Initial, false),
+];
+pub const LEAST: Step = STEPS[STEPS.len() - 1];
+
+/// The one answer to what a narrow place leaves out.
+pub fn fullest(fits: impl Fn(Step) -> bool) -> Option<Step> {
+    STEPS.into_iter().find(|step| fits(*step))
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -220,6 +229,8 @@ pub struct Measured {
     pub icon_word: Option<f32>,
     pub stats: Vec<f32>,
     pub conditions: f32,
+    /// The number of the conditions, where their names have no room.
+    pub count: f32,
     /// The name and the HP, for a member that the bar has no room for.
     pub words: String,
 }
@@ -247,25 +258,24 @@ impl Measured {
     }
 }
 
+/// How the bar draws its members, and how many of them. `more` is the width of `N more`.
 pub fn fit(items: &[Measured], room: f32, gap: f32, more: impl Fn(usize) -> f32) -> (Step, usize) {
-    let used = |step: Step, kept: usize| {
-        let widths = items[..kept].iter().map(|item| item.width(step));
-        let more = match items.len() - kept {
-            0 => 0.0,
-            hidden => gap + more(hidden) + 2.0 * design::XS,
-        };
-        widths.sum::<f32>() + gap * kept.saturating_sub(1) as f32 + more
+    // Where each member ends.
+    let ends = |step: Step| {
+        items.iter().scan(-gap, move |end, item| {
+            *end += gap + item.width(step);
+            Some(*end)
+        })
     };
-    let steps = steps(items.iter().map(|item| item.stats.len()).max().unwrap_or(0));
-    let whole = steps.iter().find(|step| used(**step, items.len()) <= room);
-    if let Some(step) = whole {
-        return (*step, items.len());
+    let all = |step| ends(step).last().unwrap_or_default() <= room;
+    if let Some(step) = fullest(all) {
+        return (step, items.len());
     }
-    let step = steps[steps.len() - 1];
-    let kept = (0..items.len())
-        .rev()
-        .find(|kept| used(step, *kept) <= room);
-    (step, kept.unwrap_or(0))
+    let ends = Vec::from_iter(ends(LEAST));
+    let counts = |kept: usize| gap + more(items.len() - kept) + 2.0 * design::XS;
+    let mut kept = (1..items.len()).rev();
+    let kept = kept.find(|kept| ends[kept - 1] + counts(*kept) <= room);
+    (LEAST, kept.unwrap_or(0))
 }
 
 #[cfg(test)]
@@ -307,8 +317,8 @@ mod tests {
             temp: None,
             full_word: bloodied.then_some(50.0),
             icon_word: bloodied.then_some(12.0),
-            // AC, PP, Ins, DC.
-            stats: vec![34.0, 38.0, 36.0, 32.0],
+            // PP, AC, Ins, DC.
+            stats: vec![38.0, 34.0, 36.0, 32.0],
             ..Default::default()
         }
     }
@@ -324,7 +334,7 @@ mod tests {
 
     /// Where a step stands in the order, fullest first.
     fn level(step: Step) -> usize {
-        steps(4).iter().position(|other| *other == step).unwrap()
+        STEPS.iter().position(|other| *other == step).unwrap()
     }
 
     /// The items that show and `N more` fit the room.
@@ -339,27 +349,34 @@ mod tests {
         shown + count <= width
     }
 
-    /// The optional stats drop first, then the portraits go together, then
-    /// AC. Then first names shorten to an initial, then the state word to its icon.
     #[test]
-    fn no_item_is_cut_off_and_ac_stays_until_the_portraits_have_gone() {
-        let step = |shown, portrait, names, state_word| Step {
-            shown,
-            portrait,
-            names,
-            state_word,
+    fn no_item_is_cut_off_and_passive_perception_goes_last() {
+        let glance = Glance {
+            spell_dc: Some(15),
+            ..Glance::default()
         };
+        let shown = STEPS.map(|step| {
+            let name = match step.names {
+                Names::First => "Iselle",
+                Names::Initial => "I.",
+            };
+            let state = if step.state_word { "Bloodied" } else { "icon" };
+            let stats = glance.stats().into_iter().take(step.shown);
+            let stats = stats.map(|(label, _)| label);
+            let parts = step.portrait.then_some("portrait").into_iter();
+            Vec::from_iter(parts.chain([name, state]).chain(stats)).join(" ")
+        });
         assert_eq!(
-            steps(4),
+            shown,
             [
-                step(4, true, Names::First, true),
-                step(3, true, Names::First, true),
-                step(2, true, Names::First, true),
-                step(1, true, Names::First, true),
-                step(1, false, Names::First, true),
-                step(0, false, Names::First, true),
-                step(0, false, Names::Initial, true),
-                step(0, false, Names::Initial, false),
+                "portrait Iselle Bloodied PP AC Ins DC",
+                "portrait Iselle Bloodied PP AC Ins",
+                "portrait Iselle Bloodied PP AC",
+                "Iselle Bloodied PP AC",
+                "Iselle Bloodied PP",
+                "Iselle icon PP",
+                "I. icon PP",
+                "I. icon",
             ]
         );
         // No item is ever cut off: at every width, the items that show are whole, and a wider

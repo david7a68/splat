@@ -67,7 +67,13 @@ pub(super) fn active(
         Form::Entry => new_entry(root, window, cx),
         Form::Closed => return None,
     };
-    Some(div().pl(S).child(form).into_any_element())
+    let leave = kit::on_window_act(cx, super::dismiss);
+    Some(
+        kit::pane_step::form(Default::default(), leave)
+            .pl(S)
+            .child(form)
+            .into_any_element(),
+    )
 }
 
 pub(super) fn owns_save(root: &SplatRoot) -> bool {
@@ -91,14 +97,11 @@ fn new_entry(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
         }
     };
     let waits = library.edit_blocker().is_some();
+    let taken = library.name_taken(campaigns);
     let places = Library::new_places(campaigns);
     let kinds = NEW_KINDS
         .iter()
         .map(|(kind, word, _)| ((*kind).to_owned(), (*word).to_owned()));
-    let shown = match form.custom_folder() {
-        true => form.folder.to_lowercase(),
-        false => String::new(),
-    };
     let edit = |root: &mut SplatRoot, change: &dyn Fn(&mut NewEntry)| {
         root.app.library.edit_new_entry(|form| change(form));
     };
@@ -106,10 +109,10 @@ fn new_entry(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
         root,
         "library-new-folder",
         &form.folder,
-        shown,
+        library::kind_folder(&form.kind),
         owner
             .as_ref()
-            .and_then(|owner| Some((owner.root()?.to_owned(), Some(form.kind.clone())))),
+            .and_then(|owner| owner.root().map(Path::to_owned)),
         move |root, words| edit(root, &|form| form.set_folder(words)),
         window,
         cx,
@@ -151,15 +154,20 @@ fn new_entry(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
         )
     });
     let folder_help = Some(SharedString::new_static(FOLDER_HELP));
-    let back = waits.then(|| {
+    let instead = if waits {
         let back = |root: &mut SplatRoot| root.app.library.refocus_draft();
-        kit::button::line([quiet(
-            "library-return-to-editor",
-            "Return to editor",
-            back,
-            cx,
-        )])
-    });
+        let id = "library-return-to-editor";
+        Some(quiet(id, "Return to editor", back, cx))
+    } else if taken {
+        // The button goes with the form, so the keyboard goes to the list.
+        let open = |root: &mut SplatRoot| {
+            root.app.library.open_taken(&root.app.campaigns);
+            root.pages.library.to_list = true;
+        };
+        Some(quiet("library-open-taken", "Open it", open, cx))
+    } else {
+        None
+    };
     kit::v_flex()
         .key_context(save::scope(Single::NewEntry))
         .w_full()
@@ -177,19 +185,19 @@ fn new_entry(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
             whole.then(|| kit::help("The campaign already includes every entry in this package.")),
         )
         .child(kit::field("Folder", folder_help, None, folder).pb(XS))
-        .children(back)
-        .child(kit::button::create_actions(cancel, commit, destination))
+        .child(kit::button::create_or(cancel, commit, destination, instead))
         .into_any_element()
 }
 
-/// A folder field with a menu of the folders at `place`. The menu shows those that hold `query`.
+/// A folder field with a menu of the folders at `place`. The menu shows those that hold the words
+/// of the field, and all of them for the `usual` folder.
 #[allow(clippy::too_many_arguments, reason = "one field, two forms")]
 pub(super) fn folder_combo(
     root: &mut SplatRoot,
     id: &'static str,
     value: &str,
-    query: String,
-    place: Option<(PathBuf, Option<String>)>,
+    usual: &'static str,
+    place: Option<PathBuf>,
     set: impl Fn(&mut SplatRoot, &str) + Clone + 'static,
     window: &Window,
     cx: &mut Context<SplatRoot>,
@@ -198,10 +206,10 @@ pub(super) fn folder_combo(
     let kept = &mut root.pages.library.folders;
     let open = kit::menu::is_open(&menu, window, cx);
     match place.filter(|_| open) {
-        Some((at, kind)) => {
-            let key = (id, at, kind);
+        Some(at) => {
+            let key = (id, at, usual);
             if kept.as_ref().is_none_or(|(old, _)| *old != key) {
-                let folders = library::folder_choices(&key.1, key.2.as_deref());
+                let folders = library::folder_choices(&key.1, usual);
                 *kept = Some((key, folders));
             }
         }
@@ -209,7 +217,8 @@ pub(super) fn folder_combo(
     }
     let folders = kept.iter().filter(|((owner, ..), _)| *owner == id);
     let folders = folders.flat_map(|(_, folders)| folders.iter());
-    let folders = folders.filter(|folder| folder.to_lowercase().contains(&query));
+    let query = value.to_lowercase();
+    let folders = folders.filter(|folder| value == usual || folder.to_lowercase().contains(&query));
     let button = kit::Button::quiet(named(format!("{id}-suggest")), "")
         .icon(icons::DOWN)
         .density(Density::Read)

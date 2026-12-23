@@ -127,12 +127,26 @@ fn the_current_match_is_kept_by_what_it_is() {
     state.drawing = reversed;
     state.count(false);
     assert_eq!(state.current, Some(1), "the next document");
-    // Two matches in one drawn row of fields have the place of the row.
+    // Two matches in one drawn row of fields have the place of the row. The number tells them apart
+    // while the parts stay. With another part, it is the first one of the row.
     let row = || part("note", &[4, 4, 20]);
     (state.current, state.held) = (Some(1), None);
-    for (drawing, current) in [(vec![row()], 1), (vec![part("other", &[0]), row()], 2)] {
+    let other = || part("other", &[0, 9]);
+    for (drawing, current) in [
+        (vec![row()], 1),
+        (vec![row()], 1),
+        (vec![other(), row()], 2),
+    ] {
         state.drawing = drawing;
         state.count(false);
-        assert_eq!(state.current, Some(current), "the same words of the row");
+        assert_eq!(state.current, Some(current), "a match in the row");
     }
+    // A number that the page gives is for the text that comes, also when the same parts are there.
+    let note = || part("note", &[4, 20, 40]);
+    state.drawing = vec![other(), note()];
+    state.count(false);
+    (state.current, state.held) = (Some(2), None);
+    state.drawing = vec![part("other", &[0]), note()];
+    state.count(false);
+    assert_eq!(state.current, Some(2), "the number of the page");
 }

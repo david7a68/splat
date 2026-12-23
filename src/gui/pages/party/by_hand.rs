@@ -14,7 +14,7 @@ pub(super) fn add(root: &mut SplatRoot) {
 pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     let save = root.app.party.by_hand.save_state();
     if !root.pages.party.reviewing && save.is_some_and(|save| save.can_save()) {
-        root.app.party.save_character();
+        root.app.party.by_hand.save();
         cx.notify();
     }
 }
@@ -31,7 +31,7 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
     let focus_name = std::mem::take(&mut root.pages.party.focus_name) && new;
     let bar = kit::SaveBar::new("party-hand", "Save character", &save)
         .key(root.pages.save.on_page())
-        .on_save(kit::clicked(cx, |root| root.app.party.save_character()))
+        .on_save(kit::clicked(cx, |root| root.app.party.by_hand.save()))
         .on_discard(kit::clicked(cx, |root| root.app.party.by_hand.discard()));
     let bar = if new {
         bar.on_cancel(kit::clicked(cx, |root| root.app.party.by_hand.cancel()))
@@ -83,6 +83,11 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
         )))
         .size_full()
         .max_w(theme::READER_MEASURE);
+    if new {
+        let leave = kit::on_act(cx, |root| root.app.party.by_hand.cancel());
+        let form = kit::pane_step::form(Default::default(), leave);
+        return Some(form.size_full().child(column).into_any_element());
+    }
     Some(column.into_any_element())
 }
 

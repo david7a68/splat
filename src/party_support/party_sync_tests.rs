@@ -385,7 +385,7 @@ fn cached_sheets_wait_for_a_new_claim_and_ask_to_be_saved_after_it() {
 fn a_change_to_any_member_is_read_twice_whichever_is_selected() {
     let mut reader = Reader::default();
     reader.members = vec![member("12"), member("13"), member("14")];
-    reader.selected = Some("12".into());
+    reader.fresh = Some("12".into());
     reader.note_change("13");
     assert_eq!(reader.due.len(), 2);
     let taken = |reader: &mut Reader| reader.take_changed().into_iter().collect::<Vec<_>>();
@@ -472,7 +472,7 @@ fn stream_driven_refresh_obeys_debounce_and_rate_limits() {
     reader.last_check = Some(now);
     assert!(!reader.wants_refresh(now + Duration::from_secs(15)));
     assert!(reader.wants_refresh(now + SAFETY_READ));
-    reader.select("12".into());
+    reader.keep_fresh("12".into());
     let now = Instant::now();
     assert!(reader.wants_refresh(now));
     reader.last_check = Some(now);

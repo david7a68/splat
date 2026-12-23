@@ -397,9 +397,7 @@ pub(crate) fn open(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    let campaign = root.app.campaigns.active_id();
-    let view = root.app.screen.view(campaign, true, &root.app.screen_kept);
-    let Some(screen::View::Grid(shown)) = view else {
+    let Some(shown) = super::shown(root) else {
         return;
     };
     let mut picker = Picker {

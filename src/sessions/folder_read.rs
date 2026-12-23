@@ -1,12 +1,15 @@
 //! The session folder as Splat last read it: the one owner of that read (`SessionFolder`).
 
+use super::page::plain_words;
 use crate::design::memo::{Changed, Revised};
+use crate::matching::{cut_from, first_found};
 use splat_campaign::file_batch::{Print, owned::Owned};
 use splat_content_ui::session_notes::{
     NOTE_PATHS, Note, note_paths, order_notes, parse_note, unreadable_note,
 };
 use splat_session_records::encounters::{PlanForm, PlannedIn};
 use splat_session_records::stamp::Stamp;
+use std::ops::Range;
 use std::sync::Arc;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -134,35 +137,30 @@ pub(super) fn body_term<'a>(note: &Note, query: &'a str) -> Option<&'a str> {
     splat_content::matching::words(query).find(|word| !label.contains(word))
 }
 
-pub(super) fn matching_line(body: &str, needle: &str) -> Option<(usize, String)> {
-    matching_passage(body, needle, 16)
-}
-
-pub fn matching_passage(body: &str, needle: &str, context: usize) -> Option<(usize, String)> {
-    let mut start = 0;
-    for line in body.split_inclusive('\n') {
-        let lower = line.to_lowercase();
-        if let Some(hit) = lower.find(needle) {
-            let mut offset = 0;
-            let at = line
-                .char_indices()
-                .find_map(|(at, ch)| {
-                    offset += ch.to_lowercase().map(char::len_utf8).sum::<usize>();
-                    (offset > hit).then_some(at)
-                })
-                .unwrap_or(0);
-            let from = line[..at]
-                .char_indices()
-                .rev()
-                .nth(context.saturating_sub(1))
-                .map_or(0, |(at, _)| at);
-            let prefix = if from > 0 { "…" } else { "" };
-            let fragment: String = line[from..].trim().chars().take(120).collect();
-            return Some((start + at, format!("{prefix}{fragment}")));
-        }
-        start += line.len();
-    }
-    None
+/// The first line of `body` that holds `needle`, as its reader sees it and cut at words, with the
+/// bytes of `body` that show the match. When only the target of a link holds the match, the line
+/// names the target too: `Reeds (ferryman)`. A match in a comment gives the words of the comment.
+pub fn excerpt(body: &str, needle: &str) -> Option<(Range<usize>, String)> {
+    let terms = [needle.to_owned()];
+    let hit = first_found(body, &terms)?;
+    let start = body[..hit.start].rfind('\n').map_or(0, |end| end + 1);
+    let end = body[hit.end..].find('\n');
+    let end = end.map_or(body.len(), |end| hit.end + end);
+    // The narrowest row still has room for the match after so few letters.
+    let cut = |words: &str, at| cut_from(words, at, 8, 120);
+    let read = |targets| {
+        let line = plain_words(body, start..end, targets);
+        let found = first_found(&line.shown, &terms)?;
+        Some((line.source(&found), cut(&line.shown, found.start)))
+    };
+    read(false).or_else(|| read(true)).or_else(|| {
+        let from = body[start..hit.start].rfind("<!--");
+        let from = from.map_or(start, |at| start + at + "<!--".len());
+        let to = body[hit.end..end].find("-->");
+        let words = body[from..to.map_or(end, |at| hit.end + at)].trim();
+        let found = first_found(words, &terms)?;
+        Some((hit, cut(words, found.start)))
+    })
 }
 
 impl SessionFolder {
@@ -370,7 +368,8 @@ impl SessionFolder {
         std::iter::once(&note.path)
             .chain(&note.also)
             .find_map(|path| {
-                let (_, line) = matching_line(self.lookup_body(path)?, needle)?;
+                let body = self.lookup_body(path)?;
+                let (_, line) = excerpt(body, needle)?;
                 Some(match path == &note.path {
                     true => line,
                     false => format!("{} · {line}", super::path_name(path)),

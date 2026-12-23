@@ -1,6 +1,7 @@
 //! Glyphs of `assets/fonts/Phosphor-Regular.ttf`, each with its Phosphor name. An icon supports
 //! words. phosphoricons.com gives the code point of a new one.
 
+pub const READ_ALOUD: &str = "\u{E44A}"; // SPEAKER_HIGH
 pub const REFRESH: &str = "\u{E094}"; // ARROWS_CLOCKWISE
 pub const UNDO: &str = "\u{E038}"; // ARROW_COUNTER_CLOCKWISE
 pub const REDO: &str = "\u{E036}"; // ARROW_CLOCKWISE

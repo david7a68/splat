@@ -480,6 +480,18 @@ pub struct Draft {
 }
 
 impl Draft {
+    fn of_new() -> Self {
+        let form = Form {
+            level: "1".into(),
+            ..Form::default()
+        };
+        Self {
+            saved: form.clone(),
+            form,
+            ..Self::default()
+        }
+    }
+
     pub fn id(&self) -> Option<Uuid> {
         self.of.as_ref().map(|(id, ..)| *id)
     }
@@ -508,8 +520,11 @@ pub struct ByHand {
     draft_editor: recovery::Editor,
     root: Option<(Uuid, PathBuf)>,
     read: Revised<Read>,
-    pub selected: Option<Uuid>,
     pub form: Option<Draft>,
+    /// The member whose form a new character replaced. Cancel opens it again.
+    back: Option<Uuid>,
+    /// The member whose form the DM changed, saved or got back, until the party writes the choice.
+    pub(crate) chosen: Option<Uuid>,
     pub acts: Acts<ByHand>,
     portraits_for: Option<(Option<u64>, Revision)>,
 }
@@ -533,9 +548,8 @@ impl ByHand {
             let written = (self.members().iter().find(is_note))
                 .filter(|m| Some(&m.facts) == facts.as_ref() && m.guest == draft.form.guest);
             if let Some(id) = written.map(|member| member.id) {
-                self.select(id);
+                self.open(id);
             } else {
-                self.selected = draft.id();
                 self.form = Some(draft);
             }
         }
@@ -546,7 +560,6 @@ impl ByHand {
         if campaign != self.root {
             self.acts.campaign(campaign.as_ref().map(|(id, _)| *id));
             self.root = campaign;
-            self.selected = None;
             self.form = None;
             self.reload();
         }
@@ -562,14 +575,11 @@ impl ByHand {
             member.portrait = old.and_then(|old| old.portrait.clone());
         }
         self.read.set(read);
-        if let Some(draft) = self.form.as_ref().filter(|draft| !draft.dirty()) {
-            if self.on_disk(draft) != OnDisk::Same
-                && let Some(id) = draft.id()
-            {
-                self.select(id);
-            }
-        } else if self.form.is_none() {
-            self.selected = self.selected.filter(|id| self.member(*id).is_some());
+        if let Some(draft) = self.form.as_ref().filter(|draft| !draft.dirty())
+            && self.on_disk(draft) != OnDisk::Same
+            && let Some(id) = draft.id()
+        {
+            self.open(id);
         }
     }
 
@@ -639,20 +649,13 @@ impl ByHand {
     }
 
     pub fn add(&mut self) {
-        if self.may_leave() {
-            let form = Form {
-                level: "1".into(),
-                ..Form::default()
-            };
-            self.form = Some(Draft {
-                saved: form.clone(),
-                form,
-                ..Draft::default()
-            });
+        if self.may_leave() && self.form.as_ref().is_none_or(|form| form.of.is_some()) {
+            self.back = self.form.take().and_then(|form| form.id());
+            self.form = Some(Draft::of_new());
         }
     }
 
-    pub fn select(&mut self, id: Uuid) {
+    pub fn open(&mut self, id: Uuid) {
         self.form = self.member(id).map(|member| Draft {
             of: Some((id, member.path.clone(), member.text.clone())),
             saved: member.form.clone(),
@@ -660,7 +663,6 @@ impl ByHand {
             locked: member.locked.clone(),
             ..Draft::default()
         });
-        self.selected = self.form.as_ref().map(|_| id);
     }
 
     pub fn edit(&mut self, field: Field, words: &str) {
@@ -675,6 +677,7 @@ impl ByHand {
         if let Some(draft) = &mut self.form {
             change(&mut draft.form);
             draft.error = None;
+            self.chosen = draft.id();
             self.acts.changed(draft.key());
         }
     }
@@ -685,8 +688,8 @@ impl ByHand {
         };
         self.reload();
         match draft.id() {
-            Some(id) => self.select(id),
-            None => self.add(),
+            Some(id) => self.open(id),
+            None => self.form = Some(Draft::of_new()),
         }
         if draft.dirty() {
             let undo = format!("Undo discard {}", draft.saved.name);
@@ -696,8 +699,8 @@ impl ByHand {
                     if hand.dirty() {
                         return Err(SAVE_OR_DISCARD.into());
                     }
-                    hand.selected = draft.id();
                     hand.form = Some(draft.clone());
+                    hand.chosen = draft.id();
                     Ok(())
                 });
         }
@@ -710,7 +713,7 @@ impl ByHand {
         };
         let on_disk = self.on_disk(&old);
         if let (OnDisk::Changed(_), Some(id)) = (on_disk, old.id()) {
-            self.select(id);
+            self.open(id);
         } else {
             old.gone |= on_disk == OnDisk::Gone;
             self.form = Some(old);
@@ -729,18 +732,20 @@ impl ByHand {
         }
     }
 
-    pub fn leave(&mut self) {
-        if self.may_leave() {
+    /// False when the form keeps unsaved values.
+    pub fn leave(&mut self) -> bool {
+        let leave = self.may_leave();
+        if leave {
             self.form = None;
-            self.selected = None;
         }
+        leave
     }
 
     pub fn cancel(&mut self) {
         if self.may_leave() {
             self.form = None;
-            if let Some(id) = self.selected {
-                self.select(id);
+            if let Some(id) = self.back.take() {
+                self.open(id);
             }
         }
     }
@@ -781,7 +786,6 @@ impl ByHand {
         if self.form.as_ref().and_then(Draft::id) == Some(id) {
             self.form = None;
         }
-        self.selected = self.selected.filter(|selected| *selected != id);
         self.reload();
         let words = format!("Deleted “{name}”.");
         let undo = format!("Undo delete {name}");
@@ -820,7 +824,8 @@ impl ByHand {
         match written {
             Ok((entry, _)) => {
                 self.reload();
-                self.select(entry.id);
+                self.open(entry.id);
+                self.chosen = Some(entry.id);
                 if let Some(draft) = &mut self.form {
                     draft.written = true;
                 }

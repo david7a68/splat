@@ -28,7 +28,7 @@ kit::key_table::actions! {
         Concentration [Chord::Alt("c")] => "Mark or clear concentration",
         Cast [Chord::Alt("s")] =>
             "Cast the keyboard row\u{2019}s concentration spell that rolls nothing; again for the next",
-        Absent [Chord::Alt("a")] => "Mark absent or present",
+        Absent [Chord::Alt("a")] => "Mark absent or present. At 0 HP: skip or keep the turns of a monster",
         Effect [Chord::Plain("e")] => "Effect on the keyboard row",
         Hit [Chord::Plain("i")] => "Make the attack a hit",
         Miss [Chord::Plain("m")] => "Make the attack a miss",
@@ -168,6 +168,8 @@ fn take_key(
         } else {
             super::roster::row_menu_id(&p.key)
         };
+        // The menu opens only from a row that is on screen.
+        run.page.scroll = true;
         kit::menu::open_popup(id, window, cx);
     } else if !take(run, action, key, place, free) {
         return;
@@ -214,13 +216,12 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place, free: bool) -> b
     match action {
         RunKey::Escape => {
             if run.page.panel == Panel::Record {
-                run.page.show(Panel::Reference);
-                run.follow_with_keyboard();
+                super::panel::leave(run);
             } else if place == Place::Amount && !run.amount().is_empty() {
                 run.leave_amount();
-            } else if run.page.panel == Panel::Conditions
-                || (run.armed().is_none() && run.page.panel != Panel::Reference)
-            {
+            } else if run.page.panel == Panel::Conditions {
+                super::panel::leave(run);
+            } else if run.armed().is_none() && run.page.panel != Panel::Reference {
                 run.page.show(Panel::Reference);
                 run.page.focus = Some(FocusTarget::Amount);
             } else if run.armed().is_some() {
@@ -256,7 +257,7 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place, free: bool) -> b
         RunKey::TempHp => run.use_amount(Some(Act::TempHp)),
         RunKey::Concentration => run.toggle_concentration(run.key_row()),
         RunKey::Cast => return run.cast_next(run.key_row()),
-        RunKey::Absent => run.toggle_presence(run.key_row()),
+        RunKey::Absent => run.toggle_turns(run.key_row()),
         RunKey::Hit => run.make_it(true),
         RunKey::Miss => run.make_it(false),
         _ => return false,

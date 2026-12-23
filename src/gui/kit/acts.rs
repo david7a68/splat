@@ -10,6 +10,10 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
 };
 
+pub(crate) fn control(id: &str, part: &str, order: crate::design::ResultOrder) -> SharedString {
+    format!("{id}-{part}-{order:?}").into()
+}
+
 /// The refusal of the last act if it did nothing, the newest result, then the older ones under
 /// one closed section.
 pub fn acts<'a, W: ?Sized + 'static>(
@@ -49,7 +53,7 @@ pub fn guarded<'a, W: ?Sized + 'static>(
     let (mut shown, mut older, mut newest) = (Vec::new(), Vec::new(), true);
     for act in acts {
         let order = act.id;
-        let named = |part: &str| SharedString::from(format!("{id}-{part}-{order:?}"));
+        let named = |part: &str| control(id, part, order);
         let refusal = Acts::is_refusal(act);
         // A refusal does not hide the result under it.
         let first =

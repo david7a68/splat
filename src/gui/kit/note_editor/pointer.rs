@@ -70,8 +70,25 @@ impl NoteState {
         !matches!(self.pointer, Pointer::Idle)
     }
 
+    /// A point belongs to the row that is drawn there. The text area of an empty line beside a
+    /// heading is higher than its row, and stands over the rows beside it.
+    pub(super) fn off_open_row(&self, y: Pixels) -> bool {
+        self.probe.open_row().is_some_and(|row| !row.contains(&y))
+    }
+
+    /// The heights at which the text area has the byte.
+    pub(super) fn open_heights(&self, cx: &App) -> Option<Range<Pixels>> {
+        self.model.seat()?;
+        let area = self.input.read(cx).input_bounds();
+        let (top, bottom) = (area.top(), area.bottom());
+        let row = self.probe.open_row().unwrap_or(top..bottom);
+        Some(top.max(row.start)..bottom.min(row.end))
+    }
+
     pub(super) fn in_open_area(&self, position: Point<Pixels>, cx: &App) -> bool {
-        self.model.seat().is_some() && self.input.read(cx).input_bounds().contains(&position)
+        let heights = self.open_heights(cx);
+        let area = self.input.read(cx).input_bounds();
+        heights.is_some_and(|open| open.contains(&position.y)) && area.contains(&position)
     }
 
     fn hit(&self, at: usize) -> Hit {
@@ -84,8 +101,9 @@ impl NoteState {
     fn pointed(&self, position: Point<Pixels>, cx: &App) -> Option<Hit> {
         let (model, input, column) = (&self.model, self.input.read(cx), self.scroll.bounds());
         let area = model.seat().map(|seat| (seat, input.input_bounds()));
-        let open = area.map(|(_, area)| (area.top(), area.bottom()));
-        let (top, bottom) = match (self.probe.document_extent(), open) {
+        let open = self.open_heights(cx);
+        let ends = open.as_ref().map(|open| (open.start, open.end));
+        let (top, bottom) = match (self.probe.document_extent(), ends) {
             (Some(a), Some(b)) => (a.0.min(b.0), a.1.max(b.1)),
             (a, b) => a.or(b)?,
         };
@@ -102,17 +120,17 @@ impl NoteState {
             Some(at) => Some(self.now(at)?.get()),
             None => None,
         };
-        let Some((seat, bounds)) = area else {
+        let Some(((seat, bounds), open)) = area.zip(open) else {
             return drawn.map(|at| self.hit(at));
         };
-        let beside = bounds.top() <= y && y < bounds.bottom();
+        let beside = open.contains(&y);
         if beside && (model.active_cell().is_none() || bounds.contains(&position)) {
             let (offset, line_end) = input.index_for_mouse_position(position);
             let Hit { at, .. } = self.hit(seat.note(model.input_caret(offset)).get());
             return Some(Hit { at, line_end });
         }
         let (start, end) = (seat.start().get(), seat.end().get());
-        Some(self.hit(if y < bounds.top() {
+        Some(self.hit(if y < open.start {
             drawn.map_or(start, |at| at.min(start))
         } else {
             drawn.map_or(end, |at| at.max(end))

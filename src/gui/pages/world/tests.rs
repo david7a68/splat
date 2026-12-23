@@ -6,6 +6,7 @@
 use crate::fixtures::Seed;
 use crate::gui::harness::{self, Query, Shell};
 use crate::gui::kit::{self, probe};
+use crate::gui::theme::{NOTE_MEASURE, Type, TypeFace as _};
 use crate::{
     Page,
     world::{InlineField, page::View},
@@ -168,6 +169,7 @@ fn tab_leaves_a_long_list() {
     let first = probe::unique_name(|name| name.starts_with("Crate 0 · ")).expect("Crate 0's row");
     let row = shell.bounds(&first).expect("the row");
     let height = shell.size().height;
+    shell.click("Search the world");
     for key in ["tab", "shift-tab"] {
         let mut heading = false;
         for _ in 0..12 {
@@ -712,6 +714,13 @@ fn world_long_lists_layout() {
         assert!(!shell.has_target("Where is chart 13?"));
         shell.click_starting("Things to check · ");
         let missing = rows(shell, "Missing ");
+        // The views keep their place when the count comes. New stands at the end of the line.
+        let views = shell.expect_unclipped("Canvases");
+        let count = shell.text_bounds(|text| text.ends_with(" notes")).unwrap();
+        assert!(count.left() > views.right(), "{count:?} after {views:?}");
+        let end = shell.expect_unclipped("Page header").right();
+        let new = shell.expect_unclipped("id:world-new-0").right();
+        assert!((end - px(1.)..=end).contains(&new), "{new} at {end}");
         shell.capture_layout("world-suggestions");
         shell.expect_unclipped("Repair Missing 01 in Trail.md");
         shell.expect_contains("Find Missing 01.");
@@ -825,7 +834,7 @@ fn world_missing_link_repair() {
 fn world_facts_questions_tick_and_undo() {
     let mut shell = world("world-facts", default_size());
     let horn = shell.flat_note("Lore/Horn Rings.md", "splat_type: lore\nsplat_in: ''\nsplat_status: ''\nsplat_part_of: []",
-        "Tieflings wear one ring on their horns for each kept ancestor.\n\n- [ ] Can a horn ring be sold?\n- [x] A horn ring marks an ancestor.\n",
+        "Tieflings wear one ring on their horns for each kept ancestor.\n\n- [ ] Can a horn ring be sold?\n- [ ] Who chooses the ring?\n- [x] A horn ring marks an ancestor.\n",
     );
     shell.reload_index(Some(horn));
     shell.show_note(horn);
@@ -871,6 +880,7 @@ fn world_facts_questions_tick_and_undo() {
         "the box ticks that line of its note"
     );
     shell.reload_index(None);
+    shell.expect_focus(Query::link("Who chooses the ring?"));
     shell.click_starting("Resolved ");
     shell.expect_unclipped("Reopen: Can a horn ring be sold?");
     shell.click_starting("Undo tick “Can a horn ring be sold?”");
@@ -1584,6 +1594,101 @@ fn world_facts_layout() {
     );
 }
 
+/// Where the parts of a note stand: its title, then `PAGE_PARTS`.
+fn note_page(shell: &mut Shell, title: &str) -> Vec<gpui::Bounds<gpui::Pixels>> {
+    let large = Type::Title.line_px();
+    let title = shell.unique_text(|words, at| words == title && at.size.height >= large);
+    let title = title.expect("the title").1;
+    let mut parts = vec![title];
+    for part in PAGE_PARTS {
+        // Other parts of the page quote the note.
+        let of_note = |at: &gpui::Bounds<gpui::Pixels>| {
+            at.top() > title.top() && (at.left() - title.left()).abs() < px(48.0)
+        };
+        let drawn = shell.texts().into_iter();
+        let drawn = drawn.filter(|(words, at)| words.starts_with(part) && of_note(at));
+        let first = drawn.map(|(_, at)| at).min_by_key(|at| at.top());
+        parts.push(first.unwrap_or_else(|| panic!("{part} is drawn")));
+    }
+    parts
+}
+
+/// Two parts of `PAGE` with their headings.
+const PAGE_PARTS: [&str; 5] = [
+    "A walled town",
+    "Rooms",
+    "The gatehouse",
+    "Gate",
+    "Two guards",
+];
+
+/// Each note is one page: the same left edge for its title, its headings and its words, one
+/// measure for prose, headings that stand with their own words, and its connections beside it.
+#[test]
+fn a_note_is_one_page() {
+    use crate::gui::kit::note_editor::tests::{PAGE, note_art};
+    let views = harness::layouts("note-page", Seed::World, |shell| {
+        let _art = note_art(shell, 1600, 700);
+        let place = shell.flat_note("Places/Emberfall.md", "splat_type: location", PAGE);
+        let person = shell.flat_note(
+            "NPCs/Lady Isaura Venn.md",
+            "splat_type: npc\nsplat_in: '[[Emberfall]]'",
+            &PAGE[..PAGE.find("*The harbour*").unwrap()],
+        );
+        shell.show_page(Page::World);
+        shell.reload_index(Some(person));
+        shell.show_note(person);
+        shell.capture_layout("note-page__person");
+        let person = note_page(shell, "Lady Isaura Venn");
+        let connections = shell.text_bounds(|words| words == "Connections");
+        shell.show_note(place);
+        shell.capture_layout("note-page__place");
+        let place = note_page(shell, "Emberfall");
+        // The callout above the picture has two lines, which the edge of the view can cut.
+        let above = shell.text_bounds(|words| words.contains("The key is under"));
+        let picture = above.zip(probe::find_all("The harbour").first().copied());
+        (person, place, connections, picture)
+    });
+    let views = views.map(|view| {
+        let (person, place, connections, picture) = view;
+        let left = person[0].left();
+        for part in person.iter().chain(place) {
+            assert!(
+                (part.left() - left).abs() < px(1.0),
+                "one left edge: {view:?}"
+            );
+        }
+        for words in person[1..].iter().chain(&place[1..]) {
+            assert!(words.size.width <= NOTE_MEASURE, "one measure: {view:?}");
+        }
+        for [over, heading, words] in [[1, 2, 3], [3, 4, 5]] {
+            let above = place[heading].top() - place[over].bottom();
+            let below = place[words].top() - place[heading].bottom();
+            assert!(
+                above > below * 2.0,
+                "a heading stands with its words: {view:?}"
+            );
+        }
+        let beside = connections.is_some_and(|part| part.left() > left + NOTE_MEASURE);
+        let picture = picture.map(|(above, at)| {
+            let blank = at.size.height - at.size.width * (700.0 / 1600.0);
+            assert!(
+                blank.abs() < px(2.0) && at.top() - above.top() < px(76.0),
+                "{view:?}"
+            );
+            at.size.width
+        });
+        (person[1].size.width, beside, picture)
+    });
+    assert!(
+        views.tall.2 > Some(NOTE_MEASURE),
+        "a picture takes the pane: {views:?}"
+    );
+    assert!(views.compact.0 > views.minimum.0 && views.desktop.0 == NOTE_MEASURE);
+    assert!(!views.compact.1 && views.desktop.1, "{views:?}");
+    assert!(views.full_4k.0 == NOTE_MEASURE && views.full_4k.1);
+}
+
 #[test]
 fn plain_world_editor_layout() {
     let views = harness::layout(
@@ -2038,13 +2143,14 @@ fn world_broken_note_repair() {
     assert_eq!(shell.selected_world_note(), Some(id));
 
     let campaign = shell.campaign();
+    let draft = |path: &str| format!("---\nsplat_kind: [\n---\nDraft in {path}.\n");
     for path in ["North/Road.md", "South/Road.md"] {
         let file = campaign.path.join(path);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(file, "---\nsplat_kind: [\n---\n").unwrap();
         shell.update_app(|app| {
             app.world_page.press_repair(&campaign, path);
-            app.world_page.edit_repair(&format!("draft in {path}"));
+            app.world_page.edit_repair(&draft(path));
         });
     }
     shell.click("Library");
@@ -2056,6 +2162,38 @@ fn world_broken_note_repair() {
     shell.expect_unclipped("North/Road.md");
     shell.click("South/Road.md");
     assert!(shell.read_app(|app| app.world_page.repair_open("South/Road.md")));
+    // An editor puts the words of the draft in the file. The draft opens, as a file with no change.
+    let road = "North/Road.md";
+    std::fs::write(campaign.path.join(road), draft(road)).unwrap();
+    shell.click_through(&["2 notes cannot be read", road]);
+    shell.expect_bounds("Repair text", "the pane is not empty");
+    shell.read_app(|app| {
+        let page = &app.world_page;
+        let open = page.open_repair().unwrap();
+        assert_eq!((&*open.path, open.draft.as_str()), (road, &*draft(road)));
+        assert!(!open.dirty(), "the file holds these words");
+        let dirty: Vec<_> = page.dirty_repairs().collect();
+        assert_eq!(dirty, ["South/Road.md"], "the other draft stays");
+    });
+    // A file that is gone cannot open: what is open stays, and the keyboard goes to its row.
+    let gone = campaign.path.join("West/Ford.md");
+    std::fs::create_dir_all(gone.parent().unwrap()).unwrap();
+    std::fs::write(&gone, "---\nsplat_kind: [\n---\n").unwrap();
+    shell.reload_index(None);
+    shell.click("Clear world search");
+    std::fs::remove_file(&gone).unwrap();
+    for open in ["South/Road.md", "Broken · "] {
+        let row = shell.target_starting(open);
+        shell.click(&row);
+        let file = shell.target_starting("West/Ford.md");
+        shell.click(&file);
+        shell.expect_contains("West/Ford.md");
+        shell.press("shift-tab tab");
+        let ring = shell.expect_bounds("Keyboard row", "the keyboard is in the list");
+        let row = shell.expect_unclipped(&row);
+        assert!(row.contains(&ring.center()), "{open}: {row:?} {ring:?}");
+    }
+    shell.expect_world_note(id, "the note stays open");
 }
 
 /// What a picker answers to a typed name.
@@ -4147,6 +4285,34 @@ fn a_session_excerpt_opens_the_actual_occurrence() {
     shell.update_and_notify(|root| root.app.world_page.open_passage(source, Some(stale)));
     shell.settle();
     shell.expect_contains("The passage changed.");
+
+    // Lookup leaves out the line of the template. It read the note before the campaign got another name.
+    let campaign = shell.campaign();
+    let headed = shell.read_app(|app| {
+        let note = app.sessions.gv_selected_note().unwrap();
+        let heading = format!("# Session {}: {}", note.number, note.title);
+        format!("{heading}\n\n{}, {}\n\n{body}", note.date, campaign.name)
+    });
+    shell.click("Session");
+    shell.update_and_notify(|root| {
+        root.app.sessions.gv_note_set(&headed);
+        root.app.sessions.flush();
+    });
+    shell.show_page(Page::World);
+    shell.press("ctrl-k");
+    shell.type_text("foxfireglyph");
+    let words = std::fs::read_to_string(campaign.path.join("Campaign.md")).unwrap();
+    let words = words.replace(&*campaign.name, "Ash Coast");
+    shell.outside_change_of("Campaign.md", words.as_bytes(), |root| {
+        root.app.campaigns.switcher_label() == "Ash Coast"
+    });
+    shell.click("id:lookup-open");
+    shell.settle();
+    let caret = shell.update(|root, _, cx| {
+        let editor = crate::gui::pages::sessions::note::visible_editor(root).unwrap();
+        editor.caret(cx)
+    });
+    assert_eq!(caret, headed.find("foxfireglyph").unwrap());
 }
 
 fn links_to_missing_headings_end_at_once() {
@@ -4187,7 +4353,7 @@ fn world_answers_stay_with_their_questions() {
     shell.click_starting("Questions ·");
     shell.click("Answer Who sent Ira?");
     shell.press("escape");
-    shell.expect_bounds("Answer Who sent Ira?", "Escape closes an empty answer");
+    shell.expect_focus("Answer Who sent Ira?");
     for (question, words) in [
         ("Who sent Ira?", "  The ferryman"),
         ("Has Esen arrived?", "At dusk"),
@@ -4195,11 +4361,15 @@ fn world_answers_stay_with_their_questions() {
         shell.click(&format!("Answer {question}"));
         shell.insert_text(words);
         shell.press("escape");
+        shell.expect_focus(&format!("Save answer to {question}"));
+        shell.press("escape");
+        shell.expect_focus(question);
         shell.expect_unclipped(&format!("Save answer to {question}"));
     }
     shell.expect_no_target("Answer Who sent Ira?", "an answer opens once");
     shell.click("Discard answer to Has Esen arrived?");
     shell.expect_unclipped("Resolve: Has Esen arrived?");
+    shell.expect_focus("Answer Has Esen arrived?");
     shell.click("Undo discard of Has Esen arrived?");
     shell.expect_unclipped("Save answer to Has Esen arrived?");
     shell.show_note(esen);
@@ -4215,6 +4385,7 @@ fn world_answers_stay_with_their_questions() {
     let changed =
         |to: &str| old.replace("- [ ] Who sent Ira?", &format!("From the bridge.\n\n{to}"));
     shell.click_starting("Questions ·");
+    shell.type_in("Filter questions", "Who sent");
     for question in [
         "- [ ] Where is Ira?",
         "- [ ] Who sent Ira?\n- [ ] Who sent Ira?",
@@ -4237,6 +4408,11 @@ fn world_answers_stay_with_their_questions() {
         "the question moved, and its answer goes there",
     );
     shell.reload_index(None);
+    shell.type_text(" Ira");
+    assert_eq!(
+        shell.read_app(|app| app.world_page.at.question_search.clone()),
+        "Who sent Ira"
+    );
     shell.click_starting("Undo answer");
     expect_disk(&path, &changed("- [ ] Who sent Ira?"), "Undo answer");
 }
@@ -4258,12 +4434,26 @@ fn a_thread_draft_belongs_to_its_note() {
         assert!(shell.update_app(|app| app.sessions.gv_start_play(session)));
         (session, session_file(shell))
     };
+    let side = harness::layouts("world-thread-opener", Seed::Campaign, |shell| {
+        let id = shell.flat_note("Ira.md", "splat_type: npc", "");
+        play(shell, "Fog");
+        show(shell, id);
+        shell.scroll_into_view("Add thread…");
+        shell.click("Add thread…");
+        shell.press("escape");
+        shell.expect_focus("Add thread…");
+        shell.capture_layout("world-thread-opener");
+        shell.read(|root| root.pages.world.separate_connections)
+    });
+    assert!(!side.minimum && !side.narrow);
+    assert!(side.desktop && side.tall && side.full_4k);
     let (fog, first) = play(&mut shell, "Fog");
     let first_words = read_note(&first);
     show(&mut shell, ira);
     shell.click("Add thread…");
-    shell.press("escape");
+    shell.press("tab escape");
     shell.expect_no_target("Thread", "Escape closes an untouched thread");
+    shell.expect_focus("Add thread…");
     shell.click("Add thread…");
     let thread = "[[Ira]] owes a chart.";
     shell.replace_in("Thread", thread);

@@ -130,9 +130,11 @@ pub(super) fn render(
     let item = &index.items[at];
     let file = NoteFile::of(&item.entry);
     let texts = root.app.world_notes.texts();
+    // The preview has the lines of the editor, which keeps the room of its scroll bar.
+    let (width, height) = (room.0 - theme::SCROLL_BAR_WIDTH, room.1);
     if !super::editing(root, card) {
         let held = texts.held_view(&campaign, &file);
-        return preview(item, held.as_ref(), room, hits, window);
+        return preview(item, held.as_ref(), (width, height), hits, window);
     }
     if !crate::world::edit::editable_text(item, &index) {
         return kit::secondary_text("Open World to check this note.").into_any_element();
@@ -161,6 +163,8 @@ pub(super) fn render(
     .name("Canvas note text")
     .handle(&handle)
     .fill()
+    .marked_by_caller()
+    .measure(width)
     .document(file.clone())
     .file(std::path::Path::new(file.path()))
     .entry(item.entry.name.clone())
@@ -238,7 +242,12 @@ fn editor(
         handle.set_caret(at, window, cx);
     }
     // A new note waits for the index. The DM can write somewhere else by then.
-    if !new || root.focus.is_focused(window) {
+    if !new
+        || state
+            .board_focus
+            .as_ref()
+            .is_some_and(|board| board.is_focused(window))
+    {
         handle.focus(window, cx);
     }
     if new && !view.words.is_empty() {

@@ -116,7 +116,6 @@ const RULES: &[Rule] = &[
             "Markdown",
             "NoteEditor",
             "EntryView",
-            "SectionLook",
             "ruled_heading",
             "Prose",
             "ProseCompact",

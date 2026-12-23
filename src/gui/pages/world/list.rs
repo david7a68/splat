@@ -42,11 +42,19 @@ enum Flat {
 }
 
 impl Flat {
+    fn check_id(title: &str) -> String {
+        format!("check:{title}")
+    }
+
+    fn file_id(path: &str) -> String {
+        format!("file:{path}")
+    }
+
     fn id(&self) -> Option<SharedString> {
         match self {
-            Self::Check(_, title, _) => Some(format!("check:{title}").into()),
+            Self::Check(_, title, _) => Some(Self::check_id(title).into()),
             Self::Note { id, .. } => Some(id.to_string().into()),
-            Self::File { path, .. } => Some(format!("file:{path}").into()),
+            Self::File { path, .. } => Some(Self::file_id(path).into()),
             _ => None,
         }
     }
@@ -143,7 +151,7 @@ pub(super) struct ListCache {
     key: Option<Key>,
     rows: Rc<Rows>,
     state: ListState,
-    keys: kit::KeyList,
+    pub(super) keys: kit::KeyList,
 }
 
 impl ListCache {
@@ -325,6 +333,7 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    kit::pane_step::home(root.pages.world.list.keys.focus_handle(cx), window, cx);
     let reveal = root.app.world_page.take_reveal(index);
     let page = &root.app.world_page;
     let (layout, search, filter) = (
@@ -356,19 +365,14 @@ pub(super) fn render(
     root.pages
         .lists
         .measured(&place, &state, changed, rows.all.iter().map(Flat::key));
-    if let Some(at) = reveal.and_then(|id| rows.row_of(&id.to_string())) {
-        let keys = keys(count);
-        if keys.active(root).is_some() {
-            keys.set_active(root, at);
-        } else {
-            state.scroll_to_reveal_item(at);
-        }
-    }
     if query_changed {
         root.pages.world.list.keys.reset();
     }
     let searching = !search.trim().is_empty();
-    if searching && (query_changed || changed && root.pages.world.list.keys.suggested()) {
+    if let Some(at) = reveal.and_then(|id| rows.row_of(&id.to_string())) {
+        keys(count).track_active(root, at);
+        state.scroll_to_reveal_item(at);
+    } else if searching && (query_changed || changed && root.pages.world.list.keys.suggested()) {
         if query_changed {
             state.scroll_to(gpui::ListOffset {
                 item_ix: 0,
@@ -418,6 +422,14 @@ pub(super) fn render(
     } else {
         filter_bar
     };
+    let open = open.or_else(|| {
+        if let Some(repair) = page.open_repair() {
+            return Some(Flat::file_id(&repair.path));
+        }
+        let checks = &root.pages.world.list.key.as_ref()?.checks;
+        let (_, title, _) = checks.iter().find(|(view, ..)| *view == page.view())?;
+        Some(Flat::check_id(title))
+    });
     let mut keys = keys(count).start_at(open);
     if page.tree_shown() {
         keys = keys.tree(tree_node, |root, at, open| {
@@ -616,8 +628,9 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
             let rows = root.pages.world.list.rows.clone();
             let (Some(flat), Some((campaign, index))) = (rows.all.get(at), super::world(root))
             else {
-                return;
+                return false;
             };
+            cx.notify();
             let page = &mut root.app.world_page;
             match flat {
                 Flat::Check(view, ..) => page.open_view(*view),
@@ -628,10 +641,10 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
                     });
                     page.open_passage(*id, target);
                 }
-                Flat::File { path, .. } => page.press_repair(&campaign, path),
-                _ => return,
+                Flat::File { path, .. } => return page.press_repair(&campaign, path),
+                _ => return false,
             }
-            cx.notify();
+            true
         },
     )
     .rows(

@@ -109,11 +109,11 @@ impl Party {
     }
 
     pub fn selected_owner(&self) -> Option<SheetOwner> {
-        SheetOwner::of(&self.reader, self.reader.selected.as_deref()?)
+        SheetOwner::of(&self.reader, self.selected_sheet()?)
     }
 
     pub fn combat(&self) -> Option<&CombatSync> {
-        self.combat_for(self.reader.selected.as_deref()?)
+        self.combat_for(self.selected_sheet()?)
     }
 
     pub fn combat_for(&self, id: &str) -> Option<&CombatSync> {
@@ -123,7 +123,7 @@ impl Party {
 
     /// For the DM's next act on this sheet, which ends the result of the last.
     pub fn editor_mut(&mut self, owner: SheetOwner) -> Option<&mut CombatSync> {
-        if self.selected_owner() != Some(owner) || self.by_hand.form.is_some() {
+        if self.selected_owner() != Some(owner) {
             return None;
         }
         self.acts.changed(owner.object());
@@ -171,7 +171,8 @@ impl Party {
         session: Option<Session>,
         visible: bool,
     ) -> bool {
-        let selected = self.selected_owner();
+        let fresh = self.reader.fresh();
+        let selected = fresh.and_then(|id| SheetOwner::of(&self.reader, id));
         let selected = selected.filter(|owner| owner.available(&self.reader));
         if let Some(owner) = selected {
             let id = owner.character.to_string();
@@ -257,9 +258,7 @@ impl Party {
     }
 
     pub fn needs_sheet_review(&self) -> bool {
-        let selected = self
-            .selected_owner()
-            .filter(|_| self.by_hand.form.is_none());
+        let selected = self.selected_owner();
         self.linked.iter().any(|(owner, sheet)| {
             let shown = Some(*owner) == selected && sheet.sync.state() == SyncState::Pending;
             sheet.sync.pending_changes() && !shown

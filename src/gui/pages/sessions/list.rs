@@ -3,9 +3,18 @@
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::sessions::page::{ListModel, play::Stage};
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Pixels, Styled, div, prelude::*};
+use gpui::{
+    AnyElement, Context, IntoElement, ParentElement, Pixels, Styled, Window, div, prelude::*,
+};
 use std::ops::Range;
 use theme::{Density, M, S, Type, XS, colors};
+
+const CONTEXT: &str = "SessionList";
+
+pub(super) fn has_keyboard(window: &Window) -> bool {
+    let stack = window.context_stack();
+    stack.iter().any(|context| context.contains(CONTEXT))
+}
 
 fn row_height() -> Pixels {
     Density::Glance.control() + S
@@ -32,15 +41,19 @@ fn keys(
         10,
         |root: &mut SplatRoot| &mut root.pages.sessions.list_keys,
         move |root: &mut SplatRoot, row, _, cx| {
-            if let Some(id) = root.app.sessions.gv_list_id(&acted, row) {
-                super::choose_draft(root, id);
-                let words = root.app.sessions.list_search.clone();
-                root.app.sessions.gv_show_match(id, &words);
-                if temporary && root.app.sessions.gv_selected() == Some(id) {
-                    root.app.sessions.gv_hide_panel();
-                }
-            }
             cx.notify();
+            let Some(id) = root.app.sessions.gv_list_id(&acted, row) else {
+                return false;
+            };
+            super::choose_draft(root, id);
+            let words = root.app.sessions.list_search.clone();
+            root.app.sessions.gv_show_match(id, &words);
+            let taken = root.app.sessions.gv_selected() == Some(id);
+            if temporary && taken {
+                root.app.sessions.gv_hide_panel();
+                root.app.sessions.gv_focus_words();
+            }
+            taken
         },
     )
     .start_at(open)
@@ -85,6 +98,7 @@ fn keys(
 fn search(
     root: &mut SplatRoot,
     keys: &kit::Keys<SplatRoot>,
+    opens: bool,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let words = root.app.sessions.list_search.clone();
@@ -99,8 +113,21 @@ fn search(
             root.pages.sessions.list_keys.reset();
         },
     )
-    .clearable("session-search-clear", "Clear session search");
-    div().pb(XS).child(keys.field(field, cx)).into_any_element()
+    .clearable("session-search-clear", "Clear session search")
+    .focus_selected(opens);
+    let new = kit::Button::secondary("session-list-new", "New")
+        .opens_form()
+        .name("New session")
+        .icon(icons::ADD)
+        .hint("New session (Ctrl+N)")
+        .blocked(super::busy(root))
+        .on_click(kit::clicked(cx, super::new_item));
+    kit::h_flex()
+        .gap(S)
+        .pb(XS)
+        .child(keys.field(field, cx).flex_1().min_w_0())
+        .child(new)
+        .into_any_element()
 }
 
 fn row(
@@ -114,28 +141,21 @@ fn row(
     let locked = super::locked(root);
     let note = &sessions.gv_notes()[model.rows[at]];
     let id = note.id;
-    // Most rows of a long list were played. Only the others say where they stand.
-    let stage = sessions.stage(id, &root.app.timeline);
-    let stage = stage.filter(|stage| *stage != Stage::Played);
+    let stage = sessions.row_stage(id, &root.app.timeline);
     let selected = sessions.gv_selected() == Some(id);
     let (file, excerpt) = sessions.list_facts(model, at);
     let status = sessions.list_status(id);
     let small = |words| kit::text::one_line(Type::Small, c.muted, words).min_w_0();
     let mut spoken = note.date.clone();
-    if let Some(file) = &file {
-        spoken.push_str(&format!(" · {file}"));
-    }
+    // The date stays in each row, also in one that shows a match.
     let mut detail = kit::flex_row()
         .items_baseline()
         .gap_x(XS)
         .min_w_0()
         .overflow_hidden()
         .whitespace_nowrap()
-        .child(small(excerpt.clone().unwrap_or_else(|| spoken.clone())));
+        .child(small(note.date.clone()).flex_none());
     let dot = || kit::text(Type::Small, c.muted, "·").flex_none();
-    if let Some(excerpt) = excerpt {
-        spoken.push_str(&format!(" · {excerpt}"));
-    }
     if let Some(clip) = status {
         let look = super::clip_status(clip);
         detail = detail
@@ -151,11 +171,17 @@ fn row(
         detail = detail.child(dot()).child(small(word).flex_none());
         spoken.push_str(&format!(" · {}", stage.word()));
     }
+    let terms = crate::matching::search_terms(&sessions.list_search, false);
+    for words in [file, excerpt].into_iter().flatten() {
+        spoken.push_str(&format!(" · {words}"));
+        let words = kit::marked(Type::Small, c.muted, words, &terms).min_w_0();
+        detail = detail.child(dot()).child(words);
+    }
     let mut name = format!("{} · {spoken}", note.label());
     if let Some(why) = locked {
         name.push_str(&format!(" · {why}"));
     }
-    let title = kit::list::title(note.label(), selected, &[]);
+    let title = kit::list::title(note.label(), selected, &terms);
     let unsaved = sessions.unsaved_note();
     let item = kit::Row::new(super::id(format!("session-row-{id}")), name.clone())
         .height(row_height())
@@ -183,7 +209,8 @@ pub(super) fn render(
     let c = colors();
     let model = root.app.sessions.gv_list();
     let keys = keys(root, &model, temporary);
-    let search = search(root, &keys, cx);
+    let opens = std::mem::take(&mut root.pages.sessions.list_opens);
+    let search = search(root, &keys, opens, cx);
     let body = if model.rows.is_empty() {
         kit::text(Type::Body, c.muted, crate::design::no_matches("sessions"))
             .py(XS)
@@ -199,6 +226,9 @@ pub(super) fn render(
                 .gv_list_id(&model, at)
                 .map(|id| kit::RowKey::of(&id))
         });
+        if opens && let Some(open) = sessions.gv_list_selected(&model) {
+            keys.set_active(root, open);
+        }
         let rows_model = std::rc::Rc::clone(&model);
         let row_keys = keys.clone();
         let rows = cx.processor(move |root: &mut SplatRoot, range: Range<usize>, _, cx| {
@@ -209,6 +239,7 @@ pub(super) fn render(
         kit::target(div().flex_1().min_h_0().child(list), "id:session-list-keys").into_any_element()
     };
     kit::v_flex()
+        .key_context(CONTEXT)
         .size_full()
         .child(search)
         .child(body)

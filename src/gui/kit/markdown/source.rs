@@ -1,7 +1,7 @@
 //! Where the drawn words come from in the source, and where the last frame drew them.
 use super::found::{Match, Place, exact_source};
-use super::placed::Layout;
-use super::rows::Row;
+use super::placed::{Heights, Layout};
+use super::rows::{self, Row};
 use super::{Block, DrawnRow, words::Line};
 use crate::gui::kit::{self, spelling};
 use crate::gui::theme::{Type, XS};
@@ -62,10 +62,7 @@ impl Map {
 
     /// The source byte at shown byte `at`, for the words on its left or on its right.
     pub fn at(&self, at: usize, left: bool) -> Option<usize> {
-        let before = |s: &Stretch| s.shown.end < at || (!left && s.shown.end == at);
-        let next = self.stretches.partition_point(before);
-        let stretch = self.stretches.get(next).or(self.stretches.last())?;
-        let offset = at.clamp(stretch.shown.start, stretch.shown.end) - stretch.shown.start;
+        let (stretch, offset) = self.stretch(at, left)?;
         Some(if stretch.exact {
             stretch.source.start + offset
         } else if offset * 2 < stretch.shown.len() {
@@ -73,6 +70,21 @@ impl Map {
         } else {
             stretch.source.end
         })
+    }
+
+    /// Where the words from shown byte `at` start in the source. A name that the note does not hold,
+    /// such as the label of a link to a session, starts where its link starts.
+    pub fn start(&self, at: usize) -> Option<usize> {
+        let (stretch, offset) = self.stretch(at, false)?;
+        Some(stretch.source.start + if stretch.exact { offset } else { 0 })
+    }
+
+    fn stretch(&self, at: usize, left: bool) -> Option<(&Stretch, usize)> {
+        let before = |s: &Stretch| s.shown.end < at || (!left && s.shown.end == at);
+        let next = self.stretches.partition_point(before);
+        let stretch = self.stretches.get(next).or(self.stretches.last())?;
+        let offset = at.clamp(stretch.shown.start, stretch.shown.end) - stretch.shown.start;
+        Some((stretch, offset))
     }
 
     fn shown(&self, at: usize) -> Option<usize> {
@@ -272,6 +284,7 @@ pub(super) struct Placement {
     pub settled: bool,
     pub layout: Rc<Layout>,
     pub rows: Rc<Vec<Row>>,
+    pub heights: Rc<RefCell<Heights>>,
 }
 
 #[derive(Default)]
@@ -449,6 +462,24 @@ impl Presses {
         let placement = self.placement.borrow();
         let placement = placement.as_ref()?;
         Some((placement.top, placement.bottom))
+    }
+
+    /// Where the row of the open block is.
+    pub fn open_row(&self) -> Option<Range<Pixels>> {
+        let placement = self.placement.borrow();
+        let Placement { top, layout, .. } = placement.as_ref()?;
+        let row = layout.open_row()?;
+        Some(*top + row.start..*top + row.end)
+    }
+
+    /// The height that the rows of `open` have as rows of their own. `None`: it is one row, or a
+    /// height is not known.
+    pub fn apart(&self, open: &Range<usize>) -> Option<Pixels> {
+        let placement = self.placement.borrow();
+        let Placement { rows, heights, .. } = placement.as_ref()?;
+        let first = rows::containing(rows, 0..rows.len(), open.start)?;
+        let covered = first..rows::first_from(rows, open.end);
+        (covered.len() > 1).then(|| heights.borrow_mut().apart(covered))?
     }
 
     fn rows(&self, hit: &Hit) -> Vec<DrawnRow> {

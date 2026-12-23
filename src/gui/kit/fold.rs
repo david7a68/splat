@@ -32,24 +32,6 @@ fn row(press: &Press, open: bool, slot: Pixels) -> Stateful<Div> {
         .child(arrow)
 }
 
-pub(super) fn title(words: AnyElement, toggle: Option<(Pixels, AnyElement)>) -> AnyElement {
-    div()
-        .relative()
-        .w_full()
-        .pl(MIN_TARGET)
-        .child(words)
-        .when_some(toggle, |row, (line, control)| {
-            row.child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top((line - MIN_TARGET) / 2.0)
-                    .child(control),
-            )
-        })
-        .into_any_element()
-}
-
 type OnToggle = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
 
 #[derive(IntoElement)]
