@@ -1612,12 +1612,17 @@ fn templates_keep_their_words() {
     shell.type_text("Mist.");
     std::fs::write(&path, "Another version.\n").unwrap();
     shell.press("ctrl-s");
-    for pressed in ["Travel", "Downtime"] {
+    // The form of a new template waits behind it, and changes nothing.
+    for (key, pressed) in [("end", "Travel"), ("end", "Downtime"), ("ctrl-n", "Travel")] {
         shell.click(&row("Downtime"));
-        shell.press("end");
+        shell.press(key);
         shell.click(&row(pressed));
+        shell.press("shift-tab tab");
+        let ring = shell.expect_bounds("Keyboard row", "the list has the keyboard");
+        let open = shell.expect_bounds(&row("Downtime"), "the open template");
+        assert!(open.contains(&ring.center()), "{key} {pressed}: {ring:?}");
         shell.press("delete");
-        assert!(path.with_file_name("Travel.md").exists(), "{pressed}");
+        assert!(path.with_file_name("Travel.md").exists(), "{key} {pressed}");
         shell.expect_contains("“Downtime” has words that are not saved.");
     }
     shell.click(crate::design::OVERWRITE_DRAFT);

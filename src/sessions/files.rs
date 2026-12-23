@@ -510,9 +510,10 @@ impl Sessions {
     }
 
     pub fn gv_new_template_open(&self) -> bool {
-        self.new_template.is_some()
+        self.gv_new_template_name().is_some()
     }
 
+    /// The name in the form, while the page shows the form.
     pub fn gv_new_template_name(&self) -> Option<&str> {
         let locked = self.template_draft.as_ref().is_some_and(Draft::locks);
         self.new_template.as_deref().filter(|_| !locked)

@@ -2027,6 +2027,14 @@ fn world_broken_note_repair() {
     std::fs::write(campaign.path.join(road), draft(road)).unwrap();
     shell.click_through(&["2 notes cannot be read", road]);
     shell.expect_bounds("Repair text", "the pane is not empty");
+    shell.read_app(|app| {
+        let page = &app.world_page;
+        let open = page.open_repair().unwrap();
+        assert_eq!((&*open.path, open.draft.as_str()), (road, &*draft(road)));
+        assert!(!open.dirty(), "the file holds these words");
+        let dirty: Vec<_> = page.dirty_repairs().collect();
+        assert_eq!(dirty, ["South/Road.md"], "the other draft stays");
+    });
     // A file that is gone cannot open: what is open stays, and the keyboard goes to its row.
     let gone = campaign.path.join("West/Ford.md");
     std::fs::create_dir_all(gone.parent().unwrap()).unwrap();

@@ -1367,6 +1367,26 @@ fn every_way_to_a_member_makes_it_current() {
     shell.expect_member(&ana, "the mark waits for Enter");
     shell.press("enter");
     shell.expect_member(&bex, "Enter opens the row of the keyboard");
+    // The form of a new character has no row. After a refused press the keyboard follows the
+    // pressed member, also when another name moves the rows.
+    shell.click(&format!("id:party-member-{ana}"));
+    shell.click("New character…");
+    shell.type_text("Cid Hand");
+    shell.click(&format!("id:party-member-{bex}"));
+    let typed = shell.read_app(|app| app.party.by_hand.form.as_ref().unwrap().form.name.clone());
+    assert_eq!(typed, "Cid Hand", "the form holds the page");
+    let path = "Characters/Ana Hand.md";
+    let note = std::fs::read_to_string(shell.campaign().path.join(path)).unwrap();
+    let renamed = note.replace("Ana Hand", "Zoe Hand");
+    shell.outside_change_of(path, renamed.as_bytes(), |root| {
+        let members = root.app.party.by_hand.members().iter();
+        members
+            .last()
+            .is_some_and(|member| member.facts.name == "Zoe Hand")
+    });
+    shell.press("shift-tab tab");
+    keyboard_on(&mut shell, &bex, "a refused press with no open row");
+    shell.click("id:party-hand-discard");
     shell.update_app(|app| app.sessions.party_bar = Some(true));
     shell.press("ctrl-k");
     let members = shell.read_app(|app| {
