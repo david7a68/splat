@@ -61,8 +61,7 @@ pub(super) enum Key {
     Tab(bool),
 }
 
-pub(super) const KEEPS_MARK: &str =
-    "This list mark must stay. Other lines would change without it.";
+pub(super) const KEEPS_MARK: &str = "This mark must stay. Other lines would change without it.";
 pub(super) const KEEPS_LEVEL: &str =
     "This item must stay at its level. Other lines would change with it.";
 
@@ -116,7 +115,7 @@ impl Ed<'_, '_> {
             }
             Key::Edge(toward, reach, over) => self.dm(|model| edge(model, toward, reach, over)),
             Key::Backspace(reach) => {
-                if self.dm(|model| model.at_mark()) {
+                if self.dm(|model| model.takes_mark()) {
                     // The letters of a hidden mark never go one by one.
                     self.markdown_key(MarkdownKey::Unmark);
                     return true;

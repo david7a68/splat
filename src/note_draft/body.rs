@@ -5,7 +5,7 @@ use crate::design::text_draft::TextDraft;
 use crate::note_editor::folds::FoldOwner;
 use crate::note_editor::history::{
     Applied, BodyRevision, Change, Edit, Joining, Logged, Open, Place, Placement, Snapshot, Step,
-    changes_between,
+    changes_between, changes_of_key,
 };
 use crate::note_editor::{Selection, floor_boundary, normalise_line_endings, normalised_at};
 use std::ops::Range;
@@ -167,11 +167,7 @@ impl NoteBody {
         if edit.joining == Joining::Task && old == new {
             return applied;
         }
-        let change = Change {
-            at,
-            old: old.len(),
-            new: new.len(),
-        };
+        let changes = changes_at(at, &old, &new);
         self.text
             .edit(|words| words.replace_range(edit.range, &new));
         let place = |selection| {
@@ -193,7 +189,7 @@ impl NoteBody {
             edit.joining,
         );
         let stated = after.filter(|_| behind || restated);
-        self.wrote(vec![change], stated, false);
+        self.wrote(changes, stated, false);
         Applied {
             revision: self.revision,
             carried: behind || restated,
@@ -292,25 +288,32 @@ impl NoteBody {
         } else {
             (&step.old, &step.new, step.after)
         };
-        let change = Change {
-            at: step.at,
-            old: now.len(),
-            new: then.len(),
-        };
+        let changes = changes_at(step.at, now, then);
         self.text
-            .edit(|words| words.replace_range(change.at..change.at + change.old, then));
+            .edit(|words| words.replace_range(step.at..step.at + now.len(), then));
         let place = place.map(|place| Placement {
             selection: place.selection.clipped(&self.text),
             ..place
         });
         to.push(step);
-        self.wrote(vec![change], place, true);
+        self.wrote(changes, place, true);
         true
     }
 
     pub fn into_string(self) -> String {
         self.text.into_string()
     }
+}
+
+/// What an edit changes, for the carets of the other views: only the words that differ.
+fn changes_at(at: usize, old: &str, new: &str) -> Vec<Change> {
+    if old == new {
+        let (old, new) = (old.len(), new.len());
+        return vec![Change { at, old, new }];
+    }
+    let mut changes = changes_of_key(old, new);
+    changes.iter_mut().for_each(|change| change.at += at);
+    changes
 }
 
 /// A copy is another document at the same revision, with the same history and its own folds.

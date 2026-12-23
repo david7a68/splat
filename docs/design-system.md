@@ -3202,9 +3202,12 @@ selection and the scroll position. Source has no previews; it uses the Reader's 
   Shift+Enter is always a plain line break.
 - Words typed on the line under a list, a quote or a table are a paragraph: a blank line goes in with the first
   letter. A line that starts as a new item, quote or table row goes on with the block.
-- Backspace at the first letter of an item takes the task box away, then moves the item one level out, then makes it
-  a paragraph. An item that cannot move out becomes a paragraph where it is. When other lines would change with it,
-  nothing changes, and the editor says so. Backspace never takes one letter of a hidden mark.
+- Backspace at the first letter of a block takes the mark of that block, the innermost one first. A heading becomes a
+  paragraph. A quote or a callout loses one level on all its lines, and its words stay in place. An item loses the task
+  box, then moves one level out, then becomes a paragraph. An item that cannot move out becomes a paragraph where it
+  is. When other lines would change with it, nothing changes, and the editor says so. On a later line of a quote,
+  Backspace joins the line to the one above. In a panel that shows one part of the note, the heading that makes the part
+  keeps its mark. Backspace never takes one letter of a hidden mark.
 - Tab and Shift+Tab in a list item move it one level in or out, with all that it holds. An item that moves out takes
   the next items of its list as its own. When a paragraph would change with it, nothing changes, and the editor says
   so. Elsewhere the two keys move the keyboard on. Escape, then Tab, leaves the note from a list too. Ctrl+] and
@@ -3224,7 +3227,8 @@ selection and the scroll position. Source has no previews; it uses the Reader's 
 
 A key that adds, moves or takes away marks acts only when the note then shows the same words, and each block that
 the DM did not select keeps its kind, level, parent, number and style. An item that begins a list keeps the number
-that it had. Only Shift+Tab changes other items: the next ones become children of the item that moves out.
+that it had. Shift+Tab also changes other items: the next ones become children of the item that moves out. Backspace
+at a quote changes all blocks in that quote.
 `splat_content_ui::note_editor::reader` owns this rule. When a key would break it, nothing changes, and the editor
 says why.
 
