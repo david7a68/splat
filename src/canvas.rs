@@ -728,7 +728,11 @@ impl Board {
     }
 
     pub fn card(&self, id: &str) -> Option<&Card> {
-        Some(&self.layout.cards[*self.layout.positions.get(id)?])
+        Some(&self.layout.cards[self.card_index(id)?])
+    }
+
+    pub fn card_index(&self, id: &str) -> Option<usize> {
+        self.layout.positions.get(id).copied()
     }
 
     pub fn edges(&self) -> &[Edge] {
@@ -758,14 +762,9 @@ impl Board {
 
     fn record(&mut self, act: FileAct, (did, verb): (&str, &str), object: &str) {
         self.receipt = Receipt::watch(&self.path);
-        let more = if (verb, object) == ("add", "card") {
-            " Undo keeps the note."
-        } else {
-            ""
-        };
         self.wrote = Some(Wrote {
             act: Arc::new(act),
-            words: format!("{did} {object}.{more}"),
+            words: format!("{did} {object}."),
             undo: format!("Undo {verb} {object}"),
         });
     }
@@ -899,6 +898,19 @@ impl Board {
                 None => {
                     node.as_object_mut().unwrap().remove("color");
                 }
+            });
+        })
+    }
+
+    pub fn resize(&mut self, id: &str, size: (i32, i32)) -> Result<(), String> {
+        let card = self.require(id)?;
+        if size == (card.width, card.height) {
+            return Ok(());
+        }
+        self.change(("Resized", "resize"), "card", |file| {
+            item(&mut file.nodes, id).edit(|node| {
+                node["width"] = size.0.into();
+                node["height"] = size.1.into();
             });
         })
     }

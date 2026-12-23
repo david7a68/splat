@@ -355,20 +355,24 @@ fn copy(
 pub(super) fn card_menu(
     root: &SplatRoot,
     menu: gpui::ElementId,
-    id: &str,
+    card: &Card,
     revision: Revision,
-    actions: impl Iterator<Item = kit::MenuItem>,
+    actions: Vec<kit::MenuItem>,
+    links: impl Iterator<Item = kit::MenuItem>,
     cx: &Context<SplatRoot>,
 ) -> kit::LayerMenu {
     let mut layer = kit::LayerMenu::new(menu);
+    for action in actions { layer = layer.item(action); }
+    let id = &card.id;
     let owner = Subject::current(root, id);
-    if board(root).and_then(|b| b.card(id)).is_some_and(Card::note) {
+    if card.note() {
         for (what, label, icon) in [
             (CopyNote::Words, "Copy note", icons::COPY),
             (CopyNote::File, "Copy note file", icons::DOCUMENT),
             (CopyNote::Link, "Copy note link", icons::LINK),
         ] {
             let item = kit::MenuItem::new(label).icon(icon);
+            let item = if matches!(what, CopyNote::Words) {item.rule_before()} else {item};
             layer = layer.item(match owner.clone() {
                 Some(owner) => item.on_click(cx.listener(move |root, _, window, cx| {
                     match copy(what, root, &owner, window, cx) {
@@ -381,14 +385,15 @@ pub(super) fn card_menu(
             });
         }
     }
-    for action in actions {
-        layer = layer.item(action);
+    for link in links {
+        layer = layer.item(link);
     }
     let label = removal(root, id).unwrap_or_else(|| REMOVE.to_owned());
     let id = id.to_owned();
     let click = kit::clicked(cx, move |root| remove(root, &id, revision));
     layer.item(
         kit::MenuItem::new(label)
+            .key("Delete")
             .removal()
             .rule_before()
             .on_click(click),
@@ -449,6 +454,27 @@ fn card_picker(root: &SplatRoot, picking: bool, cx: &mut Context<SplatRoot>) -> 
         })
 }
 
+/// Only the current step of this canvas can move out of the footer.
+/// An edited note loses its creation result, leaving the placement Undo.
+fn compact(root: &SplatRoot) -> Option<(crate::design::ResultOrder, Option<String>)> {
+    let state = &root.pages.canvas;
+    let tab = state.tab()?;
+    let (id, display) = tab.compact?;
+    let act = state.active.acts.of(tab.key())?;
+    if act.id != id || act.refused.is_some() || tab.acted != Some(tab.board.revision()) {
+        return None;
+    }
+    match display {
+        super::Compact::Move => Some((id, Some(act.undo.clone()?))),
+        super::Compact::Created(note, creation) => {
+            let at = super::resolved(root, selected(root)?)?;
+            let open = root.app.lookup.index()?.items[at].entry.id;
+            let files = &root.app.world_page.files;
+            (note == open && files.acts.newest_first().any(|act| act.id == creation)).then_some((id, None))
+        }
+    }
+}
+
 fn card_controls(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let picking = super::connect_mode(root);
     let searching = matches!(root.pages.canvas.mode, Mode::Search(..));
@@ -470,7 +496,15 @@ fn card_controls(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElemen
     if tab.is_none_or(|tab| tab.board.cards().is_empty()) {
         return row.into_any_element();
     }
-    row.child(card_picker(root, picking, cx)).into_any_element()
+    row = row.child(card_picker(root, picking, cx));
+    if let Some((id, Some(label))) = compact(root) {
+        let button = kit::Button::quiet("canvas-undo-move", "Undo").compact().name(label.clone()).hint(label);
+        let press = kit::on_act(cx, move |root: &mut SplatRoot| {
+            crate::design::acts::undo(&mut root.pages.canvas, |state| &mut state.active.acts, id);
+        });
+        row = row.child(kit::undo_button(button, press));
+    }
+    row.into_any_element()
 }
 
 pub(super) fn card_actions(
@@ -699,7 +733,8 @@ pub(super) fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<A
                 .into_any_element(),
         );
     }
-    let acts = state.active.acts.shown(state.shown_owners());
+    let hidden = compact(root).map(|(id, _)| id);
+    let acts = state.active.acts.shown(state.shown_owners()).filter(|act| Some(act.id) != hidden);
     lines.extend(kit::acts(
         "canvas-acts",
         acts,

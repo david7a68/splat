@@ -44,6 +44,7 @@ pub(super) struct State {
 enum Hand {
     Pan(Point<Pixels>),
     Box(Point<Pixels>),
+    Resize(Grip),
 }
 
 /// Only direct navigation may move the view: a pan, zoom, an explicit jump
@@ -341,7 +342,7 @@ impl State {
     }
 
     pub(super) fn cancel_box(&self) -> bool {
-        matches!(self.hand.take(), Some(Hand::Box(_)))
+        matches!(self.hand.take(), Some(Hand::Box(_) | Hand::Resize(_)))
     }
 
     fn box_at(&self, start: Point<Pixels>, end: Point<Pixels>) -> Bounds<Pixels> {
@@ -431,9 +432,56 @@ fn place(root: &mut SplatRoot, drag: &Drag, to: (i32, i32)) {
         .iter()
         .filter_map(|card| slide.position(card).map(|at| (card.id.clone(), at)))
         .collect();
-    root.pages
-        .canvas
-        .change(|board| board.move_cards(&positions));
+    let state = &mut root.pages.canvas;
+    if state.change(|board| board.move_cards(&positions)).is_some() && !super::at_revision(root, drag.revision) {
+        root.pages.canvas.compact(super::Compact::Move);
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Grip {
+    revision: Revision,
+    index: usize,
+    start: Point<Pixels>,
+}
+
+fn resized(card: &Card, dx: i32, dy: i32) -> (i32, i32) {
+    let change = |old: i32, by, min| old.saturating_add(by).max(old.min(min));
+    (change(card.width, dx, 120), change(card.height, dy, 60))
+}
+
+impl Grip {
+    fn size<'a>(&self, tab: &'a super::Tab, mouse: Point<Pixels>) -> Option<(&'a Card, (i32, i32))> {
+        if tab.board.revision() != self.revision {
+            return None;
+        }
+        let card = tab.board.cards().get(self.index)?;
+        let delta = (mouse - self.start).map(|v| (f32::from(v) / tab.view.scale()).round() as i32);
+        Some((card, resized(card, delta.x, delta.y)))
+    }
+}
+
+fn grip(root: &SplatRoot, layout: &geometry::Layout, cx: &Context<SplatRoot>) -> Option<Div> {
+    let id = super::selected(root)?;
+    let board = super::board(root)?;
+    let card = board.card(id)?;
+    if !card.editable() || super::editing(root, id) || !matches!(root.pages.canvas.mode, Mode::Browse) {
+        return None;
+    }
+    let corner = layout.rect(card).bottom_right();
+    let index = board.card_index(id)?;
+    let revision = layout.revision;
+    let press = cx.listener(move |root, event: &gpui::MouseDownEvent, _, cx| {
+        root.pages.canvas.viewport().hand.set(Some(Hand::Resize(Grip { revision, index, start: event.position })));
+        cx.stop_propagation();
+        cx.notify();
+    });
+    let handle = kit::h_flex().absolute().left(corner.x - theme::L).top(corner.y - theme::L)
+        .size(theme::MIN_TARGET).items_center().justify_center()
+        .occlude().cursor(gpui::CursorStyle::ResizeUpLeftDownRight)
+        .child(kit::icon(icons::DRAG, Type::Small, colors().accent).bg(colors().raised))
+        .on_mouse_down(MouseButton::Left, press);
+    Some(kit::target(handle, format!("Resize {}", super::title(root, id))))
 }
 
 key_table::actions! {
@@ -441,6 +489,7 @@ key_table::actions! {
         Menu [Chord::Shift("f10"), Chord::Plain("menu")] => "Show card actions",
         Remove [Chord::Plain("delete")] => "Remove the card from the canvas",
         Move [Chord::Arrows] => "Move the card",
+        Resize [Chord::CtrlShift("left"), Chord::CtrlShift("right"), Chord::CtrlShift("up"), Chord::CtrlShift("down")] => "Resize the card",
         Far [Chord::ShiftArrows] => "Move the card five steps",
         Neighbour [Chord::CtrlAltArrows] => "Go to the next card in that direction",
         Arrow [Chord::Plain("a")] => "Draw an arrow to another card",
@@ -546,7 +595,7 @@ fn card_key_down(
             }
             return true;
         }
-        CardKey::Move => 1,
+        CardKey::Move | CardKey::Resize => 1,
         CardKey::Far => 5,
     };
     let step = f32::from(theme::L) as i32 * steps;
@@ -557,6 +606,13 @@ fn card_key_down(
         _ => (0, step),
     };
     let card = super::board(root).and_then(|board| board.card(id));
+    if action == CardKey::Resize {
+        if !event.is_held && let Some(card) = card && super::at_revision(root, drag.revision) {
+            let size = resized(card, dx, dy);
+            root.pages.canvas.change(|board| board.resize(id, size));
+        }
+        return true;
+    }
     let start = card.map(|card| (card.x, card.y));
     let (Some(start), Some(title), true) = (
         start,
@@ -974,13 +1030,20 @@ fn with_menu(
     let keys = pointer.clone();
     let rect = drawn.rect;
     let group = matches!(drawn.card.content, Content::Group { .. });
+    let target = id.clone();
+    let handle = if drawn.card.editable() { "header" } else { "import" };
+    let focus = kit::focus::own_stop(&named(handle, id), window, cx);
     let press = cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
         let state = root.pages.canvas.viewport();
         let at = state.point(event.position);
         if !card_hit(rect, group, at) {
             return;
         }
-        state.menu_at = at - rect.origin;
+        if !super::chosen(root, &target) {
+            super::choose_card(root, &target);
+        }
+        window.focus(&focus, cx);
+        root.pages.canvas.viewport().menu_at = at - rect.origin;
         kit::menu::open_popup(pointer.clone(), window, cx);
         cx.stop_propagation();
     });
@@ -1001,7 +1064,7 @@ fn with_menu(
     }
     let open = kit::menu::is_open(&menu, window, cx).then(|| {
         let at = root.pages.canvas.viewport().menu_at;
-        let actions = if drawn.card.note() {
+        let mut actions: Vec<kit::MenuItem> = if drawn.card.note() {
             note_actions(root, drawn, revision, cx)
                 .into_iter()
                 .map(|(item, _)| item)
@@ -1009,7 +1072,7 @@ fn with_menu(
         } else {
             let card = id.clone();
             vec![
-                kit::MenuItem::new("Edit text").on_click(seen(cx, revision, move |root| {
+                kit::MenuItem::new("Edit text").key("Enter").on_click(seen(cx, revision, move |root| {
                     root.pages.canvas.open_text(&card)
                 })),
             ]
@@ -1043,7 +1106,20 @@ fn with_menu(
         let color = kit::MenuItem::new("Card colour…").on_click(move |_, window, cx| {
             kit::menu::open_popup(palette.clone(), window, cx);
         });
-        let actions = actions.into_iter().chain([color, linked]);
+        if drawn.card.note() && !drawn.editing && drawn.note.is_some() {
+            let card = id.clone();
+            actions.insert(0, kit::MenuItem::new("Edit note").key("Enter")
+                .on_click(seen(cx, revision, move |root| super::edit_card(root, &card, None))));
+        }
+        let source = id.clone();
+        let arrow = kit::MenuItem::new("Draw arrow").key("A")
+            .on_click(cx.listener(move |root, _, window, cx| {
+                if super::at_revision(root, revision) {
+                    super::controls::draw_arrow(root, &source, false, window, cx);
+                    cx.notify();
+                }
+            }));
+        actions.extend([arrow, color]);
         let mut seen = std::collections::HashMap::new();
         let arrows = super::board(root)
             .into_iter()
@@ -1063,7 +1139,7 @@ fn with_menu(
                 };
                 arrows::items(revision, index, &edge.id, Some(words), cx)
             });
-        super::controls::card_menu(root, menu, id, revision, actions.chain(arrows), cx).at(at)
+        super::controls::card_menu(root, menu, drawn.card, revision, actions, std::iter::once(linked).chain(arrows), cx).at(at)
     });
     frame.children(open)
 }
@@ -1375,9 +1451,25 @@ fn background(
             };
             super::search(root, Placement::Add { site, from: None });
         }));
+        let paste = kit::MenuItem::new("Paste").key("Ctrl+V")
+            .on_click(cx.listener(move |root, _, window, cx| {
+                if !super::at_revision(root, revision) {return;}
+                if let Some(words) = cx.read_from_clipboard().and_then(|item| item.text()).filter(|s| !s.is_empty()) {
+                    root.pages.canvas.add_text(Site {at:location, pan:None},words,window);
+                } else {
+                    super::error(root, "Copy some text first.".into());
+                }
+                cx.notify();
+            }));
+        let fit = kit::MenuItem::new("Fit").key("Shift+1").on_click(cx.listener(|root,_,window,cx|{
+            zoom(root,Zoom::Fit,None,window);
+            cx.notify();
+        }));
         kit::LayerMenu::new(ADD_MENU.into())
-            .item(text)
+            .item(text.key("T"))
             .item(note)
+            .item(paste)
+            .item(fit)
             .at(at)
     });
     let right = on_line.clone();
@@ -1473,8 +1565,21 @@ fn background(
         let Some(tab) = root.pages.canvas.tab() else {
             return;
         };
-        let Some(Hand::Box(start)) = tab.view.hand.take() else {
-            return;
+        let start = match tab.view.hand.take() {
+            Some(Hand::Box(start)) => start,
+            Some(Hand::Resize(grip)) => {
+                if tab.view.scroll.bounds().contains(&event.position) {
+                    if let Some((card, size)) = grip.size(tab, event.position) {
+                        let id = card.id.clone();
+                        root.pages.canvas.change(|board| board.resize(&id, size));
+                    } else {
+                        super::error(root, "The canvas changed on disk. Resize the card again.".into());
+                    }
+                }
+                cx.notify();
+                return;
+            }
+            _ => return,
         };
         let Some(layout) = &tab.view.layout else {
             return;
@@ -1673,9 +1778,14 @@ pub(super) fn render(
     let mut arrows = Some(arrows::paint(lines.clone(), source.is_some()));
     let start = "Double-click to add text or choose Add note.";
     let selection = match hand.get() {
-        Some(Hand::Box(start)) => {
-            let rect = state.box_at(start, window.mouse_position());
-            Some(
+        Some(Hand::Box(start)) => Some(state.box_at(start, window.mouse_position())),
+        Some(Hand::Resize(grip)) => root.pages.canvas.tab().and_then(|tab| {
+            let (card, (width, height)) = grip.size(tab, window.mouse_position())?;
+            let size = gpui::size(px(width as f32), px(height as f32)).map(|v| (v * layout.scale).max(geometry::minimum()));
+            Some(Bounds::new(layout.rect(card).origin, size))
+        }),
+        _ => None,
+    }.map(|rect|
                 div()
                     .absolute()
                     .left(rect.left())
@@ -1684,11 +1794,8 @@ pub(super) fn render(
                     .h(rect.size.height)
                     .bg(colors().accent.alpha(0.12))
                     .border(theme::HAIRLINE_WIDTH)
-                    .border_color(colors().accent),
-            )
-        }
-        _ => None,
-    };
+                    .border_color(colors().accent)
+    );
     // Leave room for the full offset when layout snaps the plane to pixels.
     let mut plane = div()
         .absolute()
@@ -1732,6 +1839,7 @@ pub(super) fn render(
         .children(labels)
         .children(marked)
         .children(source.map(arrows::preview))
+        .children(grip(root, &layout, cx))
         .children(selection);
     let help = "Alt+wheel pans vertically. Alt+Shift+wheel pans horizontally.";
     let plane = kit::scroll::plane("canvas-scroll", &scroll, &gesture, true, help, S, plane);

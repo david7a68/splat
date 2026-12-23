@@ -155,7 +155,7 @@ pub(super) fn render(
     } else {
         "Find a World note"
     };
-    let field = kit::TextField::search_for(
+    let mut field = kit::TextField::search_for(
         "canvas-find",
         words.clone(),
         prompt,
@@ -164,14 +164,27 @@ pub(super) fn render(
         |root: &mut SplatRoot, words| root.pages.canvas.search().set(words.to_owned()),
     )
     .focus(focus);
+    let empty = matches.rows.is_empty();
+    let create = if let Some(title) = creation_title(root) {
+        let path = world::new_entry_path(Some(&index), &title, &WorldType::NONE);
+        let problem = world::entry_path_problem(&index, &path);
+        if empty && problem.is_none() {
+            field = field.on_enter(kit::on_window_act(cx, move |root, window, cx| {
+                make(root, query, &WorldType::NONE, window, cx);
+                cx.notify();
+            }));
+        }
+        let actions = creation_actions(root, &index, &title, problem.clone(), window, cx);
+        Some((actions, problem))
+    } else { None };
     let host = filters::Host::Canvas;
-    let field = filters::search(host, field, Some(&keys), width, window, cx);
-    let create = creation_actions(root, &index, window, cx);
+    let field = filters::search(host, field, (!empty).then_some(&keys), width, window, cx);
     let hint = if !matches.rows.is_empty() {
         (!name.is_empty() && !clear).then(|| "Press Down to choose, then Enter.".to_owned())
     } else if !words.trim().is_empty() {
-        Some(match create {
-            Some(_) => "No matches. Create a note above.".to_owned(),
+        Some(match &create {
+            Some((_, Some(why))) => why.clone(),
+            Some((_, None)) => format!("Press Enter to create “{}”.", words.trim()),
             None => filters::empty(&words, Some(&index), "notes"),
         })
     } else if adding {
@@ -183,7 +196,7 @@ pub(super) fn render(
         .size_full()
         .gap(S)
         .child(field)
-        .children(create)
+        .children(create.map(|(actions, _)| actions))
         .children(hint.map(kit::secondary_text));
     if matches.rows.is_empty() {
         return content.into_any_element();
@@ -246,31 +259,29 @@ fn found_row(root: &SplatRoot, item: &crate::lookup::Item, name: &str, selected:
         .child(kit::list::two_lines(title, detail))
 }
 
+fn make(root: &mut SplatRoot, query: Revision, kind: &WorldType, window: &mut Window, cx: &mut Context<SplatRoot>) -> kit::Answer {
+    if root.pages.canvas.search().query.revision() != query {
+        return kit::Answer::Took;
+    }
+    match create(root, kind, window, cx) {
+        Ok(()) => kit::Answer::Took,
+        Err(why) => {
+            super::error(root, why.clone());
+            kit::Answer::Refused(why.into())
+        }
+    }
+}
+
 fn creation_actions(
     root: &mut SplatRoot,
     index: &Arc<ContentIndex>,
+    title: &str,
+    problem: Option<String>,
     window: &Window,
     cx: &mut Context<SplatRoot>,
-) -> Option<AnyElement> {
-    let title = creation_title(root)?;
+) -> AnyElement {
     let state = root.pages.canvas.search();
     let query = state.query.revision();
-    let path = world::new_entry_path(Some(index), &title, &WorldType::NONE);
-    let make = move |root: &mut SplatRoot,
-                     kind: WorldType,
-                     window: &mut Window,
-                     cx: &mut Context<SplatRoot>| {
-        if root.pages.canvas.search().query.revision() != query {
-            return kit::Answer::Took;
-        }
-        match create(root, &kind, window, cx) {
-            Ok(()) => kit::Answer::Took,
-            Err(why) => {
-                super::error(root, why.clone());
-                kit::Answer::Refused(why.into())
-            }
-        }
-    };
     let place = super::super::world::reader::creation_place(
         "canvas-new-place",
         state.place.as_ref(),
@@ -285,29 +296,23 @@ fn creation_actions(
     );
     let plain = kit::Button::quiet("canvas-create-note", "Create note")
         .density(Density::Read)
-        .blocked(world::entry_path_problem(index, &path))
+        .blocked(problem)
         .on_click(cx.listener(move |root, _, window, cx| {
-            make(root, WorldType::NONE, window, cx);
+            make(root, query, &WorldType::NONE, window, cx);
             cx.notify();
         }));
     let action = kit::world_type::Action::Create {
         index,
-        name: &title,
+        name: title,
         plain: false,
     };
-    let types = kit::world_type::menu_for("canvas-types", action, window, cx, make);
+    let types = kit::world_type::menu_for("canvas-types", action, window, cx, move |root,kind,window,cx| make(root, query, &kind, window, cx));
     let row = kit::wrapping_row()
         .gap_x(S)
         .gap_y(XS)
         .child(kit::button::flush_line([plain]))
         .child(types);
-    Some(
-        kit::v_flex()
-            .gap(XS)
-            .child(row)
-            .children(place)
-            .into_any_element(),
-    )
+    kit::v_flex().gap(XS).child(row).children(place).into_any_element()
 }
 
 fn creation_title(root: &mut SplatRoot) -> Option<String> {
@@ -346,7 +351,7 @@ fn create(
         window.focus(&board, cx);
     }
     let typed = (!kind.is_none()).then_some(made.id);
-    let card = match super::put(root, &made.relative, typed, placement) {
+    let card = match super::put(root, &made.relative, typed, placement, &made.name) {
         Ok((id, card)) => {
             root.pages.canvas.search().placed();
             super::choose_card(root, &id);
@@ -364,7 +369,12 @@ fn create(
         }
     };
     let card = card.map(world::files::SavedCard::Canvas);
-    root.app.world_page.files.record(&campaign, made, card);
+    let placed = card.is_some();
+    let files = &mut root.app.world_page.files;
+    let note = files.record(&campaign, made, card);
+    if placed && let Some(act) = files.acts.newest_first().next() {
+        root.pages.canvas.compact(super::Compact::Created(note, act.id));
+    }
     Ok(())
 }
 
