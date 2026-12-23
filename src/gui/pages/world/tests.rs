@@ -1699,6 +1699,61 @@ fn a_note_is_one_page() {
     assert!(views.full_4k.0 == NOTE_MEASURE && views.full_4k.1);
 }
 
+/// A person in Lookup: the name, who they are, and the first words, before any control that
+/// changes them. A taller window shows more of the text.
+#[test]
+fn a_person_in_lookup_starts_with_words() {
+    let views = harness::layouts("lookup-person", Seed::World, |shell| {
+        shell.flat_note("Places/Emberfall.md", "splat_type: location", "");
+        shell.flat_note("Watch.md", "splat_type: organization", "");
+        let body =
+            "Asks for papers, then for wine.\n\n".to_owned() + &"Keeps a list.\n\n".repeat(40);
+        let person = shell.flat_note(
+            "NPCs/Lady Isaura Venn.md",
+            "splat_type: npc\nsplat_occupation: gate captain\nsplat_status: alive\n\
+             splat_in: '[[Emberfall]]'\nsplat_part_of: ['[[Watch]]']",
+            &body,
+        );
+        shell.reload_index(Some(person));
+        shell.show_page(Page::Sessions);
+        shell.press("ctrl-k");
+        shell.insert_text("Isaura");
+        shell.settle();
+        shell.capture_layout("lookup-person");
+        let large = Type::Name.line_px();
+        let name = |words: &str, at: gpui::Bounds<gpui::Pixels>| {
+            words == "Lady Isaura Venn" && at.size.height >= large && at.left() > px(400.)
+        };
+        // The list has the name too, further to the top. The header is under it.
+        let names = shell
+            .texts()
+            .into_iter()
+            .filter(|(words, at)| name(words, *at));
+        let name = names.map(|(_, at)| at).max_by_key(|at| at.top()).unwrap();
+        let first = shell.text_bounds(|words| words.starts_with("Asks for papers"));
+        let below = first.expect("the first words").top() - name.top();
+        let lines = shell
+            .visible_words()
+            .filter(|words| words == "Keeps a list.");
+        let lines = lines.count();
+        shell.edit_fields();
+        shell.capture_layout("lookup-person-fields");
+        shell.expect_unclipped("Done");
+        shell.expect_unclipped("Add field");
+        (below, lines)
+    });
+    let below = views.map(|view| view.0);
+    assert!(
+        below.minimum < px(140.) && below.compact < px(140.) && below.full_4k <= below.minimum,
+        "the words start under the facts: {views:?}"
+    );
+    let lines = views.map(|view| view.1);
+    assert!(
+        lines.minimum < lines.compact && lines.compact < lines.desktop,
+        "a taller window shows more of the note: {views:?}"
+    );
+}
+
 #[test]
 fn plain_world_editor_layout() {
     let views = harness::layout(

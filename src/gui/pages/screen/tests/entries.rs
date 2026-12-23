@@ -387,13 +387,13 @@ fn a_pinned_person_says_who_they_are() {
         assert!(at(words) < at("Counts every cart."), "{words}: {shown}");
     }
     assert!(!shown.contains("File and source"), "{shown}");
-    shell.capture("screen-entries-people__01-facts__1200x800");
+    shell.capture("screen-entries-people__01-facts__1920x1080");
     shell.press("1 enter");
     shell.expect_entry("Ives", "Enter opens the note where it can change");
     shell.click("tab Mira");
     shell.expect_tile_text("pins", "Nothing written yet.", "a blank note says so");
     shell.expect_tile_text("pins", "NPC", "and what it is");
-    shell.capture("screen-entries-people__02-blank__1200x800");
+    shell.capture("screen-entries-people__02-blank__1920x1080");
     shell.click("Write here");
     shell.expect_entry("Mira", "the note opens");
     shell.type_text("Sells rope.");
