@@ -156,7 +156,7 @@ fn coming(rows: &Rows, book: &Book, plan: &Plan<'_>, index: Option<&ContentIndex
         let (kind, what) = match &row.what {
             What::Fight(at, day) => {
                 let fight = &plan.fights[*at];
-                let shown = planned_fight(rows, row, (*at, day.as_deref()), plan);
+                let shown = planned_fight(row, (*at, day.as_deref()), plan);
                 name = shown.name;
                 let act = match (shown.open, shown.saved) {
                     (Some(open), _) => Act::Back(open.back),
