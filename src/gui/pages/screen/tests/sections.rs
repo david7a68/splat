@@ -55,12 +55,12 @@ fn shows(shell: &mut Shell, id: &str) -> String {
     painted + "\n" + &open.unwrap_or_default()
 }
 
-fn compose(shell: &mut Shell, id: &str, letters: &'static str) {
+pub(super) fn compose(shell: &mut Shell, id: &str, letters: &'static str) {
     let note = editor(shell, id).expect("an editor");
     shell.update(move |_, window, cx| note.compose(letters, window, cx));
 }
 
-fn commit(shell: &mut Shell, id: &str, letters: &'static str) {
+pub(super) fn commit(shell: &mut Shell, id: &str, letters: &'static str) {
     let note = editor(shell, id).expect("the editor stays while the DM composes");
     shell.update(move |_, window, cx| note.commit(letters, window, cx));
 }
@@ -337,7 +337,8 @@ fn a_tile_that_cannot_write_reads_and_says_why() {
     load_session(&mut shell, words);
     let session = shell.selected_session();
     let path = session_file(&mut shell);
-    shell.click_through(&["id:play-current", "Dock", "End play"]);
+    shell.choose_menu("Choose section", "Dock");
+    shell.click("End play");
     // An older session is open in Prep.
     let note = fs::read_to_string(&path).unwrap();
     let older = uuid::Uuid::from_u128(0x5eed_0007);

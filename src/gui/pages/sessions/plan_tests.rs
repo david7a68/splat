@@ -2073,7 +2073,6 @@ fn planner_and_play_keep_different_places() {
             })
         };
         add_current_scene(shell);
-        shell.expect_no_target("Add Current section tile", "it is open");
         let tile = shell.expect_bounds("tile Current section", "the reader");
         let words = shell.text_bounds(|line| line.contains("Slow.")).unwrap();
         assert!(tile.contains(&words.center()), "with its own heading");
@@ -2093,9 +2092,9 @@ fn planner_and_play_keep_different_places() {
 
         // Another section in Prep does not move play. `Show in play` does.
         shell.click_through(&["Prep", "Tower", "Return to play"]);
-        shell.expect_bounds("Crossing", "play stays");
+        assert_eq!(shell.section_title(), "Crossing", "play stays");
         shell.click_through(&["Prep", "Show in play"]);
-        shell.expect_bounds("Tower", "play follows");
+        assert_eq!(shell.section_title(), "Tower", "play follows");
         // The live section stays itself through a rename and a move past its namesake.
         let twice = SECTIONS.replace("## What", "## Tower\n\nThe other hill.\n\n## What");
         for (words, live) in [
@@ -2106,12 +2105,11 @@ fn planner_and_play_keep_different_places() {
             shell.click("Prep");
             set_note(shell, &words);
             shell.click("Return to play");
-            shell.settle();
-            shell.expect_bounds(live, "the live section");
+            assert_eq!(shell.section_title(), live, "the live section");
             let shown = shell.has_text(|text| text.contains("Watch the hill"));
             assert!(shown, "{live}");
         }
-        shell.click("id:play-current");
+        shell.click("Sections");
         shell.expect_bounds("Tower · 1 of 2 (checked)", "the live section is marked");
         shell.capture(&format!("planner__06-headings__{dims}"));
         shell.press("down enter");
@@ -2197,8 +2195,7 @@ fn storylines_from_a_session_task_and_at_the_table() {
         shell.play_action(width as u32, wax);
         shell.expect_bounds("Log and clear", "the Log in Lookup");
         shell.insert_text("The seal is intact.");
-        let tile = shell.expect_bounds("tile Current section", "beside Lookup");
-        assert!(tile.contains(&shell.expect_unclipped("Current scene · Garden").center()));
+        assert_eq!(shell.section_title(), "Garden", "beside Lookup");
         shell.capture(&format!("story-prep__03-lookup__{dims}"));
         shell.press("escape");
         shell.expect_unclipped("Discard Log line");
@@ -2217,7 +2214,9 @@ fn storylines_from_a_session_task_and_at_the_table() {
         });
         shell.settle();
         shell.expect_bounds("id:story-record-0", "the other reminder");
-        shell.click_through(&["id:play-current", "River"]);
+        let tile = "screen-tile-table-current-scene-box";
+        shell.click(Query::under(tile, "Sections"));
+        shell.click(Query::menu("River"));
         shell.expect_no_target("id:story-record-0", "River links no Court");
     }
 }

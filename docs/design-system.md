@@ -3073,7 +3073,7 @@ The header shows the word, and **In play** with the mark of play. A row of **All
 not change the date. A play, a fight's start or resume, and the start of a recording choose the same current
 session: quick notes, World Log lines, rests, fights and events go to it until play ends. To open or create
 another session does not change it. **Switch play to this session** is in the other session's menu. The play bar
-shows the session's name, the section menu, **Notes**, a paused fight and **End play**.
+shows the session's name, **Notes**, a paused fight and **End play**.
 
 During play the button on the Session page is **Return to play**, with **End play** beside it when the open
 session is the one in play. **End play** waits while a fight is open or a recording runs. It opens the
@@ -3459,24 +3459,25 @@ one session that every tile reads:
 
 | State | Play bar | Tiles |
 | --- | --- | --- |
-| In play | **Prep**, the session, its section, **Notes**, a paused fight, **End play** | Read and write its note |
+| In play | **Prep**, the session, **Notes**, a paused fight, **End play** | Read and write its note |
 | Not in play: the session whose play waits after a restart, else the one of today, else the newest | The same acts, with `Last played` or the session's word and date, then **Play session**, or **End play** and **Resume session**, and a `⋯` menu | Read its note. Enter in a section and a press on a task say why they do not write |
 | No session | `No session yet`, a paused fight, **New session** | The session tiles say `No session yet`. The others work |
 
 - `⋯` has **New session…**. While the play of one session waits, it also has **Play “…” instead** for the session
   of today or the newest.
-- The bar is one line in each state, so the names of the session and its section give way and show whole on hover.
+- The bar is one line in each state, so the name of the session gives way and shows whole on hover.
   Under 1,000 px of page width, `⋯` also has **Notes**, the paused fight and the **End play** of a session that
-  waits. It then shows in play too. Under 640 px, beside a panel, the bar leaves out the date.
-- When play cannot start, a line under the bar says why, with **Open Session**. A section that the note lost has a
-  line there too. A note that is gone has no words in the tiles.
+  waits. It then shows in play too. Under 640 px, beside a panel, the bar leaves out the date. The section of
+  play stands in the [Current section tile](#current-section-tile), not in the bar.
+- When play cannot start, a line under the bar says why, with **Open Session**. A note that is gone has no words
+  in the tiles.
 - A section that the DM takes before play is a look: play starts with it. The Undo of **End play** goes back to the
   section where play ended.
 - **Open note**, **Open Session** and the plan go to the session in the bar, in place of what the Session page
   showed. A form with words stays a draft. While another note waits for a choice, **Open note** says so and stays.
   The page of a session whose file is gone names the session and says so.
 - The Fights tile, the bar, `⋯` and **Start fight** in Lookup start a fight by one act (`screen::start_fight`). Before
-  play it takes the session of the bar in play, at the section of the bar, and the page of the fight says
+  play it takes the session of the bar in play, at the section on the screen, and the page of the fight says
   `Play of “…” started.` Splat reads the folder again at the press, and **Continue fight** asks the Timeline.
   When play or the fight cannot start, or the fight stays ended, nothing changes, and the result says why.
 - `Resume fight · <name>` is for one paused fight. `Paused fights (N)` opens the choice in Encounters. Resume runs
@@ -3509,8 +3510,8 @@ one session that every tile reads:
   empty grid counts the starter's seven rows. The rows leave room for the fight strip and one line of results,
   so a result moves no tile; in Play an older result takes one more line. Arrange holds the count of rows from
   its start, so that a change of one tile leaves the others as they are. `Done` fits them again.
-- **A new tile or pin goes where the DM sees it** (`placement::best`). Pin, `Add tile` and `Add Current section
-  tile` ask the same function. For each place it makes the act on a copy of the grid (`placement::outcome`) and
+- **A new tile or pin goes where the DM sees it** (`placement::best`). Pin and `Add tile` ask the same function.
+  For each place it makes the act on a copy of the grid (`placement::outcome`) and
   reads where the page then draws each tile: the fitted rows, the results and the scroll that shows the new tile,
   or after Arrange the view that `Done` gives back. A change of the page's layout changes `viewport::Room::draw`
   with it. The first difference between two places decides:
@@ -3524,7 +3525,7 @@ one session that every tile reads:
 - An empty grid says `This grid has no tiles. Choose Arrange to add one.`
 - **The band.** One `Read` row at the page's bottom edge, outside the grid's scroll, holds the grid names, the
   latest D&D Beyond roll and `Arrange`. While the names need more than a third of the width, the current name
-  opens a menu instead. Number names that repeat (`2 · Table`) in the band, previews and pin destinations;
+  opens a menu instead. **Show current section** stands before `Arrange` while that tile is behind another tab. Number names that repeat (`2 · Table`) in the band, previews and pin destinations;
   Rename opens with the saved name.
 - **Preview.** Hover or keyboard focus on a grid name opens one raised preview above it: the grid's name in
   `Strong` and a hairline box for each tile, with the tile's title where a whole line fits. It draws no tile
@@ -3539,9 +3540,9 @@ The page plays its grid or arranges it. Each handler checks at the event that th
 that mode (`tile::on`, `acts_on`), so a control that the last frame painted does nothing after a change. Each
 write names its target and changes the newest valid layout; a target that is gone refuses the write.
 
-- **Play.** Tiles act. The DM can pin a reference, also beside a tile that gives it half of its place, add or
-  remove a tab, and add a Current section tile from the band. An empty tile offers `Remove empty tile`. A tile
-  with content is moved, resized and removed in Arrange.
+- **Play.** Tiles act. The DM can pin a reference, also beside a tile that gives it half of its place, and add or
+  remove a tab. An empty tile offers `Remove empty tile`. A tile with content is moved, resized and removed in
+  Arrange. When the control with the keyboard goes from a tile, the tile has the keyboard.
 - **Arrange.** `Arrange` starts it; `Done`, Enter on a tile and Escape end it. Return to the tile last
   used in Arrange. Otherwise keep the last tile from Play if its title is in view, then the first title in view,
   or `Arrange` in a grid with no tiles. It works without a
@@ -3638,7 +3639,7 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 
 | Kind | Title | Least (columns × rows) | Default |
 | --- | --- | --- | --- |
-| Current section | `Current section` | 3 × 2 | 4 × 5 |
+| Current section | The section's words; `Current section` in Arrange and with no section | 3 × 2 | 4 × 5 |
 | Section | The heading's words | 3 × 2 | 4 × 5 |
 | Entry | The entry's name | 3 × 2 | 4 × 6 |
 | Lookup | `Lookup` | 4 × 6 | 4 × 8 |
@@ -3666,13 +3667,28 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 
 ### Current section tile
 
-- It shows the live section of the session in the play bar, from just below its heading through its subheadings, with
-  the scene's name above it and private reminders and their actions below a rule. The play bar, **Show in play**
-  and **Resume** set the live section. The tile starts at the top when the live section changes.
+- It shows one section of the session in the play bar, from just below its heading through its subheadings, with
+  private reminders and their actions below a rule. Its title, or its tab, is the name of the section. The tile
+  starts at the top when the section changes.
+- It is the one place on the screen that changes the section. **Previous section**, **Next section**, the list of
+  the sections and **Open note** stand in the title line. A tile with no room for them beside a name of 160 px has
+  the list alone, with the other acts first in it. Ctrl+Shift+PageUp and Ctrl+Shift+PageDown step from each tile,
+  and Enter opens the note at the section. Each way calls `planner::section_act`, which moves the section or says
+  why not. In a section with no words of its own, **Open note** makes a line for them, before the next heading.
+- **Next section** goes to the heading after the whole section, so to one of the same or a higher level: the
+  sections under it are on the screen already. From the title of the note (`#`, its first heading) it goes to the
+  first section in it. **Previous section** goes to the nearest heading before it of the same or a higher level. At
+  an end the button says so.
+- An open list keeps its rows. When the note or the session changes under it, each act in it says `The note
+  changed. Open the list again.`
+- A step by key, **Show in play** and **Show current section** in the band bring the tile into view, and its tab in
+  front. After a step the keyboard stays where it is. A grid with no such tile says `This grid has no Current section
+  tile. Choose Arrange to add one.`, and a step does not move the section.
+- **Show in play** and **Resume session** on the Session page set the section too. A section that the note lost, or
+  whose name is repeated now, shows no words: the tile says so and offers **Choose section**.
 - It is read-only. A press on a task changes the draft of the session in play. The result in the screen footer has
-  Undo. Undo and Redo check that the task line still has the same words.
-- The band offers **Show current section** when a tab or the scroll hides the tile, and **Add Current section
-  tile** when the grid has none.
+  Undo. Undo and Redo check that the task line still has the same words. An empty section says
+  `Nothing under “Tower” yet.`
 - With no session, show `No session yet` and `Open Session`. Say when the note is missing or changed on disk.
 
 ### Section tile
