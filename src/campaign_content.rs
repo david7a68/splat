@@ -203,13 +203,16 @@ impl Snapshot {
 
     // A draft or Undo chooses entries. Their labels belong to the current file.
     fn keep_labels(&self, choices: &mut [PackageSelection]) {
+        // Clearing a package leaves its Only line in the file for a later Undo.
+        let unchecked = list_formats::unchecked_packages(&self.file.text)
+            .into_iter()
+            .filter_map(|task| serde_yaml_ng::from_value::<PackageSelection>(task).ok())
+            .collect::<Vec<_>>();
         for choice in choices {
-            let Some(current) = self
-                .file
-                .selections
-                .iter()
-                .find(|p| p.package == choice.package)
-            else {
+            let Some(current) = self.file.selections.iter().chain(&unchecked).find(|p| {
+                p.package == choice.package
+                    || p.package.link.is_some() && p.package.link == choice.name
+            }) else {
                 continue;
             };
             if let (Selection::Selected { entries: saved }, Selection::Selected { entries }) =
