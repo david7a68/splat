@@ -7,10 +7,10 @@ use crate::{
     lookup::{Changed, GeneratedCard, NoteFile, RelativeLink},
 };
 use splat::content::{
-    links::{RelativePath, same_name},
+    links::{LinkText, RelativePath, same_name},
     uses::{self, UseTarget},
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The files of each result, as its act left them. `None` is a file that the act removed.
 #[derive(Default)]
@@ -770,7 +770,7 @@ fn plan_move(
     let before = index.read_as_seen(from)?.ok_or_else(|| changed(from))?;
     let (old_path, old_stem) = path_and_stem(from);
     let (new_path, new_stem) = path_and_stem(to);
-    let mut links = MovedLinks {
+    let links = NoteLinks {
         index,
         at,
         old_path,
@@ -778,27 +778,33 @@ fn plan_move(
         new_path,
         new_stem,
         bare: index.names_only(new_stem, at),
-        sources: HashMap::from([(to.to_owned(), NoteFile::of(entry))]),
     };
+    let sessions = sessions_folder(campaign, index);
+    let own = index.linking_candidates(&old_stem.to_lowercase());
+    let own = own.into_iter().map(|source| &*index.items[source]);
+    let own = own.filter(|item| {
+        let path = item.entry.path.as_str();
+        item.is_private() && path != from && Path::new(path).is_relative()
+    });
+    // A World note with a fault in its properties has no item.
+    let broken = index.broken_world.iter();
+    let files: BTreeMap<&str, Option<&Item>> = broken
+        .map(|(path, _)| (path.as_str(), None))
+        .chain(own.map(|item| (item.entry.path.as_str(), Some(item))))
+        .collect();
     let mut linking = Vec::new();
     let mut kept = Vec::new();
-    for source in index.linking_candidates(&old_stem.to_lowercase()) {
-        let item = &index.items[source];
-        let path = item.entry.path.as_str();
-        if path == from || !item.is_private() || links.sources.contains_key(path) {
-            continue;
-        }
-        let in_properties = item
-            .entry
-            .fields
-            .iter()
-            .any(|(key, value)| match key.as_str() {
+    for (path, item) in files {
+        let in_properties = item.is_some_and(|item| {
+            let mut fields = item.entry.fields.iter();
+            fields.any(|(key, value)| match key.as_str() {
                 Some("splat_world") if item.entry.kind == "world" => {
                     uses::world_references(value).any(|value| links.names_in_properties(value))
                 }
                 Some("tags" | "tag" | "aliases" | "alias") => false,
                 _ => links.names_in_properties(value),
-            });
+            })
+        });
         if in_properties && retitle.is_some() {
             return Err(format!(
                 "{path} uses {old_stem} as a name. Change it to [[{old_stem}]] before renaming the note."
@@ -815,9 +821,6 @@ fn plan_move(
                 "Its properties name {old_stem} without a link. Change them to {new_stem} in Obsidian."
             ));
         }
-        links
-            .sources
-            .insert(path.to_owned(), NoteFile::of(&item.entry));
         match index.read_as_seen(path) {
             Ok(Some(text)) => linking.push(Linking {
                 root: campaign.path.clone(),
@@ -825,7 +828,31 @@ fn plan_move(
                 text,
             }),
             Ok(None) => return Err(changed(path)),
-            Err(reason) => keep(reason),
+            Err(reason) if item.is_some() => keep(reason),
+            Err(_) => {}
+        }
+    }
+    // The index does not follow the files of a session folder outside the campaign.
+    if !sessions.starts_with(&campaign.path) {
+        let targets = UseTarget::of_entry(entry);
+        let mut keep = |path, reason| kept.push(Kept { path, reason });
+        match splat::content::read_folder(&sessions) {
+            Ok(notes) => {
+                let users: BTreeSet<_> =
+                    targets.iter().flat_map(|name| notes.users(name)).collect();
+                for relative in users.into_iter().filter(|file| *file != timeline::FILE) {
+                    let path = indexed_path(&campaign.path, &sessions.join(relative));
+                    match read_note(&sessions, relative) {
+                        Ok(text) => linking.push(Linking {
+                            root: sessions.clone(),
+                            path,
+                            text,
+                        }),
+                        Err(reason) => keep(path, reason),
+                    }
+                }
+            }
+            Err(reason) => keep(sessions.to_string_lossy().into_owned(), reason),
         }
     }
     linking.push(Linking {
@@ -833,15 +860,15 @@ fn plan_move(
         path: to.to_owned(),
         text: before.clone(),
     });
-    let link = |path: &str, name: &str| links.link(name, links.sources.get(path));
+    let link = |path: &str, name: &str, front: bool| links.link(path, name, front);
     let markdown = |path: &str, destination: &str| links.markdown(path, destination);
     let renames = Renames {
         link: &link,
         markdown: Some((&markdown, new_stem)),
     };
     let mut edits = LinkEdits::plan(linking, kept, renames);
-    links.timeline(campaign, &mut edits);
-    canvas::plan(&campaign.path, from, to, entry.id, &mut edits);
+    plan_timeline(campaign, &sessions, renames, &mut edits);
+    canvas::plan(&campaign.path, (from, to, entry.id), renames, &mut edits);
     let own = edits.take_after(&campaign.path, to);
     let mut after = own.unwrap_or_else(|| before.clone());
     if let Some(keep_alias) = retitle {
@@ -875,7 +902,8 @@ fn retitled(text: &str, item: &Item, name: &str, to: &str) -> Result<String, Str
     Ok(after)
 }
 
-struct MovedLinks<'a> {
+/// The links to one note, in each file: whether a link leads to it, and what its new name is.
+struct NoteLinks<'a> {
     index: &'a ContentIndex,
     at: usize,
     old_path: &'a str,
@@ -883,7 +911,6 @@ struct MovedLinks<'a> {
     new_path: &'a str,
     new_stem: &'a str,
     bare: bool,
-    sources: HashMap<String, NoteFile>,
 }
 
 pub(super) fn path_and_stem(path: &str) -> (&str, &str) {
@@ -894,12 +921,56 @@ pub(super) fn path_and_stem(path: &str) -> (&str, &str) {
     (path, path.rsplit('/').next().unwrap_or(path))
 }
 
-impl MovedLinks<'_> {
-    fn resolves(&self, name: &str, from: Option<&NoteFile>) -> bool {
-        matches!(self.index.resolve_link(name, from), Go::Item(at, _) if at == self.at)
+/// The Timeline with its links changed. One with a fault that has no such link stays unread.
+fn plan_timeline(
+    campaign: &Campaign,
+    sessions: &Path,
+    renames: Renames<'_>,
+    edits: &mut PlannedEdits,
+) {
+    let file = sessions.join(timeline::FILE);
+    if matches!(file.try_exists(), Ok(false)) {
+        return;
+    }
+    let path = indexed_path(&campaign.path, &file);
+    let root = match file.starts_with(&campaign.path) {
+        true => &campaign.path,
+        false => sessions,
+    };
+    let edit = file_fault::read_indexed_note(campaign, &path).and_then(|before| {
+        let text = splat_content::normalise_line_endings(&before);
+        let after = timeline::formats::map_words(&text, |words| renames.changed(&path, words));
+        if after.is_some() {
+            timeline::parse(&before)?;
+        }
+        Ok(after.map(|after| (before, after)))
+    });
+    edits.include(root, path, edit);
+}
+
+impl NoteLinks<'_> {
+    /// The answer of a press on the link today. The value of a World field leads to a note of the
+    /// campaign before an entry of the Library, so it can lead where the same link in a text asks.
+    fn leads(&self, path: &str, name: &str, front: bool) -> bool {
+        let from = NoteFile::new(Uuid::nil(), path);
+        let go = self.index.resolve_link(name, Some(&from));
+        matches!(go, Go::Item(at, _) if at == self.at) || front && self.is_value(path, name)
     }
 
-    fn link(&self, name: &str, from: Option<&NoteFile>) -> Option<String> {
+    fn is_value(&self, path: &str, name: &str) -> bool {
+        let item = self.index.at_path(path).map(|at| &self.index.items[at]);
+        let world = item.and_then(|item| item.entry.fields.get("splat_world"));
+        world.is_some_and(|world| {
+            uses::world_references(world).any(|value| {
+                let words = value.as_str().or_else(|| value.get("link")?.as_str());
+                let link = words.and_then(|words| words.strip_prefix("[[")?.strip_suffix("]]"));
+                link.is_some_and(|link| same_name(LinkText::of(link).name, name))
+                    && self.index.world_value_target(value) == Some(self.at)
+            })
+        })
+    }
+
+    fn link(&self, path: &str, name: &str, front: bool) -> Option<String> {
         let written = name.trim();
         let (bare, md) = match written.len().checked_sub(3) {
             Some(cut)
@@ -913,7 +984,7 @@ impl MovedLinks<'_> {
         let relative = RelativePath::wiki(written);
         if bare.is_empty()
             || !(by_path || relative.is_some() || same_name(bare, self.old_stem))
-            || !self.resolves(written, from)
+            || !self.leads(path, written, front)
         {
             return None;
         }
@@ -930,42 +1001,12 @@ impl MovedLinks<'_> {
         Some(format!("{new}{md}"))
     }
 
-    fn timeline(&self, campaign: &Campaign, edits: &mut PlannedEdits) {
-        let folder = sessions_folder(campaign, self.index);
-        let file = folder.join(timeline::FILE);
-        if matches!(file.try_exists(), Ok(false)) {
-            return;
-        }
-        let (root, path) = match file.strip_prefix(&campaign.path) {
-            Ok(relative) => (
-                campaign.path.as_path(),
-                relative.to_string_lossy().into_owned(),
-            ),
-            Err(_) => (folder.as_path(), timeline::FILE.to_owned()),
-        };
-        let edit = read_note(root, &path).and_then(|before| {
-            if !before.contains("[[") {
-                return Ok(None);
-            }
-            let source = indexed_path(&campaign.path, &file);
-            let from = NoteFile::new(note_id(&source), &source);
-            timeline::parse(&before)?;
-            let after = timeline::formats::map_check_words(&before, |words| {
-                rename_links_with(words, |name| self.link(name, Some(&from))).0
-            });
-            Ok(after.map(|after| (before, after)))
-        });
-        edits.include(root, path, edit);
-    }
-
     fn markdown(&self, path: &str, destination: &str) -> bool {
-        let Some(from) = self.sources.get(path) else {
-            return false;
-        };
-        match self.index.relative_link(destination, Some(from)) {
+        let from = NoteFile::new(Uuid::nil(), path);
+        match self.index.relative_link(destination, Some(&from)) {
             Some(RelativeLink::Note(at, _)) => at == self.at,
             Some(RelativeLink::Name(name, _)) => {
-                same_name(path_and_stem(&name).1, self.old_stem) && self.resolves(&name, Some(from))
+                same_name(path_and_stem(&name).1, self.old_stem) && self.leads(path, &name, false)
             }
             _ => false,
         }

@@ -899,6 +899,8 @@ fn a_note_made_for_a_link_goes_only_while_nothing_else_uses_it() {
     desk.hold();
     let object = object(desk.campaign().id, desk.item(HOB).entry.id, "");
     let id = desk.reader.acts.of(&object).unwrap().id;
+    // An editor saved the same words with other line endings.
+    desk.put(HOB, &linked.replace('\n', "\r\n"));
     design::acts::undo(&mut desk.reader, |reader| &mut reader.acts, id);
     assert_eq!((desk.exists(ford), desk.read(HOB)), (false, hob()));
 
@@ -953,8 +955,10 @@ fn a_note_made_for_a_link_goes_only_while_nothing_else_uses_it() {
     };
     undo(&mut lookup);
     assert_eq!((desk.exists(ford), desk.exists(ferry)), (true, false));
+    let endings = both.replace('\n', "\r\n");
+    desk.put(HOB, &endings);
     undo(&mut desk.reader);
-    assert_eq!((desk.exists(ford), desk.read(HOB)), (false, both));
+    assert_eq!((desk.exists(ford), desk.read(HOB)), (false, endings));
 }
 
 #[test]
@@ -1275,12 +1279,14 @@ fn a_rename_takes_its_links_along_and_undo_takes_them_back() {
         .replace("[[Hob#", "[[Rook#")
         .replace("NPCs/Hob.md", "NPCs/Rook.md");
     let board = |file: &str| {
+        let name = files::path_and_stem(file).1;
         format!(
-            r#"{{"nodes":[{{"type":"file","id":"a","x":0,"y":0,"width":240,"height":180,"file":"{file}"}},{{"type":"file","id":"b","x":9,"y":0,"width":240,"height":180,"file":"NPCs/Hob.md","splatNoteId":"{}"}}],"edges":[],"extra":1.00}}"#,
+            r#"{{"nodes":[{{"type":"file","id":"a","x":0,"y":0,"width":240,"height":180,"file":"{file}"}},{{"type":"file","id":"b","x":9,"y":0,"width":240,"height":180,"file":"NPCs/Hob.md","splatNoteId":"{}"}},{{"type":"text","id":"c","x":0,"y":9,"width":240,"height":180,"text":"Ask [[{name}|him]].\nThen go."}}],"edges":[],"extra":1.00}}"#,
             Uuid::from_u128(99)
         )
     };
     let (map, quay) = ("Canvases/Map.canvas", "Canvases/Quay.canvas");
+    let broken = "---\nsplat_schema: 2\nsplat_id: [\nsplat_in: '[[Hob]]'\n---\nMeet [[Hob]].\n";
     let new = "NPCs/Rook.md";
     let mut desk = Desk::new(&[
         (HOB, &raw),
@@ -1288,6 +1294,7 @@ fn a_rename_takes_its_links_along_and_undo_takes_them_back() {
         (map, &board(HOB)),
         (quay, &board(HOB)),
         ("Other.md", "Alone.\n"),
+        ("Broken.md", broken),
     ]);
     for name in [
         "",
@@ -1334,6 +1341,11 @@ fn a_rename_takes_its_links_along_and_undo_takes_them_back() {
     assert!(after.contains("[[Rook#Log|me]]"), "{after}");
     assert_eq!(desk.read("Paths.md"), moved);
     assert_eq!((desk.read(map), desk.read(quay)), (board(new), board(new)));
+    // Properties that Splat cannot read stay as they are, and the result names their file.
+    let result = desk.files.acts.newest_first().next().unwrap();
+    assert!(result.words.contains("Kept Broken.md"), "{}", result.words);
+    let text = broken.replace("Meet [[Hob]]", "Meet [[Rook]]");
+    assert_eq!(desk.read("Broken.md"), text);
     let entry = &desk.item(new).entry;
     assert_eq!((entry.name.as_str(), aliases(entry)), ("Rook", vec!["Hob"]));
     // Unsaved words in a linked note stop the Undo; in another note they stay.
@@ -1352,37 +1364,102 @@ fn a_rename_takes_its_links_along_and_undo_takes_them_back() {
     assert!(kept.words.contains("Quay.canvas"), "{}", kept.words);
     assert_eq!(desk.read(HOB), raw);
     assert_eq!(desk.read("Paths.md"), link);
+    assert_eq!(desk.read("Broken.md"), broken);
     assert_eq!(desk.read(map), board(HOB));
     assert_eq!(desk.read(quay), r#"{"title":"From sync"}"#);
     let other = desk.item("Other.md").entry.id;
     assert_eq!(texts.words(campaign, other).as_deref(), Some("Unsent"));
 }
 
+fn campaign_note(more: &str) -> String {
+    let id = Uuid::from_u128(77);
+    let fields = format!(
+        "splat_id: {id}\nsplat_kind: campaign\nsplat_name: Sample\nsplat_namespace: sample\n{more}"
+    );
+    splat::content::formats::fixture("Campaign.md", &fields, "").unwrap()
+}
+
+/// A value of a World note leads to a note before an entry of the Library. The same link in a text
+/// has two answers, so it stays.
+#[test]
+fn a_rename_takes_the_facts_that_lead_to_the_note_and_leaves_a_link_with_two_answers() {
+    let ash = typed(
+        2,
+        "Ash",
+        "splat_type: npc\nsplat_part_of: '[[Wolf]]'\nsplat_home: '[[Den|The den]]'",
+        "Rides a [[Wolf]].\n",
+    );
+    let package = splat::content::builtin::source_file("Package.md").unwrap();
+    let package = Entry::parse("Package.md", std::str::from_utf8(package).unwrap());
+    let library = format!(
+        "splat_packages:\n- package:\n    id: {}\n  selection:\n    mode: all\n",
+        package.unwrap().id
+    );
+    let mut desk = Desk::new(&[
+        ("Campaign.md", &campaign_note(&library)),
+        (
+            "Factions/Wolf.md",
+            &typed(3, "Wolf", "splat_type: faction", ""),
+        ),
+        ("NPCs/Ash.md", &ash),
+        ("North/Den.md", &typed(4, "Den", "splat_type: location", "")),
+        ("South/Den.md", &typed(5, "Den", "splat_type: location", "")),
+    ]);
+    let beast = desk.index.resolve_link("Wolf", None);
+    assert!(matches!(beast, Go::Many(..)), "the Library has a Wolf");
+    desk.rename("Factions/Wolf.md", "Gray Pack", false).unwrap();
+    let after = ash.replace("part_of: '[[Wolf]]'", "part_of: '[[Gray Pack]]'");
+    assert_eq!(desk.read("NPCs/Ash.md"), after);
+    desk.load();
+    desk.rename("North/Den.md", "Hollow", false).unwrap();
+    assert_eq!(desk.read("NPCs/Ash.md"), after);
+}
+
 #[test]
 fn a_file_rename_reads_escaped_and_relative_links_and_the_timeline() {
+    for outside in [None, Some(tempfile::tempdir().unwrap())] {
+        file_rename_follows_links(outside.as_ref().map(|folder| folder.path()));
+    }
+}
+
+/// With the session notes in `outside`, or in the campaign.
+fn file_rename_follows_links(outside: Option<&std::path::Path>) {
     let from = "Notes/Gate(East).md";
-    let book = "Sessions/Timeline.md";
-    let map = "[map](Notes/Gate%28East%29.md#Wall) [key](Notes%2FG%61te%28East%29%2Emd%23Lock)\n";
+    let sessions = outside.map_or("Sessions".into(), |folder| folder.to_string_lossy());
+    let (book, night) = (
+        &*format!("{sessions}/Timeline.md"),
+        &*format!("{sessions}/12.md"),
+    );
+    let map = "[map](Notes/Gate%28East%29.md#Wall) [key](Notes%2FG%61te%28East%29%2Emd%23Lock) [e]\n\n[e]: Notes%2FGate(East).md\n";
     let ferry = "See [[../Notes/Gate(East)#^ford|crossing]] and ![[../Notes/Gate(East).md#Wall]]. Leave [[./Gate(East)#Door]].\n";
-    let timeline = "---\ntimeline_version: 3\n---\n- Travel: **Road** ^road\n  - Session: [[Gate(East)]]\n  - Check at 24h: \"16 · [[Gate(East)#Wall|the door]]\"\n";
+    let timeline = "---\ntimeline_version: 3\n---\nAt [[Gate(East)#Wall]].\n\n- Travel: **Road** ^road\n  - Session: [[Gate(East)]]\n  - Check at 24h: \"16 · [[Gate(East)#Wall|the door]]\"\n  - Notes: Shut [[Gate(East)#Wall]].\n";
+    let played = "Met at [[Gate(East)]].\n";
+    let campaign = campaign_note(&format!(
+        "splat_session_storage:\n  directory: '{sessions}'\n"
+    ));
     let mut desk = Desk::new(&[
+        ("Campaign.md", &campaign),
         (from, &typed(9, "East Gate", "splat_type: location", "")),
         ("Map.md", map),
         ("Routes/Ferry.md", ferry),
         ("Notes/Key.md", "[[./Gate(East).md#Lock|key]]"),
         (book, timeline),
+        (night, played),
     ]);
     // The words typed a moment ago are in the plan too.
     desk.type_text("Notes/Key.md", "[[./Gate(East).md#Lock|key]] typed");
     desk.files.rename_file(&desk.note(from));
     assert!(desk.exists("Notes/East Gate.md") && !desk.exists(from));
+    let result = &desk.files.acts.newest_first().next().unwrap().words;
+    let all = "The file is now East Gate.md. Links in 5 files now name it.";
+    assert_eq!(result, all);
     assert_eq!(
         desk.read("Notes/Key.md"),
         "[[./East Gate.md#Lock|key]] typed"
     );
     assert_eq!(
         desk.read("Map.md"),
-        "[map](Notes/East%20Gate.md#Wall) [key](Notes%2FEast%20Gate%2Emd%23Lock)\n"
+        "[map](Notes/East%20Gate.md#Wall) [key](Notes%2FEast%20Gate%2Emd%23Lock) [e]\n\n[e]: Notes%2FEast%20Gate.md\n"
     );
     assert_eq!(
         desk.read("Routes/Ferry.md"),
@@ -1393,14 +1470,16 @@ fn a_file_rename_reads_escaped_and_relative_links_and_the_timeline() {
         timeline.replace("[[Gate(East)#", "[[East Gate#"),
         "the session link stays"
     );
+    assert_eq!(desk.read(night), "Met at [[East Gate]].\n");
     desk.undo_file().unwrap();
     assert_eq!(
         (
             desk.read("Map.md"),
             desk.read("Routes/Ferry.md"),
-            desk.read(book)
+            desk.read(book),
+            desk.read(night)
         ),
-        (map.into(), ferry.into(), timeline.into())
+        (map.into(), ferry.into(), timeline.into(), played.into())
     );
 }
 
@@ -1704,6 +1783,8 @@ fn list_values_keep_words_of_the_dm_and_an_empty_list_leaves_no_property() {
                 assert_eq!(aliases(&entry), [first, second]);
                 assert_eq!(fields::keep_alias(&renamed, first).unwrap(), renamed);
             }
+            let blank = with(&format!("['{first} ']"));
+            assert_eq!(fields::keep_alias(&blank, first).unwrap(), blank);
             assert!(fields::keep_alias(&unread, second).is_err());
         }
     }

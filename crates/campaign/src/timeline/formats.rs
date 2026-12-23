@@ -744,25 +744,38 @@ pub fn not_read_back<'a>(events: &'a [Event], read: &[Event]) -> Option<&'a Even
     })
 }
 
-pub fn map_check_words(text: &str, change: impl Fn(&str) -> String) -> Option<String> {
+/// The Timeline with other words, when `change` gives some. The words of a check are a value, so
+/// they are read and written as one. The link of a `Session` line names a session and stays.
+pub fn map_words(text: &str, change: impl Fn(&str) -> Option<String>) -> Option<String> {
     let mut after = String::new();
-    let mut copied = 0;
+    let (mut copied, mut changed) = (0, false);
+    let mut copy = |words: &str, new: Option<String>| {
+        changed |= new.is_some();
+        after.push_str(new.as_deref().unwrap_or(words));
+    };
     for row in rows(text).0 {
-        for line in row.owned(Field::Checks) {
+        for (line, field) in &row.lines {
             let Some((label, value, at)) = labelled(&line.value) else {
                 continue;
             };
-            let (old, new) = (scalar(value), change(&scalar(value)));
-            if old == new || Check::read(label, String::new()).is_none() {
-                continue;
-            }
+            let new = match field {
+                Field::Session => None,
+                Field::Checks if Check::read(label, String::new()).is_some() => {
+                    change(&scalar(value))
+                        .map(|words| serde_json::to_string(&words).unwrap_or_default())
+                }
+                _ => continue,
+            };
             let start = line.range.start + at;
-            after.push_str(&text[copied..start]);
-            after.push_str(&serde_json::to_string(&new).unwrap_or_default());
+            let plain = &text[copied..start];
+            copy(plain, change(plain));
+            copy(value, new);
             copied = start + value.len();
         }
     }
-    (copied > 0).then(|| after + &text[copied..])
+    let plain = &text[copied..];
+    copy(plain, change(plain));
+    changed.then_some(after)
 }
 
 #[cfg(test)]
@@ -1020,16 +1033,25 @@ mod tests {
             assert_eq!(parse(&rolled(key)).0[0].checks_table.as_deref(), Some(key));
         }
         let plain = rolled("road").replace("\"3 · Rain.\"", "3 · [[Wolf]] howls: twice.");
-        let renamed = map_check_words(&plain, |words| words.replace("[[Wolf]]", "[[Lynx]]"));
-        let renamed = renamed.unwrap();
-        assert_eq!(
-            renamed,
-            plain.replace(
-                "3 · [[Wolf]] howls: twice.",
-                "\"3 · [[Lynx]] howls: twice.\""
-            )
-        );
-        assert_eq!(map_check_words(&renamed, str::to_owned), None);
+        let lynx = |words: &str| {
+            let after = words.replace("[[Wolf]]", "[[Lynx]]");
+            (after != words).then_some(after)
+        };
+        // Each other text of the file is as the DM wrote it, and a session keeps its link.
+        let plain = plain.replace("**Road**", "**To [[Wolf]]**").replace(
+            "  %% splat",
+            "  - Session: [[Wolf]]\n  - Notes: By [[Wolf]].\n    And [[Wolf]].\n  %% splat",
+        ) + "\nMy words on [[Wolf]].\n";
+        let renamed = map_words(&plain, lynx).unwrap();
+        let expected = plain
+            .replace("[[Wolf]]", "[[Lynx]]")
+            .replace("Session: [[Lynx]]", "Session: [[Wolf]]")
+            .replace(
+                "3 · [[Lynx]] howls: twice.",
+                "\"3 · [[Lynx]] howls: twice.\"",
+            );
+        assert_eq!(renamed, expected);
+        assert_eq!(map_words(&renamed, lynx), None);
     }
 
     #[test]

@@ -33,7 +33,7 @@ pub(super) fn keep_alias(text: &str, old: &str) -> Result<String, String> {
     if names
         .iter()
         .filter_map(Value::as_str)
-        .any(|name| splat::content::links::same_name(name, old))
+        .any(|name| splat::content::links::same_name(name.trim(), old))
     {
         return Ok(text.to_owned());
     }

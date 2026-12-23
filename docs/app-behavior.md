@@ -159,22 +159,26 @@ This reference describes how Splat behaves across pages. The
 - Typed World notes keep their identity when moved. Links by name also work
   after a plain note moves. If several files match, choose one or select
   **Always use this one** to remember it.
-- In World, **Rename** updates matching canvas cards. **Rename and keep alias**
-  also saves the old name as an alias. Both actions and **Update links** in
-  Library update links and embeds that use the old name. They keep the link
-  text, heading and block. A note that changed on disk since Splat read it
-  keeps its words and is named in the result. Undo puts back each note that
-  holds what the rename wrote. It keeps a note that holds other words, and
-  names it.
+- In World, **Rename** updates matching canvas cards, and the links in the text
+  cards. **Rename and keep alias** also saves the old name as an alias. Both
+  actions and **Update links** in Library update links and embeds that use the
+  old name. They keep the link text, heading and block. A note that changed on
+  disk since Splat read it keeps its words and is named in the result. Undo
+  puts back each note that holds what the rename wrote. It keeps a note that
+  holds other words, and names it.
 - **Rename the file** first saves typed words and reads the campaign's files
   again, then follows each link as the reader does. It changes a link that
   names the file by its file name or path (`[[Old]]`, `[[Folder/Old.md#Part]]`)
   and leads to it, in a note's words and in its properties, in every kind of
-  campaign note and in the note itself, and a relative Markdown link to the
-  file (`[map](Old.md#Door)`). A bare link that also means another note stays
-  as it is; a link by an alias stays. Properties that would not read after the
-  change stay, and so does a property that names the note without a link; a
-  file that cannot be read stays. The result names each of them.
+  campaign note and in the note itself, in the text cards of a canvas, in the
+  session notes also when their folder is outside the campaign, and a relative
+  Markdown link to the file (`[map](Old.md#Door)`, `[map][m]` with
+  `[m]: Old.md`). A bare link that also means another note stays as it is; a
+  link by an alias stays. In a World field, `[[Old]]` leads to the World note
+  also when the Library has an entry with that name. Properties that would not
+  read after the change stay, and so does a property that names the note
+  without a link; a file that cannot be read stays. The result names each of
+  them.
 - **Rename the note to** the file's name does not change links by the old name.
   When other notes name the note, the result says so.
 - Before a World group change, Splat checks **Part of** (**Member of** on an
