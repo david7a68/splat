@@ -1806,6 +1806,69 @@ fn the_encounters_loot_list() {
     assert_eq!(loot(&mut shell), left);
     shell.click("Add to loot");
     assert_eq!(loot(&mut shell).len(), left.len() + 1);
+    shell.click("Back to participants");
+    let line = format!("the encounter loot line {}", left.len() + 1);
+    shell.replace_in(&line, "A topaz");
+    shell.press("ctrl-s");
+    let path = shell.note(&format!("Encounters/{}.md", crate::fixtures::RUN));
+    let saved = std::fs::read_to_string(&path).unwrap();
+    let outside = saved.replace("A topaz", "A pearl");
+    splat_campaign::file_batch::outside::write(&path, outside.as_bytes()).unwrap();
+    shell.update_and_notify(|root| root.app.encounters.reload());
+    shell.settle();
+    shell.press("end");
+    shell.type_text(" ring");
+    shell.press("ctrl-s");
+    assert!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("A pearl ring"),
+        "the focused loot line continues from the refreshed words"
+    );
+
+    shell.click(&line);
+    shell.press("ctrl-a backspace tab");
+    assert_eq!(loot(&mut shell), left);
+    shell.click("Undo remove loot");
+    shell.click(&line);
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(
+        shell.clipboard_text().as_deref(),
+        Some("A pearl ring"),
+        "Undo must restore the description, not the deletion"
+    );
+    assert!(
+        !shell.encounter_dirty(),
+        "no empty description left to correct"
+    );
+    shell.click("Add item to the encounter");
+    shell.expect_unclipped("Back to participants");
+    let prose = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("## Loot", "## Loot\n\nIn the chest:");
+    splat_campaign::file_batch::outside::write(&path, prose.as_bytes()).unwrap();
+    shell.update_and_notify(|root| root.app.encounters.reload());
+    shell.settle();
+    assert!(
+        !shell.has_target("Back to participants") && !shell.has_target("Add as text"),
+        "the item picker closes when the notes take Loot"
+    );
+    // A press from the old picker can still arrive after the read.
+    let key = shell.read_app(|app| app.encounters.open.title().unwrap().0.to_string());
+    shell.update(|root, window, cx| {
+        let list = super::loot::List::new(root, &key, "the encounter", window);
+        root.app
+            .encounters
+            .type_in(&key, "loot", Some("A gold key".into()));
+        super::loot::submit(root, &list, None);
+        cx.notify();
+    });
+    let kept = shell.read_app(|app| app.encounters.typed(&key, "loot") == Some("A gold key"));
+    assert!(
+        kept && loot(&mut shell).is_empty()
+            && shell.shows_text("Loot contains more than a list. Edit it in Read-aloud and notes."),
+        "a late Add keeps the typed words and explains the refusal"
+    );
 }
 
 /// The item browser: its quantity, its filter and its link are those of the saved line.
@@ -1929,6 +1992,50 @@ fn walk_md(folder: &std::path::Path) -> Vec<std::path::PathBuf> {
 /// The creature form: a copy, a made-up creature and its CR, kept as a draft until Save.
 #[test]
 fn a_creature_made_yours_is_edited_beside_the_roster() {
+    // A handwritten roster can have two rows of one creature and no slot comments.
+    let mut shell = Shell::new("encounter-copy-position", Seed::Campaign);
+    ready(&mut shell);
+    let path = shell.note("Encounters/Shrine of Cinders.md");
+    let original = std::fs::read_to_string(&path).unwrap();
+    let west = original
+        .replace("%% splat slot=actor_cultist_1 %%", "West")
+        .replace("%% splat slot=actor_cultist_2 %%", "East");
+    assert!(west.contains("West") && west.contains("East"), "{west}");
+    std::fs::write(&path, &west).unwrap();
+    reload(&mut shell);
+    open_encounter(&mut shell, "Shrine of Cinders");
+    let rows = shell.roster_lines();
+    let key = &rows[rows.len() - 2].key;
+    shell.click_through(&[&format!("id:roster-menu:{key}-button"), "Make it yours"]);
+    shell.type_text("77");
+    let rename = west.replace("Shrine of Cinders", "The shrine");
+    splat_campaign::file_batch::outside::write(&path, rename.as_bytes()).unwrap();
+    shell.update_and_notify(|root| root.app.encounters.reload());
+    shell.settle();
+    assert!(
+        shown(&mut shell, "Copy goes here"),
+        "a change to the name leaves the row alone"
+    );
+    let swap = west
+        .replace("West", "Other")
+        .replace("East", "West")
+        .replace("Other", "East");
+    splat_campaign::file_batch::outside::write(&path, swap.as_bytes()).unwrap();
+    shell.update_and_notify(|root| root.app.encounters.reload());
+    shell.settle();
+    assert!(
+        shell.has_target("Use a new row"),
+        "a line number must not select the other cultist"
+    );
+    assert_eq!(shell.creature_form().unwrap().0.hp, "77");
+    shell.click_through(&["Use a new row", "Save creature"]);
+    let names = shell.roster_names().unwrap();
+    assert_eq!(
+        &names[names.len() - 3..],
+        ["Ember Cultist", "Ember Cultist", "Ember Cultist copy"]
+    );
+    drop(shell);
+
     let mut shell = Shell::new("encounter-build", Seed::Campaign);
     ready(&mut shell);
     open_encounter(&mut shell, "Shrine of Cinders");
@@ -2095,12 +2202,9 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
     assert!(!shown(&mut shell, "Made creature “Bone Rat”."));
 }
 
-/// The file changed on disk under a draft: Save writes nothing, and the DM chooses.
-#[test]
-fn a_changed_file_shows_the_draft_beside_it() {
-    let mut shell = Shell::new("encounter-build", Seed::Campaign);
-    ready(&mut shell);
-    open_encounter(&mut shell, "");
+fn compare_outside_edit(shell: &mut Shell) -> std::path::PathBuf {
+    ready(shell);
+    open_encounter(shell, "");
     let path = shell.read_app(|app| {
         let active = app.campaigns.active_campaign().unwrap();
         active
@@ -2113,21 +2217,36 @@ fn a_changed_file_shows_the_draft_beside_it() {
     shell.press("end");
     shell.type_text(" again");
     shell.click("Save encounter");
+    path
+}
+
+/// The file changed on disk under a draft: Save writes nothing, and the DM chooses.
+#[test]
+fn a_changed_file_shows_the_draft_beside_it() {
+    let mut shell = Shell::new("encounter-build", Seed::Campaign);
+    let path = compare_outside_edit(&mut shell);
     assert!(shell.encounter_disk().is_some(),);
     assert!(shell.has_target("Overwrite with my draft"));
     assert!(shell.has_target("Use disk version"));
     shell.capture("encounter-build__16-encounter-changed-on-disk__1200x800");
     shell.click("Copy my draft");
-    assert_eq!(
-        shell.clipboard_text(),
-        shell.encounter_disk().map(|view| view.draft)
+    let copied = shell.clipboard_text().unwrap_or_default();
+    assert!(
+        copied == shell.encounter_disk().unwrap().draft
+            && copied.contains("Shrine of Cinders again")
+            && copied.contains("## Roster")
+            && !copied.contains("An outside edit.")
+            && shell.shows_text(
+                "Overwrite takes the name from your draft and keeps the rest of the file."
+            ),
+        "copy and explanation distinguish the draft from the file"
     );
     assert!(!shell.shows_text("In the file now"));
     shell.click("Compare source text");
     shell.expect_words("This includes differences in spacing and formatting.");
     assert!(
-        shell.shows_text("1 line differs"),
-        "only the name changed, including when the roster has package links"
+        shell.shows_text("3 lines differ"),
+        "the comparison counts the changed name and inserted paragraph only"
     );
     for _ in 0..8 {
         if shell.shows_text("An outside edit.") || !shell.has_target("Next difference") {
@@ -2141,6 +2260,94 @@ fn a_changed_file_shows_the_draft_beside_it() {
     assert!(shell.encounter_disk().is_none());
     assert!(!shell.encounter_dirty(), "Overwrite saved the draft");
     assert!(std::fs::read_to_string(&path).unwrap().contains(" again"));
+    let append = |shell: &mut Shell, words: &str| {
+        shell.click("Read-aloud and notes");
+        shell.press("ctrl-end");
+        shell.type_text(words);
+        shell.press("ctrl-s");
+        shell.settle();
+        std::fs::read_to_string(&path).unwrap()
+    };
+    shell.capture("encounter-conflict__01-overwritten__1200x800");
+    let saved = append(&mut shell, " My next line.");
+    assert!(
+        saved.contains("An outside edit. My next line."),
+        "the next save keeps outside words"
+    );
+    let changed = saved.replace("My next line.", "New from disk.");
+    splat_campaign::file_batch::outside::write(&path, changed.as_bytes()).unwrap();
+    shell.focus_window_again();
+    shell.settle();
+    shell.capture("encounter-conflict__02-clean-reload__1200x800");
+    let saved = append(&mut shell, " More.");
+    assert!(
+        saved.contains("New from disk. More."),
+        "the clean editor follows the file"
+    );
+    let broken = saved.replace("splat_name: Shrine of Cinders again", "splat_name: ''");
+    std::fs::write(&path, broken).unwrap();
+    shell.replace_in("Encounter name", "Ashes");
+    shell.click_through(&["Save encounter", "Overwrite with my draft", "Replace file"]);
+    assert!(
+        shell.has_text(|s| s.contains("Shrine of Cinders.md") && s.contains("Empty splat_name")),
+        "the comparison names the failed file and reason"
+    );
+    let repaired = saved.replace("New from disk.", "Repaired.");
+    std::fs::write(&path, &repaired).unwrap();
+    shell.click_through(&["Overwrite with my draft", "Replace file"]);
+    assert_eq!(
+        shell
+            .encounter_disk()
+            .and_then(|disk| disk.disk)
+            .map(|(_, text)| text),
+        Some(repaired),
+        "retry shows the repaired file before writing"
+    );
+    shell.click_through(&["Overwrite with my draft", "Replace file"]);
+    shell.type_in("Add loot to the encounter", "30 gp");
+    shell.press("enter");
+    shell.click("Save encounter");
+    let saved = std::fs::read_to_string(&path).unwrap();
+    let outside = saved.replace("- 30 gp", "In the chest:\n- 30 gp");
+    assert!(outside.contains("In the chest:"));
+    shell.replace_in("Read-aloud and notes", "The door creaks.");
+    splat_campaign::file_batch::outside::write(&path, outside.as_bytes()).unwrap();
+    shell.click("Save encounter");
+    shell.capture("encounter-conflict__03-loot-in-notes__1200x800");
+    shell.click_through(&["Overwrite with my draft", "Replace file"]);
+    assert!(shell.has_text(|s| s.contains("cannot safely separate Loot from notes")));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), outside);
+    shell.click("Copy my draft");
+    assert!(shell.clipboard_text().unwrap().contains("The door creaks."));
+    if !shell.shows_text("In the file now") {
+        shell.click("Compare source text");
+    }
+    shell.capture("encounter-conflict__04-kept-both__1200x800");
+}
+
+#[test]
+fn encounter_comparison_layout() {
+    let sizes = crate::gui::harness::layouts("encounter-comparison", Seed::Campaign, |shell| {
+        compare_outside_edit(shell);
+        shell.click("Compare source text");
+        shell.capture_layout("encounter-comparison");
+        let left = shell.expect_unclipped("In the file now");
+        let right = shell.expect_unclipped("Your draft");
+        (
+            right.left() - left.left(),
+            shell.bounds("Encounter comparison").unwrap().size.height,
+        )
+    });
+    assert!(
+        sizes.minimum.0 > px(0.)
+            && sizes.minimum.0 < sizes.compact.0
+            && sizes.compact.0 < sizes.desktop.0
+            && sizes.desktop.0 < sizes.full_4k.0
+            && sizes.minimum.1 < sizes.narrow.1
+            && sizes.compact.1 < sizes.desktop.1
+            && sizes.desktop.1 < sizes.tall.1,
+        "the file is left and both columns grow with the window"
+    );
 }
 
 /// A roster creature's file is deleted outside Splat after the last read. Start and Save read
@@ -2404,8 +2611,19 @@ fn unfinished_roster_numbers_wait_for_correction() {
     open_encounter(&mut shell, "Shrine of Cinders");
     let path = shell.note("Encounters/Shrine of Cinders.md");
     let text = || std::fs::read_to_string(&path).unwrap();
-    let original = text();
     let count = "id:roster-count:actor_cultist_2-well";
+    shell.replace_in(count, "4");
+    shell.press("ctrl-s");
+    let outside = text().replace("| 4 |", "| 5 |");
+    splat_campaign::file_batch::outside::write(&path, outside.as_bytes()).unwrap();
+    shell.update_and_notify(|root| root.app.encounters.reload());
+    shell.settle();
+    shell.press("ctrl-a ctrl-c tab");
+    assert!(
+        shell.clipboard_text().as_deref() == Some("5") && !shell.encounter_dirty(),
+        "blur cannot submit a count from before the refresh"
+    );
+    let original = text();
     let hp = "id:roster-number:hp:actor_cultist_2-well";
     let temp = "id:roster-number:temporary_hp:actor_cultist_2-well";
     let edit = "id:roster-edit:actor_cultist_2";
