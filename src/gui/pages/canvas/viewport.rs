@@ -620,9 +620,9 @@ fn render_card(
         chosen: super::selected(root) == Some(id.as_str()),
         editing: super::editing(root, id),
     };
-    let mode = |root: &SplatRoot, new: bool| match &root.pages.canvas.mode {
-        Mode::Editing(super::note::State::New) => new,
-        Mode::Editing(super::note::State::Open(_)) => !new,
+    let mode = |root: &SplatRoot, new: bool| match root.pages.canvas.editor() {
+        Some(super::note::State::New) => new,
+        Some(super::note::State::Open(_)) => !new,
         _ => false,
     };
     let new = drawn.chosen && mode(root, true);
@@ -723,12 +723,12 @@ fn background(
     let add = cx.listener(move |root, event: &gpui::ClickEvent, window, cx| {
         let current = super::at_revision(root, layout.revision);
         let state = &mut root.pages.canvas;
-        let free = matches!(state.mode, Mode::Browse | Mode::Editing(_)) || state.adding();
+        let free = matches!(state.mode, Mode::Browse) || state.adding();
         let point = state.viewport().point(window.mouse_position());
         if event.click_count() == 2 && free && current {
             super::search(root, Placement::Add(Some(layout.position(point))));
             cx.notify();
-        } else if matches!(state.mode, Mode::Browse | Mode::Editing(_))
+        } else if matches!(state.mode, Mode::Browse)
             && matches!(event, gpui::ClickEvent::Mouse(click) if click.down.position == click.up.position)
         {
             state.select(None);
