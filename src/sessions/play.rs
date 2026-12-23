@@ -272,7 +272,7 @@ impl Sessions {
     }
 
     /// Why Splat cannot tell which file is the note of this session.
-    fn note_blocked(&mut self, session: Uuid) -> Option<String> {
+    pub(super) fn note_blocked(&mut self, session: Uuid) -> Option<String> {
         let Some(note) = self.gv_note_of(session) else {
             return Some(NO_FILE.to_owned());
         };

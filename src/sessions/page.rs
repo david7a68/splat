@@ -1186,7 +1186,9 @@ mod tests {
             selected: Some(session),
             ..Sessions::default()
         };
-        sessions.start_recording(&settings, session).unwrap();
+        let tool = settings.ready_recorder().unwrap();
+        let input = settings.in_use().input.as_deref();
+        sessions.begin_recording(session, tool, input).unwrap();
         let recorder = &sessions.live.as_ref().unwrap().recorder;
         let private = recorder.path().to_owned();
         let first = recorder.destination().to_owned();
@@ -1351,6 +1353,11 @@ mod tests {
                         .contains("Two files")
                 );
                 assert_eq!(fs::read_to_string(&copy).unwrap(), written);
+                // A recording starts play, so it asks what play asks.
+                let id = sessions.selected.unwrap();
+                let settings = ProcessingSettings::default();
+                let why = sessions.start_recording(&settings, id).unwrap_err();
+                assert!(why.contains("Two files"), "{why}");
                 fs::remove_file(copy).unwrap();
                 sessions.scan_folder();
             }

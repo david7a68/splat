@@ -574,6 +574,12 @@ impl Sessions {
         if let Some(reason) = self.play_blocked(Some(session)) {
             return Err(reason.to_owned());
         }
+        // A recording starts the play of its session.
+        if self.explicit_play() != Some(session)
+            && let Some(reason) = self.note_blocked(session)
+        {
+            return Err(reason);
+        }
         let tool = settings.ready_recorder()?;
         let Some(live) = &mut self.live else {
             return self.begin_recording(session, tool, settings.in_use().input.as_deref());

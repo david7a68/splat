@@ -1203,10 +1203,11 @@ impl Draft {
             .to_owned()
     }
 
-    fn follow_rewards(&mut self, note: &Note) -> bool {
+    /// The draft of a closed note opens again with its Undo, while the file has its words.
+    fn follow_undo(&mut self, note: &Note) -> bool {
         if !note.also.is_empty()
             || self.unsaved()
-            || self.rewards_now().is_none()
+            || (self.rewards_now().is_none() && self.dropped.is_none())
             || self.file_text().is_none_or(|text| {
                 std::fs::read_to_string(&note.path).ok().as_deref() != Some(text)
             })

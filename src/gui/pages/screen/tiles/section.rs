@@ -118,7 +118,7 @@ type Of = (NoteId, Revision, String);
 pub(crate) struct Kept {
     editor: Option<((NoteDraft, String), kit::NoteHandle)>,
     /// Where the keyboard was before Ctrl+J put it in this editor.
-    back: Option<gpui::FocusHandle>,
+    back: Option<Back>,
     found: Option<(Of, Found, SharedString)>,
     copied: Option<kit::Copied<BodyRevision>>,
     scroll: Option<Reading>,
@@ -159,6 +159,12 @@ pub(crate) fn poll_editor(
         key: key.clone(),
         draft: *draft,
     })
+}
+
+/// What had the keyboard before Ctrl+J. A tab of the same tile has its editor again.
+struct Back {
+    focus: gpui::FocusHandle,
+    tab: Option<(TabKey, bool)>,
 }
 
 fn kept_editor<'a>(
@@ -1025,16 +1031,16 @@ fn open(
         return;
     };
     let words = &snapshot.words;
-    let fresh = end && matches!(found, Found::Words(_));
+    // The new line is in the note from its first word on.
+    let fresh = match found {
+        Found::Words(_) => end,
+        Found::Empty { line, .. } => !line,
+        _ => false,
+    };
     let (added, caret) = match found {
         Found::Repeated => return,
         Found::Words(range) => (None, end.then_some(range.end)),
-        Found::Empty { at, line: true } => (None, Some(at)),
-        Found::Empty { at, line: false } => {
-            let mut added = words.to_string();
-            added.insert(at, '\n');
-            (Some(added), Some(at + usize::from(at == words.len())))
-        }
+        Found::Empty { at, .. } => (None, Some(at)),
         Found::Missing { .. } => match with_heading(words, &section.heading) {
             Some((added, caret)) => (Some(added), Some(caret)),
             None => return,
@@ -1090,8 +1096,14 @@ pub(crate) fn notes_key(
     for (key, section) in &logs {
         let inside = writing(root, key, section, window, cx).is_some();
         let back = root.pages.screen.tab(key, cx).kind.section.back.take();
-        if let Some(back) = back.filter(|_| inside) {
-            window.focus(&back, cx);
+        if let Some(Back { focus, tab }) = back.filter(|_| inside) {
+            window.focus(&focus, cx);
+            if let Some((tab, wrote)) = tab
+                && tabs::choose(root, &tab, window, cx)
+                && let Some((_, editor)) = kept_editor(root, &tab).filter(|_| wrote)
+            {
+                editor.clone().focus(window, cx);
+            }
             return true;
         }
         let found = draft_found(root, key, section, cx);
@@ -1101,7 +1113,14 @@ pub(crate) fn notes_key(
         let tile = root.pages.screen.tile(&key.tile, cx).focus.clone();
         // The control that has the keyboard goes with its tab.
         let goes = switch && tile.contains_focused(window, cx);
-        let back = if goes { Some(tile) } else { window.focused(cx) };
+        let focus = if goes { Some(tile) } else { window.focused(cx) };
+        let tab = super::super::current_tab(root, &key.tile).filter(|_| goes);
+        let tab = tab.map(|tab| {
+            let editor = kept_editor(root, &tab).map(|(_, editor)| editor.clone());
+            let wrote = editor.is_some_and(|editor| editor.focused(window, cx));
+            (tab, wrote)
+        });
+        let back = focus.map(|focus| Back { focus, tab });
         if switch && !tabs::choose(root, key, window, cx) {
             return false;
         }

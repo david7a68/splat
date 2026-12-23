@@ -146,6 +146,7 @@ fn notes_on_the_screen_go_to_its_log_and_back() {
         { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 5, "tabs": [{ "id": "view", "kind": "party" }] },
         { "id": "log", "col": 4, "row": 0, "cols": 4, "rows": 5, "tabs": [
             { "id": "rolls", "kind": "rolls" },
+            { "id": "threads", "kind": "section", "heading": "Open threads" },
             { "id": "view", "kind": "section", "heading": "What happened" } ] } ] } ] }"#;
     write_screen(&mut shell, tiles);
     let words = "## What happened\n\nThe ropes were cut.\n\n## Open threads\n\nWho?\n";
@@ -174,6 +175,36 @@ fn notes_on_the_screen_go_to_its_log_and_back() {
         "Snow.",
         "a press after the DM moved the caret opens a line",
     );
+
+    // A press without words changes nothing, also with no line under the heading.
+    let bare = "## What happened\n## Open threads\n\nWho?\n";
+    for words in [bare, words] {
+        load_session(&mut shell, words);
+        shell.press("alt-1 ctrl-j");
+        shell.expect_session_words(words, "no word yet");
+        shell.press("ctrl-j");
+        shell.expect_tile_focus("party", "back");
+        shell.expect_session_words(words, "nothing stays");
+    }
+    load_session(&mut shell, bare);
+    shell.press("ctrl-j");
+    shell.type_text("Fog.");
+    let typed = "## What happened\nFog.\n## Open threads\n\nWho?\n";
+    shell.expect_session_words(typed, "the first word brings its line");
+    shell.press("ctrl-z");
+    shell.expect_session_words(bare, "Undo takes the line too");
+
+    // From another tab of the tile, the second press gives that tab and its caret back.
+    shell.click("tab Open threads");
+    shell.press("enter");
+    shell.type_text("A");
+    shell.press("ctrl-j");
+    shell.expect_tab_of("log", "What happened", "the log");
+    shell.press("ctrl-j");
+    shell.expect_tab_of("log", "Open threads", "the tab from before");
+    shell.type_text("B");
+    let now = session_words(&mut shell);
+    assert!(now.contains("AB"), "its editor has the keyboard: {now}");
 
     let panel = |shell: &mut Shell, says: bool, why: &str| {
         shell.press("alt-1 ctrl-j");

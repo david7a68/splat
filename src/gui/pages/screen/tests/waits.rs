@@ -189,8 +189,21 @@ fn play_goes_on_while_a_note_waits() {
         assert_eq!(&after[0], wanted, "{of}: the file of the session in play");
         assert_eq!(after[1], before[1], "{of}: the file that waits");
 
-        // The same choice as before play, on each page.
+        // A reload in play keeps its Undo, also when the screen opens the note of its session.
         let mine = session_words(&mut shell);
+        if waits != Moved {
+            let waited = shell.selected_session().unwrap();
+            shell.click_through(&["Session", "Use disk version", "DM screen"]);
+            assert_eq!(shell.selected_session(), Some(played), "{of}");
+            shell.click("Session");
+            shell.update_and_notify(move |root| root.app.sessions.open(waited));
+            shell.click_starting("Undo reload");
+            assert_eq!(session_words(&mut shell), mine, "{of}: the reload in play");
+            assert!(shell.read_app(|app| app.sessions.gv_conflict()), "{of}");
+            shell.click("DM screen");
+        }
+
+        // The same choice as before play, on each page.
         shell.click("End play");
         assert_eq!(shell.explicit_play(), None, "{of}");
         assert_eq!(session_words(&mut shell), mine, "{of}");
