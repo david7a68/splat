@@ -117,7 +117,10 @@ pub fn item_summary(entry: &Entry) -> Option<ItemSummary> {
         names.collect::<Vec<_>>().join(", ")
     });
     let properties = first(&[&fields["properties_text"]]).or(names);
-    let price = measured(&fields["price"]).map(|price| price.to_uppercase());
+    let price = measured(&fields["price"]).map(|price| match shown(&fields["price"]["unit"]) {
+        Some(_) => price.to_uppercase(),
+        None => price,
+    });
     let facts = [
         ("Damage", damage(fields)),
         (
@@ -430,6 +433,49 @@ mod tests {
             ("Participants".to_owned(), "6".to_owned()),
             "two allied guards, three wolves and a bat"
         );
+    }
+
+    #[test]
+    fn an_item_has_the_facts_of_the_book() {
+        let facts = |entry: &Entry| {
+            let item = item_summary(entry).unwrap();
+            let facts = item.facts.iter();
+            let facts = facts.map(|(label, value)| format!("; {label} {value}"));
+            item.identity + &facts.collect::<String>()
+        };
+        for (name, expected) in [
+            (
+                "plate_armor",
+                "Heavy Armor; AC 18; Strength 15; Stealth Disadvantage; Weight 65 lb; Cost 1500 GP",
+            ),
+            (
+                "breastplate",
+                "Medium Armor; AC 14 + Dex (max 2); Weight 20 lb; Cost 400 GP",
+            ),
+            ("shield", "Armor (Shield); AC +2; Weight 6 lb; Cost 10 GP"),
+        ] {
+            let path = format!("definitions/equipment/{name}.md");
+            let text = splat::content::definitions::source_file(&path).unwrap();
+            assert_eq!(facts(&Entry::parse(&path, text).unwrap()), expected);
+        }
+        // Gear that a sheet brought, and a price in the DM's own words.
+        let text = crate::library::note_text("Gear", "item", None);
+        let mut gear = Entry::parse("Gear.md", &text).unwrap();
+        for (fields, expected) in [
+            (
+                "{stackable: false, armor: {value: 2, contribution: bonus}}",
+                "; AC +2",
+            ),
+            (
+                "{category: weapon, weapon: {damage_dice: 1d6, damage_modifier: 1, damage_type: piercing, range_feet: 80, long_range_feet: 320}, properties: [{name: Ammunition}, {name: Two-Handed}]}",
+                "Weapon; Damage 1d6 + 1 Piercing; Range 80/320 ft.; Properties Ammunition, Two-Handed",
+            ),
+            ("{price: two gold rings}", "; Cost two gold rings"),
+        ] {
+            let fields: Value = serde_yaml_ng::from_str(fields).unwrap();
+            gear.fields.insert("splat_item".into(), fields);
+            assert_eq!(facts(&gear), expected);
+        }
     }
 
     #[test]
