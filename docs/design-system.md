@@ -1081,7 +1081,8 @@ buttons step through the places the DM visited in this window.
   that it shows, so every way to move counts. Scrolling, moving the caret and a preview do not. One search in
   the Library is one visit while the DM types.
 - A step opens its place as a link does. Unsaved work stays, and its page says why it holds. A place whose
-  item is gone is skipped with no message.
+  item is gone is skipped with no message. In World, a session and Templates, the keyboard goes back to the
+  field or the text that had it there.
 - The hint names the destination, and the shortcut only where it acts. An arrow with nowhere to go is dim and
   says why. Right-click, Shift+F10 or the Menu key opens the visits in that direction, nearest first, under
   their pages. When two titles are equal, the row says where each one is.
@@ -2752,9 +2753,10 @@ changes what is above it.
 
 **Details.** Number, title and date are one form with one save. **Rename…**, F2 on a session row and the date
 button open the whole form with the focus on the field that the DM asked for. The form takes the place of the
-picker, the date and the actions of the header; a running recording keeps its controls. The date takes
-`YYYY-MM-DD`; Up and Down step one day. A value that cannot be saved says why under the fields, in the place of
-**Last time**, so nothing moves. **Save session**, Enter and Ctrl+S in a field save all three. Escape leaves the
+picker, the date and the actions of the header. A running recording keeps its controls, and the question before
+a recording opens there too. The date takes `YYYY-MM-DD`; Up and Down step one day. A value that cannot be saved
+says why under the fields, on the line of **Last time**. That line has its room also in the first session, so
+nothing moves. **Save session**, Enter and Ctrl+S in a field save all three. Escape leaves the
 form and keeps its fields with the session. **Cancel** discards them, with Undo. The note saves on its own:
 while the form is open, its state says `Note saved`.
 
@@ -2785,7 +2787,8 @@ there is room.
   to the note. It stays open when the DM chooses a note, except in a window that has no room for it beside the
   draft. Without a selected session the page shows the list. Each row has the date first on its second line,
   then its state. A match in the note's text shows its line there too, in plain words with the match marked, and
-  opening it jumps there.
+  opening it jumps there. The line is cut only between words. A match in the target of a link shows the target:
+  `Reeds (ferryman)`.
 
 The search reads the folder's word index, never the notes. A session matches when each word typed is part of a
 word of its label, its date or its text. The five views other than Canvas share one saved width: automatic up to
