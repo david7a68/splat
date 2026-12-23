@@ -274,6 +274,7 @@ fn template_editor(
             toggle.focus(window, cx);
             toggle.toggle_source(window, cx);
         });
+    let fields = insert_field(&name, &path, &handle, cx);
     let delete = kit::Button::quiet("template-delete", delete_word(&name)).on_click(kit::clicked(
         cx,
         move |root| {
@@ -281,7 +282,6 @@ fn template_editor(
             root.app.sessions.gv_delete_template(&name, seen)
         },
     ));
-    let fields = insert_field(&name, &path, &handle, cx);
     let line = line.flex_wrap().child(status).child(fields);
     let line = line.child(source).child(delete);
     let (edited, stepped) = (path.clone(), path.clone());
