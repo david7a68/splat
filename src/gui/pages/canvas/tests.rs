@@ -1642,6 +1642,9 @@ fn selected_cards_move_and_leave_together() {
     }
     shell.press("ctrl-z");
     assert_eq!(read(&mut shell, BOARD), original);
+    shell.press("ctrl-z");
+    shell.expect_words("Nothing more to undo.");
+    assert_eq!(read(&mut shell, BOARD), original);
     shell.press("escape");
     let start = shell.expect_unclipped("Canvas area").origin + point(px(5.), px(5.));
     let end = start + point(px(609.), px(295.));

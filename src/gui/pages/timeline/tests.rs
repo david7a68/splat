@@ -877,6 +877,14 @@ fn notes_save_while_the_dm_types_and_at_the_close() {
         shell.click(NOTES);
         shell.press("ctrl-z");
         assert_eq!(&event(&mut shell, &day).notes, words, "no typing here yet");
+        assert!(!shell.shows_text("Nothing more to undo."));
+        shell.click(&row(&day));
+        assert!(list_focused(&mut shell));
+        shell.press("ctrl-z");
+        shell.expect_words("Nothing more to undo.");
+        shell.press("ctrl-shift-z");
+        shell.expect_words("Nothing more to redo.");
+        assert!(!shell.shows_text("Nothing more to undo."));
     }
     let mut shell = shell.reopen("timeline-autosave");
     assert_eq!(on_disk(&path, &day).notes, notes);
