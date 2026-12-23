@@ -28,6 +28,8 @@ pub struct KeyList {
     active_id: Option<SharedString>,
     /// The object open beside this list on its last draw.
     open: Option<SharedString>,
+    /// Only a step with the keyboard starts this timer. A new target cancels it.
+    reading: Option<gpui::Task<()>>,
     choice: Choice,
     pub(super) wrap_arrows: bool,
     focus: Option<FocusHandle>,
@@ -144,6 +146,7 @@ impl KeyList {
     }
 
     pub fn reset(&mut self) {
+        self.reading = None;
         self.active = None;
         self.active_id = None;
         self.choice = Choice::Follow;
@@ -209,6 +212,7 @@ impl KeyList {
     }
 
     fn track_row(&mut self, row: usize, id: Option<SharedString>) {
+        self.reading = None;
         self.active = Some(row);
         self.active_id = id;
         self.choice = Choice::Follow;
@@ -613,6 +617,7 @@ pub struct Keys<V> {
     /// The objects whose rows show a menu button.
     menus: Option<ShowsMenu>,
     start: Option<SharedString>,
+    reader: Option<fn(&mut V) -> bool>,
     live: Option<(usize, RowAct<V>)>,
     tree: Option<Rc<Tree<V>>>,
 }
@@ -628,6 +633,7 @@ impl<V> Clone for Keys<V> {
             rows: self.rows.clone(),
             menus: self.menus.clone(),
             start: self.start.clone(),
+            reader: self.reader,
             live: self.live.clone(),
             tree: self.tree.clone(),
         }
@@ -660,6 +666,7 @@ impl<V: 'static> Keys<V> {
             rows: None,
             menus: None,
             start: None,
+            reader: None,
             live: None,
             tree: None,
         }
@@ -708,6 +715,48 @@ impl<V: 'static> Keys<V> {
     ) -> Self {
         self.live = Some((total, Rc::new(open)));
         self
+    }
+
+    /// Follow a pause in the arrows while the reader is beside the list.
+    /// When a draft keeps the reader, say why and leave the ring where it is.
+    pub fn with_reader(mut self, beside: bool, may_leave: fn(&mut V) -> bool) -> Self {
+        self.reader = beside.then_some(may_leave);
+        self
+    }
+
+    fn after_move(&self, view: &mut V, window: &mut Window, cx: &mut Context<V>) {
+        let Some(may_leave) = self.reader else { return };
+        let list = (self.owner)(view);
+        if list.active_id == list.open {
+            return;
+        }
+        let keys = self.clone();
+        let entity = cx.weak_entity();
+        list.reading = Some(window.spawn(cx, async move |cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(100))
+                .await;
+            let _ = cx.update(|window, cx| {
+                let _ = entity.update(cx, |view, cx| {
+                    let list = (keys.owner)(view);
+                    let Some(row) = list.keyboard_row(window) else {
+                        return;
+                    };
+                    let Some(id) = list.active_id.clone() else {
+                        return;
+                    };
+                    if list.focus.as_ref().is_some_and(|f| f.is_rendered(window))
+                        && !super::layer::raised_drawn(window, cx)
+                        && keys.id(view, row).as_ref() == Some(&id)
+                    {
+                        if may_leave(view) {
+                            (keys.act)(view, row, window, cx);
+                        }
+                        cx.notify();
+                    }
+                });
+            });
+        }));
     }
 
     pub fn tree(
@@ -784,15 +833,15 @@ impl<V: 'static> Keys<V> {
         self.act_on(view, row, window, cx);
     }
 
-    fn act_on(&self, view: &mut V, row: usize, window: &mut Window, cx: &mut Context<V>) {
+    fn act_on(&self, view: &mut V, row: usize, window: &mut Window, cx: &mut Context<V>) -> bool {
         self.set_active(view, row);
         // Opening a row can replace the whole list on a narrow page.
         (self.owner)(view).choice = Choice::Waiting;
-        if !(self.act)(view, row, window, cx)
-            && let Some(open) = self.open_row(view)
-        {
+        let taken = (self.act)(view, row, window, cx);
+        if !taken && let Some(open) = self.open_row(view) {
             self.set_active(view, open);
         }
+        taken
     }
 
     /// The row of the open object, while the list shows it.
@@ -918,6 +967,9 @@ impl<V: 'static> Keys<V> {
         let list = (self.owner)(view);
         let focus = list.focus_handle(cx);
         let changed = list.open != self.start;
+        if changed || self.reader.is_none() || list.keyboard_row(window).is_none() {
+            list.reading = None;
+        }
         list.open.clone_from(&self.start);
         let arrived = super::focus::arrived(&focus, window, cx);
         let target = list.take_target(changed, window);
@@ -968,12 +1020,18 @@ impl<V: 'static> Keys<V> {
         cx: &mut Context<V>,
     ) -> bool {
         self.follow(view);
+        (self.owner)(view).reading = None;
         if !from_field
             && let Some(tree) = &self.tree
             && let Some(key) =
                 super::key_table::find(TREE_KEYS, &keystroke.key, keystroke.modifiers, false)
         {
-            return self.tree_key(view, tree, key);
+            let before = self.active(view);
+            let taken = self.tree_key(view, tree, key);
+            if self.active(view) != before {
+                self.after_move(view, window, cx);
+            }
+            return taken;
         }
         let ctrl = keystroke.modifiers.secondary(cx);
         let found = super::key_table::find(ROW_KEYS, &keystroke.key, keystroke.modifiers, ctrl)
@@ -994,7 +1052,15 @@ impl<V: 'static> Keys<V> {
             };
             match &self.toggle {
                 Some(toggle) if keystroke.key == "space" => toggle(view, row, window, cx),
-                _ => self.act_on(view, row, window, cx),
+                _ => {
+                    if self.act_on(view, row, window, cx)
+                        && !from_field
+                        && self.reader.is_some()
+                        && keystroke.key == "enter"
+                    {
+                        super::pane_step::enter_reader(window, cx);
+                    }
+                }
             }
             return true;
         }
@@ -1013,6 +1079,8 @@ impl<V: 'static> Keys<V> {
         }
         if let Some((_, open)) = &self.live {
             open(view, row, window, cx);
+        } else {
+            self.after_move(view, window, cx);
         }
         true
     }

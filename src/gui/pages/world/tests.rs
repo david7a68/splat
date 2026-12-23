@@ -401,8 +401,21 @@ fn world_location_folds_keep_the_list_in_place() {
         shell.expect_unclipped(&keeper).center().y,
         "Right opens a closed branch, then moves to its first child"
     );
+    shell.press("left");
+    shell.wait(std::time::Duration::from_millis(150));
+    assert_eq!(
+        shell.selected_world_note(),
+        Some(selected),
+        "the reader follows Left to the parent"
+    );
+    shell.expect_unclipped("Keyboard row");
+    shell.press("down");
+    shell.wait(std::time::Duration::from_millis(150));
+    assert_eq!(shell.selected_world_note(), Some(child));
+    shell.capture("world-location-folds__keeper__1200x800");
     shell.press("left enter");
     assert_eq!(shell.selected_world_note(), Some(selected));
+    shell.expect_no_target("Keyboard row", "Enter goes into the reader");
     shell.expect_unclipped("Collapse Town 17");
 }
 
@@ -4200,6 +4213,11 @@ fn world_answers_stay_with_their_questions() {
     shell.show_note(esen);
     shell.expect_unclipped("Save answer to Has Esen arrived?");
     shell.expect_no_target("Save answer to Who sent Ira?", "Ira's answer is Ira's");
+    shell.click("Search the world");
+    shell.press("down");
+    shell.wait(std::time::Duration::from_millis(150));
+    shell.expect_words("The open draft has unsaved changes.");
+    shell.expect_unclipped("Save answer to Has Esen arrived?");
     let mut shell = shell.reopen(NAME);
     shell.show_page(Page::World);
     shell.open_note(esen);

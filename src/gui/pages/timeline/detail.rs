@@ -81,7 +81,7 @@ pub(super) fn render(
     };
     let field_width = (width - SCROLL_BAR_WIDTH - M).min(FORM_WIDTH);
     let form = form(root, id, index, field_width, notes, window, cx);
-    let inside = div().pr(M).pt(M).child(form);
+    let inside = kit::pane_step::reader(div().pr(M).pt(M).child(form));
     let scroll = &root.pages.timeline.form;
     let scroller = kit::scroll_column(part(id, "form"), inside).tracked(scroll);
     let aside_width = width - FORM_WIDTH - SCROLL_BAR_WIDTH - L - M;

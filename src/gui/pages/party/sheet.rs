@@ -239,7 +239,7 @@ pub(super) fn view(
     }));
     let tight = tabs.width(window) > room;
     let tabs = if tight { tabs.small() } else { tabs };
-    let tabs = kit::h_flex().flex_none().child(tabs);
+    let tabs = kit::pane_step::reader(kit::h_flex().flex_none().child(tabs));
     column = column.child(tabs).child(kit::rule());
     let owner = root.app.party.selected_owner().filter(|_| connected);
     let sync = root.app.party.combat();

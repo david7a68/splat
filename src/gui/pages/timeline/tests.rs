@@ -246,15 +246,15 @@ fn events_are_added_edited_moved_and_deleted() {
     shell.click("Undo move Rest at the mill");
     assert_eq!(kinds(&mut shell), [Kind::Day, Kind::LongRest]);
 
-    // An active row can differ from the event open beside it.
+    // Space opens and stays on the list. A command before the pause takes the ring's row.
     shell.update(super::focus_list);
     for (keys, open, target) in [
-        ("home enter down", &day, &rest.id),
+        ("home space down", &day, &rest.id),
         ("alt-up", &rest.id, &rest.id),
         ("alt-down", &rest.id, &rest.id),
-        ("home enter down ctrl-, ctrl-alt-4", &day, &day),
+        ("home space down ctrl-, ctrl-alt-4", &day, &day),
         ("down alt-up", &rest.id, &rest.id),
-        ("down enter up", &day, &rest.id),
+        ("down space up", &day, &rest.id),
     ] {
         shell.press(keys);
         assert_eq!(selected(&mut shell).as_deref(), Some(open.as_str()));
@@ -1372,9 +1372,34 @@ fn moving_and_adding_follow_the_event_on_disk() {
 #[test]
 fn a_long_timeline_opens_at_its_end_and_keeps_its_place() {
     let (mut shell, ids) = long_timeline("timeline-long", 60);
+    shell.press("ctrl-s");
     shell.expect_unclipped(&row(&ids[59]));
     assert!(shell.bounds(&row(&ids[0])).is_none());
     shell.click(&row(&ids[57]));
+    shell.press("up");
+    shell.wait(Duration::from_millis(70));
+    shell.press("up");
+    shell.wait(Duration::from_millis(60));
+    assert_eq!(selected(&mut shell).as_ref(), Some(&ids[57]));
+    shell.wait(Duration::from_millis(60));
+    assert_eq!(
+        selected(&mut shell).as_ref(),
+        Some(&ids[55]),
+        "the reader follows the last arrow"
+    );
+    expect_active(&mut shell, &ids[55]);
+    shell.press("down down enter");
+    shell.expect_focus("Title");
+    shell.press("enter");
+    shell.press("up ctrl-,");
+    shell.wait(Duration::from_millis(150));
+    assert_eq!(
+        selected(&mut shell).as_ref(),
+        Some(&ids[57]),
+        "the hidden page stays put"
+    );
+    shell.press("ctrl-alt-4");
+    expect_active(&mut shell, &ids[57]);
     let form = shell.expect_bounds("Kind of event", "the open event");
     shell.type_in("Search the timeline", "Stop 1");
     assert!(shell.bounds(&row(&ids[57])).is_none());
@@ -1507,6 +1532,8 @@ fn a_key_in_a_long_list_costs_the_rows_on_screen() {
             })
         };
         let wide = width(&mut shell);
+        shell.wait(Duration::from_millis(150));
+        assert_eq!(selected(&mut shell), None, "the list is alone");
         shell.press("enter");
         assert!(width(&mut shell) < wide);
         visits

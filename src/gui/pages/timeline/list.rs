@@ -144,6 +144,10 @@ pub(super) fn keys(root: &mut SplatRoot) -> kit::Keys<SplatRoot> {
         shown.max(1)
     });
     let start = root.app.timeline_page.selected.clone();
+    let beside = !root.app.timeline_page.narrow
+        && start
+            .as_ref()
+            .is_some_and(|id| root.app.timeline.position(id).is_some());
     kit::Keys::new(
         count,
         page,
@@ -158,6 +162,19 @@ pub(super) fn keys(root: &mut SplatRoot) -> kit::Keys<SplatRoot> {
         },
     )
     .start_at(start)
+    .with_reader(beside, |root| {
+        let app = &mut root.app;
+        if app
+            .timeline_page
+            .selected
+            .as_ref()
+            .is_some_and(|id| app.timeline.event_unsaved(id))
+        {
+            app.timeline.acts.refuse("This event has unsaved changes.");
+            return false;
+        }
+        true
+    })
     .rows(index, commands)
 }
 

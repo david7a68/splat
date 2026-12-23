@@ -6,7 +6,7 @@ use crate::gui::pages::filters;
 use crate::gui::{icons, kit, theme};
 use crate::lookup::{ContentIndex, filters::Query};
 use crate::world::Passage;
-use crate::world::page::{GroupKey, Layout, ListRow, Scope, View};
+use crate::world::page::{GroupKey, Layout, ListRow, Pane, Scope, View};
 use gpui::{
     AnyElement, App, Context, InteractiveElement, IntoElement, ListAlignment, ListState,
     ParentElement, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, div,
@@ -430,7 +430,9 @@ pub(super) fn render(
         let (_, title, _) = checks.iter().find(|(view, ..)| *view == page.view())?;
         Some(Flat::check_id(title))
     });
-    let mut keys = keys(count).start_at(open);
+    let mut keys = keys(count)
+        .start_at(open)
+        .with_reader(!matches!(page.pane(index), Pane::Empty), may_leave);
     if page.tree_shown() {
         keys = keys.tree(tree_node, |root, at, open| {
             if let Some(Flat::Note { id, .. }) = root.pages.world.list.rows.all.get(at) {
@@ -617,6 +619,36 @@ fn copy_link(root: &mut SplatRoot, id: Uuid, owner: String, window: &mut Window,
         let keys = &mut root.pages.world.list.keys;
         keys.copy_link(owner.into(), index.link_to(at), window, cx);
     }
+}
+
+fn may_leave(root: &mut SplatRoot) -> bool {
+    let Some((campaign, index)) = super::world(root) else {
+        return false;
+    };
+    let page = &mut root.app.world_page;
+    let draft = match page.pane(&index) {
+        Pane::Note(at) => {
+            let id = index.items[at].entry.id;
+            page.reader.unsaved(id)
+                || root.pages.world.threads.has_draft(campaign.id, id)
+                || index
+                    .world_checks
+                    .questions
+                    .on(at)
+                    .iter()
+                    .any(|q| page.answer_for(&index, q).is_some())
+        }
+        Pane::Checks(View::Questions) => page.has_answers(),
+        Pane::Repair => page.open_repair().is_some_and(|repair| repair.dirty()),
+        Pane::Creation => {
+            page.card().is_some() || page.new_form().is_some_and(|form| form.touched())
+        }
+        _ => false,
+    };
+    if draft {
+        page.acts.refuse("The open draft has unsaved changes.");
+    }
+    !draft
 }
 
 fn keys(count: usize) -> kit::Keys<SplatRoot> {

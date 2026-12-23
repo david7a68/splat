@@ -5,6 +5,16 @@ use gpui::{
 use std::collections::HashMap;
 
 const STOP_ID: &str = "pane-stop";
+const READER: &str = "ListReader";
+
+/// Enter in the list goes to the first Tab stop inside the new reader.
+pub fn reader<E: InteractiveElement>(element: E) -> E {
+    element.key_context(READER)
+}
+
+pub(super) fn enter_reader(window: &Window, cx: &mut App) {
+    request(READER.into(), window, cx);
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PaneStop(SharedString);
@@ -294,6 +304,7 @@ pub(crate) fn back(window: &Window, cx: &mut App) -> Option<FocusHandle> {
 pub(crate) fn settle(page: &FocusHandle, window: &mut Window, cx: &mut App) {
     let page = page.clone();
     let before = window.focused(cx);
+    let enter = requested(&READER.into(), window, cx);
     window.defer(cx, move |window, cx| {
         // An input or another control may already have taken the keyboard since this draw.
         let now = window.focused(cx);
@@ -304,12 +315,15 @@ pub(crate) fn settle(page: &FocusHandle, window: &mut Window, cx: &mut App) {
             window.focus(&target, cx);
             return;
         }
-        if now.is_some_and(|now| now != page && now.is_rendered(window))
+        if !enter
+            && now
+                .as_ref()
+                .is_some_and(|now| *now != page && now.is_rendered(window))
             || super::layer::raised_drawn(window, cx)
         {
             return;
         }
-        match drawn(window, cx, |d| d.home.take()) {
+        match drawn(window, cx, |d| d.home.take()).filter(|_| !enter) {
             Some(Home::Control(home)) if page.contains(&home, window) => {
                 return window.focus(&home, cx);
             }
@@ -322,12 +336,18 @@ pub(crate) fn settle(page: &FocusHandle, window: &mut Window, cx: &mut App) {
             let Some(now) = window.focused(cx).filter(|now| first.as_ref() != Some(now)) else {
                 break;
             };
-            if page.contains(&now, window) {
+            if page.contains(&now, window)
+                && (!enter
+                    || window
+                        .context_stack()
+                        .iter()
+                        .any(|ctx| ctx.contains(READER)))
+            {
                 return;
             }
             first.get_or_insert(now);
         }
-        if let Some(first) = first {
+        if let Some(first) = now.filter(|f| enter && f.is_rendered(window)).or(first) {
             window.focus(&first, cx);
         }
     });
