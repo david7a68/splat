@@ -33,8 +33,8 @@ use crate::ui_state::{Store, WindowPlace, WindowState};
 use crate::{CampaignTab, CloseState, Page, PageTab, SettingsTab, Splat};
 use gpui::{
     AnyElement, App, AppContext, Bounds, Context, FocusHandle, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, Pixels, Render, Styled, Task, TitlebarOptions, Window,
-    WindowBounds, WindowOptions, actions, div, prelude::*, px, size,
+    ParentElement, Pixels, Render, Styled, Task, TitlebarOptions, Window, WindowBounds,
+    WindowOptions, actions, div, prelude::*, px, size,
 };
 use splat_content_ui::requests;
 use std::time::{Duration, Instant};
@@ -151,6 +151,7 @@ pub struct SplatRoot {
     pub pages: pages::States,
     pub focus: FocusHandle,
     draft_review: draft_review::State,
+    undo: kit::undo_key::Keys,
     /// The path or the details that a Copy button of the shell put on the clipboard.
     copied: Option<kit::Copied<String>>,
     /// When a write of the window state failed.
@@ -183,6 +184,7 @@ impl SplatRoot {
             pages: Default::default(),
             focus: cx.focus_handle(),
             draft_review: Default::default(),
+            undo: Default::default(),
             copied: None,
             state_retry: None,
             places: Default::default(),
@@ -231,7 +233,11 @@ impl SplatRoot {
             if window.window_handle() != this_window {
                 return;
             }
+            let _ = root.update(cx, |root, _| root.places.pressed());
             let key = &event.keystroke;
+            if key.key != "z" || !key.modifiers.secondary(cx) || key.modifiers.alt {
+                let _ = root.update(cx, |root, cx| root.cancel_undo(cx));
+            }
             // A timed result that this key starts is born now, not at the last frame.
             ctx.tick_clock();
             kit::roll_link::dismiss(&ctx, window);
@@ -264,7 +270,7 @@ impl SplatRoot {
                 root.ctx.request_repaint();
                 cx.notify();
             } else {
-                kit::undo_key::release(window, cx);
+                root.undo = Default::default();
                 kit::markdown::select::cancel(window, cx);
             }
         });
@@ -313,9 +319,10 @@ impl SplatRoot {
         false
     }
 
-    fn undo_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if keys::is(keys::AppKey::Undo, event, cx) {
-            press_undo(event, &self.focus, window, cx);
+    fn cancel_undo(&mut self, cx: &mut Context<Self>) {
+        if self.undo.notice.is_some() {
+            self.undo = Default::default();
+            cx.notify();
         }
     }
 
@@ -326,11 +333,8 @@ impl SplatRoot {
     }
 
     pub fn show_page(&mut self, page: Page, cx: &mut Context<Self>) {
-        if self.app.page == Page::Run
-            && page == Page::Encounters
-            && let Some(active) = self.app.campaigns.active_campaign()
-        {
-            self.app.encounters.return_to(None, &active);
+        if self.app.page == Page::Run && page == Page::Encounters {
+            self.app.encounters.return_to(None);
         }
         self.app.page = page;
         self.copied = None;
@@ -641,6 +645,10 @@ impl SplatRoot {
         if edits {
             return false;
         }
+        if pages::party::escape_spell(self, window, cx) {
+            cx.notify();
+            return true;
+        }
         let run = self
             .app
             .encounters
@@ -674,6 +682,17 @@ impl SplatRoot {
         {
             app.lookup.close();
         } else {
+            if app.page == Page::Encounters
+                && !edits
+                && !kit::field::typing(window)
+                && app.encounters.editor_open()
+                && app.encounters.open.expanded.is_none()
+                && app.encounters.creature_form().is_none()
+            {
+                app.encounters.back();
+                cx.notify();
+                return true;
+            }
             return app.page == Page::Party && !edits && pages::party::escape(self, window, cx);
         }
         cx.notify();
@@ -858,6 +877,7 @@ impl SplatRoot {
     fn dialogs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let copy = self.app.copy_dialog.is_some();
         let dialogs = [
+            pages::trackers::form::dialog(self, window, cx),
             pages::trackers::history::dialog(self, window, cx),
             pages::screen::placement::dialog(self, window, cx),
             pages::sessions::recording_preview(self, window, cx),
@@ -900,17 +920,9 @@ fn tabbed<const N: usize>(
         .into_any_element()
 }
 
-fn press_undo(event: &KeyDownEvent, focus: &FocusHandle, window: &mut Window, cx: &mut App) {
-    if let Some(press) = kit::undo_key::key_down(event, focus, window, cx) {
-        cx.stop_propagation();
-        if let Some(press) = press {
-            window.defer(cx, move |window, cx| press(window, cx));
-        }
-    }
-}
-
 fn begin_kit_frame(window: &mut Window, cx: &mut App) {
     kit::layer::begin_frame(window, cx);
+    kit::pane_step::begin_frame(window, cx);
     kit::markdown::select::begin_frame(window, cx);
     kit::tabs::begin_frame(window, cx);
     kit::menu::begin_frame(window, cx);
@@ -920,7 +932,7 @@ fn begin_kit_frame(window: &mut Window, cx: &mut App) {
 fn window_surface() -> gpui::Div {
     let normal = (gpui::FontWeight::NORMAL, gpui::FontStyle::Normal);
     div()
-        .capture_any_mouse_down(|_, window, cx| kit::pane_step::before_press(window, cx))
+        .capture_any_mouse_down(kit::pane_step::before_press)
         .relative()
         .size_full()
         .bg(colors().page)
@@ -946,7 +958,6 @@ impl Render for SplatRoot {
         harness::drew_frame();
         self.app.begin_draw();
         kit::find::begin_frame(window, cx);
-        kit::undo_key::begin_frame(window, cx);
         pages::screen::begin_results(self);
         let c = colors();
         let inert = self.app.window_dialog_open();
@@ -992,13 +1003,24 @@ impl Render for SplatRoot {
             .flex_row()
             // First, so a touchpad's scroll has its speed before anything sees it.
             .child(touchpad::listener(self.app.touchpad_speed))
-            .child(clock_on_press(self.ctx.clone()))
+            .child(on_press(self.ctx.clone(), cx))
             .child(rail)
             .child(main)
             .children(keys::layer(self, window, cx))
             .children(live_rolls::layer(self, window, cx))
             .children(dialogs)
-            .child(kit::undo_key::end_frame(self.focus.clone()))
+            .children(self.undo.notice.clone().map(|words| {
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left(self.rail_width(window, cx))
+                    .right_0()
+                    .bg(c.raised)
+                    .px(theme::M)
+                    .py(theme::S)
+                    .occlude()
+                    .child(kit::Message::new(kit::Tone::Info, words))
+            }))
             .child(kit::markdown::select::end_frame(self.focus.clone()))
     }
 }
@@ -1033,14 +1055,19 @@ impl SplatRoot {
                     pages::sessions::navigate(root, event, window, cx);
                 }
             }))
-            .capture_key_up(move |event, window, cx| {
-                kit::undo_key::release(window, cx);
-                on_release.tick_clock();
-                if matches!(&*event.keystroke.key, "space" | "enter") && !kit::field::typing(window)
-                {
-                    on_release.set(recovery::SUBMITTED, ());
-                }
-            })
+            .capture_key_up(
+                cx.listener(move |root, event: &gpui::KeyUpEvent, window, _| {
+                    if event.keystroke.key == "z" {
+                        root.undo.held = false;
+                    }
+                    on_release.tick_clock();
+                    if matches!(&*event.keystroke.key, "space" | "enter")
+                        && !kit::field::typing(window)
+                    {
+                        on_release.set(recovery::SUBMITTED, ());
+                    }
+                }),
+            )
             .on_action(cx.listener(|root, file: &kit::OpenFile, _, cx| root.open_file(file, cx)))
             .on_action(cx.listener(|root, _: &ToggleLookup, window, cx| {
                 root.lookup_key(window, cx);
@@ -1095,14 +1122,26 @@ impl SplatRoot {
     }
 }
 
-/// A press can come long after the last frame. The frame clock moves to it, so a timed result
-/// that the press starts is not born old.
-fn clock_on_press(ctx: StateContext) -> impl IntoElement {
+/// Each press and scroll in the window, also on a raised element (a canvas card, a menu), where a listener
+/// of the surface gets none. A press can come long after the last frame. The frame clock moves to
+/// it, so a timed result that the press starts is not born old.
+fn on_press(ctx: StateContext, cx: &Context<SplatRoot>) -> impl IntoElement {
+    let pressed = cx.listener(|root, _: &gpui::MouseDownEvent, _, cx| {
+        root.places.pressed();
+        root.cancel_undo(cx);
+    });
+    let scrolled = cx.listener(|root, _: &gpui::ScrollEvent, _, cx| root.cancel_undo(cx));
     let listen = move |_, _, window: &mut Window, _: &mut App| {
         let down = ctx.clone();
-        window.on_mouse_event(move |_: &gpui::MouseDownEvent, phase, _, _| {
+        window.on_mouse_event(move |event: &gpui::MouseDownEvent, phase, window, cx| {
             if phase == gpui::DispatchPhase::Capture {
                 down.tick_clock();
+                pressed(event, window, cx);
+            }
+        });
+        window.on_mouse_event(move |event: &gpui::ScrollEvent, phase, window, cx| {
+            if phase == gpui::DispatchPhase::Capture {
+                scrolled(event, window, cx);
             }
         });
         window.on_mouse_event(move |_: &gpui::MouseUpEvent, phase, _, _| {

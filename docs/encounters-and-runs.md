@@ -178,8 +178,7 @@ Moving the current participant takes effect after **Next turn**.
 - **Copy log** in the Log tab copies the whole log, oldest first, as text.
 - Enter a dice expression such as `2d6 + 3` in **Dice**, then select **Roll**.
   Beside Lookup or Notes, Ctrl+Shift+D opens Dice when space is short.
-  The result goes in the log. Undo applies to the preceding change. The roll
-  stays in the log.
+  The roll stays in the log and ends Redo across pages. Undo applies to the preceding change.
 
 You resolve attacks, damage modifiers, condition effects, Concentration,
 death and recovery. Splat records your decisions.
@@ -346,9 +345,8 @@ work. If you continue the fight, sync resumes if it was on.
 - On the first read after starting, reconnecting or reopening Splat, an
   unchanged run value takes the sheet value. When you changed a value and
   the sheet differs, open the conflict and choose which value to keep.
-- A sheet change to HP or conditions can remove Undo steps for that character.
-  If one of them changed the turn, an initiative total, the turn order or who
-  is present, the older steps that did so go too.
+- A sheet change to HP or conditions can remove Undo and Redo steps for that character.
+  Steps that depend on the same change also go. Other characters keep their steps.
   The log names removed steps when an earlier action can no longer be undone.
 - If the connection ends, **Unsent sheet changes** marks pending changes. Wait for sync
   before closing, or turn it off to cancel queued work. Requests already

@@ -162,10 +162,25 @@ impl Tone {
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct ResultOrder(u64);
 
+thread_local! {
+    static LATEST: std::cell::Cell<ResultOrder> = const { std::cell::Cell::new(ResultOrder(0)) };
+}
+
 impl ResultOrder {
     pub(crate) fn issue() -> Self {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Self(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
+
+    /// Reserve a step when the DM acts. An answer to a delayed write uses that same step.
+    pub fn step() -> Self {
+        let id = Self::issue();
+        LATEST.set(id);
+        id
+    }
+
+    pub fn latest() -> Self {
+        LATEST.get()
     }
 }
 

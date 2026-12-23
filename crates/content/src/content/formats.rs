@@ -237,23 +237,31 @@ pub(crate) fn quoted_short(value: &str) -> Option<String> {
     Some(format!("“{}…{}”", start.trim_end(), end.trim_start()))
 }
 
-/// Each comment of some YAML, to the end of its line: without it, the YAML reads as the same value.
+/// Each comment of some YAML, to the end of its line: one letter more after its `#` changes no value.
 pub fn comments(yaml: &str) -> Vec<&str> {
     let read = |yaml: &str| serde_yaml_ng::from_str::<Value>(yaml).ok();
     let mut found = Vec::new();
     let (mut value, mut after) = (None, 0);
     for (at, _) in yaml.match_indices('#') {
-        if at < after || !yaml[..at].is_empty() && !yaml[..at].ends_with(char::is_whitespace) {
+        if at < after {
             continue;
         }
-        let end = yaml[at..].find('\n').map_or(yaml.len(), |len| at + len);
         let value = value.get_or_insert_with(|| read(yaml));
-        if value.is_some() && read(&format!("{}{}", &yaml[..at], &yaml[end..])) == *value {
+        if value.is_some() && read(&format!("{}#x{}", &yaml[..at], &yaml[at + 1..])) == *value {
+            let end = yaml[at..].find('\n').map_or(yaml.len(), |len| at + len);
             found.push(&yaml[at..end]);
             after = end;
         }
     }
     found
+}
+
+/// True when an edit of a note keeps each comment of its front matter. A rewritten list holds its values only.
+pub fn keeps_comments(before: &str, after: &str) -> bool {
+    let [before, after] = [before, after].map(crate::normalise_line_endings);
+    let front = |text| crate::split_note(text).map_or("", |(front, _)| front);
+    let yaml = |text| front(text).trim_end().trim_end_matches("---");
+    comments(yaml(&before)) == comments(yaml(&after))
 }
 
 fn unread_value(text: &str, key_line: usize) -> (String, usize) {
@@ -444,6 +452,33 @@ pub(super) fn changed(original: &Entry, changes: &[(&str, Option<Value>)]) -> Ma
         };
     }
     fields
+}
+
+/// Change only the requested lines. Preserve even the original line endings around
+/// them, and check the complete model, including fields outside the edited block.
+pub fn patch_lines(
+    original: &Entry,
+    text: &str,
+    lines: std::ops::Range<usize>,
+    insert: &str,
+    change: (&str, Option<Value>),
+) -> Result<String, String> {
+    let mut source = text.split_inclusive('\n');
+    let mut take = |n| source.by_ref().take(n).map(str::len).sum::<usize>();
+    let start = take(lines.start);
+    let end = start + take(lines.len());
+    let mut written = text.to_owned();
+    let new = if text.contains("\r\n") {
+        insert.replace('\n', "\r\n")
+    } else {
+        insert.to_owned()
+    };
+    written.replace_range(start..end, &new);
+    let after = Entry::parse(&original.path, &written)?;
+    if *after.fields != changed(original, &[change]) {
+        return Err("Splat could not keep the other fields. The file is unchanged.".into());
+    }
+    Ok(written)
 }
 
 pub fn patch_model(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, String> {

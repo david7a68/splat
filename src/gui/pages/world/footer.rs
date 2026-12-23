@@ -6,7 +6,7 @@ use gpui::{AnyElement, Context, IntoElement};
 use uuid::Uuid;
 
 /// Tells the file store the unsaved words of the whole app: no file act may break a link in them.
-pub(super) fn protect(root: &mut SplatRoot) {
+pub(crate) fn protect(root: &mut SplatRoot) {
     let Some((campaign, _)) = world(root) else {
         return;
     };
@@ -53,7 +53,6 @@ pub(crate) fn note_acts(
     root: &mut SplatRoot,
     host: Host,
     open: Option<Uuid>,
-    scope: &kit::UndoScope,
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
     if let Some(words) = root.app.world_page.files.copy.take() {
@@ -68,7 +67,6 @@ pub(crate) fn note_acts(
     let acts = (files.acts).shown(|owner| files.shows_act(owner, open, gone));
     let mut lines = kit::acts::guarded(
         files_id,
-        scope,
         acts,
         cx,
         |root| &mut root.app.world_page.files,
@@ -84,7 +82,6 @@ pub(crate) fn note_acts(
     let acts = (reader.acts).shown(|owner| reader.shows_act(owner, open));
     lines.extend(kit::acts::guarded(
         id,
-        scope,
         acts,
         cx,
         store,
@@ -113,14 +110,12 @@ pub(super) fn page_acts(
     open: Option<Uuid>,
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
-    let scope = &super::detail_scope();
     let shown = open.unwrap_or_default();
     root.app.sessions.thread_acts.open(shown);
     let page = &root.app.world_page;
     let acts = page.acts.shown(|owner| page.shows_act(owner));
     let mut lines = kit::acts(
         "world-page-result",
-        scope,
         acts,
         cx,
         |root| &mut root.app.world_page,
@@ -130,7 +125,6 @@ pub(super) fn page_acts(
         let threads = &root.pages.world.threads;
         lines.extend(kit::acts(
             "world-thread-draft-result",
-            scope,
             (threads.acts).shown(|owner| super::threads::Fields::is_of(owner, campaign, note)),
             cx,
             |root| &mut root.pages.world.threads,
@@ -139,13 +133,12 @@ pub(super) fn page_acts(
         let (note, acts) = (note.to_string(), &root.app.sessions.thread_acts);
         lines.extend(kit::acts(
             "world-thread-result",
-            scope,
             acts.shown(|owner| owner.contains(&note)),
             cx,
             |root| &mut root.app.sessions,
             |sessions| &mut sessions.thread_acts,
         ));
     }
-    lines.extend(note_acts(root, Host::World, open, scope, cx));
+    lines.extend(note_acts(root, Host::World, open, cx));
     lines
 }

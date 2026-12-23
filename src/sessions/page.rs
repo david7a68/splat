@@ -114,6 +114,8 @@ pub struct Plan<'a> {
     pub arrivals_open: bool,
     pub arrivals_source: Option<Uuid>,
     pub blocked: Option<&'a str>,
+    pub draft_fight: &'a dyn Fn(Uuid) -> Option<crate::encounters::DraftFight>,
+    pub fight_blocked: &'a dyn Fn(Uuid, Option<&crate::encounter_run::RunTarget>) -> Option<String>,
     pub run_directory: Option<PathBuf>,
     pub open_encounter: Option<Uuid>,
     pub party: &'a [Uuid],
@@ -138,6 +140,8 @@ impl Plan<'_> {
             arrivals_open: false,
             arrivals_source: None,
             blocked: None,
+            draft_fight: &|_| None,
+            fight_blocked: &|_, _| None,
             run_directory: None,
             open_encounter: None,
             party: &[],
@@ -264,7 +268,6 @@ pub struct Sessions {
     add_names: Option<Arc<plan::AddNames>>,
     plan_row_focus: Option<plan_order::RowId>,
     pub group_session: Option<Uuid>,
-    pub plan_group_refused: Option<(Option<Uuid>, Uuid)>,
     tonight_links: Option<TonightLinks>,
     no_groups: PlannedGroups,
 
@@ -386,9 +389,7 @@ impl Sessions {
     fn open_campaign(&mut self, active: Option<&Campaign>) {
         self.flush();
         self.draft_editor = Default::default();
-        if let (Some(id), Some(draft)) = (self.selected, self.draft.take()) {
-            self.rewards.park(id, draft);
-        }
+        self.draft = None;
         self.template_draft = None;
         let id = active.map(|campaign| campaign.id);
         self.acts.campaign(id);
@@ -403,7 +404,7 @@ impl Sessions {
         self.other_forms.clear();
         self.scenes = Default::default();
         self.scene_drafts = Default::default();
-        self.rewards.close();
+        self.rewards = Default::default();
         self.reads = Default::default();
         self.travel = Default::default();
         self.threads = threads::State::default();
@@ -879,7 +880,6 @@ impl Sessions {
     }
 
     pub fn gv_group_opened(&mut self) {
-        self.plan_group_refused = None;
         self.group_session = self.selected;
         self.show_group_plan();
     }
@@ -1274,7 +1274,7 @@ mod tests {
     }
 
     #[test]
-    fn a_deleted_template_waits_for_its_folder_and_its_campaign() {
+    fn a_deleted_template_waits_for_its_folder() {
         let (_dirs, [a, b]) = two_campaigns();
         let (mut sessions, mut book) = opened(&a);
         let delete = |sessions: &mut Sessions| {
@@ -1333,9 +1333,6 @@ mod tests {
         delete(&mut sessions);
         sessions.poll(&StateContext::new(), Some(&b), &mut book);
         assert!(sessions.acts.is_empty() && !path.exists());
-        sessions.poll(&StateContext::new(), Some(&a), &mut book);
-        assert_eq!(undo(&mut sessions, "Undo delete Mine"), None);
-        assert_eq!(fs::read_to_string(&path).unwrap(), "Mine");
     }
 
     #[test]

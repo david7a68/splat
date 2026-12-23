@@ -43,18 +43,49 @@ pub fn marked(ty: Type, color: Hsla, words: impl Into<SharedString>, terms: &[St
         .child(gpui::StyledText::new(words).with_highlights(marks.into_iter().map(|at| (at, mark))))
 }
 
-/// Small muted words with `strong` parts.
-pub fn with_strong(words: String, strong: Vec<std::ops::Range<usize>>) -> Div {
-    let style = gpui::HighlightStyle {
+/// Words with parts in their own look: a label, a name that starts its text.
+pub fn parted(
+    ty: Type,
+    color: Hsla,
+    words: impl Into<SharedString>,
+    parts: impl IntoIterator<Item = (std::ops::Range<usize>, gpui::HighlightStyle)>,
+) -> Div {
+    let words = words.into();
+    let element = div().ty(ty).text_color(color);
+    #[cfg(test)]
+    let element = element.child(super::probe::text(words.clone()));
+    element.child(super::markdown::select::parted(words, parts))
+}
+
+fn strong() -> gpui::HighlightStyle {
+    gpui::HighlightStyle {
         color: Some(colors().text),
         font_weight: Some(gpui::FontWeight::SEMIBOLD),
         ..Default::default()
-    };
-    let strong = strong.into_iter().map(|range| (range, style));
-    let element = div().ty(Type::Small).text_color(colors().muted);
-    #[cfg(test)]
-    let element = element.child(super::probe::text(words.clone().into()));
-    element.child(gpui::StyledText::new(words).with_highlights(strong))
+    }
+}
+
+/// Small muted words with `strong` parts.
+pub fn with_strong(words: String, parts: Vec<std::ops::Range<usize>>) -> Div {
+    let parts = parts.into_iter().map(|range| (range, strong()));
+    parted(Type::Small, colors().muted, words, parts)
+}
+
+/// A named text as a book prints it: `name` in strong type and `note` in muted brackets start the
+/// first line of `words`.
+pub fn run_in(name: &str, note: &str, words: &str) -> Div {
+    let mut line = name.trim().to_owned();
+    let mut parts = vec![(0..line.len(), strong())];
+    if !note.is_empty() {
+        let from = line.len();
+        line.push_str(&format!(" ({note})"));
+        let muted = gpui::HighlightStyle::color(colors().muted);
+        parts.push((from..line.len(), muted));
+    }
+    if !words.is_empty() {
+        line = format!("{line} {words}");
+    }
+    parted(Type::ProseCompact, colors().text, line, parts)
 }
 
 const HAIR_SPACE: char = '\u{200A}';

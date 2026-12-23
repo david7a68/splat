@@ -417,7 +417,7 @@ fn visible_links_win_and_ambiguous_links_fail() {
 }
 #[test]
 fn fmt_f1_flat_scalar_edit_preserves_position_comment_and_all_noise() {
-    let suffix = "\ntags:\n- dnd\n# after\n---\n\n# Rook\n\n%% keep %%\nCafé prose.  \n\n\
+    let suffix = "\ntags:\n- dnd\n# after\ndescription: |\n  Last line\n---\n\n# Rook\n\n%% keep %%\nCafé prose.  \n\n\
                   ```yaml\nsplat_status: alive\n```\n";
     for newline in ["\n", "\r\n"] {
         for mark in ["", "\u{feff}"] {

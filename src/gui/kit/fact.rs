@@ -1,13 +1,16 @@
-use crate::gui::theme::S;
-use gpui::{Div, IntoElement, ParentElement, Styled};
+use crate::gui::theme::{Type, colors};
+use gpui::{Div, HighlightStyle};
 use std::fmt::Display;
 
 pub use crate::design::fact::words;
 
 const AFTER_DOT: &str = "·\u{a0}";
 
+/// The label is quiet, so the eye lands on the value beside it.
 pub fn fact_line(label: &str, values: impl IntoIterator<Item = impl Display>) -> Div {
-    super::body_text(line_words(label, values))
+    let quiet = HighlightStyle::color(colors().muted);
+    let parts = [(0..keep_dots(label).len() + 1, quiet)];
+    super::text::parted(Type::Body, colors().text, line_words(label, values), parts)
 }
 
 pub fn secondary_line(label: &str, values: impl IntoIterator<Item = impl Display>) -> Div {
@@ -39,16 +42,4 @@ pub fn secondary_summary(words: String) -> Div {
         previous = word;
     }
     super::secondary_text(line)
-}
-
-pub fn score_line(label: &str, number: impl IntoElement, label_width: gpui::Pixels) -> Div {
-    super::h_flex()
-        .gap(S)
-        .min_w_0()
-        .child(
-            super::secondary_text(label.to_owned())
-                .w(label_width)
-                .min_w_0(),
-        )
-        .child(number)
 }

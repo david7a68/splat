@@ -73,7 +73,7 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
         .gap(XS)
         .child(kit::target(heading(root, &draft, cx), "party-hand-heading"))
         .child(bar);
-    let column = kit::UndoScope::new(named("form", &key))
+    let column = kit::PaneStop::new(named("form", &key))
         .surface(column)
         .children(error)
         .children(conflict)

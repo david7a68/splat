@@ -6,7 +6,7 @@ use crate::difficulty::creature_xp;
 use crate::encounter_run::{GroupMember, MemberFault};
 use crate::file_batch::Print;
 use splat::content::list_formats;
-use splat_session_records::encounters::PlanNames;
+use splat_session_records::encounters::{DraftFight, PlanNames};
 
 #[derive(Default)]
 pub(super) struct GroupList {
@@ -211,11 +211,10 @@ pub struct PlanKept {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlanOpen {
     Opened,
-    Refused(&'static str),
     Failed,
 }
 
-const GONE: &str = "This encounter is no longer in the campaign. Open it from Encounters.";
+use super::open::Destination;
 
 impl Encounters {
     pub fn plan_fights_revision(&mut self) -> Revision {
@@ -253,6 +252,25 @@ impl Encounters {
         self.plan_kept.get_or(revision, || built).clone()
     }
 
+    /// Read the editor of just this row. A draft changes neither the index nor the plan links.
+    pub fn draft_fight(&self, id: Uuid) -> Option<DraftFight> {
+        let draft = self
+            .editor(id)
+            .filter(|editor| editor.kept())?
+            .draft
+            .as_ref()?;
+        let snapshot = self.snapshot.as_ref()?;
+        let (_, summary) = snapshot.roster(&draft.rows, &draft.more);
+        Some(DraftFight {
+            name: match draft.title() {
+                "" => "Untitled".into(),
+                name => name.into(),
+            },
+            summary,
+            difficulty: snapshot.difficulty(&draft.rows, &draft.more.sides, None),
+        })
+    }
+
     pub fn plan_fights(&self) -> Vec<PlanFight> {
         let Some(snapshot) = &self.snapshot else {
             return Vec::new();
@@ -284,10 +302,8 @@ impl Encounters {
         snapshot.map_or_else(Vec::new, |snapshot| snapshot.plan_groups.clone())
     }
 
-    /// Why nothing can open here now: a draft with changes is open.
     pub fn plan_group_blocked(&self) -> Option<&'static str> {
-        let held = self.first_unsaved().map(design::Unsaved::reason);
-        held.or(self.snapshot.is_none().then_some(STILL_READING))
+        self.snapshot.is_none().then_some(STILL_READING)
     }
 
     pub fn plan_blocked(&self) -> Option<&'static str> {
@@ -295,39 +311,13 @@ impl Encounters {
         self.start_blocked().or(reading)
     }
 
-    pub fn plan_group_id(&self, path: &str) -> Option<Uuid> {
-        let groups = self.snapshot.as_ref()?.groups.shared();
-        groups
-            .iter()
-            .find(|group| group.path == path)
-            .map(|group| group.id)
-    }
-
-    /// Whether the refusal to open `group` in the plan still is true.
-    pub fn plan_refusal_stands(&self, group: Uuid) -> bool {
-        self.plan_group_blocked().is_some() && self.group_name(group).is_some()
-    }
-
-    fn held(&mut self) -> Option<&'static str> {
-        let reason = self.first_unsaved()?.reason();
-        self.fail(reason);
-        Some(reason)
-    }
-
-    pub fn new_group_in_plan(&mut self) -> PlanOpen {
-        if let Some(reason) = self.held() {
-            return PlanOpen::Refused(reason);
-        }
-        let group = self.named_group("");
-        self.show_in_plan(group)
+    pub fn new_group_in_plan(&mut self, session: Option<Uuid>) -> PlanOpen {
+        self.create(self.named_group("").into(), Destination::Plan(session));
+        PlanOpen::Opened
     }
 
     pub fn new_group_from_run(&mut self, name: &str) {
-        if self.held().is_none() {
-            let group = self.named_group(name);
-            self.show(group.into());
-            self.focus_name = true;
-        }
+        self.create(self.named_group(name).into(), Destination::Page);
     }
 
     pub fn new_group(&mut self) {
@@ -349,22 +339,14 @@ impl Encounters {
         Doc::new_group(&name, None)
     }
 
-    fn show_in_plan(&mut self, group: Doc<Team>) -> PlanOpen {
-        self.focus_name = group.baseline.is_none();
-        self.show(Open {
-            in_plan: true,
-            ..group.into()
-        });
-        PlanOpen::Opened
-    }
-
-    pub fn open_group_in_plan(&mut self, path: &str, active: &Campaign) -> PlanOpen {
-        if let Some(reason) = self.held() {
-            return PlanOpen::Refused(reason);
-        }
-        match self.read_group(path, active, None) {
-            Some(group) => self.show_in_plan(group),
-            None => PlanOpen::Failed,
+    pub fn open_group_in_plan(&mut self, id: Uuid, session: Option<Uuid>) -> PlanOpen {
+        match self.visit(id, Destination::Plan(session), None) {
+            Ok(()) if self.group_open_in_plan() => PlanOpen::Opened,
+            Ok(()) => PlanOpen::Failed,
+            Err(why) => {
+                self.fail(why);
+                PlanOpen::Failed
+            }
         }
     }
 
@@ -380,9 +362,6 @@ impl Encounters {
     }
 
     pub fn new_from_plan(&mut self, session: Option<Uuid>) -> PlanOpen {
-        if let Some(reason) = self.held() {
-            return PlanOpen::Refused(reason);
-        }
         self.new_encounter();
         self.open.from_session = session;
         self.open.plan_on_save = true;
@@ -390,92 +369,34 @@ impl Encounters {
     }
 
     pub fn new_encounter(&mut self) {
-        if self.held().is_some() {
-            return;
-        }
         let snapshot = self.snapshot.as_ref();
         let draft = snapshot.map_or_else(Encounter::new, Encounter::for_party);
-        self.show(draft.into());
-        self.focus_name = true;
+        self.create(draft.into(), Destination::Page);
     }
 
-    pub fn edit_from_plan(
-        &mut self,
-        id: Uuid,
-        session: Option<Uuid>,
-        active: &Campaign,
-    ) -> Result<(), String> {
-        if let Some(reason) = self.plan_group_blocked() {
-            return Err(reason.to_owned());
-        }
-        let row = self.snapshot.as_ref();
-        let row = row.and_then(|snapshot| snapshot.templates.first_with_id(id));
-        let path = row.map(|row| row.path.clone());
-        let path = path.filter(|path| active.path.join(path).is_file());
-        let draft = Encounter::open(&active.path, &path.ok_or(GONE)?)?;
-        if draft.id != id {
-            return Err(GONE.to_owned());
-        }
-        self.show(draft.into());
-        self.open.from_session = session;
-        Ok(())
+    pub fn edit_from_plan(&mut self, id: Uuid, session: Option<Uuid>) -> Result<(), String> {
+        self.visit(id, Destination::FromSession(session), None)
     }
 
     pub fn open_group_id(&self) -> Option<Uuid> {
         let open = self.open.group.as_ref().filter(|_| !self.open.in_plan);
-        open.filter(|group| group.baseline.is_some())
-            .map(|group| group.id)
+        open.map(|group| group.id)
     }
 
     pub fn group_name(&self, id: Uuid) -> Option<&str> {
-        Some(&self.snapshot.as_ref()?.groups.by_id(id)?.name)
-    }
-
-    pub fn return_to_group(&mut self, id: Uuid, active: &Campaign) -> bool {
-        if self.held().is_some() {
-            return false;
-        }
-        let snapshot = self.snapshot.as_ref();
-        let path = snapshot.and_then(|snapshot| Some(snapshot.groups.by_id(id)?.path.clone()));
-        path.is_some_and(|path| self.open_group_file(&path, active, Some(id)))
-    }
-
-    pub(super) fn open_group_file(
-        &mut self,
-        path: &str,
-        active: &Campaign,
-        expected: Option<Uuid>,
-    ) -> bool {
-        let group = self.read_group(path, active, expected);
-        let read = group.is_some();
-        if let Some(group) = group {
-            self.show(group.into());
-        }
-        read
-    }
-
-    fn read_group(
-        &mut self,
-        path: &str,
-        active: &Campaign,
-        expected: Option<Uuid>,
-    ) -> Option<Doc<Team>> {
-        let why = match Doc::open_group(&active.path, path, self.snapshot.as_ref()) {
-            Ok(group) if expected.is_none_or(|id| group.id == id) => return Some(group),
-            Ok(_) => "The group file changed. Open it from Groups.".into(),
-            Err(error) => error,
-        };
-        self.fail(why);
-        None
+        let open = self.editor(id).and_then(|open| open.group.as_ref());
+        open.map(|g| g.name.as_str())
+            .or_else(|| Some(&self.snapshot.as_ref()?.groups.by_id(id)?.name))
     }
 
     pub fn open_encounter(&self) -> Option<Uuid> {
-        let draft = self.open.draft.as_ref()?;
-        draft.baseline.as_ref().map(|_| draft.id)
+        self.open.draft.as_ref().map(|draft| draft.id)
     }
 
     pub fn encounter_name(&self, id: Uuid) -> Option<&str> {
-        Some(&self.snapshot.as_ref()?.templates.first_with_id(id)?.name)
+        let open = self.editor(id).and_then(|open| open.draft.as_ref());
+        open.map(|d| d.name.as_str())
+            .or_else(|| Some(&self.snapshot.as_ref()?.templates.first_with_id(id)?.name))
     }
 
     pub fn encounter_source(&self, id: Uuid) -> Option<&str> {
@@ -487,20 +408,13 @@ impl Encounters {
         self.snapshot.is_none() || self.encounter_name(id).is_some()
     }
 
-    pub fn return_to(&mut self, id: Option<Uuid>, active: &Campaign) -> bool {
-        let open = self.open.draft.is_some() || self.open.group.is_some();
-        if self.open.group.is_none() && self.open_encounter() == id && (id.is_some() || !open) {
-            return true;
-        }
-        if self.held().is_some() {
-            return false;
-        }
+    pub fn return_to(&mut self, id: Option<Uuid>) -> bool {
         let Some(id) = id else {
-            self.aside = Open::default();
-            self.show(Open::default());
+            self.aside = None;
+            self.leave_for_list();
             return true;
         };
-        match self.edit_from_plan(id, None, active) {
+        match self.visit(id, Destination::Page, None) {
             Ok(()) => true,
             Err(reason) => {
                 self.fail(reason);
@@ -510,7 +424,10 @@ impl Encounters {
     }
 
     pub fn end_session_route(&mut self) {
-        self.open.from_session = None;
+        if !self.open.in_plan {
+            self.open.from_session = None;
+            self.open.plan_on_save = false;
+        }
     }
 
     /// The name of an encounter, with its folder when another one has the same name.
