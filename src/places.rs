@@ -4,6 +4,7 @@
 use crate::design::memo::Revision;
 use crate::history::{Step, Trail};
 use crate::{EncounterSection, Page, PageTab, Splat};
+use splat_party::party::Member;
 use uuid::Uuid;
 
 pub(crate) const KEPT: usize = 200;
@@ -315,16 +316,12 @@ impl Splat {
         Some(&by_hand.find(|member| member.id == id)?.facts.name)
     }
 
-    fn opened_sheet(&self) -> Option<&str> {
-        let id = self.party.opened.get(&self.campaigns.active_id()?)?;
-        let shown = if let Some(form) = self.party.by_hand.form.as_ref() {
-            form.of
-                .as_ref()
-                .is_some_and(|(current, ..)| id.parse::<Uuid>().ok() == Some(*current))
-        } else {
-            self.party.selected_sheet() == Some(id.as_str())
+    fn opened_sheet(&self) -> Option<Member<'_>> {
+        let shown = |member: &Member| match member {
+            Member::Sheet(_) => true,
+            Member::ByHand(_) => self.party.by_hand.form.is_some(),
         };
-        shown.then_some(id)
+        self.party.current().filter(shown)
     }
 
     /// A wide window can show both panes. The last selection owns the history entry.
@@ -366,7 +363,7 @@ impl Splat {
             Page::Settings => Some(Item::Tab(PageTab::Settings(self.settings_tab))),
             Page::Campaign => Some(Item::Tab(PageTab::Campaign(self.campaign_tab()))),
             Page::Party if self.inventory_selected() => Some(Item::Inventory),
-            Page::Party => self.opened_sheet().map(|id| Item::Sheet(id.to_owned())),
+            Page::Party => self.opened_sheet().map(|id| Item::Sheet(id.to_string())),
             Page::Encounters => Some(
                 self.encounters
                     .open_encounter()
@@ -451,7 +448,7 @@ impl Splat {
             Item::Inventory => self.open_party_inventory(),
             Item::Sheet(id) => {
                 self.party.choose(id.clone());
-                if self.opened_sheet() != Some(id.as_str()) {
+                if !self.opened_sheet().is_some_and(|open| open.is(id)) {
                     return false;
                 }
                 self.party_sheet_open = self.party.by_hand.form.is_none();

@@ -67,20 +67,15 @@ struct Layout {
 }
 
 impl Layout {
-    fn new(
-        glances: &[Glance],
-        rows: &[Measured],
-        (width, height): (Pixels, Pixels),
-        rests: Option<f32>,
-        window: &Window,
-    ) -> Self {
-        let small = |words: &str| f32::from(kit::measure::width(window, Type::Small, words));
-        let counts = glances.iter().map(|glance| match glance.conditions.len() {
-            0 => 0.0,
-            count => S_F + small(&count_words(count)),
-        });
-        let counts = Vec::from_iter(counts);
-        let reserve = counts.iter().copied().fold(0.0, f32::max);
+    fn new(rows: &[Measured], (width, height): (Pixels, Pixels), rests: Option<f32>) -> Self {
+        let counted = |row: &Measured| {
+            if row.count > 0.0 {
+                S_F + row.count
+            } else {
+                0.0
+            }
+        };
+        let reserve = rows.iter().map(counted).fold(0.0, f32::max);
         let whole = f32::from(width) - S_F * 2.0 + XS_F * 2.0;
         let least = if reserve > 0.0 {
             S_F + CONDITIONS_LEAST
@@ -120,15 +115,14 @@ impl Layout {
         // The values and the count follow the name. With three lines they have their own.
         let shared = |width: f32| if detail { 0.0 } else { width };
         let fits = |step: Step| {
-            let mut all = rows.iter().zip(&counts);
-            all.all(|(row, count)| {
+            rows.iter().all(|row| {
                 let name = match step.names {
                     Names::First => row.first,
                     Names::Initial => row.initial,
                 };
                 let name = shared(name.unwrap_or_default());
                 let hp = row.hp + state_width(row, step.state_word);
-                name + stats(row, step) + count <= line && hp <= line
+                name + stats(row, step) + counted(row) <= line && hp <= line
             })
         };
         let step = Step {
@@ -136,8 +130,8 @@ impl Layout {
             names: Names::First,
             ..fullest(fits).unwrap_or(LEAST)
         };
-        let short = rows.iter().zip(&counts).map(|(row, count)| {
-            row.first.unwrap_or_default() + shared(stats(row, step) + count) > line
+        let short = rows.iter().map(|row| {
+            row.first.unwrap_or_default() + shared(stats(row, step) + counted(row)) > line
         });
         let short = Vec::from_iter(short);
         let used = rows.iter().map(|row| stats(row, step)).fold(0.0, f32::max);
@@ -182,7 +176,7 @@ pub(super) fn view(room: &mut Room) -> View {
     let foot_height = label.map_or(px(0.), |_| Density::Read.control() + S);
     let size = (room.content_width(), room.body_height - foot_height);
     let rests = on_sheets && !app.encounters.has_run() && !app.rests.waiting();
-    let layout = Layout::new(&glances, &measured, size, rests.then_some(buttons), window);
+    let layout = Layout::new(&measured, size, rests.then_some(buttons));
     let height = Density::Scan.row() * layout.lines;
     let all = height * glances.len() as f32;
     // Without the foot, every player can show.
@@ -312,7 +306,11 @@ fn item(room: &mut Room, glance: &Glance, layout: &Layout, at: usize, tip: bool)
         let color = theme::colors().participant.condition;
         let drawn = match layout.names_fit {
             true => kit::text::one_line(Type::Small, color, words.clone()),
-            false => kit::text(Type::Small, color, count_words(glance.conditions.len())),
+            false => kit::text(
+                Type::Small,
+                color,
+                bar::count_words(glance.conditions.len()),
+            ),
         };
         kit::target(drawn, format!("conditions {words}")).into_any_element()
     });
@@ -436,10 +434,6 @@ fn wrapped(
     };
     let first = first.children(parts.stats).children(conditions);
     column.child(first).child(hp).into_any_element()
-}
-
-fn count_words(count: usize) -> String {
-    format!("{count} cond.")
 }
 
 fn source_status(source: &Source, room: Pixels, window: &Window) -> Option<AnyElement> {

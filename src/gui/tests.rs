@@ -1361,7 +1361,7 @@ fn nav_state() {
     });
     shell.click_through(&["id:party-member-9100002", "Equipment"]);
     let party = |root: &super::SplatRoot| {
-        let member = root.app.party.reader.selected.clone();
+        let member = root.app.party.current().map(|member| member.to_string());
         (member, root.pages.party.page)
     };
     let before = shell.read(party);

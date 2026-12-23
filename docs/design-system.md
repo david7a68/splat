@@ -3394,7 +3394,10 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   (`Keys::strip`). Scrolling alone keeps the open sheet. A choice from the picker, the party bar or the DM
   screen brings the card into view.
 - Below 720 px, for example beside Lookup, the members are a list (`Keys::fill`). Each is one row: who at the left,
-  and the card's numbers at the right. Up and Down move. The list marks the member that was open last.
+  and the card's numbers at the right. Up and Down move.
+- **One member is current** (`Party::current`): the one that is open, or was open last. It has the mark, the keys and
+  **Find member** start at it, and a wide page opens it by itself. When it leaves the party, its neighbour becomes current.
+  The form of a new character has no mark.
 - **Find member** searches name, class and conditions. It shows only when the page can hide a member: the ribbon
   has more cards than fit, or the page is below 720 px.
 - HP comes from the open fight first, then from the session's fights or its long rest, then from the sheet. The
@@ -3409,7 +3412,7 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - An empty party says `No characters yet` and offers `New character`, then the step to the sheets. Splat opens
   the last character of each campaign again on this computer.
 - Below 720 px the open sheet, form or inventory takes the list's place, with `Party` as the way back to
-  the list, never to another of them. The member that was open has the mark and the keyboard there.
+  the list, never to another of them. The list then has the keyboard.
 - The page's one footer holds the results and faults of the page: a failed read, a sheet file with the DM's own
   edits (`Replace with D&D Beyond sheet` keeps that version as a copy, `Show file`), storage warnings, a
   character note that Splat cannot read, and each result with its Undo.

@@ -31,6 +31,10 @@ fn stat_words(label: &str, value: Option<i64>) -> String {
     format!("{label} {}", known(value))
 }
 
+pub(crate) fn count_words(count: usize) -> String {
+    format!("{count} cond.")
+}
+
 pub(crate) fn measure(window: &Window, glance: &Glance) -> Measured {
     kit::key_list::visit(1);
     let small = |words: &str| f32::from(small(window, words));
@@ -51,6 +55,10 @@ pub(crate) fn measure(window: &Window, glance: &Glance) -> Measured {
             .map(|(label, value)| small(&stat_words(label, value)))
             .collect(),
         conditions: small(&glance.condition_words()),
+        count: match glance.conditions.len() {
+            0 => 0.0,
+            count => small(&count_words(count)),
+        },
         words: format!("{} · {}", glance.name, glance.facts().swap_remove(0)),
     }
 }

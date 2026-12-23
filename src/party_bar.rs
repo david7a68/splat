@@ -223,6 +223,8 @@ pub struct Measured {
     pub icon_word: Option<f32>,
     pub stats: Vec<f32>,
     pub conditions: f32,
+    /// The number of the conditions, where their names have no room.
+    pub count: f32,
     /// The name and the HP, for a member that the bar has no room for.
     pub words: String,
 }

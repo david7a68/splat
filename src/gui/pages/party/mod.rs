@@ -19,6 +19,7 @@ use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, Window, div, px,
 };
 use splat_campaign::encounter_run::FightRow;
+use splat_party::party::Member as PartyMember;
 use splat_party::party_bar::{Glance, HpFrom, Measured, common_source};
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
@@ -408,7 +409,7 @@ pub(crate) fn render(
     } else if empty {
         empty_page(root, connected, linked, cx)
     } else {
-        body(root, connected, linked, room, window, cx)
+        body(root, connected, room, window, cx)
     };
     let faults = root.app.party.by_hand.faults().iter().map(|fault| {
         let mut message = Message::new(Tone::Warning, format!("{}: {}", fault.path, fault.reason));
@@ -489,7 +490,6 @@ fn empty_page(
 fn body(
     root: &mut SplatRoot,
     connected: bool,
-    linked: bool,
     room: Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
@@ -497,13 +497,10 @@ fn body(
     let narrow = narrow(room);
     let inventory_open = root.pages.party.inventory.shown.is_some();
     let party = &mut root.app.party;
-    let first = party.by_hand.members().first().map(|member| member.id);
-    let reads = linked && party.reader.loading() && !party.reader.loaded;
-    if let Some(first) = first.filter(|_| !narrow && !inventory_open && !reads)
-        && party.by_hand.form.is_none()
-        && party.selected_sheet().is_none()
+    if let Some(PartyMember::ByHand(id)) = party.current()
+        && !(narrow || inventory_open || party.by_hand.form.is_some())
     {
-        party.by_hand.select(first);
+        party.by_hand.open(id);
     }
     let empty = !party.has_members();
     if empty && let Some(form) = by_hand::pane(root, cx) {

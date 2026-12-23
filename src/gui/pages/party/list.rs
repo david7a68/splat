@@ -25,14 +25,14 @@ pub(crate) struct Ribbon {
     index: kit::KeptIndex,
     choices: ChoiceList<String>,
     choices_of: Option<Stamp>,
-    /// The member with the mark. The keyboard starts there.
-    pub(super) selected: Option<String>,
+    /// The current member when the list drew last. Another one comes into view and gets the keys.
+    drawn: Option<String>,
 }
 
 impl Ribbon {
     pub(crate) fn reset(&mut self) {
         self.keys.reset();
-        self.selected = None;
+        self.drawn = None;
     }
 
     /// Also before the members drew for the first time.
@@ -69,12 +69,6 @@ impl Fit {
     }
 }
 
-fn selected(root: &SplatRoot) -> Option<String> {
-    let party = &root.app.party;
-    let by_hand = party.by_hand.selected.map(|id| id.to_string());
-    by_hand.or_else(|| party.selected_sheet().map(str::to_owned))
-}
-
 pub(super) fn list(
     root: &mut SplatRoot,
     width: Pixels,
@@ -83,17 +77,13 @@ pub(super) fn list(
 ) -> AnyElement {
     let fit = Fit::of(root, width);
     let (bag, room) = (fit.bag, fit.room);
-    let shown = selected(root);
+    let current = root.app.party.current().map(|member| member.to_string());
     let glances = super::glances(root);
     let state = &mut root.pages.party.members;
     let ids = |glances: &Vec<Glance>| glances.iter().map(|g| Some(g.id.clone().into())).collect();
     let index = state.index.of(&glances, ids);
     let count = index.len();
     let narrow = super::narrow(width);
-    // The ribbon marks the member that shows below it, and the list the one that was open.
-    let opened = root.app.party.opened_member();
-    let opened = opened.filter(|id| narrow && index.row_of(id).is_some());
-    let chosen = opened.map(str::to_owned).or(shown);
     let row = Type::Numeral.line_px() + Type::Small.line_px() + XS + S;
     let page = match narrow {
         true => state.keys.page(row, 8),
@@ -108,8 +98,8 @@ pub(super) fn list(
         } else {
             Pixels::ZERO
         };
-    let changed = state.selected != chosen;
-    state.selected.clone_from(&chosen);
+    let changed = state.drawn != current;
+    state.drawn.clone_from(&current);
     let (opened, menus) = (index.clone(), index.clone());
     let keys = kit::Keys::new(
         count,
@@ -121,11 +111,11 @@ pub(super) fn list(
             }
         },
     )
-    .start_at(chosen.clone())
+    .start_at(current.clone())
     .rows(move |_| menus.clone(), commands)
     .menus_on(|id| id.parse::<Uuid>().is_ok());
-    let selected_row = chosen.as_deref().and_then(|id| index.row_of(id));
-    if changed && let Some(at) = selected_row {
+    let row_now = current.as_deref().and_then(|id| index.row_of(id));
+    if changed && let Some(at) = row_now {
         keys.set_active(root, at);
     }
     const NAME: (&str, &str) = ("party_members_list", "Party members");
@@ -305,7 +295,7 @@ impl<'a> Member<'a> {
                 Some(_) if !party.reader.members.is_empty() => Some("By hand"),
                 _ => None,
             },
-            selected: root.pages.party.members.selected.as_deref() == Some(&glance.id),
+            selected: party.current().is_some_and(|member| member.is(&glance.id)),
             unsaved: by_hand.is_some_and(|member| party.by_hand.dirty_for(member.id)),
         }
     }
@@ -514,7 +504,7 @@ pub(super) fn jump(
         n.to_string()
     };
     let picker = kit::Picker::new(PICKER, "Find a party member", members(), cx)
-        .chosen(label, selected(root))
+        .chosen(label, root.app.party.current().map(|id| id.to_string()))
         .width(if wide { px(154.) } else { px(54.) })
         .choices_width(LIST_MEASURE)
         .search_name("Find a character, class or condition")
