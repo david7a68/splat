@@ -84,7 +84,6 @@ pub use splat_session_records::encounters::PlanFight;
 pub use view::{Changing, Starting, SyncState};
 
 const STILL_READING: &str = "Still reading this campaign.";
-const BLOCKED_BY_DRAFT: &str = design::Unsaved::Encounter.reason();
 const BLOCKED_BY_CREATURE: &str = design::Unsaved::Creature.reason();
 pub const ENCOUNTER_DRAFT: &str = "Encounter draft";
 pub const GROUP_DRAFT: &str = "Group draft";
@@ -116,8 +115,10 @@ pub struct Encounters {
 
     // The editors.
     pub open: Open,
-    /// The clean editor that a group of a plan took the place of.
-    aside: Open,
+    waiting: BTreeMap<Uuid, Open>,
+    /// What to return to after a group in a plan.
+    aside: Option<Uuid>,
+    pub reveal: Option<Reveal>,
     rolls: open::Rolls,
     /// Results of files and drafts.
     pub acts: Acts<Encounters>,
@@ -142,8 +143,6 @@ pub struct Encounters {
     runs_known: Option<Uuid>,
     run_facts: Revised<RunFacts>,
     pub carry: Option<crate::encounter_run::Carry>,
-    /// An ended fight to show in History.
-    pub reveal_run: Option<PathBuf>,
     history_shown: Option<Uuid>,
     history_blocked: Option<&'static str>,
     continue_key: Option<(u64, Option<Uuid>, Option<Uuid>, bool)>,
@@ -189,30 +188,35 @@ impl Encounters {
         self.snapshot.is_some()
     }
 
-    /// Another campaign is open: nothing of the old one stays.
-    fn enter(&mut self, campaign: Campaign) {
-        let same = self
-            .active
-            .as_ref()
-            .is_some_and(|old| old.id == campaign.id);
-        self.aside = Open::default();
-        self.show(Open::default());
+    fn change_campaign(&mut self, campaign: Option<Campaign>) {
+        let id = campaign.as_ref().map(|c| c.id);
+        let same = self.active.as_ref().map(|c| c.id) == id;
+        self.ledger.forget();
+        // Recovery reopens the campaign's local drafts, also after a folder change.
+        self.aside = None;
+        self.reveal = None;
+        self.open = Open::default();
+        self.waiting.clear();
         if !same {
             self.recent.clear();
             self.rolls.clear();
-            self.acts.campaign(Some(campaign.id));
+            self.acts.campaign(id);
             self.settings.acts.clear();
-            let settings = self.parked.remove(&campaign.id).unwrap_or_default();
+            let settings = id
+                .and_then(|id| self.parked.remove(&id))
+                .unwrap_or_default();
             let kept = std::mem::replace(&mut self.settings, settings);
             if let Some(old) = &self.active {
                 self.parked.insert(old.id, kept);
             }
         }
-        self.reveal_run = None;
         self.snapshot = None;
         self.basis = None;
-        self.active = Some(campaign);
-        self.reading.want();
+        self.active = campaign;
+        self.reading = Default::default();
+        if self.active.is_some() {
+            self.reading.want();
+        }
     }
 
     pub fn refresh_content(&mut self, _: &StateContext, campaigns: &Campaigns, _: &Path) {
@@ -245,14 +249,17 @@ impl Encounters {
             return;
         }
         let Some(active) = campaigns.active_campaign() else {
+            if self.active.is_some() && !self.has_run() {
+                self.change_campaign(None);
+            }
             return;
         };
         let own = self.active.as_ref();
         if own.is_none_or(|own| own.id != active.id || own.path != active.path) {
-            if own.is_some() && self.dirty() {
+            if own.is_some() && self.has_run() {
                 return;
             }
-            self.enter(active.clone());
+            self.change_campaign(Some(active.clone()));
         }
         if self.modules != campaigns.modules() {
             self.modules = campaigns.modules().to_vec();
@@ -306,6 +313,13 @@ impl Encounters {
         if let Some(run) = &mut self.run {
             run.run_index = new.runs.index.clone();
         }
+        if !self.waiting.is_empty()
+            && let Ok(files) = disk::Files::new(&campaign.path, &new)
+        {
+            for open in self.waiting.values_mut() {
+                open.follow(&new, &files);
+            }
+        }
         self.settings.read(&new.options);
         self.snapshot = Some(new);
         self.basis = Some(basis);
@@ -316,7 +330,8 @@ impl Encounters {
 
     pub fn unsaved(&self) -> bool {
         self.run_not_saved().is_some()
-            || self.draft_dirty()
+            || !self.waiting.is_empty()
+            || self.open.kept()
             || self.settings_unsaved()
             || self.edited_folder().is_some()
     }
@@ -366,7 +381,7 @@ impl Encounters {
             && !draft.groups_read
             && !self.reading.busy()
         {
-            draft.read_groups(&root, snapshot);
+            draft.read_groups(&root, snapshot, &self.waiting);
             self.take_rolls();
         }
     }
@@ -399,8 +414,8 @@ impl Encounters {
 
     /// Leave the editor for the list, or for the session that opened it.
     pub fn back(&mut self) {
-        let session = self.open.from_session;
-        self.show(Open::default());
+        let session = self.open.from_session.filter(|_| !self.open.in_plan);
+        self.leave_for_list();
         self.asks.extend(session.map(Ask::BackToSession));
     }
 

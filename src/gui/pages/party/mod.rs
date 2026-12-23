@@ -19,7 +19,7 @@ use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, Window, div, px,
 };
 use splat_campaign::encounter_run::FightRow;
-use splat_party::party_bar::{Glance, Measured};
+use splat_party::party_bar::{Glance, HpFrom, Measured, common_source};
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -32,7 +32,7 @@ pub(crate) use rest::lines as rest_lines;
 pub struct State {
     reviewing: bool,
     fight: Revised<FightParty>,
-    glances: std::cell::RefCell<Memo<Stamp, Arc<Vec<Glance>>>>,
+    glances: std::cell::RefCell<Memo<Stamp, Read>>,
     measured: Memo<Stamp, Arc<Vec<Measured>>>,
     focus_name: bool,
     pub(crate) page: usize,
@@ -40,8 +40,9 @@ pub struct State {
     reveal: std::cell::Cell<Option<String>>,
     run_room: std::rc::Rc<std::cell::Cell<Pixels>>,
     pub(crate) open: HashSet<String>,
-    technical: sheet::Kept<(String, u64), String>,
-    spells: sheet::Kept<(Revision, Uuid, String), splat_party::party::SheetEntry>,
+    /// The spell whose text the page drew.
+    reading: std::cell::RefCell<Option<String>>,
+    entries: sheet::Entries,
     pub(crate) members: list::Ribbon,
     pub(crate) inventory: inventory::State,
 }
@@ -53,12 +54,33 @@ impl State {
         self.reveal.set(asked.filter(|_| !here));
         here
     }
+
+    /// Closes a spell's text. The keyboard goes back to its tile.
+    fn close_spell(&mut self, key: String) {
+        self.open.remove(&key);
+        self.reveal.set(Some(key));
+    }
 }
 
 pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {
     inventory::poll(root);
+    sheet::poll(root);
     let here = root.app.page == crate::Page::Party;
     root.pages.party.reviewing &= here && root.app.party.unconfirmed();
+}
+
+/// Escape closes the spell on the page, except from the inventory, which closes itself first.
+pub(crate) fn escape_spell(root: &mut SplatRoot, window: &Window, cx: &gpui::App) -> bool {
+    let contexts = window.context_stack();
+    let in_bag = contexts.iter().any(|at| at.contains(inventory::PANE));
+    if root.app.page != crate::Page::Party || in_bag || !root.focus.contains_focused(window, cx) {
+        return false;
+    }
+    let state = &mut root.pages.party;
+    let reading = state.reading.take();
+    let closes = reading.is_some();
+    reading.into_iter().for_each(|key| state.close_spell(key));
+    closes
 }
 
 pub(crate) fn open_member(root: &mut SplatRoot, id: String, cx: &mut Context<SplatRoot>) {
@@ -81,7 +103,7 @@ pub(crate) fn show_selected(root: &mut SplatRoot) {
 pub(crate) fn show_sync(root: &mut SplatRoot) {
     show_selected(root);
     if root.app.party_sheet_open {
-        sheet::choose_page(root, sheet::SYNC_PAGE);
+        root.pages.party.page = sheet::SYNC_PAGE;
     }
 }
 
@@ -158,10 +180,21 @@ fn stamp(root: &SplatRoot) -> Stamp {
     (sheets, tonight, by_hand, root.pages.party.fight.revision())
 }
 
-fn glances(root: &SplatRoot) -> Arc<Vec<Glance>> {
+/// The members, and where most of their HP comes from.
+type Read = (Arc<Vec<Glance>>, HpFrom);
+
+fn read(root: &SplatRoot) -> Read {
     let state = &root.pages.party;
-    let make = || root.app.party.glances(&state.fight).into();
+    let make = || {
+        let members = root.app.party.glances(&state.fight);
+        let from = common_source(&members);
+        (members.into(), from)
+    };
     state.glances.borrow_mut().get_or(stamp(root), make).clone()
+}
+
+fn glances(root: &SplatRoot) -> Arc<Vec<Glance>> {
+    read(root).0
 }
 
 type Members = (Arc<Vec<Glance>>, Arc<Vec<Measured>>);
@@ -289,6 +322,7 @@ pub(crate) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
+    root.pages.party.reading.take();
     root.pages.party.fight.set(open_fight(&root.app));
     let reviewing = root.pages.party.reviewing;
     let (_, session) = root.app.settings.campaign_session();
@@ -302,8 +336,19 @@ pub(crate) fn render(
     let showing_sheet = !reviewing
         && (!narrow(room)
             || (root.app.party_sheet_open && root.pages.party.inventory.shown.is_none()));
+    let (members, common) = read(root);
+    let party = &root.app.party;
+    // Below the ribbon's width the open sheet has no card to name its own source.
+    let alone = party.selected_sheet();
+    let alone = alone.filter(|_| narrow(room) && showing_sheet);
+    let from = alone.map_or(common, |id| {
+        party.sheet(id).map_or(HpFrom::Sheet, |record| {
+            party.sheet_hp(&root.pages.party.fight, record).from
+        })
+    });
+    let from = from.words();
     let (icon, words) =
-        splat_party_page::page_status(&root.app.party, connected, linked, showing_sheet);
+        splat_party_page::page_status(party, connected, linked, showing_sheet, from);
     let context = kit::status(&kit::Status::new(icon, words, c.muted));
     // A background reply must not wrap the whole action group onto another row
     // and move a different HP stepper under the pointer. Let the status wrap instead.
@@ -339,7 +384,8 @@ pub(crate) fn render(
         }
     }
     actions.push(context.into());
-    let jump = (!reviewing && root.app.party.has_members()).then(|| list::jump(root, window, cx));
+    let jump = !reviewing && (narrow(room) || list::Fit::of(root, room).hides(members.len()));
+    let jump = (jump && root.app.party.has_members()).then(|| list::jump(root, window, cx));
     let page = kit::v_flex()
         .size_full()
         .child(kit::page_header_with("Party", jump, actions));
@@ -450,8 +496,8 @@ fn body(
     if empty && let Some(form) = by_hand::pane(root, cx) {
         return form;
     }
-    let tonight = splat_party_page::tonight_words(&root.app.party).map(kit::help);
-    let page = kit::v_flex().size_full().children(tonight);
+    let missing = splat_party_page::missing_runs(&root.app.party).map(kit::help);
+    let page = kit::v_flex().size_full().children(missing);
     let rest = || div().flex_1().min_h_0();
     let alone = if inventory_open && (narrow || empty) {
         Some(inventory::pane(root, room, window, cx))
@@ -492,9 +538,7 @@ fn body(
         inventory::pane(root, room, window, cx)
     } else if inventory_open && room >= px(1400.) {
         let bag = (room * 0.46).clamp(px(400.), LIST_MEASURE);
-        // Two attack tiles, or a spell column beside the actions, use two reading measures.
-        let most = stats_width(room) + READER_MEASURE * 2. + L * 3.;
-        let left = (room - bag - L).min(most);
+        let left = room - bag - L;
         let sheet = sheet::view(root, connected, left, None, window, cx);
         let sheet = div().w(left).flex_none().child(sheet);
         let pane = inventory::pane(root, bag, window, cx);

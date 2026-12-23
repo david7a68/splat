@@ -136,11 +136,9 @@ impl RenderOnce for Link {
                 let (_, keyboard) = self.press.keyboard(window, cx);
                 self.press.hint = None;
                 let card = super::link_card::Subject::Link(to.clone());
-                super::link_card::with_card(link, &self.press.id, card, keyboard, window, cx)
-                    .on_mouse_up(gpui::MouseButton::Middle, move |_, window, cx| {
-                        open_beside(&to, window, cx);
-                        cx.stop_propagation();
-                    })
+                let link =
+                    super::link_card::with_card(link, &self.press.id, card, keyboard, window, cx);
+                middle_click(link, to)
             }
             None => link,
         };
@@ -155,6 +153,19 @@ impl RenderOnce for Link {
         };
         self.press.on(link, window, cx)
     }
+}
+
+/// The row captures Ctrl+click before a link can stop it. Give the link its own
+/// hitbox for every mouse button, leaving the wheel to the list.
+pub(crate) fn in_row<E: InteractiveElement>(link: E) -> E {
+    link.block_mouse_except_scroll()
+}
+
+pub(super) fn middle_click<E: InteractiveElement>(link: E, to: super::link_card::Destination) -> E {
+    link.on_mouse_up(gpui::MouseButton::Middle, move |_, window, cx| {
+        open_beside(&to, window, cx);
+        cx.stop_propagation();
+    })
 }
 
 pub(super) fn open_beside(to: &super::link_card::Destination, window: &mut Window, cx: &mut App) {

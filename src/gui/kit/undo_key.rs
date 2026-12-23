@@ -237,6 +237,7 @@ stores! { |r, q|
     Thread => q.visit(&mut r.app.sessions, |s| &mut s.thread_acts),
     On(Timeline) => q.visit(&mut r.app.timeline, |s| &mut s.acts),
     Trackers => q.visit(&mut r.app.trackers, |s| &mut s.acts),
+    Trackers => q.visit(&mut r.app, |s| &mut s.tracker_forms.acts),
     History => q.visit(&mut r.app.trackers, |s| &mut s.deleted),
     On(World) => q.visit(&mut r.app.world_page, |s| &mut s.acts),
     WorldNote => q.visit(&mut r.app.world_page.reader, |s| &mut s.acts),

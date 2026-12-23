@@ -6,12 +6,14 @@ use splat_content::content::character::{CampaignOptionState, Sheet};
 use splat_content::content::{Entry, adapters};
 use splat_party::party::{Party, calendar_time, record_age, text};
 
-/// The connection and the age of the shown sheet. A sheet's card and its Sync say the rest.
+/// The connection, the age of the shown sheet and where the party's HP comes from. A sheet's card
+/// and its Sync say the rest.
 pub fn page_status(
     party: &Party,
     connected: bool,
     linked: bool,
     showing_sheet: bool,
+    hp_from: Option<&str>,
 ) -> (&'static str, String) {
     let reader = &party.reader;
     let (icon, word) = if !connected {
@@ -31,20 +33,14 @@ pub fn page_status(
     let writer = reader.writer_elsewhere.as_ref();
     let writer = writer.map(|name| format!("Sheets save on {name}"));
     let words = std::iter::once(word.to_owned()).chain(read);
-    let words = words.chain(locked).chain(writer);
+    let hp = hp_from.map(|source| format!("HP from {source}"));
+    let words = words.chain(hp).chain(locked).chain(writer);
     (icon, words.collect::<Vec<_>>().join(" · "))
 }
 
-pub fn tonight_words(party: &Party) -> Option<String> {
-    let carry = party.tonight()?;
-    let full = !carry.has_fights() && carry.full;
-    let missing = !carry.missing.is_empty();
-    let parts = [
-        full.then(|| "HP is full after the long rest.".to_owned()),
-        missing.then(|| format!("Could not read the run of {}.", carry.missing.join(", "))),
-    ];
-    let words = parts.into_iter().flatten().collect::<Vec<_>>().join(" ");
-    (!words.is_empty()).then_some(words)
+pub fn missing_runs(party: &Party) -> Option<String> {
+    let missing = &party.tonight()?.missing;
+    (!missing.is_empty()).then(|| format!("Could not read the run of {}.", missing.join(", ")))
 }
 
 pub fn classes_and_level(classes: &str, level: Option<impl std::fmt::Display>) -> String {

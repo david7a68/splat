@@ -83,6 +83,7 @@ impl SplatRoot {
             if let Some(run) = app.encounters.run_mut() {
                 run.added.clear();
             }
+            app.tracker_forms.release();
         }
         let library = app.library.loaded.is_some() && !app.library.loading();
         let ready = (library, app.encounters.is_read());
