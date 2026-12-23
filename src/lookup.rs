@@ -120,6 +120,7 @@ impl NoteFile {
 
 pub type WorldGroups = BTreeMap<(u8, String), Vec<(usize, usize)>>;
 
+#[derive(Clone)]
 pub struct Item {
     pub entry: Entry,
     lower: String,
@@ -132,6 +133,8 @@ pub struct Item {
     origin: Origin,
     /// A plain note's role, and its session's front matter.
     note: Option<(Role, Option<u64>)>,
+    /// The lower-case properties of a session note that hold a link.
+    session_links: Option<String>,
     duplicate_identity: bool,
     lower_body: String,
     mention_end: usize,
@@ -541,7 +544,7 @@ impl Item {
         }
     }
 
-    fn property_fault(&self) -> Option<String> {
+    pub(crate) fn property_fault(&self) -> Option<String> {
         let words = self.properties.as_ref()?.error.as_ref()?;
         Some(format!("{}: {words}", self.entry.path))
     }
@@ -753,6 +756,7 @@ fn link_texts(item: &Item, add: &mut dyn FnMut(&str)) {
     if item.is_private() {
         if item.note_role() == Some(Role::Session) {
             add(&item.lower_body);
+            item.session_links.iter().for_each(|words| add(words));
         }
         add(&item.entry.body.to_lowercase());
         crate::link_rename::escaped_paths(&item.entry.body, add);
@@ -864,6 +868,7 @@ fn note_item(
     words.push_str(&splat::content::uses::without_comments(&note.body));
     let item = Item {
         note: Some((note.role, note.session_front)),
+        session_links: note.session_links,
         lines,
         source_text: Some(note.source_text),
         properties: note.properties,
@@ -883,6 +888,7 @@ impl Item {
             name_shared: false,
             origin: Origin::Own,
             note: None,
+            session_links: None,
             duplicate_identity: false,
             mention_end: lower_body.len(),
             lower_body,
