@@ -6,6 +6,7 @@
 use crate::fixtures::Seed;
 use crate::gui::harness::{self, Query, Shell};
 use crate::gui::kit::{self, probe};
+use crate::gui::theme::{NOTE_MEASURE, Type, TypeFace as _};
 use crate::{
     Page,
     world::{InlineField, page::View},
@@ -1591,6 +1592,101 @@ fn world_facts_layout() {
         !columns.minimum && columns.compact && columns.full_4k,
         "a wider form has two columns: {views:?}"
     );
+}
+
+/// Where the parts of a note stand: its title, then `PAGE_PARTS`.
+fn note_page(shell: &mut Shell, title: &str) -> Vec<gpui::Bounds<gpui::Pixels>> {
+    let large = Type::Title.line_px();
+    let title = shell.unique_text(|words, at| words == title && at.size.height >= large);
+    let title = title.expect("the title").1;
+    let mut parts = vec![title];
+    for part in PAGE_PARTS {
+        // Other parts of the page quote the note.
+        let of_note = |at: &gpui::Bounds<gpui::Pixels>| {
+            at.top() > title.top() && (at.left() - title.left()).abs() < px(48.0)
+        };
+        let drawn = shell.texts().into_iter();
+        let drawn = drawn.filter(|(words, at)| words.starts_with(part) && of_note(at));
+        let first = drawn.map(|(_, at)| at).min_by_key(|at| at.top());
+        parts.push(first.unwrap_or_else(|| panic!("{part} is drawn")));
+    }
+    parts
+}
+
+/// Two parts of `PAGE` with their headings.
+const PAGE_PARTS: [&str; 5] = [
+    "A walled town",
+    "Rooms",
+    "The gatehouse",
+    "Gate",
+    "Two guards",
+];
+
+/// Each note is one page: the same left edge for its title, its headings and its words, one
+/// measure for prose, headings that stand with their own words, and its connections beside it.
+#[test]
+fn a_note_is_one_page() {
+    use crate::gui::kit::note_editor::tests::{PAGE, note_art};
+    let views = harness::layouts("note-page", Seed::World, |shell| {
+        let _art = note_art(shell, 1600, 700);
+        let place = shell.flat_note("Places/Emberfall.md", "splat_type: location", PAGE);
+        let person = shell.flat_note(
+            "NPCs/Lady Isaura Venn.md",
+            "splat_type: npc\nsplat_in: '[[Emberfall]]'",
+            &PAGE[..PAGE.find("*The harbour*").unwrap()],
+        );
+        shell.show_page(Page::World);
+        shell.reload_index(Some(person));
+        shell.show_note(person);
+        shell.capture_layout("note-page__person");
+        let person = note_page(shell, "Lady Isaura Venn");
+        let connections = shell.text_bounds(|words| words == "Connections");
+        shell.show_note(place);
+        shell.capture_layout("note-page__place");
+        let place = note_page(shell, "Emberfall");
+        // The callout above the picture has two lines, which the edge of the view can cut.
+        let above = shell.text_bounds(|words| words.contains("The key is under"));
+        let picture = above.zip(probe::find_all("The harbour").first().copied());
+        (person, place, connections, picture)
+    });
+    let views = views.map(|view| {
+        let (person, place, connections, picture) = view;
+        let left = person[0].left();
+        for part in person.iter().chain(place) {
+            assert!(
+                (part.left() - left).abs() < px(1.0),
+                "one left edge: {view:?}"
+            );
+        }
+        for words in person[1..].iter().chain(&place[1..]) {
+            assert!(words.size.width <= NOTE_MEASURE, "one measure: {view:?}");
+        }
+        for [over, heading, words] in [[1, 2, 3], [3, 4, 5]] {
+            let above = place[heading].top() - place[over].bottom();
+            let below = place[words].top() - place[heading].bottom();
+            assert!(
+                above > below * 2.0,
+                "a heading stands with its words: {view:?}"
+            );
+        }
+        let beside = connections.is_some_and(|part| part.left() > left + NOTE_MEASURE);
+        let picture = picture.map(|(above, at)| {
+            let blank = at.size.height - at.size.width * (700.0 / 1600.0);
+            assert!(
+                blank.abs() < px(2.0) && at.top() - above.top() < px(76.0),
+                "{view:?}"
+            );
+            at.size.width
+        });
+        (person[1].size.width, beside, picture)
+    });
+    assert!(
+        views.tall.2 > Some(NOTE_MEASURE),
+        "a picture takes the pane: {views:?}"
+    );
+    assert!(views.compact.0 > views.minimum.0 && views.desktop.0 == NOTE_MEASURE);
+    assert!(!views.compact.1 && views.desktop.1, "{views:?}");
+    assert!(views.full_4k.0 == NOTE_MEASURE && views.full_4k.1);
 }
 
 #[test]

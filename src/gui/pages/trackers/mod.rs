@@ -785,14 +785,14 @@ fn due_row(
             controls = controls.child(kit::secondary_text(reason));
         } else {
             let (edited, cleared) = (roll.key.clone(), roll.key.clone());
+            let filled = !typed.is_empty();
+            let clear = kit::on_act(cx, move |root| root.app.trackers.type_roll(&cleared, ""));
             let label = roll.label.strip_prefix("Roll ").unwrap_or(&roll.label);
             let field = kit::field::roll(id(&format!("enter-{}", roll.key.1)), typed, label)
                 .on_change(kit::on_edit(cx, move |root, words: &str| {
                     root.app.trackers.type_roll(&edited, words);
                 }))
-                .on_escape(kit::on_act(cx, move |root| {
-                    root.app.trackers.type_roll(&cleared, "")
-                }))
+                .when(filled, |field| field.on_escape(clear))
                 .on_enter(kit::on_act(cx, submit(false)));
             controls = controls.child(field);
         }

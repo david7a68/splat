@@ -45,7 +45,9 @@ Switching canvases returns to the last view of each one during this visit.
 4. **Draw arrow** on Mara starts “Arrow from Mara”. Choose the target
    card or use **Target**. Press A on a title to open the target picker
    directly. Keep the board still. Type a label such as “Goes home?” and press
-   Enter. Escape or **Cancel** drops the arrow. Only **Add arrow** commits it.
+   Enter. Escape or **Cancel** drops the arrow. **Add arrow** saves it.
+   Or drag from an edge dot to another card to save an arrow without a label.
+   Drop on empty space to choose or create the note at that end.
    Show outgoing arrows by label and destination on the source, with
    **Remove arrow** for each.
 5. **Insert link** on a card writes into the visible session draft in one

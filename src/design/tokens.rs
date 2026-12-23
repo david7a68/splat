@@ -188,6 +188,8 @@ pub const PANEL_LEAVES_PAGE: f32 = RUN_LIST_KEEPS + 2.0 * M;
 /// The rail is first, so it cannot see a panel. This leaves room for the page and one.
 pub const RAIL_LEAVES_WINDOW: f32 = PANEL_LEAVES_PAGE + PANEL_MIN_WIDTH;
 pub const READER_MEASURE: f32 = 488.0;
+/// The prose of a note that the DM writes: about 85 characters.
+pub const NOTE_MEASURE: f32 = 640.0;
 pub const FORM_WIDTH: f32 = 560.0;
 /// A list keeps its actions near the names on wide windows.
 pub const LIST_MEASURE: f32 = 880.0;

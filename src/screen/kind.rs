@@ -4,26 +4,6 @@ use crate::trackers::ActionRef;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Title {
-    Kind(String),
-    Words(String),
-}
-
-impl Title {
-    pub fn words(&self) -> &str {
-        match self {
-            Self::Kind(words) | Self::Words(words) => words,
-        }
-    }
-}
-
-impl std::fmt::Display for Title {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.words())
-    }
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
     Party,
@@ -214,23 +194,20 @@ impl Kind {
         }
     }
 
-    pub fn title(&self) -> Title {
+    pub fn title(&self) -> String {
         let title = match self {
-            Self::Section(section) if !section.heading.trim().is_empty() => {
-                return Title::Words(section.heading.trim().to_owned());
-            }
-            Self::Entry(pin) => return Title::Words(pin.name.clone()),
+            Self::Section(section) => section.heading.trim().to_owned(),
+            Self::Entry(pin) => return pin.name.clone(),
             Self::Unknown { raw, .. } => {
                 let word = raw.get("kind").and_then(Value::as_str).unwrap_or_default();
                 crate::design::reader::human_label(word)
             }
             _ => String::new(),
         };
-        Title::Kind(if title.trim().is_empty() {
-            self.spec().title.to_owned()
-        } else {
-            title
-        })
+        match title.trim().is_empty() {
+            true => self.spec().title.to_owned(),
+            false => title,
+        }
     }
 
     pub fn summary(&self) -> Option<String> {

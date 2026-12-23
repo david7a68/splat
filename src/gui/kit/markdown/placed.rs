@@ -75,6 +75,8 @@ pub(super) struct Layout {
     flow: Vec<usize>,
     /// The slots with a control that Tab reaches.
     stops: Vec<usize>,
+    /// The height that the covered rows have as rows of their own.
+    apart: Option<Pixels>,
     total: Pixels,
 }
 
@@ -97,6 +99,12 @@ impl Layout {
         let row = self.shown.covered.as_ref()?.start;
         let at = self.slots.partition_point(|slot| slot.row < row);
         self.slots.get(at)?.hole.then_some(at)
+    }
+
+    /// The heights that the open block's row takes.
+    pub fn open_row(&self) -> Option<Range<Pixels>> {
+        let slot = self.hole()?;
+        Some(self.slots[slot].top..self.end(slot))
     }
 
     fn slot_at(&self, rows: &[Row], at: usize) -> Option<usize> {
@@ -169,6 +177,26 @@ impl Heights {
         changed
     }
 
+    fn sum(&self, rows: Range<usize>) -> Option<Pixels> {
+        self.rows.get(rows)?.iter().map(|row| row.1).sum()
+    }
+
+    /// The height that rows have as rows of their own, for an open text that covers them.
+    pub fn apart(&mut self, rows: Range<usize>) -> Option<Pixels> {
+        if let Some(last) = &self.layout
+            && let Some(covered) = &last.shown.covered
+        {
+            if *covered == rows {
+                return last.apart;
+            }
+            // The words of a block that was open until now can be new since it was closed.
+            if covered.len() == 1 && rows.contains(&covered.start) {
+                self.rows[covered.start].1.get_or_insert(self.hole);
+            }
+        }
+        self.sum(rows)
+    }
+
     fn layout(&mut self, shown: &Shown, draw: &Draw) -> Rc<Layout> {
         if let Some(layout) = self.layout.as_ref().filter(|layout| layout.shown == *shown) {
             return layout.clone();
@@ -179,6 +207,7 @@ impl Heights {
             covered,
         } = shown;
         let (mut slots, mut flow, mut stops) = (Vec::new(), Vec::new(), Vec::new());
+        let apart = covered.clone().and_then(|covered| self.sum(covered));
         let mut top = px(0.0);
         let mut row = drawn.start;
         loop {
@@ -227,6 +256,7 @@ impl Heights {
             slots,
             flow,
             stops,
+            apart,
             total: top,
         });
         self.layout = Some(layout.clone());
@@ -482,6 +512,18 @@ impl Element for PlacedRows {
             }
             heights.layout(&layout.shown, &self.draw)
         };
+        let apart = layout.shown.covered.clone().filter(|rows| rows.len() > 1);
+        if let Some(rows) = apart.filter(|_| complete && layout.apart.is_none()) {
+            // The words under the open text are new, or the width is.
+            let room = size(AvailableSpace::Definite(width), AvailableSpace::MinContent);
+            for at in rows {
+                let mut row = self.row(&self.draw.rows[at], window, cx);
+                let height = row.layout_as_root(room, window, cx).height;
+                self.heights.borrow_mut().rows[at].1 = Some(height);
+            }
+            self.heights.borrow_mut().layout = None;
+            refresh_next_frame(window);
+        }
         let mask = window.content_mask().bounds;
         let visible = mask.top().max(top) - top..mask.bottom().min(bounds.bottom()) - top;
         let landing = self.draw.doc.landing.clone();
@@ -490,6 +532,7 @@ impl Element for PlacedRows {
             let settled = self.heights.borrow().settled_above(usize::MAX);
             landing.painted(self.draw.doc.note(), complete, settled, window, cx);
         }
+        self.draw.grounds.clear();
         let mut elements = Vec::new();
         let mut placement = Placement {
             top,
@@ -498,6 +541,7 @@ impl Element for PlacedRows {
             settled: complete,
             layout: layout.clone(),
             rows: self.draw.rows.clone(),
+            heights: self.heights.clone(),
         };
         let built = self.built(&layout, visible.clone(), mask.size.height);
         #[cfg(test)]
@@ -548,6 +592,7 @@ impl Element for PlacedRows {
     ) {
         let (doc, c) = (&self.draw.doc, colors());
         let presses = self.draw.presses.as_ref();
+        self.draw.grounds.paint(window);
         if let Some((presses, marks)) = presses.zip(self.marks.as_ref()) {
             let clip = window.content_mask().bounds;
             let mut mark = |at: usize, bounds: Bounds<Pixels>| {
@@ -564,11 +609,25 @@ impl Element for PlacedRows {
                 input.tint(&marks.found, clip, cx, mark);
             }
         }
+        if let Some((presses, bytes)) = presses.zip(doc.passage.as_ref()) {
+            let clip = window.content_mask().bounds;
+            let input = doc.find_input.as_ref();
+            // A passage in the open cell marks its words, and not the row around them.
+            let in_cell = input.is_some_and(|input| input.has_in_cell(bytes));
+            let mut marks = match in_cell {
+                true => Vec::new(),
+                false => presses.tint(&doc.source, bytes, window),
+            };
+            if let Some(input) = input {
+                input.passage(bytes, clip, cx, |part| marks.push(part));
+            }
+            for bounds in marks {
+                window.paint_quad(fill(bounds, c.found_current));
+            }
+        }
         if let Some(presses) = presses {
             for range in &self.selection {
                 for bounds in presses.tint(&doc.source, range, window) {
-                    #[cfg(test)]
-                    super::TINTED.with_borrow_mut(|tinted| tinted.push(bounds));
                     window.paint_quad(fill(bounds, c.selection));
                 }
             }

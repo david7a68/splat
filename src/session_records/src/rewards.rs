@@ -2,7 +2,9 @@
 use splat::content::loot::{self, Loot};
 use splat::content::sides::Role;
 pub use splat_campaign::and_list;
-use splat_campaign::encounter_run::{Phase, SavedRun, State, read_saved_bytes, reopen_file};
+use splat_campaign::encounter_run::{
+    Participant, Phase, SavedRun, State, read_saved_bytes, reopen_file,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Holder {
@@ -31,27 +33,34 @@ pub fn holders(name: &str, prep: &str, state: &State) -> Vec<Holder> {
         lines: loot::items(prep),
         open: true,
     };
-    let turns = state.order.iter().map(|&at| &state.participants[at]);
-    let others = turns.map(|p| Holder {
+    let holder = |p: &Participant| Holder {
         key: p.key.clone(),
         name: p.name.clone(),
         lines: p.loot_lines(),
         open: p.hp() == Some(0),
-    });
+    };
+    let turns = state.order.iter().map(|&at| &state.participants[at]);
+    // One that was taken out of the list still leaves its reward, as its XP counts.
+    let rows = state.participants.iter().enumerate();
+    let gone = rows.filter(|(at, _)| !state.has(*at)).map(|(_, p)| p);
+    let gone = gone.map(holder).filter(|it| is_reward(it, state));
     std::iter::once(own)
-        .chain(others)
+        .chain(turns.map(holder))
+        .chain(gone)
         .filter(|holder| !holder.lines.is_empty())
         .collect()
 }
 
-pub fn reward_holders(holders: Vec<Holder>, state: &State) -> Vec<Holder> {
-    let (open, standing): (Vec<_>, Vec<_>) = holders.into_iter().partition(|holder| holder.open);
-    let rolled = |holder: &Holder| {
-        (0..holder.lines.len()).any(|at| state.loot.contains_key(&place(&holder.key, at)))
-    };
-    open.into_iter()
-        .chain(standing.into_iter().filter(rolled))
-        .collect()
+/// It fell, or the DM rolled for it.
+fn is_reward(holder: &Holder, state: &State) -> bool {
+    let rolled = |at: usize| state.loot.contains_key(&place(&holder.key, at));
+    holder.open || (0..holder.lines.len()).any(rolled)
+}
+
+pub fn reward_holders(mut holders: Vec<Holder>, state: &State) -> Vec<Holder> {
+    holders.retain(|holder| is_reward(holder, state));
+    holders.sort_by_key(|holder| !holder.open);
+    holders
 }
 
 pub fn note_lines(state: &State, holder: &Holder) -> Vec<(String, bool)> {

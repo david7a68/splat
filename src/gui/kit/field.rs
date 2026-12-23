@@ -889,33 +889,6 @@ impl AreaLines {
     }
 }
 
-pub(super) fn section_rules(
-    input: Entity<TextareaState>,
-    rules: Rc<Vec<usize>>,
-    below: gpui::Pixels,
-) -> impl IntoElement {
-    const RULE_GAP: gpui::Pixels = super::markdown::SECTION_RULE_GAP;
-    super::on_paint(move |bounds, window, cx| {
-        let bounds = gpui::Bounds::new(
-            bounds.origin,
-            gpui::size(bounds.size.width, bounds.size.height + below),
-        );
-        let input = input.read(cx);
-        let Some(text) = input.text_bounds() else {
-            return;
-        };
-        let color = colors().rule;
-        window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
-            let lines = rules.iter();
-            for line in lines.filter_map(|&end| input.range_to_bounds(&(end..end))) {
-                let at = gpui::point(text.left(), line.bottom() + RULE_GAP);
-                let rule = gpui::Bounds::new(at, gpui::size(text.size.width, HAIRLINE_WIDTH));
-                window.paint_quad(gpui::fill(rule, color));
-            }
-        });
-    })
-}
-
 pub const CARET_WIDTH: gpui::Pixels = gpui::px(2.0);
 
 pub(super) fn caret_mark<M: InputModeKind>(input: Entity<InputBaseState<M>>) -> impl IntoElement {
@@ -987,6 +960,7 @@ pub fn typing(window: &Window) -> bool {
         .any(|context| context.contains(TYPING) || context.contains("NoteEditor"))
 }
 
+/// `fill`: a document. It has no box and no ring, and its text cursor shows the keyboard.
 pub(super) fn frame(focused: bool, height: gpui::Pixels, fill: bool) -> Div {
     let c = colors();
     #[cfg(test)]
@@ -1005,7 +979,7 @@ pub(super) fn frame(focused: bool, height: gpui::Pixels, fill: bool) -> Div {
         .border(HAIRLINE_WIDTH)
         .border_color(gpui::transparent_black())
         .when(!fill, |frame| frame.bg(c.well).border_color(c.field_border))
-        .when(focused, |frame| {
+        .when(focused && !fill, |frame| {
             let ring = super::focus::stroke(c.focus).size_auto();
             frame.child(ring.inset(-HAIRLINE_WIDTH))
         })

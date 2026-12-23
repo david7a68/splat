@@ -3,7 +3,7 @@ use super::{acts_on, tabs, tiles};
 use crate::design::memo::{Memo, Revised, Revision};
 use crate::gui::theme::{self, Density, S, Type, TypeFace as _, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::screen::{Kind, Rect, ShownGrid, Target, Tile, TileKey, Title};
+use crate::screen::{Kind, Rect, ShownGrid, Target, Tile, TileKey};
 use gpui::{
     AnyElement, Context, ElementId, FocusHandle, InteractiveElement, IntoElement, ParentElement,
     Pixels, SharedString, Styled, Window, div, prelude::*, px,
@@ -178,12 +178,8 @@ pub(super) fn height(saved: f32, arranging: bool) -> f32 {
     saved.max(f32::from(least))
 }
 
-fn title_width(window: &Window, title: &Title) -> Pixels {
-    let words = match title {
-        Title::Kind(words) => words.to_uppercase(),
-        Title::Words(words) => words.clone(),
-    };
-    kit::measure::width(window, Type::Label, &words)
+pub(super) fn title_width(window: &Window, title: &str) -> Pixels {
+    kit::measure::width(window, Type::Group, title)
 }
 
 const CONTROL: Pixels = px(28.0 + crate::design::S);
@@ -211,6 +207,7 @@ pub(super) fn render(
     let focus = root.pages.screen.tile(key, cx).focus.clone();
     let focused = focus.contains_focused(window, cx);
     let has_strip = tile.tabs.len() > 1;
+    let tab_names = has_strip.then(|| tabs::Names::of(root, tile, window));
     let title = match kind.filter(|_| !has_strip) {
         Some(kind) => super::live_title(root, kind),
         None => tile.title(),
@@ -222,13 +219,17 @@ pub(super) fn render(
         false => title_width(window, &title),
     };
     let compact = line < tabs::minimum_width() + CONTROL * 5.0;
-    let strip_least = tabs::minimum_width() + kit::IconButton::SIZE * 4. + tabs::marks_width(tile);
+    // The names come first: the tab's menu has the settings too.
+    let names = tab_names.as_ref();
+    let names = names.map_or(title_width, tabs::Names::width);
     let settings = active.as_ref().filter(|(_, kind)| {
-        let fits = !has_strip || line >= strip_least;
+        let fits = !has_strip || line >= names + CONTROL * 4.;
         !arranging && !temporary && matches!(kind, Kind::Section(_)) && fits
     });
     let settings = settings.map(|(tab, _)| super::settings::section_button(tab, cx));
     let settings_room = if settings.is_some() { CONTROL } else { px(0.) };
+    let strip_room = line - CONTROL - settings_room;
+    let tab_line = tab_names.map(|names| tabs::Line::of(root, key, names, strip_room, cx));
     let picker = (!arranging)
         .then(|| tiles::entries::picker(root, key, cx))
         .flatten();
@@ -240,7 +241,11 @@ pub(super) fn render(
         && !searching
         && kind == Some(&Kind::Party)
         && actions < theme::MIN_TARGET + S * 2.
-        && height >= above + Type::Small.line_px() + body_least(false);
+        && {
+            let left = height - above - S - Type::Small.line_px();
+            let size = (px(reading.width), left);
+            left >= body_least(false) && tiles::party::fits(root, size, window)
+        };
     let above = above
         + if second_line {
             Type::Small.line_px()
@@ -274,8 +279,7 @@ pub(super) fn render(
         }
         None => {
             let add = !arranging && !searching;
-            let has_lookup = slot.shown.grid.has_lookup();
-            let add = add.then(|| tabs::add_menu(key, tile, has_lookup, false, cx));
+            let add = add.then(|| tabs::add_menu(key, tile, &slot.shown.grid, false, cx));
             View::empty("No tabs.", add)
         }
     };
@@ -295,7 +299,8 @@ pub(super) fn render(
         view.actions.clear();
     } else if temporary {
     } else if let Some((tab, _)) = &active {
-        let (menu, hides_tabs) = tabs::tab_actions(root, tab, tile, compact, cx);
+        let (menu, hides_tabs) =
+            tabs::tab_actions(root, tab, (tile, tab_line.as_ref()), compact, window, cx);
         quiet.extend(settings);
         if hides_tabs {
             &mut controls
@@ -303,13 +308,7 @@ pub(super) fn render(
             &mut quiet
         }
         .push(menu);
-        quiet.push(tabs::add_menu(
-            key,
-            tile,
-            slot.shown.grid.has_lookup(),
-            false,
-            cx,
-        ));
+        quiet.push(tabs::add_menu(key, tile, &slot.shown.grid, false, cx));
     } else {
         let removed = key.clone();
         let remove = super::on_grid(cx, &key.grid, false, move |root, _, _| {
@@ -323,25 +322,21 @@ pub(super) fn render(
 
     let (heading, overlay) = if let Some((field, results)) = picker {
         (field, results)
-    } else if has_strip {
-        let room = line - CONTROL - settings_room;
-        (
-            tabs::strip(root, key, tile, (room, arranging), window, cx),
-            None,
-        )
+    } else if let Some(line) = &tab_line {
+        let strip = tabs::strip(root, key, (tile, line), arranging, window, cx);
+        (strip, None)
     } else {
         let taken = (kit::IconButton::SIZE + XS) * (quiet.len() + view.actions.len()) as f32;
         let words = shown_title(root, kind, &title, slot.headings, line - taken, window);
-        let ink = if focused { c.text } else { c.muted };
         let full = kind.and_then(|kind| super::source_name(root, kind));
-        let full = full.map_or_else(|| title.to_string(), |source| format!("{title} · {source}"));
+        let full = full.map_or_else(|| title.clone(), |source| format!("{title} · {source}"));
         let tip = match kind.filter(|_| arranging).and_then(Kind::summary) {
             Some(summary) => format!("{title} · {summary}"),
             None if !arranging && number <= 9 => format!("{full} · Alt+{number}"),
             None => full.clone(),
         };
         let caption = div().id(part("title-words")).w_full();
-        let caption = caption.child(title_words(&words, ink)).with_tooltip(tip);
+        let caption = caption.child(title_words(&words, c.text)).with_tooltip(tip);
         let caption = match kind {
             Some(_) => {
                 let tab = caption
@@ -376,10 +371,11 @@ pub(super) fn render(
             .gap(XS)
             .children(view.actions)
     });
-    let (beside, below) = if second_line {
-        (None, actions)
-    } else {
-        (actions, None)
+    // On a line of their own the words start where the title starts.
+    let (beside, below) = match second_line {
+        true => (None, actions),
+        false if kind == Some(&Kind::Party) => (actions.map(|words| words.ml(S)), None),
+        false => (actions, None),
     };
     let quiet = quiet.into_iter().map(|control| {
         let control = div().flex_none().child(control);
@@ -390,7 +386,7 @@ pub(super) fn render(
                 .group_hover(SharedString::from(name.clone()), |style| style.opacity(1.)),
         }
     });
-    let tight = compact || line < title_width + CONTROL * 3.0 + settings_room;
+    let tight = compact || line < names + CONTROL * 3.0 + settings_room;
     let title_line = kit::h_flex()
         .gap(if tight { px(0.0) } else { S })
         .h(TITLE_LINE)
@@ -518,20 +514,17 @@ pub(super) fn render(
 fn shown_title(
     root: &SplatRoot,
     kind: Option<&Kind>,
-    title: &Title,
+    title: &str,
     headings: &HashMap<&str, usize>,
     room: Pixels,
     window: &Window,
-) -> Title {
+) -> String {
     match kind {
         Some(Kind::QuickActions(_)) if title_width(window, title) > room => {
-            let short = Title::Kind("Actions".to_owned());
-            match title_width(window, &short) + S <= room {
-                true => short,
-                false => Title::Kind("Quick".to_owned()),
-            }
+            let fits = title_width(window, "Actions") + S <= room;
+            if fits { "Actions" } else { "Quick" }.to_owned()
         }
-        Some(Kind::Lookup) if root.app.lookup.tracker_view() => Title::Kind("Trackers".to_owned()),
+        Some(Kind::Lookup) if root.app.lookup.tracker_view() => "Trackers".to_owned(),
         Some(Kind::Section(section)) => {
             let repeats = headings
                 .get(section.heading.as_str())
@@ -542,11 +535,11 @@ fn shown_title(
                     file.strip_suffix(".md").unwrap_or(file)
                 }
                 Target::ThisSession if repeats => "This session",
-                Target::ThisSession => return title.clone(),
+                Target::ThisSession => return title.to_owned(),
             };
-            Title::Words(format!("{title} · {source}"))
+            format!("{title} · {source}")
         }
-        _ => title.clone(),
+        _ => title.to_owned(),
     }
 }
 
@@ -564,11 +557,9 @@ pub(super) fn body(body: Body) -> AnyElement {
     }
 }
 
-pub(super) fn title_words(title: &Title, color: gpui::Hsla) -> gpui::Div {
-    match title {
-        Title::Kind(words) => kit::text::one_line(Type::Label, color, words.clone()),
-        Title::Words(words) => kit::text::as_written(Type::Label, color, words.clone()).truncate(),
-    }
+/// One look for each title, also for a tab.
+pub(super) fn title_words(title: &str, color: gpui::Hsla) -> gpui::Div {
+    kit::text::one_line(Type::Group, color, title.to_owned())
 }
 
 fn scope_of(key: &TileKey) -> kit::PaneStop {
@@ -582,6 +573,7 @@ pub(crate) fn scope(key: &TabKey) -> kit::PaneStop {
 
 pub(super) type RowAct = Rc<dyn Fn(&mut SplatRoot, &mut Window, &mut Context<SplatRoot>)>;
 
+#[derive(Clone)]
 pub(super) struct Control {
     pub label: String,
     pub name: String,
@@ -607,14 +599,19 @@ impl Control {
         }
     }
 
+    fn button(&self, id: ElementId) -> kit::Button {
+        let button = kit::Button::quiet(id, self.label.clone()).density(Density::Read);
+        self.icon.into_iter().fold(button, kit::Button::icon)
+    }
+
+    pub fn width(&self, window: &Window) -> Pixels {
+        self.button("measure".into()).width(window)
+    }
+
     fn draw(self, id: ElementId, focus: &FocusHandle, room: &Room) -> kit::Button {
-        let button = kit::Button::quiet(id, self.label)
-            .name(self.name)
-            .focus_handle(focus)
-            .blocked(self.blocked)
-            .density(Density::Read)
-            .on_click(press(self.act, room));
-        let button = self.icon.into_iter().fold(button, kit::Button::icon);
+        let button = self.button(id).name(self.name).focus_handle(focus);
+        let button = button.blocked(self.blocked);
+        let button = button.on_click(press(self.act, room));
         self.hint.into_iter().fold(button, kit::Button::hint)
     }
 }
@@ -800,6 +797,9 @@ impl Room<'_, '_> {
         let first = spans.first().map_or(0.0, |span| span.1);
         let foot = foot.filter(|_| self.body_height >= px(first) + foot_height);
         let view = self.body_height - if foot.is_some() { foot_height } else { px(0.) };
+        // The foot stands under the last row, or at the tile's foot while the rows scroll.
+        let all = px(spans.last().map_or(0.0, |span| span.1));
+        let short = foot.is_some() && all < view;
         let scroll = self.follow(&laid, view);
         let handles = self.state().row_focus.handles.clone();
         let element = self.key.element_name();
@@ -818,7 +818,8 @@ impl Room<'_, '_> {
         let column = kit::scroll_column(id, drawn).tracked(&scroll).ruled(true);
         // The rows' own inset is outside the tile's text edge.
         let column = div().absolute().inset_0().left(-XS).child(column);
-        let rows = div().relative().flex_1().min_h_0().child(column);
+        let rows = div().relative().min_h_0().child(column);
+        let rows = if short { rows.h(all) } else { rows.flex_1() };
         let foot = foot.map(|foot| {
             let TileKey { grid, tile } = &self.key.tile;
             let id = ElementId::Name(format!("screen-tile-{grid}-{tile}-foot").into());

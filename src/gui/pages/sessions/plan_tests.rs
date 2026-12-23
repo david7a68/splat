@@ -113,7 +113,7 @@ fn the_note_shows_its_plan() {
     fs::write(&keep, words).unwrap();
     shell.reload_index(None);
     new_session_on_page(shell, "The Crossing");
-    let men = "and the men at the ford ".repeat(48);
+    let men = "and the men at the ford ".repeat(30);
     let plan = format!(
         "- [ ] Ask [[{VARRA}]] about the toll {men}\n- [ ] Pay the ferryman\n- [ ] Take the [[Ashfall Keep#Cellar|stairs]] down\n"
     );
@@ -229,15 +229,22 @@ fn plan_add_reveals_its_row() {
     shell.click_through(&["Add a fight", "Shrine of Cinders"]);
     shell.expect_unclipped("More actions for Shrine of Cinders");
     shell.expect_unclipped("Undo add Shrine of Cinders");
-    assert!(shell.has_text(|words| words.starts_with("5 party · ")));
+    assert!(shell.has_text(|words| words.starts_with("XP 400 · Low (")));
     shell.click_through(&["More actions for Shrine of Cinders", "Edit encounter"]);
     shell.update_and_notify(|root| root.app.encounters.set_count("actor_cultist_1", &Ok(3)));
     shell.click("Back to session");
-    shell.expect_contains("Draft · 5 party · 4 × Ember Cultist · XP 800");
+    let row = |shell: &mut Shell, start: &str, end: &str| {
+        shell.has_text(|words| words.starts_with(start) && words.ends_with(end))
+    };
+    assert!(row(
+        &mut shell,
+        "Draft · XP 800 · Low (",
+        ") · 4 × Ember Cultist"
+    ));
     shell.click_through(&["More actions for Shrine of Cinders", "Edit encounter"]);
     shell.update_and_notify(|root| root.app.encounters.set_count("actor_cultist_1", &Ok(1)));
     shell.click("Back to session");
-    assert!(shell.has_text(|words| words.starts_with("5 party · 2 × Ember Cultist · XP 400")));
+    assert!(row(&mut shell, "XP 400 · Low (", ") · 2 × Ember Cultist"));
     let note = shell.expect_unclipped("Note text");
     let rules = probe::find_all("Plan row rule");
     assert!(!rules.is_empty() && rules.iter().all(|rule| rule.right() == note.right()));
@@ -1764,7 +1771,7 @@ fn planner_and_play_keep_different_places() {
                 let tiles = &app.screen.screen().unwrap().grids[0].tiles;
                 let mut found = tiles
                     .iter()
-                    .filter(|tile| tile.title().words() == "Current section");
+                    .filter(|tile| tile.title() == "Current section");
                 found.next().map(|tile| tile.place)
             })
         };

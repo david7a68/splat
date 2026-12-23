@@ -3206,11 +3206,11 @@ fn interrupted_entry_names() {
 fn the_note_draws_embeds_and_follows_links() {
     let mut shell = Shell::new("session-embeds", Seed::Campaign);
     let folder = shell.campaign().path;
-    let gate = "# Ferry Landing\n\nAn iron gate on the north road.\n\n## Guards\n\nTwo guards.\n";
+    let gate = "# Ferry Landing\n\nAn iron gate on the north road.\n\n> [!read-aloud] At the gate\n> Rust falls from the hinges.\n\n> [!warning] Alarm\n> The hinges scream.\n\n## Guards\n\nTwo guards.\n";
     std::fs::write(folder.join("Ferry Landing.md"), gate).unwrap();
     shell.reload_index(None);
     new_session_on_page(&mut shell, TITLE);
-    let words = "## What happened\n\n> [!tip]- Bribes\n> He takes bribes.\n\nThe party paid. %% The ferryman lies. %%\n\n![[Ferry Landing]]\n\n![[Nowhere]]\n\n## At camp\n\nSee [the guards](../Ferry%20Landing.md#Guards) or [the dock](./Ferry%20Landing.md).";
+    let words = "## What happened\n\n> [!secret]- Bribes\n> He takes bribes.\n\nThe party paid. %% The ferryman lies. %%\n\n![[Ferry Landing]]\n\n![[Nowhere]]\n\n## At camp\n\nSee [the guards](../Ferry%20Landing.md#Guards) or [the dock](./Ferry%20Landing.md).";
     set_note(&mut shell, words);
     assert!(has_words(&mut shell, "An iron gate"));
     for hidden in ["ferryman lies", "He takes bribes."] {

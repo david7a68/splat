@@ -4,8 +4,8 @@ use super::button::element_name;
 use super::field::{self, Links};
 use super::markdown::{Landing, Markdown, Previews, TaskEnd, View, Visual};
 use super::{Chord, KeyRow, find, target};
-use crate::gui::theme::{FOCUS_WIDTH, HAIRLINE_WIDTH, PANEL_MIN_WIDTH, S, Type, TypeExt as _};
-use crate::gui::theme::{RADIUS_CONTROL, TypeFace as _, XS, colors};
+use crate::gui::theme::{FOCUS_WIDTH, HAIRLINE_WIDTH, NOTE_MEASURE, PANEL_MIN_WIDTH, S, Type};
+use crate::gui::theme::{TypeExt as _, TypeFace as _, XS, colors};
 use crate::lookup::{NoteFile, card::Destination};
 use gpui::{
     Action, AnyElement, App, Div, DragMoveEvent, ElementId, Entity, MouseButton, MouseDownEvent,
@@ -115,7 +115,7 @@ pub struct NoteEditor {
     separate_results: bool,
     typed_here: bool,
     in_tile: bool,
-    prose_measure: Option<Pixels>,
+    prose_measure: Pixels,
     landing: Option<Landing>,
     find: Option<find::FindHandle>,
 }
@@ -139,7 +139,7 @@ impl NoteEditor {
             separate_results: false,
             typed_here: false,
             in_tile: false,
-            prose_measure: None,
+            prose_measure: NOTE_MEASURE,
             landing: None,
             find: None,
         }
@@ -252,14 +252,15 @@ impl NoteEditor {
         self
     }
 
-    pub(crate) fn prose_width(mut self, measure: Pixels) -> Self {
-        self.prose_measure = Some(measure);
-        self
-    }
-
     pub(super) fn in_tile(mut self, measure: Pixels) -> Self {
         self.in_tile = true;
-        self.prose_width(measure)
+        self.measure(measure)
+    }
+
+    /// The width of the lines, for a place that gives them another one than a note has.
+    pub(crate) fn measure(mut self, measure: Pixels) -> Self {
+        self.prose_measure = measure;
+        self
     }
 
     pub fn find(mut self, find: &find::FindHandle) -> Self {
@@ -287,18 +288,10 @@ impl NoteEditor {
         ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), part.into())
     }
 
-    fn area(
-        &self,
-        state: &Entity<NoteState>,
-        frame: &Frame,
-        rules: bool,
-        cx: &mut App,
-    ) -> AnyElement {
+    fn area(&self, state: &Entity<NoteState>, frame: &Frame, cx: &mut App) -> AnyElement {
         let editor = state.read(cx);
         let (input, line) = (editor.input.clone(), frame.line);
         let side = gpui_component::Size::XSmall.input_px();
-        let gap = super::markdown::SECTION_RULE_GAP + HAIRLINE_WIDTH;
-        let rules = rules.then(|| field::section_rules(input.clone(), editor.rules.clone(), gap));
         let textarea = Textarea::new(&input)
             .appearance(false)
             .aria_label(self.name.clone().unwrap_or_default())
@@ -317,19 +310,19 @@ impl NoteEditor {
             .relative()
             .ml(-side)
             .mr(-(side + LIBRARY_WRAP_MARGIN))
-            .when_some(self.prose_measure, |area, measure| {
-                area.max_w(measure + side * 2.0 + LIBRARY_WRAP_MARGIN)
-            })
             .ty(frame.ty)
             .line_height(line)
             .text_color(colors().text)
+            .when_some(frame.room, Styled::min_h)
             .child(textarea)
             .child(super::on_paint(move |_, window, cx| {
                 marks.update(cx, |state, cx| state.paint_spelling(window, cx));
             }))
-            .children(rules)
             .child(field::caret_mark(input.clone()))
             .capture_any_mouse_down(move |down, window, cx| {
+                if presses.read(cx).off_open_row(down.position.y) {
+                    return window.prevent_default();
+                }
                 let (left, follow) = (down.button == MouseButton::Left, down.modifiers);
                 if !left || follow.secondary(cx) {
                     edit(&presses, window, cx, |_| ());
@@ -374,7 +367,6 @@ impl NoteEditor {
         frame: Frame,
         find: &find::FindHandle,
         area: Option<AnyElement>,
-        rules: bool,
         cx: &mut App,
     ) -> AnyElement {
         let editor = state.read(cx);
@@ -383,8 +375,8 @@ impl NoteEditor {
         let selection = model.drawn_selection();
         let Range { mut start, end } = editor.window();
         let body = self.visual.previews.as_ref().map(|items| items.body_start);
-        let mut shown = frame.hole.iter().chain(&selection);
-        if let Some(body) = body.filter(|body| shown.all(|part| part.start >= *body)) {
+        let open = frame.hole.as_ref().map_or(usize::MAX, |open| open.start);
+        if let Some(body) = body.filter(|body| open >= *body) {
             start = start.max(body);
         }
         let view = if model.is_source() {
@@ -425,6 +417,7 @@ impl NoteEditor {
             .jump_in(&editor.scroll)
             .find(find)
             .find_input(editor.find_input())
+            .passage(editor.passage(cx))
             .replace(find::Replacer {
                 editor: state.entity_id(),
                 edit: Rc::new(move |at, window, cx| {
@@ -454,11 +447,12 @@ impl NoteEditor {
                 edit(&ticks, window, cx, |ed| ed.toggle_task(act.at()));
             })
             .on_table_rc(links.on_table.clone())
-            .selections(selection);
-        reader = match self.prose_measure {
-            Some(measure) => reader.prose_width(measure).wide_tables(),
-            None => reader.full_width(),
-        };
+            .selections(selection)
+            .prose_width(self.prose_measure)
+            .wide_tables();
+        if let Some(line) = frame.writing {
+            reader = reader.writing(line);
+        }
         if let Some(landing) = &self.landing {
             reader = reader.lands(landing);
         }
@@ -468,16 +462,14 @@ impl NoteEditor {
         if let Some(managed) = self.host.managed {
             reader = reader.managed(managed);
         }
-        if !rules {
-            reader = reader.unruled_headings();
-        }
         if let Some(on_note) = links.on_note.clone() {
             reader = reader.on_own_note(move |note, window, cx| on_note(note, window, cx));
         }
         match (seat, area) {
             (None, Some(area)) => {
                 let column = super::v_flex().w_full();
-                column.child(area).child(reader).into_any_element()
+                let line = div().w_full().max_w(self.prose_measure).child(area);
+                column.child(line).child(reader).into_any_element()
             }
             (Some(seat), Some(area)) => reader.hole(seat, area, nested).into_any_element(),
             _ => reader.into_any_element(),
@@ -602,20 +594,24 @@ fn caret_hint(state: &NoteState, window: &mut Window, cx: &App) -> Option<Div> {
     Some(hint.child(super::text(Type::Small, colors().text, label)))
 }
 
-fn page_frame(focused: bool) -> Div {
+/// A note that is a page has no box. While the DM writes, the text cursor shows the keyboard.
+/// `marked`: a line beside the note shows it.
+fn page_frame(marked: bool, inset: Pixels) -> Div {
     let mark = div()
         .absolute()
-        .inset(-XS)
-        .rounded(RADIUS_CONTROL)
-        .border(FOCUS_WIDTH)
-        .border_color(colors().focus);
+        .top_0()
+        .bottom_0()
+        .left(inset - frame_inset())
+        .w(FOCUS_WIDTH)
+        .bg(colors().focus);
     div()
         .child(super::markdown::select::field())
         .relative()
         .flex()
         .items_center()
         .min_h(Type::Prose.line_px())
-        .children(focused.then_some(mark))
+        .px(inset)
+        .children(marked.then_some(mark))
 }
 
 impl RenderOnce for NoteEditor {
@@ -630,7 +626,6 @@ impl RenderOnce for NoteEditor {
         let editor = state.read(cx);
         let find = self.find.clone().unwrap_or(editor.search.clone());
         let (scroll, focus) = (editor.scroll.clone(), editor.focus.clone());
-        let rules = !self.in_tile && editor.model.is_source();
         let empty = editor.words.is_empty() && frame.hole.is_none();
         let (focused, at_rest) = (editor.owns_keys(window, cx), frame.hole.is_none());
         let (fill, scrolls) = (self.height == Height::Fill, self.height != Height::Content);
@@ -648,8 +643,8 @@ impl RenderOnce for NoteEditor {
                 .child(super::secondary_text(EMPTY_HINT))
                 .into_any_element()
         } else {
-            let area = (!at_rest).then(|| self.area(&state, &frame, rules, cx));
-            self.document_view(&state, frame, &find, area, rules, cx)
+            let area = (!at_rest).then(|| self.area(&state, &frame, cx));
+            self.document_view(&state, frame, &find, area, cx)
         };
         let below = div().flex_1().min_h(if in_page { px(0.) } else { line });
         let mut column = super::v_flex()
@@ -661,7 +656,6 @@ impl RenderOnce for NoteEditor {
         let editor = state.read(cx);
         let hints = menu.is_none().then(|| editor.link_hints(cx));
         let hint = (focused && menu.is_none()).then(|| caret_hint(editor, window, cx));
-        let passage = state.clone();
         let content = div()
             .id(self.part("drop"))
             .relative()
@@ -669,9 +663,6 @@ impl RenderOnce for NoteEditor {
             .cursor_text()
             .on_drag_move(holds(&state, Dropped::Files))
             .on_drag_move(holds(&state, Dropped::Entry))
-            .child(super::on_paint(move |_, window, cx| {
-                passage.read(cx).paint_passage(window, cx);
-            }))
             .child(column)
             .children(hints.into_iter().flatten())
             .children(keep_caret(&state, cx))
@@ -706,17 +697,21 @@ impl RenderOnce for NoteEditor {
                 .into_any_element();
         }
         let editor = state.read(cx);
-        let marked = focused || self.typed_here || editor.holds_drop();
+        let (keys, drop) = (focused || self.typed_here, editor.holds_drop());
         let mut context = field::input_context(NOTE_EDITOR, editor.input.read(cx).is_composing());
         if editor.picker.open.is_some() {
             context.add("LinkPicker");
         } else if editor.escape_armed {
             context.add("NoteEscaped");
         }
-        let frame = if in_page {
-            page_frame(marked && !self.marked_by_caller)
+        let frame = if in_page || fill {
+            // The mark stands in the inset.
+            let own = !self.marked_by_caller;
+            let inset = if fill && own { frame_inset() } else { px(0.) };
+            let marked = (keys && at_rest) || drop;
+            page_frame(marked && own, inset)
         } else {
-            field::frame(marked, line, fill)
+            field::frame(keys || drop, line, false)
                 .px(frame_inset() - HAIRLINE_WIDTH)
                 .py(FOCUS_WIDTH - HAIRLINE_WIDTH)
         };

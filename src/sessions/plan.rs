@@ -441,22 +441,20 @@ pub fn fight_words<'a>(
             Some(draft) => (&draft.summary, &draft.difficulty),
             None => (&fight.summary, &fight.difficulty),
         };
-        for fact in [day.unwrap_or_default().to_owned(), summary.text()] {
-            if !fact.is_empty() {
-                words.push_str(&fact);
-                words.push_str(" · ");
-            }
-        }
-        let rating = difficulty.parts();
-        if rating.is_none() {
-            words.truncate(words.trim_end_matches(" · ").len());
-        }
-        for (part, is_word) in rating.iter().flatten() {
+        // The difficulty is before the creatures, so a narrow row cuts them first.
+        let day = day.filter(|day| !day.is_empty());
+        words.extend(day.into_iter().flat_map(|day| [day, " · "]));
+        for (part, is_word) in difficulty.parts().iter().flatten() {
             if *is_word {
                 strong.push(words.len()..words.len() + part.len());
             }
             words.push_str(part);
         }
+        if !words.is_empty() && !words.ends_with(" · ") {
+            words.push_str(" · ");
+        }
+        words.push_str(&summary.text());
+        words.truncate(words.trim_end_matches(" · ").len());
     }
     let (name, members) = match draft {
         Some(draft) => (draft.name, Cow::Owned(draft.summary.members)),
