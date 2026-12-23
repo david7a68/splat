@@ -191,6 +191,13 @@ fn an_amount_hits_heals_halves_and_comes_back() {
     assert_eq!(amount(&mut shell), "9");
     shell.press("ctrl-a backspace");
     assert_eq!(shell.read_run(Run::step_count), steps);
+    // Closing Conditions with the same button gives Backspace to Amount too.
+    let before = hp(&mut shell, CASTER);
+    shell.press("1 c");
+    shell.click("Conditions for this participant");
+    shell.press("backspace 2 enter");
+    assert_eq!(before - hp(&mut shell, CASTER), 2);
+    shell.press("ctrl-z ctrl-a backspace");
     // Words that do not read stay, with the reason beside them, and change nothing.
     for words in ["1.5", "1 2", "\u{ff11}2", "5-"] {
         shell.insert_text(words);
