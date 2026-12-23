@@ -214,8 +214,25 @@ pub fn with(body: &str, loot: &[String], before: Option<&str>) -> String {
     for line in loot {
         section.push_str(&format!("- {line}\n"));
     }
+    insert(&rest, section, before)
+}
+
+/// Keep the file’s exact list, including its heading and bullet style, when editing only prose.
+pub fn with_original(notes: &str, original: &str) -> String {
+    let Some((range, _)) = section(original) else {
+        return notes.to_owned();
+    };
+    let kept = original[range].trim_end_matches('\n');
+    insert(
+        notes,
+        format!("{kept}\n"),
+        heading_after(original).as_deref(),
+    )
+}
+
+fn insert(rest: &str, section: String, before: Option<&str>) -> String {
     let at = before.and_then(|before| {
-        lines(&rest)
+        lines(rest)
             .into_iter()
             .find(|line| !line.fenced && line.text.trim() == before)
             .map(|line| line.start)

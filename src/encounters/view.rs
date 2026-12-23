@@ -260,7 +260,14 @@ impl Encounters {
         words: String,
         undo: &str,
     ) -> bool {
-        let before = self.loot_draft(key);
+        let mut before = self.loot_draft(key);
+        // Blurring an empty description commits the removal. Undo restores the line
+        // before that deletion, including unfinished text on every other line.
+        if rewards.is_empty()
+            && let Some((_, typed)) = at.and_then(|at| before.get_mut(at))
+        {
+            typed.take_if(|words| words.trim().is_empty());
+        }
         let mut lines = before.clone();
         let start = at.unwrap_or(lines.len());
         let end = start + usize::from(at.is_some());

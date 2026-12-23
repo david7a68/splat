@@ -324,6 +324,95 @@ fn the_loot_list_owns_a_plain_list_and_leaves_any_other_alone() {
         desk.saves();
         desk.text(ARENA)
     };
+    // Cross the four local edits with the shapes Loot can take on disk and independent
+    // outside changes to the prose and a row. Only the part named in the comparison may go.
+    let original = "## Loot\n\n- 30 gp\n- Roll 2× gems";
+    let base = plain.replace("Read this.", "Read this.\n\n## Notes\n\nWait here.");
+    for section in [
+        original,
+        "## LOOT\n\n* 30 gp\n+ A ring",
+        "## Loot\n\nIn the chest:\n- 30 gp",
+        "## Loot\n\n- 30 gp\n\nBehind the door:\n- A key",
+        "## Loot\n\n| Item | Cost |\n| --- | --- |\n| Coin | 30 gp |",
+        "### Loot\n\n- 30 gp",
+        "",
+    ] {
+        for (part, field) in [
+            ("Read this.", "notes"),
+            ("Wait here.", "notes"),
+            ("30 gp", "loot"),
+            ("Scout", "roster"),
+        ] {
+            for (from, to) in [
+                ("Wait here.", "Outside words."),
+                ("| enemies | 1 |", "| enemies | 3 |"),
+            ] {
+                desk.write(ARENA, &base);
+                desk.open(ARENA);
+                let id = desk.draft().id;
+                match field {
+                    "roster" => desk.page.set_count(&desk.keys()[0], &Ok(2)),
+                    "loot" => desk.draft().loot[0] = "A map".into(),
+                    _ => {
+                        let notes = &mut desk.draft().notes;
+                        notes.loaded(&notes.as_str().replace(part, "My words."));
+                    }
+                }
+                let outside = base
+                    .replace(original, section)
+                    .replacen(from, to, 1)
+                    .replace("splat_schema:", TAGGED);
+                assert!(outside.contains(to), "{outside}");
+                desk.write(ARENA, &outside);
+                desk.refuses();
+                let view = desk.page.disk_views().remove(0).1;
+                assert!(
+                    view.effect
+                        .unwrap()
+                        .contains(&format!("the {field} from your draft"))
+                );
+                desk.page.disk_choice(id, true);
+                let result = desk.text(ARENA);
+                if let Some(error) = desk.page.save_error() {
+                    assert!(
+                        error.contains("Loot") && desk.page.encounter_dirty(),
+                        "{error}"
+                    );
+                    assert!(
+                        field != "roster" && section != original && !section.starts_with("## LOOT")
+                    );
+                    assert_eq!(result, outside);
+                    assert_eq!(desk.page.disk_views()[0].1.draft, view.draft);
+                    desk.page.disk_choice(id, false);
+                    continue;
+                }
+                let mine = match field {
+                    "notes" => "My words.",
+                    "loot" => "- A map",
+                    _ => "| enemies | 2 |",
+                };
+                assert!(
+                    !desk.page.encounter_dirty() && result.contains(mine),
+                    "{result}"
+                );
+                for line in outside.lines().filter(|s| !s.is_empty()) {
+                    let named = match field {
+                        "notes" => ["Read this.", "Wait here.", "Outside words.", "## Notes"]
+                            .contains(&line),
+                        "loot" => {
+                            (section == original || section.starts_with("## LOOT"))
+                                && section.lines().any(|item| item == line)
+                        }
+                        _ => line.starts_with("| enemies |"),
+                    };
+                    assert!(
+                        named || result.lines().any(|word| word == line),
+                        "{field} dropped {line:?} from {section:?}\n{result}"
+                    );
+                }
+            }
+        }
+    }
     // A section with more than a list stays in the notes.
     let mixed = plain.replace("- 30 gp\n", "In the chest:\n- 30 gp\n");
     let saved = save(&mut desk, &mixed, |draft| {
@@ -470,6 +559,40 @@ fn the_file_and_draft_supply_the_parts_the_dm_chose() {
             );
         }
     }
+}
+
+#[test]
+fn a_cleared_roll_still_has_its_notice_after_the_second_comparison() {
+    let mut desk = Desk::arena();
+    let (own, group) = (desk.draft().id, desk.group().id);
+    let key = desk.draft().key.to_string();
+    desk.page.type_in(&key, ROLL, Some("coins".into()));
+    let scout = desk.keys()[0].clone();
+    desk.page.move_row(&scout, &RowMove::Down);
+    desk.draft().notes.loaded("Open the gate");
+    desk.group().notes.loaded("Arrive later");
+    for path in [ARENA, RIVALS] {
+        desk.write(path, &desk.text(path).replace("splat_schema:", TAGGED));
+    }
+    desk.refuses();
+    for id in [own, group] {
+        assert_eq!(desk.page.disk_views()[0].0, id);
+        desk.page.disk_choice(id, true);
+    }
+    assert!(
+        desk.text(ARENA).contains("Open the gate") && desk.text(RIVALS).contains("Arrive later")
+    );
+    assert!(desk.page.typed(&key, ROLL).is_none());
+    assert!(
+        !desk.page.row_results().any(|act| act.undo.is_some()),
+        "saving still ends the move"
+    );
+    assert!(
+        desk.page
+            .row_results()
+            .any(|act| act.words.contains("cleared its pending loot rolls")),
+        "both comparisons closed without a roll notice"
+    );
 }
 
 #[test]
@@ -1306,6 +1429,7 @@ fn drafts_come_back_after_a_restart_with_their_wrong_values() {
     assert!(drafts.is_empty(), "no roll waits");
 
     desk.page.set_loot(&guard, vec!["Key".into(), "Map".into()]);
+    desk.page.type_in(&guard, "loot line 0", Some(" ".into()));
     desk.page
         .type_in(&guard, "loot line 1", Some("Map; ink".into()));
     desk.page.change_loot(

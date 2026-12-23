@@ -205,7 +205,7 @@ impl Encounters {
         };
         if done {
             self.asks.push(Ask::CampaignWritten);
-            self.open.row_acts.clear();
+            self.open.row_acts.saved();
             if self.open.in_plan {
                 self.show(Open::default());
             }
