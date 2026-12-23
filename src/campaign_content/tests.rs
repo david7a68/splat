@@ -94,6 +94,26 @@ fn recovered_choices_wait_for_a_file_that_changed() {
     let mut content = loaded_page(&active);
     let package = content.package_rows()[0].id;
     content.toggle_package(package, false);
+    // An earlier draft has no unchecked lines. Its enabled choices still count.
+    let mut earlier = Drafts::new(Some(active.id));
+    let snapshot = content.snapshot.as_ref().unwrap();
+    let (claim, _) = earlier.claim::<()>(&content.editor, Kind::PACKAGE_CHOICES);
+    claim.update(
+        &mut earlier,
+        (
+            &snapshot.file.selections,
+            snapshot.choices.ordered(),
+            std::collections::BTreeMap::<Uuid, ()>::new(),
+        ),
+    );
+    earlier.restart();
+    let mut recovered = loaded_page(&active);
+    recovered.recover(&mut earlier);
+    assert!(recovered.save_state().unwrap().can_save());
+    assert_eq!(
+        recovered.snapshot.unwrap().choices.ordered(),
+        snapshot.choices.ordered()
+    );
     content.recover(&mut drafts);
     drafts.finish();
     let first_pass = drafts.writer()().0.unwrap();

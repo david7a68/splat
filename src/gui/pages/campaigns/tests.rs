@@ -325,6 +325,8 @@ fn check_package_undo(shell: &mut Shell, path: &std::path::Path, original: &str,
         shell.expect_campaign_content();
     };
     for case in [
+        "after undo",
+        "by name",
         "label",
         "namesake",
         "added",
@@ -333,7 +335,15 @@ fn check_package_undo(shell: &mut Shell, path: &std::path::Path, original: &str,
         "reordered",
         "whole",
     ] {
+        if !clear && matches!(case, "after undo" | "by name") {
+            continue;
+        }
+        let named = format!("- [x] {name}");
         let before = match case {
+            "by name" => original.replace(
+                task,
+                &format!("{}\n{only}\n{named}", task.replacen("[x]", "[ ]", 1)),
+            ),
             "retargeted" => original.replace(
                 first,
                 &format!(
@@ -363,6 +373,7 @@ fn check_package_undo(shell: &mut Shell, path: &std::path::Path, original: &str,
             shell.expect_campaign_content();
         }
         assert!(!shell.read_app(|app| app.campaign_content.dirty()));
+        let task = if case == "by name" { &named } else { task };
         let off = task.replacen("[x]", "[ ]", 1);
         let saved = fs::read_to_string(path).unwrap();
         assert_eq!(saved, before.replace(task, &off), "{case}");
@@ -384,7 +395,27 @@ fn check_package_undo(shell: &mut Shell, path: &std::path::Path, original: &str,
             "Undo remove Missing"
         });
         shell.expect_campaign_content();
-        let refused = matches!(case, "added" | "removed" | "retargeted");
+        if case == "after undo" {
+            expect_mixed_package(shell);
+            let changed = outside.replace(
+                only,
+                &format!("{only}, [The guide](splat:lost:creatures/guide)"),
+            );
+            reload(shell, &changed);
+            shell.press("ctrl-s");
+            assert_eq!(fs::read_to_string(path).unwrap(), changed, "{case}");
+            shell.expect_contains("Package selections changed on disk");
+            expect_mixed_package(shell);
+            shell.click("id:content-discard");
+            shell.click("Undo discard of Package selections");
+            shell.expect_contains("Package selections changed on disk");
+            shell.click("id:content-discard");
+            continue;
+        }
+        let refused = matches!(
+            case,
+            "by name" | "namesake" | "added" | "removed" | "retargeted"
+        );
         if refused {
             shell.expect_contains(&format!("The choice for “{name}” changed in Campaign.md."));
         }
