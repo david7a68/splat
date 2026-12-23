@@ -1859,17 +1859,17 @@ fn party_sheet_review() {
     shell.update_app(|app| {
         let id = a.parse::<u64>().unwrap();
         app.party.simulate_sheet_read(
-            62,
+            70,
             &serde_json::json!({
                 "id":id, "canEdit":false,"removedHitPoints":2,"temporaryHitPoints":1
             }),
         );
     });
-    assert_eq!(values(&mut shell, "hp", "removedHitPoints"), 5);
+    assert_eq!(values(&mut shell, "hp", "removedHitPoints"), 70 - 57);
     assert!(shell.read_app(|app| app.party.combat().unwrap().read_only()));
     shell.expect_words("HP conflict");
-    shell.expect_words("57/62 HP, 5 temporary HP");
-    shell.expect_words("60/62 HP, 1 temporary HP");
+    shell.expect_words("57 HP, 5 temporary HP");
+    shell.expect_words("68/70 HP, 1 temporary HP");
     shell.expect_words("HP from the last full sheet");
     shell.capture("party-sheet-review__04-permission__960x1080");
     let choice = shell.target_starting(&format!("{first} · HP conflict · Use "));

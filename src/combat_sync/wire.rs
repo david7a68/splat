@@ -21,6 +21,31 @@ pub(super) const COINS: [(&str, &str, &str); 5] = [
     ("cp", "copper", "Copper"),
 ];
 pub(super) type Groups = BTreeMap<String, Value>;
+/// The counts that Splat set, by group and field.
+pub(super) type Counts = BTreeMap<String, BTreeMap<String, Count>>;
+
+/// A count as it was set: what is left of `most`, or what is spent when no limit was known.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(super) struct Count {
+    pub number: i64,
+    pub most: Option<i64>,
+}
+
+impl Count {
+    pub fn of(spent: i64, most: Option<i64>) -> Self {
+        // A sheet can say that more is gone than there is.
+        let number = most.map_or(spent, |most| (most - spent).max(0));
+        Self { number, most }
+    }
+
+    /// What D&D Beyond gets for this count when the sheet has this limit.
+    pub fn spent(self, most: Option<i64>) -> i64 {
+        match (self.most, most.or(self.most)) {
+            (Some(_), Some(most)) => (most - self.number).max(0),
+            _ => self.number,
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct HitDice {
@@ -146,8 +171,7 @@ impl Remote {
         Ok(sheet)
     }
 
-    /// The most of a thing that the sheet counts by what is gone. The DM reads and sets what is
-    /// left of it.
+    /// The most of a thing that the sheet counts by what is gone.
     pub fn most(&self, key: &str, field: &str) -> Option<i64> {
         let pool = |name: String| {
             let record = self.record.as_ref()?;
@@ -155,43 +179,63 @@ impl Remote {
         };
         let level = field.trim_start_matches("level");
         let pool = match (key, field) {
-            ("hp", "removedHitPoints") => return Some(self.max_hp).filter(|max| *max > 0),
+            _ if !counted(key, field) => return None,
+            ("hp", _) => return Some(self.max_hp).filter(|max| *max > 0),
             ("slots", _) => pool(format!("spell_slots_{level}")),
             ("pact", _) => pool(format!("pact_slots_{level}")),
             (_, "uses") => {
                 let feature = pool(format!("feature_{}", key.rsplit('/').next()?));
                 feature.filter(|pool| self.labels.get(key) == Some(&pool.name))
             }
-            (_, "charges") => None,
-            _ => return None,
+            _ => None,
         };
         pool.map(|pool| pool.max)
             .or_else(|| self.limits.get(key).copied())
     }
 
-    /// The DM's edit of this read, for a read with another limit: what is left stays as the DM set
-    /// it. None while each edited count has the same limit.
-    pub fn moved_limit(&self, now: &Self, key: &str, edit: &Value) -> Option<Value> {
-        let before = self.groups.get(key)?;
-        let mut kept = edit.clone();
-        for (field, spent) in edit.as_object()? {
-            let limits = self.most(key, field).zip(now.most(key, field));
-            if before[field] != *spent
-                && let Some((old, new)) = limits.filter(|(old, new)| old != new)
-            {
-                let left = (old - spent.as_i64()?).max(0);
-                kept[field] = (new - left).max(0).into();
-            }
-        }
-        (kept != *edit).then_some(kept)
+    /// A count was set against another limit than the sheet has now. A known limit and an unknown
+    /// one differ too.
+    pub fn moved_limit(&self, key: &str, counts: &Counts) -> bool {
+        let counts = counts.get(key).into_iter().flatten();
+        let mut moved = counts.filter(|(field, count)| count.most != self.most(key, field));
+        moved.next().is_some()
     }
 
-    /// `3 of 4 left`, or what is spent when the sheet names no limit.
-    fn left(&self, key: &str, field: &str, spent: &Value) -> String {
-        let spent = spent.as_i64().unwrap_or(0);
-        match self.most(key, field) {
-            Some(most) => format!("{} of {most} left", (most - spent).max(0)),
-            None => format!("{spent} spent"),
+    /// The counts of a new value of a group, set on this read. One that stays as it was is not set.
+    pub fn counts(
+        &self,
+        key: &str,
+        value: &Value,
+        before: Option<&Value>,
+    ) -> BTreeMap<String, Count> {
+        let fields = value.as_object().into_iter().flatten();
+        let new = fields.filter(|(field, spent)| {
+            counted(key, field) && before.and_then(|before| before.get(*field)) != Some(*spent)
+        });
+        new.filter_map(|(field, spent)| {
+            let count = Count::of(spent.as_i64()?, self.most(key, field));
+            Some((field.clone(), count))
+        })
+        .collect()
+    }
+
+    /// The count that Splat set, else the one of this value.
+    pub fn count(&self, key: &str, field: &str, value: &Value, counts: &Counts) -> Count {
+        let own = counts.get(key).and_then(|counts| counts.get(field));
+        let spent = || value.as_i64().unwrap_or(0);
+        own.copied()
+            .unwrap_or_else(|| Count::of(spent(), self.most(key, field)))
+    }
+
+    /// `3 of 4 left`, and without a limit `1 spent`. A count against another limit is `3 left`.
+    fn left(&self, key: &str, field: &str, value: &Value, counts: &Counts) -> String {
+        let count = self.count(key, field, value, counts);
+        match count.most {
+            None => format!("{} spent", count.number),
+            Some(most) if count.most == self.most(key, field) => {
+                format!("{} of {most} left", count.number)
+            }
+            Some(_) => format!("{} left", count.number),
         }
     }
 
@@ -337,6 +381,14 @@ impl Remote {
             ..self.put(route, body, Value::Null)
         })
     }
+}
+
+/// The sheet counts this by what is gone. The DM reads and sets what is left.
+pub(super) fn counted(key: &str, field: &str) -> bool {
+    matches!(
+        (key, field),
+        ("hp", "removedHitPoints") | ("slots" | "pact", _) | (_, "uses" | "charges")
+    )
 }
 
 fn count(value: &Value) -> Option<i64> {
@@ -501,9 +553,12 @@ impl Transport for Live {
     }
 }
 
+#[derive(Default)]
 pub(super) struct Outcome {
     pub remote: Remote,
     pub blocked: BTreeMap<String, String>,
+    /// The sheet showed these values of Splat after the write.
+    pub taken: BTreeSet<String>,
 }
 
 /// The groups a read may write: changed here, not blocked, and on a sheet this sign-in edits.
@@ -524,19 +579,20 @@ pub(super) fn outbound<'a>(
 pub(super) fn exchange(
     transport: &mut impl Transport,
     baseline: Option<&Remote>,
-    desired: &Groups,
+    (desired, counts): (&Groups, &Counts),
     blocked: &BTreeSet<String>,
     read_only: bool,
 ) -> Result<Outcome, String> {
     let mut remote = transport.read()?;
     let mut problems = BTreeMap::new();
+    let mut taken = BTreeSet::new();
     for (baseline, key, target) in outbound(baseline, desired, blocked, read_only) {
         let now = remote.groups.get(key);
-        if now == Some(target) {
+        let moved = remote.moved_limit(key, counts);
+        if now == Some(target) && !moved {
             continue;
         }
-        let moved = || baseline.moved_limit(&remote, key, target).is_some();
-        if now != baseline.groups.get(key) || moved() {
+        if now != baseline.groups.get(key) || moved {
             let why = "Changed on D&D Beyond since your edit. Choose which values to keep.";
             problems.insert(key.clone(), why.to_owned());
             continue;
@@ -549,6 +605,7 @@ pub(super) fn exchange(
                 problems.insert(key.clone(), why);
             }
             Ok(changes) => {
+                taken.insert(key.clone());
                 for change in changes {
                     let sent = transport.write(&change);
                     remote = transport.read()?;
@@ -557,6 +614,7 @@ pub(super) fn exchange(
                             "The sheet does not show this change. Check it before you try again."
                                 .into()
                         });
+                        taken.remove(key);
                         problems.insert(key.clone(), why);
                         break;
                     }
@@ -567,6 +625,7 @@ pub(super) fn exchange(
     Ok(Outcome {
         remote,
         blocked: problems,
+        taken,
     })
 }
 
@@ -598,7 +657,7 @@ pub(super) fn act(
     };
     let outcome = Outcome {
         remote,
-        blocked: BTreeMap::new(),
+        ..Outcome::default()
     };
     Ok((outcome, taken))
 }
@@ -608,6 +667,7 @@ pub(super) type Reply = Result<(Outcome, Option<Result<SheetAction, String>>), S
 pub(super) struct Exchange {
     pub baseline: Option<Remote>,
     pub desired: Groups,
+    pub counts: Counts,
     pub blocked: BTreeSet<String>,
     pub read_only: bool,
     pub action: Option<SheetAction>,
@@ -620,7 +680,8 @@ impl Exchange {
             return Ok((outcome, Some(taken.map(|()| action))));
         }
         let baseline = self.baseline.as_ref();
-        let outcome = exchange(wire, baseline, &self.desired, &self.blocked, self.read_only)?;
+        let values = (&self.desired, &self.counts);
+        let outcome = exchange(wire, baseline, values, &self.blocked, self.read_only)?;
         Ok((outcome, None))
     }
 
@@ -737,11 +798,7 @@ pub(super) fn sent_once(answer: Result<(Outcome, Result<(), String>), String>) -
     }
 }
 
-pub(super) fn current_hp(hp: &Value, max_hp: i64) -> i64 {
-    (max_hp - hp["removedHitPoints"].as_i64().unwrap_or(0)).max(0)
-}
-
-fn describe(sheet: &Remote, key: &str, value: Option<&Value>) -> String {
+fn describe(sheet: &Remote, key: &str, value: Option<&Value>, counts: &Counts) -> String {
     let Some(value) = value else {
         return "Unavailable".into();
     };
@@ -751,11 +808,15 @@ fn describe(sheet: &Remote, key: &str, value: Option<&Value>) -> String {
         words => words.join(", "),
     };
     match key {
-        "hp" => format!(
-            "{} HP, {} temporary HP",
-            super::fraction(current_hp(value, sheet.max_hp), sheet.max_hp),
-            value["temporaryHitPoints"]
-        ),
+        "hp" => {
+            let field = "removedHitPoints";
+            let count = sheet.count(key, field, &value[field], counts);
+            let hp = match count.most.filter(|most| *most == sheet.max_hp) {
+                Some(most) => super::fraction(count.number, most),
+                None => count.number.to_string(),
+            };
+            format!("{hp} HP, {} temporary HP", value["temporaryHitPoints"])
+        }
         "death" => format!(
             "{} successes, {} failures",
             value["successCount"], value["failCount"]
@@ -773,7 +834,7 @@ fn describe(sheet: &Remote, key: &str, value: Option<&Value>) -> String {
             fields()
                 .map(|(field, spent)| {
                     let level = field.trim_start_matches("level");
-                    format!("Level {level}: {}", sheet.left(key, field, spent))
+                    format!("Level {level}: {}", sheet.left(key, field, spent, counts))
                 })
                 .collect(),
         ),
@@ -791,7 +852,7 @@ fn describe(sheet: &Remote, key: &str, value: Option<&Value>) -> String {
         ),
         key if key.starts_with("item/") => match value.get("charges") {
             Some(spent) => {
-                let left = sheet.left(key, "charges", spent);
+                let left = sheet.left(key, "charges", spent, counts);
                 format!("Quantity {}, charges {left}", value["quantity"])
             }
             None => format!("Quantity {}", value["quantity"]),
@@ -800,16 +861,18 @@ fn describe(sheet: &Remote, key: &str, value: Option<&Value>) -> String {
             "{} damage taken, {} temporary HP",
             value["removedHitPoints"], value["temporaryHitPoints"]
         ),
-        _ => sheet.left(key, "uses", &value["uses"]),
+        _ => sheet.left(key, "uses", &value["uses"], counts),
     }
 }
 
-/// One side of a difference: of slots and coins, only the ones that differ.
+/// One side of a difference: of slots and coins, only the ones that differ. `counts`: the ones that
+/// Splat set, for its own side.
 pub(super) fn describe_change(
     sheet: &Remote,
     key: &str,
     value: Option<&Value>,
     other: Option<&Value>,
+    counts: &Counts,
 ) -> String {
     if matches!(key, "slots" | "pact" | "currency")
         && let (Some(Value::Object(fields)), Some(other)) = (value, other)
@@ -817,10 +880,10 @@ pub(super) fn describe_change(
         let mut changed = fields.clone();
         changed.retain(|field, count| other.get(field) != Some(count));
         if !changed.is_empty() {
-            return describe(sheet, key, Some(&changed.into()));
+            return describe(sheet, key, Some(&changed.into()), counts);
         }
     }
-    describe(sheet, key, value)
+    describe(sheet, key, value, counts)
 }
 
 pub(super) fn group_label(key: &str) -> &str {

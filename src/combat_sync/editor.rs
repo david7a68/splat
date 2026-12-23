@@ -1,7 +1,7 @@
 //! The values of a sheet that the DM steps and ticks, and the rests they send.
 use super::{
-    ActionState, COINS, CONDITIONS, CombatSync, EntitySnapshot, HitDice, MAX_HP_BONUS, READ_ONLY,
-    Remote, SheetAction, WAIT_FOR_READ,
+    ActionState, COINS, CONDITIONS, CombatSync, Count, EntitySnapshot, HitDice, MAX_HP_BONUS,
+    READ_ONLY, Remote, SheetAction, WAIT_FOR_READ, counted,
 };
 use serde_json::{Value, json};
 use splat_content::recovery;
@@ -75,11 +75,9 @@ pub fn as_read(record: Arc<EntitySnapshot>) -> Option<Editor> {
 }
 
 impl CombatSync {
-    fn number(&self, key: &str, field: &str) -> Option<i64> {
-        let value = self.desired.get(key)?.get(field)?.as_i64().unwrap_or(0);
-        let most = self.sheet()?.most(key, field);
-        // A sheet can say that more is gone than there is.
-        Some(most.map_or(value, |most| (most - value).max(0)))
+    fn count(&self, key: &str, field: &str) -> Option<Count> {
+        let value = self.desired.get(key)?.get(field)?;
+        Some(self.sheet()?.count(key, field, value, &self.counts))
     }
 
     fn plain(
@@ -90,7 +88,7 @@ impl CombatSync {
         range: RangeInclusive<i64>,
     ) -> Option<Step> {
         Some(Step {
-            value: self.number(key, field)?,
+            value: self.count(key, field)?.number,
             key: key.to_owned(),
             field,
             label: label.to_owned(),
@@ -102,7 +100,7 @@ impl CombatSync {
 
     /// Uses, slots or charges: what is left, or what is spent when the sheet names no limit.
     fn left(&self, key: &str, field: &'static str, label: &str, limit: i64) -> Option<Step> {
-        let most = self.sheet()?.most(key, field);
+        let most = self.count(key, field)?.most;
         let step = self.plain(key, field, label, 0..=most.unwrap_or(limit))?;
         let note = most.map_or("spent, limit unknown".to_owned(), |n| {
             format!("of {n} left")
@@ -115,7 +113,8 @@ impl CombatSync {
 
     pub fn editor(&self) -> Option<Editor> {
         let sheet = self.sheet()?;
-        let max_hp = sheet.max_hp;
+        let hp = self.count("hp", "removedHitPoints");
+        let max_hp = hp.and_then(|hp| hp.most).unwrap_or(sheet.max_hp);
         let life = [
             ("hp", "removedHitPoints", "Current HP", 0..=max_hp),
             ("hp", "temporaryHitPoints", "Temporary HP", 0..=MAX_HP_BONUS),
@@ -250,17 +249,21 @@ impl CombatSync {
     }
 
     pub fn step(&mut self, step: &Step, value: i64) {
-        let Some(shown) = self.number(&step.key, step.field) else {
+        let (key, field) = (step.key.as_str(), step.field);
+        let Some(shown) = self.count(key, field) else {
             return;
         };
         let (low, high) = step.range.clone().into_inner();
-        let value = value.clamp(low.min(shown), high.max(shown));
-        if value != shown {
-            let most = self
-                .sheet()
-                .and_then(|sheet| sheet.most(&step.key, step.field));
-            let value = most.map_or(value, |most| most - value);
-            self.edit(&step.key, step.field, Some(value.into()));
+        let number = value.clamp(low.min(shown.number), high.max(shown.number));
+        if number == shown.number || self.edit_blocker(key).is_some() {
+            return;
+        }
+        let count = Count { number, ..shown };
+        let most = self.sheet().and_then(|sheet| sheet.most(key, field));
+        self.edit(key, field, Some(count.spent(most).into()));
+        if counted(key, field) {
+            let counts = self.counts.entry(key.to_owned()).or_default();
+            counts.insert(field.to_owned(), count);
         }
     }
 
@@ -278,7 +281,8 @@ impl CombatSync {
     }
 
     pub fn at_zero_hp(&self) -> bool {
-        self.number("hp", "removedHitPoints") == Some(0)
+        self.count("hp", "removedHitPoints")
+            .is_some_and(|hp| hp.number == 0)
     }
 
     pub fn action_blocker(&self) -> Option<&'static str> {

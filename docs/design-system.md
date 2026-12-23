@@ -3820,15 +3820,17 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - The Sync tab shows the read state, conflicts, hit points, `Rests and recovery`, then sections
   for conditions, spell slots, limited uses, coins and items. A valid number goes when the DM presses Enter or
   leaves the field; a wrong one stays with its correction. A slot, a use and a charge count what is left, as the
-  sheet beside them does (`Remote::most`).
+  sheet beside them does. An unsent count keeps the number that the DM set and the limit of that moment, also in the
+  draft (`Count`).
 - With sync off, without a connection and before the first read, the tab shows the values of the last read with
   its age and the step that lets the DM change them (`LastRead`). It leaves out a zero that says nothing.
 - `Refresh party` reads the sheets and the open sheet's combat values. In the run, where the header has no such
   button, the panel has `Refresh sheet`.
 - A conflict shows both values with `Use D&D Beyond’s value` and `Send Splat’s value`, or
-  `Keep Splat’s value here` when the sheet cannot take it. An unsent count of what is left also conflicts when its
-  limit changes on D&D Beyond (`Remote::moved_limit`). A value that D&D Beyond sends in a wrong form has no
-  control and is named.
+  `Keep Splat’s value here` when the sheet cannot take it. An unsent count also conflicts when D&D Beyond has
+  another limit for it, or none (`Remote::moved_limit`). The question shows the DM's own number (`1 left`) beside
+  the sheet's (`2 of 4 left`). Only the choice sets it against the new limit. A value that D&D Beyond sends in a
+  wrong form has no control and is named.
 - `Short rest…`, `Long rest…` and, at 0 HP, `Restore to life…` open one dialog. It names the character and says
   that D&D Beyond cannot undo it. `Cancel` comes first. A short rest offers Hit Dice; a restore has one button
   for 1 HP and one for full HP. Send each once. After a lost reply, tell the DM to check the sheet, and never
