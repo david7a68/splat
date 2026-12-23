@@ -89,6 +89,7 @@ pub(super) struct Seen {
     again: bool,
     page_ask: Option<(Bounds<Pixels>, Align)>,
     word: Option<Word>,
+    in_view: Option<WeakFocusHandle>,
 }
 
 pub fn note_focus(window: &Window, cx: &mut App) {
@@ -107,6 +108,7 @@ pub fn note_focus(window: &Window, cx: &mut App) {
     let keyboard = window.last_input_was_keyboard();
     seen.word.take_if(|word| !keyboard || word.on != seen.last);
     seen.page_ask = None;
+    seen.in_view = None;
 }
 
 /// Returning to a control keeps the pane's place. A list still shows its active row.
@@ -168,6 +170,12 @@ pub fn own_stop(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandl
     own_handle(id, window, cx).tab_stop(true)
 }
 
+/// On this frame, give this stop the keyboard only if the whole control fits.
+/// The caller supplies the usual initial focus as a fallback.
+pub(crate) fn restore_if_visible(focus: &FocusHandle, window: &Window, cx: &mut App) {
+    super::layer::of(window, cx).focus.in_view = Some(focus.downgrade());
+}
+
 pub fn tab_stop<E>(element: E, focus: &FocusHandle, ring: Ring, window: &Window, cx: &App) -> E
 where
     E: InteractiveElement + Styled + ParentElement,
@@ -179,6 +187,21 @@ where
         if shown { ring } else { Ring::None },
         due(focus, window, cx),
     );
+    let restore = super::layer::get(window, cx)
+        .and_then(|layer| layer.focus.in_view.as_ref())
+        .is_some_and(|wanted| wanted == focus);
+    let element = if restore {
+        let focus = focus.clone();
+        element.child(super::on_prepaint(move |bounds, window, cx| {
+            if bounds.intersect(&window.content_mask().bounds) == bounds {
+                window.focus(&focus, cx);
+                restored(&focus, window, cx);
+                super::refresh_next_frame(window);
+            }
+        }))
+    } else {
+        element
+    };
     // Tests: where the control with the keyboard is, each frame (`probe::focused`).
     #[cfg(test)]
     let element = if focus.is_focused(window) {

@@ -377,6 +377,7 @@ fn frame(
 
 type Act<V> = Rc<dyn Fn(&mut V, &mut Window, &mut Context<V>)>;
 type RowAct<V> = Rc<dyn Fn(&mut V, usize, &mut Window, &mut Context<V>)>;
+type Choose<V> = Rc<dyn Fn(&mut V, usize, &mut Window, &mut Context<V>) -> bool>;
 
 pub struct TreeNode {
     pub parent: Option<usize>,
@@ -604,7 +605,7 @@ struct Rows<V> {
 
 pub struct Keys<V> {
     owner: Rc<dyn Fn(&mut V) -> &mut KeyList>,
-    act: RowAct<V>,
+    act: Choose<V>,
     toggle: Option<RowAct<V>>,
     count: usize,
     page: usize,
@@ -642,11 +643,13 @@ impl<V: 'static> Keys<V> {
         super::list::Listed::in_list(self.tree.is_some(), self.menus.is_some())
     }
 
+    /// `act` answers whether the page took the pressed row. False: it refused, and the keyboard
+    /// goes to the row of the open object ([`Self::start_at`]), while the list shows it.
     pub fn new(
         count: usize,
         page: usize,
         owner: impl Fn(&mut V) -> &mut KeyList + 'static,
-        act: impl Fn(&mut V, usize, &mut Window, &mut Context<V>) + 'static,
+        act: impl Fn(&mut V, usize, &mut Window, &mut Context<V>) -> bool + 'static,
     ) -> Self {
         Self {
             owner: Rc::new(owner),
@@ -785,7 +788,19 @@ impl<V: 'static> Keys<V> {
         self.set_active(view, row);
         // Opening a row can replace the whole list on a narrow page.
         (self.owner)(view).choice = Choice::Waiting;
-        (self.act)(view, row, window, cx);
+        if !(self.act)(view, row, window, cx)
+            && let Some(open) = self.open_row(view)
+        {
+            self.set_active(view, open);
+        }
+    }
+
+    /// The row of the open object, while the list shows it.
+    fn open_row(&self, view: &mut V) -> Option<usize> {
+        let (rows, open) = (self.rows.as_ref()?, self.start.as_ref()?);
+        (rows.index)(view)
+            .row_of(open)
+            .filter(|&at| at < self.count)
     }
 
     fn id(&self, view: &mut V, row: usize) -> Option<SharedString> {
@@ -1144,6 +1159,10 @@ impl<V: 'static> Keys<V> {
     ) -> AnyElement {
         let id = id.into();
         self.follow(view);
+        let list = (self.owner)(view);
+        if let (Some(_), Some(row)) = (list.strip.take(), list.active) {
+            list.reveal(row);
+        }
         let decorate = self.decorate(&id, view, cx);
         let active = self.active(view);
         let stop = self.tab_row(view, active);

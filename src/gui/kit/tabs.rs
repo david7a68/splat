@@ -86,6 +86,24 @@ pub fn step(forward: bool, window: &mut Window, cx: &mut App) -> bool {
         .is_some_and(|row| row.step(forward, window, cx))
 }
 
+/// Keep Ctrl+Tab for a picker without building a segment for every choice.
+pub fn menu_row(
+    id: impl Into<ElementId>,
+    count: usize,
+    chosen: usize,
+    select: impl Fn(&usize, &mut Window, &mut App) + 'static,
+    window: &Window,
+    cx: &mut App,
+) {
+    super::layer::of(window, cx).tabs.push(Row {
+        id: id.into().to_string().into(),
+        focus: Vec::new(),
+        count,
+        chosen,
+        on_select: Some(std::rc::Rc::new(select)),
+    });
+}
+
 impl Segmented {
     pub fn new(
         id: impl Into<ElementId>,

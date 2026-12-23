@@ -2040,13 +2040,14 @@ fn world_broken_note_repair() {
     assert_eq!(shell.selected_world_note(), Some(id));
 
     let campaign = shell.campaign();
+    let draft = |path: &str| format!("---\nsplat_kind: [\n---\nDraft in {path}.\n");
     for path in ["North/Road.md", "South/Road.md"] {
         let file = campaign.path.join(path);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(file, "---\nsplat_kind: [\n---\n").unwrap();
         shell.update_app(|app| {
             app.world_page.press_repair(&campaign, path);
-            app.world_page.edit_repair(&format!("draft in {path}"));
+            app.world_page.edit_repair(&draft(path));
         });
     }
     shell.click("Library");
@@ -2058,6 +2059,38 @@ fn world_broken_note_repair() {
     shell.expect_unclipped("North/Road.md");
     shell.click("South/Road.md");
     assert!(shell.read_app(|app| app.world_page.repair_open("South/Road.md")));
+    // An editor puts the words of the draft in the file. The draft opens, as a file with no change.
+    let road = "North/Road.md";
+    std::fs::write(campaign.path.join(road), draft(road)).unwrap();
+    shell.click_through(&["2 notes cannot be read", road]);
+    shell.expect_bounds("Repair text", "the pane is not empty");
+    shell.read_app(|app| {
+        let page = &app.world_page;
+        let open = page.open_repair().unwrap();
+        assert_eq!((&*open.path, open.draft.as_str()), (road, &*draft(road)));
+        assert!(!open.dirty(), "the file holds these words");
+        let dirty: Vec<_> = page.dirty_repairs().collect();
+        assert_eq!(dirty, ["South/Road.md"], "the other draft stays");
+    });
+    // A file that is gone cannot open: what is open stays, and the keyboard goes to its row.
+    let gone = campaign.path.join("West/Ford.md");
+    std::fs::create_dir_all(gone.parent().unwrap()).unwrap();
+    std::fs::write(&gone, "---\nsplat_kind: [\n---\n").unwrap();
+    shell.reload_index(None);
+    shell.click("Clear world search");
+    std::fs::remove_file(&gone).unwrap();
+    for open in ["South/Road.md", "Broken · "] {
+        let row = shell.target_starting(open);
+        shell.click(&row);
+        let file = shell.target_starting("West/Ford.md");
+        shell.click(&file);
+        shell.expect_contains("West/Ford.md");
+        shell.press("shift-tab tab");
+        let ring = shell.expect_bounds("Keyboard row", "the keyboard is in the list");
+        let row = shell.expect_unclipped(&row);
+        assert!(row.contains(&ring.center()), "{open}: {row:?} {ring:?}");
+    }
+    shell.expect_world_note(id, "the note stays open");
 }
 
 /// What a picker answers to a typed name.

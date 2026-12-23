@@ -626,7 +626,7 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
         move |root, row, window, cx| {
             let base = acted.note.revision;
             if drawn_note(root, base).is_none() {
-                return;
+                return false;
             }
             match &acted.rows[row] {
                 Line::Heading(at) => {
@@ -642,6 +642,7 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
                     cx.notify();
                 }
             }
+            true
         },
     )
     .start_at(at.map(|at| format!("heading-{at}")))

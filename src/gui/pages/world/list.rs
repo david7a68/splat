@@ -628,8 +628,9 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
             let rows = root.pages.world.list.rows.clone();
             let (Some(flat), Some((campaign, index))) = (rows.all.get(at), super::world(root))
             else {
-                return;
+                return false;
             };
+            cx.notify();
             let page = &mut root.app.world_page;
             match flat {
                 Flat::Check(view, ..) => page.open_view(*view),
@@ -640,10 +641,10 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
                     });
                     page.open_passage(*id, target);
                 }
-                Flat::File { path, .. } => page.press_repair(&campaign, path),
-                _ => return,
+                Flat::File { path, .. } => return page.press_repair(&campaign, path),
+                _ => return false,
             }
-            cx.notify();
+            true
         },
     )
     .rows(

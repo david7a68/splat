@@ -423,10 +423,8 @@ fn keys_move_between_tiles_and_grids() {
     shell.press("alt-1 tab tab tab");
     shell.expect_row(0, "Tab reaches the rows after the title's controls");
     shell.press("down down up enter");
-    let sheet = shell.read_app(|app| {
-        let reader = &app.party.reader;
-        reader.selected.as_ref() == Some(&reader.members[1].id)
-    });
+    let sheet =
+        shell.read_app(|app| app.party.selected_sheet() == Some(&app.party.reader.members[1].id));
     assert!(
         sheet && shell.page() == Page::Party,
         "Enter opens the player"

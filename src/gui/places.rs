@@ -172,7 +172,7 @@ fn navigate(
         pages::canvas::return_to(root, card);
     }
     if root.app.page == Page::Party && root.places.on_sheet() {
-        pages::party::show_selected(root);
+        pages::party::uncover(root);
         root.pages.party.members.reset();
     }
     cx.notify();

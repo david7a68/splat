@@ -1848,6 +1848,25 @@ fn the_list_finds_and_opens_sessions() {
     shell.click("Cancel");
     shell.press("ctrl-\\");
     shell.expect_no_target(field, "the list folds");
+    // The open session waits for a choice, and the search hides it. A refused Enter leaves the
+    // keyboard at its row, and Down goes on from there.
+    shell.press("ctrl-\\");
+    set_note(&mut shell, "Mist.");
+    write(71, 70, "Session 70 (copy).md", "Another version.");
+    shell.press("ctrl-s");
+    shell.replace_in(field, "Lantern");
+    let row = format!("id:session-row-{copy}");
+    shell.expect_no_target(&row, "the search hides the open session");
+    shell.press("down down enter");
+    assert_eq!(
+        shell.selected_session(),
+        Some(copy),
+        "the choice comes first"
+    );
+    let active = |root: &crate::gui::SplatRoot| root.pages.sessions.list_keys.active(60);
+    assert_eq!(shell.read(active), Some(1));
+    shell.press("down");
+    assert_eq!(shell.read(active), Some(2));
 }
 
 /// Undo of a delete puts back the exact bytes. A file that a sync changed stays.
@@ -2137,6 +2156,27 @@ fn templates_keep_their_words() {
     expect_active_template(&mut shell, "Town  notes");
     shell.press("delete");
     assert!(!hand.exists());
+    // Until the DM chooses, the open template keeps the page. A press on another row or on its own
+    // gives it the keyboard, and Delete waits for its words.
+    shell.click_through(&[&row("Downtime"), "Template text"]);
+    shell.press("ctrl-end");
+    shell.type_text("Mist.");
+    std::fs::write(&path, "Another version.\n").unwrap();
+    shell.press("ctrl-s");
+    // The form of a new template waits behind it, and changes nothing.
+    for (key, pressed) in [("end", "Travel"), ("end", "Downtime"), ("ctrl-n", "Travel")] {
+        shell.click(&row("Downtime"));
+        shell.press(key);
+        shell.click(&row(pressed));
+        shell.press("shift-tab tab");
+        let ring = shell.expect_bounds("Keyboard row", "the list has the keyboard");
+        let open = shell.expect_bounds(&row("Downtime"), "the open template");
+        assert!(open.contains(&ring.center()), "{key} {pressed}: {ring:?}");
+        shell.press("delete");
+        assert!(path.with_file_name("Travel.md").exists(), "{key} {pressed}");
+        shell.expect_contains("“Downtime” has words that are not saved.");
+    }
+    shell.click(crate::design::OVERWRITE_DRAFT);
     // A file that goes away leaves the typed words on screen, with the choices.
     shell.click_through(&[&row("Downtime"), "Template text"]);
     shell.press("ctrl-end");

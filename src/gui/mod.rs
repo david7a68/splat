@@ -392,8 +392,7 @@ impl SplatRoot {
         app.route(ctx);
         if !app.lookup.on_trackers() {
             // An amount that nobody sees would hold the number keys.
-            let here = crate::trackers::view::AskedIn::Trackers;
-            app.trackers.end_asking(&here, false);
+            app.trackers.leave_trackers();
         }
         if app.follow_page_change() == Some(Page::Screen) {
             pages::screen::tiles_hidden(self);
@@ -673,24 +672,19 @@ impl SplatRoot {
             .encounters
             .run()
             .filter(|_| self.app.page == Page::Run);
-        if self.notes_beside() && !run.is_some_and(|run| run.closing() || run.ending()) {
-            self.app.sessions.notes_open = false;
-            self.return_from_notes(window, cx);
+        let in_lookup = pages::lookup::has_keyboard(self, window, cx);
+        let close_notes =
+            self.notes_beside() && !run.is_some_and(|run| run.closing() || run.ending());
+        if (in_lookup || !close_notes) && self.escape_in_lookup(in_lookup, window, cx) {
             cx.notify();
             return true;
         }
-        let in_lookup = pages::lookup::has_keyboard(self, window, cx);
         let app = &mut self.app;
-        let here = crate::trackers::view::AskedIn::Trackers;
-        let trackers = app.lookup.on_trackers();
-        let edits = !trackers && app.lookup.reader.takes_escape();
-        let place = app.lookup.place();
-        if trackers && app.trackers.asking(&here).is_some() {
-            app.trackers.end_asking(&here, false);
-        } else if !trackers && app.lookup.drawn() && !app.lookup.reader.link_choices().is_empty() {
-            app.lookup.reader.many = None;
-        } else if place == Place::Tile && app.lookup.cancel_accept() {
-        } else if place == Place::Panel
+        let edits = !app.lookup.on_trackers() && app.lookup.reader.takes_escape();
+        if close_notes {
+            app.sessions.notes_open = false;
+            self.return_from_notes(window, cx);
+        } else if app.lookup.place() == Place::Panel
             && !edits
             && (in_lookup
                 || app.page != Page::Library
@@ -716,6 +710,32 @@ impl SplatRoot {
             };
         }
         cx.notify();
+        true
+    }
+
+    fn escape_in_lookup(
+        &mut self,
+        in_lookup: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let app = &mut self.app;
+        let here = crate::trackers::view::AskedIn::Trackers;
+        let trackers = app.lookup.on_trackers();
+        if trackers && app.trackers.asking(&here).is_some() {
+            app.trackers.end_asking(&here, false);
+        } else if !trackers && app.lookup.drawn() && !app.lookup.reader.link_choices().is_empty() {
+            app.lookup.reader.many = None;
+        } else if app.lookup.place() == Place::Tile && app.lookup.cancel_accept() {
+        } else if in_lookup
+            && !app.lookup.reader.takes_escape()
+            && !kit::field::typing(window)
+            && app.lookup.reading_tracker_history()
+        {
+            pages::lookup::press_step(self, crate::history::Step::Back, window, cx);
+        } else {
+            return false;
+        }
         true
     }
 
@@ -1178,6 +1198,7 @@ fn on_press(ctx: StateContext, cx: &Context<SplatRoot>) -> impl IntoElement {
         pages::sessions::note::leave_page_text(root);
         root.cancel_undo(cx);
     });
+    let released = cx.listener(|root, _: &gpui::MouseUpEvent, _, _| pages::trackers::release(root));
     let scrolled = cx.listener(|root, _: &gpui::ScrollEvent, _, cx| root.cancel_undo(cx));
     let listen = move |_, _, window: &mut Window, _: &mut App| {
         let down = ctx.clone();
@@ -1193,11 +1214,12 @@ fn on_press(ctx: StateContext, cx: &Context<SplatRoot>) -> impl IntoElement {
                 scrolled(event, window, cx);
             }
         });
-        window.on_mouse_event(move |_: &gpui::MouseUpEvent, phase, window, _| {
+        window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, window, cx| {
             if phase == gpui::DispatchPhase::Capture {
                 ctx.tick_clock();
                 ctx.set(recovery::SUBMITTED, ());
                 if ctx.take(PRESSED).is_some() {
+                    released(event, window, cx);
                     window.refresh();
                 }
             }

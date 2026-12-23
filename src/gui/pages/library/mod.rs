@@ -21,8 +21,8 @@ pub(crate) use reader::dismiss_more;
 use std::{path::PathBuf, sync::Arc};
 use uuid::Uuid;
 
-/// The place whose folders a form offers: the field, the folder and the kind of entry.
-type FolderKey = (&'static str, PathBuf, Option<String>);
+/// The place whose folders a form offers: the field, the root and the usual folder of the entry.
+type FolderKey = (&'static str, PathBuf, &'static str);
 
 #[derive(Default)]
 pub struct State {
@@ -31,6 +31,8 @@ pub struct State {
     added_to: Option<(Uuid, crate::design::ResultOrder)>,
     form_origin: kit::pane_step::Detour<Option<Uuid>>,
     keys: kit::KeyList,
+    /// The keyboard goes to the row of the open entry, or to the search when no row has it.
+    to_list: bool,
     sections: kit::KeyList,
     scroll: ScrollHandle,
     /// Where each entry was read to, the newest last.
@@ -43,7 +45,8 @@ pub struct State {
     /// What the list shows, and whether its search still reads the text.
     query: Option<(Query, bool)>,
     folders: Option<(FolderKey, Vec<String>)>,
-    editor: Option<(String, kit::EditorHandle)>,
+    /// The editor, with its file and the id of the entry in it.
+    editor: Option<((String, Option<Uuid>), kit::EditorHandle)>,
 }
 
 impl State {
