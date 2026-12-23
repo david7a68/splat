@@ -413,8 +413,11 @@ fn a_save_keeps_every_word_that_splat_does_not_own() {
     desk.page.set_starting(&scout, "hp", Some(&Ok(9)));
     desk.draft().notes.loaded("Old words.");
     desk.saves();
-    let labeled = desk.text(ARENA).replace("Guard]]", "The king's spy]]");
-    assert!(labeled.contains("The king's spy"));
+    let labeled = desk
+        .text(ARENA)
+        .replace("Guard]]", "The king's spy]]")
+        .replace(r"[[Scout\|Scout]]", "[[Scout]]");
+    assert!(labeled.contains("The king's spy") && labeled.contains("[[Scout]]"));
     desk.write(ARENA, &labeled);
     desk.read();
     desk.open(ARENA);
@@ -443,7 +446,8 @@ fn a_save_keeps_every_word_that_splat_does_not_own() {
     desk.draft().more.combat_sync = true;
     desk.saves();
     let saved = desk.text(ARENA);
-    assert!(saved.contains("Start HP 8"));
+    let scout = saved.lines().find(|line| line.contains("[[Scout")).unwrap();
+    assert!(scout.contains(r"[[Scout\|Scout]]") && scout.contains("Start HP 8"));
     let guard = |line: &&str| line.contains("[[Guard");
     assert_eq!(
         saved.lines().find(guard).unwrap(),
