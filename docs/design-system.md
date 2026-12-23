@@ -196,8 +196,8 @@ Enter or Space on a page item keeps focus in the rail. Ctrl+Alt+1 through Ctrl+A
 the page order. Ctrl+, opens Settings and moves the keyboard to the page, as these shortcuts do.
 
 Ctrl+N opens the New form for Session, World, Library, Party and Encounters. In Templates it starts
-a template. In Groups it starts a group. In World it starts a note. On Timeline it moves the
-keyboard to the Add controls so the DM can choose an event. Ctrl+E switches between
+a template. In Groups it starts a group. In World it starts a note. On Timeline it opens the menu
+of event kinds. Ctrl+E switches between
 `Read` and `Source` in the open Library entry. Keep a built-in entry read-only. These page
 shortcuts leave side panels and open menus or dialogs alone.
 
@@ -1920,7 +1920,7 @@ and **Done** or Escape returns to the title. The card owns its place and its arr
 **Open in World** opens that exact file,
 and Back returns to the card. Show **Insert link** only beside the session draft.
 
-**JSON Canvas.** Draw each item at its saved position and size. If the fields and arrows leave fewer
+**JSON Canvas.** Draw each item at its saved position and size. If the fields leave fewer
 than four lines for the editor, or a file card is narrow, show its title and open it in World on Enter.
 Keep all note and arrow actions in the menu at every size, including **Reconnect** for a missing
 note and **Insert link** beside a session draft. Larger cards also show shortcuts. Draw groups behind
@@ -1934,7 +1934,7 @@ space. Holding a card within 40 px of an edge scrolls the board. Shift+click add
 from the selection. Shift+drag on empty space selects the note cards the box touches. Ctrl+A selects all
 note cards. A drag, an arrow key or Delete acts on the whole selection with one Undo. Save a move on
 release and cancel on Escape or a release outside the canvas.
-Tab moves the focus ring between titles. Press Space to select a focused card. Delete, A and movement
+Tab visits each card and then the arrows that leave it. Press Space to select a focused card. Delete, A and movement
 keys require the selected title to have the keyboard. Arrows move the card. Shift+arrows move it five
 steps. A draws an arrow and Delete removes the card. Ctrl+Alt+arrows go to the next card. Shift+F10
 opens the menu. Holding an arrow key previews the move and releasing it saves the move.
@@ -1952,18 +1952,34 @@ A card whose file is gone says `Check the note path` with **Reconnect**. When a 
 write its name in that search and wait for the DM to choose. Never find a card by its title alone: two files can
 share a name.
 
-**Arrows.** **Draw arrow** becomes **Cancel**, and the next card is the target. A press on **Draw arrow** with
-the keyboard opens the list of cards. Put the form for the optional label near the target, inside the visible
-canvas. List a card's arrows at its foot, each with its label, target, **Edit label** and **Remove arrow**. A
-press on one goes to the target. When the label changed in the file, say so and keep the DM's words for the next
-save.
+**Arrows.** A small bar beside the selection holds **Draw arrow** and **Remove from canvas**. Keep it
+in view when the card is partly outside. For several cards, show the removal count at the group.
+**Draw arrow** becomes **Cancel**. A line follows the pointer until the DM chooses a target. A on
+the selected title or the keyboard on **Draw arrow** opens the card list. Escape or a click on empty
+space cancels. Put the optional label field near the target. Keep typed words if the file changes.
+Say when the arrow is gone, or show the new label before a second save.
+
+Draw a curve from the sides in the file, or the facing sides, in the file colour or muted ink.
+Omit the arrowhead for `toEnd: "none"`. Use the
+accent for the selected arrow, the one under the pointer and the arrows of selected cards. Separate
+parallel arrows. Centre the label on the curve in Small at every zoom, including Fit. When the curve
+is shorter than the label and arrowhead together, show the label only on hover or selection.
+Every arrow has a 24 px target, even without a label. Click the line or press Space to select it.
+Double-click or Enter edits the label. The bar and menu also offer **Go to target** and **Remove arrow**.
+Delete removes the selected arrow. An arrow keeps its identity only while its ID and both ends match.
+Escape, a click away or leaving the page closes the field. Keep unfinished words with each arrow on
+its open canvas. They follow a rename in Splat and return with Undo after a removal. If a reload
+finds the file gone, its unfinished labels go with it. **Resume label** opens the last changed label,
+even if the arrow has gone.
+**Cancel** discards those words. Escape without a field clears the selection.
 
 **Move around.** Keep one position and zoom per open board, shared by World and Session. Only a pan, zoom
 or deliberate jump moves the view. **Find a card**, a link, Ctrl+Alt+arrows and Back or Forward go to a card.
 List each card's name and type on one line. Use World's folder names to tell equal names apart.
 Keep paths searchable.
 Opening the other page goes to the selected card with the least movement needed.
-When the selected title is out of view, its name beside the actions goes back to it. Show a newly added
+When the selected title is out of view, the return button in the bar goes back to it. Reserve its
+space so the other actions stay still. Show a newly added
 card if it is wholly outside the view. Leave the board still for a drop, an edit, Escape, Undo and a
 change on disk. At the edge, bring the open editor inside the view. Keep the other cards in place.
 
@@ -1971,7 +1987,7 @@ Drag empty space to pan. Ctrl+wheel and pinch zoom at the pointer or the centre 
 Zoom keys work anywhere while the board is visible, except in a text field, menu or dialog.
 When a control disappears, the board takes its keyboard. A restored card takes it if its title is visible.
 Ctrl+plus and Ctrl+minus step the zoom. Ctrl+0 or the percentage button restores 100%.
-**Fit** or Shift+1 shows the whole board up to 100%. Keep card actions available at every zoom.
+**Fit** or Shift+1 includes outward curves and shows the whole board up to 100%. Keep card actions available at every zoom.
 As space runs out, show the title and type, then just the title. Keep targets at least 24 px.
 
 An Undo of an added card keeps the note. An Undo of a new note also removes its unchanged card, and refuses when
@@ -3123,13 +3139,23 @@ A press opens Trackers at the notice or the upcoming mark.
 **Header and filters.** The header gives the count and the campaign's clock (`Now: Day 2, 14:00`). Below stand a
 filter by kind, a search that fills the space and a filter that shows the short session name.
 The search reads titles, places, notes, results and checks;
-`day 3` finds one day. When an event outside the filters is added or opened from another page, the list shows it
-too.
+`day 3` finds one day. Keep a new event or one opened from another page visible until a filter changes.
+Reserve room for the count of events outside the filters so the fields stay in place as the DM types.
 
 **Adding.** Each kind has its own add button: day, travel, fight, short rest, long rest and major event.
 **Record fight** only writes the event; fights are planned in Sessions. **Add to** names the session that takes
-new events. A choice there holds until the DM leaves the page and does not change play. A new event opens with
-the focus on its title. Enter in Title, How long or Where takes the keyboard to the open row, or to the
+new events. A session filter sets this destination until the filter clears. A choice in **Add to** lasts until
+the DM leaves Timeline. Play stays in its own session.
+
+To insert an event, point at the spine between two rows, use **Add event after…** in the row menu or press
+Ctrl+Enter. Keep the plus to the left of the icons. Draw a line to the end of the longer row. A drag of 4 px
+shows the same line. Scroll at the edges and cancel on Escape. Insert immediately after the row, even when
+the next event is hidden. Check that the same two events still surround the gap in the file. The session
+filter comes first, then the row’s session, then **Add to** for a toolbar entry. Show the destination in
+the menu. A moved event keeps its session. Keep the list in place when the new row fits. A new event opens
+at its title. Undo of an insertion keeps another selection. If the inserted row was open or active,
+the next visible row or the last one left takes the keyboard.
+Enter in Title, How long or Where takes the keyboard to the open row, or to the
 event menu when the list is hidden. Choosing a place returns the keyboard to Where.
 
 **The form.** Title, kind, length, start and end, notes, place, session, and the event that it comes after. Days
@@ -3149,7 +3175,10 @@ the file that Splat does not know come last.
 **Clock.** Each event starts when the one before it ends. A day heading gives the day only. The header,
 list, form and **Events** show a time of day once a length gives one. **Start Day N** names the day at the end of
 the chosen session. When a length ends at midnight, the heading marks that day. Press again to start the next
-one. The clock skips events before the first day and offers to add or move a day there. Day numbers in the
+one. If events precede the first day, offer one repair above the list. With events and no day, ask once
+where Day 1 starts, **Before the first event** by default or **Here**. **Here** means after the chosen
+row, or after the last event from the toolbar or the plan. Check the chosen gap against the order
+when the menu opened. Day numbers in the
 file that differ from the clock have a warning on each row and one message for the file.
 
 **Encounter checks.** A journey rolls for encounters on a table that a World note marks with **Add to roll
