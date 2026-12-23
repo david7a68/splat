@@ -269,6 +269,11 @@ impl Sessions {
         (at == 0 || self.past_date(at) == Some(false)).then_some(Stage::Planned)
     }
 
+    /// The word of a row. Most rows of a long list were played: only the others say it.
+    pub fn row_stage(&self, id: Uuid, book: &Book) -> Option<Stage> {
+        self.stage(id, book).filter(|stage| *stage != Stage::Played)
+    }
+
     /// `None`: the note has no date that Splat can read.
     fn past_date(&self, at: usize) -> Option<bool> {
         let date = &self.notes[at].date;

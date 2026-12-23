@@ -1468,7 +1468,7 @@ impl Shell {
     }
 
     /// Whether `picture` of this window has `color` at `at`, give or take 8 of 255.
-    fn has_ink(
+    pub(crate) fn has_ink(
         &mut self,
         picture: &image::RgbaImage,
         at: Point<Pixels>,
@@ -1565,6 +1565,14 @@ impl Shell {
             assert_eq!(FRAMES.get(), before + 1, "one frame with the new index");
         }
         assert_ne!(self.index_generation(), old, "a new index landed");
+    }
+
+    pub(crate) fn resize(&mut self, width: f32, height: f32) {
+        self.in_window(|window, cx| {
+            window.resize(gpui::size(px(width), px(height)));
+            window.bounds_changed(cx);
+        });
+        self.settle();
     }
 
     pub(crate) fn size(&mut self) -> Size<Pixels> {

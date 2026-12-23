@@ -398,9 +398,15 @@ fn a_tile_that_cannot_write_reads_and_says_why() {
     // What the Session page showed before gives way to the note of the tile.
     for before in ["the Notes panel", "Templates", "a form with words"] {
         match before {
-            "Templates" => shell.click_through(&["Session", "Templates", "DM screen"]),
+            "Templates" => shell.click_through(&[
+                "Session",
+                "id:session-actions-button",
+                "Templates",
+                "DM screen",
+            ]),
             "a form with words" => {
-                shell.click_through(&["Session", "New session"]);
+                shell.click("Session");
+                shell.press("ctrl-n");
                 shell.type_in("Session title", "The mill");
                 shell.click("DM screen");
             }

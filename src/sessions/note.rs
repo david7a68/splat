@@ -109,6 +109,14 @@ impl Sessions {
         self.refocus_note = self.notes_open || in_page_editor;
     }
 
+    /// The open form takes the keyboard, else the note.
+    pub fn gv_focus_words(&mut self) {
+        match self.form {
+            Some(_) => self.focus_form = Some(FormField::Title),
+            None => self.refocus_note = true,
+        }
+    }
+
     pub fn gv_note_outline(&self) -> Option<(Snapshot, usize)> {
         let body = &self.draft.as_ref()?.body;
         Some((body.snapshot(), body.word_count()))
