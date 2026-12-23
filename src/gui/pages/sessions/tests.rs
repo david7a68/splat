@@ -146,6 +146,14 @@ pub(crate) fn fixture_session(shell: &mut Shell, title: &str) {
     create_session(shell, title, Shell::fixture_text);
 }
 
+/// One more session of the same day.
+fn new_session_today(shell: &mut Shell, title: &str) {
+    create_session(shell, title, |shell, title| {
+        shell.type_text(title);
+        shell.replace_in("Date", "today");
+    });
+}
+
 fn create_session(shell: &mut Shell, title: &str, enter: fn(&mut Shell, &str)) {
     shell.press("ctrl-n");
     enter(shell, title);
@@ -673,6 +681,10 @@ fn notebook_layout() {
             );
             shell.press("ctrl-n");
             shell.expect_unclipped("Session title");
+            // The last session is beside the form, and the date is one week after it.
+            shell.expect_words(CROSSING);
+            shell.expect_unclipped("Open compared session");
+            shell.expect_words("Thursday 8 January 2026");
             capture(shell, "new");
             shell.fixture_text("The drowned bell");
             shell.click("Create session");
@@ -1008,6 +1020,17 @@ fn notebook_navigation() {
         assert_eq!(shell.selected_session(), second);
         shell.click("Session");
         assert_eq!(shell.selected_session(), first);
+        // The form of a new session has the last one beside it, and the keys go to an older one.
+        shell.press("ctrl-n");
+        shell.expect_words("Remember the bell.");
+        shell.press("alt-pageup alt-pageup");
+        shell.expect_words("An ivory ring.");
+        shell.type_text("Low tide");
+        shell.press("escape ctrl-n");
+        assert_eq!(shell.session_form().title, "Low tide");
+        shell.expect_words("Remember the bell.");
+        shell.click("Open compared session");
+        assert_eq!(shell.selected_session(), draft);
     }
 }
 
@@ -3473,7 +3496,7 @@ fn resume_play_waits_for_the_dm() {
     shell.choose_menu("Sections", "Ferry");
     shell.expect_contains("The boat.");
     shell.click("Prep");
-    new_session(&mut shell, "The landing");
+    new_session_today(&mut shell, "The landing");
     let landing = shell.selected_session();
     let other = session_file(&mut shell);
     let mut shell = shell.restart(name, crate::gui::harness::Exit::Crash);
@@ -3610,7 +3633,7 @@ fn each_way_in_shows_the_session_that_waits() {
         new_session_on_page(&mut shell, "Harbor");
         let harbor = shell.selected_session();
         let path = session_file(&mut shell);
-        new_session(&mut shell, "Mill");
+        new_session_today(&mut shell, "Mill");
         let mill = shell.selected_session();
         let other = session_file(&mut shell);
         shell.open_session(harbor);

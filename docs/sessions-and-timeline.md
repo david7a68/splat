@@ -57,8 +57,10 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   session**, press Ctrl+S or press Enter to apply all three fields. Escape keeps
   the draft for later. **Cancel** discards the edit, with Undo.
 - Press **Ctrl+N**, or choose **New session…** from the menu at the end of the
-  header, to start a draft. With the **Standard session** template, you can
-  start typing under **Plan for tonight** straight away.
+  header, to start a draft. Splat proposes the next likely date from the days
+  between your last sessions, and shows the last session beside the form. With
+  the **Standard session** template, you can start typing under **Plan for
+  tonight** straight away.
 - Use the menu at the top left to choose **Compare**, **Editor**, **Outline**,
   **Canvas**, **Recordings** or **All sessions**. The button beside the menu
   hides or shows the panel. You can also press `Ctrl+Shift+\`. Press `Ctrl+\` to

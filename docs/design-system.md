@@ -3062,7 +3062,10 @@ its fields with the session. **Cancel** discards them, with Undo. The note saves
 open, its state says `Note saved`.
 
 **New session.** The form has **Title (optional)**, then **Number** and **Date** side by side where they fit,
-then **Template** with a preview of the headings. The template starts at the last one used in this campaign.
+then **Template** with a preview of the headings. The template starts at the last one used in this campaign. The
+date starts at the next likely day: the last session plus the usual number of days between sessions, and never a day
+that is past. Where two columns fit, the last session stands beside the form, read-only, with the controls and keys
+of **Compare**.
 Above the buttons stands the new file's path, or the reason that the form must wait. Enter or **Create session**
 creates the note from the template as it is on disk and puts the caret in it. Escape keeps the fields; after an
 edit, **Discard draft** takes the place of **Cancel** and has an Undo.
@@ -3165,9 +3168,9 @@ first written line. **Carry over** adds to the open note what is not there yet:
 
 Where there is room, the parts are named beside the button. When a line of the last plan can name a fight, the
 button waits until Splat has read the campaign's fights, and says why it waits. It is offered for the current
-session until a fight is played, a run is open or a recording is live. All parts go in, or none: a code block
-that is not closed in the last note stops the act, with the reason. The note's `carried_from` and
-`carried_parts` properties record it. The result has an Undo.
+session and for the newest until a fight is played, a run is open or a recording is live. All parts go in, or
+none: a code block that is not closed in the last note stops the act, with the reason. The note's `carried_from`
+and `carried_parts` properties record it. The result has an Undo.
 
 **Delete session.** The act is in the session's menu and in its row's menu. One file goes to the Trash at once,
 and the result says what stays (its fights and recordings) with an Undo. Splat asks first when several files

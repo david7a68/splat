@@ -37,11 +37,9 @@ pub enum CloseWork {
 }
 
 impl Form {
-    fn of(editing: Option<Note>, number: u32, template: String) -> Self {
-        let (title, date) = editing.as_ref().map_or_else(
-            || (String::new(), crate::hermetic::today()),
-            |note| (note.title.clone(), note.date.clone()),
-        );
+    fn of(editing: Option<Note>, number: u32, date: String, template: String) -> Self {
+        let title = editing.as_ref().map(|note| note.title.clone());
+        let title = title.unwrap_or_default();
         let mut form = Self {
             editing,
             number: number.to_string(),
@@ -274,7 +272,11 @@ impl Sessions {
         let template = last.and_then(named).or_else(|| named(first));
         let template = template.or(self.templates.first());
         let template = template.map_or_else(String::new, |template| template.name.clone());
-        self.form = Some(Form::of(None, number, template));
+        let today = crate::hermetic::today();
+        let days = self.notes.iter().filter_map(|note| Date::parse(&note.date));
+        let date = Date::parse(&today).map(|today| Date::next_likely(days, today));
+        let date = date.map_or(today, |date| date.0.to_string());
+        self.form = Some(Form::of(None, number, date, template));
     }
 
     pub fn gv_edit_details(&mut self) {
@@ -282,7 +284,8 @@ impl Sessions {
         if !self.resume_form(self.selected)
             && let Some(note) = self.gv_selected_note()
         {
-            self.form = Some(Form::of(Some(note.clone()), note.number, String::new()));
+            let (number, date) = (note.number, note.date.clone());
+            self.form = Some(Form::of(Some(note.clone()), number, date, String::new()));
         }
     }
 
