@@ -33,7 +33,7 @@ impl Encounters {
 
     pub fn refresh_now(&mut self, active: &Campaign, modules: &[Module]) {
         if self.active.as_ref().is_none_or(|own| own.id != active.id) {
-            self.enter(active.clone());
+            self.change_campaign(Some(active.clone()));
         }
         self.modules = modules.to_vec();
         let basis = Basis::begin(active, modules);

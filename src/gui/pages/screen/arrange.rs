@@ -235,7 +235,6 @@ pub(super) fn band(
     let remove = kit::MenuItem::new("Remove grid").removal().blocked(last);
     let about = format!("grid “{}”", shown.label());
     let more = kit::MenuButton::more("screen-grid-more", "screen-grid-more-button", &about)
-        .undo_in(super::page_scope())
         .item(kit::MenuItem::new("Rename…").on_click(rename))
         .item(remove.on_click(on_grid(cx, grid, true, move |root, _, _| {
             let result = root.app.screen.remove_grid(&removed);
@@ -245,9 +244,7 @@ pub(super) fn band(
         .icon(icons::ADD)
         .density(Density::Read);
     let add_width = trigger.width(window);
-    let add_tile = kit::MenuButton::new("screen-add-tile", trigger)
-        .match_width()
-        .undo_in(super::page_scope());
+    let add_tile = kit::MenuButton::new("screen-add-tile", trigger).match_width();
     let on = grid.clone();
     let empty = on_grid(cx, grid, true, move |root, window, cx| {
         add(root, &on, None, window, cx);
@@ -303,7 +300,7 @@ pub(super) fn band(
         tabs.into_any_element()
     } else {
         tabs.in_menu(window, cx);
-        super::band::grid_name(shown, true, cx)
+        super::band::grid_name(shown, cx)
     };
     let row = || kit::h_flex().h(Density::Read.row()).gap(S);
     let names = div().min_w_0().child(names);
@@ -796,7 +793,7 @@ pub(super) fn tile_actions(
             let item = kit::MenuItem::new(kind.action());
             menu = menu.item(item.on_click(on_settings(tab, *kind, cx)));
         }
-        actions.push(menu.undo_in(super::page_scope()).into_any_element());
+        actions.push(menu.into_any_element());
     }
     if let Some((tab, kind, title)) = settings.filter(|_| !compact) {
         let name = match kind {

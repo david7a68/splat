@@ -891,6 +891,7 @@ fn the_players_of_a_played_fight_follow_the_party_bar() {
         hp: Some(1),
         max_hp: Some(2),
         temporary_hp: 0,
+        death_saves: (0, 0),
         conditions: Vec::new(),
         present: true,
         concentration: false,

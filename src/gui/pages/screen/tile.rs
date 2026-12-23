@@ -571,12 +571,12 @@ pub(super) fn title_words(title: &Title, color: gpui::Hsla) -> gpui::Div {
     }
 }
 
-fn scope_of(key: &TileKey) -> kit::UndoScope {
+fn scope_of(key: &TileKey) -> kit::PaneStop {
     let name = format!("screen-tile-{}-{}-pane", key.grid, key.tile);
-    kit::UndoScope::new(ElementId::Name(name.into()))
+    kit::PaneStop::new(ElementId::Name(name.into()))
 }
 
-pub(crate) fn scope(key: &TabKey) -> kit::UndoScope {
+pub(crate) fn scope(key: &TabKey) -> kit::PaneStop {
     scope_of(&key.tile)
 }
 

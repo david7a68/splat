@@ -27,7 +27,7 @@ type FolderKey = (&'static str, PathBuf, Option<String>);
 #[derive(Default)]
 pub struct State {
     /// The result of an addition to the open encounter draft. It ends with the new row there.
-    added: Acts<SplatRoot>,
+    pub(crate) added: Acts<SplatRoot>,
     added_to: Option<(Uuid, crate::design::ResultOrder)>,
     keys: kit::KeyList,
     sections: kit::KeyList,
@@ -170,21 +170,18 @@ fn results(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement>
         root.pages.library.added.clear();
         root.pages.library.added_to = None;
     }
-    let scope = kit::UndoScope::new("library-reader");
     let added = root.pages.library.added.newest_first();
     let mut lines = kit::acts(
         "library-added",
-        &scope,
         added,
         cx,
         |root| root,
         |root| &mut root.pages.library.added,
     );
-    let joined = super::run::added(root, "library-fight-add", "library", &scope, cx);
+    let joined = super::run::added(root, "library-fight-add", "library", cx);
     lines.extend(joined);
     lines.extend(kit::acts(
         "library-acts",
-        &scope,
         (root.app.library.acts).shown(|owner| root.app.library.shows_act(owner)),
         cx,
         |root| &mut root.app as &mut World,

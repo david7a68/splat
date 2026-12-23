@@ -225,6 +225,7 @@ pub(super) struct Snapshot {
     /// Names of creatures by id or key, also of creatures that are gone since.
     pub known_names: BTreeMap<String, String>,
     pub claimed_paths: HashSet<String>,
+    pub claims: OnceLock<HashMap<Uuid, Vec<String>>>,
     pub entry_names: HashSet<String>,
     pub creatures: Vec<Arc<Creature>>,
     pub finder: OnceLock<search::Index>,
@@ -318,6 +319,7 @@ impl Snapshot {
         let mut snapshot = Self {
             revision: Revised::new(()).revision(),
             known_names,
+            claims: OnceLock::new(),
             claimed_paths: catalogue
                 .duplicate_world()
                 .map(|e| e.entry.path.clone())
@@ -398,6 +400,18 @@ impl Snapshot {
     }
 
     fn preview(&self, entry: &Entry, rows: &[Row], plan: &Plan) -> (Preview, Summary) {
+        let (roster, summary) = self.roster(rows, plan);
+        let (notes, loot, _) = notes_and_loot(&list_formats::prose(entry));
+        let preview = Preview {
+            file: crate::lookup::NoteFile::of(entry),
+            roster,
+            notes: notes.trim_end().into(),
+            loot,
+        };
+        (preview, summary)
+    }
+
+    pub(super) fn roster(&self, rows: &[Row], plan: &Plan) -> (Vec<(u64, Participant)>, Summary) {
         let mut summary = Summary::default();
         let mut characters = BTreeSet::new();
         let mut grouped = BTreeMap::new();
@@ -456,14 +470,7 @@ impl Snapshot {
             summary.facts.push("Changed");
         }
         roster.sort_by(|(_, a), (_, b)| (&a.side, &a.name).cmp(&(&b.side, &b.name)));
-        let (notes, loot, _) = notes_and_loot(&list_formats::prose(entry));
-        let preview = Preview {
-            file: crate::lookup::NoteFile::of(entry),
-            roster,
-            notes: notes.trim_end().into(),
-            loot,
-        };
-        (preview, summary)
+        (roster, summary)
     }
 
     fn read_groups(&mut self, campaign: Uuid) {
@@ -553,6 +560,11 @@ impl Snapshot {
                     .collect(),
             ))
         })
+    }
+
+    /// The catalogue puts the campaign party first.
+    pub(super) fn party(&self) -> impl Iterator<Item = &Arc<Creature>> {
+        self.creatures.iter().take_while(|creature| creature.party)
     }
 
     pub fn run_party(&self) -> &Arc<Vec<Arc<RunCreature>>> {

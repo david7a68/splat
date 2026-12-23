@@ -21,6 +21,7 @@ pub(crate) use settings::resume_draft;
 mod tabs;
 mod tile;
 mod tiles;
+pub(crate) use tiles::party::shows_rest;
 mod viewport;
 pub(crate) use arrange::request_trackers;
 pub(crate) use keys::{key_down, save_key, sections as key_sections};
@@ -52,7 +53,6 @@ pub(crate) struct Loaded {
     tabs: HashMap<TabKey, TabState>,
     edits: settings::Edits,
     rehearsing: bool,
-    task: Option<splat_content_ui::note_editor::history::BodyRevision>,
     resume: Option<settings::Field>,
 }
 
@@ -569,6 +569,15 @@ pub(crate) fn render(
         }
     };
     let mut results = tracker_results(root, cx);
+    if let Some(session) = root.app.sessions.gv_explicit_play() {
+        results.extend(kit::acts(
+            "scene-task",
+            root.app.sessions.scene_task(session),
+            cx,
+            |root| &mut root.app.sessions,
+            |sessions| &mut sessions.acts,
+        ));
+    }
     results.extend(encounter_result(root, cx));
     results.extend(tiles::party::results(root, cx));
     embed(root, results);
@@ -671,6 +680,7 @@ pub(super) fn resume_button(
         .fit()
         .icon(icons::RUN)
         .hint(format!("Resume “{}”", run.encounter))
+        .blocked(root.app.encounters.fight_blocked(run.source, Some(&target)))
         .on_click(kit::clicked(cx, move |root| {
             root.app
                 .plan_act(crate::sessions::page::PlanAct::Resume(target.clone()));
@@ -794,8 +804,8 @@ fn with_folder(root: &SplatRoot, message: kit::Message) -> kit::Message {
     message.action(link.on_click(move |_, _, cx| cx.open_url(&url)))
 }
 
-fn page_scope() -> kit::UndoScope {
-    kit::UndoScope::new("screen-page")
+fn page_scope() -> kit::PaneStop {
+    kit::PaneStop::new("screen-page")
 }
 
 pub(crate) fn begin_results(root: &mut SplatRoot) {
@@ -808,26 +818,16 @@ pub(crate) fn embed(root: &mut SplatRoot, results: Vec<AnyElement>) {
 
 /// The result of a group that joined the fight from its tile.
 fn encounter_result(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
-    super::run::added(root, "screen-encounter-result", "plan", &page_scope(), cx)
+    super::run::added(root, "screen-encounter-result", "plan", cx)
 }
 
 fn tracker_results(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
-    let from = &root.app.trackers.pressed_in;
-    let mut tabs = (root.pages.screen.loaded.iter()).flat_map(|loaded| loaded.tabs.keys());
-    let scope = if *from == crate::trackers::view::AskedIn::Trackers {
-        root.pages.lookup.undo_scope()
-    } else if let Some(key) = tabs.find(|key| tiles::asked_in(key) == *from) {
-        tile::scope(key)
-    } else {
-        kit::UndoScope::new("screen-hidden-tracker")
-    };
-    super::trackers::results(root, &scope, cx)
+    super::trackers::results(root, cx)
 }
 
 fn screen_acts(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
     kit::acts(
         "screen-acts",
-        &page_scope(),
         root.app.screen.acts.newest_first(),
         cx,
         |root| &mut root.app.screen,

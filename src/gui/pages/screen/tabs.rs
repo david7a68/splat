@@ -226,14 +226,11 @@ pub(super) fn add_menu(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let (menu_id, add) = (id(key, "add-menu"), id(key, "add"));
-    let mut menu = if !arranging && tile.tabs.is_empty() {
+    let menu = if !arranging && tile.tabs.is_empty() {
         kit::MenuButton::link(menu_id, kit::Link::new(add, "Add tab"))
     } else {
         kit::MenuButton::icon(menu_id, kit::IconButton::new(add, icons::ADD, "Add tab"))
     };
-    if arranging {
-        menu = menu.undo_in(super::page_scope());
-    }
     let dest = Destination::Tile(key.clone(), arranging);
     catalog(menu, dest, Some(tile), has_lookup, cx).into_any_element()
 }
