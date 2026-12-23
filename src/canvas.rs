@@ -515,14 +515,16 @@ impl Board {
         })
     }
 
-    pub fn remove_card(&mut self, id: &str) -> Result<(), String> {
+    pub fn remove_card(&mut self, id: &str) -> Result<usize, String> {
         self.require(id)?;
+        let before = self.layout.document.edges.len();
         self.change(("Removed", "remove"), "card", |document| {
             document.nodes.retain(|node| node["id"] != id);
             document
                 .edges
                 .retain(|edge| edge["fromNode"] != id && edge["toNode"] != id);
-        })
+        })?;
+        Ok(before - self.layout.document.edges.len())
     }
 
     pub fn connect(&mut self, from: &str, to: &str, label: &str) -> Result<(), String> {

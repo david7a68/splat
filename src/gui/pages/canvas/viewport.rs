@@ -19,6 +19,8 @@ use std::rc::Rc;
 pub(super) const CARD_WIDTH: i32 = 276;
 pub(super) const CARD_HEIGHT: i32 = 280;
 const GAP: i32 = 36;
+// GPUI's div starts a drag above this distance. Its DRAG_THRESHOLD is private.
+const DRAG_THRESHOLD: f64 = 2.;
 
 #[derive(Default)]
 pub(super) struct State {
@@ -30,15 +32,16 @@ pub(super) struct State {
     keyboard: Option<Focus>,
     grab: Point<Pixels>,
     motion: Option<Motion>,
-    /// The card under the pointer after a drop. It shows no hint until the pointer leaves.
-    dropped: Option<String>,
+    /// A drop or a return of focus shows no hint until the pointer leaves.
+    quiet: Option<String>,
     menu_at: Point<Pixels>,
     hand: Rc<Cell<Option<Point<Pixels>>>>,
 }
 
 enum Focus {
-    Add,
+    Board,
     Card(String),
+    Removed(String),
 }
 
 #[derive(Clone)]
@@ -99,13 +102,12 @@ impl State {
         self.reveal(id);
     }
 
-    pub(super) fn focus_add(&mut self) {
-        self.keyboard = Some(Focus::Add);
+    pub(super) fn focus_board(&mut self) {
+        self.keyboard = Some(Focus::Board);
     }
 
-    pub(super) fn take_add(&mut self) -> bool {
-        let add = self.keyboard.take_if(|focus| matches!(focus, Focus::Add));
-        add.is_some()
+    pub(super) fn removed(&mut self, id: String) {
+        self.keyboard = Some(Focus::Removed(id));
     }
 
     pub(super) fn cancel_nudge(&mut self) -> bool {
@@ -124,7 +126,7 @@ impl State {
     }
 }
 
-pub(super) fn neighbour(board: &Board, id: &str, direction: Option<&str>) -> Option<String> {
+fn neighbour(board: &Board, id: &str, direction: &str) -> Option<String> {
     let centre = |card: &Card| {
         let twice = |at: i32, size: i32| i64::from(at) * 2 + i64::from(size);
         let (width, height) = (card.width.max(CARD_WIDTH), card.height.max(CARD_HEIGHT));
@@ -136,14 +138,13 @@ pub(super) fn neighbour(board: &Board, id: &str, direction: Option<&str>) -> Opt
         let (cx, cy) = centre(card);
         let (dx, dy) = (cx - x, cy - y);
         let (along, across) = match direction {
-            Some("left") => (-dx, dy.abs()),
-            Some("right") => (dx, dy.abs()),
-            Some("up") => (-dy, dx.abs()),
-            Some("down") => (dy, dx.abs()),
-            Some(_) => return None,
-            None => (dx.abs() + dy.abs(), 0),
+            "left" => (-dx, dy.abs()),
+            "right" => (dx, dy.abs()),
+            "up" => (-dy, dx.abs()),
+            "down" => (dy, dx.abs()),
+            _ => return None,
         };
-        let ahead = along > 0 || direction.is_none();
+        let ahead = along > 0;
         ahead.then_some(((across > along, along + across, across), &card.id))
     });
     let nearest = distances.min_by_key(|(distance, _)| *distance);
@@ -218,6 +219,10 @@ fn header_key(
     let busy = super::connect_mode(root) || cx.has_active_drag();
     let steps = match action {
         _ if busy => return true,
+        // Tab only moves focus. Selecting here would move the card to the end of the tab order.
+        _ if super::selected(root) != Some(id) && !matches!(action, CardKey::Neighbour) => {
+            return true;
+        }
         CardKey::Arrow | CardKey::Remove if event.is_held => return true,
         CardKey::Arrow => {
             super::controls::draw_arrow(root, id, true, window, cx);
@@ -228,7 +233,7 @@ fn header_key(
             return true;
         }
         CardKey::Menu | CardKey::Neighbour => {
-            let next = super::board(root).and_then(|board| neighbour(board, id, Some(key)));
+            let next = super::board(root).and_then(|board| neighbour(board, id, key));
             if let Some(next) = next {
                 super::go_to(root, &next);
             }
@@ -253,7 +258,7 @@ fn header_key(
     ) else {
         return true;
     };
-    if super::selected(root) != Some(id) || matches!(root.pages.canvas.mode, Mode::Search(..)) {
+    if matches!(root.pages.canvas.mode, Mode::Search(..)) {
         super::go_to(root, id);
     }
     let state = root.pages.canvas.viewport();
@@ -320,10 +325,11 @@ fn header(
     let state = root.pages.canvas.viewport();
     let asked = |focus: &mut Focus| matches!(focus, Focus::Card(card) if card == id);
     if state.keyboard.take_if(asked).is_some() {
+        state.quiet = Some(id.clone());
         window.focus(&focus, cx);
     }
     let moving = state.motion.as_ref().map(|motion| &motion.drag.id);
-    let still = moving == Some(id) || state.dropped.as_ref() == Some(id);
+    let still = moving == Some(id) || state.quiet.as_ref() == Some(id);
     let owner = super::Subject::current(root, id);
     let copied = root.pages.canvas.copied.as_ref();
     let copied = copied.and_then(kit::Copied::owner);
@@ -375,7 +381,7 @@ fn header(
         }
     });
     let hover = cx.listener(|root, hovered: &bool, _, cx| {
-        if !hovered && root.pages.canvas.viewport().dropped.take().is_some() {
+        if !hovered && root.pages.canvas.viewport().quiet.take().is_some() {
             cx.notify();
         }
     });
@@ -625,9 +631,9 @@ fn render_card(
         chosen: super::selected(root) == Some(id.as_str()),
         editing: super::editing(root, id),
     };
-    let mode = |root: &SplatRoot, new: bool| match &root.pages.canvas.mode {
-        Mode::Editing(super::note::State::New) => new,
-        Mode::Editing(super::note::State::Open(_)) => !new,
+    let mode = |root: &SplatRoot, new: bool| match root.pages.canvas.editor() {
+        Some(super::note::State::New) => new,
+        Some(super::note::State::Open(_)) => !new,
         _ => false,
     };
     let new = drawn.chosen && mode(root, true);
@@ -655,6 +661,10 @@ fn render_card(
     if matches!(layout.view, geometry::View::Overview(_)) {
         let frame = frame.children(reveal.then(shown));
         return overview_card(root, frame, &drawn, layout, window, cx);
+    }
+    if drawn.chosen {
+        let group = kit::focus::own_handle(&named("card", id), window, cx);
+        frame = kit::focus::tab_stop(frame, &group, kit::focus::Ring::None, window, cx);
     }
     let header = header(root, &drawn, layout.revision, window, cx);
     frame = frame.px(S).py(XS).child(header);
@@ -726,11 +736,17 @@ fn background(
         }
     });
     let add = cx.listener(move |root, event: &gpui::ClickEvent, window, cx| {
+        let current = super::at_revision(root, layout.revision);
         let state = &mut root.pages.canvas;
-        let free = matches!(state.mode, Mode::Browse | Mode::Editing(_)) || state.adding();
+        let free = matches!(state.mode, Mode::Browse) || state.adding();
         let point = state.viewport().point(window.mouse_position());
-        if event.click_count() == 2 && free && super::at_revision(root, layout.revision) {
+        if event.click_count() == 2 && free && current {
             super::search(root, Placement::Add(Some(layout.position(point))));
+            cx.notify();
+        } else if matches!(state.mode, Mode::Browse)
+            && matches!(event, gpui::ClickEvent::Mouse(click) if (click.up.position - click.down.position).magnitude() <= DRAG_THRESHOLD)
+        {
+            state.select(None);
             cx.notify();
         }
     });
@@ -865,12 +881,39 @@ pub(super) fn render(
         cx.listener(|root, drag: &Drag, window, cx| {
             let to = root.pages.canvas.viewport().destination(window);
             place(root, drag, to);
-            root.pages.canvas.viewport().dropped = Some(drag.id.clone());
+            root.pages.canvas.viewport().quiet = Some(drag.id.clone());
             cx.notify();
         }),
     );
+    let focus = kit::focus::own_handle(&"canvas-area".into(), window, cx);
+    let state = root.pages.canvas.viewport();
+    match state.keyboard.take() {
+        Some(Focus::Board) => window.focus(&focus, cx),
+        Some(Focus::Removed(id)) => {
+            let lost = kit::focus::own_handle(&named("card", &id), window, cx);
+            if lost.contains_focused(window, cx) {
+                window.focus(&focus, cx);
+            }
+        }
+        pending => state.keyboard = pending,
+    }
+    let board_focus = focus.clone();
     let area = div()
         .id("canvas-area")
+        .on_key_down(
+            cx.listener(move |root, event: &gpui::KeyDownEvent, window, cx| {
+                if empty
+                    && board_focus.is_focused(window)
+                    && event.keystroke.key == "enter"
+                    && !event.keystroke.modifiers.modified()
+                    && !event.is_held
+                {
+                    super::add_note(root);
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }),
+        )
         .capture_key_up(cx.listener(key_release))
         .w_full()
         .flex_1()
@@ -884,6 +927,7 @@ pub(super) fn render(
         .child(settle)
         .child(drop)
         .children(floating(root, &layout, view, window, cx));
+    let area = kit::focus::tab_stop(area, &focus, kit::focus::Ring::Edge, window, cx);
     kit::target(area, "Canvas area").into_any_element()
 }
 
