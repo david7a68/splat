@@ -328,8 +328,8 @@ fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
     );
 }
 
-/// `Choose Hit Dice…` goes to an editor that has not started. The dice open after its first read,
-/// but not after the DM has left the tab or turned Combat sync off. A rest that a restart brings
+/// `Choose Hit Dice…` goes to a sheet whose editor has not started. The dice open after its first
+/// read, but not after the DM has left the sheet or turned Combat sync off. A rest that a restart brings
 /// back keeps its amounts.
 #[test]
 fn chosen_hit_dice_open_after_the_first_read_of_the_sheet() {
@@ -351,7 +351,7 @@ fn chosen_hit_dice_open_after_the_first_read_of_the_sheet() {
         shell.expect_no_target("Take short rest", "the sheet is not read yet");
         shell.update_app(crate::gui::pages::party::tests::receive_sheet);
     };
-    let ways: [&[&str]; 3] = [&[], &["Background"], &["Combat sync", "Combat sync"]];
+    let ways: [&[&str]; 3] = [&[], &["DM screen", "Party"], &["Combat sync", "Combat sync"]];
     for (at, leave) in (1..).zip(ways) {
         let id = &party[at].0;
         assert!(shell.read_app(|app| app.party.combat_for(id).is_none()));
@@ -366,11 +366,10 @@ fn chosen_hit_dice_open_after_the_first_read_of_the_sheet() {
             shell.capture("screen-rest-dice__01-dice__1920x1080");
             shell.click("Cancel");
         } else {
-            shell.click("Sync");
             shell.expect_no_target("Take short rest", "the wait ended");
         }
     }
-    shell.click("Short rest…");
+    shell.click_through(&["id:party-sheet-sync", "Short rest…"]);
     shell.replace_in("Fighter (d10)", "12");
     let drafts = |shell: &mut Shell| {
         shell.advance_clock(std::time::Duration::from_secs(2));

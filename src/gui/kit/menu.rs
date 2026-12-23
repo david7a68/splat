@@ -180,6 +180,11 @@ fn give_keyboard(to: &FocusHandle, window: &mut Window, cx: &mut App) {
     window.focus(to, cx);
 }
 
+/// True one time while a layer opens: the caller gives the keyboard to a field of the layer.
+pub fn takes_keyboard(window: &Window, cx: &mut App) -> bool {
+    std::mem::take(&mut state(window, cx).focus_in)
+}
+
 /// The layer that opens now gives the keyboard to this control of its own, not to its first one.
 pub fn starts_at(control: &FocusHandle, window: &mut Window, cx: &mut App) {
     if open(window, cx).is_some_and(|popup| popup.focus_in) {
@@ -758,6 +763,7 @@ enum MenuTrigger {
     Link(super::Link),
     Button(super::Button),
     Status(super::status::StatusLink),
+    Value(super::Value),
 }
 
 impl MenuButton {
@@ -816,6 +822,7 @@ impl MenuButton {
                 let glyph = self.status_glyph();
                 link.width(window) + XS + super::measure::icon_width(window, Type::Small, glyph)
             }
+            MenuTrigger::Value(_) => px(0.0),
         }
     }
 
@@ -872,6 +879,17 @@ impl MenuButton {
         button
     }
 
+    /// A layer of any content, on a value that the page shows.
+    pub fn value(
+        id: impl Into<ElementId>,
+        trigger: super::Value,
+        make: impl FnOnce(&mut Window, &mut App) -> AnyElement + 'static,
+    ) -> Self {
+        let mut button = Self::from_trigger(id, MenuTrigger::Value(trigger));
+        button.popover = Some(Box::new(make));
+        button
+    }
+
     pub fn in_field(mut self, field: super::TextField) -> Self {
         self.field = Some(field);
         self.match_width = true;
@@ -908,6 +926,7 @@ impl RenderOnce for MenuButton {
                 link.opens(open, glyph).on_click(toggle).into_any_element()
             }
             MenuTrigger::Link(link) => link.expanded(open).on_click(toggle).into_any_element(),
+            MenuTrigger::Value(value) => value.expanded(open).on_click(toggle).into_any_element(),
             MenuTrigger::Button(button) => {
                 button.expanded(open).on_click(toggle).into_any_element()
             }

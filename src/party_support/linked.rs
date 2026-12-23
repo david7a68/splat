@@ -1,10 +1,18 @@
 //! The combat sync of each linked sheet. Selection decides which editor shows, never which
 //! sheet gets a reply.
-use super::Party;
+use super::{Health, Party, Stamp};
 use crate::auth::Session;
-use crate::combat_sync::{CombatSync, SheetEdits, SyncState, unfinished};
+use crate::combat_sync::editor::{Field, SheetValue, Step};
+use crate::combat_sync::{
+    CombatSync, KEPT_BY_THE_RUN, SheetEdits, SyncState, UNREAD, unfinished,
+};
+use crate::design::ResultOrder;
 use crate::state_context::StateContext;
+use serde_json::Value;
+use splat::character::EntitySnapshot;
 use splat_content::recovery::{Drafts, Kind};
+use std::collections::BTreeMap;
+use std::sync::Arc;
 use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -33,15 +41,76 @@ impl SheetOwner {
     }
 }
 
+/// Who can change a value of a sheet now. What the page offers and what it writes both ask this.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hold {
+    /// The open fight, on the run page.
+    Fight,
+    Sheet,
+    Nobody(Wait),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wait {
+    Offline,
+    SyncOff,
+    Reading,
+    Fixed(&'static str),
+}
+
 pub(super) struct Linked {
     name: String,
     sync: CombatSync,
+    /// The DM changed a value here in this visit, so its Undo needs the sheet.
+    edited: bool,
+    shown: Option<Shown>,
+}
+
+/// The last read with the changes that D&D Beyond has not confirmed.
+struct Shown {
+    read: Arc<EntitySnapshot>,
+    values: BTreeMap<String, Value>,
+    sheet: EntitySnapshot,
+}
+
+/// The value that the DM changes in the open layer. All its steps are one act.
+pub(super) struct Editing {
+    act: ResultOrder,
+    owner: SheetOwner,
+    place: (String, String),
+    from: (i64, Option<Stamp>),
+}
+
+fn health(field: &Field) -> Option<Health> {
+    match (field.key(), field.part().as_str()) {
+        ("hp", "removedHitPoints") => Some(Health::Hp),
+        ("hp", _) => Some(Health::Temp),
+        ("death", _) => Some(Health::Death),
+        _ => None,
+    }
+}
+
+/// What the DM did, and the name of its Undo.
+fn said(field: &Field, name: &str, to: i64) -> (String, String) {
+    let what = field.name();
+    let words = match (field, to) {
+        (Field::Number(_), _) => format!("Set {what} of {name} to {to}."),
+        (Field::Condition(..), 0) => format!("Took {what} off {name}."),
+        (Field::Condition(..), _) => format!("Put {what} on {name}."),
+        (Field::Inspiration, 0) => format!("Took Inspiration from {name}."),
+        (Field::Inspiration, _) => format!("Gave Inspiration to {name}."),
+    };
+    (words, format!("Undo {what} of {name}"))
 }
 
 impl Linked {
     fn new(name: String) -> Self {
-        let sync = CombatSync::for_party();
-        Self { name, sync }
+        Self {
+            name,
+            sync: CombatSync::for_party(),
+            edited: false,
+            shown: None,
+        }
     }
 }
 
@@ -130,6 +199,200 @@ impl Party {
         Some(&mut self.linked.get_mut(&owner)?.sync)
     }
 
+    /// Who can change the values of this group.
+    pub fn hold(&self, owner: SheetOwner, key: &str) -> Hold {
+        let sheet = self.reader.sheet(&owner.character.to_string());
+        let fights = sheet.is_some_and(|sheet| self.in_fight.contains(&sheet.definition.splat_id));
+        if fights && KEPT_BY_THE_RUN.contains(&key) {
+            return Hold::Fight;
+        }
+        let linked = self.linked.get(&owner);
+        let ready = linked.filter(|linked| linked.sync.ready());
+        Hold::Nobody(match ready {
+            _ if !self.connected => Wait::Offline,
+            _ if !self.combat_sync() => Wait::SyncOff,
+            None => Wait::Reading,
+            Some(linked) => match linked.sync.edit_blocker(key) {
+                None => return Hold::Sheet,
+                Some(why) => Wait::Fixed(why),
+            },
+        })
+    }
+
+    pub fn hold_of(&self, owner: SheetOwner, value: &SheetValue) -> Hold {
+        let unread = CombatSync::default();
+        let linked = self.linked.get(&owner);
+        let sync = linked.map_or(&unread, |linked| &linked.sync);
+        match sync.place(value) {
+            Some((key, _)) => self.hold(owner, &key),
+            // The whole sheet can say why, before the import's pool has a place on it.
+            None => match self.hold(owner, "inspiration") {
+                Hold::Nobody(wait) if !matches!(wait, Wait::Fixed(_)) => Hold::Nobody(wait),
+                _ => Hold::Nobody(Wait::Fixed(UNREAD)),
+            },
+        }
+    }
+
+    /// The numbers of a value as the page shows them, also those of the last fight.
+    pub fn steps(&self, owner: SheetOwner, value: &SheetValue) -> Vec<Step> {
+        let Some(linked) = self.linked.get(&owner) else {
+            return Vec::new();
+        };
+        let mut steps = linked.sync.steps(value);
+        let record = self.sheet(&owner.character.to_string());
+        let stamped = record.filter(|record| self.stamp(record.definition.splat_id).is_some());
+        if let Some(now) = stamped.map(|record| self.sheet_hp(&BTreeMap::new(), record)) {
+            for step in &mut steps {
+                step.value = match health(&Field::Number(step.clone())) {
+                    Some(Health::Hp) => now.hp.unwrap_or(step.value),
+                    Some(Health::Temp) => now.temp,
+                    _ => step.value,
+                };
+            }
+        }
+        steps
+    }
+
+    /// The DM sets a value of the sheet. A fight that ended keeps its other values on the page.
+    pub fn set_value(&mut self, owner: SheetOwner, field: &Field, to: i64) {
+        if self.hold(owner, field.key()) != Hold::Sheet {
+            return;
+        }
+        let mark = self.mark(owner, field);
+        let tonight = mark.and_then(|(member, _)| self.stamp(member));
+        let Some(linked) = self.linked.get_mut(&owner) else {
+            return;
+        };
+        let was = (linked.sync.value(field), mark.and_then(|mark| mark.1));
+        linked.sync.set(field, to);
+        let now = linked.sync.value(field);
+        let (Some(from), Some(to)) = (was.0, now) else {
+            return;
+        };
+        if (from, was.1) == (to, tonight) {
+            return;
+        }
+        linked.edited = true;
+        self.write_mark(mark.map(|mark| mark.0), field, tonight);
+        let place = (field.key().to_owned(), field.part());
+        let last = self.editing.take();
+        let last = last.filter(|last| last.owner == owner && last.place == place);
+        let same = last.filter(|last| self.acts.retract(last.act));
+        let from = same.map_or((from, was.1), |last| last.from);
+        let act = ResultOrder::step();
+        self.editing = Some(Editing {
+            act,
+            owner,
+            place,
+            from,
+        });
+        let (words, undo) = said(field, &self.sheet_name(owner), to);
+        let (field, mut seen, mut other) = (field.clone(), (to, tonight), from);
+        self.acts
+            .swap_at(act, owner.object(), words, undo, move |party| {
+                party.swap_value(owner, &field, seen.0, other)?;
+                std::mem::swap(&mut seen, &mut other);
+                Ok(())
+            });
+        self.values_moved();
+    }
+
+    /// The layer that changed a value closed.
+    pub fn end_edit(&mut self) {
+        self.editing = None;
+    }
+
+    /// The member and the fight or rest after which the sheet has this value.
+    fn mark(&self, owner: SheetOwner, field: &Field) -> Option<(Uuid, Option<Stamp>)> {
+        let value = health(field)?;
+        let sheet = self.reader.sheet(&owner.character.to_string())?;
+        let member = sheet.definition.splat_id;
+        let set = self.speaks.get(&(member, value)).copied();
+        Some((member, set.filter(|_| self.speaks(member, value))))
+    }
+
+    fn write_mark(&mut self, member: Option<Uuid>, field: &Field, to: Option<Stamp>) {
+        if let (Some(member), Some(value)) = (member, health(field)) {
+            match to {
+                Some(stamp) => self.speaks.insert((member, value), stamp),
+                None => self.speaks.remove(&(member, value)),
+            };
+        }
+    }
+
+    /// An Undo or Redo of `set_value`: the sheet gets its other value, and the page its source.
+    fn swap_value(
+        &mut self,
+        owner: SheetOwner,
+        field: &Field,
+        seen: i64,
+        (to, stamp): (i64, Option<Stamp>),
+    ) -> Result<(), String> {
+        let name = self.sheet_name(owner);
+        let what = field.name();
+        let hold = self.hold(owner, field.key());
+        let linked = self.linked.get_mut(&owner);
+        let linked = linked.ok_or_else(|| format!("{name}’s sheet is not here."))?;
+        if hold == Hold::Fight {
+            return Err(format!("The open fight holds {name}’s {what} now."));
+        }
+        if linked.sync.value(field) != Some(seen) {
+            return Err(format!("{name}’s {what} changed since then."));
+        }
+        // An unsent change goes back here. A sent one goes to D&D Beyond again.
+        match hold {
+            Hold::Nobody(Wait::Fixed(why)) => return Err(why.to_owned()),
+            Hold::Nobody(_) if linked.sync.is_sent(field) => {
+                let first = "Connect and turn on Combat sync first.";
+                return Err(format!("{first} D&D Beyond has this value of {name}."));
+            }
+            _ => linked.sync.set(field, to),
+        }
+        let mark = self.mark(owner, field);
+        self.write_mark(mark.map(|mark| mark.0), field, stamp);
+        self.end_edit();
+        self.values_moved();
+        Ok(())
+    }
+
+    fn values_moved(&mut self) {
+        self.show_edits();
+        self.reader.glances_changed();
+        self.carry_old = true;
+    }
+
+    /// The pages show each change of the DM at once, before D&D Beyond confirms it.
+    pub(super) fn show_edits(&mut self) {
+        let mut moved = false;
+        for (owner, linked) in &mut self.linked {
+            let id = owner.character.to_string();
+            let here = SheetOwner::of(&self.reader, &id) == Some(*owner) && linked.sync.dirty();
+            let Some(read) = self.reader.sheets.get(&id).filter(|_| here) else {
+                moved |= linked.shown.take().is_some();
+                continue;
+            };
+            let same = linked.shown.as_ref().is_some_and(|shown| {
+                Arc::ptr_eq(&shown.read, read) && shown.values == *linked.sync.values()
+            });
+            if !same {
+                moved = true;
+                linked.shown = Some(Shown {
+                    read: read.clone(),
+                    values: linked.sync.values().clone(),
+                    sheet: linked.sync.with_edits(read),
+                });
+            }
+        }
+        if moved {
+            self.reader.glances_changed();
+        }
+    }
+
+    pub(super) fn with_edits(&self, id: &str) -> Option<&EntitySnapshot> {
+        let owner = SheetOwner::of(&self.reader, id)?;
+        Some(&self.linked.get(&owner)?.shown.as_ref()?.sheet)
+    }
+
     /// A read that the DM asked for reads the current member's combat values too. It is no edit, so
     /// the last result keeps its Undo.
     pub fn check_current(&mut self) {
@@ -207,7 +470,7 @@ impl Party {
                     confirmed.push((sync.tick(ctx, session.clone(), &campaign, &id), id));
                 }
             }
-            chosen || sync.retain_for_party()
+            chosen || sheet.edited || sync.retain_for_party()
         });
         let mut rested = false;
         for (confirmed, id) in confirmed {
@@ -285,7 +548,7 @@ impl Party {
             } else if sync.read_only() {
                 "This sign-in cannot edit the sheet. Check your permissions on D&D Beyond."
             } else if sync.state() == SyncState::Conflict {
-                "Choose which values to keep on the Sync tab."
+                "Open the sheet to choose which values to keep."
             } else {
                 "Wait for D&D Beyond to confirm these changes."
             };

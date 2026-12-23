@@ -15,6 +15,9 @@ pub(super) struct Stats<'a> {
     pub conditions: Vec<String>,
     /// Why what is left can be older than the HP.
     pub rest_note: Option<String>,
+    /// The values that the DM changes here, and the HP where no line above has it.
+    pub values: Option<&'a Values>,
+    pub hp: Option<Hp>,
     pub room: Pixels,
     pub compact: bool,
 }
@@ -78,6 +81,14 @@ impl Stats<'_> {
             .child(right)
             .child(kit::markdown::select::end());
         kit::target(columns, format!("{}-stats", self.host.key())).into_any_element()
+    }
+
+    /// The value, which opens in its place where the DM can change it.
+    fn opens(&self, value: SheetValue, name: String, shown: impl IntoElement) -> AnyElement {
+        match self.values {
+            Some(values) => values.on(value, name, shown),
+            None => shown.into_any_element(),
+        }
     }
 
     fn id(&self, part: impl std::fmt::Display) -> ElementId {
@@ -215,6 +226,8 @@ impl Stats<'_> {
             Some(line(&mode, feet(stat.value)))
         });
         let inspired = ["No", "Yes"][usize::from(record.initial.inspiration)];
+        let inspired = kit::body_text(inspired);
+        let inspired = self.opens(SheetValue::Inspiration, "Change Inspiration".into(), inspired);
         let mut basics = vec![
             line("Initiative", signed(record, "initiative")),
             line("Speed", speed),
@@ -222,10 +235,12 @@ impl Stats<'_> {
         basics.extend(speeds);
         basics.extend([
             line("Proficiency", signed(record, "proficiency_bonus")),
-            line("Inspiration", inspired),
+            values("Inspiration", [inspired]).w_auto(),
         ]);
+        let life = self.hp.map(|hp| values("HP", [super::life(hp, self.values)]));
         let saves = self.death_saves.as_ref();
         let saves = saves.map(|saves| line("Death saves", saves));
+        let none = self.values.is_some() && self.conditions.is_empty();
         let condition =
             |line: &String| kit::text(Type::Small, colors().participant.condition, line.clone());
         let defenses = [
@@ -251,19 +266,32 @@ impl Stats<'_> {
         let mut known: Vec<_> = known.collect();
         known.sort_by_key(|(after, _)| *after);
         let known = known.into_iter().map(|(_, line)| line).collect();
+        let conditions = self.conditions.iter().map(condition);
+        let conditions = conditions.chain(none.then(|| line("Conditions", "None")));
+        let conditions: Vec<_> = conditions.collect();
+        let conditions = (!conditions.is_empty()).then(|| {
+            let lines = kit::v_flex().min_w_0().children(conditions);
+            self.opens(SheetValue::Conditions, "Change conditions".into(), lines)
+        });
         kit::v_flex()
             .mt(gap)
             .border_t(HAIRLINE_WIDTH)
             .border_color(colors().rule)
             .pt(XS)
+            .children(life)
+            .children(conditions)
+            .children(saves)
             .child(passive)
             .child(flow(basics))
-            .children(saves)
-            .children(self.conditions.iter().map(condition))
             .children(group("Resources left", self.resources()))
             .children(self.rest_note.clone().map(kit::help))
             .children(group("Defenses & senses", defenses.chain(senses).collect()))
             .children(group("Languages & proficiencies", known))
+    }
+
+    fn pool(&self, key: &str, pool: &Pool, shown: impl IntoElement) -> AnyElement {
+        let value = SheetValue::Pool(key.to_owned(), pool.name.clone());
+        self.opens(value, format!("Change {}", pool.name), shown)
     }
 
     fn resources(&self) -> Vec<gpui::Div> {
@@ -273,7 +301,8 @@ impl Stats<'_> {
         let slots: Vec<_> = slots
             .map(|(key, pool)| {
                 let level = pool.level.map_or_else(String::new, ordinal);
-                stat_block::slots(self.id(key), record, &level, (key, pool))
+                let slots = stat_block::slots(self.id(key), record, &level, (key, pool));
+                self.pool(key, pool, slots)
             })
             .collect();
         const SLOTS: &str = "Spell slots";
@@ -281,9 +310,8 @@ impl Stats<'_> {
             true => casts_from_slots(record).then(|| line(SLOTS, "not read from the sheet")),
             false => Some(values(SLOTS, slots)),
         };
-        let left = |name: &str, left, max| {
-            let row = kit::h_flex().gap(XS).child(label(name));
-            row.child(stat_block::left_of(left, max))
+        let left = |name: &str, left: AnyElement| {
+            kit::h_flex().gap(XS).child(label(name)).child(left)
         };
         let spent = &record.initial.hit_dice_spent;
         let level = record.character.level;
@@ -292,13 +320,26 @@ impl Stats<'_> {
             .fold(level, |left, used| left.saturating_sub(*used));
         let count = |n: u64| i64::try_from(n).unwrap_or(i64::MAX);
         let dice = (level > 0 && !spent.is_empty())
-            .then(|| left("Hit Dice", Some(count(unspent)), count(level)));
+            .then(|| stat_block::left_of(Some(count(unspent)), count(level)));
+        let dice = dice.map(|dice| left("Hit Dice", dice.into_any_element()));
         let pools = pools().filter(|(_, pool)| !stat_block::is_slot(pool));
         let pools = pools.map(|(key, pool)| {
             let now = record.initial.resources.get(key).copied();
-            left(&pool.name, now, pool.max)
+            let now = stat_block::left_of(now, pool.max);
+            left(&pool.name, self.pool(key, pool, now))
         });
-        slots.into_iter().chain(dice).chain(pools).collect()
+        let companions = array(&record.source.raw["creatures"]).iter();
+        let companions = companions.filter(|_| self.values.is_some());
+        let companions = companions.filter_map(|companion| {
+            let named = [&companion["name"], &companion["definition"]["name"]];
+            let name = named.map(text).into_iter().find(|name| !name.is_empty())?;
+            let hurt = companion["removedHitPoints"].as_i64().unwrap_or(0);
+            let value = SheetValue::Companion(companion["id"].as_u64()?);
+            let hurt = kit::body_text(format!("{hurt} damage taken"));
+            Some(left(name, self.opens(value, format!("Change {name}"), hurt)))
+        });
+        let facts = slots.into_iter().chain(dice).chain(pools);
+        facts.chain(companions).collect()
     }
 }
 

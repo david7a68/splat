@@ -65,6 +65,7 @@ pub struct Stepper {
     /// The reason why a number is wrong goes beside the field, in a row that cannot grow.
     beside: bool,
     on_escape: Option<super::OnAct>,
+    focus_selected: bool,
     step: i64,
     report: Option<Report>,
     /// The page hears each key, and keeps the words that are no number: these, or none.
@@ -89,6 +90,7 @@ impl Stepper {
             shown: Shown::Plain,
             beside: false,
             on_escape: None,
+            focus_selected: false,
             step: 1,
             report: None,
             kept: None,
@@ -105,6 +107,8 @@ impl Stepper {
         /// How much one press changes; 1 or more.
         step(i64),
         on_escape(fn()),
+        /// The number takes the keyboard in this frame, with its text selected.
+        focus_selected(bool),
     }
 
     pub fn on_enter_or_leave(
@@ -295,6 +299,7 @@ impl RenderOnce for Stepper {
             .warning(warning.clone())
             .width(field.well)
             .disabled(locked)
+            .focus_selected(field.focus_selected)
             .on_change(move |words, w, c| on_change(Edit::Type(words), w, c))
             .on_enter(move |w, c| enter(Edit::Accept, w, c))
             .on_blur(move |w, c| leave(Edit::Accept, w, c))

@@ -319,6 +319,7 @@ Read the part's doc comment and its callers. See
 | Jump to a section or search excerpt | [`note_outline`](../src/gui/kit/note_outline.rs) numbers repeated headings. `NoteHandle::show_passage` reveals and marks the destination. Use [`Markdown::excerpt`](../src/gui/kit/markdown/mod.rs) with an [`Excerpt`](../src/gui/kit/markdown/jump.rs) for a read-only note | Supply the byte range in the current document and keep each visit with its pane |
 | Scroll a passage under a fixed heading | [`scroll_column(…).fit().reading()`](../src/gui/kit/scroll.rs) keeps short text compact and gives long text the reader’s keys | Set the maximum height and supply the heading and text |
 | Measure text or an action | [`measure::width`](../src/gui/kit/measure.rs) uses the widest line when text includes a line break. [`Button::width`](../src/gui/kit/button.rs) and [`Link::width`](../src/gui/kit/link.rs) measure the configured control | Supply the type and words as drawn, or which actions to show |
+| Change a value where the page shows it | [`Value`](../src/gui/kit/value.rs) underlines the value and gives it a press. [`MenuButton::value`](../src/gui/kit/menu.rs) opens its numbers under it | Say what the press does. Say in the layer who holds the value when it cannot change now |
 | Edit a required number | [`Stepper::review`](../src/gui/kit/stepper.rs) keeps incomplete input in the same field while the DM corrects it. A new value replaces a valid number | Give the accepted value and any rejected words. Use `on_escape` when the form owns Escape |
 | Suggest a completion | [`MenuButton::in_field`](../src/gui/kit/menu.rs) puts a menu of names inside a text field | Which names fit and what a choice writes |
 | Send typing to a field from another control | [`TextField::focus_typed`](../src/gui/kit/field.rs) gives the field focus and lets it undo the edit | Which keys to send and the new value |
@@ -426,11 +427,12 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Physical roll (`field`) | `field::roll(id, typed, label)`, `field::roll_label(typed, automatic)` | Keep the action beside the field. Enter and Use roll record the typed result. Only an empty field permits a new roll |
 | Editor (`field`) | `TextEditor::new(id, value).placeholder(..).name(..).rows(n).indent(bool).mono().text_type(Type).fill().inset().read_only(..).focus(bool).handle(&EditorHandle).follow_links(from).on_note_link(f).on_change(f)` | Several lines that wrap. Choose `fill()` for a document or `inset()` to fill a card with `S` inside its edges. A press anywhere in its frame puts the caret in it. Its words are `Body` by default and `Mono` with `mono()`. With `follow_links(from)`, Ctrl+click (Cmd on a Mac) follows a link in the words: a note opens in Lookup, a web link in the browser. A link that names nothing and a dice link do nothing. A plain press only places the caret. `on_note_link(f)` opens a note link the caller's way |
 | Editor handle | `EditorHandle::new(placeholder, window, cx)`, `.words(cx)`, `.show_words(words, window, cx)`, `.caret(cx)`, `.set_caret(byte, cx)`, `.selection(cx)`, `.select(range, cx)`, `.focus(window, cx)`, `.bounds_at(byte, cx)` | An editor state that the page keeps, to read and place the caret and to write at it. `show_words` keeps the field's Undo history. `bounds_at` places a layer at a character |
-| Number (`stepper`) | `Stepper::new(id, name, value, range)`, then `.on_enter_or_leave(f)` or `.review(rejected, f)`; `.of(note).well(px).step(n).change().signed().beside().blocked(Option<reason>).on_escape(f)`; `stepper::well_for(window, digits)`, `stepper::digits(n)` | A change from the page replaces a valid number. The DM has `Decrease <name>`, a well to type in, `Increase <name>`. See [Editable numbers](#editable-numbers) |
+| Number (`stepper`) | `Stepper::new(id, name, value, range)`, then `.on_enter_or_leave(f)` or `.review(rejected, f)`; `.of(note).well(px).step(n).change().signed().beside().blocked(Option<reason>).on_escape(f).focus_selected(bool)`; `stepper::well_for(window, digits)`, `stepper::digits(n)` | A change from the page replaces a valid number. The DM has `Decrease <name>`, a well to type in, `Increase <name>`. See [Editable numbers](#editable-numbers) |
 | Checkbox (`checkbox`) | `Checkbox::new(id, label, checked).mixed(bool).name(words).hint(words).blocked(..).focus_handle(&FocusHandle).on_click(f)`, `Switch::new(id, label, on).blocked(..).on_click(f)` | Yes/no settings. `mixed` draws a dash and reports a mixed state. Words that wrap stay inside the press target. A line that cannot be chosen shows its words alone, muted, in `Small`, with no box |
 | Tabs (`tabs`) | `Segmented::new(id, options, chosen).small().width(px).on_select(\|&usize, window, cx\|)`, `.fit(room, window)` for tabs that share one line with another control in a narrow list: the row, or a drop-down when `room` is too small, `tabs::scope(element, row_id)`, `scope_with(element, "Context", row_id)` | Page tabs and small exclusive choices: words with an underline, no pill and no fill. Each segment is as wide as its words in their widest state (`Strong`), and its words start `S` from its left edge, so nothing moves when the choice changes. Tab stops once, on the chosen segment. When the choice changes, the keyboard goes to the segment that is chosen now, also when a narrow header draws the row as a drop-down. There, Left and Right choose the segment before or after and wrap. Ctrl+Tab and Ctrl+Shift+Tab step the row of the innermost tabs scope on the keyboard's path: give the narrowest element that holds the row and its page the scope. If a picker replaces the tabs, use `Segmented::in_menu` or register `tabs::menu_row` by count for a long list. A small exclusive choice gets no scope, because it heads nothing |
 | Menu (`menu`) | `MenuButton::new(id, Button)`, `::icon(id, IconButton)`, `::more(menu_id, trigger_id, subject)`, `::link(id, Link)`, `::status(id, StatusLink)`, then `.heading(words).item(MenuItem).items_when_open(f).match_width().in_field(TextField)`; `MenuItem::new(label)` or `::keyed(id, label)`, then `.icon(..).checked(bool).detail(words).key(words).rule_before().heading_before(words).blocked(Option<reason>).destructive().removal().on_click(f)` | `MenuItem::detail` is one muted `Small` line under the words that says what the choice is, read as part of its name; a blocked reason takes its place. `removal` puts the item last. `items_when_open` makes items from data only while the menu is open. When items need the app, build them when `is_open(window, cx)` is true. `match_width` makes the menu at least as wide as its button. See [Menus, drop-downs and choices](#menus-drop-downs-and-choices) |
-| Popover (`menu`) | `MenuButton::popover(id, Button, content)`, `MenuButton::details(id, StatusLink, make)` | Content in a raised layer under a button or a status. As it opens, its first Tab stop takes the keyboard. `menu::starts_at(&focus, window, cx)` names another stop. Down and Up move between its Tab stops and wrap; with no other stop, they scroll it by a line. Page Up, Page Down, Home and End scroll it. A text field and a key list keep their own keys. Escape closes it and gives the keyboard back to its button |
+| Value (`value`) | `Value::new(id, name, shown)`, then `.on_click(f)` | A value that a press changes. It keeps its look, with a line under its words, and it is at least 24 px high. `name` says what the press does (`Change HP`) |
+| Popover (`menu`) | `MenuButton::popover(id, Button, content)`, `MenuButton::details(id, StatusLink, make)`, `MenuButton::value(id, Value, make)` | Content in a raised layer under a button, a status or a value. As it opens, its first Tab stop takes the keyboard. `menu::starts_at(&focus, window, cx)` names another stop. `menu::takes_keyboard(window, cx)` is true once while the layer opens, for a field that takes the keyboard with its text selected (`Stepper::focus_selected`). Down and Up move between its Tab stops and wrap; with no other stop, they scroll it by a line. Page Up, Page Down, Home and End scroll it. A text field and a key list keep their own keys. Escape closes it and gives the keyboard back to its button |
 | Drop-down (`menu`) | `Dropdown::new(id, name, words, chosen)` or `Dropdown::keyed(id, name, rows, chosen)`, then `.placeholder(..).blocked(Option<reason>).blocked_choice(key, reason).group_at(n).command(MenuItem).trigger_label(key, label).one_line().small().width(px).density(..).focus(bool).on_select(\|&key, window, cx\|)` | Choose one value from a list that stays small (kinds, sides, a campaign's settings). Use fixed words as keys only for fixed app choices. For data, supply (key, words) pairs: the value, the keyboard and the press follow the key. Give equal package and campaign names distinct folder labels. A list that grows with the campaign uses `Picker`. The design lint counts each `Dropdown` whose choices come from data (`dropdown-from-data`): a new one is a reviewed raise that says what its list grows with. `small()` is for the rail's campaign switcher, which takes two lines, and with `one_line()` for the menus that say what a list shows |
 | Menu that code opens (`menu`) | `menu::open_popup(id, window, cx)`, then draw `LayerMenu::new(id).top(element).item(MenuItem)` or `menu::layer_for(&id, content, window, cx)` while `menu::is_open(&id, window, cx)`; `.at(point)` for a menu at the pointer; `menu::any_open`, `menu::close_open_popup` | A row's right-click menu, or a question after a roll. It has the kit's keys, outside press and Escape. `top` is a line over the choices |
 | Raised layer (`menu`, `layer`) | `raised()`; `layer::attach(container, &id, match_width, \|widest, tallest\| element)`, `layer::in_window(menu)`, `layer::column_menu(menu, columns)`, `layer::room_start(px)` / `room_end()` | `raised` is the surface of every layer over the page: the fill, the hairline, the corners and the large shadow. Use `menu::floating_bar()` for a toolbar that leaves F6 and Ctrl+Tab active. A layer stays between the sides of its pane; `in_window` lets it use the window. A part that owns a room other than `Pane` and `EdgeColumn` puts `room_start` and `room_end` around its children |
@@ -3875,7 +3877,7 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   Beyond cannot undo it. `Cancel` comes first. When what the rest would do changed under the question, ask again.
   When the rest cannot go any more, its reason takes the place of the question, with `Cancel` only. The reason
   goes when the rest can go again. One player's short rest also offers the choice of Hit Dice in Party. The
-  dice open on the Sync tab after the read that the tab waits for, unless the DM left the tab. With Combat sync
+  dice open on the sheet after the read that they wait for, unless the DM left the sheet. With Combat sync
   off the choice is off and says why. One player's rest goes to that sheet only and adds no event.
 - Block a rest with its reason during an open fight, while another rest waits for its answer, and when no sheet
   can take it. A party rest also needs players, a session in play and a readable Timeline.
@@ -3953,6 +3955,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   rest is off. The button to the sheets is `Connect D&D Beyond`, `Open Link and folder` or `Refresh party`; the
   last waits with the retry time after a failure. The state gives the connection, `Last read …` and the HP
   source in a fixed width, so a background read moves no control.
+  The switch works without a connection: the state then says `Sync on · Not connected`. When the open fight has its
+  own sync off, the state says `Party sync on. This fight: off`.
 - An empty party says `No characters yet` and offers `New character`, then the step to the sheets. Splat opens
   the last character of each campaign again on this computer. A linked character that the saved copy lacks
   keeps its place until the roster comes and says who left.
@@ -3969,7 +3973,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - The checks stay at the left in their own scroll: six rows of abilities with score, check and save, then the
   facts, with the skills in one list beside them. A check, save or skill is a `RollNumber`. Mark proficiency,
   expertise, half proficiency, advantage and disadvantage, with their full words for the keyboard and hover.
-- The facts start with the three passive scores, then initiative, speed, proficiency bonus and inspiration, then
+- The facts start with the HP (below 720 px it stands above the sheet), the conditions, or `Conditions: None`,
+  and the three passive scores, then initiative, speed, proficiency bonus and inspiration, then
   **Resources left**, the defenses and senses, and the languages and training. Short facts stand in one line that
   wraps. Death saves show at 0 HP or while one is marked, from the place that supplies the HP: the open fight or
   the sheet.
@@ -3977,8 +3982,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   filled for what is left, and the number (`3/4`). Say `not read from the sheet` when a class gives spells of a
   level and the sheet gives no slots. When a long rest in Splat gives the HP and the sheet does not know it, one
   line under the group gives the sheet's HP and says that such a rest fills only HP (`Party::rest_note`).
-- The tabs at the right are **Stat block**, **Equipment**, **Background** and **Sync**. Keep a text filter above
-  the scroll on Stat block and Equipment.
+- The tabs at the right are **Stat block**, **Equipment** and **Background**. The state of the sheet's sync
+  stands at the end of their row. Keep a text filter above the scroll on Stat block and Equipment.
 - **Stat block** has Actions, Spellcasting and Traits. It fills up to four columns of at least 360 px
   (`stat_block::columns`). From two columns Equipment stands beside them, and from four Background too; a page
   that stands there has no tab. A filter moves no column.
@@ -4032,14 +4037,25 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - The header's switch starts and stops sync for all linked sheets of the campaign on this computer. Each fight
   has its own setting. A stop with work outstanding asks first and names the characters: Splat keeps the
   changes, cancels a rest that has not gone, and asks about the values when sync starts again.
-- The Sync tab shows the read state, conflicts, hit points, `Rests and recovery`, then sections
-  for conditions, spell slots, limited uses, coins and items. A valid number goes when the DM presses Enter or
-  leaves the field; a wrong one stays with its correction. A slot, a use and a charge count what is left, as the
-  sheet beside them does. An unsent count keeps the number that the DM set and the limit of that moment, also in the
-  draft (`Count`).
-- With sync off, without a connection and before the first read, the tab shows the values of the last read with
-  its age and the step that lets the DM change them (`LastRead`). It has each pool of the sheet, also one that sync
-  cannot write. It leaves out a zero that says nothing.
+- The DM changes a value where it stands (`Values`, `kit::Value`): HP, conditions, Inspiration, slots, uses,
+  coins, the quantity and charges of an item, and a companion's damage. A press opens its numbers under it, with
+  the keyboard in the first and its text selected. A press on Inspiration changes it at once. What D&D Beyond
+  works out (maximum HP, AC, scores, Hit Dice) stays text. Lookup, the DM screen and the run's sheet show text.
+- Enter and leaving the field send a valid number, and a press outside leaves the field. Escape takes the typed
+  number back and closes the layer. A wrong number stays with its correction.
+- One function says who holds a value (`Party::hold`), and both the layer and the write ask it. The open fight
+  holds the HP, temporary HP, death saves and conditions of its members: the layer has `Open in the fight` and no
+  number. When nobody can change a value now, the layer gives the reason and one step (`Turn on Combat sync`,
+  `Connect D&D Beyond`). Such a value keeps its underline, because its press gives the reason.
+- After a fight or a long rest in Splat the page shows that HP, and the number starts from it. The sheet then
+  speaks for the one value that the DM sets. The others stay as they are.
+- A change has Undo. All the steps in one open layer are one act. An unsent change goes back here, a sent one goes
+  to D&D Beyond again. After a fight, Undo gives the sheet its own old value and the page the fight's. Undo refuses
+  when the value changed since then.
+- A slot, a use and a charge count what is left, as the sheet does. An unsent count keeps the number that the DM set
+  and the limit of that moment, also in the draft (`Count`).
+- The state of the sync in the tab row uses the run's words (`sync_status`). A press opens the read state, what
+  this sign-in or Splat cannot change, all conflicts, and the rests.
 - `Refresh party` reads the sheets and the open sheet's combat values. In the run, where the header has no such
   button, the panel has `Refresh sheet`.
 - A conflict shows both values with `Use D&D Beyond’s value` and `Send Splat’s value`, or
@@ -4055,7 +4071,7 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   repeat it.
 - Keep unsent values in a local draft with their campaign and character through a stop, a sign-out, a close and
   an unlinked campaign. `Unsent sheet changes` in the footer and the rail lists them with the step that each
-  needs, `Open Sync`, and `Discard`, which has Undo.
+  needs, `Open sheet`, and `Discard`, which has Undo.
 - Use the run's sync words on a card that needs attention (`sync_status`).
 
 ### Party inventory

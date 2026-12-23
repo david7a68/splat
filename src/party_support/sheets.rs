@@ -23,7 +23,7 @@ use std::time::Duration;
 use uuid::Uuid;
 #[path = "linked.rs"]
 mod linked;
-pub use linked::{PendingSheet, SheetOwner};
+pub use linked::{Hold, PendingSheet, SheetOwner, Wait};
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Tonight {
@@ -86,9 +86,27 @@ pub struct Party {
     pub sync_stopped: bool,
     pub by_hand: crate::members::ByHand,
     rested: BTreeMap<Uuid, Uuid>,
+    /// The members in the open fight, which holds their HP, death saves and conditions.
+    in_fight: BTreeSet<Uuid>,
+    /// The values that the DM set on the sheet after this fight or rest, so the sheet has them.
+    speaks: BTreeMap<(Uuid, Health), Stamp>,
+    editing: Option<linked::Editing>,
+    /// The HP that the next fight starts with changed.
+    carry_old: bool,
     /// Each member's place and id, by the id of its note.
     places: RefCell<memo::Memo<(memo::Revision, memo::Revision), Places>>,
 }
+
+/// The values that a fight and a rest hold too. Each has its own source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Health {
+    Hp,
+    Temp,
+    Death,
+}
+
+/// The rest and the fight that a member's HP comes from.
+type Stamp = (u64, Option<Uuid>);
 
 type Places = HashMap<Uuid, (usize, String)>;
 
@@ -184,6 +202,9 @@ impl Party {
             return false;
         }
         let rested = self.tick_combat(ctx, session, visible);
+        self.show_edits();
+        let moved = before != self.reader.revision.revision() && !self.speaks.is_empty();
+        let rested = std::mem::take(&mut self.carry_old) || moved || rested;
         if wake {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
@@ -212,7 +233,38 @@ impl Party {
             fights.retain(|id, fight| self.rested.get(id) != Some(&fight.0));
         }
         self.tonight.set(tonight);
-        self.tonight().map(Tonight::carry)
+        let mut carry = self.tonight()?.carry();
+        for id in self.reader.members.iter().map(|member| &member.id) {
+            let Some(record) = self.sheet(id) else {
+                continue;
+            };
+            let member = record.definition.splat_id;
+            if self.speaks(member, Health::Hp) || self.speaks(member, Health::Temp) {
+                let now = self.sheet_hp(&BTreeMap::new(), record);
+                carry.values.extend(now.hp.map(|hp| (member, (hp, now.temp))));
+            }
+        }
+        Some(carry)
+    }
+
+    /// Tells the party who is in the open fight.
+    pub fn follow_fight(&mut self, run: &BTreeMap<Uuid, FightRow>) {
+        if !self.in_fight.iter().eq(run.keys()) {
+            self.in_fight = run.keys().copied().collect();
+        }
+    }
+
+    /// What holds this member's HP tonight in place of the sheet.
+    fn stamp(&self, member: Uuid) -> Option<Stamp> {
+        let tonight = self.tonight()?;
+        let fight = tonight.fights.get(&member).map(|fight| fight.0);
+        (fight.is_some() || tonight.full).then_some((tonight.rest_order, fight))
+    }
+
+    /// The sheet has this value, because the DM set it there after the fight or the rest.
+    fn speaks(&self, member: Uuid, value: Health) -> bool {
+        let set = self.speaks.get(&(member, value)).copied();
+        set.is_some() && set == self.stamp(member)
     }
 
     pub fn tonight(&self) -> Option<&Tonight> {
@@ -226,7 +278,7 @@ impl Party {
     pub fn sheet(&self, id: &str) -> Option<&EntitySnapshot> {
         #[cfg(any(test, feature = "test-support"))]
         SHEETS_ASKED.set(SHEETS_ASKED.get() + 1);
-        self.reader.sheet(id)
+        self.with_edits(id).or_else(|| self.reader.sheet(id))
     }
 
     pub fn current_hp(
@@ -257,8 +309,17 @@ impl Party {
 
     pub fn sheet_hp(&self, run: &BTreeMap<Uuid, FightRow>, record: &EntitySnapshot) -> CurrentHp {
         let (id, hp) = (record.definition.splat_id, record.initial.hp);
-        let temp = record.initial.temporary_hp;
-        self.current_hp(run, id, record.stat("max_hp"), Some(hp), temp)
+        let (max, temp) = (record.stat("max_hp"), record.initial.temporary_hp);
+        let mut now = self.current_hp(run, id, max, Some(hp), temp);
+        if now.from != HpFrom::Fight {
+            if self.speaks(id, Health::Hp) {
+                (now.hp, now.from) = (Some(hp), HpFrom::Sheet);
+            }
+            if self.speaks(id, Health::Temp) {
+                now.temp = temp;
+            }
+        }
+        now
     }
 
     /// The sheet does not know the long rest that `sheet_hp` counts.
@@ -292,6 +353,9 @@ impl Party {
         let saves = match now.from {
             HpFrom::Fight => run.get(&record.definition.splat_id)?.death_saves,
             HpFrom::Sheet => (sheet.successes, sheet.failures),
+            _ if self.speaks(record.definition.splat_id, Health::Death) => {
+                (sheet.successes, sheet.failures)
+            }
             HpFrom::Tonight(_) | HpFrom::LongRest => return None,
         };
         overview_death_saves(now.hp, saves)
@@ -709,6 +773,8 @@ pub struct SheetEntry {
     pub level: Option<u64>,
     prepared: bool,
     pub attack: Option<usize>,
+    /// The item of the character's inventory that this is.
+    pub item: Option<u64>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -768,6 +834,7 @@ impl SheetEntry {
             level: None,
             prepared: false,
             attack: None,
+            item: None,
         }
     }
 
@@ -900,6 +967,7 @@ fn sheet_entry(page: usize, v: &Value, source: &str) -> Option<SheetEntry> {
         entry.body = SheetBody::Spell(Arc::new(sheet_spell(v, def)));
     } else {
         if page == 3 {
+            entry.item = v["definition"].is_object().then(|| v["id"].as_u64()).flatten();
             let worn = v["equipped"] == true;
             meta.push(format!("Qty {}", v["quantity"].as_u64().unwrap_or(1)));
             meta.push(if worn { "Equipped" } else { "Carried" }.into());

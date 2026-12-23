@@ -137,11 +137,11 @@ fn a_step_changes_one_value_and_keeps_to_its_range() {
     let exhaustion = editor.exhaustion.clone().unwrap();
     sync.step(&exhaustion, 9);
     assert_eq!(sync.values()["conditions"]["4"], 6);
-    sync.set_condition(4, false);
+    sync.set(&Field::Condition(4, ""), 0);
     assert!(sync.values()["conditions"].get("4").is_none());
-    sync.set_condition(1, true);
+    sync.set(&Field::Condition(1, ""), 1);
     assert!(sync.values()["conditions"].get("1").is_some());
-    sync.set_inspiration(false);
+    sync.set(&Field::Inspiration, 0);
     assert_eq!(sync.values()["inspiration"]["inspiration"], false);
 }
 
@@ -151,8 +151,8 @@ fn a_read_only_sheet_changes_nothing() {
     let editor = sync.editor().unwrap();
     assert_eq!(sync.edit_blocker("hp"), Some(READ_ONLY));
     sync.step(&life_step(&editor, "Current HP"), 10);
-    sync.set_inspiration(false);
-    sync.set_condition(1, true);
+    sync.set(&Field::Inspiration, 0);
+    sync.set(&Field::Condition(1, ""), 1);
     assert!(!sync.dirty());
     sync.open_rest(true);
     assert!(sync.form.is_none());
