@@ -206,7 +206,7 @@ impl<'a> Sheet<'a> {
                 link: chip.link,
                 occurrence: chip.spell_occurrence,
                 ctx: Some(&self.root.ctx),
-                source: &RollSource::sheet(self.record),
+                source: &RollSource::text(&self.record.definition.splat_name),
             };
             return action_tile::tile(id, roll).into_any_element();
         }
@@ -337,7 +337,7 @@ impl<'a> Sheet<'a> {
         let Spell { key, facts, .. } = spell;
         let name = &spell.entry.name;
         let mut view = plain::spell_tile(name, &facts, spell.display);
-        let source = RollSource::sheet(self.record);
+        let source = RollSource::text(&self.record.definition.splat_name);
         let roll = spell.attack.and_then(|attack| {
             let (chip, tile) = (attack.chip, attack.view);
             if chip.can_preview() && !matches!(self.host, Host::Run) {

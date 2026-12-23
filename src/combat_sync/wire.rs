@@ -1,6 +1,6 @@
 //! What combat sync says to D&D Beyond: absolute values under source identities, each write
 //! confirmed by a fresh read of the sheet.
-use super::{SheetAction, SheetEdits};
+use super::SheetAction;
 use crate::auth::Session;
 use reqwest::{Method, blocking::Client};
 use serde_json::{Map, Value, json};
@@ -21,6 +21,31 @@ pub(super) const COINS: [(&str, &str, &str); 5] = [
     ("cp", "copper", "Copper"),
 ];
 pub(super) type Groups = BTreeMap<String, Value>;
+/// The counts that Splat set, by group and field.
+pub(super) type Counts = BTreeMap<String, BTreeMap<String, Count>>;
+
+/// A count as it was set: what is left of `most`, or what is spent when no limit was known.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(super) struct Count {
+    pub number: i64,
+    pub most: Option<i64>,
+}
+
+impl Count {
+    pub fn of(spent: i64, most: Option<i64>) -> Self {
+        // A sheet can say that more is gone than there is.
+        let number = most.map_or(spent, |most| (most - spent).max(0));
+        Self { number, most }
+    }
+
+    /// What D&D Beyond gets for this count when the sheet has this limit.
+    pub fn spent(self, most: Option<i64>) -> i64 {
+        match (self.most, most.or(self.most)) {
+            (Some(_), Some(most)) => (most - self.number).max(0),
+            _ => self.number,
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct HitDice {
@@ -144,6 +169,78 @@ impl Remote {
             }
         }
         Ok(sheet)
+    }
+
+    /// The most of a thing that the sheet counts by what is gone.
+    pub fn most(&self, key: &str, field: &str) -> Option<i64> {
+        let pool = |name: String| {
+            let record = self.record.as_ref()?;
+            record.definition.splat_resources.get(&name)
+        };
+        let level = field.trim_start_matches("level");
+        let pool = match (key, field) {
+            _ if !counted(key, field) => return None,
+            ("hp", _) => return Some(self.max_hp).filter(|max| *max > 0),
+            ("slots", _) => pool(format!("spell_slots_{level}")),
+            ("pact", _) => pool(format!("pact_slots_{level}")),
+            (_, "uses") => {
+                let feature = pool(format!("feature_{}", key.rsplit('/').next()?));
+                feature.filter(|pool| self.labels.get(key) == Some(&pool.name))
+            }
+            _ => None,
+        };
+        pool.map(|pool| pool.max)
+            .or_else(|| self.limits.get(key).copied())
+    }
+
+    /// The counts that were set against another limit than the sheet has now. A known limit and an
+    /// unknown one differ too.
+    fn moved<'a>(&self, key: &str, counts: &'a Counts) -> impl Iterator<Item = &'a String> {
+        let counts = counts.get(key).into_iter().flatten();
+        let moved = counts.filter(move |(field, count)| count.most != self.most(key, field));
+        moved.map(|(field, _)| field)
+    }
+
+    pub fn moved_limit(&self, key: &str, counts: &Counts) -> bool {
+        self.moved(key, counts).next().is_some()
+    }
+
+    /// The counts of a new value of a group, set on this read. One that stays as it was is not set.
+    pub fn counts(
+        &self,
+        key: &str,
+        value: &Value,
+        before: Option<&Value>,
+    ) -> BTreeMap<String, Count> {
+        let fields = value.as_object().into_iter().flatten();
+        let new = fields.filter(|(field, spent)| {
+            counted(key, field) && before.and_then(|before| before.get(*field)) != Some(*spent)
+        });
+        new.filter_map(|(field, spent)| {
+            let count = Count::of(spent.as_i64()?, self.most(key, field));
+            Some((field.clone(), count))
+        })
+        .collect()
+    }
+
+    /// The count that Splat set, else the one of this value.
+    pub fn count(&self, key: &str, field: &str, value: &Value, counts: &Counts) -> Count {
+        let own = counts.get(key).and_then(|counts| counts.get(field));
+        let spent = || value.as_i64().unwrap_or(0);
+        own.copied()
+            .unwrap_or_else(|| Count::of(spent(), self.most(key, field)))
+    }
+
+    /// `3 of 4 left`, and without a limit `1 spent`. A count against another limit is `3 left`.
+    fn left(&self, key: &str, field: &str, value: &Value, counts: &Counts) -> String {
+        let count = self.count(key, field, value, counts);
+        match count.most {
+            None => format!("{} spent", count.number),
+            Some(most) if count.most == self.most(key, field) => {
+                format!("{} of {most} left", count.number)
+            }
+            Some(_) => format!("{} left", count.number),
+        }
     }
 
     fn limited_uses(&mut self, value: &Value) {
@@ -288,6 +385,14 @@ impl Remote {
             ..self.put(route, body, Value::Null)
         })
     }
+}
+
+/// The sheet counts this by what is gone. The DM reads and sets what is left.
+pub(super) fn counted(key: &str, field: &str) -> bool {
+    matches!(
+        (key, field),
+        ("hp", "removedHitPoints") | ("slots" | "pact", _) | (_, "uses" | "charges")
+    )
 }
 
 fn count(value: &Value) -> Option<i64> {
@@ -452,9 +557,12 @@ impl Transport for Live {
     }
 }
 
+#[derive(Default)]
 pub(super) struct Outcome {
     pub remote: Remote,
     pub blocked: BTreeMap<String, String>,
+    /// The sheet showed these values of Splat after the write.
+    pub taken: BTreeSet<String>,
 }
 
 /// The groups a read may write: changed here, not blocked, and on a sheet this sign-in edits.
@@ -475,18 +583,20 @@ pub(super) fn outbound<'a>(
 pub(super) fn exchange(
     transport: &mut impl Transport,
     baseline: Option<&Remote>,
-    desired: &Groups,
+    (desired, counts): (&Groups, &Counts),
     blocked: &BTreeSet<String>,
     read_only: bool,
 ) -> Result<Outcome, String> {
     let mut remote = transport.read()?;
     let mut problems = BTreeMap::new();
+    let mut taken = BTreeSet::new();
     for (baseline, key, target) in outbound(baseline, desired, blocked, read_only) {
         let now = remote.groups.get(key);
-        if now == Some(target) {
+        let moved = remote.moved_limit(key, counts);
+        if now == Some(target) && !moved {
             continue;
         }
-        if now != baseline.groups.get(key) || (key == "hp" && baseline.max_hp != remote.max_hp) {
+        if now != baseline.groups.get(key) || moved {
             let why = "Changed on D&D Beyond since your edit. Choose which values to keep.";
             problems.insert(key.clone(), why.to_owned());
             continue;
@@ -499,6 +609,7 @@ pub(super) fn exchange(
                 problems.insert(key.clone(), why);
             }
             Ok(changes) => {
+                taken.insert(key.clone());
                 for change in changes {
                     let sent = transport.write(&change);
                     remote = transport.read()?;
@@ -507,6 +618,7 @@ pub(super) fn exchange(
                             "The sheet does not show this change. Check it before you try again."
                                 .into()
                         });
+                        taken.remove(key);
                         problems.insert(key.clone(), why);
                         break;
                     }
@@ -517,6 +629,7 @@ pub(super) fn exchange(
     Ok(Outcome {
         remote,
         blocked: problems,
+        taken,
     })
 }
 
@@ -548,7 +661,7 @@ pub(super) fn act(
     };
     let outcome = Outcome {
         remote,
-        blocked: BTreeMap::new(),
+        ..Outcome::default()
     };
     Ok((outcome, taken))
 }
@@ -558,6 +671,7 @@ pub(super) type Reply = Result<(Outcome, Option<Result<SheetAction, String>>), S
 pub(super) struct Exchange {
     pub baseline: Option<Remote>,
     pub desired: Groups,
+    pub counts: Counts,
     pub blocked: BTreeSet<String>,
     pub read_only: bool,
     pub action: Option<SheetAction>,
@@ -570,7 +684,8 @@ impl Exchange {
             return Ok((outcome, Some(taken.map(|()| action))));
         }
         let baseline = self.baseline.as_ref();
-        let outcome = exchange(wire, baseline, &self.desired, &self.blocked, self.read_only)?;
+        let values = (&self.desired, &self.counts);
+        let outcome = exchange(wire, baseline, values, &self.blocked, self.read_only)?;
         Ok((outcome, None))
     }
 
@@ -687,26 +802,7 @@ pub(super) fn sent_once(answer: Result<(Outcome, Result<(), String>), String>) -
     }
 }
 
-impl SheetEdits {
-    pub(crate) fn descriptions(&self) -> Vec<String> {
-        self.values
-            .iter()
-            .map(|(key, value)| {
-                let label = self
-                    .names
-                    .get(key)
-                    .map_or_else(|| group_label(key), String::as_str);
-                format!("{label}: {}", describe(key, Some(value), self.max_hp))
-            })
-            .collect()
-    }
-}
-
-pub(super) fn current_hp(hp: &Value, max_hp: i64) -> i64 {
-    (max_hp - hp["removedHitPoints"].as_i64().unwrap_or(0)).max(0)
-}
-
-pub(super) fn describe(key: &str, value: Option<&Value>, max_hp: i64) -> String {
+fn describe(sheet: &Remote, key: &str, value: Option<&Value>, counts: &Counts) -> String {
     let Some(value) = value else {
         return "Unavailable".into();
     };
@@ -716,11 +812,15 @@ pub(super) fn describe(key: &str, value: Option<&Value>, max_hp: i64) -> String 
         words => words.join(", "),
     };
     match key {
-        "hp" => format!(
-            "{} HP, {} temporary HP",
-            super::fraction(current_hp(value, max_hp), max_hp),
-            value["temporaryHitPoints"]
-        ),
+        "hp" => {
+            let field = "removedHitPoints";
+            let count = sheet.count(key, field, &value[field], counts);
+            let hp = match count.most.filter(|most| *most == sheet.max_hp) {
+                Some(most) => super::fraction(count.number, most),
+                None => count.number.to_string(),
+            };
+            format!("{hp} HP, {} temporary HP", value["temporaryHitPoints"])
+        }
         "death" => format!(
             "{} successes, {} failures",
             value["successCount"], value["failCount"]
@@ -736,8 +836,9 @@ pub(super) fn describe(key: &str, value: Option<&Value>, max_hp: i64) -> String 
         ),
         "slots" | "pact" => joined(
             fields()
-                .map(|(level, count)| {
-                    format!("Level {}: {count} spent", level.trim_start_matches("level"))
+                .map(|(field, spent)| {
+                    let level = field.trim_start_matches("level");
+                    format!("Level {level}: {}", sheet.left(key, field, spent, counts))
                 })
                 .collect(),
         ),
@@ -754,34 +855,50 @@ pub(super) fn describe(key: &str, value: Option<&Value>, max_hp: i64) -> String 
                 .collect(),
         ),
         key if key.starts_with("item/") => match value.get("charges") {
-            Some(charges) => format!("Quantity {}, {charges} charges spent", value["quantity"]),
+            Some(spent) => {
+                let left = sheet.left(key, "charges", spent, counts);
+                format!("Quantity {}, charges {left}", value["quantity"])
+            }
             None => format!("Quantity {}", value["quantity"]),
         },
         key if key.starts_with("creature/") => format!(
             "{} damage taken, {} temporary HP",
             value["removedHitPoints"], value["temporaryHitPoints"]
         ),
-        _ => format!("{} uses spent", value["uses"]),
+        _ => sheet.left(key, "uses", &value["uses"], counts),
     }
 }
 
-/// `describe` for one side of a conflict: of slots and coins, only the ones that differ.
+/// Splat's side of a difference and the sheet's. Of slots and coins, both have the same fields:
+/// each one with another value, and each count that was set against another limit. An Undo puts
+/// Splat's side back alone. Then nothing says which fields differ, so all of them stay.
 pub(super) fn describe_change(
+    sheet: &Remote,
     key: &str,
-    value: Option<&Value>,
-    other: Option<&Value>,
-    max_hp: i64,
-) -> String {
-    if matches!(key, "slots" | "pact" | "currency")
-        && let (Some(Value::Object(fields)), Some(other)) = (value, other)
-    {
-        let mut changed = fields.clone();
-        changed.retain(|field, count| other.get(field) != Some(count));
-        if !changed.is_empty() {
-            return describe(key, Some(&changed.into()), max_hp);
+    (splat, beyond): (Option<&Value>, Option<&Value>),
+    counts: &Counts,
+) -> [String; 2] {
+    let parts = matches!(key, "slots" | "pact" | "currency");
+    let asked: BTreeSet<&String> = match (splat, beyond) {
+        (Some(Value::Object(splat)), Some(beyond)) if parts => {
+            let other = splat
+                .iter()
+                .filter(|(at, value)| beyond.get(*at) != Some(*value));
+            let other = other.map(|(field, _)| field);
+            other.chain(sheet.moved(key, counts)).collect()
         }
-    }
-    describe(key, value, max_hp)
+        _ => BTreeSet::new(),
+    };
+    let side = |value: Option<&Value>, counts: &Counts| {
+        let mut value = value.cloned();
+        if !asked.is_empty()
+            && let Some(Value::Object(fields)) = &mut value
+        {
+            fields.retain(|field, _| asked.contains(field));
+        }
+        describe(sheet, key, value.as_ref(), counts)
+    };
+    [side(splat, counts), side(beyond, &Counts::new())]
 }
 
 pub(super) fn group_label(key: &str) -> &str {

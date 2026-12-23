@@ -90,7 +90,7 @@ struct Splat {
     party_sheet_open: bool,
     touchpad_speed: touchpad::TouchpadSpeed,
     shown_page: Page,
-    rail_preview: Option<(Option<Uuid>, rolls::RailPreview)>,
+    rail_preview: Option<(Option<Uuid>, rolls::NumberPreview)>,
     /// Notes closed for Lookup. They come back when it closes.
     notes_gave_way: bool,
     close_state: CloseState,
@@ -827,21 +827,7 @@ impl Splat {
     }
 
     fn number_preview(&self) -> Option<&rolls::NumberPreview> {
-        match &self.rail_preview.as_ref()?.1 {
-            rolls::RailPreview::Number(roll) => Some(roll),
-            rolls::RailPreview::SelectedSheet => None,
-        }
-    }
-
-    fn selected_record(&self) -> Option<&character::EntitySnapshot> {
-        self.party.sheet(self.party.selected_sheet()?)
-    }
-
-    fn rail_roll(&self, ctx: &StateContext) -> Option<rolls::NumberPreview> {
-        self.rail_preview.as_ref()?;
-        self.number_preview()
-            .cloned()
-            .or_else(|| rolls::RollSource::sheet_preview(ctx, self.selected_record()?))
+        Some(&self.rail_preview.as_ref()?.1)
     }
 
     /// A participant's own numbers use the run's dice and Log. Other rolls are previews.
@@ -862,10 +848,7 @@ impl Splat {
                 run.roll_link(ask);
                 None
             }
-            None => {
-                let selected = self.selected_record().map(|r| r.definition.splat_id);
-                rolls::preview(ctx, &ask, selected).map(|result| (campaign, result))
-            }
+            None => rolls::preview(ctx, &ask).map(|result| (campaign, result)),
         };
     }
 

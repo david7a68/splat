@@ -98,9 +98,20 @@ impl Shell {
     }
 
     #[track_caller]
-    fn expect_in_note(&mut self, part: &str, reason: &str) {
+    pub(crate) fn expect_in_note(&mut self, part: &str, reason: &str) {
         let note = note_words(self);
         assert!(note.contains(part), "{reason}: {part:?} in {note:?}");
+    }
+
+    /// The name that the Current section tile paints as its title.
+    #[track_caller]
+    pub(crate) fn section_title(&mut self) -> String {
+        let tile = self.expect_bounds("tile Current section", "the tile");
+        let title = self.expect_unclipped("tab Current section");
+        assert!(tile.contains(&title.center()), "in its own tile");
+        let words = self.texts().into_iter();
+        let words = words.filter(|(_, at)| title.contains(&at.center()));
+        words.map(|(words, _)| words).collect()
     }
 
     #[track_caller]
@@ -3421,8 +3432,9 @@ fn resume_play_waits_for_the_dm() {
     let path = session_file(&mut shell);
     let words = "## Wharf\n\nThe anchor.\n\n## Ferry\n\nThe boat.\n";
     set_note(&mut shell, words);
-    shell.click_through(&["Play session", "id:play-current", "Ferry"]);
+    shell.click("Play session");
     add_current_scene(&mut shell);
+    shell.choose_menu("Sections", "Ferry");
     shell.expect_contains("The boat.");
     shell.click("Prep");
     new_session(&mut shell, "The landing");
@@ -3472,7 +3484,8 @@ fn resume_play_waits_for_the_dm() {
     shell.click_through(&["Play session", "id:play-question-play"]);
     let mut shell = shell.reopen(name);
     shell.click("DM screen");
-    shell.click_through(&[resume, "id:play-current", "Ferry"]);
+    shell.click(resume);
+    shell.choose_menu("Sections", "Ferry");
     let mut shell = shell.reopen(name);
     shell.click("DM screen");
     shell.expect_words("Last played");
@@ -3495,7 +3508,7 @@ fn resume_play_waits_for_the_dm() {
         "More actions for this session",
         "Switch play to this session",
     );
-    shell.click_through(&["id:play-current", "Ferry"]);
+    shell.choose_menu("Sections", "Ferry");
     let mut shell = shell.reopen(name);
     shell.click("DM screen");
     shell.click(resume);
@@ -3754,12 +3767,10 @@ fn resume_play_respects_the_fight_and_the_recording() {
     shell.expect_no_target("Resume session", "the other campaign has no offer");
     campaign(&mut shell, first);
     shell.expect_words("Last played");
-    let bar = shell.expect_unclipped("Session 1: Ferry").bottom();
-    let twice = shell
-        .texts()
-        .into_iter()
-        .any(|(words, at)| words == "Session 1: Ferry" && at.top() < bar);
-    assert!(!twice, "the title is said once");
+    let bar = shell.expect_unclipped("Resume session").bottom();
+    let texts = shell.texts().into_iter();
+    let named = texts.filter(|(words, at)| words == "Session 1: Ferry" && at.top() < bar);
+    assert_eq!(named.count(), 1, "the bar has the name of the session once");
     shell.open_session(station);
     shell.update_app(|app| app.processing.simulate_input("table.mic"));
     shell.click_through(&["Session", "Record", "Start recording"]);

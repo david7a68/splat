@@ -1,6 +1,7 @@
 //! The DM screen's keys, in Play and in Arrange.
 use super::{TabKey, tile, tiles};
 use crate::gui::kit::{Chord, KeyRow, key_table::Section};
+use crate::gui::pages::sessions::planner::Step;
 use crate::gui::{SplatRoot, kit};
 use crate::screen::{ShownGrid, Tile, TileKey};
 use gpui::{Context, KeyDownEvent, Window};
@@ -9,6 +10,7 @@ use gpui::{Context, KeyDownEvent, Window};
 pub(crate) enum Act {
     Tile,
     WriteNotes,
+    Section(Step),
     NextGrid,
     PreviousGrid,
     Pan,
@@ -23,6 +25,16 @@ pub(crate) const KEYS: &[KeyRow<Act>] = &[
         Act::WriteNotes,
         &[Chord::CtrlShift("j")],
         "Write at the end of What happened",
+    ),
+    KeyRow::new(
+        Act::Section(Step::Previous),
+        &[Chord::CtrlShift("pageup")],
+        "Previous section of play",
+    ),
+    KeyRow::new(
+        Act::Section(Step::Next),
+        &[Chord::CtrlShift("pagedown")],
+        "Next section of play",
     ),
     KeyRow::new(Act::Tile, &[Chord::AltDigit], "Go to tile N"),
     KeyRow::new(Act::NextGrid, &[Chord::Ctrl("pagedown")], "Next grid"),
@@ -64,7 +76,7 @@ pub(crate) const TILE_KEYS: &[KeyRow<Act>] = &[
     KeyRow::new(
         Act::InTile,
         &[Chord::Plain("enter")],
-        "Use a row, edit a section or open the fight",
+        "Use a row, edit a section, or open the fight or the note in play",
     ),
     KeyRow::new(
         Act::InTile,
@@ -136,6 +148,12 @@ pub(crate) fn key_down(
     let took = match act.filter(|_| !m.function) {
         Some(Act::WriteNotes) => {
             !arranging && tiles::section::write_notes(root, &shown, window, cx)
+        }
+        Some(Act::Section(step)) => {
+            if !arranging {
+                tiles::current::step(root, &shown, step, window, cx);
+            }
+            !arranging
         }
         Some(Act::Tile) => {
             if let Some((key, _)) = shown.tiles().get(number) {

@@ -243,20 +243,20 @@ a house rule note in play cannot be read. Otherwise show the Due count in the ic
 hint. The count is a separate button, `First due notice`. Press it to show the first notice.
 The Trackers label opens or closes the panel, as Ctrl+T does, even when a notice is due.
 
-On a Party sheet, show the latest check or attack in the space for the class line.
-In the rail, follow the selected character until another reader roll or a
-change of page or campaign. Keep each character’s result with that sheet. In other readers outside a fight,
-show the dice and total beside
-the pressed number until the next press. Keep the number under the pointer or keyboard in place.
+In a reader or on a Party sheet, outside a fight, show the total with its dice beside
+the pressed number until the next press (`13 to hit · d20 7 + 6`). An action tile on a sheet does the same.
+The answer belongs to its roll: when a read of the sheet puts another number there, the answer goes. It can cover
+another number. A press on it takes it away and rolls nothing.
+Keep the control under the pointer or keyboard in place.
 Keep the result in the rail’s status area. Name the entry with `Roll`. Let the name wrap and
 include it in the hint. Below the name,
 show the total and what it was for, and open the full roll on a click or Enter. The result belongs
 to the last press on this page. It ends on the next reader number roll, or a change
 of page or campaign. Use the current entry, the note’s file name or `Note` for unnamed text.
-An action shows its last roll at the right end of its first line, for that file or linked character in
-this window and campaign. Library, Lookup and pinned readers share the result for the same file. A new roll
-from its text or numbers replaces only that result. Show it at an action only while the roll definition
-matches. A roll of another character than the one selected on Party keeps its own words in the rail. Only the participant’s Run controls write to the fight’s Log.
+An action shows its last roll at the right end of its first line, for that file in this window and
+campaign. Library, Lookup and pinned readers share the result for the same file. A new roll from its
+text or numbers replaces only that result. Show it at an action only while the roll definition matches.
+The rail names whose roll it is. Only the participant’s Run controls write to the fight’s Log.
 
 No rail target moves when a fight opens, pauses or ends. `DM screen` comes first and `Encounters` second.
 Encounters stays selected in the list, builder, initiative setup, live fight and results. From a fight,
@@ -409,7 +409,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | --- | --- | --- |
 | Action handler | `on_act(cx, change)`, `clicked(cx, change)`, `on_edit(cx, change)`, `on_window_act(cx, act)` | Use `on_act` for Enter or Escape, `clicked` for a button and `on_edit` for a value. Each requests a frame. Use `on_window_act` to move focus or handle a key that can do nothing. Its handler calls `cx.notify()` when needed |
 | Results (`acts`) | `acts(id, acts, cx, world, store)`, `acts::guarded(…, Guard { blocked, allow })` | The lines of an `Acts` store. `guarded` also blocks each Undo, or leaves out some objects. See [Messages and results](#messages-and-results) |
-| Save row (`acts`) | `SaveBar::new(id, label, &Save).key(bool).local_draft().on_save(f).on_discard(f).on_cancel(f)` | The state, Discard or Cancel, and Save. See [The save row](#the-save-row) |
+| Save row (`acts`) | `SaveBar::new(id, label, &Save).key(bool).local_draft().steady(bool).on_save(f).on_discard(f).on_cancel(f)` | The state, Discard or Cancel, and Save. See [The save row](#the-save-row) |
 | Text (`text`) | `text(Type, Hsla, words)`, `body_text(words)`, `secondary_text(words)`, `text::one_line(Type, Hsla, words)`, `text::lines(Type, Hsla, words, n)`, `text::path_line(Type, Hsla, path)`, `text::with_strong(words, ranges)`, `text::run_in(name, note, words)`, `text::parted(Type, Hsla, words, parts)`, `marked(Type, Hsla, words, terms)`, `icon(glyph, Type, Hsla)`, `rule()`, `gap(px)` | `lines` cuts the last line with `…`. `path_line` cuts a path at its start. `run_in` starts a text with its strong name, as a book prints a trait. `parted` gives parts of a line their own look. `marked` shows each search term as typed. It also marks each word in a term, because the search finds those words apart: `ferry-man` marks `ferry man` and `ferry` alone. It leaves out a word of one letter and the words of a term with a space. A session row opens at the first word of the search that its title and date do not hold |
 | Headings (`text`) | `group_heading(title, count, first)`, `text::group_label(words, count)`, `label(words, count)`, `heading(Type, title, first)`, `ruled_heading(title, first)`, `text::stat_heading(title)` | Use `group_heading` for a group, `group_label` on an existing line and `label` for compact captions and column headings in tracked capitals. `heading` takes the rank: `Section`, `Heading` for a panel or `Display` for an object’s name |
 | Measure (`measure`) | `measure::width(window, Type, words)`, `exact_width(window, Type, words)`, `icon_width(window, Type, glyph)`, `digit_width(window, Type)` | The widest line before wrapping |
@@ -425,7 +425,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Physical roll (`field`) | `field::roll(id, typed, label)`, `field::roll_label(typed, automatic)` | Keep the action beside the field. Enter and Use roll record the typed result. Only an empty field permits a new roll |
 | Editor (`field`) | `TextEditor::new(id, value).placeholder(..).name(..).rows(n).indent(bool).mono().text_type(Type).fill().read_only(..).focus(bool).handle(&EditorHandle).follow_links(from).on_note_link(f).on_change(f)` | Several lines that wrap. A press anywhere in its frame puts the caret in it. Its words are `Body` by default and `Mono` with `mono()`. With `follow_links(from)`, Ctrl+click (Cmd on a Mac) follows a link in the words: a note opens in Lookup, a web link in the browser. A link that names nothing and a dice link do nothing. A plain press only places the caret. `on_note_link(f)` opens a note link the caller's way |
 | Editor handle | `EditorHandle::new(placeholder, window, cx)`, `.words(cx)`, `.show_words(words, window, cx)`, `.caret(cx)`, `.set_caret(byte, cx)`, `.selection(cx)`, `.select(range, cx)`, `.focus(window, cx)`, `.bounds_at(byte, cx)` | An editor state that the page keeps, to read and place the caret and to write at it. `show_words` keeps the field's Undo history. `bounds_at` places a layer at a character |
-| Number (`stepper`) | `Stepper::new(id, name, value, range)`, then `.on_enter_or_leave(f)` or `.review(rejected, f)`; `.well(px).step(n).change().signed().beside().blocked(Option<reason>).on_escape(f)`; `stepper::well_for(window, digits)`, `stepper::digits(n)` | A change from the page replaces a valid number. The DM has `Decrease <name>`, a well to type in, `Increase <name>`. See [Editable numbers](#editable-numbers) |
+| Number (`stepper`) | `Stepper::new(id, name, value, range)`, then `.on_enter_or_leave(f)` or `.review(rejected, f)`; `.of(note).well(px).step(n).change().signed().beside().blocked(Option<reason>).on_escape(f)`; `stepper::well_for(window, digits)`, `stepper::digits(n)` | A change from the page replaces a valid number. The DM has `Decrease <name>`, a well to type in, `Increase <name>`. See [Editable numbers](#editable-numbers) |
 | Checkbox (`checkbox`) | `Checkbox::new(id, label, checked).mixed(bool).name(words).hint(words).blocked(..).focus_handle(&FocusHandle).on_click(f)`, `Switch::new(id, label, on).blocked(..).on_click(f)` | Yes/no settings. `mixed` draws a dash and reports a mixed state. Words that wrap stay inside the press target. A line that cannot be chosen shows its words alone, muted, in `Small`, with no box |
 | Tabs (`tabs`) | `Segmented::new(id, options, chosen).small().width(px).on_select(\|&usize, window, cx\|)`, `.fit(room, window)` for tabs that share one line with another control in a narrow list: the row, or a drop-down when `room` is too small, `tabs::scope(element, row_id)`, `scope_with(element, "Context", row_id)` | Page tabs and small exclusive choices: words with an underline, no pill and no fill. Each segment is as wide as its words in their widest state (`Strong`), and its words start `S` from its left edge, so nothing moves when the choice changes. Tab stops once, on the chosen segment. When the choice changes, the keyboard goes to the segment that is chosen now, also when a narrow header draws the row as a drop-down. There, Left and Right choose the segment before or after and wrap. Ctrl+Tab and Ctrl+Shift+Tab step the row of the innermost tabs scope on the keyboard's path: give the narrowest element that holds the row and its page the scope. If a picker replaces the tabs, use `Segmented::in_menu` or register `tabs::menu_row` by count for a long list. A small exclusive choice gets no scope, because it heads nothing |
 | Menu (`menu`) | `MenuButton::new(id, Button)`, `::icon(id, IconButton)`, `::more(menu_id, trigger_id, subject)`, `::link(id, Link)`, `::status(id, StatusLink)`, then `.heading(words).item(MenuItem).items_when_open(f).match_width().in_field(TextField)`; `MenuItem::new(label)` or `::keyed(id, label)`, then `.icon(..).checked(bool).detail(words).key(words).rule_before().heading_before(words).blocked(Option<reason>).destructive().removal().on_click(f)` | `MenuItem::detail` is one muted `Small` line under the words that says what the choice is, read as part of its name; a blocked reason takes its place. `removal` puts the item last. `items_when_open` makes items from data only while the menu is open. `match_width` makes the menu at least as wide as its button. See [Menus, drop-downs and choices](#menus-drop-downs-and-choices) |
@@ -446,7 +446,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | HP (`hp`) | `hp::readout(hp, max)`, `hp::readout_in_slot(hp, max, slot)`, `hp::bar(hp, max, temp, width)`, `hp::word(hp, max)`, `hp::temp(temp, whole)`, `hp::hp_color(HpState)`, `hp::current_color(HpState)`, `hp::current_type(hp, max)`, `hp::emphasize(HpState)` | `readout_in_slot` takes the measured width of the maximum. The run uses the same `emphasize` rule at its own scale. Colour is never the only sign |
 | Fact (`fact`) | `fact::fact_line(label, values)`, `fact::secondary_line(label, values)`, `fact::secondary_summary(words)`, `fact::words(label, values)` | `Label: a · b` with a muted label, on its own line. A line can end at a dot, and none starts with one. In a compact summary, keep the first word of each value with its label, each quantity with its unit, and a measure such as `30-ft` in one piece |
 | Portrait (`portrait`) | `portrait(Option<&Path>, name, size)` | A round picture, or the name's initial on a quiet disc |
-| Action tile (`action_tile`) | `action_tile::tile(id, Roll)` for an attack on a character’s sheet, `action_tile::spell(id, view, SpellHost::{Sheet(open), Reader}, toggle, rolls, track)`, `spell_heading(name, level)`, `spell_reader(heading, words)`, `Tile::take_keyboard(bool)` | A spell shows its name on up to two lines, then compact facts, with no icon, and its card until the description opens. A press on the name or facts reads it. Each effect has its own `Roll` or `Preview roll` row. Both targets take Tab, Enter and Space. The open tile has the selected fill and the mark at its left. On a sheet, put `spell_reader` directly below the tiles that opened it. `take_keyboard` gives a tile the keyboard when its text closes. Reserve the accent edge and stronger name for an armed action or roll preview. Each part of a roll has the underline. The hint stands above the tile (`tooltip::above`), so its numbers stay in view |
+| Action tile (`action_tile`) | `action_tile::tile(id, Roll)` for an attack on a character’s sheet, `action_tile::spell(id, view, SpellHost::{Sheet(open), Reader}, toggle, rolls, track)`, `spell_heading(name, level)`, `spell_reader(heading, words)`, `Tile::take_keyboard(bool)` | A spell shows its name on up to two lines, then compact facts, with no icon, and its card until the description opens. A press on the name or facts reads it. Each effect has its own `Roll` or `Preview roll` row. Both targets take Tab, Enter and Space. The open tile has the selected fill and the mark at its left. On a sheet, put `spell_reader` directly below the tiles that opened it. `take_keyboard` gives a tile the keyboard when its text closes. Reserve the accent edge and stronger name for an armed action or roll preview. Each part of a roll has the underline. The hint stands above the tile (`tooltip::above`), so its numbers stay in view. A roll with no file keeps no preview: its answer stands beside the tile until the next press (`Ask::answers`) |
 | Roll number (`roll_link`) | `RollNumber::new(id, words, Type, RollLink, RollSource).row(label, detail, column).roller(Option<row>)`, `roll_link::button(button, ask, inspired)` | A number that rolls. It keeps its underline and the reader’s Tab stop. Enter, Space or a click rolls it through the same request as a Markdown dice link. Right-click or Shift+F10 chooses the d20 mode on a tile, a number, an inline dice link or a compact attack. That menu shows the keys (`Shift+click`, `Ctrl+click`). The hint says only `Right-click for advantage.` With `roller` it rolls for that run row, else it previews |
 | Spell (`spell`) | `spell::compact(id, spell, above, fight)` for a card, combat panel or character sheet, `spell::facts(spell)` for the facts in one run | The labelled facts go above the description, and the classes below them on a muted line. `Concentration` shows only when it is `Yes`. In a fight, school and classes come after the rules. Label the printed level of an upcast spell just above its description. Apply creature exceptions to the cast and keep the printed spell intact. Keep the imported description and casting facts for a character’s own spell. When only the sheet attack gives its range, use it on the card and in both open sheet views |
 | Rows (`list`) | `Row::new(id, name).height(px).grows().steady().selected(bool).unsaved(bool).bind(&keys, at, view).object(..).drags(..).on_click(f).child(..)`, `two_line_row(id, title, detail, selected)`, `list::two_lines(title, detail)`, `list::title(words, selected, terms)`, `list::detail(words, line)`; `selected_look(element)`, `selected_mark()`, `unsaved_mark(id)` | List rows with hover, selection and focus. `grows` makes `height` a minimum, for words that wrap. `steady` draws the focus ring inside the edge. `list::detail` draws the sign of a fault before its words |
@@ -716,7 +716,8 @@ layer. `Hosted` is the same list beside a field that the page owns.
   `Stepper::change` shows a change (`+3`, `−1`) and its steps skip 0. `Stepper::signed` shows a modifier
   (`+0`, `−1`).
 - The well keeps the DM's words while they type. When the page supplies a different value, it replaces
-  a valid number even in a focused well. A typed number acts on Enter or when the well loses the
+  a valid number even in a focused well. So does another meaning of the number: `of 4 left`, then
+  `spent, limit unknown` (`Stepper::of`). A typed number acts on Enter or when the well loses the
   keyboard (`on_enter_or_leave`), so it is one command, one Log line and one Undo step. A press on − or +
   starts from the typed number, and both are one change.
 - A wrong number keeps its words in the well and says why: `Enter a whole number.`,
@@ -1208,7 +1209,7 @@ right.
   on another page that names its work keeps its subject (the rail's `Notes not saved`).
 - Save waits, in this order, for the DM's choice about a changed file, for something outside the draft, for a
   change, and for a value that is wrong. The reason is on a line under the row. `No changes to save.` is only
-  a hint.
+  a hint. Where the fields stand directly below, `steady(true)` keeps the room of that line.
 - `Cannot save yet` shows only for a draft with changes.
 - With no changes, a form that closes shows `Cancel` in the place of `Discard`. When the file has changed, there is
   no Discard: the DM chooses a version.
@@ -1487,7 +1488,8 @@ entry's picture stays `S` clear of the scroll bar.
   HP with its source, AC, passive scores, DC and conditions, then the sheet in the order of a narrow Party page:
   the checks and what is left, then actions, spells and traits (`party::shown_member`). A trait shows all its
   words, so that Find marks them where they stand. More than one spell can be open. The line under the numbers
-  says where the HP is from and when Splat read the sheet. A member made by hand has initiative and Passive
+  says where the HP is from and when Splat read the sheet. After a long rest in Splat, both places say that
+  what is left is from the sheet (`Party::rest_note`). A member made by hand has initiative and Passive
   Investigation in a line of their own. Print the DM's own words from the note after the numbers, and no text
   that Splat made from the sheet. When the DM changed that text, print each word and table of the file, and
   nothing of our own twice. One line above it says that its numbers are from the last save, and gives the
@@ -3080,7 +3082,7 @@ The header shows the word, and **In play** with the mark of play. A row of **All
 not change the date. A play, a fight's start or resume, and the start of a recording choose the same current
 session: quick notes, World Log lines, rests, fights and events go to it until play ends. To open or create
 another session does not change it. **Switch play to this session** is in the other session's menu. The play bar
-shows the session's name, the section menu, **Notes**, a paused fight and **End play**.
+shows the session's name, **Notes**, a paused fight and **End play**.
 
 During play the button on the Session page is **Return to play**, with **End play** beside it when the open
 session is the one in play. **End play** waits while a fight is open or a recording runs. It opens the
@@ -3466,24 +3468,25 @@ one session that every tile reads:
 
 | State | Play bar | Tiles |
 | --- | --- | --- |
-| In play | **Prep**, the session, its section, **Notes**, a paused fight, **End play** | Read and write its note |
+| In play | **Prep**, the session, **Notes**, a paused fight, **End play** | Read and write its note |
 | Not in play: the session whose play waits after a restart, else the one of today, else the newest | The same acts, with `Last played` or the session's word and date, then **Play session**, or **End play** and **Resume session**, and a `⋯` menu | Read its note. Enter in a section and a press on a task say why they do not write |
 | No session | `No session yet`, a paused fight, **New session** | The session tiles say `No session yet`. The others work |
 
 - `⋯` has **New session…**. While the play of one session waits, it also has **Play “…” instead** for the session
   of today or the newest.
-- The bar is one line in each state, so the names of the session and its section give way and show whole on hover.
+- The bar is one line in each state, so the name of the session gives way and shows whole on hover.
   Under 1,000 px of page width, `⋯` also has **Notes**, the paused fight and the **End play** of a session that
-  waits. It then shows in play too. Under 640 px, beside a panel, the bar leaves out the date.
-- When play cannot start, a line under the bar says why, with **Open Session**. A section that the note lost has a
-  line there too. A note that is gone has no words in the tiles.
+  waits. It then shows in play too. Under 640 px, beside a panel, the bar leaves out the date. The section of
+  play stands in the [Current section tile](#current-section-tile), not in the bar.
+- When play cannot start, a line under the bar says why, with **Open Session**. A note that is gone has no words
+  in the tiles.
 - A section that the DM takes before play is a look: play starts with it. The Undo of **End play** goes back to the
   section where play ended.
 - **Open note**, **Open Session** and the plan go to the session in the bar, in place of what the Session page
   showed. A form with words stays a draft. While another note waits for a choice, **Open note** says so and stays.
   The page of a session whose file is gone names the session and says so.
 - The Fights tile, the bar, `⋯` and **Start fight** in Lookup start a fight by one act (`screen::start_fight`). Before
-  play it takes the session of the bar in play, at the section of the bar, and the page of the fight says
+  play it takes the session of the bar in play, at the section on the screen, and the page of the fight says
   `Play of “…” started.` Splat reads the folder again at the press, and **Continue fight** asks the Timeline.
   When play or the fight cannot start, or the fight stays ended, nothing changes, and the result says why.
 - `Resume fight · <name>` is for one paused fight. `Paused fights (N)` opens the choice in Encounters. Resume runs
@@ -3516,8 +3519,8 @@ one session that every tile reads:
   empty grid counts the starter's seven rows. The rows leave room for the fight strip and one line of results,
   so a result moves no tile; in Play an older result takes one more line. Arrange holds the count of rows from
   its start, so that a change of one tile leaves the others as they are. `Done` fits them again.
-- **A new tile or pin goes where the DM sees it** (`placement::best`). Pin, `Add tile` and `Add Current section
-  tile` ask the same function. For each place it makes the act on a copy of the grid (`placement::outcome`) and
+- **A new tile or pin goes where the DM sees it** (`placement::best`). Pin and `Add tile` ask the same function.
+  For each place it makes the act on a copy of the grid (`placement::outcome`) and
   reads where the page then draws each tile: the fitted rows, the results and the scroll that shows the new tile,
   or after Arrange the view that `Done` gives back. A change of the page's layout changes `viewport::Room::draw`
   with it. The first difference between two places decides:
@@ -3531,7 +3534,7 @@ one session that every tile reads:
 - An empty grid says `This grid has no tiles. Choose Arrange to add one.`
 - **The band.** One `Read` row at the page's bottom edge, outside the grid's scroll, holds the grid names, the
   latest D&D Beyond roll and `Arrange`. While the names need more than a third of the width, the current name
-  opens a menu instead. Number names that repeat (`2 · Table`) in the band, previews and pin destinations;
+  opens a menu instead. **Show current section** stands before `Arrange` while that tile is behind another tab. Number names that repeat (`2 · Table`) in the band, previews and pin destinations;
   Rename opens with the saved name.
 - **Preview.** Hover or keyboard focus on a grid name opens one raised preview above it: the grid's name in
   `Strong` and a hairline box for each tile, with the tile's title where a whole line fits. It draws no tile
@@ -3546,9 +3549,9 @@ The page plays its grid or arranges it. Each handler checks at the event that th
 that mode (`tile::on`, `acts_on`), so a control that the last frame painted does nothing after a change. Each
 write names its target and changes the newest valid layout; a target that is gone refuses the write.
 
-- **Play.** Tiles act. The DM can pin a reference, also beside a tile that gives it half of its place, add or
-  remove a tab, and add a Current section tile from the band. An empty tile offers `Remove empty tile`. A tile
-  with content is moved, resized and removed in Arrange.
+- **Play.** Tiles act. The DM can pin a reference, also beside a tile that gives it half of its place, and add or
+  remove a tab. An empty tile offers `Remove empty tile`. A tile with content is moved, resized and removed in
+  Arrange. When the control with the keyboard goes from a tile, the tile has the keyboard.
 - **Arrange.** `Arrange` starts it; `Done`, Enter on a tile and Escape end it. Return to the tile last
   used in Arrange. Otherwise keep the last tile from Play if its title is in view, then the first title in view,
   or `Arrange` in a grid with no tiles. It works without a
@@ -3645,7 +3648,7 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 
 | Kind | Title | Least (columns × rows) | Default |
 | --- | --- | --- | --- |
-| Current section | `Current section` | 3 × 2 | 4 × 5 |
+| Current section | The section's words; `Current section` in Arrange and with no section | 3 × 2 | 4 × 5 |
 | Section | The heading's words | 3 × 2 | 4 × 5 |
 | Entry | The entry's name | 3 × 2 | 4 × 6 |
 | Lookup | `Lookup` | 4 × 6 | 4 × 8 |
@@ -3673,13 +3676,28 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 
 ### Current section tile
 
-- It shows the live section of the session in the play bar, from just below its heading through its subheadings, with
-  the scene's name above it and private reminders and their actions below a rule. The play bar, **Show in play**
-  and **Resume** set the live section. The tile starts at the top when the live section changes.
+- It shows one section of the session in the play bar, from just below its heading through its subheadings, with
+  private reminders and their actions below a rule. Its title, or its tab, is the name of the section. The tile
+  starts at the top when the section changes.
+- It is the one place on the screen that changes the section. **Previous section**, **Next section**, the list of
+  the sections and **Open note** stand in the title line. A tile with no room for them beside a name of 160 px has
+  the list alone, with the other acts first in it. Ctrl+Shift+PageUp and Ctrl+Shift+PageDown step from each tile,
+  and Enter opens the note at the section. Each way calls `planner::section_act`, which moves the section or says
+  why not. In a section with no words of its own, **Open note** makes a line for them, before the next heading.
+- **Next section** goes to the heading after the whole section, so to one of the same or a higher level: the
+  sections under it are on the screen already. From the title of the note (`#`, its first heading) it goes to the
+  first section in it. **Previous section** goes to the nearest heading before it of the same or a higher level. At
+  an end the button says so.
+- An open list keeps its rows. When the note or the session changes under it, each act in it says `The note
+  changed. Open the list again.`
+- A step by key, **Show in play** and **Show current section** in the band bring the tile into view, and its tab in
+  front. After a step the keyboard stays where it is. A grid with no such tile says `This grid has no Current section
+  tile. Choose Arrange to add one.`, and a step does not move the section.
+- **Show in play** and **Resume session** on the Session page set the section too. A section that the note lost, or
+  whose name is repeated now, shows no words: the tile says so and offers **Choose section**.
 - It is read-only. A press on a task changes the draft of the session in play. The result in the screen footer has
-  Undo. Undo and Redo check that the task line still has the same words.
-- The band offers **Show current section** when a tab or the scroll hides the tile, and **Add Current section
-  tile** when the grid has none.
+  Undo. Undo and Redo check that the task line still has the same words. An empty section says
+  `Nothing under “Tower” yet.`
 - With no session, show `No session yet` and `Open Session`. Say when the note is missing or changed on disk.
 
 ### Section tile
@@ -3858,8 +3876,10 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - **Find member** searches name, class and conditions. It shows only when the page can hide a member: the ribbon
   has more cards than fit, or the page is below 720 px.
 - HP comes from the open fight first, then from the session's fights or its long rest, then from the sheet. The
-  header's state names the source of most members once, when it is not the sheets. A card names a source only
-  when that member's differs (`Glance::mark_sources`). Sync edits the sheet's own value.
+  header's state names the source of most members once, when it is not the sheets. A card names a source only when
+  that member's differs (`Glance::mark_sources`). The party bar and the DM screen's tile have no room for that, so
+  their state names the one member that differs (`After the long rest, except Ana`, `Party::glance_source`). Sync
+  edits the sheet's own value.
 - The row menu of a linked member has `Copy sheet details`: what the import made of the sheet, for a report. The
   page shows none of it.
 - The header has the `Combat sync` switch, one button for the next step to the sheets, `New character` and the
@@ -3888,7 +3908,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   the sheet.
 - **Resources left** counts what is left, never what is spent, with the spell slots first: up to six marks,
   filled for what is left, and the number (`3/4`). Say `not read from the sheet` when a class gives spells of a
-  level and the sheet gives no slots.
+  level and the sheet gives no slots. When a long rest in Splat gives the HP and the sheet does not know it, one
+  line under the group gives the sheet's HP and says that such a rest fills only HP (`Party::rest_note`).
 - The tabs at the right are **Stat block**, **Equipment**, **Background** and **Sync**. Keep a text filter above
   the scroll on Stat block and Equipment.
 - **Stat block** has Actions, Spellcasting and Traits. It fills up to four columns of at least 360 px
@@ -3911,15 +3932,18 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   filter, and so does a sheet with no spells (`sheet::offered`).
 - The search and the rule for an action compare `plain_words`: no capitals, a line break as a space, and no
   punctuation or bracket around a word. A number, its sign and dice stay whole.
-- The latest roll takes the class line's place and has its dice in hover. It moves nothing.
-- The run shows the same pages in its panel (`page_body`), with the row's live values and its own rolls. See
+- The run shows the same pages under the same names in its panel (`page_body`), with the row's live values and
+  its own rolls. The panel is narrow, so Actions, Spells and Traits each have a tab there. See
   [Header and selected participant](#header-and-selected-participant).
 
 ### Characters made by hand
 
 - The form has Name, Level, Class, Armor class, Maximum HP, Initiative modifier, the three passive scores and
-  **Guest**. It uses [the save row](#the-save-row) and Ctrl+S. The first wrong value shows under the row. A
-  guest counts toward encounter budgets until removed.
+  **Guest**. It uses [the save row](#the-save-row) and Ctrl+S. The first wrong value shows under the row, on a
+  line that is there from the start (`SaveBar::steady`), so no field moves. A value that is still missing shows
+  only after a Save (`ByHand::bar_state`). Enter in a field saves, as Ctrl+S does. The first save keeps the form and
+  the field with the keyboard (`ByHand::opened_new`). Escape leaves a new form with no words in it, as `Cancel` does, and
+  the button that opens the form has the keyboard. A guest counts toward encounter budgets until removed.
 - A form with changes keeps its place: opening another member or New character says
   `Save or discard this character first.` Its words survive a close or crash.
 - A save changes only the values that the DM changed and keeps every other word of the note. When Splat cannot
@@ -3939,12 +3963,23 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - The header's switch starts and stops sync for all linked sheets of the campaign on this computer. Each fight
   has its own setting. A stop with work outstanding asks first and names the characters: Splat keeps the
   changes, cancels a rest that has not gone, and asks about the values when sync starts again.
-- The Sync tab shows the read state with `Read now`, conflicts, hit points, `Rests and recovery`, then sections
+- The Sync tab shows the read state, conflicts, hit points, `Rests and recovery`, then sections
   for conditions, spell slots, limited uses, coins and items. A valid number goes when the DM presses Enter or
-  leaves the field; a wrong one stays with its correction. With sync off the tab says how to turn it on.
+  leaves the field; a wrong one stays with its correction. A slot, a use and a charge count what is left, as the
+  sheet beside them does. An unsent count keeps the number that the DM set and the limit of that moment, also in the
+  draft (`Count`).
+- With sync off, without a connection and before the first read, the tab shows the values of the last read with
+  its age and the step that lets the DM change them (`LastRead`). It has each pool of the sheet, also one that sync
+  cannot write. It leaves out a zero that says nothing.
+- `Refresh party` reads the sheets and the open sheet's combat values. In the run, where the header has no such
+  button, the panel has `Refresh sheet`.
 - A conflict shows both values with `Use D&D Beyond’s value` and `Send Splat’s value`, or
-  `Keep Splat’s value here` when the sheet cannot take it. A value that D&D Beyond sends in a wrong form has no
-  control and is named.
+  `Keep Splat’s value here` when the sheet cannot take it. An unsent count also conflicts when D&D Beyond has
+  another limit for it, or none (`Remote::moved_limit`). The question shows the DM's own number (`1 left`) beside
+  the sheet's (`2 of 4 left`). Of the slot levels it names each one that the choice settles: another count, or a
+  count that the DM set against another limit. The list of unsent changes does the same, and names every level
+  after an Undo, until the next read. Only the choice sets the count against the new limit. A value that D&D
+  Beyond sends in a wrong form has no control and is named.
 - `Short rest…`, `Long rest…` and, at 0 HP, `Restore to life…` open one dialog. It names the character and says
   that D&D Beyond cannot undo it. `Cancel` comes first. A short rest offers Hit Dice; a restore has one button
   for 1 HP and one for full HP. Send each once. After a lost reply, tell the DM to check the sheet, and never

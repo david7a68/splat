@@ -148,6 +148,10 @@ on the Session page or in the play bar to finish. If Splat closes during play, i
 that session again. Choose **Resume session** to go on or **End play** to finish.
 **Play session** asks first when you already played a session with a past date.
 
+On the DM screen, the **Current section** tile shows one section of the session’s note, with its name as the
+title. Go to the next or the previous section with the buttons in the title, or press **Ctrl+Shift+Page Down**
+and **Ctrl+Shift+Page Up** from any tile. Select **Sections** to choose one. **Enter** on the tile opens the note there.
+
 ### Starting HP and rests
 
 A new fight starts each player at the HP from their last fight in this
