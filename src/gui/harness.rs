@@ -1468,7 +1468,7 @@ impl Shell {
     }
 
     /// Whether `picture` of this window has `color` at `at`, give or take 8 of 255.
-    fn has_ink(
+    pub(crate) fn has_ink(
         &mut self,
         picture: &image::RgbaImage,
         at: Point<Pixels>,

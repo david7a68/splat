@@ -47,7 +47,7 @@ fn keys(
                 root.app.sessions.gv_show_match(id, &words);
                 if temporary && root.app.sessions.gv_selected() == Some(id) {
                     root.app.sessions.gv_hide_panel();
-                    root.app.sessions.gv_focus_note(true);
+                    root.app.sessions.gv_focus_words();
                 }
             }
             cx.notify();

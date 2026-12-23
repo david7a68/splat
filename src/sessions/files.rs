@@ -461,9 +461,7 @@ impl Sessions {
         self.view == View::Templates
     }
 
-    /// The page shows the note. From Templates the keyboard goes to the note too.
     pub fn gv_show_notes(&mut self) {
-        self.refocus_note |= self.gv_templates_shown();
         self.view = View::Notes;
     }
 

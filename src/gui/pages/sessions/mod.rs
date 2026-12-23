@@ -41,7 +41,6 @@ const TWO_COLUMNS_FROM: Pixels = px(640.0);
 pub struct State {
     pub(crate) planner: planner::State,
     comparison: comparison::State,
-    record_open: bool,
     pub(super) note: note::State,
     reading: [gpui::ScrollHandle; 5],
     recording_find: kit::FindHandle,
@@ -139,7 +138,7 @@ pub(crate) fn bindings(cx: &gpui::App) -> Vec<gpui::KeyBinding> {
 }
 
 /// Ctrl+\\ and Ctrl+Shift+\\, also from Templates. The keyboard goes to the search of the list that
-/// opens, and from a list that closes to the note.
+/// opens, and from a list that closes to the open form or the note.
 pub(crate) fn pane_key(root: &mut SplatRoot, list: bool, window: &Window) {
     root.app.sessions.gv_show_notes();
     let busy = busy(root);
@@ -156,8 +155,8 @@ pub(crate) fn pane_key(root: &mut SplatRoot, list: bool, window: &Window) {
         false => sessions.gv_toggle_panel(),
     }
     let opens = list && !was_open;
-    if opens || was_open && list::has_keyboard(window) {
-        sessions.gv_focus_note(!opens);
+    if was_open && list::has_keyboard(window) {
+        sessions.gv_focus_words();
     }
     root.pages.sessions.list_opens = opens;
 }

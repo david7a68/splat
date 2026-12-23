@@ -6,8 +6,9 @@ use crate::gui::theme::{
 };
 use gpui::Focusable as _;
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, Entity, IntoElement, ParentElement, RenderOnce,
-    SharedString, Styled, Subscription, Window, div, prelude::*,
+    AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, GlobalElementId, IntoElement,
+    ParentElement, RenderOnce, SharedString, Styled, Subscription, WeakFocusHandle, Window, div,
+    prelude::*,
 };
 use gpui_base::input::{InputBaseState, InputMode, InputModeKind, TextareaMode};
 use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
@@ -78,6 +79,44 @@ impl<M: InputModeKind> FieldState<M> {
             false => input.set_value(words.clone(), window, cx),
         });
     }
+}
+
+/// A page draws its fields anew when the DM comes back to it, so the keyboard finds one by name.
+#[derive(Default)]
+pub(super) struct Names {
+    now: Option<(WeakFocusHandle, GlobalElementId)>,
+    wanted: Option<GlobalElementId>,
+}
+
+/// The name of the field that has the keyboard with `focus`.
+pub(super) fn name_of(focus: &FocusHandle, window: &Window, cx: &App) -> Option<GlobalElementId> {
+    let (now, name) = super::layer::get(window, cx)?.fields.now.as_ref()?;
+    (now == focus).then(|| name.clone())
+}
+
+/// The name of the field that takes the keyboard when this frame draws it.
+pub(super) fn wanted<'a>(window: &Window, cx: &'a mut App) -> &'a mut Option<GlobalElementId> {
+    &mut super::layer::of(window, cx).fields.wanted
+}
+
+/// The keyboard of a field in this frame. The field takes it when it `asks`, or by its name.
+fn keyboard<M: InputModeKind>(
+    id: &ElementId,
+    input: &Entity<InputBaseState<M>>,
+    asks: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> FocusHandle {
+    let name = window.with_global_id(id.clone(), |name, _| name.clone());
+    let wanted = wanted(window, cx).take_if(|wanted| *wanted == name);
+    if asks || wanted.is_some() {
+        input.update(cx, |input, cx| input.focus(window, cx));
+    }
+    let keyboard = input.read(cx).focus_handle(cx);
+    if keyboard.is_focused(window) {
+        super::layer::of(window, cx).fields.now = Some((keyboard.downgrade(), name));
+    }
+    keyboard
 }
 
 #[derive(IntoElement)]
@@ -302,13 +341,10 @@ impl RenderOnce for TextField {
                 input.set_placeholder(set.placeholder.clone(), window, cx);
             }
         });
-        if set.focus.is_some() {
-            input.update(cx, |input, cx| input.focus(window, cx));
-        }
+        let keyboard = keyboard(&self.id, &input, set.focus.is_some(), window, cx);
         if set.focus == Some(FieldFocus::Select) {
             window.dispatch_action(Box::new(gpui_component::input::SelectAll), cx);
         }
-        let keyboard = input.read(cx).focus_handle(cx);
         let focused = keyboard.is_focused(window);
         #[cfg(test)]
         if focused {
@@ -615,10 +651,7 @@ impl RenderOnce for TextEditor {
             state.show(&self.value, false, window, cx);
         });
         let input = state.read(cx).input.clone();
-        if set.focus {
-            input.update(cx, |input, cx| input.focus(window, cx));
-        }
-        let keyboard = input.read(cx).focus_handle(cx);
+        let keyboard = keyboard(&self.id, &input, set.focus, window, cx);
         let focused = keyboard.is_focused(window);
         let plain = if set.mono { Type::Mono } else { Type::Body };
         let ty = set.text_type.unwrap_or(plain);

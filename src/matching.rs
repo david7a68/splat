@@ -102,23 +102,28 @@ pub fn cut_around(words: &str, at: usize, width: usize) -> String {
     }
 }
 
-/// About `width` characters of `words`, from `lead` characters or less before the byte `at`. It
-/// starts and ends at a word, and the word at `at` is whole.
+/// About `width` characters of `words`, from about `lead` bytes before the byte `at`: wide letters
+/// have more bytes. It starts and ends at a word. Where that would take much more, as in a text
+/// without spaces, the cut is between two letters.
 pub fn cut_from(words: &str, at: usize, lead: usize, width: usize) -> String {
     let at = words.floor_char_boundary(at);
-    let before = words[..at].char_indices().rev().nth(lead);
-    let start = before.map_or(0, |(back, _)| {
-        let space = words[back..at].find(' ').map(|space| back + space);
-        let space = space.or_else(|| words[..back].rfind(' '));
-        space.map_or(0, |space| space + 1)
-    });
+    let back = |bytes| words.floor_char_boundary(at.saturating_sub(bytes));
+    let (near, far) = (back(lead), back(lead * 2));
+    let space = words[near..at].find(' ').map(|space| near + space);
+    let start = match space.or_else(|| Some(far + words[far..near].rfind(' ')?)) {
+        Some(space) if near > 0 => space + 1,
+        None if far > 0 => near,
+        _ => 0,
+    };
     let limit = words[start..].char_indices().nth(width);
-    let end = limit.map_or(words.len(), |(limit, _)| {
-        let space = words[..start + limit].rfind(' ');
-        let space = space.filter(|space| *space > at);
-        let space = space.or_else(|| Some(at + words[at..].find(' ')?));
-        space.unwrap_or(words.len())
-    });
+    let near = limit.map_or(words.len(), |(limit, _)| (start + limit).max(at));
+    let far = words.ceil_char_boundary(near + lead);
+    let space = words[at..near].rfind(' ').map(|space| at + space);
+    let end = match space.or_else(|| Some(near + words[near..far].find(' ')?)) {
+        Some(space) if near < words.len() => space,
+        None if far < words.len() => near,
+        _ => words.len(),
+    };
     let mark = |cut: bool| if cut { "…" } else { "" };
     let shown = words[start..end].trim_end();
     format!("{}{shown}{}", mark(start > 0), mark(end < words.len()))
@@ -151,11 +156,19 @@ pub fn match_line<S: AsRef<str>>(
     })
 }
 
-/// The places `terms` are in `words`, in order; marks that touch or overlap are one.
+/// The places `terms` are in `words`, in order; marks that touch or overlap are one. The index
+/// finds `ferry man` for `ferry-man`, so a term that is not there as typed marks its words.
 pub fn marks(words: &str, terms: &[String]) -> Vec<Range<usize>> {
+    let places = |term: &str| find_ignoring_case(words, 0..words.len(), term);
+    let parts = |term| self::words(term).filter(|part| part.len() > 1);
     let mut found: Vec<Range<usize>> = terms
         .iter()
-        .flat_map(|term| find_ignoring_case(words, 0..words.len(), term))
+        .flat_map(|term| match places(term) {
+            none if none.is_empty() && !term.contains(' ') => {
+                parts(term).flat_map(places).collect()
+            }
+            whole => whole,
+        })
         .collect();
     found.sort_by_key(|mark| mark.start);
     found.dedup_by(|mark, last| {

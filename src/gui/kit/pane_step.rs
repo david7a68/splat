@@ -1,6 +1,7 @@
 use gpui::{
-    AnyElement, App, Bounds, ElementId, FocusHandle, InteractiveElement, IntoElement, KeyContext,
-    ParentElement, Pixels, SharedString, Styled, WeakFocusHandle, Window, div,
+    AnyElement, App, Bounds, ElementId, FocusHandle, GlobalElementId, InteractiveElement,
+    IntoElement, KeyContext, ParentElement, Pixels, SharedString, Styled, WeakFocusHandle, Window,
+    div,
 };
 use std::collections::HashMap;
 
@@ -49,17 +50,22 @@ const WALK: usize = 4096;
 #[derive(Clone)]
 pub(crate) struct Origin {
     focus: WeakFocusHandle,
+    field: Option<GlobalElementId>,
     writing: bool,
 }
 
 impl Origin {
     pub(crate) fn here(window: &Window, cx: &App) -> Option<Self> {
-        window.focused(cx).map(|focus| Self::at(&focus))
+        window.focused(cx).map(|focus| Self {
+            field: super::field::name_of(&focus, window, cx),
+            ..Self::at(&focus)
+        })
     }
 
     fn at(focus: &FocusHandle) -> Self {
         Self {
             focus: focus.downgrade(),
+            field: None,
             writing: false,
         }
     }
@@ -78,7 +84,13 @@ impl Origin {
 
     pub(crate) fn resume(self, page: &FocusHandle, window: &mut Window, cx: &mut App) {
         let page = page.clone();
+        let old = self.focus.upgrade();
+        if !old.is_some_and(|focus| focus.is_rendered(window)) && page.is_focused(window) {
+            let wanted = super::field::wanted(window, cx);
+            *wanted = wanted.take().or(self.field);
+        }
         window.defer(cx, move |window, cx| {
+            *super::field::wanted(window, cx) = None;
             if let Some(target) = self.focus.upgrade()
                 && target.is_rendered(window)
                 && window

@@ -89,14 +89,16 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         return div().into_any_element();
     };
     let old = form.editing.is_some();
+    // Typing replaces the old title, but never words that the DM typed.
+    let whole = old && !form.changed();
     let owner = form.owner();
     let key = owner.map_or_else(|| "new".to_owned(), |id| id.to_string());
     let number = input(&key, FormField::Number, "Number", form.number.clone(), cx);
     let words = form.title.clone();
     let title = input(&key, FormField::Title, "Session title", words, cx)
         .text_type(Type::Heading)
-        .focus_selected(title_focus && old)
-        .focus(title_focus && !old);
+        .focus_selected(title_focus && whole)
+        .focus(title_focus && !whole);
     let date = input(&key, FormField::Date, "Date", form.date.clone(), cx)
         .placeholder("YYYY-MM-DD")
         .focus_selected(wanted == Some(FormField::Date));

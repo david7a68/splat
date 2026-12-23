@@ -1386,6 +1386,31 @@ fn each_way_out_of_templates_leads_to_the_open_session() {
             shell.press("alt-left");
         }
     }
+    // A form and a scene keep the keyboard on the way back. The note takes none of their words.
+    let before = note_words(&mut shell);
+    let finish = |shell: &mut Shell| {
+        for (back, letter) in [("escape", "b"), ("ctrl-alt-3", "o"), ("alt-right", "r")] {
+            shell.press("alt-left");
+            assert!(templates(shell), "{back}");
+            shell.press(back);
+            shell.type_text(letter);
+        }
+    };
+    shell.click_through(&["id:session-actions-button", "Rename…"]);
+    shell.type_text("Har");
+    finish(&mut shell);
+    assert_eq!(shell.session_form().title, "Harbor");
+    shell.click_through(&["Cancel", "Events", "Add a scene"]);
+    shell.type_text("Am");
+    finish(&mut shell);
+    let scene = |app: &crate::Splat| {
+        app.sessions
+            .scene_field()
+            .map(|(_, words)| words.to_owned())
+    };
+    assert_eq!(shell.read_app(scene).as_deref(), Some("Ambor"));
+    assert_eq!(note_words(&mut shell), before);
+    shell.click("id:plan-scene-cancel");
     // Forward gives the keyboard back to the field and to the text that had it.
     shell.click_through(&["id:session-actions-button", "Templates", "New template"]);
     shell.type_text("Dung");
@@ -1449,6 +1474,12 @@ fn the_header_keeps_its_place_in_each_state() {
                 .right();
             let full = end + L >= shell.size().width - M;
             assert!(full || title.size.width + px(1.) >= whole, "{view}: cut");
+            // The act that the DM came to do has the only frame.
+            let names = crate::gui::kit::probe::names().into_iter();
+            let framed = names.filter(|name| name.starts_with("framed:"));
+            let framed = framed.filter(|name| shell.bounds(name).unwrap().center().y < top);
+            let framed: Vec<_> = framed.collect();
+            assert_eq!(framed, [format!("framed:{}", acts.last().unwrap())]);
             shell.capture_step(&format!("session-header__{view}"));
         };
         // The first session has no `Last time`, and the line under the date has its room.
@@ -1563,6 +1594,19 @@ fn the_session_picker_fills_the_window_and_keeps_its_rows_in_place() {
     shell.capture("session-picker-many__1200x800");
 }
 
+/// Whether the second line of a list row shows the color of a match over the color of the row.
+fn paints_match(shell: &mut Shell, row: &str) -> bool {
+    let row = shell.expect_unclipped(row);
+    let picture = shell.screenshot();
+    let columns = f32::from(row.left()) as u32 + 2..f32::from(row.right()) as u32;
+    let lines = f32::from(row.center().y) as u32..f32::from(row.bottom()) as u32;
+    let [r, g, b, _] = picture.get_pixel(columns.start, lines.start).0;
+    let ground = u32::from_be_bytes([0, r, g, b]);
+    let found = gpui::Hsla::from(gpui::rgb(ground)).blend(crate::gui::theme::colors().found);
+    let mut places = columns.flat_map(|x| lines.clone().map(move |y| (x as f32, y as f32)));
+    places.any(|(x, y)| shell.has_ink(&picture, gpui::point(px(x), px(y)), found))
+}
+
 /// The list: search in names and words, keys, twins, and the row of the keyboard.
 #[test]
 fn the_list_finds_and_opens_sessions() {
@@ -1628,13 +1672,42 @@ fn the_list_finds_and_opens_sessions() {
     );
     write(71, 70, "Session 70 (copy).md", "The ferryman rows back.");
     shell.refresh_sessions();
-    let guard = "Session 80: Mill · 2026-02-01 · …guard and the";
+    let guard = "Session 80: Mill · 2026-02-01 · …the";
     shell.expect_unclipped(&format!("{guard} ferryman sleep."));
     shell.expect_unclipped(&format!("{copy} · The ferryman rows back."));
     shell.press("enter");
     assert_eq!(shell.selected_session(), ferry);
     shell.replace_in(field, "reeds");
     shell.expect_unclipped(&format!("{guard} Reeds (ferryman) sleep."));
+    // The row opens at the match that it shows and paints, not at a target that a link hides.
+    let row = |number: usize, words: &str| format!("Session {number}: Mill · 2026-02-01 · {words}");
+    let hidden = "Ask [him](World/Reeds.md) and [[Reeds]].";
+    write(81, 81, "Session 81.md", hidden);
+    write(82, 82, "Session 82.md", "The ferry man waits.");
+    let rain = "雨".repeat(200);
+    write(83, 83, "Session 83.md", &format!("{rain}水車"));
+    shell.refresh_sessions();
+    shell.click(&row(81, "…and Reeds."));
+    let (note, words) = (note_handle(&mut shell), note_words(&mut shell));
+    assert_eq!(
+        shell.inspect(|cx| note.caret(cx)),
+        words.rfind("Reeds").unwrap()
+    );
+    for narrow in [false, true] {
+        if narrow {
+            let split = shell.expect_unclipped("Resize sessions column").center();
+            shell.drag(split, gpui::point(px(0.), split.y));
+        }
+        for (search, row) in [
+            ("reeds", row(81, "…and Reeds.")),
+            ("ferry-man", row(82, "The ferry man waits.")),
+            ("水車", row(83, "…雨雨雨水車")),
+        ] {
+            shell.replace_in(field, search);
+            assert!(paints_match(&mut shell, &row), "{row}");
+        }
+    }
+    shell.capture("session-list__02-no-word-break__1200x800");
     shell.replace_in(field, "nothing here");
     shell.expect_words("No sessions match. Try fewer words.");
     shell.press("escape");
@@ -2308,9 +2381,16 @@ fn a_recorder_that_stops_says_why() {
     shell.capture("recording__07-again-during-rename__960x640");
     shell.click("Not now");
     shell.expect_no_target("Record this session", "the form has the header again");
-    shell.click_through(&["Cancel", &retry]);
-    assert!(!is_recording(&mut shell), "it asks first");
-    shell.click_through(&["Start recording", "Stop recording"]);
+    shell.click_through(&["Cancel", &retry, "Not now"]);
+    shell.click_through(&["id:session-actions-button", "Rename…", &retry, "Not now"]);
+    shell.click(&retry);
+    assert!(!is_recording(&mut shell), "it asks each time");
+    shell.press("enter");
+    assert!(
+        is_recording(&mut shell),
+        "each question starts at its main act"
+    );
+    shell.click_through(&["Cancel", "Stop recording"]);
     shell.expect_no_target(&retry, "the later recording settled it");
     assert!(shell.has_text(|text| text.starts_with("Reason: ") && text.contains("device busy")));
     shell.update_and_notify(|root| root.app.processing.simulate_no_recorder());

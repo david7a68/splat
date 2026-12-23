@@ -372,9 +372,7 @@ pub(super) fn record_control(
         kit::menu::open_popup(RECORD_POPUP, window, cx);
     }
     let open = kit::menu::is_open(&RECORD_POPUP.into(), window, cx);
-    let opening = open && !root.pages.sessions.record_open;
-    root.pages.sessions.record_open = open;
-    let question = open.then(|| record_question(root, window, opening, cx));
+    let question = open.then(|| record_question(root, window, cx));
     let blocked = root.app.sessions.record_blocked(&root.app.processing);
     let settings = blocked.is_some().then(|| {
         let link = kit::Link::new("record-settings", "Recording settings");
@@ -430,7 +428,6 @@ fn record_line(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<gpui::Div> {
 fn record_question(
     root: &mut SplatRoot,
     window: &mut Window,
-    opening: bool,
     cx: &mut Context<SplatRoot>,
 ) -> Option<gpui::Div> {
     let settings = &root.app.processing;
@@ -491,8 +488,8 @@ fn record_question(
             None => "Start recording",
         };
         let focus = kit::focus::own_handle(&"record-start".into(), window, cx);
-        if opening && request.switch_from.is_none() {
-            window.focus(&focus, cx);
+        if request.switch_from.is_none() {
+            kit::menu::starts_at(&focus, window, cx);
         }
         let session = request.session;
         message = message.action(

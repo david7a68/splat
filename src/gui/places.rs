@@ -44,7 +44,9 @@ fn focus_text(root: &mut SplatRoot) {
     }
 }
 
-/// Only a page change or a history step gives the keyboard back to where it was in a visit.
+/// Who has the keyboard after a move. Only a page change, a history step or a way out of Templates
+/// gives it back to where it was in a visit. Out of Templates, a visit with no such place gives it
+/// to the open form, else to the note.
 pub(super) fn keyboard(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     let here = root.app.place().map(Visit);
     let beside = root.lookup_beside();
@@ -56,6 +58,11 @@ pub(super) fn keyboard(root: &mut SplatRoot, window: &mut Window, cx: &mut Conte
     let Some(visit) = here.clone().filter(|_| restores) else {
         return;
     };
+    let templates = last.as_ref().is_some_and(|last| last.0.is_templates());
+    let left_templates = templates && !visit.0.is_templates() && root.app.page == Page::Sessions;
+    if left_templates {
+        window.focus(&root.focus, cx);
+    }
     let on_page = root.focus.is_focused(window);
     if last != here {
         let mut recent = keyboard.recent.iter();
@@ -63,6 +70,15 @@ pub(super) fn keyboard(root: &mut SplatRoot, window: &mut Window, cx: &mut Conte
             Some((_, At::Text)) => focus_text(root),
             Some((_, At::Control(origin))) => origin.clone().resume(&root.focus, window, cx),
             None => {}
+        }
+        if left_templates {
+            // After the draw: a field that this move opened, such as the list's search, has it now.
+            cx.defer_in(window, |root, window, cx| {
+                if root.focus.is_focused(window) {
+                    root.app.sessions.gv_focus_words();
+                    cx.notify();
+                }
+            });
         }
         return;
     }

@@ -144,7 +144,8 @@ impl Sessions {
             && !self.gv_locked()
             && let Some(needle) = self.gv_body_term(id, query)
             && let Some(draft) = &self.draft
-            && let Some(hit) = crate::matching::first_found(&draft.body.shared(), &[needle])
+            && let Some((hit, _)) =
+                crate::sessions::folder_read::excerpt(&draft.body.shared(), &needle)
         {
             self.gv_show_in_note(hit.start);
         }

@@ -9,6 +9,7 @@ use splat_content_ui::session_notes::{
 };
 use splat_session_records::encounters::{PlanForm, PlannedIn};
 use splat_session_records::stamp::Stamp;
+use std::ops::Range;
 use std::sync::Arc;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -136,21 +137,30 @@ pub(super) fn body_term<'a>(note: &Note, query: &'a str) -> Option<&'a str> {
     splat_content::matching::words(query).find(|word| !label.contains(word))
 }
 
-/// The first line of `body` that holds `needle`, as its reader sees it and cut at words, `lead`
-/// characters or less before the match. When only the target of a link holds the match, the line
-/// names the target too: `Reeds (ferryman)`.
-pub fn excerpt(body: &str, needle: &str, lead: usize) -> Option<(usize, String)> {
+/// The first line of `body` that holds `needle`, as its reader sees it and cut at words, with the
+/// bytes of `body` that show the match. When only the target of a link holds the match, the line
+/// names the target too: `Reeds (ferryman)`. A match in a comment gives the words of the comment.
+pub fn excerpt(body: &str, needle: &str) -> Option<(Range<usize>, String)> {
     let terms = [needle.to_owned()];
-    let at = first_found(body, &terms)?.start;
-    let start = body[..at].rfind('\n').map_or(0, |end| end + 1);
-    let end = body[at..].find('\n').map_or(body.len(), |end| at + end);
-    let cut = |words: &str| {
-        let found = first_found(words, &terms)?;
-        Some(cut_from(words, found.start, lead, 120))
+    let hit = first_found(body, &terms)?;
+    let start = body[..hit.start].rfind('\n').map_or(0, |end| end + 1);
+    let end = body[hit.end..].find('\n');
+    let end = end.map_or(body.len(), |end| hit.end + end);
+    // The narrowest row still has room for the match after so few letters.
+    let cut = |words: &str, at| cut_from(words, at, 8, 120);
+    let read = |targets| {
+        let line = plain_words(body, start..end, targets);
+        let found = first_found(&line.shown, &terms)?;
+        Some((line.source(&found), cut(&line.shown, found.start)))
     };
-    let read = |targets| cut(&plain_words(body, start..end, targets));
-    let shown = read(false).or_else(|| read(true));
-    Some((at, shown.or_else(|| cut(body[start..end].trim()))?))
+    read(false).or_else(|| read(true)).or_else(|| {
+        let from = body[start..hit.start].rfind("<!--");
+        let from = from.map_or(start, |at| start + at + "<!--".len());
+        let to = body[hit.end..end].find("-->");
+        let words = body[from..to.map_or(end, |at| hit.end + at)].trim();
+        let found = first_found(words, &terms)?;
+        Some((hit, cut(words, found.start)))
+    })
 }
 
 impl SessionFolder {
@@ -359,7 +369,7 @@ impl SessionFolder {
             .chain(&note.also)
             .find_map(|path| {
                 let body = self.lookup_body(path)?;
-                let (_, line) = excerpt(body, needle, 16)?;
+                let (_, line) = excerpt(body, needle)?;
                 Some(match path == &note.path {
                     true => line,
                     false => format!("{} · {line}", super::path_name(path)),

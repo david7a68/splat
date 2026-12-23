@@ -85,6 +85,10 @@ impl Item {
 }
 
 impl Place {
+    pub(crate) fn is_templates(&self) -> bool {
+        matches!(self.item, Item::Templates)
+    }
+
     pub(crate) fn is(&self, other: &Self) -> bool {
         self.campaign == other.campaign && self.item.same(&other.item)
     }

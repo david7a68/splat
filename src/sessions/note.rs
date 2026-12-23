@@ -106,8 +106,12 @@ impl Sessions {
         self.refocus_note = self.notes_open || in_page_editor;
     }
 
-    pub fn gv_focus_note(&mut self, takes: bool) {
-        self.refocus_note = takes;
+    /// The open form takes the keyboard, else the note.
+    pub fn gv_focus_words(&mut self) {
+        match self.form {
+            Some(_) => self.focus_form = Some(FormField::Title),
+            None => self.refocus_note = true,
+        }
     }
 
     pub fn gv_note_outline(&self) -> Option<(Snapshot, usize)> {

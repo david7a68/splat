@@ -2,6 +2,7 @@
 //! words that a search reads.
 use super::*;
 use splat_campaign::file_batch::Print;
+use std::ops::Range;
 
 pub(super) struct LastTime {
     body: Arc<str>,
@@ -75,7 +76,7 @@ fn prose<'a>(lines: impl IntoIterator<Item = &'a str>) -> Option<String> {
 
 fn words_in<'a>(
     found: &'a crate::sessions::Headings<'_>,
-    range: std::ops::Range<usize>,
+    range: Range<usize>,
 ) -> impl Iterator<Item = &'a str> + 'a {
     found.blocks(range).filter_map(|block| match block.kind {
         crate::sessions::Kind::Words(line) => Some(line),
@@ -100,51 +101,95 @@ pub(super) fn recorded_events(book: &Book, session: Uuid) -> Vec<String> {
 
 fn recap_preview(body: &str, processed: impl FnOnce() -> Option<String>) -> Option<String> {
     let prose = recap_prose(body, processed)?;
-    let shown = plain_words(&prose, 0..prose.len(), false);
+    let shown = plain_words(&prose, 0..prose.len(), false).shown;
     (!shown.is_empty()).then_some(shown)
+}
+
+/// The words that a reader of some Markdown sees, and the bytes that each piece of them is from.
+#[derive(Default)]
+pub(in crate::sessions) struct PlainWords {
+    pub shown: String,
+    pieces: Vec<(Range<usize>, Range<usize>)>,
+}
+
+impl PlainWords {
+    /// `words` go in at `at`. The Markdown has them in `from`, as they are or in another form.
+    fn insert(&mut self, at: usize, words: &str, markdown: &str, from: Range<usize>) {
+        let found = markdown[from.clone()].find(words);
+        let from = found.map_or(from.clone(), |place| {
+            from.start + place..from.start + place + words.len()
+        });
+        let place = self.pieces.partition_point(|(shown, _)| shown.start < at);
+        for (shown, _) in &mut self.pieces[place..] {
+            *shown = shown.start + words.len()..shown.end + words.len();
+        }
+        self.shown.insert_str(at, words);
+        self.pieces.insert(place, (at..at + words.len(), from));
+    }
+
+    /// The bytes of the Markdown that show the words `at`.
+    pub fn source(&self, at: &Range<usize>) -> Range<usize> {
+        let of = self.pieces.iter();
+        let touched = of.filter(|(shown, _)| shown.start < at.end && at.start < shown.end);
+        let places = touched.map(|(shown, from)| {
+            if shown.len() != from.len() {
+                return from.clone();
+            }
+            let place = |at: usize| from.start + at.clamp(shown.start, shown.end) - shown.start;
+            place(at.start)..place(at.end)
+        });
+        let whole = places.reduce(|a, b| a.start.min(b.start)..a.end.max(b.end));
+        whole.unwrap_or_default()
+    }
 }
 
 /// The words that a reader of the Markdown sees in the bytes `within`. With `targets`, a link that
 /// hides its target names it too: `Reeds (ferryman)`.
 pub(in crate::sessions) fn plain_words(
     markdown: &str,
-    within: std::ops::Range<usize>,
+    within: Range<usize>,
     targets: bool,
-) -> String {
+) -> PlainWords {
     use pulldown_cmark::{Event, Tag, TagEnd};
 
     const CELL: &str = " · ";
-    let (mut shown, mut link) = (String::new(), None);
+    let (mut words, mut link) = (PlainWords::default(), None);
     let events = splat::content::note_events(markdown);
-    for (event, _) in events.filter(|(_, at)| within.contains(&at.start)) {
+    for (event, from) in events.filter(|(_, at)| within.contains(&at.start)) {
+        let end = words.shown.len();
         match event {
-            Event::Text(text) | Event::Code(text) => shown.push_str(&text),
+            Event::Text(text) | Event::Code(text) => {
+                let text = if end == 0 { text.trim_start() } else { &text };
+                words.insert(end, text, markdown, from);
+            }
             Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }) if targets => {
-                link = Some((shown.len(), dest_url));
+                link = Some((end, dest_url));
             }
             Event::End(TagEnd::Link | TagEnd::Image) => {
                 // In a table a link has `\|` between its target and its words.
-                if let Some((from, target)) = link.take()
+                if let Some((start, target)) = link.take()
                     && let target = target.trim_end_matches('\\')
-                    && shown[from..] != *target
+                    && words.shown[start..] != *target
                 {
-                    shown.insert_str(from, &format!("{target} ("));
-                    shown.push(')');
+                    words.insert(start, " (", markdown, from.clone());
+                    words.insert(start, target, markdown, from);
+                    words.shown.push(')');
                 }
             }
-            Event::End(TagEnd::TableCell) if !shown.is_empty() && !shown.ends_with(CELL) => {
-                shown.push_str(CELL)
+            Event::End(TagEnd::TableCell) if end > 0 && !words.shown.ends_with(CELL) => {
+                words.shown.push_str(CELL)
             }
             Event::SoftBreak | Event::HardBreak | Event::End(TagEnd::Paragraph | TagEnd::Item)
-                if !shown.ends_with('\n') =>
+                if end > 0 && !words.shown.ends_with('\n') =>
             {
-                shown.push('\n')
+                words.shown.push('\n')
             }
             _ => {}
         }
     }
-    let shown = shown.trim_end_matches(CELL);
-    shown.trim().to_owned()
+    let end = words.shown.trim_end_matches(CELL).trim_end().len();
+    words.shown.truncate(end);
+    words
 }
 
 fn recap_prose(body: &str, processed: impl FnOnce() -> Option<String>) -> Option<String> {
@@ -335,12 +380,12 @@ mod tests {
     #[test]
     fn an_excerpt_shows_the_match_in_whole_words_without_marks() {
         let table = "| Who | Where |\n| --- | --- |\n| @ | North |\n";
-        let long = "Bell ".repeat(40);
+        let excerpt = crate::sessions::folder_read::excerpt;
         for (body, needle, shown) in [
             (
                 "The night guard horse bolts.",
                 "horse",
-                "…night guard horse bolts.",
+                "…guard horse bolts.",
             ),
             ("The lighthousekeeper.", "keeper", "…lighthousekeeper."),
             (
@@ -353,30 +398,43 @@ mod tests {
                 "reeds",
                 "Reeds (ferryman) · North",
             ),
-            ("> - [ ] **Feed** the horse", "horse", "Feed the horse"),
+            ("> - [ ] **Feed** the horse", "horse", "…the horse"),
             ("# The _horse_", "horse", "The horse"),
             (
                 "See [[Mill]] and [[Reeds|him]].",
                 "reeds",
-                "…Mill and Reeds (him).",
+                "…and Reeds (him).",
             ),
             (
                 "Ask [him](World/Reeds.md) and [[Reeds]].",
                 "reeds",
-                "Ask him and Reeds.",
+                "…and Reeds.",
             ),
             (
                 "Ask [him](World/Reeds.md).",
                 "reeds",
-                "Ask World/Reeds.md (him).",
+                "…World/Reeds.md (him).",
             ),
-            ("<!-- horse -->", "horse", "<!-- horse -->"),
+            ("Oats. <!-- a horse --> Hay.", "horse", "a horse"),
+            ("One &amp; `the horse`.", "horse", "…& the horse."),
         ] {
-            let found = crate::sessions::folder_read::excerpt(body, needle, 12);
-            assert_eq!(found.unwrap().1, shown, "{body}");
+            let (at, words) = excerpt(body, needle).unwrap();
+            assert_eq!(words, shown, "{body}");
+            assert_eq!(body[at].to_lowercase(), needle, "{body}");
         }
-        let (at, shown) = crate::sessions::folder_read::excerpt(&long, "bell", 12).unwrap();
-        assert!(at == 0 && shown.ends_with("Bell…"), "{shown}");
+        // Each match opens the words that the excerpt shows, not the hidden target before them.
+        let hidden = "Ask [him](World/Reeds.md) and [[Reeds]].";
+        assert_eq!(excerpt(hidden, "reeds").unwrap().0, 32..37);
+        let (at, shown) = excerpt(&"Bell ".repeat(40), "bell").unwrap();
+        assert!(at == (0..4) && shown.ends_with("Bell…"), "{shown}");
+        // A text without spaces keeps few characters before the match, also in a narrow row.
+        let (rain, mill) = ("雨".repeat(300), "水車");
+        let (at, shown) = excerpt(&format!("{rain}{mill}{rain}"), mill).unwrap();
+        assert!(at.start == rain.len() && shown.starts_with("…雨雨雨水車雨"));
+        assert!(
+            shown.chars().count() < 125 && shown.ends_with("雨…"),
+            "{shown}"
+        );
     }
 
     #[test]
