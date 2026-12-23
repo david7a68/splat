@@ -106,8 +106,9 @@ struct Sheet<'a> {
 }
 
 impl<'a> Sheet<'a> {
-    fn new(root: &'a SplatRoot, record: &'a EntitySnapshot, place: &str, run: bool) -> Self {
-        let (words, filter) = asked(root, record, place);
+    fn new(root: &'a SplatRoot, record: &'a EntitySnapshot, run: bool) -> Self {
+        let host = if run { "run" } else { "party" };
+        let (words, filter) = asked(root, record, place(host, record));
         let search = words.to_lowercase();
         let search = search.replace("unprepared", "not prepared");
         Self {
@@ -219,15 +220,8 @@ impl<'a> Sheet<'a> {
     }
 
     fn actions(&self, attacks: Vec<Attack>, cx: &Context<SplatRoot>) -> Option<gpui::Div> {
-        // The trait of the same name says its words. An action with a fact after its source stays.
-        let traits = entries(self.root, self.record, TRAITS_PAGE);
-        let said = |action: &SheetEntry| {
-            let mut traits = traits.iter().filter(|a| a.name == action.name);
-            let words = action.body.words();
-            !action.meta.contains(" · ") && traits.any(|a| a.body.words().contains(words))
-        };
-        let mut entries = self.entries(ACTIONS_PAGE);
-        entries.retain(|(_, entry)| !said(entry));
+        // The actions that no trait on this page says.
+        let entries = self.entries(0);
         let filtered = self.filtered();
         if filtered && attacks.is_empty() && entries.is_empty() {
             return None;
@@ -515,10 +509,9 @@ fn level_name(level: Option<u64>) -> String {
 pub(super) fn spells(
     root: &SplatRoot,
     record: &EntitySnapshot,
-    place: &str,
     cx: &Context<SplatRoot>,
 ) -> gpui::Div {
-    let sheet = Sheet::new(root, record, place, true);
+    let sheet = Sheet::new(root, record, true);
     let spells = entries(root, record, SPELLS_PAGE);
     let none = || kit::secondary_text(crate::design::no_matches("spells"));
     let casting = sheet.casting(sheet.groups(&spells).1, cx);
@@ -541,8 +534,7 @@ pub(super) fn body(
     columns: usize,
     cx: &Context<SplatRoot>,
 ) -> AnyElement {
-    let place = place("party", record, 0);
-    let sheet = Sheet::new(root, record, &place, false);
+    let sheet = Sheet::new(root, record, false);
     let spells = entries(root, record, SPELLS_PAGE);
     let (attacks, levels) = sheet.groups(&spells);
     let (actions, traits) = (sheet.actions(attacks, cx), sheet.traits(cx));
@@ -573,9 +565,10 @@ pub(super) fn body(
         content =
             content.children(columns.map(|groups| column().children(groups.into_iter().flatten())));
     }
-    let life = || kit::target(div().child(background(record)), "Party background");
-    let life = (!sheet.filtered()).then(life);
-    let content = content.children(wide.then(|| column().children(life)));
+    let content = content.children(wide.then(|| {
+        let life = || kit::target(div().child(background(record)), "Party background");
+        column().children((!sheet.filtered()).then(life))
+    }));
     let selection = id(sheet.key("stat-block"));
     kit::v_flex()
         .relative()

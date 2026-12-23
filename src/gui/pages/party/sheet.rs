@@ -59,33 +59,51 @@ pub(crate) fn entries(root: &SplatRoot, record: &EntitySnapshot, page: usize) ->
     kept(&root.pages.party.entries[page], version, make)
 }
 
-/// The place (`place`), the words in `Filter this page`, and the filter that the menu chose.
-pub(crate) type Search = Option<(String, String, Option<SpellFilter>)>;
+/// The host of a sheet, and whose sheet it is. A sheet has one search for all its tabs and widths.
+type Place = (&'static str, Uuid);
 
-fn place(host: &str, record: &EntitySnapshot, page: usize) -> String {
-    format!("{host}-search-{}-{page}", record.definition.splat_id)
+/// The place, the words in `Filter this page`, and the filter that the menu chose.
+pub(crate) type Search = Option<(Place, String, Option<SpellFilter>)>;
+
+fn place(host: &'static str, record: &EntitySnapshot) -> Place {
+    (host, record.definition.splat_id)
 }
 
-fn searched<'a>(root: &'a SplatRoot, place: &str) -> (&'a str, Option<SpellFilter>) {
+fn searched(root: &SplatRoot, place: Place) -> (&str, Option<SpellFilter>) {
     let search = root.pages.party.search.as_ref();
-    let search = search.filter(|(at, ..)| at == place);
+    let search = search.filter(|(at, ..)| *at == place);
     search.map_or(("", None), |(_, words, chosen)| (words, *chosen))
 }
 
-/// The words to find, and the filter while the sheet has spells. A filter's exact words also choose
-/// it, alone or before other words: `Ritual: fire`.
+/// The filters that the sheet offers.
+fn offered(record: &EntitySnapshot) -> &'static [SpellFilter] {
+    match has_spells(record) {
+        true => &SpellFilter::ALL,
+        false => &[],
+    }
+}
+
+/// Drops a chosen filter that its sheet does not offer now.
+pub(super) fn poll(root: &mut SplatRoot) {
+    if let Some(((_, sheet), _, chosen @ Some(_))) = &mut root.pages.party.search {
+        let mut sheets = root.app.party.reader.sheets.values();
+        let sheet = sheets.find(|record| record.definition.splat_id == *sheet);
+        let offered = sheet.map_or(&[][..], |record| offered(record));
+        *chosen = chosen.filter(|filter| offered.contains(filter));
+    }
+}
+
+/// The words to find, and the filter. A filter's exact words also choose it, alone or before other
+/// words: `Ritual: fire`.
 fn asked<'a>(
     root: &'a SplatRoot,
     record: &EntitySnapshot,
-    place: &str,
+    place: Place,
 ) -> (&'a str, Option<SpellFilter>) {
     let (search, chosen) = searched(root, place);
-    if !has_spells(record) {
-        return (search.trim(), None);
-    }
     let (first, rest) = search.split_once(':').unwrap_or((search, ""));
     let named = |filter: &SpellFilter| filter.words().eq_ignore_ascii_case(first.trim());
-    match SpellFilter::ALL.into_iter().find(named) {
+    match offered(record).iter().copied().find(named) {
         Some(filter) => (rest.trim(), Some(filter)),
         None => (search.trim(), chosen),
     }
@@ -94,41 +112,41 @@ fn asked<'a>(
 fn spell_filters(
     root: &SplatRoot,
     record: &EntitySnapshot,
-    place: &str,
+    place: Place,
     cx: &Context<SplatRoot>,
-) -> kit::MenuButton {
+) -> Option<kit::MenuButton> {
     let (rest, selected) = asked(root, record, place);
     let label = selected.map_or("Filters", SpellFilter::words);
     let trigger = Link::new("sheet-spell-filter", label);
     let menu = trigger.small().name("Filter spells");
     let menu = kit::MenuButton::link("sheet-spell-filters", menu);
-    let choices = std::iter::once(None).chain(SpellFilter::ALL.map(Some));
-    choices.fold(menu, |menu, choice| {
+    let offered = offered(record);
+    let choices = std::iter::once(None).chain(offered.iter().copied().map(Some));
+    let menu = choices.fold(menu, |menu, choice| {
         let words = choice.map_or("All spells", SpellFilter::words);
-        let search = Some((place.to_owned(), rest.to_owned(), choice));
+        let search = Some((place, rest.to_owned(), choice));
         let item = kit::MenuItem::new(words).checked(selected == choice);
         menu.item(item.on_click(kit::clicked(cx, move |root| {
             root.pages.party.search.clone_from(&search);
         })))
-    })
+    });
+    (!offered.is_empty()).then_some(menu)
 }
 
 fn search_field(
     root: &SplatRoot,
-    place: String,
+    place: Place,
     hint: String,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
-    let (words, chosen) = searched(root, &place);
+    let (words, chosen) = searched(root, place);
     let field = TextField::search_for(
-        id(place.clone()),
+        id(format!("{}-search-{}", place.0, place.1)),
         words.to_owned(),
         "Filter this page",
         hint,
         cx,
-        move |root, words| {
-            root.pages.party.search = Some((place.clone(), words.to_owned(), chosen))
-        },
+        move |root, words| root.pages.party.search = Some((place, words.to_owned(), chosen)),
     );
     let field = field.clearable("sheet-clear-text", "Clear sheet search");
     let field = div().flex_1().min_w_0().child(field);
@@ -163,9 +181,6 @@ pub(super) fn view(
     let page = Some(state.page).filter(|page| !stat_block::beside(*page, columns));
     let page = page.unwrap_or(0);
     let editing = page == SYNC_PAGE;
-    let place = record
-        .map(|record| place("party", record, page))
-        .unwrap_or_default();
     let mut side = inventory;
     let mut column = kit::v_flex().flex_1().min_w_0().h_full();
     let mut body = kit::v_flex().pt(XS).pr(S).pb(S);
@@ -191,7 +206,7 @@ pub(super) fn view(
                 .child(kit::text::one_line(Type::Name, c.text, name))
                 .child(comparisons(record, now.hp, now.max, now.temp))
                 .child(summary);
-            if page == 0 && asked(root, record, &place) == ("", None) {
+            if page == 0 && asked(root, record, place("party", record)) == ("", None) {
                 body = body.child(panel(room - SCROLL_BAR_WIDTH - S));
             }
         } else if side.is_some() {
@@ -213,7 +228,7 @@ pub(super) fn view(
     let words: Vec<_> = pages.iter().map(|(_, words)| *words).collect();
     let tabs = Segmented::new("party-sheet-pages", words, chosen.unwrap_or(0));
     let tabs = tabs.on_select(kit::on_edit(cx, move |root, index: &usize| {
-        choose_page(root, pages[*index].0);
+        root.pages.party.page = pages[*index].0;
     }));
     let tight = tabs.width(window) > room;
     let tabs = if tight { tabs.small() } else { tabs };
@@ -232,8 +247,8 @@ pub(super) fn view(
             _ => format!("Find {}…", SHEET_PAGES[page].1.to_lowercase()),
         };
         if page != BACKGROUND_PAGE {
-            let filters = page == 0 && has_spells(record);
-            let filters = filters.then(|| spell_filters(root, record, &place, cx));
+            let place = place("party", record);
+            let filters = spell_filters(root, record, place, cx).filter(|_| page == 0);
             column = column.child(search_field(root, place, hint, cx).children(filters));
         }
         if page == 0 {
@@ -364,10 +379,10 @@ pub(crate) fn page_body(
     let body = match page {
         BACKGROUND_PAGE => background(record),
         SPELLS_PAGE => {
-            let place = place(host, record, page);
-            let field = search_field(root, place.clone(), "Find spells…".into(), cx);
-            let field = field.child(spell_filters(root, record, &place, cx));
-            let spells = stat_block::spells(root, record, &place, cx);
+            let place = place(host, record);
+            let field = search_field(root, place, "Find spells…".into(), cx);
+            let field = field.children(spell_filters(root, record, place, cx));
+            let spells = stat_block::spells(root, record, cx);
             let help = "Spell text leaves out higher levels and this character’s own bonuses.";
             kit::v_flex()
                 .gap(S)
@@ -377,7 +392,9 @@ pub(crate) fn page_body(
                 .into_any_element()
         }
         EQUIPMENT_PAGE => {
-            let search = searched(root, &place(host, record, page)).0;
+            // The run's equipment has no search field.
+            let search = searched(root, place("party", record)).0;
+            let search = if run.is_none() { search } else { "" };
             equipment(root, record, host, search, cx).into_any_element()
         }
         _ => printed(root, record, page, run, &owner, cx),
@@ -646,11 +663,3 @@ const PARTY_PAGES: [(usize, &str); 4] = [
     SHEET_PAGES[BACKGROUND_PAGE],
     (SYNC_PAGE, "Sync"),
 ];
-
-pub(super) fn choose_page(root: &mut SplatRoot, page: usize) {
-    let state = &mut root.pages.party;
-    if state.page != page {
-        state.page = page;
-        state.search = None;
-    }
-}

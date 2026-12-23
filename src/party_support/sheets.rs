@@ -787,9 +787,26 @@ fn features(sheet: &Value) -> impl Iterator<Item = (&Value, &str)> {
     species.chain(classes).chain(rows(&sheet["feats"], "Feat"))
 }
 
+/// The actions for the page that has the traits too. A trait of the same name can say all the words
+/// of an action, as one run of whole words. An action with a fact after its source stays.
+fn unsaid_actions(record: &EntitySnapshot) -> Vec<SheetEntry> {
+    let (mut actions, traits) = (sheet_entries(record, 1), sheet_entries(record, 4));
+    actions.retain(|action| {
+        let words: Vec<_> = action.body.words().split_whitespace().collect();
+        let mut same = traits.iter().filter(|a| a.name == action.name);
+        let said = same.any(|a| {
+            let all: Vec<_> = a.body.words().split_whitespace().collect();
+            words.is_empty() || all.windows(words.len()).any(|run| run == words)
+        });
+        !said || action.meta.contains(" · ")
+    });
+    actions
+}
+
 pub fn sheet_entries(record: &EntitySnapshot, page: usize) -> Vec<SheetEntry> {
     let sheet = &record.source.raw;
     let rows: Rows<'_> = match page {
+        0 => return unsaid_actions(record),
         1 => Box::new(
             by_source(&sheet["actions"]).chain(rows(&sheet["customActions"], "Custom action")),
         ),

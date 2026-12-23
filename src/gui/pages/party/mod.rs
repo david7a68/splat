@@ -64,6 +64,7 @@ impl State {
 
 pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {
     inventory::poll(root);
+    sheet::poll(root);
     let here = root.app.page == crate::Page::Party;
     root.pages.party.reviewing &= here && root.app.party.unconfirmed();
 }
@@ -102,7 +103,7 @@ pub(crate) fn show_selected(root: &mut SplatRoot) {
 pub(crate) fn show_sync(root: &mut SplatRoot) {
     show_selected(root);
     if root.app.party_sheet_open {
-        sheet::choose_page(root, sheet::SYNC_PAGE);
+        root.pages.party.page = sheet::SYNC_PAGE;
     }
 }
 

@@ -125,6 +125,7 @@ or point to it to see when you can retry.
 On the **Stat block**, type in the search field to find an action, a spell or a trait. For a
 character with spells, choose **Filters** to add preparation, ritual or concentration to the search.
 The filter stays when you clear the field. Choose **All spells** to end it.
+Your words stay in the field when you change to **Equipment** and back.
 Select a spell to read it, and press Escape to close it.
 In a larger window, equipment and then the background stand beside the actions and spells. Choose
 **Sheet coins and items** to change them on **Sync**.

@@ -3384,15 +3384,19 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   that stands there has no tab. A filter moves no column.
 - Name each group in a gold heading. An attack is one `kit::action_tile`; an attack that belongs to a spell shows
   with the spell. An action or a trait is its text after its name (`text::run_in`). Leave out an action when
-  the trait of its name has all its words. A text over 420 characters shows its start with `More`; a search shows
-  it whole. Group the spells by level beside their slots. Cantrips come first and spells without a level last.
+  the trait of its name says its words, as one run of whole words. A text over 420 characters shows its start with
+  `More`; a search shows it whole. Group the spells by level beside their slots. Cantrips come first and spells
+  without a level last.
 - A spell tile shows range, casting time, concentration and the other limits that the sheet gives. A press opens
   the spell's text directly below the tiles of its level, one for each character, with `Read in Lookup` when the
   library has the spell. Escape closes it and gives the tile the keyboard. Show the sheet's own words and
   numbers; Splat works out no upcasting. Only an attack that the sheet gives can roll.
 - The filter searches the groups on the page with their facts and text. On a sheet with spells, **Filters**
   chooses `Prepared`, `Ritual`, `Concentration` or another state of a spell. The words `Ritual: fire` do the same
-  from the field. The chosen filter stays when the words are cleared, until `All spells` or a change of tab.
+  from the field.
+- A sheet has one search field. Its words, its keyboard and the chosen filter stay when the tab or the width
+  changes; its hint names what the shown part finds. `All spells` ends the filter, and so does a sheet with no
+  spells (`sheet::offered`).
 - The latest roll takes the class line's place and has its dice in hover. It moves nothing.
 - The run shows the same pages in its panel (`page_body`), with the row's live values and its own rolls. See
   [Header and selected participant](#header-and-selected-participant).
