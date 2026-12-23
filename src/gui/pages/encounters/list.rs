@@ -375,14 +375,6 @@ fn answer(root: &mut SplatRoot) {
     }
 }
 
-fn key(
-    cx: &mut Context<SplatRoot>,
-    act: impl Fn(&mut SplatRoot) + 'static,
-) -> impl Fn(&mut Window, &mut gpui::App) + 'static {
-    let press = kit::clicked(cx, act);
-    move |window, cx| press(&gpui::ClickEvent::default(), window, cx)
-}
-
 fn question(
     root: &mut SplatRoot,
     window: &Window,
@@ -412,8 +404,8 @@ fn question(
                         *error = None;
                     }
                 }))
-                .on_enter(key(cx, answer))
-                .on_escape(key(cx, close));
+                .on_enter(kit::on_act(cx, answer))
+                .on_escape(kit::on_act(cx, close));
             let wrong = error
                 .clone()
                 .map(|why| kit::Message::new(kit::Tone::Error, why).small());
@@ -442,7 +434,7 @@ fn question(
             .action(delete.on_click(kit::clicked(cx, answer)))
         }
     };
-    let dialog = dialog.on_escape(key(cx, close));
+    let dialog = dialog.on_escape(kit::on_act(cx, close));
     Some(dialog.present(window, cx))
 }
 
