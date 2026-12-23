@@ -371,7 +371,7 @@ pub(super) fn history(
         let whole = kit::Button::secondary("run-undo", label.clone());
         let around = kit::undo_button(whole, |_, _| ()).width(window)
             - measure::width(window, Type::Body, &label);
-        measure::fit_step(window, &label, width - around)
+        measure::fit_step(window, label.clone(), run.undo_short(), width - around)
     });
     let button = kit::Button::secondary("run-undo", shown.unwrap_or_else(|| label.clone()))
         .name(label.clone())

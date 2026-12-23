@@ -124,7 +124,7 @@ fn an_attack_goes_from_its_tile_to_the_log() {
     // A question about the target is asked under its row.
     shell.click(CASTER);
     shell.click_starting("Scorching Sickle");
-    shell.click(&format!("Name of {OTHER}"));
+    shell.click(OTHER);
     assert!(shell.read_run(|run| run.asking().is_some()));
     shell.capture("run-rolls__06-damage-question__1200x800");
     shell.press("escape");
@@ -234,7 +234,7 @@ fn a_save_hits_each_target_by_its_own_result() {
     play(&mut shell, Command::Damage(other, 1));
     shell.click(CASTER);
     shell.press("ctrl-2");
-    shell.click(&format!("Name of {OTHER}"));
+    shell.click(OTHER);
     shell.press("shift-f10");
     shell.screen_reader();
     shell.accessible("MenuItem", "Concentration save, DC 10 · Save made");
@@ -243,6 +243,10 @@ fn a_save_hits_each_target_by_its_own_result() {
     ));
     let outcome = shell.read_run(|run| (run.save_outcome(other), run.conc_save_dc(other)));
     assert_eq!(outcome, (Some("Save made".into()), Some(10)));
+    // The middle of the row chose the target. The link under it rolls, and the action still waits.
+    shell.click_starting(&format!("Roll the concentration save of {OTHER}"));
+    let save = shell.read_run(|run| (run.is_target(other), run.conc_save_dc(other)));
+    assert_eq!(save, (true, None));
 }
 
 /// Beside a fight, a reader's roll is a preview. A drag over a roll selects words.
@@ -313,7 +317,7 @@ fn a_changed_creature_shows_and_rolls_its_changes() {
     const CAPTAIN: &str = "Rival Captain";
     let mut shell = Shell::new("run-overrides", Seed::Groups);
     open_saved(&mut shell, RUN_ARENA);
-    shell.click(&format!("Name of {CAPTAIN}"));
+    shell.click(CAPTAIN);
     shell.expect_contains("→ 40 ft · add by hand");
     crate::gui::pages::reader::entry::assert_quiet_frame(&mut shell, "the run reader");
     shell.capture("run-overrides__01-overridden-participant__1200x800");
@@ -724,7 +728,7 @@ fn fight_layouts() {
         shell.press("6");
         shell.click("Stop");
         let decide = format!("Decide 6 damage to {HERO}");
-        shell.click(&format!("Name of {HERO}"));
+        shell.click(HERO);
         whole(shell, &["Put 9 damage in Amount", &decide]);
 
         // Conditions: a long effect keeps its own row and moves no row.
@@ -732,7 +736,7 @@ fn fight_layouts() {
         let long = "Wreathed in the cinders of the old shrine, so every light burns low";
         give(shell, WOLF, long);
         assert_eq!(shell.expect_unclipped(OTHER), place);
-        shell.click_through(&["Name of Cinder Wolf 1", "id:run-dock-conditions"]);
+        shell.click_through(&[WOLF, "id:run-dock-conditions"]);
         shell.scroll_into_view("Remove");
         let id =
             shell.read_run(|run| super::panel::body_id(run, run.page.panel, run.page.selected));
@@ -786,10 +790,10 @@ fn fight_layouts() {
 
         // A hero who is down keeps the place and the colours. A dead monster goes to the end when
         // its turn is over.
-        enter(shell, &format!("Name of {HERO}"), "=0");
+        enter(shell, HERO, "=0");
         let down = index(shell, HERO);
         play(shell, Command::DeathSaves(down, 1, 2));
-        enter(shell, "Name of Cinder Wolf 2", "99");
+        enter(shell, OTHER, "99");
         assert_eq!(turn(shell).as_deref(), Some(OTHER));
         // With nobody else who acts, it keeps the heading, and the reason stands where `Next` was.
         let others = on_run(shell, |run| {
@@ -885,10 +889,15 @@ fn fight_layouts() {
         let chosen = chosen.map(|part| shell.expect_unclipped(&*format!("{part} Cinder Wolf 4")));
         assert!(chosen[0].right() <= chosen[1].left() && chosen[1].right() <= chosen[2].left());
         let marks = [icons::BLOODIED, icons::CONCENTRATING, icons::ZERO_HP];
-        let mut words = shell.texts().into_iter();
-        let alone = words
-            .find(|(words, at)| list.contains(&at.center()) && marks.contains(&words.as_str()));
-        assert_eq!(alone, None, "a mark without its word");
+        let words = shell.texts().into_iter();
+        let words = words.filter(|(_, at)| list.contains(&at.center()));
+        let mut words = Vec::from_iter(words.map(|(words, _)| words.trim().to_owned()));
+        words.retain(|words| marks.iter().any(|mark| words.starts_with(mark)));
+        let alone = words.iter().any(|words| marks.contains(&words.as_str()));
+        assert!(
+            !words.is_empty() && !alone,
+            "a mark without its word: {words:?}"
+        );
         let next = shell
             .text_bounds(|words| words.starts_with("Next: "))
             .unwrap();
@@ -901,6 +910,33 @@ fn fight_layouts() {
         let at = shell.expect_unclipped("Name of Cinder Wolf 7").center();
         shell.hint_at(at, "Cinder Wolf 7");
         shell.capture_step("fight-phases__15-hint");
+        // The menu of a row under the pointer covers no link of it.
+        let row = index(shell, OTHER);
+        let menu = shell.read_run(|run| format!("id:run-row-more-{}", run.rows()[row].key));
+        let link = shell.target_starting("Apply 3 damage to");
+        let link = shell.expect_unclipped(&*link);
+        shell.hint_at(link.center(), "");
+        let menu = shell.expect_unclipped(&*menu);
+        assert!(!menu.intersects(&link), "{menu:?} covers {link:?}");
+        shell.capture_step("fight-phases__16-row-under-pointer");
+        // A due save shows on a target too, before the result of its roll.
+        shell.click(CASTER);
+        shell.press("ctrl-2");
+        dice(shell, &[14]);
+        shell.click("Cinder Wolf 6");
+        let row = index(shell, "Cinder Wolf 6");
+        let rolled = shell.read_run(|run| (run.is_target(row), run.save_outcome(row)));
+        assert_eq!(rolled, (true, Some("Saved (16)".into())));
+        let due = shell.target_starting("Roll the concentration save of Cinder Wolf 6");
+        shell.expect_unclipped(&*due);
+        shell.capture_step("fight-phases__17-target-with-a-save");
+        shell.click("Stop");
+        // A step for two creatures names neither of them as the one.
+        let hit = Command::Damage(index(shell, "Cinder Wolf 7"), 3);
+        let both = [hit, Command::Heal(row, 2)];
+        play(shell, Command::Several(both.into()));
+        shell.expect_unclipped("Undo: 2 changes");
+        on_run(shell, Run::undo);
 
         // One press reaches the outcome; the result keeps the roster and its Undo.
         shell.click("End fight…");

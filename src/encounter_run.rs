@@ -1894,6 +1894,8 @@ mod tests {
     #[test]
     fn conditions_notes_and_the_ending_are_undo_steps_with_their_names() {
         let mut run = started();
+        // Its creature is the name of the row, also with the words of a step in it.
+        run.fixture_row(0).name = "Envoy to Ash, for Hire".into();
         let names = names(&run, 0..3);
         for (command, label) in [
             (Command::Condition(0, "Prone".into()), "add Prone on"),
@@ -1918,6 +1920,9 @@ mod tests {
             let before = json(&run);
             run.play(command.clone());
             assert_eq!(run.undo_label(), format!("Undo: {label} {}", names[0]));
+            let (act, link) = label.rsplit_once(' ').unwrap();
+            let who = format!(" {link} {}", names[0]);
+            assert_eq!(run.undo_short(), [act, &who]);
             run.undo();
             assert_eq!(
                 json(&run)["participants"],
@@ -1926,6 +1931,22 @@ mod tests {
             );
             run.play(command);
         }
+        // A step for two creatures names neither of them as the one.
+        for (hits, short) in [
+            ([(0, 1), (1, 2)], ["2 damage", " for 2 participants"]),
+            (
+                [(1, 1), (1, 2)],
+                ["2 changes", &*format!(" to {}", names[1])],
+            ),
+        ] {
+            let hits = hits.map(|(row, hit)| Command::Damage(row, hit));
+            run.play(Command::Several(hits.into()));
+            assert_eq!(run.undo_short(), short);
+        }
+        let both = [Command::Damage(0, 1), Command::Heal(1, 2)];
+        run.play(Command::Several(both.into()));
+        assert_eq!(run.undo_short(), ["2 changes", ""]);
+        (0..3).for_each(|_| run.undo());
         assert_eq!(
             run.row(0).conditions,
             vec!["Poisoned 2", "Wreathed in cinders", "Exhaustion (2)"]

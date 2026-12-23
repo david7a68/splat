@@ -1682,8 +1682,7 @@ fn effects_and_counters_act_on_their_own_row() {
     shell.press("escape");
     assert!(!shell.lookup_open() && aim(&mut shell) == held);
     shell.press("ctrl-a backspace");
-    let caster = format!("Name of {CASTER}");
-    shell.click_through(&["id:run-dock-conditions", &caster, "Cast Ashfall"]);
+    shell.click_through(&["id:run-dock-conditions", CASTER, "Cast Ashfall"]);
     let on = |shell: &mut Shell| row(shell, CASTER).conc_spell().map(str::to_owned);
     assert_eq!(on(&mut shell).as_deref(), Some("Ashfall"));
     let steps = shell.read_run(Run::step_count);

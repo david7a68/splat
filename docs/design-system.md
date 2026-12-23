@@ -2627,8 +2627,9 @@ is armed the column says `HIT` and gives the chance to hit.
   beside HP and lets the rows shrink to 28 px (32 px from 760 px wide). Else the states go below the name.
 - The name takes at most 432 px. Keep a copy number or a tag when a name is cut. In a narrow roster the names
   take the width that no state needs.
-- States below a name stand close under it, as one block in the middle of the row. A name with no state is in the
-  middle alone.
+- States below a name stand close under it. Their links start under the middle of the row, because a click on
+  the middle chooses the creature. A name with no state is in the middle alone.
+- Each row of a running fight keeps the room of its menu button, so the button covers no link under the pointer.
 - A row shows a hint only when it cuts something: the whole name, all the states, or both. Else a hint would cover
   the next targets. What a click does stands beside the armed action and on `Damage`.
 - `State::listed` gives the rows in the order on screen, and the keyboard goes through the same list: in Setup
@@ -2655,14 +2656,15 @@ conflict, a due save and a number. Then death saves and concentration, the effec
 When space is short, the HP word goes first, because the number says it, and so does `Concentrating` beside a
 due save. Then the other words become short (`Conc.`, `DC 12`, `Apply 8`). The name of the first condition can
 be cut to a few letters, and the level of Exhaustion always stays. No icon stands without its word or its
-number: what does not fit counts in `2 more` (`+2` in a narrow room). Last come the facts that show only when
-there is room: a side of its own, `as <creature>`, changes, loot and the sync state. The accessible name holds
-every word. Each part has its own press:
+number: what does not fit counts in `2 more` (`+2` in a narrow room). What waits for the DM has its room before
+that count and before the result of a roll. When there is no room for the result too, the hint has it. Last come
+the facts that show only when there is room: a side of its own, `as <creature>`, changes, loot and the sync state.
+The accessible name holds every word. Each part has its own press:
 
 | Part | Press |
 | --- | --- |
 | A condition with a rule | Opens the rule in Lookup |
-| Another effect, `2 more`, a count of rounds | Opens Conditions |
+| Another effect, `2 more`, a count of rounds | Opens Conditions. A count that hides something that waits opens the row's menu |
 | `time is up` | Removes the effect |
 | A count of uses | Spends one; at 0 opens the row's menu |
 | A recharge | Marks it spent, or rolls it |
@@ -2734,7 +2736,8 @@ fight it keeps one place and 300 px (60% of a narrow roster), so that it does no
 words do not fit, the creature stays and the words before it are cut, never inside a number:
 `Undo: spend Legend… on Ember Cultist`. Redo is an icon, and its hint names the step. Ctrl+Z works in the
 fight, also from Amount until the DM types there. Then it edits the field. Ctrl+Shift+Z is Redo. A step for
-several rows counts them (`10 damage for 3 participants`). The steps last until the run closes, at most 100.
+several rows counts them (`10 damage for 3 participants`), and one with different acts says `2 changes` when its
+words do not fit. The steps last until the run closes, at most 100.
 
 - Undo writes the file first, and only while the file holds the bytes that the run wrote or read. Else nothing
   changes and the footer says why, with the file's choices.

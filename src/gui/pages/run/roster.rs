@@ -24,6 +24,8 @@ const NAME_LEFT: f32 = 58.0 + 12.0;
 const LINE: Pixels = px(26.0);
 /// A roster this wide has large type and its states in a column.
 pub(super) const WIDE: f32 = 760.0;
+/// The line of the states under a name. A link there is higher than its words, at the lower side.
+const UNDER: Pixels = px(18.0);
 /// The end of a row, for its menu button or its half mark.
 const TOOLS: f32 = 28.0;
 /// What a narrow roster keeps for the word STATES when no row has a state.
@@ -70,9 +72,8 @@ fn side_mark(side: &str, size: f32) -> gpui::Div {
 
 pub(super) struct Plan {
     pub(super) height: f32,
-    /// The room that each row keeps for [`tools`]. Where it is less than they need, they take the
-    /// end of the states.
-    tools: f32,
+    /// What the end of each row, for its [`tools`], takes from the numbers and from the states.
+    overlap: f32,
     scale: RunScale,
     aiming: bool,
     beside: bool,
@@ -105,7 +106,8 @@ impl Plan {
         let hp = match width {
             _ if wide => 164.0,
             610.0.. => 130.0,
-            _ => 108.0,
+            560.0.. => 108.0,
+            _ => 100.0,
         };
         let people = run.rows();
         let aiming = order.iter().any(|&index| run.row_chance(index).is_some());
@@ -133,25 +135,23 @@ impl Plan {
             f32::from(measure::width_at(window, Type::Name, px(scale.name), &name)).ceil() + 8.0
         });
         let need = need.fold(0.0, f32::max);
-        // The names come before the tools.
-        let tools = match beside {
-            _ if run.ended() => 0.0,
-            true if !wide => 0.0,
-            true => TOOLS,
-            false => (free - need).clamp(0.0, TOOLS),
+        // In two lines, the names come before the tools.
+        let end = match run.ended() {
+            true => f32::from(theme::S),
+            false => TOOLS,
         };
-        let free = free - tools;
+        let kept = match beside {
+            true => end,
+            false => (free - need).clamp(0.0, end),
+        };
+        let free = free - kept;
         let name = if narrow {
-            let end = match run.ended() {
-                true => f32::from(theme::S),
-                false => TOOLS,
-            };
             let states = order.iter().map(|&index| {
                 let words = States::new(run, index).width(scale, window);
                 f32::from(words)
             });
-            let states = states.fold(0.0, f32::max).min(92.0) + end;
-            need.min(free - states.max(STATES)).max(72.0)
+            let states = states.fold(STATES, f32::max);
+            need.min(free - states).max(72.0)
         } else if beside {
             (free * 0.55)
                 .min(free - 176.0)
@@ -163,7 +163,7 @@ impl Plan {
         };
         Self {
             height,
-            tools,
+            overlap: end - kept,
             scale,
             aiming,
             beside,
@@ -390,7 +390,8 @@ impl Part {
     fn width(&self, scale: RunScale, window: &Window) -> Pixels {
         let words = measure::width_at(window, Type::Body, px(scale.condition), &self.shown());
         let least = self.press.as_ref().map_or(px(0.0), |_| theme::MIN_TARGET);
-        words.max(least) + dot(scale, window)
+        // Each text on screen starts at a full pixel.
+        words.max(least).ceil() + dot(scale, window)
     }
 }
 
@@ -554,36 +555,47 @@ impl States {
         words.chain(self.last.into_iter().map(one))
     }
 
-    /// The room of the short words, without the HP word.
+    /// The room of the short words in a narrow row, without the HP word. What waits for the DM has
+    /// its room and the room of a count. The rest has 92 px at most.
     fn width(mut self, scale: RunScale, window: &Window) -> Pixels {
         self.first.retain(|part| !part.said);
         self.first.iter_mut().for_each(Part::shorten);
+        let sum = |sum: Pixels, part: &Part| sum + part.width(scale, window);
+        let waits = self.first.iter().filter(|part| part.press.is_some());
+        let waits = waits.fold(theme::MIN_TARGET, sum);
         let parts = self.first.iter().chain(self.conditions.iter().flatten());
-        let parts = parts.map(|part| part.width(scale, window));
-        parts.fold(-dot(scale, window), |sum, part| sum + part)
+        let all = parts.fold(-dot(scale, window), sum);
+        all.min(waits.max(px(92.0)))
     }
 
-    /// The parts that fit, and whether they are all of the words.
+    /// The parts that fit, whether they are all of the words, and whether something that waits for
+    /// the DM, or the count beside it, has no room. A part of `first` with a press waits: it has its
+    /// room before the others and before their count.
     fn fitted(
         self,
-        who: &str,
+        p: &Participant,
         room: Pixels,
         scale: RunScale,
         window: &Window,
-    ) -> (Vec<Part>, bool) {
+    ) -> (Vec<Part>, bool, bool) {
         let sum = |parts: &[Part]| {
             let parts = parts.iter().map(|part| part.width(scale, window));
             parts.fold(px(0.0), |sum, part| sum + part)
         };
-        let more = |hidden: usize, tight: bool| {
+        let more = |hidden: usize, tight: bool, waits: bool| {
             let words = match tight {
                 true => format!("+{hidden}"),
                 false => format!("{hidden} more"),
             };
-            part(words, colors().participant.condition).act(
-                format!("Read all conditions for {who}"),
-                Run::conditions_for,
-            )
+            let (part, who) = (part(words, colors().participant.condition), p.shown_name());
+            // Only the menu of the row has the acts of what waits.
+            match waits {
+                true => part.menu(format!("More that waits for {who}: open its menu"), p),
+                false => part.act(
+                    format!("Read all conditions for {who}"),
+                    Run::conditions_for,
+                ),
+            }
         };
         // Each part pays for a dot, and the last one has none.
         let end = room + dot(scale, window);
@@ -593,7 +605,7 @@ impl States {
         let least = least.map_or(px(0.0), |group| sum(group).min(px(120.0)));
         let others = |tight| match self.conditions.len() {
             0 | 1 => px(0.0),
-            _ => more(9, tight).width(scale, window),
+            _ => more(9, tight, false).width(scale, window),
         };
         let wants = |first: &[Part], tight| sum(first) + least + others(tight) > end;
         let mut whole = true;
@@ -620,29 +632,47 @@ impl States {
         let cuts = groups.len();
         groups.extend(self.conditions);
         let count = groups.len();
-        let (mut parts, mut free, mut hidden) = (Vec::new(), end, 0);
+        let counted = groups
+            .iter()
+            .map(|group| sum(group))
+            .fold(px(0.0), |a, b| a + b)
+            > end;
+        let waits = |at: usize, group: &[Part]| at < cuts && group[0].press.is_some();
+        let held = groups.iter().enumerate();
+        let held = held.filter(|(at, group)| waits(*at, group));
+        let mut held = held.fold(px(0.0), |held, (_, group)| held + sum(group));
+        let (mut parts, mut free, mut hidden, mut waiting) = (Vec::new(), end, 0, false);
         for (at, group) in groups.into_iter().enumerate() {
-            let after = match at + 1 < count {
-                true => more(9, tight).width(scale, window),
-                false => px(0.0),
-            };
             let need = sum(&group);
+            let waits = waits(at, &group);
+            let after = if waits {
+                held -= need;
+                px(0.0)
+            } else if counted && at + 1 < count {
+                held + more(9, tight, false).width(scale, window)
+            } else {
+                held
+            };
             let fits = need + after <= free;
             // The name of the first condition can be cut, down to a few letters.
             let over = (group[0].width(scale, window) - px(64.0)).max(px(0.0));
             let cut = at == cuts && need - over + after <= free;
-            if hidden == 0 && (fits || cut) {
+            if (waits || hidden == 0) && (fits || cut) {
                 whole &= fits;
                 free -= need;
                 parts.extend(group);
             } else {
                 hidden += 1;
+                waiting |= waits;
             }
         }
-        if hidden > 0 {
-            let more = more(hidden, tight);
-            free -= more.width(scale, window);
+        let more = more(hidden, tight, waiting);
+        let need = more.width(scale, window);
+        if hidden > 0 && need <= free {
+            free -= need;
             parts.push(more);
+        } else {
+            waiting |= hidden > 0;
         }
         for fact in self.last {
             let need = fact.width(scale, window);
@@ -653,12 +683,12 @@ impl States {
                 whole = false;
             }
         }
-        (parts, whole && hidden == 0)
+        (parts, whole && hidden == 0, waiting)
     }
 }
 
 fn dot(scale: RunScale, window: &Window) -> Pixels {
-    measure::width_at(window, Type::Body, px(scale.condition), " · ")
+    measure::width_at(window, Type::Body, px(scale.condition), " · ").ceil()
 }
 
 fn condition_parts(p: &Participant, condition: &Condition) -> Vec<Part> {
@@ -738,11 +768,11 @@ fn draw_states(
     parts: Vec<Part>,
     scale: RunScale,
     live: bool,
+    line_height: Pixels,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
     let size = px(scale.condition);
     let mut line = kit::flex_row()
-        .items_center()
         .h(theme::MIN_TARGET)
         .whitespace_nowrap()
         .min_w_0()
@@ -751,12 +781,13 @@ fn draw_states(
         if at > 0 {
             let dot = if part.joined { "\u{a0}" } else { " ·\u{a0}" };
             let dot = kit::text(Type::Body, colors().muted, dot);
-            line = line.child(dot.text_size(size).flex_none());
+            line = line.child(dot.text_size(size).line_height(line_height).flex_none());
         }
         let words = part.shown();
         let element = kit::text(Type::Body, part.color, words.clone())
             .id(named(format!("run-row-{}-part-{at}", p.key)))
             .text_size(size)
+            .line_height(line_height)
             .when(part.gives, |el| el.min_w_0().truncate())
             .when(!part.gives, |el| el.flex_none());
         let Some((name, press)) = part.press.filter(|_| live) else {
@@ -766,7 +797,6 @@ fn draw_states(
         let element = kit::row_control(element.underline())
             .min_h(theme::MIN_TARGET)
             .min_w(theme::MIN_TARGET)
-            .line_height(theme::MIN_TARGET)
             .cursor_pointer()
             .on_click(alone(on_row(cx, p, press)))
             .with_tooltip(name.clone());
@@ -1048,9 +1078,7 @@ fn row(
     } else {
         cell(plan.perception, number(perception(p)))
     };
-    let acts = live && (selected || run.armed().is_some_and(|armed| armed.actor == index));
-    let tools_here = if acts { TOOLS - plan.tools } else { 0.0 };
-    let hp = px(plan.hp - if plan.beside { 0.0 } else { tools_here });
+    let hp = px(plan.hp - plan.overlap);
     let first = kit::h_flex()
         .h(LINE)
         .pl(TURN_BAR + theme::XS)
@@ -1068,58 +1096,70 @@ fn row(
                 .child(life(run, index, scale, Some((hp, window)))),
         );
 
-    let result = row_result(run, index);
+    let mut result = row_result(run, index);
     let stacked = plan.beside && plan.height >= 52.0;
     let room = if plan.beside {
         plan.states
     } else {
         plan.name + plan.ac + plan.perception + plan.hp
     };
-    let room = px(room) - theme::S.max(px(tools_here));
-    let taken = result
-        .as_ref()
-        .filter(|_| !stacked)
-        .map_or(px(0.0), |words| {
-            (theme::S + measure::width(window, Type::Small, words)).min(room * 0.5)
-        });
+    let room = px(room - plan.overlap);
     let words = States::new(run, index).colored();
-    let state_words: Vec<String> = words.map(|(words, _)| words).collect();
-    let (parts, whole) = States::new(run, index).fitted(&shown, room - taken, scale, window);
+    let mut state_words: Vec<String> = words.map(|(words, _)| words).collect();
+    let beside = result.as_ref().filter(|_| !stacked);
+    let mut taken = beside.map_or(px(0.0), |words| {
+        (theme::S + measure::width(window, Type::Small, words)).min(room * 0.5)
+    });
+    let fitted = |room| States::new(run, index).fitted(p, room, scale, window);
+    let (mut parts, mut whole, waits) = fitted(room - taken);
+    // What waits for the DM comes before the result of a roll. The hint has that result then.
+    if waits && taken > px(0.0) {
+        (parts, ..) = fitted(room);
+        (taken, whole) = (px(0.0), false);
+        state_words.extend(result.take());
+    }
     if !whole {
         cut.get_or_insert_default()
             .push_str(&format!("\n{}", state_words.join(" · ")));
     }
     let has_states = !parts.is_empty();
     let second_line = has_states || result.is_some();
-    let states = has_states.then(|| draw_states(p, parts, scale, live, cx));
+    let line = if plan.beside {
+        theme::MIN_TARGET
+    } else {
+        UNDER
+    };
+    let states = has_states.then(|| draw_states(p, parts, scale, live, line, cx));
     let result = result.map(|words| badge(run, index, words));
     let states = if stacked {
         kit::v_flex().children(states).children(result)
     } else {
         let result = result.map(|badge| {
             div()
-                .min_w(taken.max(px(0.0)) - theme::S)
+                .min_w(taken - theme::S)
                 .flex_1()
+                .line_height(line)
                 .child(badge)
         });
-        kit::h_flex()
+        kit::flex_row()
             .gap(theme::S)
             .h(theme::MIN_TARGET)
             .children(states)
             .children(result)
     };
-    let states = states.w(room).overflow_hidden();
+    let words = states.w(room).overflow_hidden();
     let body = if plan.beside {
-        kit::h_flex().size_full().child(first).child(states)
+        kit::h_flex().size_full().child(first).child(words)
     } else {
-        // The states stand close under their name. A name with none is in the middle.
+        // The states stand close under their name. Their links start under the middle of the row,
+        // which chooses the creature. A name with no states is in the middle.
         let left = px(NAME_LEFT + plan.slot());
-        let states = div().pl(left).mt(px(-6.0)).child(states);
-        kit::v_flex()
-            .size_full()
-            .justify_center()
-            .child(first)
-            .when(second_line, |rows| rows.child(states))
+        let states = div().absolute().bottom(px(1.0)).left_0().pl(left);
+        let rows = kit::v_flex().relative().size_full();
+        match second_line {
+            true => rows.pt(px(4.0)).child(first).child(states.child(words)),
+            false => rows.justify_center().child(first),
+        }
     };
     let row = div()
         .id(named(format!("run-row-{}", p.key)))
