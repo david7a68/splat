@@ -1,6 +1,6 @@
 //! Editable pipe tables. A cell is a range in the note, never a copy of its words.
 use super::{
-    BlockKind, Edit, Event, NoteByte, NoteModel, Seat, Selection, Tag, Toward, fresh_line_at,
+    BlockKind, Edit, Event, NoteByte, NoteModel, Seat, Selection, Tag, Toward, markdown_keys,
     parse, replaced_text,
 };
 use std::ops::Range;
@@ -467,37 +467,20 @@ impl NoteModel {
     }
 
     /// Tab or Enter in the last row, with no cell to go to. The table gets a row. Enter in an empty
-    /// row takes that row away, and `true` says that the DM is ready with the table.
-    pub fn end_row(&mut self, how: Move) -> Option<(Edit, bool)> {
+    /// row ends the table, as in an empty item of a list: a line for a paragraph takes its place.
+    pub fn end_row(&mut self, how: Move) -> Option<Edit> {
         let cell = self.active_cell()?;
         let table = self.table_at(cell.table)?;
-        let row = &table.row(cell.row)?.slots;
-        if how == Move::Enter && row.iter().all(|slot| slot.words.is_empty()) && cell.row > 0 {
-            return Some((self.delete_cell(cell, Delete::Row)?, true));
+        let Row { line, slots } = table.row(cell.row)?;
+        let empty = cell.row > 0 && slots.iter().all(|slot| slot.words.is_empty());
+        if how == Move::Enter && empty {
+            let (lines, text, after) =
+                markdown_keys::plain_lines(&self.source, line.clone(), &table.prefix, "");
+            let after = Selection::of(after, false);
+            return Some(self.write(Edit::alone(lines, text, self.selection()?, after)));
         }
         let column = if how == Move::Enter { cell.column } else { 0 };
-        Some((self.add_row(&table, cell.row + 1, column)?, false))
-    }
-
-    /// Goes to a line of its own under the table that has the caret.
-    pub fn open_line_below_table(&mut self) {
-        let table = self
-            .active_cell()
-            .and_then(|cell| self.table_at(cell.table));
-        let Some(table) = table else { return };
-        if !table.prefix.is_empty() {
-            self.move_cell(Move::Vertical(Toward::End));
-            return;
-        }
-        let rest = &self.source[table.range.end..];
-        let next = match rest.trim_start() {
-            "" => self.source.len(),
-            words => {
-                let blank = &rest[..rest.len() - words.len()];
-                table.range.end + blank.rfind('\n').map_or(0, |at| at + 1)
-            }
-        };
-        self.open_line(fresh_line_at(&self.source, next));
+        self.add_row(&table, cell.row + 1, column)
     }
 
     fn add_row(&mut self, table: &Table, row: usize, column: usize) -> Option<Edit> {

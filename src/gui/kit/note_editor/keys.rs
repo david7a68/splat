@@ -96,15 +96,7 @@ impl Ed<'_, '_> {
             return true;
         }
         match key {
-            Key::Menu => {
-                if self.context_menu(None) {
-                    return true;
-                }
-                let Some(cell) = cell else { return false };
-                let owner = (self.cx.entity_id(), self.model.revision());
-                menu::open_popup(table::menu_id(owner, cell), self.window, self.cx);
-                true
-            }
+            Key::Menu => self.context_menu(None),
             Key::Table(how) => {
                 let Some(cell) = cell else { return false };
                 self.table_action(Some(cell), table::Action::Insert(how));
@@ -294,13 +286,9 @@ impl Ed<'_, '_> {
         if self.dm(|model| model.move_cell(how)) {
             return true;
         }
-        let (edit, ready) = self.dm(|model| model.end_row(how)).unzip();
-        let made = self.edited(edit) && self.flush();
-        if made && ready == Some(true) {
-            self.dm(NoteModel::open_line_below_table);
-        }
+        let edit = self.dm(|model| model.end_row(how));
         self.cx.notify();
-        made
+        self.edited(edit)
     }
 
     fn table_action(&mut self, cell: Option<Cell>, action: table::Action) {

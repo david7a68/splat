@@ -1558,6 +1558,17 @@ fn a_part_of_a_note_keeps_the_rest() {
     );
     bench.press("ctrl-z");
     bench.expect_words(words);
+    // The line under a table that ends the part is in the part.
+    let table = "## Open\n\n| Post |\n| --- |\n| East |";
+    bench.load(&format!("{table}\n## Loot"));
+    bench.select(0..0, false);
+    let east = bench.cell_at("East");
+    bench.click_at(east);
+    bench.press("enter enter");
+    bench.type_text("Gold.");
+    bench.expect_words(&format!("{table}\n\nGold.\n\n## Loot"));
+    let gold = bench.of("Gold.");
+    assert!(place(&bench, &bench.note, gold).is_some() && !bench.painted("Loot"));
     // A block that Splat writes is one line with its name; the keys go over it.
     let mut bench = Bench::new("note-managed");
     let data = "Lead.\n\n> [!note]- Splat data\n> hp: 3\n\nLast.";
@@ -2353,28 +2364,39 @@ fn tables_by_the_keys() {
     bench.click_at(short);
     bench.press("tab");
     assert_eq!(bench.cell(), Some((2, 0)));
-    // Enter in an empty last row ends the table: the next words are a paragraph under it.
-    for (after, words) in [
-        ("", ""),
-        ("\n", "\n"),
-        ("\n\nAt dawn", "\n\nAt dawn"),
-        ("\n# Dawn", "\n\n# Dawn"),
+    // Up, Down and Enter stop at the last cell of the short row.
+    for (from, key) in [("B", "down"), ("B", "enter"), ("E", "up")] {
+        let from = bench.cell_at(from);
+        bench.click_at(from);
+        bench.press(key);
+        assert_eq!(bench.cell(), Some((1, 0)), "{key}");
+    }
+    // Enter in an empty last row ends the table: the next words are a paragraph under it, in the
+    // same quote or item.
+    let plain = table.replace('‸', "");
+    let [quote, item] = ["> ", "  "].map(|lead| plain.replace('\n', &format!("\n{lead}")));
+    for (above, below, typed) in [
+        (plain.clone(), "", "\n\nGold."),
+        (plain.clone(), "\n\nAt dawn", "\n\nGold.\n\nAt dawn"),
+        (plain.clone(), "\n# Dawn", "\n\nGold.\n\n# Dawn"),
+        (format!("> {quote}"), "", "\n>\n> Gold."),
+        (format!("- Elm\n\n  {item}"), "", "\n\n  Gold."),
     ] {
-        let above = format!("Dusk\n\n{}", table.replace('‸', ""));
-        bench.set(&format!("‸{above}{after}"));
+        let words = format!("Dusk\n\n{above}{below}");
+        let after = format!("Dusk\n\n{above}{typed}");
+        bench.set(&format!("‸{words}"));
         let late = bench.cell_at("Late");
         bench.click_at(late);
         bench.press("enter enter");
-        bench.expect_words(&(above.clone() + after));
         bench.type_text("Gold.");
-        let words = format!("{above}\n\nGold.{}", words.trim_end());
-        assert_eq!(bench.words().trim_end(), words);
+        bench.expect_words(&after);
         bench.press("ctrl-z ctrl-z");
-        assert_eq!(
-            bench.cell(),
-            Some((2, 1)),
-            "one step takes the empty row back"
-        );
+        assert_eq!(bench.cell(), Some((2, 1)), "one step gives the row back");
+        bench.press("ctrl-y");
+        bench.type_text("Gold.");
+        bench.expect_words(&after);
+        bench.press("ctrl-z ctrl-z ctrl-z");
+        bench.expect_words(&words);
     }
     // What cannot be done says why.
     bench.set("‸Before\n\n| Post | Watch |\n| --- | --- |\n| East |");
@@ -2446,6 +2468,17 @@ fn tables_by_the_mouse() {
     bench.click_at_count(gate, 2);
     bench.press("ctrl-b");
     bench.expect_words(&words.replace("gate | Bell", "**gate** | Bell"));
+    bench.press("ctrl-z");
+    // A right click opens its cell, and the one menu there has the clipboard too.
+    let first = bench.cell_at("First");
+    let right = pointer::click(first, MouseButton::Right, Modifiers::default(), 1);
+    bench.pointer_batch(right.into());
+    assert_eq!(bench.cell(), Some((1, 0)));
+    bench.expect_unclipped("Delete row");
+    bench.update(|_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string("Gold".into())));
+    bench.click("Paste");
+    let pasted = bench.words().replacen("Gold", "", 1);
+    assert_eq!((bench.cell(), &*pasted), (Some((1, 0)), words));
     bench.press("ctrl-z");
     // The menu of a cell: each act is one step.
     for (action, gone, stays) in [

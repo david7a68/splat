@@ -33,7 +33,6 @@ use splat::content::{Entry, links};
 pub use splat_content_ui::note_draft::headings::{
     Heading, HeadingKey, Headings, Kind, Section, SharedHeadings, headings,
 };
-pub use splat_content_ui::note_editor::fresh_line_at;
 use splat_content_ui::note_editor::{FreshLine, normalise_line_endings};
 use std::{
     fs,
@@ -522,6 +521,10 @@ pub fn notes_part_start(body: &str) -> usize {
     section(body, WHAT_HAPPENED).map_or(0, |section| section.heading.start)
 }
 
+fn line_end(body: &str, next: usize) -> usize {
+    next - usize::from(next < body.len())
+}
+
 pub fn bare(line: &str) -> &str {
     let line = line.trim();
     let item = || {
@@ -586,6 +589,21 @@ pub fn insert_in_note(body: &mut String, words: &str) -> usize {
 fn fresh_line_in_note(body: &str) -> FreshLine {
     let end = section(body, WHAT_HAPPENED).map_or(body.len(), |section| section.words.end);
     fresh_line_at(body, end)
+}
+
+pub fn fresh_line_at(body: &str, next: usize) -> FreshLine {
+    let end = line_end(body, next);
+    let words = body[..end].trim_end().len();
+    let kept = body[words..end].find('\n').map_or(end, |n| words + n);
+    let before = if words == 0 { "" } else { "\n\n" };
+    let blank = body[kept..end].bytes().take_while(|&b| b == b'\n').count();
+    let used = before.len().min(blank);
+    let tight = end < body.len() && blank == used;
+    FreshLine {
+        at: kept + used,
+        before: &before[used..],
+        then: if tight { "\n" } else { "" },
+    }
 }
 
 fn after_title(found: &Headings<'_>, is_title: impl FnOnce(&str) -> bool) -> usize {

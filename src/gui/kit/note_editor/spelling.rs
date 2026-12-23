@@ -166,7 +166,8 @@ impl Ed<'_, '_> {
                 let Some((at, line)) = self.drop_target(point, self.cx) else {
                     return false;
                 };
-                let table = model.table_at(at.get()).is_some() && open.is_none();
+                let in_cell = open.is_some() || self.probe.cell(point).is_some();
+                let table = model.table_at(at.get()).is_some() && !in_cell;
                 if table && link.is_none() && mark.is_none() {
                     return false;
                 }
@@ -274,7 +275,7 @@ pub(super) fn context_layer(
         }
         Some(CellMenu::Structure(cell, rectangular, columns)) => {
             let layer = menu.clipboard(layer);
-            table::cell_menu(layer, *cell, tables, *rectangular, *columns, true)
+            table::cell_menu(layer, *cell, tables, *rectangular, *columns)
         }
         None => menu.clipboard(layer),
     };
