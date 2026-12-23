@@ -40,6 +40,8 @@ struct Found {
     listed: super::ListedLoot,
     awards: Vec<(String, bool)>,
     plans: Option<Arc<[PlanForm]>>,
+    /// The DM wrote words under What happened.
+    happened: bool,
 }
 
 impl Found {
@@ -93,6 +95,9 @@ pub struct SessionFolder {
     planned: Revised<PlannedIn>,
     remember_due: bool,
     words: Words,
+    /// The sessions with a folder of recordings. It stays when the DM deletes the audio: the
+    /// session was played.
+    recorded: HashSet<Uuid>,
 }
 
 #[derive(Default)]
@@ -197,6 +202,11 @@ impl SessionFolder {
             }
             kept.seen == scan
         });
+        let recorded = fs::read_dir(folder.join(super::RECORDINGS)).into_iter();
+        let recorded = recorded.flatten().flatten().map(|entry| entry.file_name());
+        self.recorded = recorded
+            .filter_map(|name| name.to_str()?.parse().ok())
+            .collect();
         changed |= self.follow_known(folder, now);
         if changed {
             self.list(folder);
@@ -405,6 +415,13 @@ impl SessionFolder {
         self.found(id).map_or(&[], |found| &found.mentions)
     }
 
+    /// Whether the folder holds a record of its play: words under What happened, or a recording.
+    /// `None`: Splat cannot read the note.
+    pub(super) fn was_played(&self, id: Uuid) -> Option<bool> {
+        let found = self.found(id).filter(|found| found.whole().is_some())?;
+        Some(found.happened || self.recorded.contains(&id))
+    }
+
     pub fn labels_of(&self, id: Uuid) -> &[(String, String)] {
         self.found(id).map_or(&[], |found| &found.labels)
     }
@@ -483,7 +500,8 @@ fn found_in(path: &Path, bytes: Option<Vec<u8>>, last: Option<Note>) -> (Found, 
     let body = super::body_of(&text).to_owned();
     let blocks = super::outline(&body);
     let awards = blocks.iter().filter(|block| !block.review);
-    let plans = super::plan_entries_in(&super::headings(&body));
+    let headings = super::headings(&body);
+    let plans = super::plan_entries_in(&headings);
     let plans = plans.iter().map(super::PlanEntry::form);
     let found = Found {
         note: Some(note),
@@ -496,6 +514,7 @@ fn found_in(path: &Path, bytes: Option<Vec<u8>>, last: Option<Note>) -> (Found, 
             .collect(),
         listed: super::listed_blocks(blocks),
         plans: Some(plans.filter(PlanForm::may_plan).collect()),
+        happened: super::page::written_prose(&headings).is_some(),
     };
     (found, Some(body))
 }

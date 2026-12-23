@@ -158,7 +158,6 @@ pub(crate) fn poll(root: &mut SplatRoot, _: &mut Window, _: &mut Context<SplatRo
         saved_runs: encounters.saved_runs(),
         saved_runs_revision: Some(encounters.saved_runs_revision()),
     };
-    page.dated = app.sessions.current_dated();
     page.tables = app.lookup.index().map(|index| index.loot_sources());
 }
 
@@ -235,18 +234,6 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     }
     let empty = root.app.timeline.events().is_empty() && !unreadable;
     page = page.child(add_controls(root, empty, width, window, cx));
-    if let Some(words) = root.app.timeline_page.dated.clone() {
-        let play = kit::Button::secondary("timeline-play-dated", "Play this one")
-            .density(Density::Read)
-            .on_click(kit::clicked(cx, |root| {
-                root.app.sessions.play_current();
-            }));
-        page = page.child(
-            div()
-                .pb(S)
-                .child(kit::Message::new(kit::Tone::Warning, words).action(play)),
-        );
-    }
     page = page.child(kit::gap(XS));
     if empty {
         let footer = list_footer(root, None, cx);
