@@ -61,13 +61,15 @@ pub(super) fn has_words(text: &str, words: &str) -> bool {
     if !ends_in_number(words) {
         return text.contains(words);
     }
-    let cuts = |at: usize, end: usize| {
-        let digit = |c: char| c.is_ascii_digit();
-        words.starts_with(digit) && in_number(text, at)
-            || words.ends_with(digit) && in_number(text, end)
-    };
     let mut places = text.match_indices(words);
-    places.any(|(at, _)| !cuts(at, at + words.len()))
+    places.any(|(at, _)| !cuts_number(text, at..at + words.len()))
+}
+
+/// This place starts or ends inside a number: `cr 1` in `cr 1/4`.
+pub fn cuts_number(text: &str, at: std::ops::Range<usize>) -> bool {
+    let (digit, words) = (|c: char| c.is_ascii_digit(), &text[at.clone()]);
+    words.starts_with(digit) && in_number(text, at.start)
+        || words.ends_with(digit) && in_number(text, at.end)
 }
 
 /// This place is between two parts of one number, as in `1|5`, `1|/4` and `5.|2`. The end of a
@@ -361,7 +363,7 @@ impl Answer {
         for had in &self.parts {
             match &had.part {
                 Part::Number(..) => return None,
-                Part::Together(words) if name.contains(words) => {}
+                Part::Together(words) if has_words(name, words) => {}
                 Part::Together(_) => return None,
                 Part::Word(_) => {
                     let fit = |name: &&str| fits(had, name);

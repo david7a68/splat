@@ -4240,7 +4240,7 @@ fn a_session_excerpt_opens_the_actual_occurrence() {
     let file = session_file(&mut shell);
     let source = crate::world::note_id(&crate::world::indexed_path(&shell.campaign().path, &file));
     let body = format!(
-        "# The crossing\n\n## What happened\n\nSilver coins fell.\n\n[[Quay|The pier]] was empty.\n\n{}[[Quay|The pier]] was empty.\n\nA vesperbell rang.\n\n{}The silver key glowed.\n\nBeyond the ford.\n\n{}",
+        "# The crossing\n\n## What happened\n\nSilver coins fell at DC 230.\n\n[[Quay|The pier]] was empty.\n\n{}[[Quay|The pier]] was empty.\n\nA vesperbell rang.\n\n{}The silver key glowed at DC 23.\n\nBeyond the ford.\n\n{}",
         "Along the road.\n\n".repeat(70),
         "The road grew dark. ".repeat(180),
         "After the crossing.\n\n".repeat(60)
@@ -4322,24 +4322,28 @@ fn a_session_excerpt_opens_the_actual_occurrence() {
         root.app.sessions.gv_note_set(&headed);
         root.app.sessions.flush();
     });
-    shell.show_page(Page::World);
-    shell.press("ctrl-k");
-    shell.type_text("silver key");
-    let row = shell.read_app(|app| app.lookup.result_row(0).unwrap());
-    assert!(row.title.ends_with("The crossing"), "{}", row.title);
-    assert!(row.line.unwrap().ends_with("The silver key glowed."));
-    let words = std::fs::read_to_string(campaign.path.join("Campaign.md")).unwrap();
-    let words = words.replace(&*campaign.name, "Ash Coast");
-    shell.outside_change_of("Campaign.md", words.as_bytes(), |root| {
-        root.app.campaigns.switcher_label() == "Ash Coast"
-    });
-    shell.click("id:lookup-open");
-    shell.settle();
-    let caret = shell.update(|root, _, cx| {
-        let editor = crate::gui::pages::sessions::note::visible_editor(root).unwrap();
-        editor.caret(cx)
-    });
-    assert_eq!(caret, headed.find("silver key").unwrap());
+    for (search, found) in [("silver key", "silver key"), ("dc 23", "DC 23.")] {
+        shell.show_page(Page::World);
+        shell.press("ctrl-k");
+        shell.type_text(search);
+        let row = shell.read_app(|app| app.lookup.result_row(0).unwrap());
+        assert!(row.title.ends_with("The crossing"), "{}", row.title);
+        assert!(row.line.unwrap().ends_with("silver key glowed at DC 23."));
+        if search == "silver key" {
+            let words = std::fs::read_to_string(campaign.path.join("Campaign.md")).unwrap();
+            let words = words.replace(&*campaign.name, "Ash Coast");
+            shell.outside_change_of("Campaign.md", words.as_bytes(), |root| {
+                root.app.campaigns.switcher_label() == "Ash Coast"
+            });
+        }
+        shell.click("id:lookup-open");
+        shell.settle();
+        let caret = shell.update(|root, _, cx| {
+            let editor = crate::gui::pages::sessions::note::visible_editor(root).unwrap();
+            editor.caret(cx)
+        });
+        assert_eq!(caret, headed.find(found).unwrap(), "{search}");
+    }
 }
 
 fn links_to_missing_headings_end_at_once() {

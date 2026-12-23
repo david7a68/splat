@@ -514,21 +514,35 @@ fn the_words_of_a_dm_find_what_the_dm_means() {
         assert_eq!(titles(&mut lookup, words)[..3], nights, "{words}");
     }
 
-    // A word and a number stand apart, and the row shows the line that has all the words.
-    let coins = "Silver coins lay on the road.\n\nFog.\n\nThe silver key opened the gate.";
+    // A word and a number stand apart, but the name of a number and the number do not. The row shows
+    // the line that has all the words, with the number whole.
+    let coins = "Silver coins lay on a CR 1/4 crab.\n\nFog.\n\nThe silver key opened the gate.\n\n\
+        The ogre is CR 1.\n\nThe needle trap has DC 15.";
     lookup.set_written(vec![
+        written(15, "Trap 15 (DC 16)", "Reeds, 1 DC 150 trap."),
         written(9, "Session 9: Island", "Reeds."),
         written(3, "Session 3: The Lantern", coins),
     ]);
+    let traps = titles(&mut lookup, "dc 15");
+    // Both have `DC 15` in the text.
+    assert_eq!(traps[..2], ["The Long Causeway", "Session 3: The Lantern"]);
+    assert!(!traps.contains(&"Trap 15 (DC 16)".to_owned()));
     assert_eq!(
         titles(&mut lookup, "lantern 3")[0],
         "Session 3: The Lantern"
     );
-    lookup.set_query("silver key");
-    let mut rows = (0..lookup.result_count()).filter_map(|row| lookup.result_row(row));
-    let row = rows.find(|row| row.title.starts_with("Session 3"));
-    let key = "The silver key opened the gate.";
-    assert_eq!(row.unwrap().line.as_deref(), Some(key));
+    for (words, line) in [
+        ("silver key", "The silver key opened the gate."),
+        ("cr 1", "The ogre is CR 1."),
+        ("dc 15", "The needle trap has DC 15."),
+    ] {
+        let titles = titles(&mut lookup, words);
+        let row = titles
+            .iter()
+            .position(|title| title.starts_with("Session 3"));
+        let row = lookup.result_row(row.unwrap()).unwrap();
+        assert_eq!(row.line.as_deref(), Some(line), "{words}");
+    }
 
     // Each kind of the results has the count that its press then shows.
     let fair = Written {

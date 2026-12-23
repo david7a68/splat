@@ -1104,9 +1104,14 @@ impl Lookup {
         let row = self.here.highlight?;
         let line = matches.excerpt(row)?.0;
         let hit = matching::first_found(&line, &matches.line_words(row))?;
+        let words = line[hit].to_owned();
+        // The reader counts the places inside a longer number too.
+        let text = crate::body_search::prose(&item.entry);
+        let first = matching::first_found(&text, std::slice::from_ref(&words));
+        let before = 0..first.map_or(0, |first| first.start);
         Some(ReaderMatch {
-            words: line[hit].to_owned(),
-            occurrence: 0,
+            occurrence: matching::find_ignoring_case(&text, before, &words).len(),
+            words,
             options: Default::default(),
             source: None,
         })

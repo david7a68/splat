@@ -44,7 +44,7 @@ const SIGNS: [char; 5] = [',', '.', ':', '?', '!'];
 pub enum Part {
     /// A word, the start of one, or another form of it.
     Word(String),
-    /// What the DM put in quotes, or a number with its sign: `+1`.
+    /// What the DM put in quotes, a number with its sign (`+1`), or with its name (`dc 15`).
     Together(String),
     /// A number of an entry, as `cr 3` is, or these words together. Another word and a number stand
     /// apart: `lantern 3` finds `Session 3: The Lantern`.
@@ -137,7 +137,11 @@ fn parts(tokens: &[(String, bool)]) -> Vec<Part> {
             let next = next.trim_end_matches(SIGNS);
             let (number, word) = Number::named(token).filter(|_| !quoted)?;
             let range = Number::range(next)?;
-            Some(Part::Number(number, range, format!("{word} {next}")))
+            let words = format!("{word} {next}");
+            Some(match number {
+                Some(number) => Part::Number(number, range, words),
+                None => Part::Together(words),
+            })
         };
         if *quoted {
             parts.push(Part::Together(token.clone()));
@@ -220,7 +224,8 @@ mod tests {
             ("lvl 3 spell fire", "Level[level 3] spell fire"),
             ("cr 1/4", "Challenge[cr 1/4]"),
             ("cr 3-5 undead", "Challenge[cr 3-5] undead"),
-            ("DC 15, perception", "dc 15 perception"),
+            ("DC 15, perception", "[dc 15] perception"),
+            ("hp 22 guard", "[hp 22] guard"),
             ("lantern 3", "lantern 3"),
             ("level 3: fiend", "Level[level 3] fiend"),
             ("potion 2d4", "potion 2d4"),

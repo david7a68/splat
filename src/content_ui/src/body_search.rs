@@ -499,7 +499,9 @@ mod tests {
             );
             hits += usize::from(expected != (false, false));
         }
-        assert_eq!(hits, 16);
+        assert_eq!(hits, 15);
+        let numbers = ["dc 15", "dc 150"].map(|q| find(&|asked| shelf.search(asked, &bodies), q));
+        assert_eq!(numbers, [(false, false), (true, false)], "15 DC 150");
         assert!(!hidden.split(',').any(|q| text.contains(q)));
         assert!(text.contains("afterword") && text.contains("%% visible %%"));
         assert!(dir.path().read_dir().unwrap().next().is_none());

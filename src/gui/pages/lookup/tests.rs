@@ -70,6 +70,7 @@ fn a_search_by_keys_and_the_way_back() {
     let kinds: Vec<_> = kinds
         .map(|(kind, count)| format!("{} {count}", kind.label()))
         .collect();
+    let mut fit = Vec::new();
     for (width, height, size) in [
         (960., 640., "960x640"),
         (1200., 800., "1200x800"),
@@ -85,6 +86,7 @@ fn a_search_by_keys_and_the_way_back() {
             !line.is_empty() && !rest.is_empty(),
             "{size}: {line:?} {rest:?}"
         );
+        fit.push(line.len());
         for kind in line {
             let kind = shell.expect_unclipped(kind);
             assert_eq!(kind.center().y, all.center().y, "{size}");
@@ -109,6 +111,7 @@ fn a_search_by_keys_and_the_way_back() {
         shell.capture(&format!("run-lookup__00c-other-kinds__{size}"));
         shell.press("escape");
     }
+    assert!(fit[2] >= fit[0], "a wide window shows more kinds: {fit:?}");
     shell.resize(1200., 800.);
     shell.click(SEARCH_NAME);
     // The wheel reads the entry. It does not fold the results over it.
