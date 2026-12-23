@@ -368,7 +368,9 @@ fn later_words_meet_a_note_step_in_either_direction() {
             WRITES[0].1(&mut desk);
             let written = desk.read(HOB);
             assert!(written.contains("missing"));
-            if redo { assert_eq!(desk.key(false), None); }
+            if redo {
+                assert_eq!(desk.key(false), None);
+            }
             desk.load();
             (desk, if redo { written } else { hob() })
         };
@@ -410,11 +412,18 @@ fn later_words_meet_a_note_step_in_either_direction() {
         let id = |n| Uuid::from_u128(n).to_string();
         let overlap = now.replace(if redo { "alive" } else { "missing" }, "wounded");
         let replaced = now.replace(&id(1), &id(2));
-        for (file, copy) in [(Some(&overlap), false), (Some(&replaced), false),
-            (None, true), (Some(&now), true), (None, false)] {
+        for (file, copy) in [
+            (Some(&overlap), false),
+            (Some(&replaced), false),
+            (None, true),
+            (Some(&now), true),
+            (None, false),
+        ] {
             let (mut desk, _) = change();
             let path = desk.dir.path().join(HOB);
-            if copy { desk.put(OTHER, &now); }
+            if copy {
+                desk.put(OTHER, &now);
+            }
             match file {
                 Some(words) => desk.put(HOB, words),
                 None => fs::remove_file(&path).unwrap(),
@@ -422,7 +431,9 @@ fn later_words_meet_a_note_step_in_either_direction() {
             desk.load();
             assert!(desk.key(redo).unwrap().contains(HOB));
             assert_eq!(fs::read_to_string(path).ok().as_ref(), file);
-            if copy { assert_eq!(desk.read(OTHER), now); }
+            if copy {
+                assert_eq!(desk.read(OTHER), now);
+            }
         }
     }
 }
@@ -829,6 +840,15 @@ fn log_lines_keep_their_session_their_order_and_their_words() {
         played.contains("- [[Session 2]]: Status alive → missing."),
         "{played}"
     );
+    let edited = played.replace("Status alive", "Corrected status");
+    desk.put(HOB, &edited);
+    assert!(desk.undo().unwrap_err().contains("Log"));
+    assert_eq!(
+        desk.read(HOB),
+        edited,
+        "the status must stay with its Log entry"
+    );
+    desk.put(HOB, &played);
     desk.undo().unwrap();
     assert_eq!(desk.read(HOB), hob());
 
@@ -866,6 +886,11 @@ fn log_lines_keep_their_session_their_order_and_their_words() {
     next.save_log();
     book.undo().unwrap();
     assert_eq!(book.read(HOB), format!("{one}\n- Three.\n"));
+    assert_eq!(book.key(true), None);
+    let debt = format!("{one}\n- Paid 10 gp.\n\n## Debts\n\n- Rode north.\n");
+    book.put(HOB, &debt);
+    assert!(book.key(false).unwrap().contains("Log"));
+    assert_eq!(book.read(HOB), debt);
 
     // A press on the stamp takes the session and day of now, and one more press removes both.
     desk.reader.played = Some("[[Session 2]]".into());

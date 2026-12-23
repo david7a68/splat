@@ -810,5 +810,13 @@ mod tests {
         assert_eq!(draft.body.as_str(), "Three");
         assert!(draft.undo_act(&second).is_ok() && draft.undo_act(&first).is_ok());
         assert_eq!(draft.body.as_str(), "One");
+        for (before, left, now) in [
+            ("Meet Bram", "Meet [[Bram]]", "Seek [[Bram]]\nToday."),
+            ("A\n\nB", "A\n\n", "C\n\n"),
+            ("## Log", "## Log\n- A", "## Log\n- A\n## Log"),
+            ("- A", "- A\n- A", "- A"),
+        ] {
+            assert!(file_act::put_back(before, left, now).is_err(), "{now}");
+        }
     }
 }

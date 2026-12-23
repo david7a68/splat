@@ -2,7 +2,8 @@
 use crate::file_batch::{self, FileAct, Written};
 use crate::library::{ReadOnly, note_path};
 use crate::note_draft::not_saved_because;
-use splat_content::content::Entry;
+use indexmap::IndexMap;
+use splat_content::content::{Entry, below_key, line_key};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -72,14 +73,66 @@ pub(crate) fn put_back_parts(parts: [(&str, &str); 3]) -> Result<(String, String
     Ok((head, body))
 }
 
+/// Keep the exact lines of each key, including unindented list rows.
 fn properties([before, after, now]: [&str; 3]) -> Result<String, String> {
-    if after == now {
-        Ok(before.into())
-    } else if before == after {
-        Ok(now.into())
-    } else {
-        Err("The note’s properties changed.".into())
+    if before == after {
+        return Ok(now.into());
     }
+    fn read(head: &str) -> Result<IndexMap<String, Vec<&str>>, String> {
+        let mut keys = IndexMap::new();
+        let mut lines = head.lines();
+        let error = "The note’s properties changed.";
+        let start = lines.next().ok_or(error)?;
+        if start.trim_start_matches('\u{feff}') != "---" || lines.next_back() != Some("---") {
+            return Err(error.into());
+        }
+        keys.insert(String::new(), vec![start]);
+        for line in lines {
+            if let Some(key) = line_key(line) {
+                if keys.insert(key.clone(), vec![line]).is_some() {
+                    return Err(format!("The property “{key}” occurs twice."));
+                }
+            } else if below_key(line) {
+                keys.last_mut().unwrap().1.push(line);
+            } else {
+                return Err(error.into());
+            }
+        }
+        Ok(keys)
+    }
+    let old = read(before)?;
+    let left = read(after)?;
+    let mut current = read(now)?;
+    let mut previous = None;
+    for (key, lines) in old
+        .iter()
+        .chain(left.iter().filter(|(k, _)| !old.contains_key(*k)))
+    {
+        if old.get(key) != left.get(key) {
+            if current.get(key) != left.get(key) {
+                return Err(format!("The property “{key}” changed."));
+            }
+            if !old.contains_key(key) {
+                current.shift_remove(key);
+            } else if let Some(value) = current.get_mut(key) {
+                value.clone_from(lines);
+            } else {
+                let at = previous.and_then(|k: &String| current.get_index_of(k));
+                current.shift_insert(
+                    at.map_or(current.len(), |i| i + 1),
+                    key.clone(),
+                    lines.clone(),
+                );
+            }
+        }
+        previous = (!key.is_empty()).then_some(key);
+    }
+    let mut lines: Vec<_> = current.into_values().flatten().collect();
+    lines.push("---");
+    if now.ends_with('\n') {
+        lines.push("");
+    }
+    Ok(lines.join("\n"))
 }
 
 type Chain<'a> = Vec<(u8, &'a str)>;
@@ -152,20 +205,24 @@ impl<'a> Section<'a> {
         if !removed.iter().chain(restored).all(count) {
             return None;
         }
-        let mut at = 0;
-        if first > 0 || !removed.is_empty() {
-            let offset = usize::from(removed.is_empty());
-            let i = first - offset;
-            let anchor = left[i];
-            if !count(&anchor) {
-                return None;
-            }
-            let nth = then[anchor].binary_search(&i).ok()?;
-            at = here[anchor][nth] + offset;
-        }
-        if now.get(at..at + removed.len())? != removed {
+        // An empty line cannot identify a place. Find the preceding paragraph
+        // or row, and keep the same gap after it.
+        let anchor = if removed.is_empty() {
+            left[..first].iter().rposition(|s| !s.trim().is_empty())
+        } else {
+            Some(first)
+        };
+        let start = anchor.unwrap_or(0);
+        let at = match anchor {
+            Some(i) if count(&left[i]) => here[left[i]][then[left[i]].binary_search(&i).ok()?],
+            Some(_) => return None,
+            None => 0,
+        };
+        let span = &left[start..first + removed.len()];
+        if now.get(at..at + span.len())? != span {
             return None;
         }
+        let at = at + first - start;
         now.splice(at..at + removed.len(), restored.iter().copied());
         Some(())
     }
@@ -209,12 +266,9 @@ fn sections([before, after, now]: [&str; 3]) -> Result<String, String> {
             .ok_or_else(|| format!("The text in “{name}” changed."))?;
     }
     let mut blocks: Vec<_> = current.into_iter().flat_map(|s| s.blocks).collect();
-    let end = if after == now || last_changed {
-        before
-    } else {
-        now
-    };
-    if end.ends_with('\n') {
+    let ends = |s: &str| s.ends_with('\n');
+    let change_end = ends(before) != ends(after) && (after == now || last_changed);
+    if ends(if change_end { before } else { now }) {
         blocks.push("");
     }
     Ok(blocks.join("\n"))
