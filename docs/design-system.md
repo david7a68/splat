@@ -2063,6 +2063,15 @@ share a name.
 
 **Arrows.** A small bar beside the selection holds **Draw arrow** and **Remove from canvas**. Keep it
 in view when the card is partly outside. For several cards, show the removal count at the group.
+On hover or selection, show a dot at each edge of a note card where a 24 px target fits clear of
+controls, other cards, arrows and their labels. Try the middle of the edge, then each quarter
+point. Reserve space for a label that appears on hover. Drag from a dot to preview an arrow
+from that side. Mark the top card under the pointer.
+Only the title and border of a group count. Drop on another card to save an arrow without a label.
+Drop on empty space to open **Add note** there. The card menu’s **Add linked note…** opens
+the same picker and draws from the side with most room. Save a new card and its arrow together. If the note
+is on the canvas, link to its card. Undo leaves the note in World. Escape cancels the drag.
+
 **Draw arrow** becomes **Cancel**. A line follows the pointer until the DM chooses a target. A on
 the selected title or the keyboard on **Draw arrow** opens the card list. Escape or a click on empty
 space cancels. Put the optional label field near the target. Keep typed words if the file changes.
