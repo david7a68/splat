@@ -3342,6 +3342,10 @@ mod tests {
             notice.contains("→ 0") && notice.contains("concentration ends"),
             "{notice}"
         );
+        // Marked again at 0 HP: a sheet that says 0 again changes nothing.
+        run.play(Command::Concentration(0, true));
+        read_full_sheet(&mut run, &sheet(max, &[5]));
+        assert!(run.row(0).concentrates());
         let p = run.fixture_row(0);
         p.conditions = vec![Condition::read("Exhaustion (2) 10 rounds")];
         let values = BTreeMap::from([("conditions".into(), serde_json::json!({"4": 3}))]);
@@ -3628,9 +3632,13 @@ mod tests {
         run.play(Command::Initiative(0, Some(12)));
         assert_eq!(next_turns(&mut run, 3), [(1, 0), (1, 2), (2, 0)]);
         // A delay past a dead one: the same creature acts again in this round. It is a new turn,
-        // so nothing of the turn before it is left, also at Redo.
+        // so nothing of the turn before it is left, also at Redo. Each count that the round passes
+        // is said once, also at the place of the dead one.
         let mut run = started();
         run.play(Command::Damage(1, 99));
+        for count in ["Lair action at 15", "Rally at 11"] {
+            run.play(Command::Condition(2, count.into()));
+        }
         run.play(Command::Initiative(0, Some(12)));
         assert_eq!(run.next_words().unwrap(), "Next: Guard 1");
         for redo in [false, true] {
@@ -3653,8 +3661,21 @@ mod tests {
                 run.amount().is_empty() && run.dock.shares.is_empty(),
                 "redo {redo}"
             );
-            run.undo();
-            assert_eq!(run.current(), Some(0));
+            assert_eq!(run.state().order, [1, 0, 2], "redo {redo}");
+            assert_eq!(next_turns(&mut run, 2), [(1, 2), (2, 0)]);
+            let said = [
+                "Round 1: Guard 1’s turn. Lair action at 15.",
+                "Round 1: Guard 3’s turn. Rally at 11.",
+                "Round 2: Guard 1’s turn. Lair action at 15.",
+            ];
+            assert_eq!(run.state().log[run.log_len() - 3..], said, "redo {redo}");
+            for _ in 0..3 {
+                run.undo();
+            }
+            assert_eq!(
+                (run.current(), &*run.state().order),
+                (Some(0), &[0, 1, 2][..])
+            );
         }
         let mut run = started();
         run.play(Command::Presence(1, false));
