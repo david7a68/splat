@@ -5,7 +5,7 @@ use super::{
     patch_fields,
 };
 use super::{Yaml, map};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1658,7 +1658,6 @@ struct TaskParts<'a> {
     enabled: bool,
     name: &'a str,
     id: &'a str,
-    name_at: usize,
 }
 
 fn task_parts(item: &str) -> Result<TaskParts<'_>, String> {
@@ -1676,12 +1675,7 @@ fn task_parts(item: &str) -> Result<TaskParts<'_>, String> {
     if name.is_empty() {
         return Err("Package name not found".into());
     }
-    Ok(TaskParts {
-        enabled,
-        name,
-        id,
-        name_at: item.len() - tail.trim_start().len(),
-    })
+    Ok(TaskParts { enabled, name, id })
 }
 
 fn listed_task<'a>(item: &'a str, seen: &mut BTreeSet<String>) -> Result<TaskParts<'a>, String> {
@@ -1701,18 +1695,16 @@ pub fn package_task(item: &str) -> Result<(bool, &str, &str), String> {
     Ok((task.enabled, task.name, task.id))
 }
 
-pub struct PackageTask {
-    pub name: String,
-    pub id: String,
-    pub lines: Vec<std::ops::Range<usize>>,
+struct PackageTask {
+    name: String,
+    id: String,
+    lines: Vec<std::ops::Range<usize>>,
     enabled: bool,
     selection: Value,
     tick: usize,
-    label: std::ops::Range<usize>,
 }
 
-pub fn package_tasks(text: &str) -> Vec<PackageTask> {
-    // Registration Undo also needs lines with a malformed but recognizable id.
+fn package_tasks(text: &str) -> Vec<PackageTask> {
     task_lines(text, None)
 }
 
@@ -1756,14 +1748,12 @@ fn task_lines(text: &str, mut flags: Option<&mut Vec<Flag>>) -> Vec<PackageTask>
                 match parsed {
                     Ok(task) => {
                         let start = cell.range.start + cell.value.len() - item.len();
-                        let name_at = start + task.name_at;
                         tasks.push(PackageTask {
                             name: task.name.into(),
                             id: task.id.into(),
                             enabled: task.enabled,
                             lines: vec![cell.range],
                             tick: start + 3,
-                            label: name_at..name_at + task.name.len(),
                             selection: map([("mode", "all".into())]),
                         });
                     }

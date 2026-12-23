@@ -402,6 +402,7 @@ fn an_act_on_a_package_changes_only_its_task_and_its_undo_wants_the_words_it_lef
     let new = |name: &str, id| format!("[[{name}|{name}]] %% splat id={id} %%");
     let (new_ash, new_wolf) = (new("Ash", ash), new("Wolf", wolf));
     let own = |_| true;
+    let (one, other, both) = ([ash], [wolf], [ash, wolf]);
     let only = |entries| Take::Only { entries, own: &own };
     let ticked = |words: &str| format!("- [x] {task}\n  - Only: {words}\n");
     let clear = |words: &str| format!("- [ ] {task}\n  - Only: {words}\n");
@@ -410,7 +411,7 @@ fn an_act_on_a_package_changes_only_its_task_and_its_undo_wants_the_words_it_lef
     let rows = [
         // A new task, and an act that has nothing to do.
         ("".into(), Take::All, whole.clone()),
-        ("".into(), only(&[ash]), ticked(&new_ash)),
+        ("".into(), only(&one), ticked(&new_ash)),
         ("".into(), Take::Nothing, "".into()),
         // The label, the ID, the links and the lines of the DM stay.
         (
@@ -425,17 +426,17 @@ fn an_act_on_a_package_changes_only_its_task_and_its_undo_wants_the_words_it_lef
         ),
         (
             ticked("[[Ash|the ash]],[[Gone]]"),
-            only(&[ash, wolf]),
+            only(&both),
             ticked(&format!("[[Ash|the ash]], [[Gone]], {new_wolf}")),
         ),
         (
             ticked("[[Ash|the ash]],[[Gone]]"),
-            only(&[ash]),
+            only(&one),
             ticked("[[Ash|the ash]],[[Gone]]"),
         ),
         (
             ticked("[[Ash]], [[Wolf]]"),
-            only(&[wolf]),
+            only(&other),
             ticked("[[Wolf]]"),
         ),
         (ticked("[[Wolf]]"), only(&[]), clear("[[Wolf]]")),

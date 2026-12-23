@@ -18,10 +18,10 @@ use splat::content::{
 use splat_content::matching::KeyedNames;
 use splat_content::recovery::{Drafts, Editor, Kind};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
-use std::{fs, mem};
 use uuid::Uuid;
 
 const CHECK_EVERY: Duration = Duration::from_secs(5 * 60);
@@ -296,16 +296,16 @@ impl Snapshot {
     /// Who needs this entry when it is not chosen: `13 entries need`, or `Ash needs`.
     fn needed_without(&mut self, id: Uuid) -> Option<String> {
         let direct = self.closure.direct.contains(&id);
-        let mut tick = |checked| {
-            let (catalogue, closure) = (&self.catalogue, &mut self.closure);
-            self.dependencies.tick(catalogue, closure, id, checked);
+        let tick = |page: &mut Self, checked| {
+            let (catalogue, closure) = (&page.catalogue, &mut page.closure);
+            page.dependencies.tick(catalogue, closure, id, checked);
         };
         if direct {
-            tick(false);
+            tick(self, false);
         }
         let users = self.closure.required.get(&id).cloned();
         if direct {
-            tick(true);
+            tick(self, true);
         }
         let users = users?;
         Some(match users.len() {

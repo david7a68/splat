@@ -2150,7 +2150,12 @@ impl CampaignDocument {
             act(choice, Take::Only { entries, own })?;
         }
         #[allow(clippy::disallowed_methods, reason = "write a test campaign")]
-        save_entry(&self.campaign.path, &self.path, self.baseline.as_deref(), &text)?;
+        save_entry(
+            &self.campaign.path,
+            &self.path,
+            self.baseline.as_deref(),
+            &text,
+        )?;
         (self.baseline, self.text) = (Some(text.clone()), text);
         Ok(())
     }

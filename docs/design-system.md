@@ -1152,8 +1152,7 @@ campaign is one line. When two names are equal, the shortest folder suffix that 
 name. A rule and then `Close campaign` and `Add campaign` follow the campaigns.
 
 - A lock shows its reason first in the menu, with the drafts to finish, and blocks the campaign choices. The
-  cause is an open fight, a recording, a running operation, a pending write, changed packages, run settings or
-  folders, or a draft whose local copy is not safe yet.
+  cause is an open fight, a recording, a running operation, a pending write, changed run settings or folders, or a draft whose local copy is not safe yet.
 - Unfinished session details, scenes, characters, packages and entries stay with their campaign. They let the
   DM switch once their local copy is safe.
 - After a failed switch the current campaign stays open and its row says `Still open`. The rail says `Switch
@@ -1230,15 +1229,14 @@ page behind it. The hint shows only where the key acts, and its room stays.
 ### How settings apply
 
 In Settings and on the Campaign page, a setting changes when the DM presses its form's Save. The forms are a
-list in [the registry](../src/unsaved/settings.rs): Packages (`Save selections`), Rules and runs (`Save run
-settings`), the session, run, encounter and group folders, a campaign's details (`Save details`), and
+list in [the registry](../src/unsaved/settings.rs): Rules and runs (`Save run settings`), the session, run, encounter and group folders, a campaign's details (`Save details`), and
 Recording and processing (`Save settings`). Each `SettingsForm` gives its ids, its name, and the page and tab
 that hold it. The close dialog reads the same list.
 
-- Packages, Rules and runs, and Recording keep a [local draft](#keeping-a-draft). The folders and the details
-  are short, so they keep none.
-- Two settings apply at once and say so: the touchpad's scrolling speed, which the DM feels while scrolling,
-  and the D&D Beyond link, where each change has its own Undo.
+- Rules and runs, and Recording keep a [local draft](#keeping-a-draft). The folders and the details are short,
+  so they keep none.
+- Three settings apply at once: the touchpad's scrolling speed, which the DM feels while scrolling, the D&D
+  Beyond link, and the [choice of packages](#campaign). Each change of the last two has its own Undo.
 - `Save settings` includes pasted API keys. Keep API keys and sign-in cookies out of local drafts and out of
   Undo. Discard asks first when it would lose a pasted key.
 - Recording and processing use the saved settings, never the draft.
@@ -1879,13 +1877,11 @@ its own Undo. An Undo that is refused keeps the result and says why.
 
 ## Campaign
 
-The header counts the package entries in use: `41 package entries available`, or `after saving` while edits
-wait.
+The header counts the entries that the campaign can use, as the Library counts them: `2,148 entries`.
 
-On Packages, `Save selections` stands directly below the header, before notices, the review and the lists, and
-stays in view. The notices, the review and the content issues share one scroll area above the lists. The package
-list and its entries take the height below them, and each scrolls in its own column. Results go to the pane's
-footer, so no result moves the save row or the lists. The footer shows a failed Save, the results newest first,
+On Packages, one line says what the page is for. The notices, the review and the content issues share one scroll
+area above the lists. The package list and its entries take the height below them, and each scrolls in its own
+column. Results go to the pane's footer, so no result moves the lists. The footer shows the results newest first,
 then each chosen package that Splat cannot find. A page with no lists to show (the load failed) puts its error
 at the top, where an empty state starts. A blank page with its only message at the bottom looks as if it did not
 load.
@@ -1903,34 +1899,41 @@ writes the copy that Splat last read. With no copy, `Write a new Campaign.md` ma
 packages. Both have Undo. When `Campaign.md` cannot be read, offer `Repair Campaign.md in Library` and
 `Try again`.
 
-**The choices.** A package row shows the box, the name and the count. The box includes the whole package, the
-name shows its entries. Only a whole package has a full tick and `All chosen · 2,065 entries`. When the DM ticks
-every entry one by one, the box stays mixed and the row says `6 of 6 chosen`: a whole package also takes future
-additions, a list of entries does not. Count required entries separately (`5 of 6 chosen · 1 required`). They
-stay ticked and locked and name the notes that need them (`needed by Old Tower`). The package's heading holds
-`Choose whole package` and `Clear whole package`. These change the whole package, also with a search. The
-heading then counts the matches.
+**The choices.** The page opens on the first package. A package row shows the box, the name and the count. The
+box includes the whole package, the name shows its entries. Only a whole package has a full tick and
+`All chosen · 2,065 entries`. When the DM ticks every entry one by one, the box stays mixed and the row says
+`6 of 6 chosen`: a whole package also takes future additions, a list of entries does not. Count required entries
+separately (`5 of 6 chosen · 1 required`).
 
-In the entry list, a click on a name or Enter opens Lookup, and Space or the box changes a choice. To untick one
-entry of a whole package turns it into a list of entries and says that future additions are not included. Each
-bulk change has one Undo for that package, until the next edit of it. A wide list shows the source path within
-two reading measures of the name.
+Each act writes `Campaign.md` at once, says what it did (`Using “Ash Wraith”.`) and has one Undo and Redo. It
+changes the task of its own package and no other word: every label, link and line that the DM wrote stays. When
+that task changed in the file since the page read it, the act or its Undo stops and says
+`The choice for “X” changed in Campaign.md.` Two tasks for one package stop every act on it, with
+`Campaign.md has two tasks for “X”. Keep one.` While a campaign note cannot be read, no act takes an entry away,
+because the note can need it.
 
-`Included automatically` stands last in the package list. It holds the requirements that the DM did not choose.
-A name opens Lookup, and the row's menu opens the notes that need it.
+The kinds above the entry list are the Library's, with their counts. The heading holds `Choose whole package` and
+`Clear whole package`. With a search or a kind, they act on the entries of the list and say how many
+(`Choose 339`, `Clear 339`).
+
+An entry that another entry needs has a lock in place of its box, and says `Needed by 13 entries`. Its tooltip
+names them. A press on the lock changes nothing and says why (`Fireball stays: 13 entries need it.`), as does the
+press that clears a chosen entry that others need. A larger clear says how many entries stay.
+
+In the entry list, a click on a name or Enter opens Lookup, and Space or the box changes a choice. To clear one
+entry of a whole package turns it into a list of entries and says that future additions are not included. A wide
+list shows the source path within two reading measures of the name.
+
+`Needed by other entries` stands last in the package list, when it has entries. It holds the requirements that
+the DM did not choose. A name opens Lookup, and the row's menu opens the notes that need it.
 
 `Add package…` is the main act of the Packages header. It opens Manage packages in Library. A Library draft
 blocks it.
 
-When `Campaign.md` changes under a selections draft, Save waits:
-`Package selections changed on disk. Review your selections, then discard them to see the file.` Discard has
-Undo while the file holds the same choices.
-
 **The review of imported entries.** List the changes that can apply first, each with a tick, then those on hold
 with their reasons. A change on hold opens its file in Library when the check knows it. `Select all` and
 `Clear all` act on every available change. Each list scrolls in place, so Apply stays in view. Say what Apply
-does above the rows. Beside Apply, say `Saving selections leaves these changes for review.` or why it is
-blocked. With every row on hold, leave Apply out. After an Apply that wrote only in part, name each change that
+does above the rows. Beside Apply, say why it is blocked. With every row on hold, leave Apply out. After an Apply that wrote only in part, name each change that
 did not finish. The rail counts the available changes (`4 to review`), and its count opens Packages. The
 Campaign link opens the last tab in use.
 
