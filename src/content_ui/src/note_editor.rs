@@ -1278,7 +1278,7 @@ impl NoteModel {
         {
             return None;
         }
-        let edit = self.write(Edit::alone(
+        let edit = self.write(Edit::exact(
             at..at,
             new[at..through].to_owned(),
             self.selection().unwrap_or(Selection::caret(at)),

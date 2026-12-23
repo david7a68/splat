@@ -2068,7 +2068,7 @@ On **Canvases**, count canvases in the World header. Keep **Canvas…** in **New
 With no canvases, centre an example and **New canvas**. Offer Reload if the folder could not be read.
 Centre the first hint on an empty board. Put the canvas names and **New canvas** in one row.
 When the column is at least 610 px wide, put **Add note**, the card picker and zoom on that row too.
-Double-click or right-click a tab, or press F2 there, to rename the canvas.
+Double-click or right-click a tab, or press F2 there, to rename the canvas. Escape returns to the tab.
 Use tabs while they fit, then a picker at most 280 px wide. When Ctrl+Tab or Ctrl+Shift+Tab reaches
 a missing board, leave the keyboard on the picker. Put a name error just under the name
 field, which is at most 240 px wide. Say which name is taken or which character cannot be used.

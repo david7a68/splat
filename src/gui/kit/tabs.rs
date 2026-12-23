@@ -334,9 +334,11 @@ impl RenderOnce for Segmented {
                 let select = self.on_select.clone().filter(|_| !chosen);
                 if let Some(rename) = self.on_rename.clone() {
                     let right = rename.clone();
+                    let opener = focus[index].clone();
                     let handle = focus[index].clone();
                     segment = segment
                         .on_mouse_down(gpui::MouseButton::Right, move |_, window, cx| {
+                            window.focus(&opener, cx);
                             right(&index, window, cx);
                             cx.stop_propagation();
                         })

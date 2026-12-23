@@ -874,6 +874,8 @@ pub(super) fn bar(
     };
     // Leave room for an edge dot only if the bar still clears the next card.
     let spaced = options(theme::MIN_TARGET);
+    // Two neighbouring cards can have exactly one bar height between them.
+    let flush = options(px(0.));
     let options = options(gap);
     let best = spaced
         .iter()
@@ -885,6 +887,7 @@ pub(super) fn bar(
                 })
         })
         .chain(&options)
+        .chain(&flush)
         .find(|r| !r.intersects(&at) && clear(r) && !covers_title(r))
         .or_else(|| options.iter().find(|r| !covers_title(r) && clear(r)))
         .or_else(|| options.iter().find(|r| !r.intersects(&at) && clear(r)))

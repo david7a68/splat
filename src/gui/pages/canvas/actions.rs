@@ -73,7 +73,7 @@ fn pick(root: &mut SplatRoot, matches: &Matches, row: usize) {
         return;
     };
     let placement = placement.clone();
-    if state.search().query.revision() != matches.query {
+    if root.app.lookup.index_pending() || state.search().query.revision() != matches.query {
         return;
     }
     if let Some(from) = placement.pull()
@@ -168,18 +168,10 @@ pub(super) fn render(
     let create = if let Some(title) = creation_title(root) {
         let path = world::new_entry_path(Some(&index), &title, &WorldType::NONE);
         let problem = world::entry_path_problem(&index, &path);
-        if empty && problem.is_none() && !root.app.lookup.updating_index() {
+        if empty && problem.is_none() && !root.app.lookup.index_pending() {
             let generation = index.generation();
             field = field.on_enter(kit::on_window_act(cx, move |root, window, cx| {
-                if !root.app.lookup.updating_index()
-                    && root
-                        .app
-                        .lookup
-                        .index()
-                        .is_some_and(|now| now.generation() == generation)
-                {
-                    make(root, query, &WorldType::NONE, window, cx);
-                }
+                make(root, query, generation, &WorldType::NONE, window, cx);
                 cx.notify();
             }));
         }
@@ -190,12 +182,13 @@ pub(super) fn render(
     };
     let host = filters::Host::Canvas;
     let field = filters::search(host, field, (!empty).then_some(&keys), width, window, cx);
-    let hint = if !matches.rows.is_empty() {
+    let hint = if root.app.lookup.index_pending() {
+        Some("Reading notes…".to_owned())
+    } else if !matches.rows.is_empty() {
         (!name.is_empty() && !clear).then(|| "Press Down to choose, then Enter.".to_owned())
     } else if !words.trim().is_empty() {
         Some(match &create {
             Some((_, Some(why))) => why.clone(),
-            Some((_, None)) if root.app.lookup.updating_index() => "Reading notes…".to_owned(),
             Some((_, None)) => format!("Press Enter to create “{}”.", words.trim()),
             None => filters::empty(&words, Some(&index), "notes"),
         })
@@ -274,11 +267,19 @@ fn found_row(root: &SplatRoot, item: &crate::lookup::Item, name: &str, selected:
 fn make(
     root: &mut SplatRoot,
     query: Revision,
+    generation: u64,
     kind: &WorldType,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> kit::Answer {
-    if root.pages.canvas.search().query.revision() != query {
+    if root.app.lookup.index_pending()
+        || root
+            .app
+            .lookup
+            .index()
+            .is_none_or(|now| now.generation() != generation)
+        || root.pages.canvas.search().query.revision() != query
+    {
         return kit::Answer::Took;
     }
     match create(root, kind, window, cx) {
@@ -300,6 +301,7 @@ fn creation_actions(
 ) -> AnyElement {
     let state = root.pages.canvas.search();
     let query = state.query.revision();
+    let generation = index.generation();
     let place = super::super::world::reader::creation_place(
         "canvas-new-place",
         state.place.as_ref(),
@@ -316,7 +318,7 @@ fn creation_actions(
         .density(Density::Read)
         .blocked(problem)
         .on_click(cx.listener(move |root, _, window, cx| {
-            make(root, query, &WorldType::NONE, window, cx);
+            make(root, query, generation, &WorldType::NONE, window, cx);
             cx.notify();
         }));
     let action = kit::world_type::Action::Create {
@@ -329,7 +331,7 @@ fn creation_actions(
         action,
         window,
         cx,
-        move |root, kind, window, cx| make(root, query, &kind, window, cx),
+        move |root, kind, window, cx| make(root, query, generation, &kind, window, cx),
     );
     let row = kit::wrapping_row()
         .gap_x(S)

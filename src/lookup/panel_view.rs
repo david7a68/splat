@@ -235,7 +235,7 @@ pub struct Lookup {
 #[cfg(any(test, feature = "test-support"))]
 impl Lookup {
     pub fn busy(&self) -> bool {
-        !self.load.checked || self.updating_index() || self.read_in_flight()
+        self.index_pending() || self.search_pending()
     }
 
     fn read_in_flight(&self) -> bool {
@@ -272,6 +272,11 @@ impl Lookup {
 
     pub fn updating_index(&self) -> bool {
         self.load.answer.is_some() || self.load.next != Changed::Nothing
+    }
+
+    /// Even before the scan finds a changed file, a search result can be out of date.
+    pub fn index_pending(&self) -> bool {
+        !self.load.checked || self.load.checking.is_some() || self.updating_index()
     }
 
     pub fn index(&self) -> Option<Arc<ContentIndex>> {

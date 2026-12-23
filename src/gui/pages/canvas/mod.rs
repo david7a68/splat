@@ -59,6 +59,7 @@ pub(crate) struct State {
     read_error: Option<String>,
     error: Option<String>,
     mode: Mode,
+    rename: kit::pane_step::Detour<Uuid>,
     reconnect: actions::State,
     blank: viewport::State,
     board_focus: Option<gpui::FocusHandle>,
@@ -341,6 +342,16 @@ impl State {
             return &mut tab.search;
         }
         &mut self.reconnect
+    }
+
+    fn renaming(&self) -> bool {
+        matches!(
+            self.mode,
+            Mode::Form(Form {
+                field: Field::Rename,
+                ..
+            })
+        )
     }
 
     fn open_form(&mut self, field: Field, was: String) {
@@ -970,7 +981,12 @@ fn cancel(root: &mut SplatRoot) {
         .error
         .take()
         .filter(|_| matches!(state.mode, Mode::Form(_)));
-    state.resume();
+    if state.renaming() {
+        // The tab or its menu takes the keyboard back. The selected card stays put.
+        state.reset();
+    } else {
+        state.resume();
+    }
     state.error = keep;
 }
 
@@ -1419,6 +1435,11 @@ pub(super) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     visit(root);
+    if let Some(id) = root.app.campaigns.active_id() {
+        let state = &mut root.pages.canvas;
+        let renaming = state.renaming();
+        state.rename.show(id, renaming, &root.focus, window, cx);
+    }
     let scope = kit::PaneStop::new("campaign-canvas");
     let controls = controls::render(root, width, window, cx);
     let mut panel = kit::v_flex().size_full().gap(theme::XS).child(controls);
