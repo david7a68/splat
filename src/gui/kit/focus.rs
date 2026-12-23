@@ -136,6 +136,12 @@ pub(super) fn note_page_ask(ask: (Bounds<Pixels>, Align), window: &Window, cx: &
     super::layer::of(window, cx).focus.page_ask = Some(ask);
 }
 
+/// A part of `area` asks in this frame to be in view.
+pub(super) fn page_asks_in(area: Bounds<Pixels>, window: &Window, cx: &App) -> bool {
+    let ask = super::layer::get(window, cx).and_then(|state| state.focus.page_ask);
+    ask.is_some_and(|(bounds, _)| area.intersects(&bounds))
+}
+
 pub(super) fn take_page_ask(
     target: Bounds<Pixels>,
     window: &Window,

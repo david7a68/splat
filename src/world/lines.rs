@@ -815,6 +815,7 @@ mod tests {
                 .into(),
             source_text: 0,
             session_front: None,
+            session_links: None,
             properties: None,
         };
         let (body, lines) = indexed_note(&note, &Default::default(), &names);

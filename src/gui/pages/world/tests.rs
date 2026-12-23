@@ -80,7 +80,7 @@ impl Shell {
         id
     }
 
-    fn flat_note(&mut self, path: &str, fields: &str, body: &str) -> Uuid {
+    pub(crate) fn flat_note(&mut self, path: &str, fields: &str, body: &str) -> Uuid {
         flat_entry(self, path, note_name(path), fields, body)
     }
 

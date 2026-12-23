@@ -15,7 +15,7 @@ use gpui::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, IntoElement, ParentElement, Pixels,
     ScrollHandle, SharedString, Styled, Window, div, prelude::*, px,
 };
-use std::{cell::Cell, rc::Rc};
+use std::rc::Rc;
 use uuid::Uuid;
 
 /// The most used of the names that `sessions::plan_section` reads.
@@ -30,39 +30,24 @@ pub(super) fn menu_lane() -> Pixels {
 #[derive(Default)]
 pub(crate) struct State {
     pub(super) scroll: ScrollHandle,
-    /// The DM gave the draft more height.
-    pub(super) more_note: bool,
-    /// The height of the place that the plan shares with the note, as last drawn.
-    height: Rc<Cell<Option<Pixels>>>,
+    /// Events opens: the page starts at its first row.
+    pub(super) opens: bool,
 }
 
-#[derive(Clone, Copy, PartialEq)]
-pub(super) enum Placement {
-    Above,
-    Beside,
+/// The plan as the page places it: beside the note, or above it with the rows on the note's page.
+pub(super) struct Drawn {
+    /// The Add strip and the rests of the play, or the open group.
+    pub head: Div,
+    pub rows: Option<Div>,
 }
 
-impl Placement {
-    /// The most height that the plan takes. Above the note it leaves ten lines of prose, and
-    /// keeps the Add strip and four short rows.
-    fn limit(self, height: Pixels, more_note: bool) -> Pixels {
-        if self == Self::Beside {
-            return height;
-        }
-        let writing = Type::Prose.line_px() * 10. + L;
-        let share = if more_note { 0.48 } else { 0.62 };
-        let least = Density::Scan.control() * 8.;
-        (height - writing).max(least).min(height * share)
-    }
-
-    /// Reads the height of its parent.
-    pub(super) fn available(self, state: &State) -> impl IntoElement + use<> {
-        let height = state.height.clone();
-        kit::on_prepaint(move |bounds, window, _| {
-            if height.replace(Some(bounds.size.height)) != Some(bounds.size.height) {
-                window.refresh();
-            }
-        })
+impl Drawn {
+    pub(super) fn beside(self, scroll: &ScrollHandle) -> Div {
+        let rows = self.rows.map(|rows| {
+            let column = kit::scroll_column("session-plan", rows).fit();
+            column.tracked(scroll)
+        });
+        kit::v_flex().size_full().child(self.head).children(rows)
     }
 }
 
@@ -124,31 +109,33 @@ const ICONS_FROM: Pixels = px(380.0);
 pub(super) fn render(
     root: &mut SplatRoot,
     carry: bool,
-    placement: Placement,
     width: Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> Div {
-    let state = &root.pages.sessions.plan;
-    let (scroll, height, more) = (state.scroll.clone(), state.height.get(), state.more_note);
-    let limit = |more| height.map(|height| placement.limit(height, more));
+) -> Drawn {
+    let opening = std::mem::take(&mut root.pages.sessions.plan.opens);
     let group_open = root.app.encounters.group_open_in_plan();
     if root.app.sessions.gv_editing_group_here(group_open) {
         let editor = crate::gui::pages::encounters::render_group_in_plan(root, window, cx);
-        let section = plan_scope().surface(kit::v_flex());
-        return section
-            .h(limit(false).unwrap_or(theme::FORM_WIDTH))
-            .child(div().flex_1().min_h_0().child(editor));
+        let head = plan_scope().surface(kit::v_flex());
+        return Drawn {
+            head: head.h_full().child(editor),
+            rows: None,
+        };
     }
     let index = root.app.lookup.index();
     let rows = with_plan(root, |sessions, _, book, plan| {
         sessions.open_plan(book, plan, index.as_deref())
     });
-    let Some(rows) = rows else { return div() };
+    let Some(rows) = rows else {
+        return Drawn {
+            head: div(),
+            rows: Some(div()),
+        };
+    };
     let details = event_details(root, &rows, window, cx);
     let strip = add_strip(root, width >= ICONS_FROM, window, cx);
     let lines = plan_rows(root, &rows, details, window, cx);
-    let footer = footer(root, cx);
     let played = root.app.plan_in_play();
     let rests = played.map(|id| {
         crate::gui::pages::party::rest_lines(root, &AskedIn::Plan(id), &plan_scope(), cx)
@@ -178,7 +165,7 @@ pub(super) fn render(
         });
         kit::v_flex().child(heading).children(lines)
     });
-    let empty = lines.is_empty() && scene.is_none() && footer.is_empty();
+    let empty = lines.is_empty() && scene.is_none();
     let empty = empty.then(|| {
         let first = match carry {
             true => "Choose Carry over to bring in last time’s notes.",
@@ -186,46 +173,32 @@ pub(super) fn render(
         };
         [first, PLAN_HEADINGS].map(kit::secondary_text)
     });
-    let shares = placement == Placement::Above && root.app.sessions.gv_event_open();
-    let share = shares.then(|| {
-        let label = ["Shorter list", "Taller list"][usize::from(more)];
-        action("plan-share", label).on_click(kit::clicked(cx, move |root| {
-            root.pages.sessions.plan.more_note = !more;
-        }))
-    });
-    let strip = kit::wrapping_row()
-        .gap_x(S)
-        .justify_between()
-        .child(strip)
-        .children(share);
-    let header = kit::v_flex().child(strip).children(rests);
-    let content = kit::v_flex()
+    let head = kit::v_flex().flex_none().child(strip).children(rests);
+    let rows = kit::v_flex()
+        .relative()
         .w_full()
         .children(changes)
         .children(lines)
         .children(rows.xp.clone().map(small))
         .children(empty.into_iter().flatten())
-        .children(scene);
-    let column = kit::scroll_column("session-plan", content)
-        .fit()
-        .tracked(&scroll);
-    let footer =
-        (!footer.is_empty()).then(|| kit::v_flex().flex_none().gap(S).pt(S).children(footer));
-    let section = kit::v_flex()
-        .child(header.flex_none())
-        .child(column)
-        .children(footer);
-    match limit(shares && more) {
-        Some(limit) => section.max_h(limit),
-        None => section.max_h_full(),
+        .children(scene)
+        // Events that open start at their first row.
+        .children(opening.then(|| kit::reveal::reveal(kit::reveal::Align::Top)));
+    Drawn {
+        head,
+        rows: Some(rows),
     }
 }
 
-fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
+/// What the open plan says at the foot of the page. The editor of a group has its own messages.
+pub(super) fn results(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
     let group_open = root.app.encounters.group_open_in_plan();
     let sessions = &mut root.app.sessions;
+    if sessions.gv_editing_group_here(group_open) {
+        return Vec::new();
+    }
     let session = sessions.gv_selected();
-    let mut footer = Vec::new();
+    let mut rows = Vec::new();
     if group_open && sessions.gv_list_playing() == session {
         let group = sessions
             .group_session
@@ -238,10 +211,10 @@ fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> 
             .density(Density::Read)
             .on_click(kit::clicked(cx, |root| root.app.sessions.show_group_plan()));
         let message = kit::Message::new(kit::Tone::Info, words).action(open);
-        footer.push(message.into_any_element());
+        rows.push(message.into_any_element());
     }
     if root.app.sessions.group_session == session {
-        footer.extend(kit::acts(
+        rows.extend(kit::acts(
             "plan-group-discard",
             root.app.encounters.group_discard_in_plan(),
             cx,
@@ -249,13 +222,13 @@ fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> 
             |page| &mut page.acts,
         ));
     }
-    footer.extend(timeline::file_messages(root, cx));
-    footer.extend(timeline::acts(
+    rows.extend(timeline::file_messages(root, cx));
+    rows.extend(timeline::acts(
         "plan-timeline-acts",
         root.app.timeline.acts_in(session),
         cx,
     ));
-    footer
+    rows
 }
 
 /// `Add`: Fight and Group (menus of what the campaign has), Scene, Rest, and the rarer kinds.

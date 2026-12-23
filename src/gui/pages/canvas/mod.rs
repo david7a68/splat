@@ -17,7 +17,7 @@ use crate::lookup::{Item, NoteFile};
 use crate::persistence::Campaign;
 use crate::places::{CanvasTarget, CardVisit};
 use crate::sessions::page::Panel;
-use crate::world::files::Note;
+use crate::world::{files::Note, texts::DraftUse};
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, Window,
 };
@@ -135,7 +135,7 @@ impl Tab {
         matches!(selection.mode, Selected::Arrow(_)).then_some(&selection.id)
     }
 
-    fn suggest(&mut self, shifted: gpui::Point<Pixels>) -> Placement {
+    fn suggest(&mut self, shifted: gpui::Point<Pixels>) -> Site {
         self.view.suggest(
             &self.board,
             Self::cards(self.selection.as_ref()).map(|s| s.id.as_str()),
@@ -193,11 +193,26 @@ enum Mode {
 #[derive(Clone)]
 enum Placement {
     Add {
-        at: (i32, i32),
-        /// None for an exact board point chosen by double-click.
-        pan: Option<AutoPan>,
+        site: Site,
+        from: Option<viewport::Pull>,
     },
     Reconnect(String),
+}
+
+impl Placement {
+    fn pull(&self) -> Option<&viewport::Pull> {
+        match self {
+            Self::Add { from, .. } => from.as_ref(),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Site {
+    at: (i32, i32),
+    /// Only a suggested position can move the board.
+    pan: Option<AutoPan>,
 }
 
 #[derive(Clone)]
@@ -261,6 +276,20 @@ impl Field {
 }
 
 impl State {
+    /// The unsaved labels of arrows, each with the file of its canvas.
+    pub(crate) fn label_uses(&self) -> impl Iterator<Item = DraftUse> {
+        self.active.open.iter().flat_map(|(name, tab)| {
+            let labels = tab.labels.iter().filter(|form| form.unfinished());
+            labels.map(move |form| DraftUse {
+                field: None,
+                note: None,
+                path: format!("Canvases/{name}.canvas"),
+                // With the saved words: an emptied label is an edit too.
+                words: format!("{}\n{}", form.was, form.words),
+            })
+        })
+    }
+
     fn viewport(&mut self) -> &mut viewport::State {
         let name = self.active.current.as_ref();
         match name.and_then(|name| self.active.open.get_mut(name)) {
@@ -276,7 +305,11 @@ impl State {
     // A deliberate pan or zoom (including either scrollbar) ends the automatic pan.
     fn proposal(&mut self) -> Option<((i32, i32), gpui::Point<Pixels>)> {
         let here = self.tab()?.view.place();
-        let Mode::Search(Placement::Add { at, pan: Some(pan) }) = &mut self.mode else {
+        let Mode::Search(Placement::Add {
+            site: Site { at, pan: Some(pan) },
+            ..
+        }) = &mut self.mode
+        else {
             return None;
         };
         if pan.to != here {
@@ -958,8 +991,8 @@ pub(super) fn add_note(root: &mut SplatRoot) {
     if state.adding() {
         state.search().refocus();
     } else if let Some(tab) = state.tab_mut() {
-        let placement = tab.suggest(Default::default());
-        search(root, placement);
+        let site = tab.suggest(Default::default());
+        search(root, Placement::Add { site, from: None });
     } else if !matches!(state.mode, Mode::Form(_)) {
         state.open_form(Field::Name(None), String::new());
     }
@@ -1079,13 +1112,21 @@ fn place_note(root: &mut SplatRoot, item: &Item, placement: Option<Placement>) {
         && let Some(card) = board(root).and_then(|board| board.placement(&entry.path, entry.id))
     {
         let id = card.id.clone();
+        if let Some(from) = placement.as_ref().and_then(Placement::pull)
+            && !from.connect(root, &id)
+        {
+            return;
+        }
         root.pages.canvas.search().placed();
         return go_to(root, &id);
     }
     let Some(tab) = root.pages.canvas.tab_mut() else {
         return;
     };
-    let placement = placement.unwrap_or_else(|| tab.suggest(Default::default()));
+    let placement = placement.unwrap_or_else(|| Placement::Add {
+        site: tab.suggest(Default::default()),
+        from: None,
+    });
     match put(root, &entry.path, typed, placement) {
         Ok((id, _)) => {
             root.pages.canvas.search().placed();
@@ -1107,9 +1148,10 @@ fn put(
     let tab = state.tab_mut().ok_or("Open a canvas first.")?;
     let done = match placement {
         Placement::Reconnect(id) => tab.board.reconnect(&id, file, note).map(|()| id),
-        Placement::Add { at: (x, y), .. } => {
-            let (width, height) = (viewport::CARD_WIDTH, viewport::CARD_HEIGHT);
-            tab.board.add(file, note, x, y, width, height)
+        Placement::Add { site, from } => {
+            let size = (viewport::CARD_WIDTH, viewport::CARD_HEIGHT);
+            let from = from.as_ref().map(viewport::Pull::start);
+            tab.board.place(file, note, site.at, size, from)
         }
     };
     let undo = tab.board.placement_undo();

@@ -276,6 +276,15 @@ pub(super) fn render<V: Host>(root: &mut V, window: &mut Window, cx: &mut Contex
             .quiet(kit::Button::quiet("g-quiet", "Quiet act").on_click(press(cx, "Quiet act")))
             .main(dialog)
             .more(kit::MenuItem::new("Rare act").on_click(press(cx, "Rare act")));
+    } else {
+        let kind = root.gallery().kind.or(Some(KINDS[0]));
+        let scope = kit::Dropdown::new("g-scope", "What the page shows", KINDS, kind);
+        let scope = scope
+            .small()
+            .on_select(kit::on_edit(cx, |root, kind: &&str| {
+                root.gallery_mut().kind = Some(*kind)
+            }));
+        header = header.scope(Some(scope), px(110.0), window);
     }
     let header = header.draw(root.room(window, cx), window, cx);
     let body = if page == 0 {
@@ -293,6 +302,26 @@ pub(super) fn render<V: Host>(root: &mut V, window: &mut Window, cx: &mut Contex
         .child(header)
         .child(div().flex_1().min_h_0().child(body))
 }
+
+const KINDS: [&str; 17] = [
+    "Creature",
+    "Spell",
+    "Item",
+    "Condition",
+    "Action",
+    "Feat",
+    "Background",
+    "Class",
+    "Species",
+    "NPC",
+    "Location",
+    "Organization",
+    "Storyline",
+    "Encounter",
+    "Group",
+    "Session",
+    "Event",
+];
 
 fn controls<V: Host>(
     gallery: &mut Gallery,
@@ -316,25 +345,6 @@ fn controls<V: Host>(
             .blocked(Some("Paste your sign-in cookie first."))
             .on_click(press(cx, "Connect")),
     ]);
-    const KINDS: [&str; 17] = [
-        "Creature",
-        "Spell",
-        "Item",
-        "Condition",
-        "Action",
-        "Feat",
-        "Background",
-        "Class",
-        "Species",
-        "NPC",
-        "Location",
-        "Organization",
-        "Storyline",
-        "Encounter",
-        "Group",
-        "Session",
-        "Event",
-    ];
     let field = |label: &'static str, width, control: AnyElement| {
         div()
             .w(px(width))

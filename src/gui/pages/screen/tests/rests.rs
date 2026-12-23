@@ -158,7 +158,13 @@ fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
     shell.click("Cancel");
 
     shell.update_app(|app| app.settings.simulate(NotConnected));
-    shell.expect_painted("Rest party in Splat only", "offline");
+    let last = row_press(&mut shell, "table", "narrow", 4);
+    let last = shell.expect_unclipped(&last);
+    let rest = shell.expect_unclipped(in_table("narrow", "Long rest"));
+    let gap = rest.top() - last.bottom();
+    assert!((px(0.)..=crate::gui::theme::L).contains(&gap), "{gap:?}");
+    let at = shell.expect_unclipped(LONG).center();
+    shell.hint_at(at, "Rest party (long, full HP) · Splat only");
     // The rest ticks its reminder in the session in play, not in the one that the DM reads.
     load_session(&mut shell, "## Plan for tonight\n\n- [ ] Long rest\n");
     let played = session_file(&mut shell);
@@ -247,4 +253,16 @@ fn beyond_rolls_show_in_their_tab_and_on_the_band() {
     shell.click("Arrange");
     rolls(&mut shell, 31..32, "Iselle", false);
     assert_eq!(unread(&mut shell), 1, "a preview reads nothing");
+    shell.click("Done");
+    // The line has room for the three names, and none to spare.
+    write_screen(&mut shell, super::play::CROWDED);
+    shell.click_through(&["tab Rolls", "tab Secrets and clues"]);
+    let tabs = |shell: &mut Shell| {
+        let names = ["Secrets and clues", "Open threads", "Rolls"];
+        names.map(|name| shell.expect_unclipped(&format!("tab {name}")))
+    };
+    let still = (0, tabs(&mut shell));
+    assert_eq!((unread(&mut shell), tabs(&mut shell)), still);
+    rolls(&mut shell, 40..41, "Sable", false);
+    assert_eq!((unread(&mut shell), tabs(&mut shell)), (1, still.1));
 }

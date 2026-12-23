@@ -8,7 +8,7 @@ use crate::gui::harness::{Exit, Query, Shell};
 use crate::gui::kit::probe::{names, unique_name};
 use crate::gui::pages::sessions::tests as sessions;
 use gpui::{Modifiers, Window};
-use splat_campaign::encounter_run::{NOBODY_ACTS, NOBODY_PRESENT};
+use splat_campaign::encounter_run::{NOBODY_ACTS, NOBODY_ELSE, NOBODY_PRESENT};
 use splat_campaign::file_batch::outside;
 use std::fs;
 use std::path::PathBuf;
@@ -191,6 +191,13 @@ fn an_amount_hits_heals_halves_and_comes_back() {
     assert_eq!(amount(&mut shell), "9");
     shell.press("ctrl-a backspace");
     assert_eq!(shell.read_run(Run::step_count), steps);
+    // Closing Conditions with the same button gives Backspace to Amount too.
+    let before = hp(&mut shell, CASTER);
+    shell.press("1 c");
+    shell.click("Conditions for this participant");
+    shell.press("backspace 2 enter");
+    assert_eq!(before - hp(&mut shell, CASTER), 2);
+    shell.press("ctrl-z ctrl-a backspace");
     // Words that do not read stay, with the reason beside them, and change nothing.
     for words in ["1.5", "1 2", "\u{ff11}2", "5-"] {
         shell.insert_text(words);
@@ -351,9 +358,10 @@ fn drawn(shell: &mut Shell, part: &str) -> Vec<String> {
 }
 
 /// Damage makes a concentration save due. The row's menu records it and keeps the DM's work.
-/// A monster at 0 HP waits at the end of the list and gives no turn. The DM gives its turns back.
+/// A monster at 0 HP waits at the end of the list and gives no turn. The DM gives its turns back,
+/// and takes a creature out of the fight, by mouse and by key.
 #[test]
-fn the_dead_wait_at_the_end_and_the_heading_says_why_no_turn_starts() {
+fn the_dead_wait_at_the_end_and_a_creature_leaves_the_fight() {
     let mut shell = Shell::new("fight-dead", Seed::Campaign);
     open_saved(&mut shell, RUN);
     let next = |shell: &mut Shell| {
@@ -395,7 +403,7 @@ fn the_dead_wait_at_the_end_and_the_heading_says_why_no_turn_starts() {
     shell.show_page(Page::Run);
     assert_eq!((drawn(&mut shell), next(&mut shell)), (dead.clone(), after));
 
-    // The turn goes on from a creature that becomes absent.
+    // The turn goes on from a creature that leaves: absent, or out of the fight.
     let current = turn(&mut shell);
     let follows = next(&mut shell);
     shell.press("escape alt-a");
@@ -403,6 +411,42 @@ fn the_dead_wait_at_the_end_and_the_heading_says_why_no_turn_starts() {
     shell.expect_unclipped(&format!("Turn heading: {follows}’s turn"));
     shell.press("ctrl-z");
     assert_eq!(turn(&mut shell), current);
+    shell.click(WOLF);
+    shell.press("7");
+    let steps = shell.read_run(Run::step_count);
+    shell.right_click(WOLF);
+    shell.click(Query::menu("Remove from fight"));
+    shell.expect_contains("Apply or clear 7 damage for Cinder Wolf 1 first.");
+    assert_eq!(shell.read_run(Run::step_count), steps);
+    shell.press("ctrl-a backspace");
+    shell.click(OTHER);
+    shell.press("shift-f10 up enter");
+    assert_eq!(drawn(&mut shell), standing);
+    shell.expect_unclipped("Undo: remove Cinder Wolf 2 from the fight");
+    shell.press("ctrl-z");
+    assert_eq!(drawn(&mut shell), dead);
+    // Delete in the list does the same and goes on to the next row. In Amount it edits the number.
+    shell.click(OTHER);
+    shell.press("delete");
+    assert_eq!(drawn(&mut shell), dead);
+    let in_list = |shell: &mut Shell| {
+        shell.read_root_window(|root, window, _| {
+            let list = root.pages.run.roster_focus.as_ref();
+            list.is_some_and(|list| list.is_focused(window))
+        })
+    };
+    for _ in 0..60 {
+        if !in_list(&mut shell) {
+            shell.press("shift-tab");
+        }
+    }
+    for left in [&standing[..], &standing[..standing.len() - 1]] {
+        assert!(in_list(&mut shell));
+        shell.press("delete");
+        assert_eq!(drawn(&mut shell), left);
+    }
+    shell.press("ctrl-z ctrl-z");
+    assert_eq!(drawn(&mut shell), dead);
 
     // In a long list a creature that dies leaves the screen. Shift+F10 brings its row back.
     on_run(&mut shell, |run| {
@@ -421,9 +465,11 @@ fn the_dead_wait_at_the_end_and_the_heading_says_why_no_turn_starts() {
     assert!(third.is_none(), "the dead one is below the list");
     shell.press("shift-f10");
     shell.expect_unclipped("Name of Cinder Wolf 3");
-    shell.click(Query::menu("Keep its turns"));
+    shell.press("up enter");
+    let third = index(&mut shell, "Cinder Wolf 3");
+    assert!(!shell.read_run(|run| run.state().has(third)));
 
-    // A dead one that has the turn keeps the heading when nobody else can act.
+    // The last one that can act stays, also when a dead one has the turn.
     let (current, last) = (index(&mut shell, CASTER), index(&mut shell, WOLF));
     on_run(&mut shell, |run| {
         let state = run.fixture_state();
@@ -434,6 +480,9 @@ fn the_dead_wait_at_the_end_and_the_heading_says_why_no_turn_starts() {
         play(&mut shell, Command::Presence(*row, false));
     }
     play(&mut shell, Command::Damage(current, 999));
+    select(&mut shell, WOLF);
+    shell.press("shift-f10 up enter");
+    shell.expect_contains(NOBODY_ELSE);
     play(&mut shell, Command::Damage(last, 999));
     for page in [Page::World, Page::Run] {
         shell.show_page(page);
@@ -545,6 +594,8 @@ fn a_changed_run_file_is_kept_at_every_close() {
         text
     };
     change(&mut shell, &path);
+    let trace = format!("\u{2212}1 HP for {HERO}");
+    shell.expect_unclipped(Query::under("run-roster", &trace));
     shell.capture("run-edge-states__06-changed-on-disk__1200x800");
     // The folder went: nothing is written, and the fight stays open with the reason.
     shell.click("Pause fight");
@@ -791,6 +842,45 @@ fn setup_starts_round_one_and_undo_brings_it_back() {
         let dice = crate::encounter_run::start::hp_dice(p).unwrap();
         (p.name.clone(), 10 + p.initiative_bonus.unwrap(), dice)
     });
+    let here = format!("Here: {npc}");
+    let count = shell.read_run(|run| run.state().order.len());
+    shell.expect_bounds(&here, "the row");
+    shell.right_click(&npc);
+    shell.click(Query::menu("Remove from fight"));
+    shell.expect_no_target(&here, "the row left the setup");
+    shell.expect_bounds(&format!("PARTICIPANTS {}", count - 1), "one row less");
+    shell.press("ctrl-z");
+    shell.expect_bounds(&here, "Undo brings the row back");
+    shell.expect_bounds(&format!("PARTICIPANTS {count}"), "with its place");
+    // Shift+F10 again opens the menu of the next row on screen, not of the chosen one and not of
+    // the next one by initiative: here the last on screen goes first.
+    let all = drawn(&mut shell, "Here: ");
+    on_run(&mut shell, |run| {
+        for row in 0..count {
+            run.run_command(Command::Initiative(row, Some(row as i64)));
+        }
+        assert!(run.state().order.iter().copied().eq((0..count).rev()));
+    });
+    // The sheet has not got the healed HP of this one, so it stays.
+    shell.right_click(PLAYER);
+    shell.click(Query::menu("Remove from fight"));
+    shell.expect_words(&format!(
+        "Send or settle the D&D Beyond changes for {PLAYER} first."
+    ));
+    assert_eq!(drawn(&mut shell, "Here: "), all);
+    for keys in ["shift-f10 end enter", "delete"] {
+        let mut left = all.clone();
+        shell.click(&format!("Initiative for {}", all[2]));
+        shell.press("tab");
+        for step in 0..2 {
+            shell.press(keys);
+            left.remove(2);
+            assert_eq!(drawn(&mut shell, "Here: "), left, "{keys}, {step}");
+        }
+        on_run(&mut shell, |run| (0..2).for_each(|_| run.undo()));
+        assert_eq!(drawn(&mut shell, "Here: "), all);
+    }
+    on_run(&mut shell, |run| (0..count).for_each(|_| run.undo()));
     shell.right_click(&npc);
     shell.click(&format!("Initiative score ({score})"));
     assert_eq!(row(&mut shell, &npc).initiative, Some(score));
@@ -890,21 +980,32 @@ fn the_strip_runs_the_fight_from_other_pages() {
     open_saved(&mut shell, RUN);
     let current = turn(&mut shell).unwrap();
     let at = shell.read_run(|run| run.state().order[(run.state().cursor + 1) % run.rows().len()]);
-    play(&mut shell, Command::Condition(at, "Bless 10 rounds".into()));
+    let total = row(&mut shell, &current).initiative.unwrap();
+    for words in ["Bless 10 rounds".into(), format!("Lair action at {total}")] {
+        play(&mut shell, Command::Condition(at, words));
+    }
+    let bearer = shell.read_run(|run| run.rows()[at].name.clone());
+    let both = format!("Bless 10 · Lair action at {total}");
     shell.show_page(Page::Library);
     crate::gui::pages::library::tests::loaded(&mut shell);
     assert_eq!(shell.expect_unclipped("id:nav-Encounters"), rail);
     shell.expect_no_target("id:run-strip-undo", "it takes back only a Next turn");
     shell.press("ctrl-z");
     shell.expect_contains("Press again to undo.");
-    assert!(shell.read_run(|run| !run.rows()[at].conditions.is_empty()));
+    assert_eq!(states(&mut shell, &bearer), both);
     let next = shell.expect_unclipped("id:run-strip-next-turn");
     shell.click("id:run-strip-next-turn");
     assert_ne!(turn(&mut shell).unwrap(), current);
     assert_eq!(shell.expect_unclipped("id:run-strip-next-turn"), next);
     let reminder = shell.read_run(|run| run.turn_reminders().unwrap().2);
+    assert!(reminder.contains(&format!(": Lair action at {total} · ")));
     shell.expect_unclipped(&reminder);
     shell.capture("run-long-names__03-reminder-on-strip__1200x800");
+    shell.show_page(Page::Run);
+    assert_eq!(shell.read_run(|run| run.page.panel), Panel::Reference);
+    shell.expect_unclipped(&reminder);
+    shell.capture("run-long-names__04-reminder-in-the-fight__1200x800");
+    shell.show_page(Page::Library);
     shell.press("ctrl-z");
     assert_eq!(
         turn(&mut shell).unwrap(),
@@ -927,7 +1028,7 @@ fn the_strip_runs_the_fight_from_other_pages() {
     shell.press("ctrl-shift-z");
     assert_ne!(turn(&mut shell).unwrap(), current);
     shell.click("id:run-strip-undo");
-    assert!(shell.read_run(|run| !run.rows()[at].conditions.is_empty()));
+    assert_eq!(states(&mut shell, &bearer), both);
     connected(&mut shell);
     shell.update_app(|app| app.encounters.simulate_sync_state(SABLE, SyncState::Error));
     shell.click("id:run-strip-conflict");

@@ -1274,10 +1274,17 @@ fn the_caret_stays_in_view() {
     let (first, last) = (table.find("reed").unwrap(), table.rfind("reed").unwrap());
     let secret = (secret, secret.find("reed").unwrap());
     let mut inks = Vec::new();
-    for (words, at) in [(&*long, far), secret, (table, first), (table, last)] {
-        bench.load(words);
+    let places = [(&*long, far), secret, (table, first), (table, last)];
+    // The last one is a passage outside the cell that stays open.
+    let places = places.map(|(words, at)| (words, at, true));
+    for (words, at, opens) in places.into_iter().chain([(table, first, false)]) {
         let note = bench.note.clone();
-        bench.update(move |_, window, cx| note.show_passage(at..at + 4, window, cx));
+        if opens {
+            bench.load(words);
+            bench.update(move |_, window, cx| note.show_passage(at..at + 4, window, cx));
+        } else {
+            bench.update(move |_, window, cx| note.mark_passage(at..at + 4, window, cx));
+        }
         let at = place(&bench, &bench.note, at).expect("the passage is drawn");
         // The colour over the first letter of the passage, and in the cell beside it.
         let look = |bench: &mut Bench| {
@@ -1298,7 +1305,7 @@ fn the_caret_stays_in_view() {
         assert_eq!(marked.1, plain.1, "the cell beside it keeps its colour");
         inks.push(marked.0);
     }
-    assert_eq!(inks[3], inks[2], "a cell has one mark, as a paragraph has");
+    assert_eq!(inks[3..], [inks[2]; 2], "one mark, in a cell and beside it");
     // A drag held below the column scrolls it, and the selection follows.
     bench.set(&format!("‸{long}"));
     bench.click_word("Line 0 ");

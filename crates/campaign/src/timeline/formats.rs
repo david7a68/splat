@@ -1,6 +1,8 @@
 use super::*;
 use crate::content::{
+    formats::comments,
     layout::{Cell, Flag, content_lines},
+    links::{Edit, with_edits},
     list_formats::machine,
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -185,17 +187,27 @@ impl Row {
             .map(|(line, _)| line)
     }
 
+    /// Where the id of an event without one goes in the file. A day has no place for it before
+    /// it has a line for Splat.
+    fn id_place(&self) -> Option<Edit> {
+        let id = &self.event.id;
+        if self.event.kind != Kind::Day {
+            let end = self.head.range.start + self.head.value.len();
+            return Some((end..end, format!(" ^{id}")));
+        }
+        const MARK: &str = "%% splat";
+        let line = self.owned(Field::Machine).next()?;
+        let at = line.range.start + line.value.find(MARK)? + MARK.len();
+        Some((at..at, format!(" id={id}")))
+    }
+
     fn words(&self, text: &str) -> String {
         let mut words = text[self.range()].to_owned();
-        let end = self.head.value.len();
-        if self.missing_id && self.event.kind == Kind::Day {
-            let id = format!("%% splat id={}", self.event.id);
-            match self.owned(Field::Machine).next() {
-                Some(_) => words = words.replacen("%% splat", &id, 1),
-                None => words.insert_str(end, &format!("\n{id} %%")),
-            }
-        } else if self.missing_id {
-            words.insert_str(end, &format!(" ^{}", self.event.id));
+        if self.missing_id {
+            let id = || format!("\n%% splat id={} %%", self.event.id);
+            let end = self.head.range.start + self.head.value.len();
+            let (at, id) = self.id_place().unwrap_or_else(|| (end..end, id()));
+            words.insert_str(at.start - self.head.range.start, &id);
         }
         if let Some((_, digits)) = written_day(&self.head.value) {
             let padded = words[digits.clone()].starts_with('0');
@@ -258,6 +270,24 @@ fn meta(event: &mut Event, line: &Cell, bad: &mut (usize, Vec<String>)) {
 
 fn unknown_value(value: &str) -> serde_yaml_ng::Value {
     serde_yaml_ng::from_str(value).unwrap_or_else(|_| value.into())
+}
+
+/// Whether two values read alike: the same kind, and the same parts in each list and mapping. Only
+/// the words in the parts can differ, and a key can hold a link too.
+fn same_shape(a: &serde_yaml_ng::Value, b: &serde_yaml_ng::Value) -> bool {
+    use serde_yaml_ng::Value;
+    match (a, b) {
+        (Value::Sequence(a), Value::Sequence(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_shape(a, b))
+        }
+        (Value::Mapping(a), Value::Mapping(b)) => {
+            let mut both = a.iter().zip(b);
+            a.len() == b.len()
+                && both.all(|((a_key, a), (b_key, b))| same_shape(a_key, b_key) && same_shape(a, b))
+        }
+        (Value::Tagged(a), Value::Tagged(b)) => a.tag == b.tag && same_shape(&a.value, &b.value),
+        _ => std::mem::discriminant(a) == std::mem::discriminant(b),
+    }
 }
 
 fn scalar(value: &str) -> String {
@@ -744,25 +774,82 @@ pub fn not_read_back<'a>(events: &'a [Event], read: &[Event]) -> Option<&'a Even
     })
 }
 
-pub fn map_check_words(text: &str, change: impl Fn(&str) -> String) -> Option<String> {
-    let mut after = String::new();
-    let mut copied = 0;
-    for row in rows(text).0 {
-        for line in row.owned(Field::Checks) {
-            let Some((label, value, at)) = labelled(&line.value) else {
+/// The Timeline with the edits that `find` gives for its words, and whether a day keeps its title.
+///
+/// The link of a `Session` line names a session, so it stays. A value changes inside its own words.
+/// Where that gives other words than an edit of the value (an escape, a quote), the value is
+/// written again. The id of an event that has none comes from its title, so the event gets that id
+/// with the new title; a day with no line for Splat has no place for one, and its title stays.
+/// `None`: a list or a mapping would read in another way after its edit.
+pub fn map_words(
+    text: &str,
+    mut find: impl FnMut(&str) -> Vec<Edit>,
+) -> Option<(Option<String>, bool)> {
+    // Text has a way of its own below, and a check is always text. YAML reads `[[Bram]]` as a list,
+    // but here it is one link.
+    let reads_alike = |value: &str, new: &str| {
+        let one_link = value.starts_with("[[") && value.find("]]") == Some(value.len() - 2);
+        let before = unknown_value(value);
+        one_link || before.is_string() || same_shape(&before, &unknown_value(new))
+    };
+    let mut found = find(text).into_iter().peekable();
+    let mut before = |end: usize| {
+        let next = || found.next_if(|(at, _)| at.start < end);
+        std::iter::from_fn(next).collect::<Vec<_>>()
+    };
+    let (mut edits, mut title_stays) = (Vec::new(), false);
+    let rows = if text.contains('[') {
+        rows(text).0
+    } else {
+        Vec::new()
+    };
+    for row in &rows {
+        edits.extend(before(row.head.range.start));
+        let title = before(row.head.range.end);
+        let id = row.id_place().filter(|_| row.missing_id);
+        if title.is_empty() || !row.missing_id || id.is_some() {
+            edits.extend(id.filter(|_| !title.is_empty()));
+            edits.extend(title);
+        } else {
+            title_stays = true;
+        }
+        for (line, field) in &row.lines {
+            let Some((_, value, at)) = labelled(&line.value) else {
                 continue;
             };
-            let (old, new) = (scalar(value), change(&scalar(value)));
-            if old == new || Check::read(label, String::new()).is_none() {
-                continue;
-            }
             let start = line.range.start + at;
-            after.push_str(&text[copied..start]);
-            after.push_str(&serde_json::to_string(&new).unwrap_or_default());
-            copied = start + value.len();
+            edits.extend(before(start));
+            let own = before(start + value.len());
+            match field {
+                Field::Session => {}
+                Field::Checks | Field::Other => {
+                    let words = scalar(value);
+                    let after = with_edits(&words, &find(&words));
+                    let inside = own
+                        .iter()
+                        .map(|(at, new)| (at.start - start..at.end - start, new));
+                    let inside: Vec<_> = inside.map(|(at, new)| (at, new.clone())).collect();
+                    let new = with_edits(value, &inside);
+                    if *field == Field::Other && !reads_alike(value, &new) {
+                        return None;
+                    }
+                    if scalar(&new) == after {
+                        edits.extend(own);
+                    } else if after != words {
+                        let comment = comments(value).first().map_or(0, |comment| comment.len());
+                        let end = value[..value.len() - comment].trim_end().len();
+                        let new = serde_json::to_string(&after).unwrap_or_default();
+                        edits.push((start..start + end, new));
+                    }
+                }
+                _ => edits.extend(own),
+            }
         }
     }
-    (copied > 0).then(|| after + &text[copied..])
+    edits.extend(before(text.len()));
+    edits.sort_by_key(|(at, _)| at.start);
+    let after = (!edits.is_empty()).then(|| with_edits(text, &edits));
+    Some((after, title_stays))
 }
 
 #[cfg(test)]
@@ -1019,17 +1106,56 @@ mod tests {
         for key in ["", "null", "~", "12"] {
             assert_eq!(parse(&rolled(key)).0[0].checks_table.as_deref(), Some(key));
         }
-        let plain = rolled("road").replace("\"3 · Rain.\"", "3 · [[Wolf]] howls: twice.");
-        let renamed = map_check_words(&plain, |words| words.replace("[[Wolf]]", "[[Lynx]]"));
-        let renamed = renamed.unwrap();
-        assert_eq!(
-            renamed,
-            plain.replace(
-                "3 · [[Wolf]] howls: twice.",
-                "\"3 · [[Lynx]] howls: twice.\""
-            )
-        );
-        assert_eq!(map_check_words(&renamed, str::to_owned), None);
+    }
+
+    #[test]
+    fn another_name_in_a_link_leaves_each_other_word_and_each_id() {
+        let wolf = |words: &str| {
+            let names = words.match_indices("[[Wolf").map(|(at, _)| at + 2..at + 6);
+            names.map(|at| (at, "Lynx's".to_owned())).collect()
+        };
+        let text = "\
+At [[Wolf]].
+
+- Travel: **To [[Wolf]]** ^t-road
+  - Check at 0h: 3 · [[Wolf]] howls: twice. # Words, because of the colon
+  - Check at 6h: 3 · [[Wolf]] howls. # Keep this secret
+  - Check at 24h: \"17 · \\\"5 gp\\\" for [[Wolf]].\" # Keep this too
+  - Check at 48h: '9 · [[Wolf]].'  # And this
+  - Session: [[Wolf]]
+  - Notes: By [[Wolf]].
+    And [[Wolf]].
+  %% splat order=3 %%
+
+## Day 1: By [[Wolf]]
+%% splat order=4 %%
+
+- Travel: By [[Wolf]]
+
+My words on [[Wolf]].
+";
+        let ids = |text: &str| parse(text).0.into_iter().map(|e| e.id).collect::<Vec<_>>();
+        let [_, day, travel] = &ids(text)[..] else {
+            panic!("three events");
+        };
+        let expected = text
+            .replace("[[Wolf", "[[Lynx's")
+            .replace("Session: [[Lynx's", "Session: [[Wolf")
+            .replace("'9 · [[Lynx's]].'", "\"9 · [[Lynx's]].\"")
+            .replace("%% splat order=4", &format!("%% splat id={day} order=4"))
+            .replace(
+                "- Travel: By [[Lynx's]]",
+                &format!("- Travel: By [[Lynx's]] ^{travel}"),
+            );
+        let after = map_words(text, wolf).unwrap();
+        assert_eq!(after, (Some(expected.clone()), false));
+        assert_eq!(ids(&expected), ids(text));
+        assert_eq!(map_words(&expected, wolf), Some((None, false)));
+        // Without a line for Splat, a day would get one, and that moves the lines below it.
+        let day = "## Day 1: By [[Wolf]]\n\n- Travel: [[Wolf]]\n";
+        let (after, title_stays) = map_words(day, wolf).unwrap();
+        assert!(title_stays);
+        assert_eq!(ids(&after.unwrap()), ids(day));
     }
 
     #[test]

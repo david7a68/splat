@@ -54,8 +54,11 @@ you can show. Read source at the reviewed commit, list the author's claims, and 
 ```
 MERGE <head> or BLOCK <head> — one sentence with the reason.
 Evidence: what you read (diff range, gate log, report) and what was missing.
-Findings (at most five, most severe first), each:
+Review mode and cutoff.
+Findings (at most five, blockers first, then lowest score first), each:
   file:line — what a DM loses or sees. CONFIRMED | PLAUSIBLE, traced from source | seen in capture.
+  For product faults give the class and decision. For B show occurrence × damage × recovery difficulty and the score.
+  If uncertain, give the assumption and alternative score. Flag a change of decision for independent review.
   Walk-through: start, action, result. Smallest fix. The check that goes red.
 Required repairs: numbered, only what must change before merge.
 Known limits: non-blocking notes, one line each.
@@ -63,6 +66,10 @@ Known limits: non-blocking notes, one line each.
 
 For the check that goes red, extend an existing test that has the same setup before you ask for a new one.
 
-Return BLOCK for any required repair or missing proof. This includes data loss, wrong game state,
-an undeclared weaker gate, a false claim on a save or state path, or a proof that cannot fail.
+For product findings use `defect-triage` with [Splat's classes and fallback](../../../AGENTS.md#risk-based-defect-triage).
+Compare the same steps on the base. Put deferred and unrelated existing class B faults under
+Known limits with steps for an issue. Withhold approval until the lead resolves any disputed cutoff.
+
+Return BLOCK for a blocking finding, another required repair or missing proof. An undeclared weaker
+gate, a false claim on a save or state path, or a proof that cannot fail still blocks independently.
 Return MERGE only when no required work remains. List optional suggestions separately.
