@@ -3086,8 +3086,9 @@ never the files, and ranks only the best rows.
     word. The shorter name comes first, then a World note, then a note of tonight. The campaign’s own notes,
     creatures, sessions, encounters and Timeline events come before the books, under `Rules`. Only a whole
     name of a rule comes before them. A rule that a book repeats is one row.
-  - When names leave room, notes that match by a heading or their text follow, under `Other matches`. When no
-    name has the words, **Create** is active.
+  - When names leave room, notes that match by a heading or their text follow. The label says what stands
+    below it: `Rules`, `Other matches`, or `Rules and other matches`. A list with only books has no label. When
+    no name has the words, **Create** is active.
 - A row is a file, so two notes with one name are two rows, each with its folder. A link that Obsidian cannot
   follow says `Splat only` on its row. An alias shows after the name and stays as the label. A link to an event is
   `[[Timeline#^<id>|<name>]]`.

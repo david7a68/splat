@@ -1404,19 +1404,31 @@ mod tests {
             day.title = "Storm eve".into();
             let mut storm = Event::new("t-storm".into(), Kind::Event, None);
             storm.title = "Storm over the [ford]|marsh".into();
-            root.app.timeline.events_mut().extend([day, storm]);
+            let rests = ["t-rest-1", "t-rest-2"].map(|id| {
+                let mut rest = Event::new(id.into(), Kind::Event, None);
+                rest.title = "Short rest".into();
+                rest
+            });
+            let events = root.app.timeline.events_mut();
+            events.extend([day, storm].into_iter().chain(rests));
             root.app.timeline.touch();
             root.app.timeline.save();
         });
         let asks = shell.update(|root, _, cx| campaign_links(root, cx));
         outside(&mut shell, move |cx| asks.prepare(cx));
         let links = shell.update(|root, _, cx| campaign_links(root, cx));
-        let row = |id: &str| {
-            let mut rows = links.offers(&[], "storm").rows.into_iter();
+        let row = |words: &str, id: &str| {
+            let mut rows = links.offers(&[], words).rows.into_iter();
             rows.find(|row| row.key == NoteKey::Event { id: id.into() })
                 .unwrap_or_else(|| panic!("{id} is a row"))
         };
-        let (eve, storm) = (row("t-eve"), row("t-storm"));
+        let (eve, storm) = (row("storm", "t-eve"), row("storm", "t-storm"));
+        // Two events with one name on one day are two rows, each with its own link.
+        for id in ["t-rest-1", "t-rest-2"] {
+            let link = links.link(&row("short rest", id).key, None, LinkContext::Prose);
+            let link = link.expect("an event has a link");
+            assert_eq!(crate::timeline::referenced_ids(link.text()), [id]);
+        }
         let day = links.link(&eve.key, None, LinkContext::Prose);
         assert!(splat_only(&eve) && matches!(day, Ok(NoteLink::SplatOnly(_))));
         let index = shell.read(|root| root.app.lookup.index().expect("the index"));

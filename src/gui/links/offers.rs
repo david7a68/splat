@@ -95,13 +95,14 @@ impl Offers {
             let standing = standing(fit, false, Of::Event, usize::MAX);
             (standing, At::Event(Reverse(at)))
         });
-        let notes = index.named_with(words, BEST).into_iter().filter_map(note);
-        let mut found: Vec<_> = notes.chain(events_found).collect();
+        let notes = index.named_with(words, BEST + 1).into_iter();
+        let mut found: Vec<_> = notes.filter_map(note).chain(events_found).collect();
         found.sort_unstable();
 
-        let (mut own, mut notes) = (0, Vec::new());
-        for (standing, at) in &found {
-            if offers.rows.len() > BEST {
+        // Whether each row is from a book.
+        let (mut books, mut notes) = (Vec::new(), Vec::new());
+        for (Standing { book, .. }, at) in &found {
+            if books.len() > BEST {
                 break;
             }
             let row = match at {
@@ -111,36 +112,45 @@ impl Offers {
                 }
                 At::Event(Reverse(at)) => events.and_then(|events| event_row(events, *at)),
             };
-            if offers.add(row) && !standing.book {
-                own = offers.rows.len();
+            offers.add(row, *book);
+            books.resize(offers.rows.len(), *book);
+        }
+        offers.named = books.len();
+        let own = books.iter().rposition(|book| !book).map(|at| at + 1);
+        if books.len() <= BEST {
+            for at in index.written_with(words, &notes) {
+                if books.len() > BEST {
+                    break;
+                }
+                let book = !index.items[at].is_private();
+                offers.add(note_row(index, at), book);
+                books.resize(offers.rows.len(), book);
             }
         }
-        offers.named = offers.rows.len();
-        let free = BEST.saturating_sub(offers.named);
-        let others = (free > 0).then(|| index.written_with(words, free + 1, &notes));
-        let others = others.unwrap_or_default();
-        for &at in &others {
-            offers.add(note_row(index, at));
-        }
-        offers.more = offers.rows.len() > BEST;
+        offers.more = books.len() > BEST;
         offers.rows.truncate(BEST);
-        let own_words = others
-            .first()
-            .is_some_and(|&at| index.items[at].is_private());
-        let label = if own_words { "Other matches" } else { "Rules" };
-        offers.second_part = (own > 0 && own < offers.rows.len()).then_some((own, label));
+        books.truncate(BEST);
+        // The first part ends with the campaign's own names, else with the names of the books.
+        let first = own.unwrap_or(offers.named);
+        let second = books.get(first..).unwrap_or_default();
+        let label = match (second.contains(&true), second.contains(&false)) {
+            (true, true) => "Rules and other matches",
+            (true, false) => "Rules",
+            (false, _) => "Other matches",
+        };
+        let parts = first > 0 && !second.is_empty() && books.contains(&false);
+        offers.second_part = parts.then_some((first, label));
         offers
     }
 
-    /// A rule that a book repeats is one row. `true`: the row is new.
-    fn add(&mut self, row: Option<PickerRow<NoteKey>>) -> bool {
+    /// A rule that a book repeats is one row. Each of the campaign's notes and events has its own.
+    fn add(&mut self, row: Option<PickerRow<NoteKey>>, book: bool) {
         let same = |row: &PickerRow<NoteKey>, other: &PickerRow<NoteKey>| {
             (&row.words, &row.detail) == (&other.words, &other.detail)
         };
-        let row = row.filter(|row| !self.rows.iter().any(|other| same(row, other)));
-        let added = row.is_some();
+        let new = |row: &_| !book || !self.rows.iter().any(|other| same(row, other));
+        let row = row.filter(new);
         self.rows.extend(row);
-        added
     }
 
     /// The row that Enter takes: the first one. When no name holds the words, it is Create, which
@@ -231,8 +241,15 @@ mod tests {
         let mut shell = Shell::new("link-offers", Seed::Campaign);
         let dir = shell.campaign().path;
         let world = |fields: &str| format!("---\ntype: location\n{fields}---\n");
+        const TOLL: &str = "The toll is two silver. A hobgoblin captain takes it.";
+        let reeds: Vec<_> = (1..=8).map(|n| format!("Reed Tower {n}")).collect();
+        let towers = reeds
+            .iter()
+            .map(|name| (format!("{name}.md"), String::new()));
         for (path, words) in [
-            ("Ferry.md", "The toll is two silver.".to_owned()),
+            ("Ferry.md", TOLL.to_owned()),
+            ("Goblin Toll.md", String::new()),
+            ("Siege of Reedmere.md", String::new()),
             ("Ferryman Oll.md", String::new()),
             ("Old Ferry Landing.md", String::new()),
             ("Wayferry.md", String::new()),
@@ -241,7 +258,11 @@ mod tests {
             ("Folk/Bran.md", String::new()),
             ("Places/Bran.md", String::new()),
             ("Keep.md", world("aliases: [Iron Door]\n")),
-        ] {
+        ]
+        .map(|(path, words)| (path.to_owned(), words))
+        .into_iter()
+        .chain(towers)
+        {
             let path = dir.join(path);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, words).unwrap();
@@ -265,12 +286,15 @@ mod tests {
             }
             (rows, offers.enter(true), offers.more)
         };
-        for (words, rows, enter) in [
+        let reeds: Vec<_> = reeds.iter().map(String::as_str).collect();
+        // The words, the rows, the row that Enter takes, and whether more rows match.
+        let table = [
             // The whole name, its start, the start of a later word, a part of a word.
             (
                 "ferry",
                 &["Ferry", "Ferryman Oll", "Old Ferry Landing", "Wayferry"][..],
                 0,
+                false,
             ),
             // The campaign, then the books.
             (
@@ -280,30 +304,74 @@ mod tests {
                     "The Abilene Inn",
                     "| Rules",
                     "Abilities",
+                    "Ability Check",
+                    "Ability Checks",
+                    "Ability Checks",
+                    "Ability Scores",
+                    "Ability Scores",
                 ],
                 0,
+                true,
             ),
             // A whole name comes first. A rule that a book repeats is one row.
             (
                 "ability modifier",
-                &["Ability Modifier", "Ability Modifier Club", "| Rules"],
+                &[
+                    "Ability Modifier",
+                    "Ability Modifier Club",
+                    "| Rules",
+                    "Ability Modifiers",
+                    "Determine Ability Modifiers",
+                    "Ability Score and Modifier",
+                ],
                 0,
+                false,
             ),
-            ("iron door", &["Keep · Iron Door"], 0),
+            // Names of the campaign and of the books, then a text of the campaign.
+            (
+                "goblin",
+                &[
+                    "Goblin Toll",
+                    "| Rules and other matches",
+                    "Goblin Boss",
+                    "Goblin Minion",
+                    "Goblin Warrior",
+                    "Hobgoblin Captain",
+                    "Hobgoblin Warrior",
+                    "Ferry",
+                ],
+                0,
+                false,
+            ),
+            // A name in a book, then a text of the campaign.
+            (
+                "hobgoblin captain",
+                &["Hobgoblin Captain", "| Other matches", "Ferry"],
+                0,
+                false,
+            ),
+            // Only the books.
+            ("hobgoblin w", &["Hobgoblin Warrior"], 0, false),
+            // Eight names, and a ninth that has the words later.
+            ("reed t", &reeds, 0, false),
+            ("reed", &reeds, 0, true),
+            ("iron door", &["Keep · Iron Door"], 0, false),
             // No name has the words: Create is active.
-            ("two silver", &["Ferry"], 1),
-            ("oll ferryman", &["Ferryman Oll"], 1),
-            ("ash tower of glass", &[], 0),
-        ] {
-            let (mut found, active, _) = offers(&[], words);
-            found.truncate(rows.len());
-            assert_eq!(
-                (found, active),
-                (rows.iter().map(|row| row.to_string()).collect(), enter),
-                "{words}"
-            );
+            ("two silver", &["Ferry"], 1, false),
+            ("oll ferryman", &["Ferryman Oll"], 1, false),
+            ("ash tower of glass", &[], 0, false),
+        ];
+        let found = table.map(|(words, ..)| {
+            let (rows, enter, more) = offers(&[], words);
+            (words, rows, enter, more)
+        });
+        let expected = table.map(|(words, rows, enter, more)| {
+            let rows: Vec<_> = rows.iter().map(|row| row.to_string()).collect();
+            (words, rows, enter, more)
+        });
+        for (found, expected) in found.into_iter().zip(expected) {
+            assert_eq!(found, expected);
         }
-        assert!(offers(&[], "a").2 && offers(&[], "a").0.len() >= BEST);
         // Two notes with one name: the note of tonight comes first.
         for near in ["Places/Bran", "Folk/Bran"].map(key) {
             let rows = Offers::new(&index, None, std::slice::from_ref(&near), "bran").rows;

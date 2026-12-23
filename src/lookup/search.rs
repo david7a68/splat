@@ -3,6 +3,7 @@ use super::filters::{Op, Query};
 use super::*;
 use creature_filter::{Facet, Filter};
 use matching::Postings;
+use std::{cmp::Reverse, collections::BinaryHeap};
 
 const KIND_TAGS: [&str; 5] = [
     " [action]",
@@ -371,35 +372,41 @@ impl ContentIndex {
         (self.first(found, best), total)
     }
 
-    /// The items with a name that the words can be in. When `best` names start with the words, only
-    /// the campaign's own can have them later in the name.
+    /// The items with a name that the words can be in. When `best` different names start with the
+    /// words, only the campaign's own can have them later in the name.
     pub fn named_with(&self, words: &str, best: usize) -> Vec<usize> {
         let own = |at: &usize| self.items[*at].is_private();
         let starts = self.name_words.holding_phrase(&format!("\n{words}"));
-        if starts.iter().filter(|at| own(at)).count() >= best {
+        let enough = |campaign: bool| {
+            let mut names = HashSet::new();
+            let mut starts = starts.iter().filter(|at| !campaign || own(at));
+            starts.any(|&at| names.insert(&self.items[at].lower) && names.len() >= best)
+        };
+        if enough(true) {
             return starts;
         }
         let mut found = self.name_words.holding_phrase(words);
-        if starts.len() >= best {
+        if enough(false) {
             found.retain(|at| own(at) || starts.binary_search(at).is_ok());
         }
         found
     }
 
-    /// The best notes that have the words in another way: in another order, with a typing fault, in
-    /// a heading or in the text. The campaign's own come first.
-    pub fn written_with(&self, words: &str, best: usize, named: &[usize]) -> Vec<usize> {
-        if one_letter(words) {
-            return Vec::new();
-        }
+    /// The notes that have the words in another way, the best first: in another order, with a typing
+    /// fault, in a heading or in the text. The campaign's own come first.
+    pub fn written_with(&self, words: &str, named: &[usize]) -> impl Iterator<Item = usize> {
         let wanted = |item: &Item| item.note_role() != Some(Role::Transcript);
-        let found = self.rank(&Typed::new(words), words, wanted).into_iter();
-        let found = found.filter(|(.., at)| !named.contains(at));
+        let found = match one_letter(words) {
+            true => Vec::new(),
+            false => self.rank(&Typed::new(words), words, wanted),
+        };
+        let found = found.into_iter().filter(|(.., at)| !named.contains(at));
         let found = found.map(|(rank, origin, at)| {
             let book = !self.items[at].is_private();
-            ((book, rank), origin, at)
+            Reverse((book, rank, origin, self.place_in_order(at), at))
         });
-        self.first(found.collect(), best)
+        let mut found: BinaryHeap<_> = found.collect();
+        std::iter::from_fn(move || found.pop()).map(|Reverse((.., at))| at)
     }
 
     pub fn place_in_order(&self, at: usize) -> u32 {
