@@ -215,7 +215,10 @@ impl Encounters {
                 });
             }
         }
-        self.row_changed(self.loot_table(key), &format!("loot:{key}"));
+        self.row_changed(
+            edit::Owner::Rows(self.loot_table(key)),
+            &format!("loot:{key}"),
+        );
         true
     }
 
@@ -280,10 +283,16 @@ impl Encounters {
         }
         let (after, owner) = (self.loot_draft(key), key.to_owned());
         let (table, object) = (self.loot_table(key), format!("loot:{key}"));
-        self.row_done(table, &object, words, undo.into(), move |world| {
-            (world.loot_draft(&owner) == after).then_some(())?;
-            world.put_loot(&owner, before.clone()).then_some(())
-        });
+        self.row_done(
+            edit::Owner::Rows(table),
+            &object,
+            words,
+            undo.into(),
+            move |world| {
+                (world.loot_draft(&owner) == after).then_some(())?;
+                world.put_loot(&owner, before.clone()).then_some(())
+            },
+        );
         true
     }
 }

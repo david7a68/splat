@@ -610,6 +610,35 @@ fn a_cleared_roll_still_has_its_notice_after_the_second_comparison() {
 
 #[test]
 fn a_file_changed_outside_keeps_both_versions_until_the_dm_chooses() {
+    // A clean reloaded editor can close. The old rows travel with the discarded draft.
+    for editor in [Editor::Encounter, Editor::Group] {
+        let (mut desk, path) = editor.open();
+        let id = editor.id(&mut desk);
+        if editor == Editor::Group {
+            desk.page.add_creature(Roster::Group, desk.guard, true);
+        }
+        let key = editor.rows(&mut desk).remove(0);
+        desk.page
+            .change(&key, |row| row.note = Some("In ambush".into()));
+        desk.page.remove_row(&key);
+        let outside = desk.text(path).replace("splat_schema:", TAGGED);
+        desk.write(path, &outside);
+        desk.refuses();
+        assert_eq!(desk.page.disk_views()[0].0, id);
+        desk.page.disk_choice(id, false);
+        let name = desk.page.open.title().unwrap().1;
+        desk.page.back();
+        assert!(desk.page.editor(id).is_none(), "the clean editor closed");
+        assert_eq!(desk.undo(&format!("Undo discard of {name}")), None);
+        assert_eq!(desk.undo("Undo remove Scout"), None);
+        let row = desk.page.row(&key).unwrap();
+        assert_eq!(
+            Overrides::parse(&row.overrides).unwrap().note.as_deref(),
+            Some("In ambush")
+        );
+        assert_eq!(desk.text(path), outside);
+    }
+
     for editor in EDITORS {
         let (mut desk, path) = editor.open();
         let id = editor.id(&mut desk);
@@ -830,6 +859,38 @@ fn a_draft_whose_file_is_gone_can_be_saved_again_or_removed_with_undo() {
 
 #[test]
 fn a_deleted_group_goes_with_the_save_and_only_its_own_file() {
+    for undo_reload in [false, true] {
+        let mut desk = Desk::arena();
+        let (arena, group) = (desk.draft().id, desk.group().id);
+        let original = desk.text(RIVALS);
+        desk.page.delete_owned(group);
+        desk.page.rename("Pit");
+        desk.write(ARENA, &desk.text(ARENA).replace("splat_schema:", TAGGED));
+        desk.refuses();
+        desk.page.disk_choice(arena, false);
+        assert_eq!(desk.draft().name, "Arena");
+        if undo_reload {
+            assert_eq!(desk.undo("Undo discard of Pit"), None);
+            assert_eq!(desk.draft().name, "Pit");
+        }
+        assert!(
+            desk.page.row_results().any(|act| {
+                act.words == "Save to delete the group file."
+                    && act.undo.as_deref() == Some("Undo delete group")
+            }),
+            "the pending deletion must stay visible"
+        );
+        assert_eq!(desk.undo("Undo delete group"), None);
+        assert_eq!(desk.group().id, group);
+        if undo_reload {
+            desk.page.disk_choice(arena, true);
+        } else {
+            desk.saves();
+        }
+        assert!(!desk.page.encounter_dirty());
+        assert_eq!(desk.text(RIVALS), original);
+    }
+
     let mut desk = Desk::arena();
     let (id, original) = (desk.group().id, desk.text(RIVALS));
     desk.group().notes.loaded("Arrive at night.");

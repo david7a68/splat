@@ -294,6 +294,17 @@ impl<W: ?Sized> Acts<W> {
         }
     }
 
+    /// Move an owner's results with it, including the original order and the Undo payloads.
+    pub fn move_owner(&mut self, owner: impl ToString, to: &mut Self) {
+        let owner = owner.to_string();
+        let mine = self
+            .here
+            .extract_if(.., |act| act.owner.as_ref() == Some(&owner));
+        to.here.extend(mine);
+        to.here.sort_by_key(|act| act.id);
+        to.ended = to.ended.max(self.ended);
+    }
+
     /// One more button on the newest result.
     pub fn offer(&mut self, label: impl Into<String>, run: impl Fn(&mut W) + 'static) {
         if let Some(newest) = self.here.last() {

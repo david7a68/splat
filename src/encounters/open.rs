@@ -27,7 +27,7 @@ pub struct Open {
     pub draft: Option<Encounter>,
     pub group: Option<Doc<Team>>,
     pub(super) creature: Option<CreatureDraft>,
-    /// Results of the rows. Each names the opening of the note that it belongs to.
+    /// Results of the open documents and the encounter’s group list.
     #[serde(skip)]
     pub row_acts: Acts<Encounters>,
     /// How the last save ended.
@@ -90,6 +90,11 @@ impl Open {
 
     /// Only the named file changes hands, both on reload and on Undo.
     fn swap_note(&mut self, other: &mut Open) {
+        let opening = |open: &Open| open.title().expect("the note being exchanged").0;
+        self.row_acts.move_owner(opening(self), &mut other.row_acts);
+        other
+            .row_acts
+            .move_owner(opening(other), &mut self.row_acts);
         match (&mut self.draft, &mut other.draft) {
             (Some(a), Some(b)) => std::mem::swap(&mut a.doc, &mut b.doc),
             (None, None) => std::mem::swap(&mut self.group, &mut other.group),
@@ -463,6 +468,7 @@ impl Encounters {
                 format!("{key}:rolls"),
                 "This note changed. Splat cleared its pending loot rolls.",
             );
+            self.open.row_acts.owned_by(key);
         }
     }
 

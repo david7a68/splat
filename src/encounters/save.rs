@@ -391,7 +391,7 @@ impl Encounters {
         let (words, undo) = discarded(name, gone);
         let old = std::cell::Cell::new(old);
         let object = format!("group:{id}");
-        self.row_done(Table::Roster, &object, words, undo, move |world| {
+        self.row_done(edit::Owner::Groups, &object, words, undo, move |world| {
             let groups = &mut world.open.draft.as_mut()?.groups;
             let now = groups.iter().position(|group| group.id == id);
             let same = now.map(|at| seen(&groups[at])) == read;
