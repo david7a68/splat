@@ -2694,10 +2694,11 @@ that lost its access, a failed read or a conflict affects only its own row.
 
 **Header.** The session picker is the page title (Ctrl+Shift+O). It shows the number and the title once
 (`Session 18: The drowned bell`, or `Session 18` with no title). Search, the Notes panel, warnings and questions
-use the same name. The pencil (**Rename session**) and a quiet **New** stand beside it. The actions are
-**Templates**, **Show party** when it is hidden, **Play session** or **Return to play**, **Record** and the
-session's menu. The picker and the actions stay in place above the panes when the view changes. While the open
-note needs a choice or could not be saved, other sessions wait, and the header says why.
+use the same name. A word after it says where the session stands (**Play**, below). The pencil (**Rename
+session**) and a quiet **New** stand beside it. The actions are **Templates**, **Show party** when it is hidden,
+the play controls, **Record** and the session's menu. The picker and the actions stay in place above the panes
+when the view changes. While the open note needs a choice or could not be saved, other sessions wait, and the
+header says why.
 
 **Details.** Number, title and date are one form with one save. The pencil, F2 on a session row and the date
 button above the draft open the whole form with the focus on the field that the DM asked for. The number and the
@@ -2745,27 +2746,51 @@ be unique in its note. **Show in play** makes it the live section. Repeated head
 A new note starts in its empty [plan section](#the-sessions-plan), else in the first empty section, else at the first
 prose.
 
-**Play.** **Play session** makes the open session the current one and opens the DM screen on the chosen heading.
-It does not change the date. A play, a fight's start or resume, and the start of a recording choose the same
-current session: quick notes, World Log lines, rests, fights and events go to it until play ends. To open or
-create another session does not change it. **Switch play to this session** is in the other session's menu. **End
-play** is last in the play bar; it waits while a fight is open or a recording runs. The bar shows the session's
-name, the section menu, **Notes** and a paused fight.
+**Play.** A session is **Planned**, **In play** or **Played**. **Played** needs a record of its play: words
+under **What happened**, a recording (also when its audio is deleted later), a fight in the timeline (also one
+that the DM recorded by hand), or play that ended since Splat opened. **Planned** is the newest session, or
+one of today or later, with no such record. Any other session has no word: a past date alone proves nothing.
+The title shows the word. A row of **All sessions** leaves out **Played**, which most rows would say.
 
-The campaign keeps the last session and live section. After a restart the play bar offers **Resume session** and
-**Dismiss**, and new work stays unassigned until the DM accepts. When the note is missing, unreadable, or in two
-files, the offer says why it must wait. The live section follows a renamed heading. When its heading is gone or
+**Play session** makes the open session the current one and opens the DM screen on the chosen heading. It does
+not change the date. A play, a fight's start or resume, and the start of a recording choose the same current
+session: quick notes, World Log lines, rests, fights and events go to it until play ends. To open or create
+another session does not change it. **Switch play to this session** is in the other session's menu. The play bar
+shows the session's name, the section menu, **Notes**, a paused fight and **End play**.
+
+During play the button on the Session page is **Return to play**, with **End play** beside it when the open
+session is the one in play. **End play** waits while a fight is open or a recording runs. It opens the
+session, and the result `Play of “…” ended.` has an Undo that plays it again from the same section. Every
+session shows that result until the DM closes it or plays again. When the open note waits for a choice, that
+note stays.
+
+**Play session** asks first in two cases: the session was **Played** and its date is past (**New session** or
+**Play again**; a session without a readable date asks nothing), or the play of another session waits
+(**Resume session** or **Play this session**). On the DM screen it opens the Session page with the question.
+
+The campaign keeps the last session and live section. After a restart that session opens, still **In play**,
+on the Session page, the DM screen and in the Notes panel. It comes before a form that the last run left open:
+the form stays a draft, and a line at the foot of the page leads back to it. When no play waits, the three
+show the session whose form was left open, else the session of today or the newest. **Resume session** and
+**End play** stand in the header, in the play bar, on the DM screen with no grid and in the Notes panel, which
+shows no other session while the offer waits. No new work goes to the session in play until the DM accepts.
+When the note is missing, unreadable, or in two files, the offer stands in its place and says why it must
+wait. **Resume session** shows its session first: it closes **Templates**, and a form without changes. When it
+then does nothing, the page says why. The live section follows a renamed heading. When its heading is gone or
 repeated, the DM chooses the section again.
 
-The destination of new events is the session in play, else the highest-numbered session of today, else the
-newest. When it is not the open note, a line says where events go, with a button that opens that session. A
-session with an earlier date shows **Play this one**.
+The offer ends with **Resume session**, with **End play** or when another session is played. A delete of the
+session takes the offer away, and the Undo of the delete puts it back.
 
-**Messages and tools.** The draft's save state, the **Sections** menu (headed by the word count) and **Source**
-stand below the editor. The page's results stand under **Events**, or below the draft when **Events** is closed. A
-file conflict, a missing file and a failed save show a banner above the draft ([Keeping a
-draft](#keeping-a-draft)); **Compare changes** then puts the disk version above the local draft. When two files
-claim one session, the banner offers to make one a separate session.
+The destination of new events is the session in play, else the highest-numbered session of today, else the
+newest. When it is not the open note, a line says where events go, with a button that opens that session.
+
+**Messages and tools.** The draft's save state, the **Sections** menu (headed by the word count) and
+**Source** stand below the editor. The page has one place for its results, at its foot. The note,
+**Templates** and the form of a new session show the same line there. A file conflict, a missing file and a
+failed save show a banner above the draft ([Keeping a draft](#keeping-a-draft)); **Compare changes** then puts
+the disk version above the local draft. When two files claim one session, the banner offers to make one a
+separate session.
 
 **Last time.** One line above the draft links the previous session and shows its recap: the words under **What
 happened**, else the recap of its newest processed recording, else the first written line. **Carry over** adds
@@ -3053,7 +3078,8 @@ Words typed while no control has the keyboard go into the open panel. On the Ses
 section in the draft, and Alt+Left goes back.
 
 Its title line has the note's name, date and **Close**. The save state, **Sections** and **Source** stand at its
-foot, with the results of the acts on that note. When no session is current, the panel says how to choose one.
+foot, with the results of the acts on that note. When no session is current, the panel offers **Resume session**
+after a restart during play, else it says how to choose one.
 While a form on the Session page has unsaved fields, the panel waits and says why.
 
 ## The DM screen
@@ -3064,6 +3090,8 @@ surface. Room and hairlines separate tiles.
 
 Without play, show `No session is being played` and say when a session plays. Offer, in this order:
 
+- After a restart during play: `Resume session` and `End play`, in place of the next two. The title says
+  `The last session is still in play`.
 - `Play session · <name>` for the current session. It keeps the session's date.
 - `Resume fight · <name>` for one paused fight, or `Paused fights (N)`, which opens the choice in Encounters.
   Resume runs the same checks as the plan and says why it refuses. Say where a resumed fight records its events,
