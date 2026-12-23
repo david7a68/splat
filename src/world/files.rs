@@ -1085,7 +1085,8 @@ impl Returns for NoteLinks<'_> {
             return false;
         };
         let (own_path, own_stem) = path_and_stem(self.from);
-        if !name.contains('/') {
+        // A card has the whole path of its file.
+        if !name.contains('/') && !matches!(to, To::Card(_)) {
             return same_name(&name, own_stem);
         }
         let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);

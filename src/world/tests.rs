@@ -1985,13 +1985,31 @@ fn an_undo_of_a_rename_gives_each_file_one_answer() {
             "[[rook#Log]] and [[NPCs/Hob#Log|his log]].\n",
             left,
         ),
-        // The rename knew that this link leads to the other note.
+        // A dead link with the new name was there before the rename, and one more came since.
+        (
+            note,
+            "[[NPCs/Hob#Log|his log]]. [later](Rook.md)\n",
+            Synced("[[NPCs/Rook#Log|his log]]. [later](Rook.md) [guard](Rook.md#Log)\n"),
+            false,
+            "[[NPCs/Hob#Log|his log]]. [later](Rook.md) [guard](Rook.md#Log)\n",
+            left,
+        ),
+        // The other note was there before the rename. The file has a link with the new name.
         (
             note,
             "[[Hob]]. [later](Rook.md)\n",
             Beside("[[NPCs/Rook]]. [later](Rook.md) Rain.\n"),
             false,
             "[[NPCs/Hob]]. [later](Rook.md) Rain.\n",
+            left,
+        ),
+        // A card names the whole path of its file, so this one is of a note in the main folder.
+        (
+            map,
+            cards(1, [HOB, "Rook.md"]),
+            Words(cards(5, [rook, "Rook.md"])),
+            false,
+            cards(5, [HOB, "Rook.md"]),
             None,
         ),
         (note, "[[Hob]].\n", Gone, false, "", None),
@@ -2074,16 +2092,29 @@ fn an_undo_of_a_rename_gives_each_file_one_answer() {
                 if why.starts_with("It still") {
                     desk.load();
                     let from = crate::lookup::NoteFile::new(Uuid::nil(), path);
-                    let leads = |link| match desk.index.resolve_link(link, Some(&from)) {
-                        Go::Item(at, _) => desk.index.items[at].entry.path.clone(),
+                    let file = |at: usize| desk.index.items[at].entry.path.clone();
+                    let leads = |link: &str| match desk.index.resolve_link(link, Some(&from)) {
+                        Go::Item(at, _) => file(at),
                         _ => String::new(),
                     };
                     let other = match desk.exists(other) {
                         true => other,
                         false => "Places/Rook.md",
                     };
-                    assert_eq!(leads("Rook"), other, "{case}");
                     assert_eq!(leads("NPCs/Hob#Log"), HOB, "{case}");
+                    let links = after.split("](").skip(1);
+                    let links = links.map(|rest| rest.split(')').next().unwrap());
+                    let markdown: Vec<_> = links.map(|to| to.trim_matches(['<', '>'])).collect();
+                    for to in &markdown {
+                        let lead = desk.index.relative_link(to, Some(&from));
+                        let Some(crate::lookup::RelativeLink::Note(at, _)) = lead else {
+                            panic!("{case} {to} leads to no note");
+                        };
+                        assert_eq!(file(at), other, "{case} {to}");
+                    }
+                    if markdown.is_empty() {
+                        assert_eq!(leads("Rook"), other, "{case}");
+                    }
                 }
                 let said = said.unwrap_or_default();
                 assert!(
