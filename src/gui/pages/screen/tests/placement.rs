@@ -159,7 +159,7 @@ fn an_entry_that_is_pinned_is_selected() {
 }
 
 /// Two pages of tiles, one over the other: a grid that scrolls at the least window.
-const TALL: &str = r#"{"version":2,"grids":[{"id":"table","name":"Table","tiles":[
+pub(super) const TALL: &str = r#"{"version":2,"grids":[{"id":"table","name":"Table","tiles":[
     {"id":"fights","col":0,"row":0,"cols":6,"rows":8,"tabs":[{"id":"view","kind":"encounters"}]},
     {"id":"party","col":6,"row":0,"cols":6,"rows":8,"tabs":[{"id":"view","kind":"party"}]},
     {"id":"clues","col":0,"row":8,"cols":6,"rows":7,"tabs":[{"id":"view","kind":"section","heading":"Clues"}]},
@@ -173,34 +173,64 @@ const WATCHED: &str = r#"{"version":2,"grids":[{"id":"table","name":"Table","til
     {"id":"lookup","col":8,"row":0,"cols":4,"rows":7,"tabs":[{"id":"view","kind":"lookup"}]},
     {"id":"fight","col":0,"row":3,"cols":4,"rows":4,"tabs":[{"id":"view","kind":"run"}]}]}]}"#;
 
-/// The tiles that the DM sees whole, with the count of their tabs. In a grid that scrolls, a result
-/// covers the foot of the last ones.
-fn in_view(shell: &mut Shell) -> Vec<(String, usize)> {
-    let tiles = shell.read_app(|app| app.screen.screen().unwrap().grids[0].tiles.clone());
-    let area = shell.expect_bounds("screen-grid", "the grid");
-    let tiles = tiles.into_iter().filter(|tile| {
-        let at = tile_box(shell, &tile.id);
-        at.top() >= area.top() && at.bottom() <= area.bottom() + crate::gui::theme::XXL
+/// The tiles that the DM sees, each with its shown tab, and if the grid scrolls. A tile is in view
+/// whole. In a grid that scrolls, its title is.
+fn in_view(shell: &mut Shell) -> (Vec<(String, String)>, bool) {
+    let (tiles, area, scrolls) = shell.update(|root, _, _| {
+        let Some(View::Grid(shown)) = super::super::view(root) else {
+            panic!("a grid")
+        };
+        let scroll = &root.pages.screen.grid("table").scroll;
+        let (area, scrolls) = (scroll.bounds(), scroll.max_offset().y > px(0.5));
+        let tiles = shown.grid.tiles.iter().map(|tile| {
+            let tab = super::super::selected(root, &shown.key(&tile.id), tile);
+            (tile.id.clone(), tab.expect("a tab").id.clone())
+        });
+        (Vec::from_iter(tiles), area, scrolls)
     });
-    tiles.map(|tile| (tile.id, tile.tabs.len())).collect()
+    let tiles = tiles.into_iter().filter(|(tile, _)| {
+        let mut at = tile_box(shell, tile);
+        if scrolls {
+            at.size.height = MIN_TARGET;
+        }
+        area.contains(&at.origin) && at.right() <= area.right() && at.bottom() <= area.bottom()
+    });
+    (tiles.collect(), scrolls)
 }
 
-/// The place that Pin and Add tile choose, in each layout and window. The tiles that the DM saw
-/// stay in view, and the new one is there with them.
+/// The place that Pin and Add tile choose, in each layout and window. Each tile that the DM saw
+/// stays in view with the tab it showed, and the new one is there with them.
 #[test]
 fn a_new_tile_is_seen_and_puts_nothing_out_of_view() {
+    type At = (u16, u32, u16, u32);
     let (least, usual) = (crate::gui::WINDOW_MIN_SIZE, crate::gui::WINDOW_SIZE);
-    // In the full starter: beside the list of fights, beside the log, then a tab on the first pin.
-    let starter: &[_] = &[(0, 5, 4, 2), (4, 5, 4, 2), (0, 5, 4, 2)];
-    let cases = [
-        ("least", None, least, starter),
-        ("usual", None, usual, starter),
-        ("large", None, (3840., 2160.), &[(0, 7, 4, 5), (4, 7, 4, 5)]),
-        ("gap", Some(TWO_GRIDS), usual, &[(8, 0, 4, 5)]),
-        ("watched", Some(WATCHED), SIZES[1], &[(0, 5, 4, 2)]),
-        ("scrolled", Some(TALL), least, &[(0, 8, 6, 3)]),
+    let full = WATCHED.replace("\"rows\":3", "\"rows\":4");
+    let full = full.replace(
+        "\"row\":3,\"cols\":4,\"rows\":4",
+        "\"row\":4,\"cols\":4,\"rows\":3",
+    );
+    let (full, watched, tall, gap) = (Some(&*full), Some(WATCHED), Some(TALL), Some(TWO_GRIDS));
+    // In the starter: beside the list of fights, beside the log, then a tab on the first pin.
+    let beside: &[At] = &[(0, 5, 4, 2), (4, 5, 4, 2), (0, 5, 4, 2)];
+    let below: &[At] = &[(0, 7, 4, 5), (4, 7, 4, 5)];
+    // The pins, then `Due` from Add tile: free room, a part of a tile, height from each tile, or
+    // a tab on the list of fights when no more rows fit.
+    let cases: [(&str, Option<&str>, _, &[At], At); 12] = [
+        ("minimum", None, least, beside, (0, 3, 4, 2)),
+        ("narrow", None, SIZES[0], beside, (0, 7, 3, 2)),
+        ("compact", None, usual, beside, (0, 7, 3, 2)),
+        ("desktop", None, SIZES[1], beside, (0, 7, 3, 2)),
+        ("tall", None, (1920., 2160.), below, (8, 7, 3, 3)),
+        ("full_4k", None, (3840., 2160.), below, (8, 7, 3, 3)),
+        ("fight", None, usual, beside, (0, 7, 3, 2)),
+        ("gap", gap, usual, &[(8, 0, 4, 5)], (5, 2, 3, 3)),
+        ("watched", watched, SIZES[1], &[(0, 5, 4, 2)], (0, 7, 3, 2)),
+        ("full", full, usual, &[(0, 7, 4, 2)], (4, 7, 3, 2)),
+        ("scrolled", tall, least, &[(0, 8, 6, 3)], (6, 8, 6, 3)),
+        ("chosen", tall, least, &[(3, 0, 3, 8)], (9, 0, 3, 8)),
     ];
-    for (name, file, size, places) in cases {
+    let mut pins = Vec::new();
+    for (name, file, size, places, due) in cases {
         let mut shell = at(&format!("screen-in-view-{name}"), size);
         harbour(&mut shell);
         if let Some(file) = file {
@@ -208,43 +238,59 @@ fn a_new_tile_is_seen_and_puts_nothing_out_of_view() {
         }
         match name {
             "scrolled" => shell.press("alt-3"),
+            "chosen" => shell.update_app(|app| app.screen_kept.row_height = Some(112)),
             // The strip of a fight takes room too.
-            "usual" | "watched" => playing(&mut shell),
+            "fight" | "watched" | "full" => playing(&mut shell),
             _ => {}
         }
-        let start = in_view(&mut shell);
-        assert!(start.len() > 1, "{name}: {start:?}");
-        let check = |shell: &mut Shell, before: &[(String, usize)], place, how: &str| {
-            let now = in_view(shell);
-            let scroll = shell.update(|root, _, _| root.pages.screen.grid("table").scroll.clone());
-            let scrolls = scroll.max_offset().y > px(0.5);
-            assert_eq!(scrolls, name == "scrolled", "{name}, {how}: a scroll bar");
+        let look = |shell: &mut Shell, how: &str| {
+            let (tiles, scrolls) = in_view(shell);
+            assert_eq!(scrolls, tall == file, "{name}, {how}: a scroll bar");
+            tiles
+        };
+        let check = |shell: &mut Shell, before: &[(String, String)], place, words: &str| {
+            let now = look(shell, words);
             let new: Vec<_> = now.iter().filter(|tile| !before.contains(tile)).collect();
             let [(new, _)] = &new[..] else {
-                panic!("{name}, {how}: one new tab in view, not {new:?}")
+                panic!("{name}, {words}: one new tab in view, not {new:?}")
             };
             let at = place_of(shell, new).unwrap();
             let at = (at.col, at.row, at.span.cols, at.span.rows);
-            assert_eq!(at, place, "{name}, {how}");
-            for (tile, _) in before {
-                let stays = now.iter().any(|(id, _)| id == tile);
-                assert!(stays, "{name}, {how}: {tile} left the view");
-            }
-            shell.expect_tile_focus(new, how);
+            assert_eq!(at, place, "{name}, {words}");
+            let others = |all: &[(String, String)]| {
+                let others = all.iter().filter(|(tile, _)| tile != new);
+                Vec::from_iter(others.cloned())
+            };
+            assert_eq!(others(&now), others(before), "{name}, {words}: the others");
+            shell.expect_tile_focus(new, words);
+            shell.expect_tile_text(new, words, name);
             now
         };
+        let start = look(&mut shell, "the start");
+        assert!(start.len() > 1, "{name}: {start:?}");
         shell.click("Arrange");
         shell.click_through(&["Add tile", "Section", "What happened", "Done"]);
-        check(&mut shell, &start, places[0], "Add tile, then Done");
+        check(&mut shell, &start, places[0], "The ferryman");
         shell.click("Undo add “What happened”");
-        let mut before = in_view(&mut shell);
+        let mut before = look(&mut shell, "Undo");
         assert_eq!(before, start, "{name}: Undo");
         for (at, place) in places.iter().enumerate() {
             open(&mut shell, Target::ThisSession, &format!("Market {at}"));
             shell.press("enter");
-            before = check(&mut shell, &before, *place, &format!("pin {at}"));
+            let words = format!("No “Market {at}” heading");
+            before = check(&mut shell, &before, *place, &words);
         }
+        let pin = focused_tile(&mut shell).expect("the pin");
+        pins.push(tile_box(&mut shell, &pin).size);
+        shell.click_through(&["Arrange", "Add tile", "Due", "Done"]);
+        check(&mut shell, &before, due, "Nothing is due.");
         let (width, height) = size;
         shell.capture(&format!("screen-in-view__{name}__{width}x{height}"));
     }
+    let [minimum, narrow, compact, desktop, tall, full_4k, ..] = pins[..] else {
+        unreachable!()
+    };
+    assert!(minimum.height < narrow.height && compact.height < desktop.height);
+    assert!(compact.width < desktop.width && desktop.height < tall.height);
+    assert!(tall.width < full_4k.width);
 }

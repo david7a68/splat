@@ -124,6 +124,20 @@ fn arrange_holds_the_rows_and_gives_the_view_back() {
     shell.click_through(&["Arrange", "Add grid", "Keep Grid 2", "Done"]);
     shell.press("enter");
     assert!(arranging(&mut shell));
+
+    // A grid that scrolls stays between its two pages of tiles, where no tile is whole.
+    let mut shell = at("screen-arrange-scroll", crate::gui::WINDOW_MIN_SIZE);
+    harbour(&mut shell);
+    write_screen(&mut shell, super::placement::TALL);
+    let top = tile_box(&mut shell, "party").top();
+    let between = gpui::point(px(0.), px(-230.));
+    shell.update_and_notify(move |root| {
+        root.pages.screen.grid("table").scroll.set_offset(between);
+    });
+    shell.click("Arrange");
+    shell.press("escape");
+    assert_eq!(tile_box(&mut shell, "party").top(), top + between.y);
+    shell.expect_tile_focus("clues", "the first title in view");
 }
 
 /// Events that arrive with no frame between them act on the grid shown at that moment.

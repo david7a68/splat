@@ -435,14 +435,23 @@ fn room_width(root: &SplatRoot, window: &Window, cx: &gpui::App) -> Pixels {
     root.page_width(window, cx) - theme::SCROLL_BAR_WIDTH - L
 }
 
+/// The lines of results that take room from the tiles. Arrange holds its rows still.
+fn result_lines(root: &SplatRoot) -> usize {
+    let acts = &root.app.screen.acts;
+    if root.pages.screen.arranging {
+        1
+    } else {
+        acts.newest_first().count()
+    }
+}
+
 /// The height that the page leaves to its tiles, with one line for a result: its coming and going
-/// moves no tile. In play, a second line takes its own room.
-fn room_height(root: &SplatRoot, window: &Window) -> f32 {
+/// moves no tile. The older ones take a second line.
+fn room_height(root: &SplatRoot, window: &Window, lines: usize) -> f32 {
     let strip = super::run::strip_height(root).unwrap_or_default();
     let play_bar = Density::Read.control() + S + theme::HAIRLINE_WIDTH;
     let mut results = Density::Read.control() + S * 2. + theme::HAIRLINE_WIDTH;
-    let mut acts = root.app.screen.acts.newest_first();
-    if !root.pages.screen.arranging && acts.nth(1).is_some() {
+    if lines > 1 {
         results += theme::MIN_TARGET + S;
     }
     let edges = S * 2. + S + XS;
@@ -461,7 +470,8 @@ fn fit_rows(root: &SplatRoot, grid: &Grid, window: &Window) -> RowHeight {
         0 => screen::STARTER_ROWS,
         rows => rows,
     };
-    RowHeight::fit(room_height(root, window), rows, GAP)
+    let room = room_height(root, window, result_lines(root));
+    RowHeight::fit(room, rows, GAP)
 }
 
 #[derive(Clone, Copy, PartialEq)]

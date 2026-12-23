@@ -2,7 +2,7 @@
 //! view, and only that move is undone when the panel closes.
 use super::GAP;
 use crate::gui::{SplatRoot, kit, theme::XS};
-use crate::screen::{self, Grid, Place, Rect};
+use crate::screen::{self, Grid, Place, Rect, RowHeight};
 use gpui::{AnyElement, IntoElement, Pixels, Point, ScrollHandle, Window, point, px};
 use std::{cell::Cell, ops::Range, rc::Rc};
 
@@ -99,10 +99,12 @@ impl GridState {
     }
 }
 
-/// The whole cells of a grid that the DM sees.
+/// The whole cells of a grid that the DM sees, or will see when its rows fit the window again.
 pub(super) struct Seen {
     cols: Range<u32>,
     pub(super) rows: Range<u32>,
+    /// A grid that ends here or above it makes no other tile lower.
+    pub(super) calm: u32,
 }
 
 impl Seen {
@@ -115,33 +117,47 @@ impl Seen {
             let first = ((start - slack) / (cell + GAP)).ceil().max(0.) as u32;
             first..((start + room + GAP + slack) / (cell + GAP)) as u32
         };
-        let (width, height) = (
-            f32::from(super::room_width(root, window, cx)),
-            super::room_height(root, window),
-        );
+        let width = f32::from(super::room_width(root, window, cx));
+        let height = super::room_height(root, window, super::result_lines(root));
         let row = super::fit_rows(root, grid, window).px();
-        // Automatic rows fit the window again after a change, so a new one can take room below.
-        let fits = match root.app.screen_kept.row_height {
-            Some(_) => 0,
-            None => screen::STARTER_ROWS,
+        let whole = part(px(0.), height, row).end;
+        let most = if root.app.screen_kept.row_height.is_some() {
+            whole
+        } else {
+            // The next act has its result over an older one.
+            let height = super::room_height(root, window, 2);
+            whole.max(part(px(0.), height, RowHeight::LEAST.into()).end)
         };
-        let whole = part(px(0.), height, row).end.max(fits);
+        let end = grid.end_row();
+        let rows = if end <= most {
+            0..most
+        } else {
+            part(scroll.y, height, row)
+        };
         Self {
             cols: part(scroll.x, width, screen::column_width(width, GAP)),
-            rows: if grid.end_row() <= whole {
-                0..whole
-            } else {
-                part(scroll.y, height, row)
-            },
+            calm: whole.max(screen::STARTER_ROWS).max(end).min(rows.end),
+            rows,
         }
     }
 
     pub(super) fn holds(&self, place: Place) -> bool {
-        let (col, end) = (place.col.into(), place.col + place.span.cols);
-        self.cols.start <= col
-            && u32::from(end) <= self.cols.end
-            && self.rows.start <= place.row
+        self.shows(place)
+            && u32::from(place.col + place.span.cols) <= self.cols.end
             && place.end_row() <= self.rows.end
+    }
+
+    /// The title is in view.
+    pub(super) fn shows(&self, place: Place) -> bool {
+        self.cols.contains(&place.col.into()) && self.rows.contains(&place.row)
+    }
+
+    pub(super) fn overlaps(&self, place: Place) -> bool {
+        let (col, end) = (u32::from(place.col), place.col + place.span.cols);
+        col < self.cols.end
+            && u32::from(end) > self.cols.start
+            && place.row < self.rows.end
+            && place.end_row() > self.rows.start
     }
 }
 

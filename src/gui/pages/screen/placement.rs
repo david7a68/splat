@@ -129,9 +129,10 @@ fn zones(grid: &Grid, kind: Option<&Kind>, seen: &Seen) -> Vec<Zone> {
     starts.dedup();
     let mut free: Vec<Place> = Vec::new();
     for row in starts {
-        // A tile that can end where the DM sees its foot does.
-        let end = if seen.rows.contains(&row) && row + least.rows <= seen.rows.end {
-            seen.rows.end
+        let first = row + least.rows;
+        let end = if seen.rows.contains(&row) && first <= seen.rows.end {
+            // Rows under the calm ones take height from every tile.
+            seen.calm.max(first)
         } else if row < bottom {
             bottom
         } else {
@@ -171,60 +172,64 @@ fn zones(grid: &Grid, kind: Option<&Kind>, seen: &Seen) -> Vec<Zone> {
     out
 }
 
-/// The zone that a new tab takes unless the DM chooses another: one where they see it and that puts
-/// nothing out of view. Free room comes first, then room beside the tile that has the most to give,
-/// then a tab. The party, the live section, the fight and Lookup are not covered, and not cut below
-/// their usual size. There is always a zone: a new row at the foot of the grid.
+/// What a new tab takes from the tiles that show, from the least to the most.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Takes {
+    Nothing,
+    /// A part of a tile. One that the DM watches keeps its usual size.
+    Part,
+    /// The front of a tile with pins, for a pin.
+    Pin,
+    /// Some height of every tile.
+    Height,
+    WatchedPart,
+    /// The front of another tile, when no more rows fit the window.
+    Front,
+}
+
+/// The zone that a new tab takes unless the DM chooses another: one where they see it, that puts no
+/// tile out of view and does not cover the party, the live section, the fight, Lookup or the log.
+/// There is always a zone: a new row at the foot of the grid.
 fn best(grid: &Grid, zones: &[Zone], kind: Option<&Kind>, seen: &Seen) -> usize {
-    let cells = |span: Span| u32::from(span.cols) * span.rows;
-    let usual = spec(kind).default;
-    let log = Section::this_session(crate::sessions::WHAT_HAPPENED);
-    let is_reference = |kind: &Kind| match kind {
-        Kind::Section(section) => *section != log,
-        kind => matches!(kind, Kind::Entry(_)),
+    let cells = |span: Span| i64::from(span.cols) * i64::from(span.rows);
+    let Spec { least, default, .. } = spec(kind);
+    let log = Kind::Section(Section::this_session(crate::sessions::WHAT_HAPPENED));
+    let is_pin = |kind: &Kind| matches!(kind, Kind::Entry(_) | Kind::Section(_)) && *kind != log;
+    let is_watched = |kind: &Kind| {
+        use Kind::{CurrentScene, Lookup, Party, Run};
+        matches!(kind, Party | CurrentScene | Run | Lookup)
     };
     let cost = |zone: &Zone| {
         let tile = zone.tile(grid);
-        let tabs = tile.map_or(&[][..], |tile| &tile.tabs);
-        let live = |kind: &Kind| {
-            matches!(
-                kind,
-                Kind::Party | Kind::CurrentScene | Kind::Run | Kind::Lookup
-            )
+        let kinds = tile.map_or(&[][..], |tile| &tile.tabs);
+        let kinds = || kinds.iter().map(|tab| &tab.kind);
+        let watched = kinds().any(is_watched);
+        let usual = kinds().map(|kind| kind.spec().default);
+        let usual = usual.fold(Span { cols: 0, rows: 0 }, Span::max);
+        let covers = zone.side == Side::Tab && (watched || kinds().any(|kind| *kind == log));
+        // The tile that gives a part keeps its title in view.
+        let hides = |(tile, keep): (&Tile, Place)| seen.shows(tile.place) && !seen.shows(keep);
+        let mut head = zone.place;
+        head.span.rows = least.rows;
+        let lost = covers || !seen.holds(head) || tile.zip(zone.keep).is_some_and(hides);
+        let takes = match (zone.side, zone.keep) {
+            (Side::Tab, _) if kinds().next().is_none() => Takes::Nothing,
+            (Side::Tab, _) if kind.is_some_and(is_pin) && kinds().any(is_pin) => Takes::Pin,
+            (Side::Tab, _) => Takes::Front,
+            (_, Some(keep)) if watched && !keep.holds(usual) => Takes::WatchedPart,
+            (_, Some(_)) => Takes::Part,
+            _ if zone.place.end_row() > seen.calm && !lost => Takes::Height,
+            _ => Takes::Nothing,
         };
-        let used = tabs.iter().map(|tab| tab.kind.spec().default);
-        let used = used.fold(Span { cols: 0, rows: 0 }, Span::max);
-        let kept = zone.keep.is_some_and(|keep| keep.holds(used));
-        let harms = !kept && tabs.iter().any(|tab| live(&tab.kind));
-        let step = match zone.side {
-            Side::Free => 0,
-            Side::Tab if tabs.is_empty() => 0,
-            Side::Tab => 2,
-            _ => 1,
-        };
-        // Pins collect in one tile. Another tab would hide a list that the DM reads, or the log.
-        let unlike = zone.side == Side::Tab
-            && kind.is_some_and(is_reference)
-            && !tabs.iter().any(|tab| is_reference(&tab.kind));
-        let spare = match (zone.keep, tile) {
-            (Some(_), Some(tile)) => i64::from(cells(tile.place.span)) - i64::from(cells(used)),
-            _ => 0,
-        };
+        let spare = tile.map_or(0, |tile| cells(tile.place.span) - cells(usual));
         let Span { cols, rows } = zone.place.span;
         let useful = Span {
-            cols: cols.min(usual.cols),
-            rows: rows.min(usual.rows),
+            cols: cols.min(default.cols),
+            rows: rows.min(default.rows),
         };
         let first_half = matches!(zone.side, Side::Left | Side::Top);
-        (
-            harms,
-            !seen.holds(zone.place),
-            step,
-            unlike,
-            -spare,
-            std::cmp::Reverse(cells(useful)),
-            first_half,
-        )
+        let whole = seen.holds(zone.place);
+        (lost, takes, !whole, -spare, -cells(useful), first_half)
     };
     let zones = zones.iter().enumerate();
     zones
@@ -266,12 +271,10 @@ pub(super) fn add(
 ) -> Result<TileKey, String> {
     let screen = root.app.screen.screen().map_err(|why| why.headline())?;
     let held = screen.grid(grid);
-    let held = held
-        .ok_or("This grid is no longer in DM screen.json.")?
-        .clone();
-    let seen = Seen::of(root, &held, window, cx);
-    let mut zones = zones(&held, kind.as_ref(), &seen);
-    let at = best(&held, &zones, kind.as_ref(), &seen);
+    let held = held.ok_or("This grid is no longer in DM screen.json.")?;
+    let seen = Seen::of(root, held, window, cx);
+    let mut zones = zones(held, kind.as_ref(), &seen);
+    let at = best(held, &zones, kind.as_ref(), &seen);
     put(root, grid, zones.swap_remove(at), kind, window, cx)
 }
 

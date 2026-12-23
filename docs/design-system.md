@@ -3013,11 +3013,12 @@ DM screen; a fight or a recording starts play without it.
   empty grid counts the starter's seven rows. The rows leave room for the fight strip and one line of results,
   so a result moves no tile; in Play an older result takes one more line. Arrange holds the count of rows from
   its start, so that a change of one tile leaves the others as they are. `Done` fits them again.
-- **A new tile or pin goes where the DM sees it** (`placement::best`), and no tile leaves the view for it. Pin,
-  `Add tile` and `Add Current section tile` ask the same function. First comes free room or an empty tile, then
-  half of a tile that shows, from the one with the most to spare, then a new tab, for a pin in a tile that has
-  pins. Party, Current section, Fight and Lookup are not covered, and not cut below their usual size: a new row
-  at the foot comes before that.
+- **A new tile or pin goes where the DM sees it** (`placement::best`), and no title leaves the view for it. Pin,
+  `Add tile` and `Add Current section tile` ask the same function. In this order, it takes free room or an empty
+  tile, a part of the tile with the most to spare, the front of a tile with pins (for a pin), or a new row for
+  which each tile gives some height. When no more rows fit the window, it takes a part of a tile that the DM
+  watches (Party, Current section, Fight, Lookup), else the front of another tile. It covers no watched tile and
+  not `What happened`.
 - An empty grid says `This grid has no tiles. Choose Arrange to add one.`
 - **The band.** One `Read` row at the page's bottom edge, outside the grid's scroll, holds the grid names, the
   latest D&D Beyond roll and `Arrange`. While the names need more than a third of the width, the current name
@@ -3040,13 +3041,13 @@ write names its target and changes the newest valid layout; a target that is gon
   remove a tab, and add a Current section tile from the band. An empty tile offers `Remove empty tile`. A tile
   with content is moved, resized and removed in Arrange.
 - **Arrange.** `Arrange` starts it; `Done`, Enter on a tile and Escape end it. Then the tile that had the
-  keyboard last has it, else the first tile in view, or `Arrange` in a grid with no tiles. It works without a session. Tiles
-  show their content without live controls, links or editors, and Play's selection and scroll stay as they were.
-  A tile has a hairline frame outside its text edge, so its title keeps its place in both modes. The title line
-  ends with Add tab, Tile actions, the settings gear and `Remove tile`; a small tile puts them in Tile actions.
-  Guidance stands above the grid, and a free cell shows a faint dot. When Lookup or Trackers needs the grid's
-  Lookup tile, offer `Done and open Lookup` or `Done and open Trackers`. An open form of Arrange keeps its
-  changes in a local draft.
+  keyboard last has it, else the first title in view, or `Arrange` in a grid with no tiles. It works without a
+  session. Tiles show their content without live controls, links or editors, and Play's selection and scroll stay
+  as they were. A tile has a hairline frame outside its text edge, so its title keeps its place in both modes.
+  The title line ends with Add tab, Tile actions, the settings gear and `Remove tile`; a small tile puts them in
+  Tile actions. Guidance stands above the grid, and a free cell shows a faint dot. When Lookup or Trackers needs
+  the grid's Lookup tile, offer `Done and open Lookup` or `Done and open Trackers`. An open form of Arrange keeps
+  its changes in a local draft.
   - **Move.** Drag the tile's body. An outline at whole cells follows the pointer with the tile's title: accent
     where the tile can go, warning with `Taken by “Party”.` where it cannot. When each of two tiles fits the
     other's place, the outline says `Swap with “Party”` and the release swaps them. A drag near the edge pans

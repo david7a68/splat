@@ -155,16 +155,23 @@ fn done(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         grid.end_arrange();
     }
     let tile = super::shown(root).and_then(|shown| {
-        let seen = Seen::of(root, &shown.grid, window, cx);
-        let last = root.pages.screen.grid(&shown.grid.id).active.take();
-        let last = last.filter(|tile| shown.grid.tile(tile).is_some());
-        let tiles = shown.grid.reading_order();
-        let first = tiles.iter().find(|tile| seen.holds(tile.place));
-        let first = first.or(tiles.first()).map(|tile| tile.id.clone());
-        Some(shown.key(&last.or(first)?))
+        let grid = &shown.grid;
+        let seen = Seen::of(root, grid, window, cx);
+        let last = root.pages.screen.grid(&grid.id).active.take();
+        let last = last.and_then(|tile| grid.tile(&tile));
+        let tiles = grid.reading_order();
+        let titled = tiles.iter().find(|tile| seen.shows(tile.place));
+        let first = titled.or_else(|| tiles.iter().find(|tile| seen.overlaps(tile.place)));
+        let tile = last.or(first.or(tiles.first()).copied())?;
+        Some((shown.key(&tile.id), seen.overlaps(tile.place)))
     });
     match tile {
-        Some(key) => focus(root, &key, window, cx),
+        // The view that came back stays while it has a part of the tile.
+        Some((key, true)) => {
+            tabs::focus(root, &key, window, cx);
+            kit::focus::restored(&root.pages.screen.tile(&key, cx).focus, window, cx);
+        }
+        Some((key, false)) => focus(root, &key, window, cx),
         None => window.focus(&button_focus(root, cx), cx),
     }
 }
