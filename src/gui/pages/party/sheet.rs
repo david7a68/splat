@@ -7,8 +7,8 @@ use crate::design::memo::Revision;
 use crate::gui::SplatRoot;
 use crate::gui::kit::{self, FoldHeading, Link, Segmented, TextField};
 use crate::gui::theme::{
-    Density, HAIRLINE_WIDTH, ICON_SLOT, L, LIST_MEASURE, M, MIN_TARGET, READER_MEASURE, S,
-    SCROLL_BAR_WIDTH, Type, XS, colors,
+    CONTROL_HEIGHT, Density, HAIRLINE_WIDTH, ICON_SLOT, L, LIST_MEASURE, M, MIN_TARGET,
+    READER_MEASURE, S, SCROLL_BAR_WIDTH, Type, XS, colors,
 };
 use crate::rolls::RollSource;
 use gpui::{
@@ -22,8 +22,8 @@ use splat_party::combat_sync::editor::SheetValue;
 use splat_party::combat_sync::fraction;
 use splat_party::party::{
     BACKGROUND_PAGE, LiveValues, SHEET_PAGES, SheetBody, SheetEntry, SpellFilter, array,
-    casts_from_slots, definition_words, has_spells, overview_death_saves, plain_words,
-    sheet_chips, sheet_entries, signed, skill_order, spell_dc, text, val,
+    casts_from_slots, definition_words, has_spells, overview_death_saves, plain_words, sheet_chips,
+    sheet_entries, signed, skill_order, spell_dc, text, val,
 };
 use splat_party::party_bar::known;
 use std::{collections::HashMap, sync::Arc};
@@ -393,11 +393,7 @@ fn life((hp, max, temp): Hp, values: Option<&Values>) -> AnyElement {
     }
 }
 
-pub(super) fn comparisons(
-    hp: Hp,
-    numbers: Numbers,
-    values: Option<&Values>,
-) -> gpui::Div {
+pub(super) fn comparisons(hp: Hp, numbers: Numbers, values: Option<&Values>) -> gpui::Div {
     let [ac, pp, insight, dc] = numbers.map(known);
     let others = format!("PP {pp} · Ins {insight} · DC {dc}");
     let row = kit::wrapping_row()

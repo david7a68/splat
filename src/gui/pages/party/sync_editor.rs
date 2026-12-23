@@ -62,7 +62,13 @@ impl Host {
     }
 
     /// A tick that is a value of the sheet.
-    fn tick(self, field: Field, label: &'static str, on: bool, cx: &Context<SplatRoot>) -> Checkbox {
+    fn tick(
+        self,
+        field: Field,
+        label: &'static str,
+        on: bool,
+        cx: &Context<SplatRoot>,
+    ) -> Checkbox {
         let part = format!("{}-{}", field.key(), field.part());
         let press = kit::clicked(cx, move |root| self.set(root, &field, (!on).into()));
         self.check(part, label, on).on_click(press)
@@ -565,11 +571,7 @@ fn sections(
         }
         let help = "Open Party inventory on the Party page for shared items. Manage coins in containers on D&D Beyond.";
         let help = (part.id == INVENTORY).then(|| kit::help(help));
-        column = column.child(
-            section(part.id, &part.title)
-                .child(block)
-                .children(help),
-        );
+        column = column.child(section(part.id, &part.title).child(block).children(help));
     }
     column
 }

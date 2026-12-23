@@ -241,7 +241,9 @@ impl Party {
             let member = record.definition.splat_id;
             if self.speaks(member, Health::Hp) || self.speaks(member, Health::Temp) {
                 let now = self.sheet_hp(&BTreeMap::new(), record);
-                carry.values.extend(now.hp.map(|hp| (member, (hp, now.temp))));
+                carry
+                    .values
+                    .extend(now.hp.map(|hp| (member, (hp, now.temp))));
             }
         }
         Some(carry)
@@ -967,7 +969,10 @@ fn sheet_entry(page: usize, v: &Value, source: &str) -> Option<SheetEntry> {
         entry.body = SheetBody::Spell(Arc::new(sheet_spell(v, def)));
     } else {
         if page == 3 {
-            entry.item = v["definition"].is_object().then(|| v["id"].as_u64()).flatten();
+            entry.item = v["definition"]
+                .is_object()
+                .then(|| v["id"].as_u64())
+                .flatten();
             let worn = v["equipped"] == true;
             meta.push(format!("Qty {}", v["quantity"].as_u64().unwrap_or(1)));
             meta.push(if worn { "Equipped" } else { "Carried" }.into());

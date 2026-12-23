@@ -355,9 +355,8 @@ impl CombatSync {
         let (Some(editor), Some((key, part))) = (self.editor(), self.place(value)) else {
             return Vec::new();
         };
-        let own = |step: &Step| {
-            step.key == key && part.as_ref().is_none_or(|part| part == step.field)
-        };
+        let own =
+            |step: &Step| step.key == key && part.as_ref().is_none_or(|part| part == step.field);
         let sections = editor.sections.into_iter().flat_map(|part| part.things);
         let steps = sections.flat_map(|(_, steps)| steps);
         match value {
@@ -377,9 +376,9 @@ impl CombatSync {
             (was != Some(to)).then_some(to)
         };
         let conditions = self.desired.get("conditions").and_then(Value::as_object);
-        if let Some(on) = conditions.filter(|_| {
-            self.sheet_value("conditions") != self.desired.get("conditions")
-        }) {
+        if let Some(on) =
+            conditions.filter(|_| self.sheet_value("conditions") != self.desired.get("conditions"))
+        {
             let on = CONDITIONS.iter().filter_map(|(id, name)| {
                 let level = on.get(&id.to_string())?;
                 Some(json!({"name": name, "level": level}))

@@ -32,7 +32,9 @@ impl Values {
         let party = &root.app.party;
         let owner = party.selected_owner()?;
         let ours = party.hold_of(owner, &SheetValue::Inspiration) == Hold::Sheet;
-        let inspired = ours.then(|| party.combat()?.value(&Field::Inspiration)).flatten();
+        let inspired = ours
+            .then(|| party.combat()?.value(&Field::Inspiration))
+            .flatten();
         Some(Self {
             root: cx.weak_entity(),
             owner,

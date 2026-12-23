@@ -227,7 +227,11 @@ impl Stats<'_> {
         });
         let inspired = ["No", "Yes"][usize::from(record.initial.inspiration)];
         let inspired = kit::body_text(inspired);
-        let inspired = self.opens(SheetValue::Inspiration, "Change Inspiration".into(), inspired);
+        let inspired = self.opens(
+            SheetValue::Inspiration,
+            "Change Inspiration".into(),
+            inspired,
+        );
         let mut basics = vec![
             line("Initiative", signed(record, "initiative")),
             line("Speed", speed),
@@ -237,7 +241,9 @@ impl Stats<'_> {
             line("Proficiency", signed(record, "proficiency_bonus")),
             values("Inspiration", [inspired]).w_auto(),
         ]);
-        let life = self.hp.map(|hp| values("HP", [super::life(hp, self.values)]));
+        let life = self
+            .hp
+            .map(|hp| values("HP", [super::life(hp, self.values)]));
         let saves = self.death_saves.as_ref();
         let saves = saves.map(|saves| line("Death saves", saves));
         let none = self.values.is_some() && self.conditions.is_empty();
@@ -310,9 +316,8 @@ impl Stats<'_> {
             true => casts_from_slots(record).then(|| line(SLOTS, "not read from the sheet")),
             false => Some(values(SLOTS, slots)),
         };
-        let left = |name: &str, left: AnyElement| {
-            kit::h_flex().gap(XS).child(label(name)).child(left)
-        };
+        let left =
+            |name: &str, left: AnyElement| kit::h_flex().gap(XS).child(label(name)).child(left);
         let spent = &record.initial.hit_dice_spent;
         let level = record.character.level;
         let unspent = spent
@@ -336,7 +341,10 @@ impl Stats<'_> {
             let hurt = companion["removedHitPoints"].as_i64().unwrap_or(0);
             let value = SheetValue::Companion(companion["id"].as_u64()?);
             let hurt = kit::body_text(format!("{hurt} damage taken"));
-            Some(left(name, self.opens(value, format!("Change {name}"), hurt)))
+            Some(left(
+                name,
+                self.opens(value, format!("Change {name}"), hurt),
+            ))
         });
         let facts = slots.into_iter().chain(dice).chain(pools);
         facts.chain(companions).collect()

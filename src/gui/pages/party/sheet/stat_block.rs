@@ -446,7 +446,9 @@ impl<'a> Sheet<'a> {
         let entries = entries(self.root, self.record, EQUIPMENT_PAGE);
         let found = self.search.is_empty() || entries.iter().any(|e| self.entry_matches(e));
         let shows = self.filter.is_none() && found;
-        let items = || equipment(self.root, self.record, self.host, &self.search, cx);
+        let values = self.party().then(|| Values::new(self.root, cx)).flatten();
+        let host = (self.host, values.as_ref());
+        let items = || equipment(self.root, self.record, host, &self.search, cx);
         let column = kit::v_flex().child(self.title("Equipment"));
         shows.then(|| kit::target(column.child(items()), "Party equipment"))
     }

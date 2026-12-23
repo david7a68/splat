@@ -25,7 +25,8 @@ pub const COMBAT_SYNC: &str = "Combat sync";
 pub const START_COMBAT_SYNC: &str = "Start combat sync";
 pub const UNSENT_SHEET_CHANGES: &str = "Unsent sheet changes";
 pub const READ_ONLY: &str = "This sign-in cannot edit this character on D&D Beyond.";
-pub(crate) const UNREAD: &str = "Splat cannot read this on D&D Beyond, so you cannot change it here.";
+pub(crate) const UNREAD: &str =
+    "Splat cannot read this on D&D Beyond, so you cannot change it here.";
 const WAIT_FOR_READ: &str = "Wait for the current sheet read.";
 const MAX_HP_BONUS: i64 = 999;
 const SESSION_LOST: &str = "The D&D Beyond sign-in ended, so this sync stopped. Changes since then are kept in Splat and have not been sent. Connect in Settings. Combat sync then starts again if it was on. Splat reads the sheet first, and asks before it replaces a value you changed.";

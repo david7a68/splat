@@ -1904,7 +1904,9 @@ fn a_value_changes_where_it_stands() {
         assert_eq!(removed(&mut shell), 22);
         shell.expect_words(&format!("Set Current HP of {name} to 40."));
         shell.type_text("0");
-        let body = shell.expect_bounds("party-sheet-body", "the page").bottom_right();
+        let body = shell
+            .expect_bounds("party-sheet-body", "the page")
+            .bottom_right();
         shell.click_at(body - gpui::point(px(60.), px(20.)));
         shell.expect_no_target("Decrease Current HP", "a press outside closes the layer");
         assert_eq!(removed(&mut shell), 62, "a press outside leaves the field");

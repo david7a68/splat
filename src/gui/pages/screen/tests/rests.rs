@@ -351,7 +351,11 @@ fn chosen_hit_dice_open_after_the_first_read_of_the_sheet() {
         shell.expect_no_target("Take short rest", "the sheet is not read yet");
         shell.update_app(crate::gui::pages::party::tests::receive_sheet);
     };
-    let ways: [&[&str]; 3] = [&[], &["DM screen", "Party"], &["Combat sync", "Combat sync"]];
+    let ways: [&[&str]; 3] = [
+        &[],
+        &["DM screen", "Party"],
+        &["Combat sync", "Combat sync"],
+    ];
     for (at, leave) in (1..).zip(ways) {
         let id = &party[at].0;
         assert!(shell.read_app(|app| app.party.combat_for(id).is_none()));
