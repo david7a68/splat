@@ -482,8 +482,11 @@ fn the_global_keys_open_and_close_panels() {
     let form = |shell: &mut Shell| shell.read_app(|app| app.library.form);
     shell.press("ctrl-k ctrl-n");
     assert!(form(&mut shell) == crate::library::Form::Closed);
-    shell.press("ctrl-k ctrl-n");
+    shell.press("escape ctrl-n");
     assert!(form(&mut shell) == crate::library::Form::Entry);
+    shell.press("ctrl-k escape");
+    let kept = form(&mut shell) == crate::library::Form::Entry;
+    assert!(kept && !shell.lookup_open(), "Escape beside a form");
     shell.click("Session");
     shell.press("ctrl-n");
     shell.expect_unclipped("Session title");
