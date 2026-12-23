@@ -2234,14 +2234,16 @@ fold is closed. Enemies follow. When a creature on the roster has another side, 
 `Other participants` and counts all of them.
 
 A creature's side is one of the campaign's sides or a name that the DM types (`Other…`). A side of the DM's own
-offers `All members of Night watch are hostile to the party`. The choice holds for the whole side. A neutral
-creature keeps its row and its turn but adds no XP.
+offers `All members of Night watch are hostile to the party`. The choice holds for the whole side. A typed name
+matches the exact key first, then the label. A side from a group keeps its relation to the party unless the
+encounter already defines it. A neutral creature keeps its row and its turn but adds no XP.
 
 **A row** shows its count, name, side and stats, then its fault or `Changed` link. Omit the usual `Enemies`
 label in the encounter roster. Edit and the menu stand at the right edge. Edit shows the display name,
 side and maximum HP below the row. Typing a name leaves the fields in place. `More changes` holds the other
 values, starting conditions, note and loot. Its heading and the row link show the same changes and faults.
-The fold opens for a fault or unfinished text. `Show the row` opens it again after the DM folds it.
+When a sheet supplies HP, omit the row’s saved starting HP and temp HP. The fold opens for a fault or
+unfinished text. After the DM folds it, a new problem or `Show the row` opens it again.
 
 Drag a row, use the menu or press Alt+Up and Alt+Down to move it. The menu also
 has Open in Lookup, Duplicate, `Make it yours` (a package creature) or `Edit creature` (the campaign's own), and

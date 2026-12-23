@@ -215,6 +215,24 @@ fn body(words: &str) -> impl FnOnce(&mut NoteBody) -> Option<()> {
 }
 
 #[test]
+fn a_side_key_takes_precedence_over_another_sides_label() {
+    let mut desk = Desk::arena();
+    let key = desk.keys()[0].clone();
+    desk.page.set_hostility(Table::Roster, "Watch", true);
+    desk.page.set_hostility(Table::Roster, "watch", false);
+    desk.page.set_side(&key, "watch");
+    desk.saves();
+    desk.read();
+    desk.open(ARENA);
+    let row = desk.page.row(&key).unwrap();
+    assert_eq!(
+        row.side, "watch",
+        "the exact key survives a save and a read"
+    );
+    assert_eq!(desk.page.hostility(Table::Roster, &row.side), Some(false));
+}
+
+#[test]
 fn a_save_keeps_every_word_that_splat_does_not_own() {
     let mut desk = Desk::arena();
     let by_hand = desk.text(ARENA).replace("splat_schema:", TAGGED) + "\nKept by hand.\n";

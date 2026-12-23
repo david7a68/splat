@@ -429,7 +429,9 @@ fn form(
             .on_change(on_row(key, cx, |page, key, words| {
                 page.set_initiative_group(key, words);
             }));
-        more = more.child(labelled("Initiative group", group));
+        more = more
+            .child(labelled("Initiative group", group))
+            .child(starting(root, key, cx));
     }
     let typed = page.typed(key, "name").map(str::to_owned);
     let name = typed
@@ -461,9 +463,6 @@ fn form(
         faulty |= fault;
         if stat.key == "max_hp" {
             common = common.child(drawn);
-            if table == Table::Roster {
-                more = more.child(starting(root, key, cx));
-            }
         } else {
             more = more.child(drawn);
         }
@@ -490,18 +489,19 @@ fn form(
     }
     // Open on a new fault, but let the DM fold it again while the heading says what is wrong.
     enum Fold {
-        Closed,
+        Folded(Vec<String>),
         Open,
-        FoldedWithFault,
     }
-    let shown = window.use_keyed_state(id("show-more"), cx, |_, _| Fold::Closed);
-    let review = line.review_more;
-    if matches!(focus, Some("review" | "effect"))
-        || review && matches!(shown.read(cx), Fold::Closed)
-    {
-        shown.update(cx, |state, _| *state = Fold::Open);
-    } else if !review && matches!(shown.read(cx), Fold::FoldedWithFault) {
-        shown.update(cx, |state, _| *state = Fold::Closed);
+    let shown = window.use_keyed_state(id("show-more"), cx, |_, _| Fold::Folded(Vec::new()));
+    let problems = line.problems.clone();
+    if let Fold::Folded(known) = shown.read(cx) {
+        if matches!(focus, Some("review" | "effect"))
+            || problems.iter().any(|problem| !known.contains(problem))
+        {
+            shown.update(cx, |state, _| *state = Fold::Open);
+        } else if known != &problems {
+            shown.update(cx, |state, _| *state = Fold::Folded(problems.clone()));
+        }
     }
     let expanded = matches!(shown.read(cx), Fold::Open);
     if expanded {
@@ -515,10 +515,10 @@ fn form(
         .child(title)
         .on_toggle(move |to, window, cx| {
             shown.update(cx, |state, _| {
-                *state = match (*to, review) {
-                    (true, _) => Fold::Open,
-                    (false, true) => Fold::FoldedWithFault,
-                    (false, false) => Fold::Closed,
+                *state = if *to {
+                    Fold::Open
+                } else {
+                    Fold::Folded(problems.clone())
                 };
             });
             window.refresh();
@@ -764,19 +764,13 @@ pub(super) fn side_choice(
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     let page = &root.app.encounters;
-    let mut sides = vec!["party".to_owned(), "enemies".to_owned()];
-    for other in page
-        .sides()
-        .chain([side])
-        .filter(|side| !side.trim().is_empty())
-    {
-        if !sides.iter().any(|known| known == other) {
-            sides.push(other.to_owned());
-        }
+    let choices = page.sides();
+    let mut sides: Vec<_> = choices.names().map(str::to_owned).collect();
+    if !side.is_empty() && !sides.iter().any(|known| known == side) {
+        sides.push(side.to_owned());
     }
     let typed = page.typed(key, field);
     let other = typed.is_some() || root.pages.encounters.other_side.as_ref() == Some(&id);
-    let known = sides.clone();
     let options = kit::menu::side_options(sides)
         .map(|(side, words)| (Some(side), words))
         .chain([(None, "Other…".to_owned())]);
@@ -812,10 +806,7 @@ pub(super) fn side_choice(
             .to_owned();
         page.type_in(&owner, field, None);
         if take && !words.is_empty() {
-            // Words that read as a side in the menu mean that side.
-            let read = |side: &str| human_label(side).to_lowercase();
-            let side = known.iter().find(|side| read(side) == read(&words));
-            pick(page, &owner, side.unwrap_or(&words));
+            pick(page, &owner, &words);
         }
     };
     let (enter, blur, escape) = (end.clone(), end.clone(), end);

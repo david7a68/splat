@@ -147,12 +147,12 @@ impl Row {
         &self,
         values: &Overrides,
         entry: &Entry,
+        initial: &Mapping,
         fault: Option<&String>,
         typed: &edit::Typed,
         ctx: &StateContext,
-    ) -> (String, bool) {
-        if values.is_empty() && self.initial.is_empty() && self.extra.is_empty() && typed.is_empty()
-        {
+    ) -> (String, Vec<String>) {
+        if values.is_empty() && initial.is_empty() && self.extra.is_empty() && typed.is_empty() {
             return Default::default();
         }
         let mut words = values.conditions.clone();
@@ -180,7 +180,7 @@ impl Row {
             words.push("Note".into());
         }
         for (field, label) in [("hp", "Starting HP"), ("temporary_hp", "Temp HP")] {
-            if let Some(value) = self.initial.get(field).and_then(Value::as_u64) {
+            if let Some(value) = initial.get(field).and_then(Value::as_u64) {
                 words.push(format!("{label} {value}"));
             }
         }
@@ -192,7 +192,7 @@ impl Row {
         {
             problems.push(error.clone());
         }
-        problems.extend(self.starting_fault(max));
+        problems.extend(check::starting_fault(initial, max));
         if let Some(loot) = &values.loot {
             words.push("Loot".into());
             match crate::loot_editor::missing_in(ctx, Some(loot)).as_slice() {
@@ -221,9 +221,8 @@ impl Row {
             };
             problems.push(format!("Finish {label}"));
         }
-        let review = !problems.is_empty();
-        words.extend(problems);
-        (words.join(" · "), review)
+        words.extend(problems.iter().cloned());
+        (words.join(" · "), problems)
     }
 }
 
@@ -315,7 +314,7 @@ pub struct RowLine {
     pub facts: Vec<Fact>,
     pub gone: Option<Gone>,
     pub changed: Option<String>,
-    pub review_more: bool,
+    pub problems: Vec<String>,
     /// What is wrong with its changes.
     pub fault: Option<String>,
 }
@@ -336,7 +335,7 @@ impl Snapshot {
         row: &Row,
         group: &str,
         open: bool,
-        live: Option<&Party>,
+        (live, sync): (Option<&Party>, bool),
         typed: &edit::Typed,
         ctx: &StateContext,
     ) -> RowLine {
@@ -357,6 +356,8 @@ impl Snapshot {
         if !group.is_empty() || side != "enemies" {
             facts.push(side_fact(side));
         }
+        let none = Mapping::new();
+        let initial = self.starting(row, sync).unwrap_or(&none);
         let sheet = live
             .zip(creature)
             .and_then(|(party, creature)| party.sheet(creature.character.as_deref()?));
@@ -364,9 +365,6 @@ impl Snapshot {
             let line = crate::party::sheet_line(sheet);
             facts.extend(line.split(" · ").map(fact));
         } else if let Some((entry, creature)) = entry.zip(creature) {
-            let synced = live.is_some() && creature.synced();
-            let none = Mapping::new();
-            let initial = if synced { &none } else { &row.initial };
             let stats = resolved.as_ref().and_then(|stats| stats.as_ref().ok());
             let stats = stat_facts(entry, creature.member.is_some(), stats, initial);
             facts.extend(stats.iter().map(|words| fact(words)));
@@ -407,9 +405,11 @@ impl Snapshot {
         });
         let npc =
             |entry| row.overrides.len() == 1 && self.npc_name_for(entry, &row.overrides).is_some();
-        let (more, review_more) = entry
+        let (more, problems) = entry
             .zip(values.as_ref().ok())
-            .map(|(entry, values)| row.more_changes(values, entry, fault.as_ref(), typed, ctx))
+            .map(|(entry, values)| {
+                row.more_changes(values, entry, initial, fault.as_ref(), typed, ctx)
+            })
             .unwrap_or_default();
         let changed = if !more.is_empty() {
             Some(more)
@@ -438,7 +438,7 @@ impl Snapshot {
             facts,
             gone,
             changed,
-            review_more,
+            problems,
             fault,
         }
     }
@@ -458,7 +458,7 @@ impl Encounters {
                 row,
                 "",
                 self.open.expanded.as_ref() == Some(&row.key),
-                live,
+                (live, draft.more.combat_sync),
                 &draft.typed,
                 ctx,
             );
@@ -493,7 +493,7 @@ impl Encounters {
                 row,
                 &group.more.side,
                 self.open.expanded.as_ref() == Some(&row.key),
-                None,
+                (None, false),
                 &group.typed,
                 ctx,
             );

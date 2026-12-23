@@ -27,6 +27,22 @@ impl Role {
     }
 }
 
+/// The menu and the roster table both accept a label, but a key always means itself.
+pub fn key<'a>(names: impl Iterator<Item = &'a str>, words: &'a str) -> &'a str {
+    let label = |name: &str| name.replace('_', " ").to_lowercase();
+    let wanted = label(words);
+    let mut fallback = None;
+    for name in names {
+        if name == words {
+            return name;
+        }
+        if fallback.is_none() && label(name) == wanted {
+            fallback = Some(name);
+        }
+    }
+    fallback.unwrap_or(words)
+}
+
 pub fn custom(name: &str) -> bool {
     !name.trim().is_empty() && Role::builtin(name).is_none()
 }
@@ -91,6 +107,12 @@ pub fn set(sides: &mut Mapping, name: &str, hostile: bool) {
 pub struct Sides(BTreeMap<String, Role>);
 
 impl Sides {
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        ["party", "enemies"]
+            .into_iter()
+            .chain(self.0.keys().map(String::as_str))
+    }
+
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }

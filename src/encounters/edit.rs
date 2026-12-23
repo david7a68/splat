@@ -182,7 +182,7 @@ impl Encounters {
         if *row != before {
             self.unrecorded_edit();
             self.row_changed(table, key);
-            self.include_sides(&Sides::default());
+            self.include_sides(&self.sides());
         }
     }
 
@@ -255,15 +255,31 @@ impl Encounters {
         self.type_in(key, "count", count.clone().err());
     }
 
+    /// Both menu choices and typed labels bring their relation along with the key.
+    fn choose_side(&mut self, table: Table, words: &str) -> String {
+        let choices = self.sides();
+        let side = sides::key(choices.names(), words.trim());
+        if let Table::Group(id) = table
+            && choices.role(side) == Role::Neutral
+            && let Some(group) = self.group_mut(id)
+        {
+            group.more.sides.admit(side, &choices);
+        }
+        side.to_owned()
+    }
+
     pub fn set_side(&mut self, key: &str, side: &str) {
-        let side = side.trim();
-        if side.is_empty() {
+        let Some(table) = self.table_of(key) else {
+            return;
+        };
+        if side.trim().is_empty() {
             return;
         }
+        let side = self.choose_side(table, side);
         if self.row(key).is_some_and(Row::edits_base_side) {
-            self.edit_row(key, |row| side.clone_into(&mut row.side));
+            self.edit_row(key, |row| row.side = side);
         } else {
-            self.change(key, |values| values.side = Some(side.to_owned()));
+            self.change(key, |values| values.side = Some(side));
         }
     }
 
@@ -781,7 +797,8 @@ impl Encounters {
         let mut groups = self.all_groups();
         if let Some(id) = groups.find(|g| g.key.to_string() == key).map(|g| g.id) {
             drop(groups);
-            self.edit_group(id, |group| side.clone_into(&mut group.more.side));
+            let side = self.choose_side(Table::Group(id), side);
+            self.edit_group(id, |group| group.more.side = side);
         }
     }
 

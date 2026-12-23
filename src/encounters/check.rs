@@ -250,7 +250,10 @@ impl Encounter {
                     ": side {side} is not a side of this encounter."
                 )));
             }
-            if let Some(problem) = row.starting_fault(overrides.max_hp.and(resolved.max_hp)) {
+            if let Some(initial) = snapshot.starting(row, self.more.combat_sync)
+                && let Some(problem) =
+                    starting_fault(initial, overrides.max_hp.and(resolved.max_hp))
+            {
                 return Err(named(problem));
             }
         }
@@ -412,23 +415,17 @@ impl Doc<Team> {
     }
 }
 
-impl Row {
-    pub(super) fn starting_fault(&self, changed_max: Option<i64>) -> Option<String> {
-        for (field, words) in [("hp", "HP"), ("temporary_hp", "Temporary HP")] {
-            if self
-                .initial
-                .get(field)
-                .is_some_and(|v| v.as_u64().is_none())
-            {
-                return Some(format!(
-                    "its starting {words} must be a whole number, 0 or more."
-                ));
-            }
+pub(super) fn starting_fault(initial: &Mapping, changed_max: Option<i64>) -> Option<String> {
+    for (field, words) in [("hp", "HP"), ("temporary_hp", "Temporary HP")] {
+        if initial.get(field).is_some_and(|v| v.as_u64().is_none()) {
+            return Some(format!(
+                "its starting {words} must be a whole number, 0 or more."
+            ));
         }
-        let hp = self.initial.get("hp")?.as_i64()?;
-        let max = changed_max?;
-        (hp > max).then(|| format!("starting HP {hp} is above the changed maximum of {max}."))
     }
+    let hp = initial.get("hp")?.as_i64()?;
+    let max = changed_max?;
+    (hp > max).then(|| format!("starting HP {hp} is above the changed maximum of {max}."))
 }
 
 impl<M: Kind> Doc<M> {

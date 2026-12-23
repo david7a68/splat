@@ -1574,18 +1574,11 @@ fn the_row_and_its_fold_show_the_same_changes() {
             true,
         ),
         ("AC", &["AC would become"][..], true),
-        ("pending number", &["Finish AC"][..], true),
-        (
-            "unfinished",
-            &[
-                "Finish AC",
-                "Finish Starting HP",
-                "Finish Temp HP",
-                "Finish effect",
-                "Finish loot",
-            ][..],
-            true,
-        ),
+        ("armor_class", &["Finish AC"][..], true),
+        ("hp", &["Finish Starting HP"][..], true),
+        ("temporary_hp", &["Finish Temp HP"][..], true),
+        ("effect", &["Finish effect"][..], true),
+        ("loot", &["Finish loot"][..], true),
     ] {
         let mut shell = Shell::small(NAME, Seed::Campaign);
         ready(&mut shell);
@@ -1611,17 +1604,15 @@ fn the_row_and_its_fold_show_the_same_changes() {
                 "missing table" => page.change(KEY, |v| v.loot = Some("Roll lost_gems".into())),
                 "HP" => page.change(KEY, |v| v.max_hp = Some(Change::Set(5))),
                 "AC" => page.change(KEY, |v| v.armor_class = Some(Change::Add(-99))),
-                "pending number" => page.type_in(KEY, "armor_class", Some("set -".into())),
-                _ => {
-                    for (field, value) in [
-                        ("armor_class", "set -"),
-                        ("hp", "9-"),
-                        ("temporary_hp", "2-"),
-                        ("effect", "Slow"),
-                        ("loot", "Ring"),
-                    ] {
-                        page.type_in(KEY, field, Some(value.into()));
-                    }
+                field => {
+                    let value = match field {
+                        "armor_class" => "set -",
+                        "hp" => "9-",
+                        "temporary_hp" => "2-",
+                        "effect" => "Slow",
+                        _ => "Ring",
+                    };
+                    page.type_in(KEY, field, Some(value.into()));
                 }
             }
         });
@@ -1645,6 +1636,18 @@ fn the_row_and_its_fold_show_the_same_changes() {
         shell = shell.reopen(NAME);
         ready(&mut shell);
         check(&mut shell, "restart");
+        if case == "loot" {
+            shell.click_starting("More changes");
+            shell.expect_no_target("Other effect", "the DM can fold a known problem");
+            shell.update_and_notify(|root| {
+                root.app
+                    .encounters
+                    .change(KEY, |v| v.max_hp = Some(Change::Set(5)));
+            });
+            shell.settle();
+            shell.expect_contains("starting HP 9 is above the changed maximum of 5");
+            shell.expect_target("Other effect", "a second problem opens the fold");
+        }
         if !open {
             let button = shell.expect_unclipped(&head);
             let title = shell.expect_text(head.as_str().into());
@@ -1681,6 +1684,18 @@ fn a_rows_changes_are_edited_in_its_form() {
     assert_eq!(hostile(&mut shell), Some(false), "the side is now neutral");
     let side = shell.read_app(|app| app.encounters.row(&key).unwrap().side.clone());
     assert_eq!(side, "night watch");
+    shell.update_and_notify(|root| {
+        root.app
+            .encounters
+            .set_hostility(Table::Roster, "Night Watch", true)
+    });
+    other_side(&mut shell, "id:roster-side:", "Night Watch");
+    assert_eq!(
+        shell.read_app(|app| app.encounters.row(&key).unwrap().side.clone()),
+        "Night Watch",
+        "a typed key takes priority over a similar label"
+    );
+    other_side(&mut shell, "id:roster-side:", "night watch");
     shell.click_starting("More changes");
     shell.click_starting("id:changes-how:AC:");
     shell.click(Query::menu("Add"));
@@ -1798,7 +1813,19 @@ fn a_members_changes_and_its_replacement() {
     shell.click("Save group");
     shell.click("id:group-back");
     shell.type_in("New encounter", "Night shift");
-    shell.click_through(&["id:participant-groups", "Add Rival Team"]);
+    shell.type_in("Find a creature or party member", "Wolf");
+    shell.click("Add Wolf");
+    let wolf = shell.roster_lines().pop().unwrap().key;
+    shell.click_through(&["id:participant-groups", "Copy Rival Team for later"]);
+    shell.click(&format!("id:roster-edit:{wolf}"));
+    shell.click(&format!("id:roster-side:{wolf}"));
+    shell.click(Query::menu("Watch"));
+    assert_eq!(
+        shell.read_app(|app| app.encounters.hostility(Table::Roster, "Watch")),
+        Some(false),
+        "the group choice brings its relation before the group joins"
+    );
+    shell.click_through(&["Done with changes", "Add Rival Team"]);
     let captain = shell
         .roster_lines()
         .into_iter()
@@ -1813,10 +1840,20 @@ fn a_members_changes_and_its_replacement() {
     shell.click(Query::menu("Watch"));
     shell.click("Save encounter");
     let saved = std::fs::read_to_string(shell.note("Encounters/Night shift.md")).unwrap();
-    assert!(
-        saved.contains("Watch") && !saved.contains("watch"),
-        "{saved}"
+    let note = splat_content::content::Entry::parse("Encounters/Night shift.md", &saved).unwrap();
+    let plan = &note.fields["splat_encounter"];
+    let slots = plan["roster"].as_sequence().unwrap();
+    let slot = slots
+        .iter()
+        .find(|slot| slot["key"] == captain.key.as_str())
+        .unwrap();
+    assert_eq!(slot["overrides"]["side"], "Watch");
+    assert_eq!(slot["side"], "Watch");
+    assert_eq!(
+        splat_content::content::sides::encounter(plan["sides"].as_mapping().unwrap(), "Watch"),
+        splat_content::content::sides::Role::Neutral
     );
+    assert!(!saved.contains("watch"), "{saved}");
     assert_eq!(
         shell.read_app(|app| app.encounters.hostility(Table::Roster, "Watch")),
         Some(false)
@@ -1948,6 +1985,40 @@ fn an_encounters_own_groups() {
     ready(&mut shell);
     open_encounter(&mut shell, "Shrine of Cinders");
     expect_sheets(&mut shell);
+    let hero = shell
+        .roster_lines()
+        .into_iter()
+        .find(|row| row.party)
+        .unwrap()
+        .key;
+    shell.update_and_notify(|root| {
+        root.app.encounters.set_starting(&hero, "hp", Some(&Ok(9)));
+    });
+    for sync in [true, false, true] {
+        shell.update_and_notify(|root| {
+            root.app
+                .encounters
+                .edit_encounter(|draft| draft.more.combat_sync = sync);
+        });
+        shell.settle();
+        let hp = shell.read_app(|app| {
+            app.encounters
+                .starting(&hero)
+                .and_then(|fields| fields[0].value)
+        });
+        assert_eq!(hp, (!sync).then_some(9));
+        let line = shell
+            .roster_lines()
+            .into_iter()
+            .find(|line| line.key == hero)
+            .unwrap();
+        assert_eq!(
+            line.changed.unwrap_or_default().contains("Starting HP 9"),
+            !sync,
+            "the sheet supplies HP during sync"
+        );
+    }
+    shell.update_and_notify(|root| root.app.encounters.set_starting(&hero, "hp", None));
     shell.capture("encounter-owned-groups__04-encounter-with-its-groups__1200x800");
     shell.click("id:participant-groups");
     shell.type_text("rival");

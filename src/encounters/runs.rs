@@ -444,12 +444,14 @@ impl Encounters {
         let mut automatic_hp = Vec::new();
         for (index, row) in draft.rows.iter().enumerate() {
             let named = |words| format!("Row {} ({}): {words}", index + 1, row.name(snapshot));
-            let fighter = snapshot
-                .fighter(row, draft.more.combat_sync)
-                .map_err(named)?;
+            let none = Mapping::new();
+            let initial = snapshot
+                .starting(row, draft.more.combat_sync)
+                .unwrap_or(&none);
+            let fighter = snapshot.fighter(row, initial).map_err(named)?;
             let count = row.number();
             let end = placed + usize::try_from(count.max(1)).unwrap_or(1);
-            if !row.initial.contains_key("hp") && crate::encounter_run::is_player(&fighter) {
+            if !initial.contains_key("hp") && crate::encounter_run::is_player(&fighter) {
                 automatic_hp.extend(placed..end);
             }
             placed = end;
@@ -763,11 +765,9 @@ impl Encounters {
 }
 
 impl Snapshot {
-    fn fighter(&self, row: &Row, sync: bool) -> Result<Fighter, String> {
+    fn fighter(&self, row: &Row, initial: &Mapping) -> Result<Fighter, String> {
         let reference = row.creature.as_ref().ok_or("needs one creature.")?;
         let id = self.catalogue.resolve_ref(reference)?;
-        let none = Mapping::new();
-        let synced = sync && self.creature(id).is_some_and(|c| c.synced());
         let present = match row.extra.get("initial_presence").and_then(Value::as_str) {
             None | Some("active") => true,
             Some("absent" | "removed") => false,
@@ -778,7 +778,7 @@ impl Snapshot {
             row.key.clone(),
             row.side.clone(),
             self.run_entry(id, overrides.name.as_deref()),
-            if synced { &none } else { &row.initial },
+            initial,
             &overrides,
             present,
         )?;
