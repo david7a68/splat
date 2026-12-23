@@ -319,7 +319,9 @@ processes a recording. **Page Up** and **Page Down** scroll the note. Open
 
 Press **Ctrl+J** to write at the end of **What happened** in the current
 session. If the heading is missing, you start at the end of the note. On
-other pages this opens the **Notes** panel. Splat adds any needed line
+the DM screen you write in the **What happened** tile, and a second press
+takes the keyboard back to where it was. On other pages, or when no such
+tile takes words, this opens the **Notes** panel. Splat adds any needed line
 breaks with your first words. One **Ctrl+Z** undoes both.
 
 Splat saves notes and templates as Markdown in `Sessions` by default. To move

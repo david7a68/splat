@@ -117,6 +117,8 @@ type Of = (NoteId, Revision, String);
 #[derive(Default)]
 pub(crate) struct Kept {
     editor: Option<((NoteDraft, String), kit::NoteHandle)>,
+    /// Where the keyboard was before Ctrl+J put it in this editor.
+    back: Option<gpui::FocusHandle>,
     found: Option<(Of, Found, SharedString)>,
     copied: Option<kit::Copied<BodyRevision>>,
     scroll: Option<Reading>,
@@ -144,7 +146,11 @@ pub(crate) fn poll_editor(
     window: &mut Window,
     cx: &mut gpui::App,
 ) -> Option<Composing> {
-    let tabs = &root.pages.screen.loaded.as_ref()?.tabs;
+    let tabs = &mut root.pages.screen.loaded.as_mut()?.tabs;
+    for Kept { editor, back, .. } in tabs.values_mut().map(|tab| &mut tab.kind.section) {
+        let stays = |(_, editor): &(_, kit::NoteHandle)| editor.focused(window, cx);
+        back.take_if(|_| !editor.as_ref().is_some_and(stays));
+    }
     let (key, (draft, _), handle) = tabs.iter().find_map(|(key, state)| {
         let (of, handle) = state.kind.section.editor.as_ref()?;
         handle.focused(window, cx).then_some((key, of, handle))
@@ -282,6 +288,8 @@ fn writing(
 }
 
 const PLAY_FIRST: &str = "Play this session to write here.";
+/// Why Ctrl+J opened the Notes panel beside a grid with a log.
+const LOG_WAITS: &str = "The What happened tile takes words only in play, so Notes opened.";
 const LOOKUP_ONLY: &str = "This section is read-only. Open the note in Lookup.";
 
 /// The session whose note the tiles read, and why they cannot write in it. Only play opens the
@@ -1047,15 +1055,18 @@ fn open(
     handle.focus(window, cx);
 }
 
-pub(crate) fn write_notes(
+/// Ctrl+J on the screen: the caret goes to the end of the log, and a second press gives the
+/// keyboard back. False when no log here takes words. The Notes panel opens then.
+pub(crate) fn notes_key(
     root: &mut SplatRoot,
-    grid: &crate::screen::ShownGrid,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> bool {
-    if root.pages.screen.composing.is_some() {
+    let screen = &root.pages.screen;
+    let busy = screen.arranging || screen.form.is_some() || screen.composing.is_some();
+    let Some(grid) = super::super::shown(root).filter(|_| !busy) else {
         return false;
-    }
+    };
     let (mut hidden, mut visible) = (Vec::new(), Vec::new());
     for (key, tile) in grid.tiles() {
         let selected = super::super::selected(root, &key, tile).map(|tab| tab.id.clone());
@@ -1069,17 +1080,33 @@ pub(crate) fn write_notes(
             }
         }
     }
-    let switch = visible.is_empty() && hidden.len() == 1;
-    for (key, section) in if switch { hidden } else { visible } {
-        let found = draft_found(root, &key, section, cx);
+    let switch = visible.is_empty();
+    let logs = if switch { hidden } else { visible };
+    for (key, section) in &logs {
+        let inside = writing(root, key, section, window, cx).is_some();
+        let back = root.pages.screen.tab(key, cx).kind.section.back.take();
+        if let Some(back) = back.filter(|_| inside) {
+            window.focus(&back, cx);
+            return true;
+        }
+        let found = draft_found(root, key, section, cx);
         if !matches!(found, Some((.., Found::Words(_) | Found::Empty { .. }))) {
             continue;
         }
-        if switch && !tabs::choose(root, &key, window, cx) {
+        let tile = root.pages.screen.tile(&key.tile, cx).focus.clone();
+        // The control that has the keyboard goes with its tab.
+        let goes = switch && tile.contains_focused(window, cx);
+        let back = if goes { Some(tile) } else { window.focused(cx) };
+        if switch && !tabs::choose(root, key, window, cx) {
             return false;
         }
-        open(root, &key, section, true, window, cx);
+        open(root, key, section, true, window, cx);
+        root.pages.screen.tab(key, cx).kind.section.back = back.filter(|_| !inside);
+        root.pages.screen.grid(&key.tile.grid).reveal = Some(key.tile.tile.clone());
         return true;
+    }
+    if !logs.is_empty() && matches!(session_here(root), Some((_, Some(PLAY_FIRST)))) {
+        root.app.screen.acts.refuse(LOG_WAITS);
     }
     false
 }

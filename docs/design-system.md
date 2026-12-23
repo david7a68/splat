@@ -3499,6 +3499,7 @@ blocks the acts that would write it.
 ### Notes panel
 
 Ctrl+J opens the notes of the session in play beside any page, at **What happened**, and puts the caret there.
+On the DM screen it writes in the [What happened tile](#section-tile) when the grid has one.
 The panel shows the note from that heading to its end; it is a view of the same draft as on the Session page.
 Press empty space on the page to type or paste in the open panel. A shortcut that leaves the keyboard
 there keeps that choice. Ctrl+S then saves the note. Pressing a control or selectable text, changing pages
@@ -3783,8 +3784,12 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - When the file of a World note changes under unsaved words, name the note and link to `Choose in Lookup`. The
   message at the foot of the page has the choices for a session's note. When a note's file is gone, name its path
   and offer **Copy draft text** for unsaved words.
-- Ctrl+Shift+J writes at the end of What happened for the session in play. It selects the tab first when the
-  only one is hidden. Enter on a focused Section tile puts the caret in its section.
+- Ctrl+J, the rail and `Notes` in the bar write at the end of What happened for the session in play. They select
+  its tab first when it is hidden. A second press gives the keyboard back. Enter on a focused Section tile puts
+  the caret in its section.
+- The Notes panel opens beside the grid only when no What happened tile takes words: the grid has none, the
+  heading is missing or repeated, the DM arranges, or play has not started. Before play the footer says
+  `The What happened tile takes words only in play, so Notes opened.`
 
 ### Lookup tile
 

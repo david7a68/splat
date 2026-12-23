@@ -348,9 +348,10 @@ impl Sessions {
         self.read_folder();
         if self.place_of(id).is_some() && !self.draft_held() {
             self.select(Some(id));
-            // Play starts at a section of the file as it is now. A note that waits keeps its words.
+            // Play starts at a section of the file as it is now. A note that waits keeps its words,
+            // and `can_play` has the reason for one that cannot be read.
             if let Some(draft) = self.session_draft(id) {
-                let _ = draft.check_for_act(id);
+                draft.check_for_act(id).ok();
             }
         }
         let label = self.can_play(id)?;

@@ -674,7 +674,7 @@ fn the_starter_grid_is_ready_to_write() {
     }
     shell.expect_unclipped("Undo task “Warn the clerk.” in “At the pier”");
     shell.update_and_notify(|root| root.app.sessions.gv_note_set(note));
-    shell.press("ctrl-shift-j");
+    shell.press("ctrl-j");
     shell.type_text(" Late.");
     shell.expect_session_words(&format!("{note} Late."), "the log takes the words");
     assert!(!shell.notes_open(), "with no docked panel");
