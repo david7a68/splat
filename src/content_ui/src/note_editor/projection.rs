@@ -674,7 +674,11 @@ impl Marks {
                     let mut line = line_start(words, range.start);
                     for text in words[line..range.end].split_inclusive('\n') {
                         let end = line + text.len();
-                        let from = quoted.get(&line).map_or(line, |to| *to).max(range.start);
+                        let from = match quoted.get(&line) {
+                            // The mark of an item can stand between the marks of two quotes.
+                            Some(&to) if words[to..range.start.max(to)].trim().is_empty() => to,
+                            _ => line.max(range.start),
+                        };
                         let rest = words[from..end].trim_start_matches([' ', '\t']);
                         if let Some(rest) = rest.strip_prefix('>') {
                             let rest = rest.strip_prefix([' ', '\t']).unwrap_or(rest);
@@ -805,6 +809,8 @@ mod tests {
             ("> > one\n> > two", "\n", "", "> > onetwo"),
             ("> > one\n> two", "\n", "", "> > onetwo"),
             ("- > one\n  > two", "\n", "", "- > onetwo"),
+            ("> Ash\n>  > Oak", "\n", "", "> AshOak"),
+            ("> - > one\n>   > two", "\n", "", "> - > onetwo"),
             ("one\n## two", "one\n", "", "## two"),
             ("```\na\n> b\n```", "a\n", "c", "```\nc> b\n```"),
             ("**Mara Ash**", "Mara", "", " **Ash**"),
