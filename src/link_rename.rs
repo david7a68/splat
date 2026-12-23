@@ -6,7 +6,7 @@ use splat::content::{
     uses::link_spans,
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     ops::Range,
     path::{Path, PathBuf},
 };
@@ -88,6 +88,14 @@ pub(crate) enum To {
     Markdown(String, bool),
     /// The file of a card on a canvas.
     Card(String),
+}
+
+impl To {
+    fn words(&self) -> &str {
+        match self {
+            Self::Name(_, words) | Self::Markdown(words, _) | Self::Card(words) => words,
+        }
+    }
 }
 
 /// A link that a rename read, and its new words when the rename changed it.
@@ -293,34 +301,30 @@ pub(crate) fn encoded(name: &str, angled: bool) -> String {
     words
 }
 
-/// The words of a file after the act, and the links that it read there.
-struct Planned {
-    file: Linking,
-    after: String,
-    links: Vec<Seen>,
-}
-
 #[derive(Default)]
 pub struct PlannedEdits {
-    changes: Vec<Planned>,
-    kept: Vec<Kept>,
+    changes: Vec<(Linking, String)>,
+    /// The links that the plan read in each file, also in one that gets no edit.
+    seen: BTreeMap<String, Vec<Seen>>,
+    /// Why each of these files stays, or a part of it. The result names a file one time.
+    kept: BTreeMap<String, String>,
 }
 
 impl PlannedEdits {
     pub(crate) fn paths(&self) -> impl Iterator<Item = &str> {
-        self.changes.iter().map(|edit| edit.file.path.as_str())
+        self.changes.iter().map(|(file, _)| file.path.as_str())
     }
 
     pub(crate) fn take_after(&mut self, root: &Path, path: &str) -> Option<String> {
-        let own = |edit: &Planned| edit.file.root == root && edit.file.path == path;
+        let own = |(file, _): &(Linking, String)| file.root == root && file.path == path;
         let at = self.changes.iter().position(own)?;
-        Some(self.changes.remove(at).after)
+        Some(self.changes.remove(at).1)
     }
 
     /// This file already has the words that it must have.
     pub(crate) fn done(&mut self, path: &str) {
-        self.changes.retain(|edit| edit.file.path != path);
-        self.kept.retain(|kept| kept.path != path);
+        self.changes.retain(|(file, _)| file.path != path);
+        self.kept.remove(path);
     }
 
     pub(crate) fn include(
@@ -334,22 +338,16 @@ impl PlannedEdits {
         for reason in why.into_iter().chain(asked.stays) {
             self.keep(&path, reason);
         }
+        self.seen.insert(path.clone(), asked.links);
         if let Ok(Some((text, after))) = edit {
             let root = root.to_owned();
-            self.changes.push(Planned {
-                file: Linking { root, path, text },
-                after,
-                links: asked.links,
-            });
+            self.changes.push((Linking { root, path, text }, after));
         }
     }
 
-    /// Names a file in the result, one time.
+    /// Names a file in the result. Its first reason stays.
     pub(crate) fn keep(&mut self, path: &str, reason: String) {
-        if self.kept.iter().all(|kept| kept.path != path) {
-            let path = path.to_owned();
-            self.kept.push(Kept { path, reason });
-        }
+        self.kept.entry(path.to_owned()).or_insert(reason);
     }
 
     pub(crate) fn plan(&mut self, files: Vec<Linking>, renames: Renames<'_>) {
@@ -368,19 +366,22 @@ impl PlannedEdits {
         self.changes.len()
     }
 
-    pub fn write(self) -> LinkEdits {
+    pub fn write(mut self) -> LinkEdits {
+        let kept = self.kept.into_iter();
+        let kept = kept.map(|(path, reason)| Kept { path, reason });
         let mut edits = LinkEdits {
             written: Vec::new(),
-            report: LinkReport { kept: self.kept },
+            report: LinkReport {
+                kept: kept.collect(),
+            },
         };
-        for Planned { file, after, links } in self.changes {
-            let Linking { root, path, text } = file;
+        for (Linking { root, path, text }, after) in self.changes {
             match write(&root, &path, &text, &after) {
                 Ok(undo) => edits.written.push(Written {
+                    links: self.seen.remove(&path).unwrap_or_default(),
                     root,
                     path,
                     undo,
-                    links,
                 }),
                 Err(reason) => edits.report.kept.push(Kept { path, reason }),
             }
@@ -488,8 +489,8 @@ pub(crate) trait Returns {
 
 impl Written {
     /// The one decision for a file, by its words now and not by who wrote them. `planned`: a
-    /// rename to the old name changes a link in it.
-    fn back(&self, planned: bool, links: &impl Returns) -> Back {
+    /// rename to the old name changes a link in it. `left`: why a link of this rename stays then.
+    fn back(&self, planned: bool, left: Option<&str>, links: &impl Returns) -> Back {
         if matches!(self.undo.path().try_exists(), Ok(false)) {
             return Back::Gone;
         }
@@ -518,10 +519,24 @@ impl Written {
             Back::Kept("Before the rename, it had a link with the new name too. Splat cannot tell which links to change back.".into())
         } else if planned {
             Back::Links
+        } else if let Some(left) = left {
+            Back::Kept(left.to_owned())
         } else {
             let changed = splat_campaign::file_batch::Refusal::Changed;
             Back::Kept(changed.words(Path::new(&self.path)))
         }
+    }
+
+    /// A link that the rename wrote stays. `now` has the links in the file, and the new words of
+    /// each one that the Undo changes.
+    fn leaves(&self, now: &[Seen]) -> bool {
+        let written: HashSet<_> = self
+            .links
+            .iter()
+            .filter_map(|link| link.new.as_deref())
+            .collect();
+        let mut left = now.iter().filter(|link| link.new.is_none());
+        left.any(|link| written.contains(link.to.words()))
     }
 }
 
@@ -551,14 +566,13 @@ impl LinkEdits {
     pub fn fixture(files: Vec<(PathBuf, String, String, String)>) -> Self {
         let changes = files
             .into_iter()
-            .map(|(root, path, text, after)| Planned {
-                file: Linking { root, path, text },
-                after,
-                links: Vec::new(),
-            })
+            .map(|(root, path, text, after)| (Linking { root, path, text }, after))
             .collect();
-        let kept = Vec::new();
-        PlannedEdits { changes, kept }.write()
+        PlannedEdits {
+            changes,
+            ..PlannedEdits::default()
+        }
+        .write()
     }
 
     pub fn files(&self) -> usize {
@@ -574,8 +588,9 @@ impl LinkEdits {
         self.written.iter().map(|file| file.path.as_str())
     }
 
-    /// The edits of the Undo. `back` holds the edits of a rename to the old name. A file that this
-    /// act did not write keeps its links, and `stays` says so.
+    /// The edits of the Undo. `back` holds the edits of a rename to the old name. `stays` is the
+    /// reason of each file with a link that keeps the new name: this act did not write the file, or
+    /// the link does not lead to the note now.
     pub(crate) fn back(
         &self,
         back: PlannedEdits,
@@ -583,25 +598,34 @@ impl LinkEdits {
         stays: &str,
     ) -> PlannedEdits {
         let edits = back.changes.into_iter();
-        let mut edits: BTreeMap<_, _> = edits.map(|edit| (edit.file.path.clone(), edit)).collect();
+        let mut edits: BTreeMap<_, _> = edits.map(|edit| (edit.0.path.clone(), edit)).collect();
+        let seen = back.seen;
         let mut back = PlannedEdits {
-            changes: Vec::new(),
             kept: back.kept,
+            ..PlannedEdits::default()
         };
-        back.kept.retain(|kept| !self.report.kept.contains(kept));
+        for Kept { path, reason } in &self.report.kept {
+            if back.kept.get(path) == Some(reason) {
+                back.kept.remove(path);
+            }
+        }
         for file in &self.written {
             let edit = edits.remove(&file.path);
-            match file.back(edit.is_some(), links) {
+            let now = seen.get(&file.path);
+            let left = now.is_some_and(|now| file.leaves(now)).then_some(stays);
+            match file.back(edit.is_some(), left, links) {
                 Back::Exact(text) => {
-                    back.done(&file.path);
+                    back.kept.remove(&file.path);
                     let (root, path) = (file.root.clone(), file.path.clone());
-                    back.changes.push(Planned {
-                        file: Linking { root, path, text },
-                        after: file.undo.replaced().to_owned(),
-                        links: Vec::new(),
-                    });
+                    let after = file.undo.replaced().to_owned();
+                    back.changes.push((Linking { root, path, text }, after));
                 }
-                Back::Links => back.changes.extend(edit),
+                Back::Links => {
+                    if let Some(left) = left {
+                        back.keep(&file.path, left.to_owned());
+                    }
+                    back.changes.extend(edit);
+                }
                 Back::Kept(reason) => back.keep(&file.path, reason),
                 Back::Gone => {}
             }

@@ -157,6 +157,10 @@ impl Desk {
             undo.is_some_and(|words| words.starts_with(label))
         });
         let id = act.ok_or("No Undo.")?.id;
+        self.undo_act(id)
+    }
+
+    fn undo_act(&mut self, id: design::ResultOrder) -> Result<(), String> {
         design::acts::undo(&mut self.files, |files| &mut files.acts, id);
         let mut left = self.files.acts.newest_first().filter(|act| act.id == id);
         left.next()
@@ -1807,10 +1811,13 @@ fn an_undo_of_a_rename_gives_each_file_one_answer() {
         Gone,
         /// Another rename wrote the file, and its Undo took that back.
         Again,
+        /// A place got the new name too, so the short link leads to two notes.
+        Twice,
     }
     use Since::*;
     let earlier = Some("Before the rename, it had a link with the new name too.");
     let changed = Some("");
+    let left = Some("It still links to Rook.");
     let (note, map) = ("Routes/Ferry.md", "Canvases/Map.canvas");
     let cards = |moved: u8, [a, b]: [&str; 2]| -> &'static str {
         let card = |id: &str, file: &str| {
@@ -1932,6 +1939,23 @@ fn an_undo_of_a_rename_gives_each_file_one_answer() {
             cards(5, [HOB, "a.png"]),
             None,
         ),
+        // One link of the rename goes back, and the other leads to the place now.
+        (
+            note,
+            "[[Hob]] guards [[Quay]]. See [[NPCs/Hob#Log|his log]].\n",
+            Twice,
+            false,
+            "[[Rook]] guards [[Places/Rook]]. See [[NPCs/Hob#Log|his log]].\n",
+            left,
+        ),
+        (
+            note,
+            "[[hob]] by [[Quay]].\n",
+            Twice,
+            true,
+            "[[Rook]] by [[Places/Rook]].\n",
+            left,
+        ),
         (note, "[[Hob]].\n", Gone, false, "", None),
         (
             note,
@@ -1952,25 +1976,42 @@ fn an_undo_of_a_rename_gives_each_file_one_answer() {
     ];
     for (path, before, since, taken, after, why) in rows {
         let case = format!("{path}: {before}");
-        let mut desk = Desk::hob(&[("NPCs/Ash.md", "Alone.\n"), (path, before)]);
+        let quay = "Places/Quay.md";
+        let mut desk = Desk::hob(&[
+            ("NPCs/Ash.md", "Alone.\n"),
+            (quay, "Wet.\n"),
+            (path, before),
+        ]);
         desk.rename(HOB, "Rook", false).unwrap();
         assert_ne!(desk.read(path), before, "the rename wrote {case}");
+        let rename = desk.files.acts.newest_first().next().unwrap().id;
         match since {
             Nothing => {}
             Words(words) => desk.put(path, words),
             Gone => fs::remove_file(desk.dir.path().join(path)).unwrap(),
             Again => {
                 desk.load();
+                let words = desk.read(path);
                 desk.rename("NPCs/Ash.md", "Elm", false).unwrap();
+                assert_eq!(
+                    desk.read(path),
+                    words.replace("[[Ash]]", "[[Elm]]"),
+                    "{case}"
+                );
                 desk.load();
                 desk.undo_file_act("Undo rename Elm").unwrap();
+                assert_eq!(desk.read(path), words, "{case}");
+            }
+            Twice => {
+                desk.load();
+                desk.rename(quay, "Rook", false).unwrap();
             }
         }
         if taken {
             desk.put("Routes/Hob.md", "Another Hob.\n");
         }
         desk.load();
-        desk.undo_file_act("Undo rename Rook").unwrap();
+        desk.undo_act(rename).unwrap();
         assert_eq!(desk.read(HOB), hob(), "{case}");
         match after {
             "" => assert!(!desk.exists(path), "{case}"),
@@ -1983,6 +2024,16 @@ fn an_undo_of_a_rename_gives_each_file_one_answer() {
         match why {
             None => assert_eq!(said, None, "{case}"),
             Some(why) => {
+                if why.starts_with("It still") {
+                    desk.load();
+                    let from = crate::lookup::NoteFile::new(Uuid::nil(), path);
+                    let leads = |link| match desk.index.resolve_link(link, Some(&from)) {
+                        Go::Item(at, _) => desk.index.items[at].entry.path.clone(),
+                        _ => String::new(),
+                    };
+                    assert_eq!(leads("Rook"), "Places/Rook.md", "{case}");
+                    assert_eq!(leads("NPCs/Hob#Log"), HOB, "{case}");
+                }
                 let said = said.unwrap_or_default();
                 assert!(
                     said.starts_with(&format!("Kept {path}: {why}")),
