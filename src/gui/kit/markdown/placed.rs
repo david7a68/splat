@@ -337,8 +337,14 @@ impl PlacedRows {
         built
     }
 
-    fn reveal(&self, at: Point<Pixels>, layout: &Layout, window: &mut Window, cx: &mut App) {
-        let (left, top) = (at.x, at.y);
+    fn reveal(
+        &self,
+        bounds: Bounds<Pixels>,
+        layout: &Layout,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let (left, top) = (bounds.left(), bounds.top());
         let doc = &self.draw.doc;
         let marks = self.marks.as_ref().filter(|marks| marks.reveal);
         let found = marks.and_then(|marks| marks.found.get(marks.current?));
@@ -355,10 +361,18 @@ impl PlacedRows {
             return;
         };
         let Some(column) = &doc.column else {
-            let line = Bounds::new(point(left, top), size(line, line));
-            reveal::ask(line, reveal::Align::Least, window, cx);
+            let mut whole: Option<Bounds<Pixels>> = None;
+            if let Some((presses, marks)) = presses.zip(marks) {
+                presses.tint_found(&marks.found, bounds, |at, part| {
+                    if marks.current == Some(at) {
+                        whole = Some(whole.map_or(part, |whole| whole.union(&part)));
+                    }
+                });
+            }
+            let start = Bounds::new(point(left, top), size(line, line));
+            reveal::ask(whole.unwrap_or(start), reveal::Align::Least, window, cx);
             // A row that is not drawn yet knows only where it starts.
-            if placed.is_some() {
+            if whole.or(placed.map(|_| start)).is_some() {
                 find.revealed();
             }
             return;
@@ -536,7 +550,7 @@ impl Element for PlacedRows {
                 refresh_next_frame(window);
             }
             self.land(top, &layout, above, window, cx);
-            self.reveal(bounds.origin, &layout, window, cx);
+            self.reveal(bounds, &layout, window, cx);
         }
         if let Some(presses) = &self.draw.presses {
             presses.place(placement);

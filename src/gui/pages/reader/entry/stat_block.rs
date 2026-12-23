@@ -314,6 +314,10 @@ pub(super) fn action_text(
     let mut prose: String = goes_on.map(|(_, mark)| &"**"[..*mark]).collect();
     let mut end = start;
     for (span, range) in spans {
+        // `Attack Roll: +17 to hit` names one number in two ways.
+        if range.start < end {
+            continue;
+        }
         write(end..range.start, &mut prose);
         end = range.end;
         if is_save(&span.link) {
