@@ -503,6 +503,20 @@ fn a_heading_that_is_not_there_can_be_added() {
     shell.press("alt-2 enter");
     shell.type_text("Fog.");
     shell.expect_session_words("## What happened\nFog.\n## Loot\nGold\n", "Write here");
+    // The events of the evening go in with one press while the section is empty.
+    load_session(&mut shell, "## What happened\n## Loot\nGold\n");
+    shell.expect_no_target("Add the events so far", "there are none");
+    let session = shell.played_session();
+    shell.update_app(|app| {
+        app.timeline.add(crate::timeline::Kind::LongRest, session);
+    });
+    shell.capture("screen-section-missing__02-events__1920x1080");
+    shell.click("Add the events so far");
+    let now = session_words(&mut shell);
+    let words = crate::sessions::section_text(&now, "What happened");
+    assert_eq!(words.unwrap().trim(), "- Long rest");
+    shell.press("ctrl-z");
+    shell.expect_session_words("## What happened\n## Loot\nGold\n", "one step");
 
     // The tile shows the session in play, whatever Sessions has open.
     load_session(&mut shell, WORDS);

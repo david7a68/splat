@@ -380,16 +380,33 @@ fn combat_starts_play_but_setup_and_reading_history_do_not() {
     let path = shell.read_run(|run| run.path().unwrap().to_owned());
     shell.click("Close fight");
     assert_eq!(shell.played_session(), today);
+    let venn = shell.world_entry("NPCs/Venn.md", "npc", "");
+    shell.reload_index(Some(venn));
     shell.click_through(&["DM screen", "End play"]);
-    // The result leads to the record of the evening and to the next session.
+    // The result takes the fight and the new note into the record, and leads to the next session.
     shell.capture("play-combat__end-play__1200x800");
-    shell.click("Write what happened");
-    shell.type_text("Rain all night.");
-    let happened = crate::sessions::section_text(&note_words(&mut shell), "What happened");
-    assert!(happened.unwrap().ends_with("Rain all night."));
+    let empty = note_words(&mut shell);
     shell.click("Prepare the next session");
     assert!(!shell.has_target("Session picker") && shell.session_form().title.is_empty());
-    shell.press("escape");
+    shell.press("ctrl-s");
+    shell.expect_contains("Shrine of Cinders: Party won");
+    shell.capture("play-combat__next-session__1200x800");
+    shell.click("Add 1 event and 1 new note");
+    assert_eq!(shell.selected_session(), today);
+    let section = |shell: &mut Shell, name| {
+        let words = crate::sessions::section_text(&note_words(shell), name);
+        words.unwrap_or_default().trim().to_owned()
+    };
+    let happened = section(&mut shell, "What happened");
+    assert_eq!(happened, "- Shrine of Cinders: Party won");
+    assert_eq!(section(&mut shell, "People and places"), "- [[Venn]]");
+    shell.capture("play-combat__added__1200x800");
+    shell.expect_no_target("Add 1 event and 1 new note", "it is in the note");
+    shell.click("Undo add 1 event and 1 new note");
+    shell.expect_note(&empty, "one step");
+    shell.click("Write what happened");
+    shell.type_text("Rain all night.");
+    assert_eq!(section(&mut shell, "What happened"), "Rain all night.");
     shell.update_and_notify(|root| {
         let campaign = root.app.campaigns.active_campaign().unwrap();
         root.app.encounters.open_saved_run(&path, &campaign);

@@ -34,6 +34,8 @@ use uuid::Uuid;
 
 #[path = "carry.rs"]
 mod carry;
+#[path = "evening.rs"]
+pub mod evening;
 #[path = "files.rs"]
 mod files;
 #[path = "forms.rs"]
@@ -248,6 +250,8 @@ pub struct Sessions {
     pub places: BTreeMap<Uuid, play::SessionPlace>,
     /// The sessions whose play ended while Splat was open.
     ended: std::collections::HashSet<Uuid>,
+    /// The World notes from before the last play that began, for what the evening made.
+    before_play: Option<evening::Before>,
     /// Play that waited in a session that the DM deleted. The Undo of the delete takes it back,
     /// and play of another session ends it.
     deleted_play: Option<play::Resume>,
@@ -1167,8 +1171,11 @@ mod tests {
         assert_eq!(sessions.gv_explicit_play(), Some(newest));
         // The caret goes to the note of the play that ended, or nowhere.
         assert!(sessions.gv_end_play());
-        let (label, write) = sessions.acts.newest_first().next().unwrap().offers[0].clone();
-        assert_eq!(label, "Write what happened");
+        sessions.offer_evening(newest, &book, None);
+        let result = sessions.acts.newest_first().next().unwrap();
+        let mut offers = result.offers.iter();
+        let write = offers.find(|(label, _)| label == "Write what happened");
+        let write = write.unwrap().1.clone();
         write(&mut sessions);
         assert!(sessions.selected == Some(newest) && sessions.focus_notes.is_some());
         sessions.select(Some(later));

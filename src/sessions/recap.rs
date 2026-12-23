@@ -262,6 +262,12 @@ impl Sessions {
             Some(Ok(source)) if source.id == note.id => source.processed.clone(),
             _ => carry::processed_recap(self.folder.as_deref()?, note.id),
         };
+        let processed = || {
+            processed().or_else(|| {
+                let events = evening::events_of(book, note.id);
+                (!events.is_empty()).then(|| events.join("\n"))
+            })
+        };
         let own = without_own_heading(body, note, self.campaign_name());
         LastTime {
             body: splat_content_ui::note_editor::normalise_line_endings(body).into(),

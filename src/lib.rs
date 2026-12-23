@@ -1393,6 +1393,9 @@ impl Splat {
         self.processing.poll(ctx);
         self.processing.recording_now = self.sessions.recording();
         self.sessions.poll(ctx, open.as_ref(), &mut self.timeline);
+        if let Some(index) = self.lookup.index() {
+            self.sessions.follow_evening(&index);
+        }
         let playing = self.sessions.played_session();
         if self.roll_session != playing {
             self.party.reader.session_changed();

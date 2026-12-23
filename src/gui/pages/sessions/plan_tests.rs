@@ -1694,8 +1694,8 @@ fn log_from_play() {
     shell.expect_bounds("Add to Log: Saw Wren", "a nested task");
     // The line holds the DM's words, and no mark that Splat drew or keeps in the note.
     for (task, line) in [
-        ("Met the scout at dawn", ": Met at dawn"),
-        ("Told Rowan about", ": Told about Unknown"),
+        ("Met the scout at dawn", ": Met the scout at dawn"),
+        ("Told Rowan about", ": Told Rowan about Unknown"),
     ] {
         let add = shell.target_starting(&*format!("Add to Log: {task}"));
         shell.click(&add);

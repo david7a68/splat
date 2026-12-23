@@ -3127,8 +3127,16 @@ shows the session's name, **Notes**, a paused fight and **End play**.
 During play the button on the Session page is **Return to play**, with **End play** beside it when the open
 session is the one in play. **End play** waits while a fight is open or a recording runs. It opens the
 session where the DM last was in its note, and the result `Play of “…” ended.` has an Undo that plays it again
-from the same section. **Write what happened** on the result puts the keyboard on a new line at the end of
-**What happened**. After the newest session, **Prepare the next session** opens the New session form. Every
+from the same section. The result has the next steps, and none of them runs by itself:
+
+- **Add 2 events and 1 new note** puts what the evening made in the note, in one act with an Undo. The session's
+  Timeline events go under **What happened**, each with its result. Links to the World notes made since play
+  began go under **People and places**. What the note names there already stays out. Splat remembers the new
+  notes until it closes.
+- **Write what happened** puts the keyboard on a new line at the end of **What happened**.
+- **Prepare the next session** opens the New session form. Only the newest session has it.
+
+Every
 session shows that result until the DM closes it or plays again. When the open note waits for a choice, that
 note stays.
 
@@ -3162,7 +3170,7 @@ separate session.
 
 **Last time.** One line above the draft, beside **Events** where there is room, links the previous session and
 shows its recap: the words under **What happened**, else the recap of its newest processed recording, else the
-first written line. **Carry over** adds to the open note what is not there yet:
+session's Timeline events with their results, else the first written line. **Carry over** adds to the open note what is not there yet:
 
 - the recap, as the embed `![[<note>#What happened]]`. While **What happened** is empty, it is the processed
   recap under a line that says it was written automatically; the embed replaces it later.
@@ -3349,7 +3357,8 @@ names the most used headings.
 
 **Scenes** are task lines of the note. The DM ticks, changes, orders and removes them in the note. A done task
 that links a World entry has **Add to Log** at the end of its line. It opens that entry's Log field with the
-scene's words, and asks which entry when there are several. The stamp is the session of that note, so a note
+scene's words and the names that they link, and asks which entry when there are several. A name that only opens
+the line (`[[Rowan]]: …`) stays out. The stamp is the session of that note, so a note
 whose file is gone has no **Add to Log**. A task to do keeps the room for it, so a tick moves no words. A linked
 creature or NPC opens in Lookup, which has **Start fight**.
 
@@ -3779,7 +3788,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - A missing heading says so and offers `Add the heading`, which appends it to the note, and `Choose heading…`.
   When the note's end cannot take a heading, say
   `Splat cannot add it at the note’s end. Add it in the note by hand.` An empty section says
-  `Nothing under “NPCs” yet.` with `Write here`.
+  `Nothing under “NPCs” yet.` with `Write here`. In play an empty **What happened** also has `Add the events so
+  far`, when the session has Timeline events.
 - A repeated heading says `This heading occurs more than once. Rename it or choose another.` and shows no words.
 - A note that the tile cannot edit is read-only in it, and Enter says why in the footer. **Open note** opens the
   session, or the note in Lookup.

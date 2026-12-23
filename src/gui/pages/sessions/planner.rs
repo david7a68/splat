@@ -866,7 +866,15 @@ fn end_button(id: &'static str, root: &SplatRoot, cx: &Context<SplatRoot>) -> ki
 }
 
 fn end_play(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
-    if root.app.sessions.gv_end_play() {
+    let app = &mut root.app;
+    let place = app.sessions.live_place().or(app.sessions.resume_offer());
+    let ended = place.map(|place| place.session);
+    if app.sessions.gv_end_play() {
+        if let Some(ended) = ended {
+            let index = app.lookup.index();
+            app.sessions
+                .offer_evening(ended, &app.timeline, index.as_deref());
+        }
         root.show_page(crate::Page::Sessions, cx);
     }
 }
