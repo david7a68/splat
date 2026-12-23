@@ -169,12 +169,12 @@ impl Site {
             CampaignList => (Settings.name(), account),
             CampaignForm => {
                 let c = &app.campaigns;
-                let editing = c.editing().is_some_and(|id| owner == id.to_string());
-                let local = c.form_open && !c.import_open() && owner == "local";
+                let local = c.form_open && !c.import_open();
+                let open = c.active_id().is_some_and(|id| owner == id.to_string());
+                let shown = account && (owner != "local" || local);
                 (
                     Settings.name(),
-                    account && (editing || local)
-                        || campaign(CampaignTab::Link) && editing && c.editing_active(),
+                    shown || campaign(CampaignTab::Link) && open,
                 )
             }
             InCampaign(CampaignTab::RunSettings) => {

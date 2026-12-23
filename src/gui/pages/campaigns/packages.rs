@@ -1,4 +1,4 @@
-use super::super::settings::campaign_list::id;
+use super::super::settings::campaign_list::{self, id};
 use crate::SettingsForm;
 use crate::campaign_content::{APPLY_HINT, CampaignContent, PackageRow};
 use crate::gui::SplatRoot;
@@ -148,9 +148,10 @@ fn missing_folder(
 ) -> impl IntoElement + use<> {
     let (moved, folder) = (active.clone(), active.path.clone());
     let choose = kit::clicked(cx, move |root| {
-        root.app.campaigns.start_edit(&moved, true);
-        root.app.campaigns.browse_folder();
-        root.app.set_campaign_tab(crate::CampaignTab::Link);
+        campaign_list::find_folder(root, moved.id);
+        if campaign_list::folder_refusal(root, &moved).is_some() {
+            root.app.set_campaign_tab(crate::CampaignTab::Link);
+        }
     });
     let create = kit::clicked(cx, move |root| {
         let app = &mut root.app;

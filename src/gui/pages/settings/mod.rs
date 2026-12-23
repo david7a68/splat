@@ -22,6 +22,9 @@ pub struct State {
     reload: Option<Reload>,
 
     made: Option<ready::Made>,
+    rename: Option<campaign_list::Rename>,
+    /// The campaign whose new folder Splat did not take, and why.
+    refused_folder: Option<(uuid::Uuid, String)>,
     pub(crate) import_open: Option<bool>,
     pub(crate) scroll: gpui::ScrollHandle,
     pub(crate) reveal: Option<Reveal>,
@@ -53,11 +56,7 @@ pub(crate) fn revealed(root: &mut SplatRoot, which: Reveal, element: AnyElement)
 
 pub(crate) fn save_key(root: &mut SplatRoot) {
     match root.app.settings_tab {
-        crate::SettingsTab::Account => {
-            if campaign_list::campaign_save(root).is_some() {
-                campaign_list::commit(root);
-            }
-        }
+        crate::SettingsTab::Account => {}
         crate::SettingsTab::Recording => recording::save(root),
     }
 }
@@ -82,16 +81,16 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
 pub(crate) fn footer(root: &SplatRoot, list: bool, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
     let c = &root.app.campaigns;
     let mut lines = vec![];
-    if list || c.editing_active() {
-        if let Some(id) = c.editing() {
-            lines.extend(kit::acts(
-                "details",
-                c.forms.shown(|owner| owner == id.to_string()),
-                cx,
-                |r| &mut r.app.campaigns,
-                |c| &mut c.forms,
-            ));
-        }
+    let open = c.active_id().map(|id| id.to_string());
+    let renames = |owner: &str| owner != "local" && (list || open.as_deref() == Some(owner));
+    lines.extend(kit::acts(
+        "renames",
+        c.forms.shown(renames),
+        cx,
+        |r| &mut r.app.campaigns,
+        |c| &mut c.forms,
+    ));
+    if list {
         lines.extend(campaign_list::form_error_inline(root, cx));
     } else if let Some(error) = c.active_id().and_then(|id| c.manifest_error(id)) {
         lines.push(kit::Message::new(kit::Tone::Error, error.to_owned()).into_any_element());
