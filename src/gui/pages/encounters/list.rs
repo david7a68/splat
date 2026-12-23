@@ -31,12 +31,14 @@ pub(crate) struct State {
     /// A delete took the last row of its section. No row is chosen until the DM moves.
     emptied: bool,
     /// The question that a row asked.
-    pub(super) asked: Option<Asked>,
+    asked: Option<Asked>,
+    /// The question closed: the keyboard goes back to the list.
+    refocus: bool,
     pub(super) details: details::State,
 }
 
 /// The question over the list.
-pub(super) enum Asked {
+enum Asked {
     Rename {
         note: Shown,
         words: String,
@@ -353,6 +355,7 @@ fn act_now(root: &mut SplatRoot, action: ListAction) {
 }
 
 fn answer(root: &mut SplatRoot) {
+    root.pages.encounters.list.refocus = true;
     match root.pages.encounters.list.asked.take() {
         Some(Asked::DeleteFight { action, .. }) => act_now(root, action),
         Some(Asked::Rename { note, words, .. }) => {
@@ -385,7 +388,10 @@ fn question(
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
-    let close = |root: &mut SplatRoot| root.pages.encounters.list.asked = None;
+    let close = |root: &mut SplatRoot| {
+        root.pages.encounters.list.asked = None;
+        root.pages.encounters.list.refocus = true;
+    };
     let cancel = kit::Button::secondary("encounters-question-close", "Cancel");
     let cancel = cancel.on_click(kit::clicked(cx, close));
     let dialog = match root.pages.encounters.list.asked.as_mut()? {
@@ -697,7 +703,8 @@ fn ledger_body(
     {
         keys.set_active(root, at);
     }
-    if focus {
+    let state = &mut root.pages.encounters.list;
+    if state.asked.is_none() && std::mem::take(&mut state.refocus) || focus {
         root.pages.encounters.list.keys.focus(window, cx);
     }
     let active = keys.active(root);
