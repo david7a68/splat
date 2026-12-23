@@ -5216,8 +5216,14 @@ fn a_note_keeps_its_place_through_links_a_delete_and_a_restart() {
     let reed = shell.flat_note("NPCs/Reed.md", "splat_type: npc", reed);
     let fern = "splat_type: npc\nsplat_in: '[[The Old Mill]]'";
     let fern = shell.flat_note("NPCs/Fern.md", fern, "Waits.\n\nShe trusts [[Reed]].\n");
+    let gold = format!(
+        "{}## Vault\n\nThe gold is here.\n",
+        "A wall.\n\n".repeat(60)
+    );
+    shell.flat_note("NPCs/Twin.md", "splat_type: npc", &gold);
+    shell.flat_note("Old/Twin.md", "splat_type: npc", &gold);
     let body = format!(
-        "Top words.\n\n{}## Cellar\n\n[[Fern]] hid here.\n\n{}",
+        "Top words.\n\n{}## Cellar\n\n[[Fern]] hid here.\n\n[[Twin#Vault]] is near.\n\n{}",
         "On the road.\n\n".repeat(40),
         "More words.\n\n".repeat(40)
     );
@@ -5247,6 +5253,32 @@ fn a_note_keeps_its_place_through_links_a_delete_and_a_restart() {
     shell.settle();
     assert_eq!(shell.world_offset(long), offset);
 
+    // A link to one of two notes shows the choices beside, and the choice keeps the heading.
+    let twin = |shell: &mut Shell| {
+        let twin = shell.text_bounds(|s| s.contains("is near")).unwrap();
+        gpui::point(twin.left() + px(5.), twin.center().y)
+    };
+    let press = twin(&mut shell);
+    shell.click_at_with(press, ctrl);
+    shell.expect_world_note(long, "the choices are beside");
+    assert!(shell.read_app(|app| app.world_page.reader.link_choices().is_empty()));
+    shell.click(Query::link("Old/Twin.md"));
+    shell.expect_words("The gold is here.");
+    shell.update_app(|app| app.lookup.close());
+    let press = twin(&mut shell);
+    shell.click_at(press);
+    let choice = shell.expect_unclipped(Query::link("NPCs/Twin.md"));
+    shell.click_at_with(choice.center(), ctrl);
+    assert_eq!(shell.lookup_entry_name().as_deref(), Some("Twin"));
+    shell.expect_words("The gold is here.");
+    shell.expect_world_note(long, "the choice opens beside");
+    shell.update_app(|app| {
+        app.lookup.close();
+        app.world_page.reader.many = None;
+    });
+    shell.settle();
+    assert_eq!(shell.world_offset(long), offset);
+
     // Three links on, and three steps back.
     for (name, to) in [("Fern", fern), ("Reed", reed), ("Quay", quay)] {
         let link = shell.expect_bounds(Query::link(name), "the link");
@@ -5271,6 +5303,17 @@ fn a_note_keeps_its_place_through_links_a_delete_and_a_restart() {
     shell.expect_world_note(long, "the next row");
     assert_eq!(shell.world_offset(long), px(0.));
 
+    // Ctrl+Enter on the link of a value is Ctrl+click for the keyboard.
+    let on_link = (0..60).any(|_| {
+        shell.press("tab");
+        shell.bounds("Focus: Quay").is_some()
+    });
+    assert!(on_link, "Tab reaches the link");
+    shell.press("ctrl-enter");
+    assert_eq!(shell.lookup_entry_name().as_deref(), Some("Quay"));
+    shell.expect_world_note(long, "Ctrl+Enter opens beside");
+    shell.update_app(|app| app.lookup.close());
+
     // A value that names no note offers to make it.
     shell.show_note(fern);
     shell.settle();
@@ -5285,12 +5328,17 @@ fn a_note_keeps_its_place_through_links_a_delete_and_a_restart() {
     shell.show_note(long);
     shell.update_and_notify(|root| root.app.world_page.set_place_open(ford, false));
     shell.settle();
+    shell.scroll_into_view(Query::link("Fern"));
+    shell.settle();
+    let left = shell.world_offset(long);
+    assert!(left < px(-500.));
     let mut shell = shell.reopen("world-note-place");
     shell.expect_index();
     shell.expect_world_note(long, "a restart opens the last note");
     assert!(shell.read_app(|app| !app.world_page.place_open(ford)));
     assert!(shell.read_app(|app| app.world_page.place_open(quay)));
-    shell.expect_unclipped(Query::link("Quay"));
+    assert_eq!(shell.world_offset(long), left);
+    shell.expect_words("Cellar");
 }
 
 /// After play, a Log line gets the last session, and shows it before the DM saves.
@@ -5300,6 +5348,26 @@ fn a_log_line_after_play_belongs_to_the_last_session() {
     shell.update_app(|app| {
         crate::gui::pages::sessions::tests::play_new_session(app);
         assert!(app.sessions.gv_end_play());
+        // The DM skipped the second session, and plans a third.
+        let played = &app.sessions.gv_notes()[0];
+        let text = read_note(&played.path);
+        let day = |number: u32, id: Uuid, date: &str| {
+            text.replace(&played.id.to_string(), &id.to_string())
+                .replace("session_number: 1", &format!("session_number: {number}"))
+                .replace(&played.date, date)
+        };
+        let [first, second, third] = [
+            (1, played.id, "2001-01-01"),
+            (2, Uuid::from_u128(2), "2001-01-08"),
+            (3, Uuid::from_u128(3), "2099-01-01"),
+        ]
+        .map(|(number, id, date)| day(number, id, date));
+        let path = |number| played.path.with_file_name(format!("Session {number}.md"));
+        std::fs::write(path(2), second).unwrap();
+        std::fs::write(path(3), third).unwrap();
+        std::fs::write(&played.path, first).unwrap();
+        app.sessions.refresh();
+        assert_eq!(app.sessions.gv_notes().len(), 3);
     });
     let log = "She waits.\n\n## Log\n\n- Met the party.\n- Sold the key.\n- Left.\n";
     let fern = shell.flat_note("NPCs/Fern.md", "splat_type: npc", log);
@@ -5315,8 +5383,23 @@ fn a_log_line_after_play_belongs_to_the_last_session() {
     let shown = ["Met the party.", "Sold the key.", "Left."].map(|line| count(&mut shell, line));
     assert_eq!(shown, [1, 2, 2], "the field shows the last two lines");
     shell.expect_unclipped("id:world-log-stamp");
+    let stamped = |words: &str| words.starts_with("Session 1") && words.ends_with(':');
+    assert!(shell.has_text(stamped), "a skipped session gets no line");
     shell.type_text("Asked about the hand.");
-    shell.capture_layout("world-log-after-play");
+    for (width, height) in [(960., 640.), (1200., 800.), (1920., 1080.)] {
+        shell.resize(width, height);
+        for part in [
+            "id:world-log-stamp",
+            "Log line for Fern",
+            "id:world-log-discard",
+            "id:world-log-add",
+            "Sections",
+            "Unsaved",
+        ] {
+            shell.expect_unclipped(part);
+        }
+        shell.capture_layout("world-log-after-play");
+    }
     shell.press("enter");
     let saved = read_note(shell.campaign().path.join("NPCs/Fern.md"));
     let line = saved.lines().last().unwrap();

@@ -260,6 +260,7 @@ pub struct Sessions {
     previews: carry::Previews,
     threads: threads::State,
     links_of: Option<design::memo::Revision>,
+    last_played: Option<(links::LastKey, Option<(Uuid, String)>)>,
     timeline_links: Option<links::TimelineLinks>,
 
     pub recordings: Vec<Recording>,

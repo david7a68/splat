@@ -330,6 +330,14 @@ fn links_in_a_pin_open_in_lookup_and_ctrl_pins_them() {
     let bold = link_named(&mut shell, "pins", "Goblin Boss");
     shell.click_at_with(bold, control());
     shell.expect_tab("Goblin Boss", "Ctrl on a bold name pins its entry");
+    let frame = "# Frame\n\nThe gate:\n\n![[Gate]]\n";
+    fs::write(folder.join("Frame.md"), frame).unwrap();
+    shell.reload_index(None);
+    let framed = pins_of(&mut shell, &["Frame", "Setting"]);
+    show(&mut shell, &framed, 6, 8);
+    let vault = link_named(&mut shell, "pins", "the vault");
+    shell.click_at_with(vault, control());
+    shell.expect_tab("Keep", "Ctrl in an embedded note pins too");
 
     // The Lookup tab in the same tile: Back returns to the source tab and its place.
     let mut screen: serde_json::Value = serde_json::from_str(&entries_screen(&pins, 6, 8)).unwrap();

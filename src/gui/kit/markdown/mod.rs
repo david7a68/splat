@@ -846,6 +846,7 @@ impl Markdown {
         words.chain = self.chain.clone();
         words.on_note = self.on_note.clone();
         words.on_named = self.on_named.clone();
+        words.keeps_ctrl = self.keeps_ctrl;
         words.destinations = self.destinations.clone();
         words.column = self.column.clone();
         words.find = self.find.clone();

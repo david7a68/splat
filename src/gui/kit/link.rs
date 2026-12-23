@@ -141,7 +141,9 @@ impl RenderOnce for Link {
         let link = super::shown_text(link, &self.words);
         let link = match self.opens {
             Some(to) => {
+                let mut link = link;
                 if let Some(press) = self.press.on_click.take_if(|_| !self.keeps_ctrl) {
+                    link = ctrl_enter(link, to.clone());
                     let to = to.clone();
                     self.press.on_click = Some(std::rc::Rc::new(move |event, window, cx| {
                         if !beside(Some(&to), event.modifiers(), window, cx) {
@@ -177,6 +179,19 @@ pub(crate) fn in_row<E: InteractiveElement>(link: E) -> E {
     link.block_mouse_except_scroll()
 }
 
+/// A key press with Ctrl is no click for GPUI.
+fn ctrl_enter<E: InteractiveElement>(link: E, to: super::link_card::Destination) -> E {
+    link.on_key_down(move |event, window, cx| {
+        let key = &event.keystroke;
+        let ctrl = key.modifiers.secondary(cx);
+        if super::Chord::Ctrl("enter").is(&key.key, key.modifiers, ctrl)
+            && beside(Some(&to), key.modifiers, window, cx)
+        {
+            cx.stop_propagation();
+        }
+    })
+}
+
 pub(super) fn middle_click<E: InteractiveElement>(link: E, to: super::link_card::Destination) -> E {
     link.on_mouse_up(gpui::MouseButton::Middle, move |_, window, cx| {
         open_beside(&to, window, cx);
@@ -184,15 +199,17 @@ pub(super) fn middle_click<E: InteractiveElement>(link: E, to: super::link_card:
     })
 }
 
-/// Ctrl+click on a link to an object opens it in Lookup and leaves the page. `false`: the press
-/// has its usual effect.
+/// Ctrl+click on a link to an object, or to one of several, opens it in Lookup and leaves the
+/// page. `false`: the press has its usual effect.
 pub(super) fn beside(
     to: Option<&super::link_card::Destination>,
     keys: gpui::Modifiers,
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
-    let to = to.filter(|to| keys.secondary(cx) && to.object().is_some());
+    use super::link_card::Destination::{Object, Pending, Several};
+    let opens = |to: &_| matches!(to, Object { .. } | Several { .. } | Pending(_));
+    let to = to.filter(|to| keys.secondary(cx) && opens(to));
     if let Some(to) = to {
         open_beside(to, window, cx);
     }

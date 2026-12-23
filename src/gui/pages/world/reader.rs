@@ -95,6 +95,13 @@ pub(super) fn render(
     let passage = root.app.world_page.passage();
     let jump = &mut root.pages.world.jump;
     (jump.campaign, jump.passage) = (Some(campaign.id), passage);
+    let (scroll, page) = (jump.scroll(id), &mut root.app.world_page);
+    if let Some(y) = page.resume_scroll(id) {
+        scroll.set_offset(gpui::point(px(0.), px(y)));
+    }
+    if let Some(left) = page.follow_scroll(id, scroll.offset().y.into()) {
+        root.ctx.request_repaint_after(left);
+    }
     let mut footer = super::footer::page_acts(root, Some(id), cx);
     footer.extend(super::super::trackers::history::results(root, id, cx));
     let body = render_reader(root, Host::World, at, index, campaign, window, cx);
@@ -277,11 +284,6 @@ impl Jump {
         recent_mut(&mut self.visits, key, limit, Default::default)
     }
 
-    /// The note opens at its title, and not where an earlier visit left it.
-    pub(super) fn start_again(&mut self, id: Uuid) {
-        self.visits.retain(|((_, note, _), _)| *note != id);
-    }
-
     pub(crate) fn scroll(&mut self, id: Uuid) -> gpui::ScrollHandle {
         self.visit(id).scroll.clone()
     }
@@ -442,7 +444,7 @@ pub(crate) fn link_choices(
         } else {
             format!("{} · {}", item.owner, item.entry.path)
         };
-        let to = Some(index.object_at(position, None));
+        let to = Some(index.object_at(position, many.heading.clone()));
         kit::Link::object(host.id(("world-many", position)), label, to)
             .wrap()
             .on_click(kit::clicked(cx, move |root| {

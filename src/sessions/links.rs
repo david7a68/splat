@@ -74,6 +74,15 @@ fn links_for_event(body: &str, book: &Book, at: usize, title: &str) -> (String, 
     (out, count)
 }
 
+/// What the last session depends on: the notes and the Timeline, the read of the folder, how many
+/// plays ended, and the play that waits.
+pub(super) type LastKey = (
+    (design::memo::Revision, design::memo::Revision),
+    (u64, u64),
+    usize,
+    Option<Uuid>,
+);
+
 impl Sessions {
     pub(super) fn link_book(&mut self, book: &mut Book) {
         let revision = Some(self.notes.revision());
@@ -92,15 +101,25 @@ impl Sessions {
         }
     }
 
-    /// The last session that was played, while none is in play.
+    /// The last session with a record of its play, while none is in play. A date that is past
+    /// is no record: the DM can skip a session.
     pub fn last_link(&mut self, book: &Book) -> Option<(Uuid, String)> {
+        use super::play::Stage;
         if self.played_session() != Played::No {
             return None;
         }
-        let planned = Some(super::play::Stage::Planned);
-        let mut ids = self.notes.iter().map(|note| note.id);
-        let last = ids.find(|&id| self.stage(id, book) != planned)?;
-        Some((last, self.link_to(last)?))
+        let read = (self.folder_read.scans(), self.folder_read.words_revision());
+        let waits = self.place().map(|place| place.session);
+        let revisions = (self.notes.revision(), book.shape_revision());
+        let now = (revisions, read, self.ended.len(), waits);
+        if let Some((_, last)) = self.last_played.as_ref().filter(|(seen, _)| *seen == now) {
+            return last.clone();
+        }
+        let played = |id| matches!(self.stage(id, book), Some(Stage::InPlay | Stage::Played));
+        let last = self.notes.iter().map(|note| note.id).find(|&id| played(id));
+        let last = last.and_then(|id| Some((id, self.link_to(id)?)));
+        self.last_played = Some((now, last.clone()));
+        last
     }
 
     pub(super) fn link_to(&mut self, session: Uuid) -> Option<String> {

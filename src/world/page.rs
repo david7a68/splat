@@ -20,6 +20,7 @@ use splat_content::recovery::{Drafts, Editor, Kind};
 use splat_content_ui::requests::Ask;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 pub use crate::world::UNSAVED_NPC;
@@ -74,7 +75,8 @@ type PassageVisit = Option<Arc<Jump>>;
 #[derive(Debug, PartialEq)]
 struct Jump {
     id: u64,
-    target: Passage,
+    /// `None`: the note starts at its title.
+    target: Option<Passage>,
 }
 
 /// What the page shows. The history keeps copies of it.
@@ -105,7 +107,7 @@ impl Place {
         if self.view != View::Reader {
             return None;
         }
-        Some(match &self.passage.as_ref()?.target {
+        Some(match self.passage.as_ref()?.target.as_ref()? {
             Passage::Heading(words) => words.clone(),
             Passage::Match { line, column, .. } => format!("Line {line} · character {column}"),
             Passage::Section { index, words } => format!("Section {} · {words}", index + 1),
@@ -136,6 +138,8 @@ impl Place {
 #[serde(default)]
 pub struct Left {
     note: Option<Uuid>,
+    /// How far the note is scrolled, as its pane counts it.
+    scroll: f32,
     layout: Layout,
     folded: Arc<BTreeSet<GroupKey>>,
     closed_places: Arc<BTreeSet<Uuid>>,
@@ -308,6 +312,12 @@ pub struct WorldPage {
     groups: Option<GroupsKept>,
     lists: HashMap<Uuid, ListView>,
     reveal: Option<Uuid>,
+    /// The place in the open note that the next start opens.
+    scroll: Option<(Uuid, f32)>,
+    /// A place that still moves, and since when it is there.
+    scrolling: Option<((Uuid, f32), Instant)>,
+    /// The place of an earlier start, until the reader goes there.
+    resume_scroll: Option<(Uuid, f32)>,
     visits: world::passage::Visits<PassageVisit>,
 }
 
@@ -376,9 +386,12 @@ impl WorldPage {
         if self.campaign == Some(id) {
             return;
         }
+        self.rest_scroll();
+        let scroll = self.scroll_of_note();
         if let Some(old) = self.campaign.replace(id) {
             let view = self.lists.entry(old).or_default();
             (view.left.note, view.left.layout) = (self.at.note, self.at.layout);
+            view.left.scroll = scroll;
             view.filter = std::mem::take(&mut self.at.filter);
         }
         let view = self.lists.entry(id).or_default();
@@ -388,6 +401,8 @@ impl WorldPage {
             filter: view.filter.clone(),
             ..Place::default()
         };
+        self.scroll = view.left.note.map(|note| (note, view.left.scroll));
+        self.resume_scroll = self.scroll;
         self.acts.campaign(Some(id));
         self.widened = None;
         self.form = None;
@@ -411,9 +426,47 @@ impl WorldPage {
         if let Some(campaign) = self.campaign {
             let now = left.entry(campaign).or_default();
             (now.note, now.layout) = (self.at.note, self.at.layout);
+            now.scroll = self.scroll_of_note();
         }
         left.retain(|_, left| *left != Left::default());
         left
+    }
+
+    fn scroll_of_note(&self) -> f32 {
+        let own = self.scroll.filter(|(note, _)| self.at.note == Some(*note));
+        own.map_or(0., |(_, scroll)| scroll)
+    }
+
+    /// Where an earlier start left the note, one time.
+    pub fn resume_scroll(&mut self, id: Uuid) -> Option<f32> {
+        let (note, scroll) = self.resume_scroll.take()?;
+        (note == id).then_some(scroll)
+    }
+
+    /// The reader says its place on each frame. The place is kept when it rests, so a scroll
+    /// writes one file. Returns the time until then.
+    pub fn follow_scroll(&mut self, id: Uuid, scroll: f32) -> Option<Duration> {
+        const REST: Duration = Duration::from_millis(500);
+        let place = (id, scroll);
+        if self.scroll == Some(place) {
+            self.scrolling = None;
+            return None;
+        }
+        let since = self.scrolling.filter(|(at, _)| *at == place);
+        let (_, since) = *self
+            .scrolling
+            .insert(since.unwrap_or((place, Instant::now())));
+        let left = REST.checked_sub(since.elapsed());
+        if left.is_none() {
+            self.rest_scroll();
+        }
+        left
+    }
+
+    pub fn rest_scroll(&mut self) {
+        if let Some((place, _)) = self.scrolling.take() {
+            self.scroll = Some(place);
+        }
     }
 
     /// Follows the index of this frame.
@@ -580,7 +633,12 @@ impl WorldPage {
     /// Pressing the result that a pause just showed keeps its place in Back.
     pub fn open_result(&mut self, id: Uuid, target: Option<Passage>) {
         if self.row_selected(id)
-            && self.at.passage.as_ref().map(|jump| &jump.target) == target.as_ref()
+            && self
+                .at
+                .passage
+                .as_ref()
+                .and_then(|jump| jump.target.as_ref())
+                == target.as_ref()
         {
             self.reader.show_passage(Some(id), target);
             self.press_note(id);
@@ -598,11 +656,18 @@ impl WorldPage {
         self.press_note(id);
         if let Some((_, target)) = &self.reader.passage {
             let jump = |id| {
-                let target = target.clone();
+                let target = Some(target.clone());
                 Some(Arc::new(Jump { id, target }))
             };
             self.at.passage = self.visits.jump(self.campaign, id, jump);
         }
+    }
+
+    /// Opens the note at its title. Back still finds the places of its earlier visits.
+    pub fn start_note(&mut self, id: Uuid) {
+        self.press_note(id);
+        let jump = |id| Some(Arc::new(Jump { id, target: None }));
+        self.at.passage = self.visits.jump(self.campaign, id, jump);
     }
 
     pub fn passage(&self) -> u64 {

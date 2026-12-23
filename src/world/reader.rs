@@ -302,7 +302,7 @@ pub struct AddToFight {
 pub struct LinkChoice {
     pub positions: Vec<usize>,
     pub words: String,
-    heading: Option<String>,
+    pub heading: Option<String>,
 }
 
 pub struct TitleFacts {
