@@ -3784,8 +3784,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - When the file of a World note changes under unsaved words, name the note and link to `Choose in Lookup`. The
   message at the foot of the page has the choices for a session's note. When a note's file is gone, name its path
   and offer **Copy draft text** for unsaved words.
-- Ctrl+J, the rail and `Notes` in the bar write at the end of What happened for the session in play. They select
-  its tab first when it is hidden. A second press gives the keyboard back. Enter on a focused Section tile puts
+- Ctrl+J, the rail and `Notes` in the bar open a new line at the end of What happened for the session in play. They
+  select its tab first when it is hidden. A second press gives the keyboard back. Enter on a focused Section tile puts
   the caret in its section.
 - The Notes panel opens beside the grid only when no What happened tile takes words: the grid has none, the
   heading is missing or repeated, the DM arranges, or play has not started. Before play the footer says

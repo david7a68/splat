@@ -1011,8 +1011,8 @@ fn copy_draft(room: &mut Room, path: String) -> Option<gpui::Div> {
     Some(kit::button::flush_line([copy]))
 }
 
-/// Give the section the keyboard, with a heading and a line to write on. `end` puts the caret
-/// after its last word.
+/// Give the section the keyboard, with a heading and a line to write on. `end` opens a new line
+/// under its last word.
 fn open(
     root: &mut SplatRoot,
     key: &TabKey,
@@ -1025,6 +1025,7 @@ fn open(
         return;
     };
     let words = &snapshot.words;
+    let fresh = end && matches!(found, Found::Words(_));
     let (added, caret) = match found {
         Found::Repeated => return,
         Found::Words(range) => (None, end.then_some(range.end)),
@@ -1048,6 +1049,10 @@ fn open(
     let handle = editor(root, key, draft, &section.heading, window, cx);
     handle.follow(&snapshot, window, cx);
     match caret {
+        Some(at) if fresh => {
+            let line = crate::sessions::fresh_line_at(&snapshot.words, at);
+            handle.open_line(line, window, cx);
+        }
         Some(at) => handle.set_caret(at, window, cx),
         None if handle.at_rest(cx) => handle.move_to_end(window, cx),
         None => {}
@@ -1055,7 +1060,7 @@ fn open(
     handle.focus(window, cx);
 }
 
-/// Ctrl+J on the screen: the caret goes to the end of the log, and a second press gives the
+/// Ctrl+J on the screen: the caret goes to a new line of the log, and a second press gives the
 /// keyboard back. False when no log here takes words. The Notes panel opens then.
 pub(crate) fn notes_key(
     root: &mut SplatRoot,

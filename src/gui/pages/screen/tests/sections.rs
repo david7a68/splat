@@ -110,7 +110,6 @@ fn a_section_is_a_window_on_its_note() {
     shell.capture("screen-section-edges__01-focused__1920x1080");
 
     // A heading typed in the window ends it there. The caret's block stays in view.
-    shell.press("enter");
     shell.type_text("## Later");
     shell.press("enter enter");
     shell.type_text("Rain at dusk.");
@@ -154,26 +153,26 @@ fn notes_on_the_screen_go_to_its_log_and_back() {
     let mut now = words.to_owned();
     let mut writes = |shell: &mut Shell, typed: &str, why: &str| {
         shell.type_text(typed);
-        now = now.replacen("\n\n## Open", &format!("{typed}\n\n## Open"), 1);
+        now = now.replacen("\n\n## Open", &format!("\n\n{typed}\n\n## Open"), 1);
         shell.expect_session_words(&now, why);
         assert!(!shell.notes_open(), "{why}: no panel");
     };
     shell.press("alt-1 ctrl-j");
     shell.expect_tab_of("log", "What happened", "the key shows the hidden log");
-    writes(&mut shell, " Fog.", "the key");
+    writes(&mut shell, "Fog.", "the key");
     shell.capture("screen-notes-key__01-writes__1920x1080");
     shell.press("ctrl-j");
     shell.expect_tile_focus("party", "a second press gives the keyboard back");
     shell.click("id:nav-notes");
-    writes(&mut shell, " Rain.", "the rail");
+    writes(&mut shell, "Rain.", "the rail");
     shell.click("id:play-notes");
-    writes(&mut shell, " Hail.", "the button in the bar");
+    writes(&mut shell, "Hail.", "the button in the bar");
     // The keyboard left the log, so the next press writes again.
     shell.press("alt-1 ctrl-j ctrl-home alt-1 alt-2 enter ctrl-home ctrl-j");
     writes(
         &mut shell,
-        " Snow.",
-        "a caret that the DM put there goes to the end",
+        "Snow.",
+        "a press after the DM moved the caret opens a line",
     );
 
     let panel = |shell: &mut Shell, says: bool, why: &str| {
@@ -189,7 +188,7 @@ fn notes_on_the_screen_go_to_its_log_and_back() {
         assert!(!footer_words(shell).contains(waits), "{why}");
         shell.expect_tile_focus("party", why);
     };
-    shell.click("End play");
+    shell.click_through(&["End play", "DM screen"]);
     panel(&mut shell, true, "before play");
     shell.click("Play session");
     load_session(&mut shell, "## Open threads\n\nWho?\n");
