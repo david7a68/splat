@@ -65,7 +65,7 @@ pub fn tip(words: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView + '
     }
 }
 
-/// A tip above its element: the element and the words below it stay in view.
+/// A tip above the part of its element that shows: that part and the words below it stay in view.
 pub fn above(
     element: gpui::Stateful<gpui::Div>,
     words: impl Into<SharedString>,
@@ -73,14 +73,14 @@ pub fn above(
     let words = words.into();
     let at = std::rc::Rc::new(std::cell::Cell::<Bounds<Pixels>>::default());
     let drawn = at.clone();
-    element
-        .relative()
-        .child(super::on_prepaint(move |bounds, _, _| drawn.set(bounds)))
-        .tooltip(move |window, cx| {
-            let rise = window.mouse_position().y - at.get().top() + XS;
-            let words = words.clone();
-            cx.new(|_| Above { words, rise }).into()
-        })
+    let shown = super::on_prepaint(move |bounds, window, _| {
+        drawn.set(bounds.intersect(&window.content_mask().bounds));
+    });
+    element.relative().child(shown).tooltip(move |window, cx| {
+        let rise = window.mouse_position().y - at.get().top() + XS;
+        let words = words.clone();
+        cx.new(|_| Above { words, rise }).into()
+    })
 }
 
 struct Above {
