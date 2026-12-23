@@ -150,6 +150,19 @@ fn canvas_layout() {
         },
         |shell| {
             let area = shell.expect_unclipped("Canvas area");
+            shell.expect_words("1 canvas");
+            let add = shell.expect_unclipped("Add note");
+            let tab = shell.expect_unclipped("Low water");
+            assert!(
+                (tab.center().y - add.center().y).abs() < S,
+                "one row of controls"
+            );
+            shell.click("New ▾");
+            shell.expect_unclipped(Query::menu("Canvas…"));
+            shell.capture_step("world-canvas__new-menu");
+            shell.click(Query::menu("Canvas…"));
+            shell.expect_unclipped("Canvas name");
+            shell.press("escape");
             let titles = whole_targets("Card ", area);
             let reach = shell.expect_unclipped("Card Fallow Reach");
             shell.expect_words("Location");
@@ -387,7 +400,7 @@ fn arrows_on_the_board() {
                     ("mara", "reach", "")
                 );
                 assert!(matches!(added.from_side, Some(crate::canvas::Side::Bottom)));
-                assert!(added.to_side.is_none());
+                assert!(matches!(added.to_side, Some(crate::canvas::Side::Left)));
                 shell.click("Undo add arrow");
                 assert_eq!(read(shell, BOARD), before);
                 shell.press("escape");
@@ -690,6 +703,10 @@ fn obsidian_canvas_layout() {
                 expected
             );
             assert_eq!(selected(shell).as_deref(), Some("tide"));
+            let bar = shell.expect_unclipped("Canvas actions");
+            let group = shell.text_bounds(|words| words == "North bank").unwrap();
+            assert!(!bar.intersects(&group), "keep the group name visible");
+            assert!(shell.expect_unclipped("Draw arrow").left() - bar.left() < S);
             shell.capture_step("world-canvas-colour__selected");
             shell.right_click(tide);
             shell.click(Query::menu("Card colour…"));
@@ -1221,7 +1238,7 @@ fn a_session_draft_beside_the_canvas() {
     }
     assert!(wanted.contains("- [[Mara Venn]]\n- [[Fallow Reach]]\n- [[Mara Venn]]"));
     shell.capture("session-canvas__plan-links__1920x1080");
-    shell.type_text(" arrives");
+    shell.insert_text(" arrives");
     assert!(note_words(&mut shell).contains("- [[Mara Venn]] arrives"));
     shell.press("ctrl-z ctrl-z ctrl-z ctrl-z");
     assert_eq!(note_words(&mut shell), original_plan);
@@ -1458,16 +1475,16 @@ fn new_notes_start_in_their_world_template() {
     shell.in_window(|window, cx| {
         let key = gpui::Keystroke::parse_with_os("enter", cx.platform_info().os).unwrap();
         window.dispatch_keystroke(key.clone(), cx);
-        window.dispatch_event(
-            gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke: key }),
-            cx,
-        );
         window.refresh();
         window.draw(cx).clear(cx);
         assert!(probe::find("Undo create West jetty").is_some());
         assert!(
             probe::find("Undo add card").is_none(),
             "one result before indexing"
+        );
+        window.dispatch_event(
+            gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke: key }),
+            cx,
         );
     });
     let (file, ..) = last_card(&mut shell);

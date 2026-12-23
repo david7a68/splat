@@ -473,6 +473,10 @@ fn controls<V: Host>(
                 )
                 .on_select(kit::on_edit(cx, |root, index: &usize| {
                     root.gallery_mut().tab = *index;
+                }))
+                .on_rename(kit::on_edit(cx, |root, index: &usize| {
+                    root.gallery_mut().tab = *index;
+                    root.gallery_mut().record("Rename tab");
                 })),
             ),
         )

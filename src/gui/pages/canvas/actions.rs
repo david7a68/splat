@@ -168,9 +168,18 @@ pub(super) fn render(
     let create = if let Some(title) = creation_title(root) {
         let path = world::new_entry_path(Some(&index), &title, &WorldType::NONE);
         let problem = world::entry_path_problem(&index, &path);
-        if empty && problem.is_none() {
+        if empty && problem.is_none() && !root.app.lookup.updating_index() {
+            let generation = index.generation();
             field = field.on_enter(kit::on_window_act(cx, move |root, window, cx| {
-                make(root, query, &WorldType::NONE, window, cx);
+                if !root.app.lookup.updating_index()
+                    && root
+                        .app
+                        .lookup
+                        .index()
+                        .is_some_and(|now| now.generation() == generation)
+                {
+                    make(root, query, &WorldType::NONE, window, cx);
+                }
                 cx.notify();
             }));
         }
@@ -186,6 +195,7 @@ pub(super) fn render(
     } else if !words.trim().is_empty() {
         Some(match &create {
             Some((_, Some(why))) => why.clone(),
+            Some((_, None)) if root.app.lookup.updating_index() => "Reading notes…".to_owned(),
             Some((_, None)) => format!("Press Enter to create “{}”.", words.trim()),
             None => filters::empty(&words, Some(&index), "notes"),
         })
@@ -435,9 +445,15 @@ pub(super) fn insert_link(
                 && key(root, &card) == target
         });
         let result = match (editor, &target) {
-            (Some(editor), Some(target)) => editor
-                .insert_link(target, window, cx)
-                .map(|()| editor.focus(window, cx)),
+            (Some(editor), Some(target)) => editor.insert_link(
+                target,
+                |body, link| {
+                    crate::sessions::insert_in_plan(body, &format!("- {link}"))
+                        .map_err(|why| crate::sessions::ActFault::from(why).words().to_owned())
+                },
+                window,
+                cx,
+            ),
             _ => Err("The note or session changed. Choose the link again.".into()),
         };
         host.update(cx, |root, cx| {

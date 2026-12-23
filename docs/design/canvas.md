@@ -25,7 +25,8 @@ Make each action available by mouse and keyboard.
   present. Change **Place** explicitly through the same checks and Undo as
   World. Moving a card or drawing an arrow leaves every field alone.
 - Insert a [checked link](../design-system.md#links-in-a-note) into the
-  visible draft in one action. Keep selected words as the link text where
+  visible draft in one action. Before the DM places the cursor, add a line
+  to tonight’s plan for each link. Keep selected words as the link text where
   the editor permits it. If the destination changes mid-action, stop.
   Preparing another session leaves the session being played alone.
 

@@ -131,8 +131,9 @@ before using the search words to [create a note](#create-a-world-note).
 ## Arrange notes on a canvas
 
 Open **World** and select **Canvases**. You can start before the first
-session. Select **New canvas**, type a name and press Enter. Choose **Add note**
-or press Ctrl+N and type a name. Enter adds a clear name or alias match.
+session. Choose **New canvas** or **New ▾** then **Canvas…**, type a name
+and press Enter. Double-click the tab or press F2 on it to rename the canvas.
+Choose **Add note** or press Ctrl+N and type a name. Enter adds a clear name or alias match.
 If several names match equally well, or only the text matches, press Down
 to choose a file before you press Enter. Choose **Create note** for a plain
 note, or open **Create by type** and choose **NPC**, **Location**,

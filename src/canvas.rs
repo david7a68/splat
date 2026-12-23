@@ -139,6 +139,19 @@ pub enum Side {
     Bottom,
 }
 
+impl Side {
+    /// Prefer the axis with more open space between the two cards.
+    pub fn facing(dx: f32, dy: f32, widths: f32, heights: f32) -> Self {
+        if dx.abs() - widths / 2. >= dy.abs() - heights / 2. {
+            if dx < 0. { Self::Left } else { Self::Right }
+        } else if dy < 0. {
+            Self::Top
+        } else {
+            Self::Bottom
+        }
+    }
+}
+
 /// Bad optional metadata stays in the source and does not prevent reading the card.
 pub(crate) fn optional<
     'de,
@@ -278,7 +291,9 @@ pub struct Placement(Weak<FileAct>);
 
 impl Placement {
     pub(crate) fn current(&self) -> Option<Arc<FileAct>> {
-        self.0.upgrade().filter(|act| !act.superseded())
+        // A later move can have been undone. check_cards compares the path and
+        // all the bytes before taking the placement back with its note.
+        self.0.upgrade()
     }
 }
 
@@ -905,7 +920,7 @@ impl Board {
         check_note(file)?;
         link(&mut node, file, note_id);
         let edge = from
-            .map(|(from, side)| self.arrow(from, &id, "", Some(side)))
+            .map(|(from, side)| self.arrow(from, &id, "", Some(side), (x, y, width, height)))
             .transpose()?;
         let object = if edge.is_some() {
             "card and arrow"
@@ -1017,14 +1032,29 @@ impl Board {
         self.connect_from(from, to, label, None)
     }
 
-    fn arrow(&self, from: &str, to: &str, label: &str, side: Option<Side>) -> Result<Item, String> {
-        self.require(from)?;
+    fn arrow(
+        &self,
+        from: &str,
+        to: &str,
+        label: &str,
+        side: Option<Side>,
+        (x, y, width, height): (i32, i32, i32, i32),
+    ) -> Result<Item, String> {
+        let card = self.require(from)?;
+        let delta = |at: i32, size: i32, dest: i32, span: i32| {
+            (dest as f32 - at as f32) + (span as f32 - size as f32) / 2.
+        };
+        let dx = delta(card.x, card.width, x, width);
+        let dy = delta(card.y, card.height, y, height);
+        let widths = width as f32 + card.width as f32;
+        let heights = height as f32 + card.height as f32;
+        let start = side.unwrap_or_else(|| Side::facing(dx, dy, widths, heights));
+        let end = Side::facing(-dx, -dy, widths, heights);
         let id = crate::hermetic::new_uuid().simple().to_string();
-        let mut edge = json!({ "id": id, "fromNode": from, "toNode": to, "label": label });
-        if let Some(side) = side {
-            edge["fromSide"] = json!(side);
-        }
-        Ok(Item::new(edge))
+        Ok(Item::new(json!({
+            "id": id, "fromNode": from, "fromSide": start,
+            "toNode": to, "toSide": end, "label": label
+        })))
     }
 
     pub fn connect_from(
@@ -1034,8 +1064,14 @@ impl Board {
         label: &str,
         side: Option<Side>,
     ) -> Result<(), String> {
-        self.card(to).ok_or("Choose a card on this canvas.")?;
-        let edge = self.arrow(from, to, label, side)?;
+        let dest = self.card(to).ok_or("Choose a card on this canvas.")?;
+        let edge = self.arrow(
+            from,
+            to,
+            label,
+            side,
+            (dest.x, dest.y, dest.width, dest.height),
+        )?;
         self.change(("Added", "add"), "arrow", |file| file.edges.push(edge))
     }
 

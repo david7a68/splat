@@ -87,9 +87,10 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   card. Give the arrow a label if useful, then press Enter. To change where a
   character is, select the value beside **Place** and choose a location.
   An arrow alone leaves the character’s place unchanged.
-- Select words in the draft or place the cursor where a link belongs.
-  **Insert link** on a card links the draft to that note. After a word or
-  sentence, Splat adds the space before the link. Undo removes both.
+- Choose **Insert link** on each card to add a list of links at the end of
+  **Plan for tonight**. The cursor follows each new link. To put a link
+  elsewhere, select words in the draft or put the cursor where the link belongs.
+  After a word or sentence, Splat adds the space before the link. Undo removes both.
   **Remove from canvas** leaves the note intact.
 - Splat stores the layouts in `Canvases/` in the campaign folder. Each
   `.canvas` file uses [JSON Canvas 1.0](https://jsoncanvas.org/spec/1.0/).

@@ -1325,6 +1325,13 @@ fn owner(app: &crate::Splat) -> Option<Owner> {
     Some((campaign.id, campaign.path.clone()))
 }
 
+pub(super) fn count(root: &SplatRoot) -> Option<String> {
+    let n = root.pages.canvas.names.len();
+    (n > 0).then(|| crate::design::count(n, "canvas", "canvases"))
+}
+
+pub(super) use controls::new_canvas;
+
 pub(super) fn visit(root: &mut SplatRoot) {
     let state = &mut root.pages.canvas;
     state.visit(owner(&root.app));
