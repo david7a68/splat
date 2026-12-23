@@ -1753,7 +1753,7 @@ fn an_encounters_own_groups() {
     shell.click("Undo copy Rival Team");
     assert_eq!(copied(&mut shell), None);
     assert_eq!(roster_lines(&mut shell), starting);
-    shell.click("Undo add Rival Team to the roster");
+    shell.click_through(&["Recent actions", "Undo add Rival Team to the roster"]);
     assert_eq!(roster_len(&mut shell), before);
     assert_eq!(roster_difficulty(&mut shell), before_xp);
     assert_eq!(std::fs::read(file).unwrap(), original);

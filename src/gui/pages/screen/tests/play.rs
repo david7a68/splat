@@ -117,8 +117,7 @@ fn the_page_in_each_state_of_play() {
         super::current::take(shell, "wide", "Secrets and clues");
     };
     look(&mut shell);
-    shell.click("Session");
-    shell.click("Resume play");
+    shell.click_through(&["Session", "Recent actions", "Resume play"]);
     assert_eq!((shell.page(), played(&mut shell)), (Page::Sessions, id));
     shell.click("Return to play");
     let section = |shell: &mut Shell| {
@@ -196,7 +195,7 @@ fn a_paused_fight_resumes_from_the_screen() {
         "the refusal shows where the DM asked"
     );
     shell.expect_painted("Splat cannot find", "the missing file is explained");
-    shell.click_through(&["Session", "Resume play"]);
+    shell.click_through(&["Session", "Recent actions", "Resume play"]);
     assert_eq!(shell.explicit_play(), session, "End play keeps its Undo");
     shell.click("End play");
     fs::write(&path, bytes).unwrap();
@@ -657,6 +656,7 @@ fn the_starter_grid_is_ready_to_write() {
     shell.press("ctrl-z");
     shell.expect_session_words(note, "the tick is the latest step");
     shell.press("ctrl-shift-z");
+    shell.click("Recent actions");
     shell.click_starting("Undo task");
     shell.expect_session_words(note, "and its Undo");
     let other = "## At sea\n\n- [x] Warn the clerk.\n";
@@ -718,16 +718,17 @@ fn a_wrong_file_stops_only_the_page() {
     path.expect_bytes(outside.as_bytes(), "and it stays too");
 }
 
-/// The grid ends where the results begin, so they never cover its sideways scroll bar.
+/// Results leave the grid and its sideways scroll bar in place.
 #[test]
 fn the_results_do_not_cover_the_grid() {
     let long = "Table and the crossing of the long northern river";
-    for (width, height) in [(960., 640.), (1200., 800.)] {
+    for (width, height) in [(960., 640.), (1200., 800.), (1920., 1080.)] {
         let size = format!("{width}x{height}");
         let name = format!("screen-results-{size}");
         let file = TWO_GRIDS.replace("Table", long);
         let mut shell = playing_screen(&name, (width, height), &file);
         shell.press("ctrl-k");
+        let before = shell.expect_bounds("screen-grid", "the grid before the changes");
         shell.update_app(|app| {
             for (tile, row) in [("party", 4), ("fight", 5)] {
                 let (grid, tile) = ("table".to_owned(), tile.to_owned());
@@ -739,12 +740,38 @@ fn the_results_do_not_cover_the_grid() {
             app.screen.add_grid().unwrap();
             app.screen.remove_grid("notes").unwrap();
         });
-        shell.click("3 older results");
         let grid = shell.expect_bounds("screen-grid", "the grid");
-        let results = shell.expect_bounds("DM screen results", "the results");
+        assert_eq!(grid, before, "completed changes must not shrink the grid");
+        shell.expect_unclipped("3 older results");
+        shell.capture(&format!("screen-results__00-latest__{size}"));
+        shell.click("3 older results");
+        let results = shell.expect_bounds("Window results", "the results");
         shell.capture(&format!("screen-results__01-four__{size}"));
         assert!(side_panel(&mut shell) && results.size.height > px(80.));
-        assert!(grid.bottom() <= results.top(), "{grid:?} {results:?}");
+        assert_eq!(shell.expect_bounds("screen-grid", "the grid"), before);
+        assert!(
+            results.bottom() <= grid.bottom() - crate::gui::theme::SCROLL_BAR_WIDTH,
+            "{grid:?} {results:?}"
+        );
         assert!(grid.size.height > results.size.height, "{size}: {grid:?}");
+        let wait = std::time::Duration::from_secs(9);
+        shell.pointer_batch(vec![pointer::hover(results.center())]);
+        shell.wait(wait);
+        shell.expect_target("3 older results", "the pointer holds the results open");
+        shell.pointer_batch(vec![pointer::hover(grid.origin)]);
+        shell.wait(wait);
+        shell.expect_no_target("Window results", "the result goes away by itself");
+        shell.expect_unclipped("Recent actions");
+        assert_eq!(
+            shell.expect_bounds("screen-grid", "after the message"),
+            before
+        );
+        let notes = |app: &crate::Splat| app.screen.screen().unwrap().grid("notes").is_some();
+        assert!(!shell.read_app(notes));
+        shell.press("escape ctrl-z");
+        assert!(
+            shell.read_app(notes),
+            "the keyboard still undoes the grid removal"
+        );
     }
 }

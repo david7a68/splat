@@ -167,7 +167,8 @@ thread_local! {
 }
 
 impl ResultOrder {
-    pub(crate) fn issue() -> Self {
+    /// Order a message without changing the keyboard history.
+    pub fn issue() -> Self {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Self(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
     }

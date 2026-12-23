@@ -1,8 +1,9 @@
-//! The lines under a note: what its links added, with Undo, and an NPC that waits.
+//! The window shows additions. The note keeps a refusal or an NPC that waits.
 use super::field;
 use super::link_source::{MadeFile, MadeKind, NpcAction};
 use super::links::{Links, Written};
 use super::state::{Ed, NoteState, edit};
+use crate::design::ResultOrder;
 use crate::gui::kit::{self, Button, IconButton, Message, Tone};
 use crate::gui::theme::{Density, S, XS};
 use crate::world::UnmakeError;
@@ -10,7 +11,7 @@ use gpui::{AnyElement, App, ElementId, Entity, Window, prelude::*};
 use splat_content_ui::note_editor::history::{LinkEdit, Snapshot, path};
 
 pub(super) struct Added {
-    id: uuid::Uuid,
+    id: ResultOrder,
     file: MadeFile,
     section: Option<String>,
     /// The link that Undo takes out. `None`: Undo ended.
@@ -55,7 +56,7 @@ impl Links {
     pub(super) fn add(&mut self, file: MadeFile, section: Option<String>, written: Written) {
         self.added.retain(|added| added.written.is_some());
         self.added.push(Added {
-            id: crate::hermetic::new_uuid(),
+            id: ResultOrder::issue(),
             file,
             section,
             written: Some(written),
@@ -72,7 +73,7 @@ impl Links {
 }
 
 impl Ed<'_, '_> {
-    fn unmake(&mut self, id: uuid::Uuid) {
+    fn unmake(&mut self, id: ResultOrder) {
         self.cx.notify();
         let Some(at) = self.picker.added.iter().position(|added| added.id == id) else {
             return;
@@ -114,6 +115,7 @@ impl Ed<'_, '_> {
 pub(super) fn made_lines(
     state: &Entity<NoteState>,
     id: &ElementId,
+    window: &Window,
     cx: &App,
 ) -> Option<AnyElement> {
     let editor = state.read(cx);
@@ -187,7 +189,8 @@ pub(super) fn made_lines(
         let message = Message::new(Tone::Warning, refused.clone()).small();
         lines.push(message.dismiss(dismiss).into_any_element());
     }
-    let addition = |added: &Added| {
+    let mut shown = std::collections::HashSet::new();
+    let mut addition = |added: &Added| {
         let (id, state, kind) = (added.id, state.clone(), &added.file.kind);
         let mut message = match &added.said {
             Some(why) => Message::new(Tone::Warning, why.clone()),
@@ -197,12 +200,13 @@ pub(super) fn made_lines(
         if added.written.is_none() {
             if let MadeKind::Image { path, .. } = kind
                 && let Some(url) = path.parent().and_then(crate::gui::kit::file::file_url)
+                && shown.insert(url.clone())
             {
-                let show = Button::quiet(child(format!("made-files-{id}")), "Show files");
+                let show = Button::quiet(child(format!("made-files-{id:?}")), "Show files");
                 let show = show.density(Density::Read).hint(path.display().to_string());
                 message = message.action(show.on_click(move |_, _, cx| cx.open_url(&url)));
             }
-            let dismiss = child(format!("made-dismiss-{id}"));
+            let dismiss = child(format!("made-dismiss-{id:?}"));
             return message.dismiss(close(&state, dismiss, "Dismiss", move |state| {
                 state.picker.added.retain(|added| added.id != id);
             }));
@@ -210,7 +214,7 @@ pub(super) fn made_lines(
         if let Some(section) = &added.section {
             let editor = state.clone();
             let label = format!("Open to check #{section}");
-            let check = Button::quiet(child(format!("check-section-{id}")), label);
+            let check = Button::quiet(child(format!("check-section-{id:?}")), label);
             let check = check.density(Density::Read).on_click(move |_, window, cx| {
                 edit(&editor, window, cx, |ed| {
                     let mut added = ed.picker.added.iter();
@@ -228,16 +232,15 @@ pub(super) fn made_lines(
             edit(&state, window, cx, |ed| ed.unmake(id));
         };
         let label = format!("Undo add “{}”", added.file.name);
-        message.action(undo(format!("made-undo-{id}"), label, Box::new(act)))
+        message.action(undo(format!("made-undo-{id:?}"), label, Box::new(act)))
     };
-    if let Some((latest, earlier)) = picker.added.split_last() {
-        if !earlier.is_empty() {
-            let title = format!("Earlier additions ({})", earlier.len());
-            let earlier = kit::QuietSection::new(child("earlier".into()), title)
-                .children(earlier.iter().map(&addition));
-            lines.push(earlier.into_any_element());
+    for added in &picker.added {
+        let message = addition(added);
+        if added.said.is_some() {
+            lines.push(message.into_any_element());
+        } else {
+            kit::results::addition(window, cx, added.id, message);
         }
-        lines.push(addition(latest).into_any_element());
     }
     let column = kit::v_flex().gap(S).pl(XS);
     (!lines.is_empty()).then(|| column.children(lines).into_any_element())

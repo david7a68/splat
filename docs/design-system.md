@@ -283,7 +283,7 @@ Read the part's doc comment and its callers. See
 | --- | --- | --- |
 | Respond to a key or button | [`on_act`, `clicked` and `on_edit`](../src/gui/kit/mod.rs) update the view and request a frame. `on_window_act` gives the handler the window and context | What changes and, for `on_window_act`, when to request a frame |
 | Offer a first step in an empty pane | [Empty state](../src/gui/kit/empty.rs) fits each action to its label and gives forms the available width up to the reading measure | Supply the purpose, first action or form and any alternatives |
-| Say what an act did, with its Undo | [`kit::acts`](../src/gui/kit/acts.rs) draws the refusal, the newest result and the older ones of an `Acts` store | Register checked changes with `Acts::swap` and the store in `kit::undo_key`. A button and the key move the same step. See [Messages and results](#messages-and-results) |
+| Say what an act did, with its Undo | [`kit::acts`](../src/gui/kit/acts.rs) keeps refusals in the pane and sends completed actions to the [window](../src/gui/kit/results.rs) | Register checked changes with `Acts::swap` and the store in `kit::undo_key`. A button and the key move the same step. See [Messages and results](#messages-and-results) |
 | Save a draft | [`SaveBar`](../src/gui/kit/acts.rs) draws the state, Discard or Cancel, and Save | Fill a `design::Save`. See [The save row](#the-save-row) |
 | Resolve a changed file | [`Message::draft_choices`](../src/gui/kit/message.rs) orders the actions and asks before a write that has no Undo. [`DraftComparison`](../src/gui/kit/comparison.rs) aligns changed lines, scrolls to the selected group and copies either side. Use `file_first` for Encounters | Supply the draft and the disk text, the risk of each choice and the checked writes |
 | Choose where to start or continue | [`pane_step::home`, `home_action` and `request`](../src/gui/kit/pane_step.rs) give a new control priority over a return, then use the page’s first choice | Give the page’s focus handle, its action to focus an editor, or the unique ID of a new control for this draw |
@@ -409,7 +409,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Part | Call | Use |
 | --- | --- | --- |
 | Action handler | `on_act(cx, change)`, `clicked(cx, change)`, `on_edit(cx, change)`, `on_window_act(cx, act)` | Use `on_act` for Enter or Escape, `clicked` for a button and `on_edit` for a value. Each requests a frame. Use `on_window_act` to move focus or handle a key that can do nothing. Its handler calls `cx.notify()` when needed |
-| Results (`acts`) | `acts(id, acts, cx, world, store)`, `acts::guarded(…, Guard { blocked, allow })` | The lines of an `Acts` store. `guarded` also blocks each Undo, or leaves out some objects. See [Messages and results](#messages-and-results) |
+| Results (`acts`) | `acts(id, acts, cx, world, store)`, `acts::guarded(…, Guard { blocked, allow })` | The window shows one timed result above the page. Return refusals to the pane. `guarded` checks each Undo. See [Messages and results](#messages-and-results) |
 | Save row (`acts`) | `SaveBar::new(id, label, &Save).key(bool).local_draft().steady(bool).on_save(f).on_discard(f).on_cancel(f)` | The state, Discard or Cancel, and Save. See [The save row](#the-save-row) |
 | Text (`text`) | `text(Type, Hsla, words)`, `body_text(words)`, `secondary_text(words)`, `text::one_line(Type, Hsla, words)`, `text::lines(Type, Hsla, words, n)`, `text::path_line(Type, Hsla, path)`, `text::with_strong(words, ranges)`, `text::run_in(name, note, words)`, `text::parted(Type, Hsla, words, parts)`, `marked(Type, Hsla, words, terms)`, `icon(glyph, Type, Hsla)`, `rule()`, `gap(px)` | `lines` cuts the last line with `…`. `path_line` cuts a path at its start. `run_in` starts a text with its strong name, as a book prints a trait. `parted` gives parts of a line their own look. `marked` shows each search term as typed. It also marks each word in a term, because the search finds those words apart: `ferry-man` marks `ferry man` and `ferry` alone. It leaves out a word of one letter and the words of a term with a space. A session row opens at the first word of the search that its title and date do not hold |
 | Headings (`text`) | `group_heading(title, count, first)`, `text::group_label(words, count)`, `label(words, count)`, `heading(Type, title, first)`, `ruled_heading(title, first)`, `text::stat_heading(title)` | Use `group_heading` for a group, `group_label` on an existing line and `label` for compact captions and column headings in tracked capitals. `heading` takes the rank: `Section`, `Heading` for a panel or `Display` for an object’s name |
@@ -957,10 +957,10 @@ Following a link in a World note gives the destination text the keyboard. A Sess
 reference opens beside the draft without leaving the draft. Back, Forward and page
 shortcuts restore the last control for that note in this window and campaign.
 
-Use `kit::status::page_notice` for a file warning, pin result or session banner below the page.
+Use `kit::status::page_notice` for a file warning, refused pin or session banner below the page.
 It has a raised background, a hairline above it, `M` at the sides and `XS` above and below.
 
-- Every result, reason and notice that comes and goes sits in its pane's footer (`Pane::messages`), one
+- A refusal, question or file notice stays in its pane's footer (`Pane::messages`), one
   footer for each pane. A page whose body cannot show draws its message as the page's content, at the
   empty-state place. The footer is absent when it holds nothing.
 - The body's top never moves. The footer sits under short content, else at the pane's bottom. It takes at
@@ -992,9 +992,14 @@ error turned straight into words (`raw-io-error`). Curly quotation marks go arou
 and an apostrophe is curly too (`straight-apostrophe`). File content, such as YAML and a prompt for a
 model, keeps straight marks.
 
-**Results.** A page keeps its messages and steps in `design::acts::Acts`. `kit::acts` shows the latest result,
-with earlier ones under **N older results**. A refusal belongs to the open object. A result can offer
-other actions, such as `Update N links`. Closing a message leaves its step available from the keyboard.
+**Results.** Say what changed when there is an Undo or the change is out of view. Name the object.
+Keep each step in its owner's `design::acts::Acts`. Pass the visible acts to `kit::acts`. It returns
+refusals for the pane. A refusal or question stays with its object until answered.
+
+The window shows the newest completed action above the foot of the page. It takes no space from a
+note, list or grid. A newer result replaces it. **N older results** opens the earlier actions that
+still apply here. The message closes after about eight seconds unless the pointer or keyboard is on it.
+Returning to a note does not replay its message. Closing the message leaves Ctrl+Z available.
 
 **Undo.** The button says `Undo`. Its name and hint give the full action, such as `Undo delete Ash Wolf`.
 A button takes back its named step. Ctrl+Shift+Z restores that step, if it supports Redo. Ctrl+Z
@@ -1887,9 +1892,8 @@ wait.
 
 On Packages, `Save selections` stands directly below the header, before notices, the review and the lists, and
 stays in view. The notices, the review and the content issues share one scroll area above the lists. The package
-list and its entries take the height below them, and each scrolls in its own column. Results go to the pane's
-footer, so no result moves the save row or the lists. The footer shows a failed Save, the results newest first,
-then each chosen package that Splat cannot find. A page with no lists to show (the load failed) puts its error
+list and its entries take the height below them, and each scrolls in its own column. The footer
+shows a failed Save, then each chosen package that Splat cannot find. A page with no lists to show (the load failed) puts its error
 at the top, where an empty state starts. A blank page with its only message at the bottom looks as if it did not
 load.
 
@@ -2439,8 +2443,7 @@ with **Copy file list** for all of them. Then open the next note of the list, or
 delete puts back the exact bytes while the path is free and no other note has the ID. An Undo of a new note
 makes the same checks as a delete.
 
-The results of the reader are in the pane's message footer, so nothing above them moves. A result belongs to its
-campaign and its note, and shows only there. It names both values:
+A reader action belongs to its campaign and its note. Its result names both values.
 `Set Place to “North Gate”. It was “Watch House”.` The faults of the note itself are not results: they stay
 under the title.
 
@@ -2461,7 +2464,7 @@ tables** writes a marker line above a table that has dice as its first heading.
 
 Encounters has a list on the left and the chosen file on the right. Each pane scrolls on its own, and the
 splitter keeps the width that the DM chose. When both panes do not fit beside each other, the details go below
-the list. One footer below both panes holds the results with their Undo and the fault of the run folder with
+the list. One footer below both panes holds refusals and a fault of the run folder with
 `Edit run folder`. The header holds New encounter, New group and Reload from disk.
 
 Call a saved fight a fight in controls, messages and help. Keep the names of files, folders and settings.
@@ -3150,8 +3153,8 @@ The destination of new events is the session in play, else the highest-numbered 
 newest. When it is not the open note, a line says where events go, with a button that opens that session.
 
 **Messages and tools.** The draft's save state, the **Sections** menu (headed by the word count) and
-**Source** stand below the editor. The page has one place for its results, at its foot. The note,
-**Templates** and the form of a new session show the same line there. A file conflict, a missing file and a
+**Source** stand below the editor. The note, **Templates** and the form of a new session share
+the window's result line. A file conflict, a missing file and a
 failed save show a banner above the draft ([Keeping a draft](#keeping-a-draft)); **Compare changes** then puts
 the disk version above the local draft. When two files claim one session, the banner offers to make one a
 separate session.
@@ -3275,8 +3278,9 @@ Obsidian keeps the vault's attachments, else beside the note. PNG, JPEG and WebP
 by name. The embeds of one act are one edit. The result's Undo removes the embed and the file while both are as
 Splat wrote them. An image that the campaign already holds is embedded with no copy.
 
-**Results.** What an editor's links, images, NPC drafts and spelling did stands at the foot of the editor, at
-most 40% of its height. Earlier additions fold together.
+**Results.** A link or image that the editor added appears in the window's result line. The count
+of additions still opens their Undo buttons after the message closes. Refusals and unfinished NPCs
+stay with the editor.
 
 **Templates.** The page has a list and an editor. **Sessions**, Escape, Alt+Left, the keys of the left panel and
 **Session** in the rail go back to the note. The keyboard goes back to the field or the text that had it there,
@@ -3325,7 +3329,7 @@ never the files, and ranks only the best rows.
 A press on a link in a drawn block follows it. Ctrl+press or Ctrl+Enter follows the link at the caret. A link to
 nothing opens the picker instead.
 
-Each note or image that a pick made leaves a line below the editor with `Undo add “<name>”`. It removes the file
+Each note or image that a pick made offers `Undo add “<name>”`. It removes the file
 and puts the words back, and does so only while the link and the file are as Splat wrote them; else it says what
 changed and keeps both. Undo and Redo of the typing cannot bring back a link to a file that this Undo removed.
 
@@ -3395,7 +3399,7 @@ History. It writes one block under **Loot and rewards**: the fight, the XP and t
 not made and awards that are not known. **Events** shows the session's XP so far. A run that Splat cannot read
 blocks the act.
 
-**Results.** Each act on the plan leaves one result at the foot of the page, with an Undo that names it. An act on
+**Results.** Each plan action names the item in the window's result and in its Undo. An act on
 the note reads the file first, saves the DM's words, and changes one fragment. The latest act has the
 button. The keys reach earlier acts on the same note. Undo and Redo keep later edits to other rows.
 When a line changed since the row was drawn, the act changes nothing and says so.
@@ -3509,7 +3513,7 @@ or moving the keyboard away ends the choice. On the Session page, Ctrl+J goes to
 and Alt+Left goes back.
 
 Its title line has the note's name, date and **Close**. The save state, **Sections** and **Source** stand at its
-foot, with the results of the acts on that note. When no session is current, the panel offers **Resume session**
+foot. When no session is current, the panel offers **Resume session**
 after a restart during play, else it says how to choose one.
 While a form on the Session page has unsaved fields, the panel waits and says why.
 
@@ -3572,12 +3576,12 @@ one session that every tile reads:
   band.
 - Keep a chosen row height on this computer for all campaigns. `Automatic` clears it. Without a choice, the used
   rows of each layout fit the window (`fit_rows`), and a grid scrolls only when they do not fit at 48 px. An
-  empty grid counts the starter's seven rows. The rows leave room for the fight strip and one line of results,
-  so a result moves no tile; in Play an older result takes one more line. Arrange holds the count of rows from
+  empty grid counts the starter's seven rows. The rows leave room for the fight strip.
+  Completed actions move no tile. Arrange holds the count of rows from
   its start, so that a change of one tile leaves the others as they are. `Done` fits them again.
 - **A new tile or pin goes where the DM sees it** (`placement::best`). Pin and `Add tile` ask the same function.
   For each place it makes the act on a copy of the grid (`placement::outcome`) and
-  reads where the page then draws each tile: the fitted rows, the results and the scroll that shows the new tile,
+  reads where the page then draws each tile: the fitted rows and the scroll that shows the new tile,
   or after Arrange the view that `Done` gives back. A change of the page's layout changes `viewport::Room::draw`
   with it. The first difference between two places decides:
   1. It covers no tile that the DM watches: Party, Current section, Fight, Lookup and the session's log.
@@ -3632,15 +3636,14 @@ write names its target and changes the newest valid layout; a target that is gon
   - **Grids.** `Add grid` makes `Grid N`, shows it and opens Rename (`Keep Grid N`, `Rename`). `⋯` holds
     `Rename…` and `Remove grid`. The last grid cannot be removed (`A DM screen has at least one grid.`). `Row
     height` has a stepper, a typed value that goes to the nearest step, and `Automatic`.
-- **Undo.** Each layout change says what was done, in the page's footer, with its own Undo (`DmScreen.acts`). A
+- **Undo.** Each layout change has its own Undo (`DmScreen.acts`). A
   change ends the results of the objects it changes; a swap or split belongs to both tiles. When two results
   have the same words, add the grid, column and row. Undo puts back only its own objects and keeps the later
   changes of others. When all changes are undone, the file has its original bytes, or is removed if Splat made
   it. When another tile holds the space or Lookup, Undo is refused, says why, and stays for another try. A
   change of the file from outside ends all layout results: `DM screen.json changed outside Splat.`
-- The footer shows the results of the tiles too: the run, Trackers, a rest and Lookup. It takes at most about
-  four lines and then scrolls, and older results stay in the fold. A dialog shows its own refusal and stays
-  open.
+- **Done** closes the layout message. A tile and a pin use the same result line as their pages.
+  The footer keeps questions and refusals. A dialog shows its own refusal and stays open.
 
 ### The file
 
@@ -3751,7 +3754,7 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   tile. Choose Arrange to add one.`, and a step does not move the section.
 - **Show in play** and **Resume session** on the Session page set the section too. A section that the note lost, or
   whose name is repeated now, shows no words: the tile says so and offers **Choose section**.
-- It is read-only. A press on a task changes the draft of the session in play. The result in the screen footer has
+- It is read-only. A press on a task changes the draft of the session in play. The result has
   Undo. Undo and Redo check that the task line still has the same words. An empty section says
   `Nothing under “Tower” yet.`
 - With no session, show `No session yet` and `Open Session`. Say when the note is missing or changed on disk.
@@ -3919,7 +3922,7 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   without changes. A grouped notice also has its series in the menu.
 - Say `Day notices paused` or `Some notices may be missing` with a link to Trackers when the clock or a rule
   cannot be read, and keep the notices that work. With nothing due, say `Nothing is due`.
-- Trackers owns the result of both tiles, and the page's footer shows it with its Undo. When the trackers' file
+- Trackers owns the result of both tiles, and the window shows it with its Undo. When the trackers' file
   cannot be read, both tiles point to Trackers for the repair.
 
 ## Party
@@ -3957,9 +3960,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   keeps its place until the roster comes and says who left.
 - Below 720 px the open sheet, form or inventory takes the list's place, with `Party` as the way back to
   the list, never to another of them. The list then has the keyboard.
-- The page's one footer holds the results and faults of the page: a rest's question and result, a failed read, a
+- The page's footer holds questions and faults. These include a rest's question, a failed read, a
   sheet file with the DM's own edits (`Replace with D&D Beyond sheet` keeps that version as a copy, `Show file`),
-  storage warnings, a character note that Splat cannot read, and each result with its Undo.
+  storage warnings and a character note that Splat cannot read.
 
 ### The sheet
 
@@ -4155,7 +4158,7 @@ apply](#how-settings-apply) for saving.
   and the row then says how to resume them.
 - **Add from D&D Beyond** lists the account's campaigns once connected. A linked one opens its campaign; another
   offers `Add…`, and `Link to <campaign>` while the open campaign has no link.
-- A result says what was done in the footer of the campaigns: an added copy, a removal and a discarded form each
+- An added copy, a removal and a discarded form each
   have their own Undo. `Remove from Splat` changes only the registration and keeps the folder. Undo is refused
   when the settings file or the folder no longer allows it, and it follows the campaign lock.
 - **Archives.** Count spare copies in the background. Show the count older than 90 days, else 30, else 7, with

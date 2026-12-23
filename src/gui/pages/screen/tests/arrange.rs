@@ -145,7 +145,7 @@ fn arrange_holds_the_rows_and_gives_the_view_back() {
     shell.expect_tile_focus("clues", "the tile that had it in play");
 
     // The view from before shows a strip of the new tile. It moves to show the title.
-    shell.update_app(|app| app.screen_kept.row_height = Some(108));
+    shell.update_app(|app| app.screen_kept.row_height = Some(120));
     for ends in ["Done", "escape"] {
         write_screen(&mut shell, super::play::THREE);
         shell.click("Arrange");

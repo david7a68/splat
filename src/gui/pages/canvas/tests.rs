@@ -1323,7 +1323,7 @@ fn new_notes_start_in_their_world_template() {
     shell.type_in("Add note", "South jetty");
     shell.choose_menu("Create by type", "Location");
     let (file, ..) = last_card(&mut shell);
-    shell.click("Undo add card");
+    shell.click_through(&["Recent actions", "Undo add card"]);
     assert_eq!(read(&mut shell, BOARD), before);
     shell.press("ctrl-z");
     shell.expect_contains("Press again to undo.");
@@ -1477,7 +1477,7 @@ fn a_double_click_places_a_card() {
     assert!(text.contains("Old quay]]'"), "{text}");
     assert!(text.contains("## Description\n\nVisible at low tide.\n"));
     let placed = read(&mut shell, BOARD);
-    shell.click("Undo add card");
+    shell.click_through(&["Recent actions", "Undo add card"]);
     assert_eq!(read(&mut shell, BOARD), original);
     shell.press("ctrl-shift-z");
     assert_eq!(read(&mut shell, BOARD), placed, "the note still exists");
@@ -3058,6 +3058,7 @@ fn a_canvas_is_renamed_and_removed_with_undo() {
     let blank = read(&mut shell, BOARD);
     shell.click_starting("Undo create");
     assert!(!path.exists());
+    shell.click("Recent actions");
     shell.click_starting("Undo remove");
     assert!(
         path.exists() && read(&mut shell, BOARD) == original,

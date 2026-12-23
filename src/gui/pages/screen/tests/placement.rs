@@ -158,7 +158,7 @@ fn an_entry_that_is_pinned_is_selected() {
     file.expect_bytes(&held, "nothing is written");
     shell.show_page(Page::Screen);
     shell.expect_tab_of("other", "Verori", "it is in front");
-    shell.click(&undo);
+    shell.click_through(&["Recent actions", &undo]);
     file.expect_bytes(TILES.as_bytes(), "the pin's own Undo");
 }
 
@@ -308,7 +308,8 @@ fn a_new_tile_is_seen_and_puts_nothing_out_of_view() {
         // `Done` does not move the view, so the part of the tall tile can have it.
         let added = if file == over { due } else { places[0] };
         check(&mut shell, &start, added, "The ferryman");
-        shell.click("Undo add “What happened”");
+        shell.expect_no_target("Window results", "Done closes the layout message");
+        shell.click_through(&["Recent actions", "Undo add “What happened”"]);
         let mut before = look(&mut shell, "Undo");
         assert_eq!(before, start, "{name}: Undo");
         for (at, place) in places.iter().enumerate() {

@@ -63,7 +63,7 @@ pub(crate) struct Loaded {
 
 struct Pinned {
     from: (crate::Page, crate::design::memo::Revision),
-    chose: Option<String>,
+    chose: Option<(crate::design::ResultOrder, String)>,
 }
 
 #[derive(Default)]
@@ -443,13 +443,10 @@ fn room_width(root: &SplatRoot, window: &Window, cx: &gpui::App) -> Pixels {
 fn fit_rows(root: &SplatRoot, grid: &Grid, window: &Window, cx: &gpui::App) -> RowHeight {
     let room = viewport::Room::of(root, window, cx);
     let visit = root.pages.screen.grid_if(&grid.id);
-    match visit.and_then(|grid| grid.visit.as_ref()) {
-        Some(visit) => room.row(visit.rows, visit.results),
-        None => {
-            let lines = root.app.screen.acts.newest_first().count();
-            room.row(grid.end_row(), room.results(lines))
-        }
-    }
+    let rows = visit
+        .and_then(|grid| grid.visit.as_ref())
+        .map_or_else(|| grid.end_row(), |visit| visit.rows);
+    room.row(rows)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -657,7 +654,7 @@ fn start_fight(
     };
     root.pages.screen.pinned = Some(Pinned {
         from: (page, root.app.screen.revision()),
-        chose: Some(started),
+        chose: Some((crate::design::ResultOrder::issue(), started)),
     });
     Ok(())
 }
@@ -815,7 +812,15 @@ pub(crate) fn pin_footer(
     let pinned = &mut root.pages.screen.pinned;
     pinned.take_if(|pinned| pinned.from != now);
     let lines = match &pinned.as_ref()?.chose {
-        Some(words) => vec![kit::secondary_text(words.clone()).into_any_element()],
+        Some((id, words)) => {
+            kit::results::report(
+                cx,
+                *id,
+                kit::Message::new(kit::Tone::Info, words.clone()),
+                false,
+            );
+            return None;
+        }
         None => screen_acts(root, cx),
     };
     if lines.is_empty() {
@@ -846,11 +851,8 @@ fn footer(
         others(px(0.), window);
         return None;
     }
-    let own = viewport::own_results(root.app.screen.acts.newest_first().count());
-    // The measure is inside the border.
-    let own = own + S;
     let measure = kit::on_prepaint(move |bounds, window, _| {
-        others(bounds.size.height - own, window);
+        others(bounds.size.height + theme::HAIRLINE_WIDTH, window);
     });
     let content = kit::scroll_column(
         "screen-result-scroll",
@@ -899,13 +901,10 @@ fn grid(
     let grid_width = width.max(px(screen::MIN_GRID_WIDTH));
     let arranging = root.pages.screen.arranging;
     if arranging {
-        let room = viewport::Room::of(root, window, cx);
-        let results = room.results(root.app.screen.acts.newest_first().count());
-        let rows = shown.grid.end_row();
         root.pages
             .screen
             .grid(&shown.grid.id)
-            .arrange(rows, results);
+            .arrange(shown.grid.end_row());
     }
     let row_height = fit_rows(root, &shown.grid, window, cx).px();
     let shown = std::rc::Rc::new(shown);

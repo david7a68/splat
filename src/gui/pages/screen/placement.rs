@@ -182,8 +182,8 @@ pub(super) struct Outcome {
 pub(super) fn outcome(scene: &Scene, zone: &Zone, kind: Option<&Kind>) -> Option<Outcome> {
     let new = zone.new_tab(kind.cloned());
     let tile = new.tile().to_owned();
-    let (grid, results) = scene.screen.try_add(&scene.grid.id, new)?;
-    let after = scene.draw(&grid, results, Some(&tile));
+    let grid = scene.screen.try_add(&scene.grid.id, new)?;
+    let after = scene.draw(&grid, Some(&tile));
     Some(Outcome { after, grid, tile })
 }
 
@@ -561,6 +561,7 @@ fn pin(
         }
     } else {
         let from = (root.app.page, root.app.screen.revision());
+        let chose = chose.map(|words| (crate::design::ResultOrder::issue(), words));
         root.pages.screen.pinned = Some(Pinned { from, chose });
     }
     Ok(())

@@ -254,7 +254,10 @@ fn statuses(
             ));
         facts = facts.child(shown);
     }
-    (live, faults.child(facts))
+    (
+        live,
+        faults.child(facts.children(kit::results::history(window, cx))),
+    )
 }
 
 fn drafts(

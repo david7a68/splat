@@ -3389,7 +3389,7 @@ fn a_linked_note_is_made_only_by_create() {
     shell.press("escape");
     shell.show_note(watch);
     let undo = "Undo change to Leader";
-    shell.click(undo);
+    shell.click_through(&["Recent actions", undo]);
     assert!(made.exists(), "nor does Undo take the note away");
     write(&mut shell, "# Fog\n\nNo one waits.\n");
     shell.click(undo);
@@ -4197,7 +4197,7 @@ fn expand_mentions_and_open_the_source_line() {
     shell.press("ctrl-s");
     shell.settle();
     shell.open_note(source);
-    shell.click("Undo change to Road");
+    shell.click_through(&["Recent actions", "Undo change to Road"]);
     let root = shell.campaign().path;
     assert!(read_note(root.join("Road.md")).ends_with(&body));
     let edited = read_note(root.join("Quay.md"));

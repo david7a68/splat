@@ -21,7 +21,6 @@ pub(super) struct GridState {
 /// The rows that Arrange holds still, and what `Done` gives back.
 pub(super) struct Visit {
     pub(super) rows: u32,
-    pub(super) results: f32,
     /// The tiles that Arrange added, or added a tab to.
     pub(super) added: Vec<String>,
     scroll: Point<Pixels>,
@@ -31,10 +30,9 @@ pub(super) struct Visit {
 type Bookmark = (Point<Pixels>, Rc<Cell<Point<Pixels>>>);
 
 impl GridState {
-    pub(super) fn arrange(&mut self, rows: u32, results: f32) {
+    pub(super) fn arrange(&mut self, rows: u32) {
         self.visit.get_or_insert_with(|| Visit {
             rows,
-            results,
             added: Vec::new(),
             scroll: self.scroll.offset(),
             active: self.active.take(),
@@ -140,7 +138,6 @@ pub(super) struct Room {
     width: f32,
     /// Of the view, with no result under it.
     height: f32,
-    others: f32,
     chosen: Option<RowHeight>,
 }
 
@@ -159,8 +156,7 @@ impl Room {
         }
         Self {
             width: width.into(),
-            height: height.into(),
-            others: measured.results.get().into(),
+            height: (height - measured.results.get()).into(),
             chosen: root
                 .app
                 .screen_kept
@@ -170,27 +166,14 @@ impl Room {
         }
     }
 
-    /// The height of the results with `lines` of the DM screen's own. The older ones take a second
-    /// line.
-    pub(super) fn results(&self, lines: usize) -> f32 {
-        match own_results(lines) + px(self.others) {
-            none if none <= px(0.) => 0.,
-            lines => (lines + S + theme::HAIRLINE_WIDTH)
-                .min(most_results())
-                .into(),
-        }
-    }
-
-    /// The rows of every layout fit the window, down to the least height. One line of results has
-    /// its room at all times: its coming and going moves no tile.
-    pub(super) fn row(&self, rows: u32, results: f32) -> RowHeight {
-        let one = f32::from(own_results(1) + S + theme::HAIRLINE_WIDTH);
+    /// A completed act floats above the page. Only a question or a fault takes room.
+    pub(super) fn row(&self, rows: u32) -> RowHeight {
         let rows = if rows == 0 {
             screen::STARTER_ROWS
         } else {
             rows
         };
-        let room = self.height - results.max(one) - f32::from(XS * 2.);
+        let room = self.height - f32::from(XS * 2.);
         self.chosen
             .unwrap_or_else(|| RowHeight::fit(room, rows, GAP))
     }
@@ -199,16 +182,15 @@ impl Room {
     fn draw(
         &self,
         tiles: &[(&str, Place, Option<&Kind>)],
-        lines: usize,
         from: Point<Pixels>,
         reveal: Option<&str>,
     ) -> Drawn {
-        let (results, column) = (self.results(lines), screen::column_width(self.width, GAP));
+        let column = screen::column_width(self.width, GAP);
         let rows = tiles.iter().map(|(_, place, _)| place.end_row());
-        let row = self.row(rows.max().unwrap_or(0), results).px();
+        let row = self.row(rows.max().unwrap_or(0)).px();
         let places = tiles.iter().map(|(id, place, kind)| ((*id, *kind), *place));
         let (laid, height) = super::tile_layout(places.collect(), px(self.width), row, false);
-        let view = size(px(self.width) + L + XS, px(self.height - results));
+        let view = size(px(self.width) + L + XS, px(self.height));
         let wide = px(self.width.max(screen::MIN_GRID_WIDTH)) + L + XS;
         let most = point(
             wide - view.width,
@@ -249,15 +231,6 @@ impl Room {
 /// The results scroll in this height.
 pub(super) fn most_results() -> Pixels {
     (LINE + S) * 4. + S * 2.
-}
-
-/// The DM screen's own results, each line with its gap.
-pub(super) fn own_results(lines: usize) -> Pixels {
-    match lines {
-        0 => px(0.),
-        1 => theme::MIN_TARGET + S,
-        _ => theme::MIN_TARGET + S + LINE + S,
-    }
 }
 
 /// Where the page draws each tile of a grid, from the corner of the view.
@@ -322,7 +295,6 @@ pub(super) struct Scene<'a> {
     pub(super) now: Drawn,
     fronts: HashMap<&'a str, &'a Tab>,
     room: Room,
-    lines: usize,
     from: Point<Pixels>,
     arranging: bool,
 }
@@ -343,14 +315,13 @@ impl<'a> Scene<'a> {
             now: Drawn::default(),
             fronts: grid.tiles.iter().filter_map(front).collect(),
             room: Room::of(root, window, cx),
-            lines: root.app.screen.acts.newest_first().count(),
             from: state.map_or_else(Default::default, |state| match &state.visit {
                 Some(visit) => visit.scroll,
                 None => state.scroll.offset(),
             }),
             arranging: root.pages.screen.arranging,
         };
-        scene.now = scene.draw(grid, scene.lines, None);
+        scene.now = scene.draw(grid, None);
         scene
     }
 
@@ -358,11 +329,8 @@ impl<'a> Scene<'a> {
         self.fronts.get(&*tile.id).map(|tab| &tab.kind)
     }
 
-    /// The height of a row of `grid` that lasts. The act can add or end a line of results, but that
-    /// line stays for some seconds or until the next act: `Cost` does not count it.
     pub(super) fn row(&self, grid: &Grid) -> f32 {
-        let results = self.room.results(self.lines);
-        self.room.row(grid.end_row(), results).px()
+        self.room.row(grid.end_row()).px()
     }
 
     /// The first row that starts in the view.
@@ -373,7 +341,7 @@ impl<'a> Scene<'a> {
 
     /// The page with `grid` on it, moved to show the tile `new` with its last tab in front. After
     /// Arrange, the view from before it can stay.
-    pub(super) fn draw(&self, grid: &Grid, lines: usize, new: Option<&str>) -> Drawn {
+    pub(super) fn draw(&self, grid: &Grid, new: Option<&str>) -> Drawn {
         let tiles = grid.tiles.iter().map(|tile| {
             let front = match new {
                 Some(id) if tile.id == id => tile.tabs.last().map(|tab| &tab.kind),
@@ -382,7 +350,7 @@ impl<'a> Scene<'a> {
             (&*tile.id, tile.place, front)
         });
         let tiles: Vec<_> = tiles.collect();
-        let draw = |reveal| self.room.draw(&tiles, lines, self.from, reveal);
+        let draw = |reveal| self.room.draw(&tiles, self.from, reveal);
         if self.arranging {
             let still = draw(None);
             if new.is_none_or(|new| still.stays_for(new, true)) {

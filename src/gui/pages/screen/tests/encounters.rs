@@ -460,7 +460,7 @@ fn a_fight_that_stays_ended_starts_no_play() {
         assert!(says.contains(why), "{when}: {says}");
     }
     shell.capture("screen-fight-ended__01-timeline__1920x1080");
-    shell.click_through(&["Session", "Resume play"]);
+    shell.click_through(&["Session", "Recent actions", "Resume play"]);
     assert_eq!(shell.explicit_play(), session, "End play keeps its Undo");
     shell.click_through(&["End play", "DM screen"]);
 

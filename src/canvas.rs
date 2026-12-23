@@ -645,7 +645,12 @@ impl Board {
     pub fn create(root: &Path, name: &str) -> Result<Self, String> {
         let mut board = Self::empty(root, Self::valid_name(name)?)?;
         board
-            .save(None, Layout::default(), ("Created", "create"), "canvas")
+            .save(
+                None,
+                Layout::default(),
+                ("Created", "create"),
+                &format!("canvas “{}”", board.name),
+            )
             .map_err(|why| Self::name_error(&board.path, &board.name, why))?;
         Ok(board)
     }

@@ -224,6 +224,12 @@ impl Message {
         self.dismiss = Some(control.into_any_element());
         self
     }
+
+    /// Earlier actions are already folded away. Only the newest needs a close button.
+    pub(super) fn earlier(mut self) -> Self {
+        self.dismiss = None;
+        self
+    }
 }
 
 impl RenderOnce for Message {

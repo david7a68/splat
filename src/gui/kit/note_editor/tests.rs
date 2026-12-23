@@ -2155,6 +2155,7 @@ fn an_addition_has_its_own_undo() {
         format!("{before}[[Ash Tower]] and [[Brook Mill]]")
     );
     shell.click("Earlier additions (1)");
+    shell.capture("note-results__01-added__1200x800");
     shell.click("Undo add “Ash Tower”");
     let left = format!("{before}[[Ash Tower and [[Brook Mill]]");
     assert_eq!(note_words(&mut shell), left);

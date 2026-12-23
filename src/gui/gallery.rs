@@ -496,6 +496,7 @@ fn controls<V: Host>(
     let messages = saved
         .column()
         .gap(theme::S)
+        .child(kit::help("Completed actions appear above the page for eight seconds. Recent actions opens them again."))
         .child(
             kit::Message::new(kit::Tone::Success, "Saved “Bridge Ambush”.").action(
                 kit::undo_button(

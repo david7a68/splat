@@ -643,14 +643,10 @@ impl DmScreen {
         self.act(shows, |screen| screen.add(grid, new))
     }
 
-    /// The grid that `add` makes, with the number of results then. Nothing is written.
-    pub fn try_add(&self, grid: &str, new: New) -> Option<(Arc<Grid>, usize)> {
+    /// The grid that `add` makes. Nothing is written.
+    pub fn try_add(&self, grid: &str, new: New) -> Option<Arc<Grid>> {
         let made = self.make(|screen| screen.add(grid, new)).ok()??;
-        let stay = self
-            .acts
-            .newest_first()
-            .filter(|act| !Acts::is_refusal(act) && !overlap(&act.object, &made.object));
-        Some((made.next.grid(grid)?.clone(), stay.count() + 1))
+        made.next.grid(grid).cloned()
     }
 
     pub fn remove_tile(&mut self, key: &TileKey) -> Result<(), String> {
