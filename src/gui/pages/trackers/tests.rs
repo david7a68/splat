@@ -532,6 +532,9 @@ fn quick_actions_amounts_and_values() {
         0,
         "both tracker presses"
     );
+    shell.press("ctrl-z");
+    shell.expect_words("Nothing more to undo.");
+    shell.expect_focus("Enter room");
     // A sync gives the actions another order. Ctrl+T comes back to the action, not to its place.
     shell.press("ctrl-t");
     let words = fs::read_to_string(shell.campaign().path.join("Tournament.md")).unwrap();

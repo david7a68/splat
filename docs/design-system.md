@@ -1007,6 +1007,10 @@ Other input cancels the choice. Holding the key acts once. A text field, note ed
 has both keys to itself. In setup, after the fight and from the strip, its steps take their place
 among all changes. The strip shows only the turn it can undo. A dialog takes neither key.
 
+When the shared history has no step in that direction, `kit::undo_key` shows `Nothing more to undo.`
+or `Nothing more to redo.` The message leaves the keyboard in place. A page with no steps of its
+own still checks the shared history for a change elsewhere.
+
 Call `Acts::swap` after a change. Capture the object, its old value and the expected new value.
 The closure checks and swaps the values on success. Use the same closure in both directions.
 Register each store and its page in `kit::undo_key`. Each keeps up to 100 steps until the campaign
