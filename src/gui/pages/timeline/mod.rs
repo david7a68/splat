@@ -240,7 +240,9 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     let open = root.app.timeline_page.selected.as_deref();
     root.app.timeline.acts.open(open.unwrap_or_default());
     let context = root.app.timeline_page.header_context(&root.app.timeline);
-    let context = (!context.is_empty()).then(|| context.into());
+    let header = kit::Header::new("Timeline")
+        .count((!context.is_empty()).then_some(context))
+        .draw(width, window, cx);
     let mut page = kit::tabs::scope_with(div(), "Timeline", "timeline-filter")
         .flex()
         .flex_col()
@@ -265,7 +267,7 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
                 cx.stop_propagation();
             }
         }))
-        .child(kit::page_header("Timeline", context, Vec::new()));
+        .child(header);
     let unreadable = root.app.timeline.unreadable().is_some();
     if unreadable {
         page = page.children(unread_message(root, cx));
