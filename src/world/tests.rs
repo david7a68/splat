@@ -1118,6 +1118,11 @@ fn a_rename_takes_its_links_along_and_undo_takes_them_back() {
     assert!(changed.contains("changed"), "{changed}");
     desk.load();
     desk.files.rename = Some(Rename { note, words });
+    // The campaign gets another name: the form and the index stay.
+    let other = Campaign::local(desk.campaign().id, "Renamed", desk.dir.path());
+    (desk.files).follow(Some(&other), Some(&desk.index), false);
+    (desk.reader).follow_index(Some(&other), Some(&desk.index), false);
+    assert!(desk.files.index.is_some() && desk.reader.index.is_some());
     desk.files.submit_rename(true);
     let changed = desk.files.error.take().unwrap();
     assert!(changed.contains("changed"), "{changed}");

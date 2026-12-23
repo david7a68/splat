@@ -605,7 +605,10 @@ impl Campaigns {
         };
         if self.edited().is_some_and(|(renamed, _)| renamed) {
             if campaign.name != self.fields.given && campaign.name != name {
-                return Err("Campaign settings changed on disk. Reload before saving.".into());
+                let reload = design::RELOAD;
+                return Err(format!(
+                    "Campaign settings changed on disk. {reload}, then save."
+                ));
             }
             campaign.name = name.into();
         }
