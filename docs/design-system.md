@@ -1360,7 +1360,7 @@ read only for a book, and says how to make a copy to edit.
 reasons to wait, so the DM can act on an entry that is not open. It adds `Copy link` before `Delete entry`, and
 its `Edit Markdown` opens the entry in the editor. One function gives the acts of an entry to both places
 (`library/acts.rs`). After `Delete entry` the next row opens, or the one before it at the end of the list, and the
-list keeps the keyboard.
+list keeps the keyboard. When no row is left, the search has it.
 
 **While a draft is open,** Back, a link or a press in the list opens the other file in Lookup, and the draft
 stays.
@@ -1721,8 +1721,8 @@ When the window gets the focus, look at the files of the campaign and of the reg
 draft whose file changed keeps both versions, and the DM chooses.
 
 **Two files with one id.** Both files stay and work as files, and what needs one of them waits: a fight, a
-link, a new World name. Rows say `Same note in two files` for World notes and `Same entry in two files` for
-the others, with the warning icon. Only a file that cannot be read is an error.
+link, a pin, an NPC note, a new World name. Rows say `Same note in two files` for World notes and
+`Same entry in two files` for the others, with the warning icon. Only a file that cannot be read is an error.
 
 The repair is `Make <file> a separate note`, `entry` or `session`, one button for each file, under `These
 two files claim to be the same note.` The file with the longest path comes first, because a copy has the

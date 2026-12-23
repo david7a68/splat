@@ -1517,26 +1517,45 @@ fn library_keys() {
     assert_eq!(shell.page(), crate::Page::Timeline);
 }
 
-/// The acts of the open menu of a row, in their order. The items of a menu have one width.
-fn row_menu(shell: &mut Shell) -> Vec<String> {
-    let link = shell.expect_bounds(Query::menu("Copy link"), "the row's menu");
+/// The items of the open menu with `one` in it, in their order. The items of a menu have one width.
+fn menu_items(shell: &mut Shell, one: &str) -> Vec<String> {
+    let one = shell.expect_bounds(Query::menu(one), "the open menu");
     let mut items = Vec::new();
     crate::gui::kit::probe::for_each_target(|name, at| {
-        let item = at.left() == link.left() && at.size.width == link.size.width;
+        let item = at.left() == one.left() && at.size.width == one.size.width;
         if item && !name.starts_with("id:") {
             items.push((f32::from(at.top()), name.to_owned()));
         }
     });
     items.sort_by(|(a, _), (b, _)| a.total_cmp(b));
-    let names = items.into_iter().map(|(_, name)| name);
-    names.filter(|name| name != "Copy link").collect()
+    items.into_iter().map(|(_, name)| name).collect()
 }
 
-/// The acts of an entry in their order, with a mark on each one that waits.
+/// The `acts` that the reader has, in their order: its tools, then its menu.
+fn reader_acts(shell: &mut Shell, acts: &[&str]) -> Vec<String> {
+    let tools = acts
+        .iter()
+        .filter_map(|act| Some((shell.bounds(act)?.left(), *act)));
+    let mut tools: Vec<_> = tools.collect();
+    tools.sort_by(|(a, _), (b, _)| a.partial_cmp(b).unwrap());
+    let mut all: Vec<_> = tools.iter().map(|(_, act)| (*act).to_owned()).collect();
+    if let Some(rest) = acts.iter().find(|act| !all.iter().any(|tool| tool == *act)) {
+        shell.click("id:library-more");
+        all.extend(menu_items(shell, rest));
+        shell.press("escape");
+    }
+    all
+}
+
+const SAVE_FIRST: &str =
+    "Save or discard to copy, add an entry, change packages or switch campaign.";
+const SAVE_IT_FIRST: &str = "Save or discard the creature’s changes first.";
+
+/// The acts of an entry in their order, with a mark on each one that waits. A name or a path finds it.
 fn acts_of(shell: &mut Shell, name: &str) -> String {
     let mark = |why: &str| match why {
-        "Save or discard to copy, add an entry, change packages or switch campaign." => "save",
-        "Save or discard the creature’s changes first." => "save it",
+        SAVE_FIRST => "save",
+        SAVE_IT_FIRST => "save it",
         "Another file has this entry’s id. Make one of them a separate entry first." => {
             "two files"
         }
@@ -1545,11 +1564,12 @@ fn acts_of(shell: &mut Shell, name: &str) -> String {
         }
         "Open a campaign first. An NPC note belongs to a campaign." => "campaign",
         "Add a campaign or a package to copy entries into." => "nowhere",
+        "Already in the roster." => "there",
         _ => panic!("{name}: {why}"),
     };
     shell.read(|root| {
         let notes = &root.app.library.loaded.as_ref().expect("the notes").notes;
-        let named = |note: &crate::library::Note| note.name() == name;
+        let named = |note: &crate::library::Note| note.name() == name || note.path == name;
         let at = notes.iter().position(named).expect(name);
         let offers = super::acts::offers(root, at).into_iter();
         let acts = offers.map(|offer| match &offer.blocked {
@@ -1634,6 +1654,27 @@ fn the_acts_of_an_entry_follow_its_owner_and_its_state() {
             encounter,
         ],
     );
+    // A member of the party is in the roster one time, on the side of the party.
+    const MEMBER: &str = "Brannoch Vale";
+    let member = |add: &str| {
+        format!(
+            "Edit Markdown · {add} · Pin… · Copy to… · Make NPC note · Open in Lookup · Delete entry"
+        )
+    };
+    let there = member("Add to Deep Ford (there)");
+    assert_eq!(acts_of(&mut shell, MEMBER), there);
+    shell.show_page(Page::Encounters);
+    shell.click_through(&["id:participant-party", "Remove Brannoch Vale from roster"]);
+    library(&mut shell);
+    assert_eq!(acts_of(&mut shell, MEMBER), member("Add to Deep Ford"));
+    from_menu(&mut shell, MEMBER, "Add to Deep Ford");
+    let last = shell.read_app(|app| {
+        let draft = app.encounters.open.draft.as_ref().expect("Deep Ford");
+        draft.rows.last().map(|row| row.side.clone())
+    });
+    assert_eq!(last.as_deref(), Some("party"));
+    assert_eq!(acts_of(&mut shell, MEMBER), there);
+    search(&mut shell, OWN);
 
     let row = shell.target_starting("Captain Varra · ");
     shell.right_click(&row);
@@ -1655,18 +1696,62 @@ fn the_acts_of_an_entry_follow_its_owner_and_its_state() {
         [
             built_in,
             not_chosen,
-            "Edit Markdown · Pin… · Copy to… · Make NPC note · Open in Lookup (two files) · Delete entry",
+            "Edit Markdown · Pin… (two files) · Copy to… · Make NPC note (two files) · \
+             Open in Lookup (two files) · Delete entry",
             encounter,
         ],
     );
     assert_eq!(acts_of(&mut shell, "Unreadable.md"), "");
     assert_eq!(acts_of(&mut shell, "Torn.md"), "Edit Markdown");
     std::fs::remove_file(copy).unwrap();
-    reload(&mut shell);
 
-    from_menu(&mut shell, BUILT_IN, "Start fight");
+    // A copy by hand of a creature of a package, with other HP. The two files have one id.
+    let wolf = read(package_folder(&mut shell).join("Creatures/Cinder Wolf.md"));
+    let by_hand = campaign.join("By hand/Cinder Wolf.md");
+    std::fs::create_dir(by_hand.parent().unwrap()).unwrap();
+    let other = wolf.replace("22 (4d8 + 4)", "90 (12d8 + 36)");
+    assert_ne!(other, wolf);
+    std::fs::write(&by_hand, other).unwrap();
+    reload(&mut shell);
+    for (path, acts) in [
+        (
+            "Creatures/Cinder Wolf.md",
+            "Edit Markdown · Pin… (two files) · Copy to… · Make NPC note (copy) · \
+             Open in Lookup (two files)",
+        ),
+        (
+            "By hand/Cinder Wolf.md",
+            "Edit Markdown · Pin… (two files) · Copy to… · Make NPC note (two files) · \
+             Open in Lookup (two files) · Delete entry",
+        ),
+    ] {
+        assert_eq!(acts_of(&mut shell, path), acts, "{path}");
+    }
+    let drags = |shell: &mut Shell, name: &str| {
+        search(shell, name);
+        scope(shell, "Made for this campaign");
+        open_row(shell, &format!("{name} · "));
+        shell.drag_starts("Pin…")
+    };
+    assert!(!drags(&mut shell, "Cinder Wolf"));
+    std::fs::remove_file(by_hand).unwrap();
+    reload(&mut shell);
+    assert!(drags(&mut shell, MEMBER));
+
+    // An act of a row takes the creature of the row, not the open one.
+    search(&mut shell, "Vale");
+    open_row(&mut shell, "Brannoch Vale · ");
+    shell.click("id:library-search-clear");
+    let row = shell.target_starting("Captain Varra · ");
+    shell.right_click(&row);
+    shell.click(Query::menu("Start fight"));
     assert_eq!(shell.page(), Page::Run);
-    shell.expect_contains(BUILT_IN);
+    let enemies = shell.read_run(|run| {
+        let enemies = run.rows().iter().filter(|one| one.side != "party");
+        let names = enemies.map(|one| one.definition.name.clone());
+        names.collect::<Vec<_>>()
+    });
+    assert_eq!(enemies, [OWN]);
     library(&mut shell);
     expect(
         &mut shell,
@@ -1734,16 +1819,12 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
                 false => shell.right_click(&row),
                 true => shell.press("shift-f10"),
             }
-            assert_eq!(row_menu(&mut shell), acts, "{name}");
+            let mut items = menu_items(&mut shell, "Copy link");
+            items.retain(|item| item != "Copy link");
+            assert_eq!(items, acts, "{name}");
             shell.press("escape");
         }
-        for act in acts {
-            show_action(&mut shell, act);
-            shell.expect_target(act, "the reader has the act of the row");
-            if shell.read_window(crate::gui::kit::menu::any_open) {
-                shell.press("escape");
-            }
-        }
+        assert_eq!(reader_acts(&mut shell, acts), acts, "{name}");
     }
 
     // An act on a row that is not open.
@@ -1773,25 +1854,64 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
     for act in ["Copy to…", "Edit Markdown", "Delete entry"] {
         shell.right_click(&brannoch);
         shell.click(Query::menu(act));
-        shell.press("escape");
         assert!(shell.read_app(|app| app.copy_dialog.is_none()), "{act}");
         shell.expect_library_entry("Captain Varra");
         assert_eq!(shell.library_draft(), draft, "{act}");
+        shell.press("escape");
+    }
+    // The reader and the row say why an act waits.
+    shell.screen_reader();
+    let varra = row(&mut shell, "Captain Varra");
+    for (act, name, why) in [
+        (
+            "Start fight",
+            "Start a fight with Captain Varra",
+            SAVE_IT_FIRST,
+        ),
+        ("Copy to…", "Copy to…", SAVE_FIRST),
+        ("Make NPC note", "Make NPC note", SAVE_FIRST),
+    ] {
+        if shell.has_target(act) {
+            assert_eq!(shell.accessible("Button", name)["description"], why);
+        } else {
+            shell.click("id:library-more");
+            shell.accessible("MenuItem", &format!("{name}. {why}"));
+            shell.press("escape");
+        }
+        shell.right_click(&varra);
+        shell.accessible("MenuItem", &format!("{act}. {why}"));
+        shell.press("escape");
     }
     shell.click("Discard");
 
     // Each way to delete opens the next row, with the keyboard in the list.
-    let next = |shell: &mut Shell| {
+    let names = |shell: &mut Shell| {
         shell.read_app(|app| {
             let found = app.library.found().expect("the rows");
             let notes = &app.library.loaded.as_ref().expect("the notes").notes;
-            let names = found.notes().into_iter().map(|at| notes[at].name());
-            let mut after = names.skip_while(|name| *name != "Brannoch Vale");
-            after.nth(1).expect("a row after Brannoch Vale").to_owned()
+            let names = found
+                .notes()
+                .into_iter()
+                .map(|at| notes[at].name().to_owned());
+            names.collect::<Vec<_>>()
         })
     };
+    let has_keyboard = |shell: &mut Shell, name: &str| {
+        shell.expect_library_entry(name);
+        let rows = shell.read_root_window(|root, window, _| {
+            let (keys, library) = (&root.pages.library.keys, &root.app.library);
+            let count = library.found().map_or(0, |found| found.len());
+            keys.focused(window)
+                .then(|| (keys.active(count), library.selected_row()))
+        });
+        let (active, open) = rows.expect("the list has the keyboard");
+        assert!(open.is_some());
+        assert_eq!(active, open);
+    };
     for from_row in [true, false] {
-        let next = next(&mut shell);
+        let names = names(&mut shell);
+        let at = names.iter().position(|name| name == "Brannoch Vale");
+        let next = names[at.expect("Brannoch Vale") + 1].clone();
         match from_row {
             true => {
                 shell.right_click(&brannoch);
@@ -1800,11 +1920,11 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
             false => reader_action(&mut shell, "Delete entry"),
         }
         loaded(&mut shell);
-        shell.expect_library_entry(&next);
+        has_keyboard(&mut shell, &next);
         shell.press("down up");
         shell.expect_unclipped("Keyboard row");
         shell.press("enter");
-        shell.expect_library_entry(&next);
+        has_keyboard(&mut shell, &next);
         assert!(names_starting("Brannoch Vale · ").is_empty());
         if from_row {
             shell.press("alt-left");
@@ -1814,6 +1934,30 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
         loaded(&mut shell);
         shell.expect_library_entry("Brannoch Vale");
     }
+
+    // The last row gives the keyboard to the row before it, and the only row to the search.
+    let all = names(&mut shell);
+    let [.., before, last] = &all[..] else {
+        panic!("two rows: {all:?}")
+    };
+    shell.press("end enter");
+    has_keyboard(&mut shell, last);
+    reader_action(&mut shell, "Delete entry");
+    loaded(&mut shell);
+    has_keyboard(&mut shell, before);
+    shell.click(&format!("Undo delete {last}"));
+    loaded(&mut shell);
+    search(&mut shell, "Brannoch Vale");
+    assert_eq!(names(&mut shell), ["Brannoch Vale"]);
+    let only = row(&mut shell, "Brannoch Vale");
+    shell.right_click(&only);
+    shell.click(Query::menu("Delete entry"));
+    loaded(&mut shell);
+    assert_eq!(names(&mut shell).len(), 0);
+    shell.type_text("x");
+    assert_eq!(shell.library_search(), "Brannoch Valex");
+    shell.click("Undo delete Brannoch Vale");
+    loaded(&mut shell);
 
     // A menu that was open while the file changed acts on no other entry.
     let (target, path) = shell.read(|root| {
@@ -2433,6 +2577,8 @@ fn package_about() {
     scope(&mut shell, "Ashen Marches");
     shell.click("About Ashen Marches");
     shell.expect_library_entry("Ashen Marches");
+    let acts = "Edit Markdown · Use whole package now";
+    assert_eq!(acts_of(&mut shell, "Ashen Marches"), acts);
     shell.capture("package-about__01-package-about__1200x800");
     search(&mut shell, "cindr wolf");
     shell.expect_entry_after(

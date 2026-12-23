@@ -1307,6 +1307,9 @@ impl Library {
             }
             None => self.close_entry(),
         }
+        if let Some((_, found)) = &mut self.found {
+            Arc::make_mut(found).remove(at);
+        }
         self.wrote(root.clone());
         let label = format!("Undo delete {name}");
         self.did(

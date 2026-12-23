@@ -438,7 +438,13 @@ pub(crate) fn section_pins(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) ->
     };
     let issue = super::tiles::section::pin_issue(root, &section);
     let unreadable = root.app.screen.screen().is_err().then_some(UNREADABLE);
-    let whole = pin_button(root, root.app.lookup.current_id()?, "lookup-world-pin", cx)?;
+    let whole = pin_button(
+        root,
+        root.app.lookup.current_id()?,
+        None,
+        "lookup-world-pin",
+        cx,
+    )?;
     let hint = format!("Pin “{}” to the DM screen", section.heading);
     let button = kit::Button::quiet("lookup-pin-section", "Pin section…")
         .density(Density::Read)
@@ -478,22 +484,26 @@ pub(crate) fn pin_file(
     }
 }
 
+/// The button and its source to drag. `waits` is the reason of the page.
 pub(crate) fn pin_button(
     root: &SplatRoot,
     id: uuid::Uuid,
+    waits: Option<gpui::SharedString>,
     element: impl Into<ElementId>,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let (file, blocked) = pins(root, id)?;
+    let blocked = waits.or(blocked.map(Into::into));
     let index = root.app.lookup.index()?;
     let name = index.items[index.position(id)?].entry.name.clone();
     let target = file.clone();
+    let free = blocked.is_none();
     let button = pin_control(element)
         .blocked(blocked)
         .on_click(cx.listener(move |root, _, window, cx| pin_file(root, &target, window, cx)));
     let button = div().id(("drag-pin", id.as_u128() as u64)).child(button);
     let ghost = kit::drag::Ghost::new(icons::PIN, name);
-    let source = kit::drag::source(button, blocked.is_none().then_some((file, ghost)));
+    let source = kit::drag::source(button, free.then_some((file, ghost)));
     Some(source.into_any_element())
 }
 

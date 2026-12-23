@@ -66,7 +66,8 @@ fn fight(root: &SplatRoot, at: usize, draft: bool) -> Option<(Fight, String, Opt
     if draft {
         let builder = note.owner.editable() && app.encounters.builder_open();
         let (key, name) = app.encounters.library_destination().filter(|_| builder)?;
-        return Some((Fight::Draft(key), format!("Add to {name}"), unsaved));
+        let waits = unsaved.or_else(|| app.encounters.cannot_add_from_library(entry.id));
+        return Some((Fight::Draft(key), format!("Add to {name}"), waits));
     }
     let fight = crate::world::start_fight(&index.items[place], &index)?;
     Some(match app.encounters.run() {
@@ -137,7 +138,7 @@ pub(super) fn offers(root: &SplatRoot, at: usize) -> Vec<Offer> {
         offers.push(Offer::new(act, label, blocked).named(icon, name));
     }
     if let Some((_, blocked)) = placement::pins(root, entry.id) {
-        let pin = Offer::new(Act::Pin, placement::PIN, blocked);
+        let pin = Offer::new(Act::Pin, placement::PIN, one_file.or(blocked));
         offers.push(pin.named(icons::PIN, placement::PIN_NAME));
     }
     let campaign = matches!(note.owner, Owner::Campaign(_));
@@ -147,7 +148,8 @@ pub(super) fn offers(root: &SplatRoot, at: usize) -> Vec<Offer> {
         let open = Offer::new(Act::Encounters, "Open in Encounters", one_file.or(held));
         offers.push(open);
     }
-    if !["package", "campaign", "reference"].contains(&kind) {
+    let content = crate::lookup::is_content(entry);
+    if content {
         let nowhere = campaigns.modules().is_empty() && campaigns.all().is_empty();
         let nowhere = nowhere.then_some("Add a campaign or a package to copy entries into.");
         offers.push(Offer::new(Act::Copy, "Copy to…", nowhere.or(held)));
@@ -158,12 +160,18 @@ pub(super) fn offers(root: &SplatRoot, at: usize) -> Vec<Offer> {
             None => Some(NEEDS_CAMPAIGN),
             Some(_) => Some(NEEDS_COPY),
         };
-        offers.push(Offer::new(Act::NpcNote, "Make NPC note", waits.or(held)));
+        offers.push(Offer::new(
+            Act::NpcNote,
+            "Make NPC note",
+            waits.or(one_file).or(held),
+        ));
     }
     if let Some(label) = library.choose_label(at, campaigns) {
         offers.push(Offer::new(Act::Choose, label, held));
     }
-    offers.push(Offer::new(Act::Lookup, "Open in Lookup", one_file));
+    if content {
+        offers.push(Offer::new(Act::Lookup, "Open in Lookup", one_file));
+    }
     if campaigns.active_id().is_none() {
         offers.sort_by_key(|offer| offer.blocked.is_some());
     }
@@ -201,11 +209,11 @@ pub(super) fn run(
         let mut offers = offers(root, at).into_iter();
         Some((at, offers.find(|offer| offer.act == act)?))
     });
-    let (at, why) = match offer {
-        Some((at, offer)) => (at, offer.blocked),
-        None => (0, Some("This entry changed. Open its menu again.".into())),
+    let Some((at, offer)) = offer else {
+        let why = "This entry changed. Open its menu again.";
+        return root.app.library.report_error(why.into());
     };
-    if let Some(why) = why {
+    if let Some(why) = offer.blocked {
         return root.app.library.report_error(why.into());
     }
     let library = &mut root.app.library;
@@ -246,9 +254,8 @@ pub(super) fn run(
                 root.app.open_library_file(&file);
             }
         }
-        // The keyboard goes on in the list, at the entry that opens in its place.
         Act::Delete => match library.delete(at) {
-            Ok(()) => root.pages.library.keys.focus(window, cx),
+            Ok(()) => root.pages.library.to_list = true,
             Err(why) => library.report_error(why),
         },
     }

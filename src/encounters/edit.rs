@@ -58,6 +58,13 @@ pub(super) fn index(rows: &[Row], key: &str) -> Option<usize> {
     rows.iter().position(|row| row.key == key)
 }
 
+fn new_row(table: Table, id: Uuid, party: bool) -> Row {
+    match table {
+        Table::Roster => Row::slot(id, if party { "party" } else { "enemies" }),
+        Table::Group(_) => Row::member(id),
+    }
+}
+
 impl Encounters {
     pub fn all_groups(&self) -> impl Iterator<Item = &Doc<Team>> {
         self.open.groups()
@@ -480,10 +487,7 @@ impl Encounters {
         }
         let (name, party) = (creature.name.clone(), creature.party);
         let (stat, more) = (creature.stat, creature.can_repeat() && !separate);
-        let mut row = match table {
-            Table::Roster => Row::slot(stat.unwrap_or(id), if party { "party" } else { "enemies" }),
-            Table::Group(_) => Row::member(stat.unwrap_or(id)),
-        };
+        let mut row = new_row(table, stat.unwrap_or(id), party);
         if stat.is_some() {
             row.overrides.insert("name".into(), name.as_str().into());
         }
@@ -499,10 +503,9 @@ impl Encounters {
 
     /// Add a creature that the last read of the campaign may not hold yet.
     pub(super) fn add_new(&mut self, table: Table, id: Uuid, name: &str) {
-        let row = match table {
-            Table::Roster => Row::slot(id, "enemies"),
-            Table::Group(_) => Row::member(id),
-        };
+        let read = self.snapshot.as_ref().and_then(|all| all.creature(id));
+        let party = read.is_some_and(|creature| creature.party);
+        let row = new_row(table, id, party);
         self.put(table, row, name, true);
     }
 

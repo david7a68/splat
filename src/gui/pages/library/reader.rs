@@ -111,14 +111,15 @@ fn tool(
     let button = kit::Button::quiet(id, offer.label).density(Density::Read);
     let button = offer.icon.into_iter().fold(button, kit::Button::icon);
     let width = button.width(window) + S;
-    let button = button.name(offer.name).blocked(offer.blocked);
+    let button = button.name(offer.name).blocked(offer.blocked.clone());
     let pin = root
         .app
         .library
         .open_note()
         .and_then(|note| note.entry.as_ref());
     let pin = pin.filter(|_| act == Act::Pin);
-    let pin = pin.and_then(|entry| placement::pin_button(root, entry.id, "library-pin", cx));
+    let pin = pin
+        .and_then(|entry| placement::pin_button(root, entry.id, offer.blocked, "library-pin", cx));
     let button = pin.unwrap_or_else(|| {
         let button = button.on_click(move |event, window, cx| press(event, window, cx));
         button.into_any_element()
