@@ -1206,29 +1206,38 @@ pub(super) fn patch_parsed(
             continue;
         }
         if *key == "splat_packages" {
-            let wanted = value
+            let mut wanted: Vec<_> = value
                 .as_ref()
                 .and_then(Value::as_sequence)
                 .into_iter()
-                .flatten();
-            let mut positions = Vec::new();
-            let mut tasks = PackageChoices::read(&after);
+                .flatten()
+                .enumerate()
+                .collect();
+            let mut positions = vec![usize::MAX; wanted.len()];
+            let mut tasks = task_lines(&after, Some(&mut Vec::new()));
+            // An unchecked namesake must not take a choice from an existing task.
+            tasks.sort_by_key(|task| (task.id.is_empty(), !task.enabled));
             let mut patches = Vec::new();
-            let mut added = String::new();
-            for package in wanted {
-                let id = Uuid::parse_str(words(&package["package"], "id")).ok();
-                let name = package["package"]["link"]
-                    .as_str()
-                    .unwrap_or_else(|| words(package, "name"));
-                let Some(task) = tasks.take(id, name) else {
-                    positions.push(usize::MAX);
-                    added.push_str(&package_markdown(package)?);
+            for task in tasks {
+                let selected = wanted
+                    .iter()
+                    .position(|(_, p)| {
+                        if task.id.is_empty() {
+                            words(p, "name") == task.name
+                                || words(&p["package"], "link") == task.name
+                        } else {
+                            words(&p["package"], "id") == task.id
+                        }
+                    })
+                    .map(|at| wanted.remove(at));
+                if task.enabled != selected.is_some() {
+                    let tick = if task.enabled { " " } else { "x" };
+                    patches.push((task.tick..task.tick + 1, tick.to_owned()));
+                }
+                let Some((index, package)) = selected else {
                     continue;
                 };
-                if !task.enabled {
-                    patches.push((task.tick..task.tick + 1, "x".to_owned()));
-                }
-                positions.push(task.tick);
+                positions[index] = task.tick;
                 let id = words(&package["package"], "id");
                 if task.id.is_empty() && !id.is_empty() {
                     let at = task.label.end;
@@ -1247,11 +1256,12 @@ pub(super) fn patch_parsed(
                     patches.push((range, only_line(package)));
                 }
             }
-            for task in tasks.0.into_iter().filter(|task| task.enabled) {
-                patches.push((task.tick..task.tick + 1, " ".to_owned()));
-            }
             apply(&mut after, patches);
-            if !added.is_empty() {
+            if !wanted.is_empty() {
+                let mut added = String::new();
+                for (_, package) in wanted {
+                    added.push_str(&package_markdown(package)?);
+                }
                 after.insert_str(package_list_end(&after), &added);
             }
             if let Some(order) = package_order.as_deref_mut()
@@ -1380,14 +1390,6 @@ fn visible_target(raw: &str) -> &str {
     raw.split_once("](splat:")
         .and_then(|(_, tail)| tail.strip_suffix(')'))
         .unwrap_or(raw)
-}
-
-/// The DM can edit the visible destination without updating its ID comment.
-pub fn only_target(raw: &str) -> &str {
-    match raw.strip_prefix("[[").and_then(|s| s.strip_suffix("]]")) {
-        Some(inside) => super::links::Inside::of(inside).target,
-        None => visible_target(raw),
-    }
 }
 
 fn resolve_reference(reference: &Value, entries: &formats::Readable) -> Result<Uuid, String> {
@@ -1845,90 +1847,6 @@ pub struct PackageTask {
     selection: Value,
     tick: usize,
     label: std::ops::Range<usize>,
-}
-
-/// Exact task and Only lines. An earlier draft has an empty object here.
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
-pub struct RetainedTasks {
-    unchecked: Option<Vec<String>>,
-    enabled: Option<Vec<String>>,
-}
-
-impl RetainedTasks {
-    pub fn read(text: &str) -> Self {
-        let mut unchecked = Vec::new();
-        let mut enabled = Vec::new();
-        for task in package_tasks(text) {
-            let words = task.lines.into_iter().map(|line| &text[line]).collect();
-            if task.enabled {
-                enabled.push(words);
-            } else {
-                unchecked.push(words);
-            }
-        }
-        Self {
-            unchecked: Some(unchecked),
-            enabled: Some(enabled),
-        }
-    }
-
-    pub fn changed(&self, now: &Self) -> bool {
-        self.unchecked.is_some() && self.unchecked != now.unchecked
-    }
-
-    pub fn changed_task(&self, now: &Self, id: Option<Uuid>, name: &str) -> bool {
-        self.enabled.is_some() && self.matching(id, name).ne(now.matching(id, name))
-    }
-
-    fn matching<'a>(&'a self, id: Option<Uuid>, name: &'a str) -> impl Iterator<Item = &'a str> {
-        let lines = self.enabled.iter().chain(&self.unchecked).flatten();
-        lines.filter_map(move |words| {
-            let (_, label, key) = package_task(words.lines().next()?.trim_start()).ok()?;
-            same_package(key, label, id, name).then_some(words.as_str())
-        })
-    }
-
-    /// Undo may not choose between a task with an ID and another with its name.
-    pub fn task(&self, id: Option<Uuid>, name: &str) -> Result<Option<String>, String> {
-        let mut matches = self.matching(id, name);
-        let first = matches.next();
-        if matches.next().is_some() {
-            return Err(format!("Campaign.md has two tasks for “{name}”. Keep one."));
-        }
-        Ok(first.map(str::to_owned))
-    }
-}
-
-fn same_package(key: &str, label: &str, id: Option<Uuid>, name: &str) -> bool {
-    if key.is_empty() {
-        label == name
-    } else {
-        id.is_some() && Uuid::parse_str(key).ok() == id
-    }
-}
-
-/// Match a choice to one task, including the Only line left behind by Clear.
-pub struct PackageChoices(Vec<PackageTask>);
-
-impl PackageChoices {
-    pub fn read(text: &str) -> Self {
-        Self(task_lines(text, Some(&mut Vec::new())))
-    }
-
-    fn take(&mut self, id: Option<Uuid>, name: &str) -> Option<PackageTask> {
-        let matches = |task: &PackageTask| same_package(&task.id, &task.name, id, name);
-        let (index, _) = self
-            .0
-            .iter()
-            .enumerate()
-            .filter(|(_, task)| matches(task))
-            .min_by_key(|(_, task)| (task.id.is_empty(), !task.enabled))?;
-        Some(self.0.remove(index))
-    }
-
-    pub fn selection(&mut self, id: Option<Uuid>, name: &str) -> Option<Value> {
-        Some(self.take(id, name)?.selection)
-    }
 }
 
 pub fn package_tasks(text: &str) -> Vec<PackageTask> {

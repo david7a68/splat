@@ -2135,25 +2135,6 @@ impl CampaignDocument {
         self.unresolved = named.into_iter().map(|s| (double(&s), s)).collect();
     }
 
-    fn kept_name(&self, choice: &PackageSelection) -> Option<&String> {
-        self.keep_by_name.get(&choice.package.id?)
-    }
-
-    pub fn task_selection(
-        &self,
-        tasks: &mut content::list_formats::PackageChoices,
-        choice: &PackageSelection,
-    ) -> Option<Selection> {
-        let task = match self.kept_name(choice) {
-            Some(name) => tasks.selection(None, name),
-            None => tasks.selection(
-                choice.package.id,
-                choice.name.as_deref().unwrap_or_default(),
-            ),
-        }?;
-        serde_yaml_ng::from_value(task).ok()
-    }
-
     fn package_edit(
         &self,
         selections: &[PackageSelection],
@@ -2169,7 +2150,7 @@ impl CampaignDocument {
             .collect();
         let packages = choices
             .map(|choice| {
-                let Some(name) = self.kept_name(choice) else {
+                let Some(name) = choice.package.id.and_then(|id| self.keep_by_name.get(&id)) else {
                     return serde_yaml_ng::to_value(choice);
                 };
                 let mut named = choice.clone();
