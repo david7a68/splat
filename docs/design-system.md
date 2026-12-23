@@ -918,6 +918,12 @@ A step that fails leaves the key order.
 Keep the reason with the result and its Undo until dismissed. Check the object, dependencies and drafts
 before writing. Keep later words. An action with no Undo asks first.
 
+For a note, compare what the act wrote with the note before the act and the note now.
+Keep separate edits, down to words on the same line of prose. Treat a property line as a unit.
+If the edits overlap or the place is unclear, leave the note alone and say why.
+Use `file_act::put_back` to prepare the text. Check every file before writing the batch.
+For a whole file, `FileAct::swap` checks its current bytes or absence in each direction.
+
 **Ctrl+Z** takes back the latest action across all pages. **Ctrl+Shift+Z** puts it back. A new action
 ends Redo. If its page or panel is hidden, the first press names the action and page. Press again
 to act. A plan shows the steps of its own session. Other input cancels this choice. Holding the key
@@ -2874,9 +2880,9 @@ not made and awards that are not known. The plan shows the session's XP so far. 
 blocks the act.
 
 **Results.** Each act on the plan leaves one result in the plan's footer, with an Undo that names it. An act on
-the note reads the file first, saves the DM's words, and changes one fragment. Its Undo works while the note
-holds the words that the act left; the next act on the same note ends it. When a line changed since the row was
-drawn, the act changes nothing and says so.
+the note reads the file first, saves the DM's words, and changes one fragment. The latest act has the
+button. The keys reach earlier acts on the same note. Undo and Redo keep later edits to other words.
+When a line changed since the row was drawn, the act changes nothing and says so.
 
 ### Party bar
 

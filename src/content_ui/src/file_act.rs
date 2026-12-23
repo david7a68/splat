@@ -3,6 +3,8 @@ use crate::file_batch::{self, FileAct, Written};
 use crate::library::{ReadOnly, note_path};
 use crate::note_draft::not_saved_because;
 use splat_content::content::Entry;
+use std::collections::HashSet;
+use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -53,6 +55,124 @@ impl WriteUndo {
 
     pub fn restore_session(&self) -> Result<(), String> {
         restore(self, None, self.path()).map_err(|error| error.words(self.path()))
+    }
+}
+
+/// Prepare one Markdown file without writing it. The caller checks the note's
+/// identity and its drafts, then writes against `now` with the rest of the act.
+pub fn put_back(before: &str, after: &str, now: &str) -> Option<String> {
+    if now == after {
+        return Some(before.to_owned());
+    }
+    let parts =
+        [before, after, now].map(|text| splat_content::split_note(text).unwrap_or(("", text)));
+    let (head, body) = put_back_parts(parts)?;
+    Some(head + &body)
+}
+
+/// The note before the act, as the act left it, and now. A property line goes together.
+/// In the body two changes can share a line if they touch different words.
+pub(crate) fn put_back_parts(parts: [(&str, &str); 3]) -> Option<(String, String)> {
+    let head = restore_part(parts.map(|(head, _)| head), false)?;
+    let body = restore_part(parts.map(|(_, body)| body), true)?;
+    Some((head, body))
+}
+
+fn restore_part(texts: [&str; 3], body: bool) -> Option<String> {
+    let texts = texts.map(splat_content::normalise_line_endings);
+    let [before, after, now] = texts.each_ref().map(|text| text.as_ref());
+    if after == now {
+        return Some(before.to_owned());
+    }
+    if before == after {
+        return Some(now.to_owned());
+    }
+    merge(
+        [before, after, now].map(|text| text.split_inclusive('\n').collect()),
+        body,
+    )
+}
+
+fn edits<'a>(after: &[&str], to: &'a [&'a str]) -> Vec<(Range<usize>, &'a [&'a str])> {
+    crate::note_editor::history::diff(after, to)
+        .into_iter()
+        .filter(|op| op.tag() != similar::DiffTag::Equal)
+        .map(|op| (op.old_range(), &to[op.new_range()]))
+        .collect()
+}
+
+/// Walk both sets of edits in their common coordinates. Spaces and line breaks
+/// are tokens too, so a join never invents or drops spacing.
+fn merge([before, after, now]: [Vec<&str>; 3], refine: bool) -> Option<String> {
+    let back = edits(&after, &before);
+    let later = edits(&after, &now);
+    // A repeated line can make a diff put a removal at the wrong copy, or restore a
+    // line the DM has already put back elsewhere.
+    let mut touched = HashSet::new();
+    for (range, new) in &later {
+        touched.extend(after[range.clone()].iter().chain(*new).copied());
+        if range.is_empty()
+            && let (Some(left), Some(right)) =
+                (after[..range.start].last(), after[range.start..].first())
+            && left == right
+        {
+            touched.insert(*left);
+        }
+    }
+    let mut later = later.into_iter().peekable();
+    let mut out = String::new();
+    let mut at = 0;
+    for (range, old) in back {
+        while let Some((other, new)) =
+            later.next_if(|(other, _)| other.end <= range.start && *other != range)
+        {
+            out.extend(after[at..other.start].iter().copied());
+            out.extend(new.iter().copied());
+            at = other.end;
+        }
+        out.extend(after[at..range.start].iter().copied());
+        if let Some((other, new)) = later.peek()
+            && (other.start < range.end || *other == range)
+        {
+            if !refine || *other != range || range.len() != 1 || old.len() != 1 || new.len() != 1 {
+                return None;
+            }
+            let words =
+                [old[0], after[range.start], new[0]].map(similar::DiffableStr::tokenize_words);
+            out.push_str(&merge(words, false)?);
+            later.next();
+        } else {
+            let mut changed = after[range.clone()].iter().chain(old);
+            if changed.any(|part| !part.trim().is_empty() && touched.contains(part)) {
+                return None;
+            }
+            out.extend(old.iter().copied());
+        }
+        at = range.end;
+    }
+    for (other, new) in later {
+        out.extend(after[at..other.start].iter().copied());
+        out.extend(new.iter().copied());
+        at = other.end;
+    }
+    out.extend(after[at..].iter().copied());
+    Some(out)
+}
+
+#[test]
+fn a_patch_keeps_other_words_and_refuses_an_unclear_place() {
+    let before = "Meet Bram\n";
+    let after = "Meet [[Bram]]\n";
+    let now = "Seek  [[Bram]]\there\n";
+    let back = put_back(before, after, now).unwrap();
+    assert_eq!(back, "Seek  Bram\there\n");
+    for (before, after, now) in [
+        (before, after, "Meet [[Rook]]\n"),
+        ("one\n", "one\none\n", "one\ntwo\none\n"),
+        ("one\ntwo\n", "one\n", "one\nthree\n"),
+        ("one\ntwo\n", "one\n", "two\none\n"),
+    ] {
+        assert_eq!(put_back(before, after, now), None, "{now}");
     }
 }
 

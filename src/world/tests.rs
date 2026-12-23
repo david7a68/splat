@@ -280,16 +280,16 @@ fn every_write_keeps_the_words_of_others_and_undo_gives_back_the_exact_bytes() {
             "{name}: only the change goes"
         );
 
-        // Words from outside after the act refuse its Undo. The act keeps its line until the
-        // files are read again, and then ends.
+        // A later paragraph stays through both directions of the change.
         write(&mut desk);
-        let later = desk.read(HOB) + "From another machine.\n";
+        let added = "From another machine.\n";
+        let later = desk.read(HOB) + added;
         desk.put(HOB, &later);
-        let why = desk.undo().unwrap_err();
-        assert!(why.contains("changed"), "{name}: {why}");
+        desk.undo().unwrap();
+        assert_eq!(desk.read(HOB), back + added, "{name}");
+        let ticket = desk.reader.acts.next(false).unwrap().0;
+        design::acts::travel(&mut desk.reader, |reader| &mut reader.acts, ticket, true);
         assert_eq!(desk.read(HOB), later, "{name}");
-        desk.load();
-        assert_eq!(desk.undo().unwrap_err(), "No Undo.", "{name}");
 
         // A file that cannot be read, or is gone, is not written and not made again.
         for broken in [Some("---\nsplat_schema: 2\nsplat_id: [\n---\n"), None] {
@@ -319,7 +319,7 @@ fn every_write_keeps_the_words_of_others_and_undo_gives_back_the_exact_bytes() {
 }
 
 #[test]
-fn a_change_belongs_to_its_campaign_and_the_last_one_has_the_undo() {
+fn a_change_belongs_to_its_campaign_and_the_last_one_has_the_undo_button() {
     let mut desk = Desk::hob(&NEAR);
     WRITES[0].1(&mut desk);
     let first = desk.read(HOB);
@@ -329,6 +329,19 @@ fn a_change_belongs_to_its_campaign_and_the_last_one_has_the_undo() {
     desk.undo().unwrap();
     assert_eq!(desk.read(HOB), first, "Undo takes back the last act only");
     assert_eq!(desk.undo().unwrap_err(), "No Undo.");
+
+    // A sync changes the same property that an older step would replace.
+    let changed = first.replace("missing", "wounded");
+    desk.put(HOB, &changed);
+    let travel = |desk: &mut Desk| {
+        let id = desk.reader.acts.next(false).unwrap().0;
+        design::acts::travel(&mut desk.reader, |reader| &mut reader.acts, id, true)
+    };
+    // Undo the button press, then take back the place change again.
+    travel(&mut desk);
+    travel(&mut desk);
+    assert!(travel(&mut desk).unwrap().contains(HOB));
+    assert_eq!(desk.read(HOB), changed);
 
     WRITES[1].1(&mut desk);
     let written = desk.read(HOB);

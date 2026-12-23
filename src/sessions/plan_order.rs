@@ -1,7 +1,7 @@
 //! The order of the plan's rows: keys, the menu and a drag move a row through one function. An
 //! event moves in the Timeline's order. An item of the note moves whole, with the lines nested
 //! under it, and no other byte changes.
-use super::{Sessions, files, plan::Rows};
+use super::{Sessions, plan::Rows};
 use crate::{sessions::ActFault, timeline::Book};
 use std::{collections::HashMap, fmt, ops::Range, rc::Rc};
 use uuid::Uuid;
@@ -149,7 +149,7 @@ impl Sessions {
         let moved = order.remove(from);
         order.insert(to, moved);
         let items: Vec<_> = items.into_iter().map(|(_, item)| item).collect();
-        let wrote = self
+        let mut wrote = self
             .write_note(session, |body| {
                 reorder(body, &items, &order).ok_or(ActFault::LineChanged)
             })
@@ -158,15 +158,18 @@ impl Sessions {
         let ids = order[..=to].iter().map(|at| items[*at].id(&mut seen));
         let now = ids.last().ok_or(CHANGED)?;
         let way = if to < from { "up" } else { "down" };
-        let (key, before) = (session.to_string(), row.clone());
-        self.keep_left(&key, files::Left::Act(wrote));
-        self.acts.done(
+        let (mut focus, mut next) = (row.clone(), now.clone());
+        self.left().remove(&session.to_string());
+        self.acts.swap(
             session,
             format!("Moved “{name}” {way}."),
             format!("Undo move {name}"),
             move |sessions| {
-                sessions.undo_left(&key)?;
-                sessions.plan_row_focus = Some(before.clone());
+                sessions.swap_note(&mut wrote)?;
+                if sessions.selected == Some(session) {
+                    sessions.plan_row_focus = Some(focus.clone());
+                }
+                std::mem::swap(&mut focus, &mut next);
                 Ok(())
             },
         );

@@ -56,6 +56,11 @@ fn parts(text: &str, filler: fn(char) -> bool) -> Vec<&str> {
         .collect()
 }
 
+pub(crate) fn diff(a: &[&str], b: &[&str]) -> Vec<similar::DiffOp> {
+    let deadline = Some(Instant::now() + Duration::from_millis(100));
+    similar::capture_diff_slices_deadline(similar::Algorithm::Myers, a, b, deadline)
+}
+
 /// The ranges where two texts differ, by their parts.
 fn hunks(old: &str, new: &str, filler: fn(char) -> bool) -> Vec<[Range<usize>; 2]> {
     let (a, b) = (parts(old, filler), parts(new, filler));
@@ -63,9 +68,6 @@ fn hunks(old: &str, new: &str, filler: fn(char) -> bool) -> Vec<[Range<usize>; 2
         let keys = parts.iter().map(|part| part.trim_end_matches(filler));
         keys.collect::<Vec<_>>()
     });
-    let deadline = Some(Instant::now() + Duration::from_millis(100));
-    let myers = similar::Algorithm::Myers;
-    let ops = similar::capture_diff_slices_deadline(myers, &keys[0], &keys[1], deadline);
     let (mut was, mut now) = (0..0, 0..0);
     let mut hunks: Vec<[Range<usize>; 2]> = Vec::new();
     let mut step = |old: &[&str], new: &[&str]| {
@@ -80,7 +82,7 @@ fn hunks(old: &str, new: &str, filler: fn(char) -> bool) -> Vec<[Range<usize>; 2
             _ => hunks.push([was.clone(), now.clone()]),
         }
     };
-    for op in ops {
+    for op in diff(&keys[0], &keys[1]) {
         let (old, new) = (&a[op.old_range()], &b[op.new_range()]);
         if op.tag() == similar::DiffTag::Equal {
             let pairs = old.chunks(1).zip(new.chunks(1));

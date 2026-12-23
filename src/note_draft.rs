@@ -191,12 +191,6 @@ pub struct ActUndo {
     after: (String, String),
 }
 
-impl ActUndo {
-    pub fn after(&self) -> &str {
-        &self.after.1
-    }
-}
-
 #[derive(Clone)]
 pub struct FileDraft<F: NoteFile> {
     pub path: PathBuf,
@@ -647,18 +641,22 @@ impl<F: NoteFile> FileDraft<F> {
         }
     }
 
-    pub fn left_by(&self, act: &ActUndo) -> bool {
-        let same_head = || {
-            normalise_line_endings(&self.head).trim_end()
-                == normalise_line_endings(&act.after.0).trim_end()
-        };
-        self.body.same_words(&act.after.1) && same_head()
-    }
-
-    /// Put back what an act changed, while the note is as the act left it. The Undo of this Undo.
+    /// Put back just this act. The returned act can put it forward again.
     pub fn undo_act(&mut self, act: &ActUndo) -> Option<ActUndo> {
-        self.left_by(act)
-            .then(|| self.act(Some(act.before.0.clone()), &act.before.1, false))
+        let (head, words) = file_act::put_back_parts([
+            (&act.before.0, &act.before.1),
+            (&act.after.0, &act.after.1),
+            (&self.head, self.body.as_str()),
+        ])?;
+        if let Some(owner) = self.owner
+            && self
+                .file
+                .note_id(&self.path, &self.file.join(&head, &words))
+                != Some(owner)
+        {
+            return None;
+        }
+        Some(self.act(Some(head), &words, false))
     }
 
     pub fn recreate(&mut self, owner: Option<Uuid>, head: &str) -> Result<(), Refusal> {
@@ -812,5 +810,15 @@ mod tests {
         assert_eq!(draft.body.as_str(), "Three");
         assert!(draft.undo_act(&second).is_some() && draft.undo_act(&first).is_some());
         assert_eq!(draft.body.as_str(), "One");
+
+        let mut draft =
+            Draft::of_text(Path::new("Road.md"), Plain, None, "Find the map.\n".into()).unwrap();
+        let link = draft.act(None, "Find the [[map]].\n", false);
+        typed(&mut draft, "Seek  the [[map]].\n");
+        let redo = draft.undo_act(&link).unwrap();
+        assert_eq!(draft.body.as_str(), "Seek  the map.\n");
+        typed(&mut draft, "Seek  the map.\nAt dawn.\n");
+        draft.undo_act(&redo).unwrap();
+        assert_eq!(draft.body.as_str(), "Seek  the [[map]].\nAt dawn.\n");
     }
 }

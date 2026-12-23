@@ -11,7 +11,6 @@ const FILES_CHANGED: &str =
 const CHANGED_SINCE: &str = "The note changed after this. Nothing was put back.";
 
 pub(super) enum Left {
-    Act(NoteUndo),
     Dropped,
     Overwrote(WriteUndo),
 }
@@ -19,7 +18,6 @@ pub(super) enum Left {
 impl Left {
     fn live(&self, draft: &Draft) -> bool {
         match self {
-            Self::Act(undo) => undo.live(draft),
             Self::Dropped => draft.dropped.is_some(),
             Self::Overwrote(write) => {
                 !draft.unsaved() && draft.file_text() == Some(write.written())
@@ -29,10 +27,6 @@ impl Left {
 
     fn undo(&self, draft: &mut Draft) -> Result<(), String> {
         match self {
-            Self::Act(undo) => undo.undo(draft).map_err(|fault| match fault {
-                ActFault::LineChanged => CHANGED_SINCE.to_owned(),
-                fault => format!("{} Nothing was put back.", fault.words()),
-            }),
             Self::Dropped if draft.dropped.is_some() => {
                 draft.undo_dropped();
                 Ok(())
@@ -117,17 +111,17 @@ impl Sessions {
         self.draft.as_mut().filter(|_| open)
     }
 
-    pub(super) fn keep_left(&mut self, key: &str, left: Left) {
+    fn keep_left(&mut self, key: &str, left: Left) {
         let revision = self.draft_for(key).map(|draft| draft.revision());
         self.left()
             .insert(key.to_owned(), (left, revision.unwrap_or_default()));
     }
 
-    fn left(&mut self) -> &mut HashMap<String, (Left, u64)> {
+    pub(super) fn left(&mut self) -> &mut HashMap<String, (Left, u64)> {
         self.left.entry(self.campaign_id()).or_default()
     }
 
-    pub(super) fn undo_left(&mut self, key: &str) -> Result<(), String> {
+    fn undo_left(&mut self, key: &str) -> Result<(), String> {
         let (left, seen) = self.left().remove(key).ok_or(CHANGED_SINCE)?;
         let undone = match self.draft_for(key) {
             Some(draft) => left.undo(draft),
@@ -139,16 +133,11 @@ impl Sessions {
         undone
     }
 
-    pub(super) fn left_moved(&mut self, id: Uuid, from: &Path, to: &Path) {
-        if let Some((Left::Act(undo), _)) = self.left().get_mut(&id.to_string()) {
-            undo.moved(from, to);
-        }
-    }
-
-    pub(super) fn note_done(&mut self, words: String, undo: String, act: NoteUndo) {
-        if let Some(id) = self.selected {
-            self.left_done(id.to_string(), Some(id), words, undo, Left::Act(act));
-        }
+    pub(super) fn note_done(&mut self, words: String, undo: String, mut act: NoteUndo) {
+        let id = act.note;
+        self.left().remove(&id.to_string());
+        self.acts
+            .swap(id, words, undo, move |s| s.swap_note(&mut act));
     }
 
     fn left_done(

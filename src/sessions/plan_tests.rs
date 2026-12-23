@@ -274,6 +274,7 @@ fn undo_follows_a_moved_note_and_not_a_copy() {
             continue;
         }
         page.it.select(Some(page.notes[1].id));
+        let before_other = page.file(1);
         page.it.remove_row(&rows.list[0]);
         let other = page.file(1);
         assert!(!other.contains("- [[Bridge]]"));
@@ -285,8 +286,8 @@ fn undo_follows_a_moved_note_and_not_a_copy() {
         page.it.select(Some(page.notes[1].id));
         let outside = format!("{other}Edited outside.\n");
         page.write(1, &outside);
-        assert!(page.undo("Removed “").is_some());
-        assert_eq!(page.file(1), outside);
+        assert_eq!(page.undo("Removed “"), None);
+        assert_eq!(page.file(1), before_other + "Edited outside.\n");
     }
 }
 
@@ -472,8 +473,8 @@ fn a_check_plans_into_its_session_and_the_open_one_stays() {
     road.plan("Shrine").unwrap();
     let outside = road.page.file(0) + "Outside.\n";
     road.page.write(0, &outside);
-    assert!(road.page.undo("to the plan").is_some());
-    assert_eq!(road.page.file(0), outside);
+    assert_eq!(road.page.undo("to the plan"), None);
+    assert_eq!(road.page.file(0), format!("{before}Outside.\n"));
 
     // Its session is open and holds words that are not saved: both are written.
     road.page.write(0, &before);

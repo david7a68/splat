@@ -341,7 +341,7 @@ fn focus_row(shell: &mut Shell, row: &RowId) -> gpui::FocusHandle {
 }
 
 /// The rows change their order by keys, by the menu and by a drag. A move writes only the lines
-/// of its item, and its Undo puts back the bytes while the file holds what the move wrote.
+/// of its item. Undo keeps edits to the rest of the note.
 #[test]
 fn plan_rows_change_their_order() {
     let mut shell = Shell::sized("session-plan-add", Seed::Campaign, 960.0, 1080.0);
@@ -395,11 +395,15 @@ fn plan_rows_change_their_order() {
     let back = shell.read(|root| root.pages.sessions.plan.row_focus[&dusk].clone());
     assert!(shell.update(move |_, window, _| back.is_focused(window)));
 
-    // A later act on the note ends the Undo before it.
+    // The button names the latest change. The keyboard reaches both moves.
     focus_row(shell, &dusk);
     shell.press("alt-up");
     shell.click_through(&["More actions for Meet the ferryman", "Move down"]);
-    shell.expect_no_target(MOVE_DUSK, "one Undo for one note");
+    shell.expect_no_target(MOVE_DUSK, "one result for one note");
+    shell.press("ctrl-z ctrl-z");
+    assert_eq!(read(), start);
+    shell.press("ctrl-shift-z ctrl-shift-z");
+    assert_eq!(read(), order([DAWN, FERRY, DUSK, BRIDGE]));
     shell.click("Undo move Meet the ferryman");
     let moved = order([FERRY, DAWN, DUSK, BRIDGE]);
     assert_eq!(read(), moved);
@@ -410,18 +414,18 @@ fn plan_rows_change_their_order() {
     shell.click("Undo remove Cross the ford · 2 of 2");
     assert_eq!(read(), moved);
 
-    // An outside order with the same rows stays, and ends the Undo.
+    // A sync moves another row. Only the move of the ferryman goes back.
     shell.click_through(&["More actions for Meet the ferryman", "Move down"]);
     let synced = order([DAWN, FERRY, BRIDGE, DUSK]);
     fs::write(&path, &synced).unwrap();
     check_files(shell);
-    shell.expect_no_target("Undo move Meet the ferryman", "the note changed since");
-    assert_eq!(read(), synced);
+    shell.click("Undo move Meet the ferryman");
+    assert_eq!(read(), start);
     fs::write(&path, &start).unwrap();
     check_files(shell);
 
     // A move that the disk refused is written by the next save: at a switch or `Try to save
-    // again`. Its Undo still works. Words typed after it end the Undo.
+    // again`. Its Undo keeps words typed after the move.
     for later in ["switch", "retry", "typed"] {
         fail_writes(shell, true);
         focus_row(shell, &dusk);
@@ -439,7 +443,9 @@ fn plan_rows_change_their_order() {
                 set_note(shell, &typed);
                 flush(shell);
                 assert!(read().contains("Typed after the move."));
-                shell.expect_no_target(MOVE_DUSK, "the note changed since");
+                shell.click(MOVE_DUSK);
+                assert_eq!(read(), format!("{start}Typed after the move.\n"));
+                shell.capture("session-plan-add__02-kept-typing__960x1080");
                 continue;
             }
         }

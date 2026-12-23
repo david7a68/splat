@@ -411,6 +411,10 @@ impl<B: FileBytes, A: FileBytes> FileAct<B, A> {
         if let Some(at) = self.receipts.iter().position(Receipt::ended) {
             return Err(Refusal::Changed.words(&self.files[at].path));
         }
+        self.write_back()
+    }
+
+    fn write_back(&self) -> Result<(), String> {
         let back: Vec<_> = self
             .files
             .iter()
@@ -422,6 +426,20 @@ impl<B: FileBytes, A: FileBytes> FileAct<B, A> {
             })
             .collect();
         apply(&back)
+    }
+}
+
+impl<T: FileBytes> FileAct<T, T> {
+    /// Undo or redo the whole change. Only the bytes (or absence) at each path
+    /// decide whether it is safe. Receipts tell readers when to look again.
+    pub fn swap(&mut self) -> Result<(), String> {
+        self.write_back()?;
+        self.files.reverse();
+        for file in &mut self.files {
+            std::mem::swap(&mut file.before, &mut file.after);
+        }
+        *self = Self::completed(std::mem::take(&mut self.files));
+        Ok(())
     }
 }
 
@@ -698,8 +716,22 @@ mod tests {
         assert!(!initial.superseded(), "a refused batch ends no older Undo");
         initial.undo().unwrap();
         assert!(!first.exists());
-        FileAct::write(vec![Change::text(first.clone(), None, Some("one"))]).unwrap();
+        let mut a = FileAct::write(vec![Change::text(first.clone(), None, Some("one"))]).unwrap();
         assert!(initial.superseded() && initial.undo().is_err());
+        let mut b = FileAct::write(vec![changes[0].clone()]).unwrap();
+        let read = || fs::read_to_string(&first).ok();
+        for (step, expected) in [
+            (1, Some("one")),
+            (0, None),
+            (0, Some("one")),
+            (1, Some("new one")),
+        ] {
+            [&mut a, &mut b][step].swap().unwrap();
+            assert_eq!(read().as_deref(), expected);
+        }
+        fs::write(&first, "Outside edit").unwrap();
+        assert!(b.swap().unwrap_err().contains("one.md"));
+        assert_eq!(read().as_deref(), Some("Outside edit"));
     }
 
     #[test]

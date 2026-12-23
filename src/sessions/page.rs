@@ -365,21 +365,19 @@ impl Sessions {
         if draft.unsaved() || draft.dropped.is_some() {
             return;
         }
-        let from = draft.path.clone();
         let Some(note) = self.notes.iter().find(|note| note.id == id) else {
             self.draft = None;
             self.select(self.notes.first().map(|note| note.id));
             return;
         };
-        if note.path != from && !self.draft_held() {
-            let to = note.also.is_empty().then(|| note.path.clone());
+        if !note.also.is_empty() {
+            self.acts.changed(id);
+        }
+        if note.path != draft.path && !self.draft_held() {
             if let Some(leaving) = self.draft.take() {
                 self.rewards.park(id, leaving);
             }
             self.select(Some(id));
-            if let Some(to) = to {
-                self.left_moved(id, &from, &to);
-            }
         }
     }
 
@@ -1425,7 +1423,7 @@ mod tests {
         assert_eq!(read(), new);
         assert!(sessions.event_link_offer(&book, &id).is_none());
         let label = "Undo link update";
-        let outside = format!("{}Outside.\n", new[1]);
+        let outside = new[1].replace("Rest at the mill", "Paid the ferryman");
         fs::write(&paths[1], &outside).unwrap();
         assert!(undo(&mut sessions, label).is_some());
         assert_eq!(read(), [before[0].clone(), outside.clone()]);

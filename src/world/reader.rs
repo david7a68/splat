@@ -657,8 +657,35 @@ impl Reader {
 
 /// Writes and their results.
 impl Reader {
-    fn record(&mut self, campaign: &Campaign, note: Uuid, change: Change) -> String {
+    fn record(&mut self, campaign: &Campaign, note: Uuid, mut change: Change) -> String {
         let object = object(campaign.id, note, "");
+        self.changed_files(&change);
+        self.elsewhere.retain(|(other, _)| *other != object);
+        if change.created.is_empty() && change.ids() == Some((note, note)) {
+            self.watch.forget(&object);
+            self.acts.swap(
+                &object,
+                change.word.clone(),
+                change.label.clone(),
+                move |reader| {
+                    let campaign = reader.campaign.as_ref().ok_or(NOT_SHOWN)?;
+                    let index = reader.index.as_ref().ok_or(NOT_SHOWN)?;
+                    if campaign.id != change.campaign
+                        || index.at_file(note, &change.path).is_none()
+                        || index.duplicate_world.contains_key(&change.path)
+                    {
+                        return Err(format!("{} changed. Check the note first.", change.path));
+                    }
+                    change.undo = reader
+                        .texts
+                        .swap(campaign, &change.path, note, &change.undo)?;
+                    reader.changed_files(&change);
+                    Ok(())
+                },
+            );
+            return object;
+        }
+        // A new identity or a new file has dependencies beyond the words of this note.
         let path = |relative: &str| campaign.path.join(relative);
         let made = change
             .created
@@ -669,8 +696,6 @@ impl Reader {
             &object,
             files.map(|(path, text)| (path, Some(text.to_owned()))),
         );
-        self.changed_files(&change);
-        self.elsewhere.retain(|(other, _)| *other != object);
         self.acts.done(
             &object,
             change.word.clone(),
