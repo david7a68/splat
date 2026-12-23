@@ -983,7 +983,7 @@ pub(crate) fn play_bar(
         bar = bar.children(stands.map(|words| kit::secondary_text(words).flex_none()));
         let blocked = root.app.sessions.resume_blocked(id);
         let fight = resume_fight(root, cx).filter(|_| !compact);
-        let first = [Some(notes).filter(|_| !compact), fight];
+        let first = [(!compact).then_some(notes), fight];
         let mut actions: Vec<_> = first.into_iter().flatten().map(Action::from).collect();
         actions.extend(play_controls(root, id, false, cx));
         actions.push(more_menu(root, compact, cx).into());
