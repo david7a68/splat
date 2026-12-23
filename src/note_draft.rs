@@ -191,12 +191,6 @@ pub struct ActUndo {
     after: (String, String),
 }
 
-impl ActUndo {
-    pub fn after(&self) -> &str {
-        &self.after.1
-    }
-}
-
 #[derive(Clone)]
 pub struct FileDraft<F: NoteFile> {
     pub path: PathBuf,
@@ -647,18 +641,22 @@ impl<F: NoteFile> FileDraft<F> {
         }
     }
 
-    pub fn left_by(&self, act: &ActUndo) -> bool {
-        let same_head = || {
-            normalise_line_endings(&self.head).trim_end()
-                == normalise_line_endings(&act.after.0).trim_end()
-        };
-        self.body.same_words(&act.after.1) && same_head()
-    }
-
-    /// Put back what an act changed, while the note is as the act left it. The Undo of this Undo.
-    pub fn undo_act(&mut self, act: &ActUndo) -> Option<ActUndo> {
-        self.left_by(act)
-            .then(|| self.act(Some(act.before.0.clone()), &act.before.1, false))
+    /// Put back just this act. The returned act can put it forward again.
+    pub fn undo_act(&mut self, act: &ActUndo) -> Result<ActUndo, String> {
+        let (head, words) = file_act::put_back_parts([
+            (&act.before.0, &act.before.1),
+            (&act.after.0, &act.after.1),
+            (&self.head, self.body.as_str()),
+        ])?;
+        if let Some(owner) = self.owner
+            && self
+                .file
+                .note_id(&self.path, &self.file.join(&head, &words))
+                != Some(owner)
+        {
+            return Err(OTHER_NOTE.into());
+        }
+        Ok(self.act(Some(head), &words, false))
     }
 
     pub fn recreate(&mut self, owner: Option<Uuid>, head: &str) -> Result<(), Refusal> {
@@ -808,9 +806,90 @@ mod tests {
         let mut draft = Draft::of_text(Path::new("Road.md"), Plain, None, "One".into()).unwrap();
         let first = draft.act(None, "Two", false);
         let second = draft.act(None, "Three", false);
-        assert!(draft.undo_act(&first).is_none());
+        assert!(draft.undo_act(&first).is_err());
         assert_eq!(draft.body.as_str(), "Three");
-        assert!(draft.undo_act(&second).is_some() && draft.undo_act(&first).is_some());
+        assert!(draft.undo_act(&second).is_ok() && draft.undo_act(&first).is_ok());
         assert_eq!(draft.body.as_str(), "One");
+        for (before, left, now) in [
+            ("Meet Bram", "Meet [[Bram]]", "Seek [[Bram]]\nToday."),
+            ("A\n\nB", "A\n\n", "C\n\n"),
+            ("## Log", "## Log\n- A", "## Log\n- A\n## Log"),
+            ("- A", "- A\n- A", "- A"),
+            ("- A\n- B", "- A", "- A\n- A"),
+            (
+                "## Log\n- Arrived.",
+                "## Log\n- Arrived.\n- Paid 5 gp.",
+                "## Log\n- Arrived.\n- Paid 10 gp.\n- Paid 5 gp.",
+            ),
+            ("- A\n- B\n- C", "- B\n- C\n- A", "- B\n- C\n- A\n#urgent"),
+            (
+                "## Plan\n- A\n- B",
+                "## Plan\n- B\n- A",
+                "## Plan for tonight\n- B\n- A",
+            ),
+        ] {
+            assert!(file_act::put_back(before, left, now).is_err(), "{now}");
+        }
+        for (before, left, now, expected) in [
+            (
+                "- A\n\nTalk.\n\nLater.",
+                "- A\n\nLater.",
+                "- A",
+                "- A\n\nTalk.\n",
+            ),
+            (
+                "Met [[Bram]].\n\nMet Bram.",
+                "Met Bram.\n\nMet Bram.",
+                "Met Bram.\n\nMet Bram.\n\nAt dawn.",
+                "Met [[Bram]].\n\nMet Bram.\n\nAt dawn.",
+            ),
+            (
+                "Met Bram.",
+                "Met [[Bram]].",
+                "Met [[Bram]].\n\nMet Bram.",
+                "Met Bram.\n\nMet Bram.",
+            ),
+            (
+                "## Plan\n- A\n- B",
+                "## Plan\n- B",
+                "## Plan\nBring silver.\n- B",
+                "## Plan\n- A\n\nBring silver.\n- B",
+            ),
+            ("- Arrived.\n\nMet Bram.", "Met Bram.", "", "- Arrived.\n"),
+            (
+                "- A\n  - One\n- B\n\nMet Bram.",
+                "- B\n\nMet Bram.",
+                "Met Bram.",
+                "- A\n  - One\n\nMet Bram.",
+            ),
+            (
+                "- A\n- B\n- A",
+                "- B\n- A\n- A",
+                "- B\n- A\n- A",
+                "- A\n- B\n- A",
+            ),
+            (
+                "## Plan\n- A\n- B",
+                "## Plan\n- B\n- A",
+                "## Plan\n- B\n- A\n## Plan for tonight\n- B\n- A",
+                "## Plan\n- A\n- B\n## Plan for tonight\n- B\n- A",
+            ),
+            (
+                "---\na: A\nb: B\n---",
+                "---\nb: B\n---",
+                "---\nb: B\nc: C\n---",
+                "---\na: A\nb: B\nc: C\n---",
+            ),
+            (
+                "---\na: A\nb: B\nc: C\nd: D\n---",
+                "---\na: A\nb: B\nd: D\n---",
+                "---\na: A\nd: D\n---",
+                "---\na: A\nc: C\nd: D\n---",
+            ),
+        ] {
+            let back = file_act::put_back(before, left, now).unwrap();
+            assert_eq!(back, expected);
+            assert_eq!(file_act::put_back(now, &back, &back).unwrap(), now);
+        }
     }
 }

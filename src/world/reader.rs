@@ -560,10 +560,15 @@ impl Reader {
 
     /// The drafts here that may link a note, for a check before that note goes.
     pub fn draft_uses(&self) -> Vec<texts::DraftUse> {
-        let adding = self.adding.iter().map(|form| (form.entry, "", ""));
-        self.unsaved_words()
-            .chain(adding)
-            .map(|(id, _, words)| texts::DraftUse::of(self.index.as_deref(), Some(id), words))
+        let (fields, logs) = self.dirty();
+        let draft = |id, words: &str| texts::DraftUse::of(self.index.as_deref(), Some(id), words);
+        fields
+            .map(|d| texts::DraftUse {
+                field: Some(d.field),
+                ..draft(d.note, &d.words)
+            })
+            .chain(logs.map(|log| draft(log.note, &log.words)))
+            .chain(self.adding.iter().map(|form| draft(form.entry, "")))
             .collect()
     }
 
@@ -667,6 +672,27 @@ impl Reader {
 impl Reader {
     fn record(&mut self, campaign: &Campaign, note: Uuid, change: Change) -> String {
         let object = object(campaign.id, note, "");
+        self.changed_files(&change);
+        self.elsewhere.retain(|(other, _)| *other != object);
+        if change.created.is_empty() && change.ids() == Some((note, note)) {
+            self.watch.forget(&object);
+            let (path, mut undo) = (change.path, change.undo);
+            self.acts
+                .swap(&object, change.word, change.label, move |reader| {
+                    let campaign = reader.campaign.as_ref().ok_or(NOT_SHOWN)?;
+                    let index = reader.index.as_ref().ok_or(NOT_SHOWN)?;
+                    if index.at_file(note, &path).is_none()
+                        || index.duplicate_world.contains_key(&path)
+                    {
+                        return Err(format!("{path} changed. Check the note first."));
+                    }
+                    reader.reload.add(Changed::note(campaign.id, &path));
+                    undo = reader.texts.swap(campaign, &path, note, &undo)?;
+                    Ok(())
+                });
+            return object;
+        }
+        // A new identity or a new file has dependencies beyond the words of this note.
         let path = |relative: &str| campaign.path.join(relative);
         let made = change
             .created
@@ -677,8 +703,6 @@ impl Reader {
             &object,
             files.map(|(path, text)| (path, Some(text.to_owned()))),
         );
-        self.changed_files(&change);
-        self.elsewhere.retain(|(other, _)| *other != object);
         self.acts.done(
             &object,
             change.word.clone(),

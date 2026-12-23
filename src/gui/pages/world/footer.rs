@@ -26,6 +26,7 @@ pub(crate) fn protect(root: &mut SplatRoot) {
         && let Some(file) = app.library.open_file()
     {
         drafts.push(DraftUse {
+            field: None,
             note: None,
             path: crate::world::indexed_path(&campaign.path, &file),
             words: app.library.draft_text().to_owned(),

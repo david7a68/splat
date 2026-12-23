@@ -445,6 +445,7 @@ impl WorldPage {
         let index = self.reader.index.as_deref();
         let repairs = self.repairs.iter().filter_map(Repair::snapshot);
         let repairs = repairs.map(|(path, (_, words))| DraftUse {
+            field: None,
             note: None,
             path: path.to_owned(),
             words: words.to_owned(),

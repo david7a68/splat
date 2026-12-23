@@ -928,6 +928,12 @@ and one task still match. A refused or locked step leaves the key order. Give th
 A refused Undo keeps its button for another try. A refused Redo leaves only the reason.
 Check the object, dependencies and drafts before writing. Keep later words. An action with no Undo asks first.
 
+A later edit in the same paragraph, row or property stops the step. Keep each entry under its
+heading, each list row with its children and each property with all its lines. If the place is
+unclear or the block directly above the change has changed, leave the note alone and say why.
+Read the result again before writing. No other words may change their row, paragraph or section.
+Use `file_act::put_back` to prepare the text. Check every file before writing the batch.
+
 **Ctrl+Z** takes back the latest action across all pages. **Ctrl+Shift+Z** restores the last step
 taken back, in its original place. Only a new action ends Redo. For a hidden change, press once
 to see the action and page, then again to act. For an inventory count or package Apply, the second
@@ -3027,9 +3033,9 @@ not made and awards that are not known. **Events** shows the session's XP so far
 blocks the act.
 
 **Results.** Each act on the plan leaves one result in the footer of **Events**, with an Undo that names it. An act on
-the note reads the file first, saves the DM's words, and changes one fragment. Its Undo works while the note
-holds the words that the act left; the next act on the same note ends it. When a line changed since the row was
-drawn, the act changes nothing and says so.
+the note reads the file first, saves the DM's words, and changes one fragment. The latest act has the
+button. The keys reach earlier acts on the same note. Undo and Redo keep later edits to other rows.
+When a line changed since the row was drawn, the act changes nothing and says so.
 
 ### Party bar
 

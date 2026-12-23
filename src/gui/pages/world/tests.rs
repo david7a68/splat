@@ -2876,8 +2876,27 @@ fn world_status_survives_a_crash_while_the_body_saves() {
     shell.expect_words("Your words for Status are not saved.");
     shell.reload_index(Some(id));
     shell.click("Save status");
-    assert!(read_note(&file).contains("Watching"));
+    let watching = read_note(&file);
+    assert!(watching.contains("Watching"));
     shell.click("Undo change to Status");
+    assert_eq!(read_note(&file), guard);
+    shell.press("ctrl-shift-z");
+    assert_eq!(read_note(&file), watching);
+    shell.press("ctrl-z");
+    assert_eq!(read_note(&file), guard);
+    let outside = watching.replace("Watching", "Gone");
+    std::fs::write(&file, &outside).unwrap();
+    shell.press("ctrl-shift-z");
+    assert_eq!(read_note(&file), outside);
+    shell.expect_contains("Finch.md changed.");
+    shell.expect_contains("splat_status");
+    shell.expect_contains("Nothing was put back.");
+    shell.expect_contains("Gone");
+    shell.expect_no_target("Undo change to Status", "a refused Redo has no button");
+    shell.capture("world-status-autosave__01-refused-redo__1200x800");
+    std::fs::write(&file, &guard).unwrap();
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("Nothing more to redo.");
     assert_eq!(read_note(&file), guard);
 }
 
