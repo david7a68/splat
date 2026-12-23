@@ -1206,12 +1206,25 @@ fn a_session_draft_beside_the_canvas() {
     shell.click_through(&["Play session", "Prep"]);
     new_session(&mut shell, "Low water");
     low_water(&mut shell);
+    shell.choose_menu("Left panel view", "Canvas");
+    let original_plan = note_words(&mut shell);
+    let mut wanted = original_plan.clone();
+    for name in ["Mara Venn", "Fallow Reach", "Mara Venn"] {
+        shell.click(&*format!("Insert link to {name}"));
+        let line = format!("- [[{name}]]");
+        crate::sessions::insert_in_plan(&mut wanted, &line).unwrap();
+        assert_eq!(note_words(&mut shell), wanted, "one line per link in tonight’s plan");
+    }
+    shell.capture("session-canvas__plan-links__1920x1080");
+    shell.type_text(" arrives");
+    assert!(note_words(&mut shell).contains("- [[Mara Venn]] arrives"));
+    shell.press("ctrl-z ctrl-z ctrl-z ctrl-z");
+    assert_eq!(note_words(&mut shell), original_plan);
     shell.update_and_notify(|root| root.app.sessions.gv_note_set(DRAFT));
     let live = fs::read(&live_file).unwrap();
     let original = read(&mut shell, BOARD);
     shell.click("Note text");
     shell.press("ctrl-end shift-left shift-left shift-left shift-left");
-    shell.choose_menu("Left panel view", "Canvas");
     shell.click("Edit Mara Venn");
     shell.press("enter");
     shell.press("ctrl-end enter");
@@ -1511,6 +1524,7 @@ fn a_double_click_places_a_card() {
             let edge = saved.edges().last().unwrap();
             assert_eq!(edge.from, "mara");
             assert_eq!(edge.to, saved.cards().last().unwrap().id);
+            assert!(edge.from_side.is_some() && edge.to_side.is_some());
         } else {
             assert_ne!(proposed, start);
             let expected = if act == "pan" {
@@ -3280,6 +3294,21 @@ fn a_canvas_is_renamed_and_removed_with_undo() {
     let mut shell = world("world-canvas-boards", 1200., 800.);
     let original = read(&mut shell, BOARD);
     let note = read(&mut shell, MARA);
+    for how in ["double", "key", "menu"] {
+        let at = shell.expect_unclipped("Low water").center();
+        match how {
+            "double" => shell.click_at_count(at, 2),
+            "menu" => shell.right_click("Low water"),
+            _ => {
+                shell.click_at(at);
+                shell.press("f2");
+            }
+        }
+        let name = shell.expect_unclipped("Canvas name");
+        assert!(name.size.width <= px(240.));
+        shell.press("escape");
+        assert_eq!(read(&mut shell, BOARD), original);
+    }
     shell.click("Card Mara Venn");
     // Five separate releases make five steps, with one result on the canvas.
     let mut positions = vec![original.clone()];
