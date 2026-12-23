@@ -13,6 +13,7 @@ use gpui::px;
 use splat_content_ui::note_template::Date;
 
 const TITLE: &str = "Ash on the Road";
+const SCENE_FIELD: &str = "Plan a scene: words, a person or a place";
 const SMALL: (f32, f32) = (960.0, 640.0);
 
 #[path = "plan_tests.rs"]
@@ -1481,6 +1482,34 @@ fn each_way_out_of_templates_leads_to_the_open_session() {
     // The key of the list says why it waits.
     shell.press("ctrl-n ctrl-\\");
     shell.expect_words("Finish editing the session details first.");
+
+    // The plan goes from beside the note to above it on the way: the scene is the same field.
+    let mut shell = Shell::sized("templates-ways-wide", Seed::Campaign, 1920., 1080.);
+    new_session_on_page(&mut shell, "Harbor");
+    let beside = |shell: &mut Shell| {
+        let plan = shell.expect_bounds(SCENE_FIELD, "the scene");
+        plan.right() < shell.expect_bounds("Note text", "the note").left()
+    };
+    if shell.has_target("Search the sessions") {
+        shell.press("ctrl-shift-\\");
+    }
+    shell.click_through(&["Events", "Add a scene"]);
+    shell.type_text("Meet");
+    let note = note_words(&mut shell);
+    assert!(beside(&mut shell));
+    shell.press("ctrl-alt-5 ctrl-k");
+    shell.click("id:nav-back");
+    assert!(!beside(&mut shell), "Lookup takes the room");
+    shell.type_text(" Mara");
+    assert_eq!(shell.read_app(scene).as_deref(), Some("Meet Mara"));
+    shell.press("ctrl-k");
+    shell.click_through(&[SCENE_FIELD, "id:session-actions-button"]);
+    shell.click("Templates");
+    shell.press("ctrl-shift-\\");
+    assert!(!beside(&mut shell), "the left panel takes the room");
+    shell.type_text(" now");
+    assert_eq!(shell.read_app(scene).as_deref(), Some("Meet Mara now"));
+    assert_eq!(note_words(&mut shell), note);
 }
 
 /// In each state the header has one line, with the acts in one place and one framed act, and the

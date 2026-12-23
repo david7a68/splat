@@ -50,7 +50,7 @@ const WALK: usize = 4096;
 #[derive(Clone)]
 pub(crate) struct Origin {
     focus: WeakFocusHandle,
-    field: Option<GlobalElementId>,
+    field: Option<ElementId>,
     writing: bool,
 }
 

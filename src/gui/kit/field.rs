@@ -6,9 +6,8 @@ use crate::gui::theme::{
 };
 use gpui::Focusable as _;
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, GlobalElementId, IntoElement,
-    ParentElement, RenderOnce, SharedString, Styled, Subscription, WeakFocusHandle, Window, div,
-    prelude::*,
+    AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, IntoElement, ParentElement,
+    RenderOnce, SharedString, Styled, Subscription, WeakFocusHandle, Window, div, prelude::*,
 };
 use gpui_base::input::{InputBaseState, InputMode, InputModeKind, TextareaMode};
 use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
@@ -81,19 +80,21 @@ impl<M: InputModeKind> FieldState<M> {
     }
 }
 
-/// A page draws its fields anew when the DM comes back to it, so the keyboard finds one by name.
+/// A page draws its fields anew when the DM comes back to it, so the keyboard finds one by its id.
+/// The page can have another layout then, so the id has no path: each field of a page that takes
+/// the keyboard back has an id of its own there.
 #[derive(Default)]
 pub(super) struct Names {
-    now: Option<(WeakFocusHandle, GlobalElementId)>,
+    now: Option<(WeakFocusHandle, ElementId)>,
     wanted: Option<Wanted>,
 }
 
 /// The field that takes the keyboard when this frame draws it, while `holder` still has it. When
 /// another control has it, such as a search or a question that opens, the wish ends.
-type Wanted = (GlobalElementId, FocusHandle);
+type Wanted = (ElementId, FocusHandle);
 
 /// The name of the field that has the keyboard with `focus`.
-pub(super) fn name_of(focus: &FocusHandle, window: &Window, cx: &App) -> Option<GlobalElementId> {
+pub(super) fn name_of(focus: &FocusHandle, window: &Window, cx: &App) -> Option<ElementId> {
     let (now, name) = super::layer::get(window, cx)?.fields.now.as_ref()?;
     (now == focus).then(|| name.clone())
 }
@@ -110,18 +111,16 @@ fn keyboard<M: InputModeKind>(
     window: &mut Window,
     cx: &mut App,
 ) -> FocusHandle {
-    window.with_global_id(id.clone(), |name, window| {
-        let wanted = wanted(window, cx).take_if(|(wanted, _)| wanted == name);
-        if asks || wanted.is_some_and(|(_, holder)| holder.is_focused(window)) {
-            input.update(cx, |input, cx| input.focus(window, cx));
-        }
-        let keyboard = input.read(cx).focus_handle(cx);
-        if keyboard.is_focused(window) {
-            let now = (keyboard.downgrade(), name.clone());
-            super::layer::of(window, cx).fields.now = Some(now);
-        }
-        keyboard
-    })
+    let wanted = wanted(window, cx).take_if(|(wanted, _)| wanted == id);
+    if asks || wanted.is_some_and(|(_, holder)| holder.is_focused(window)) {
+        input.update(cx, |input, cx| input.focus(window, cx));
+    }
+    let keyboard = input.read(cx).focus_handle(cx);
+    if keyboard.is_focused(window) {
+        let now = (keyboard.downgrade(), id.clone());
+        super::layer::of(window, cx).fields.now = Some(now);
+    }
+    keyboard
 }
 
 #[derive(IntoElement)]

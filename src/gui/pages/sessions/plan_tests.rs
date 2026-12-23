@@ -242,7 +242,7 @@ fn plan_add_reveals_its_row() {
     assert!(!rules.is_empty() && rules.iter().all(|rule| rule.right() == note.right()));
     // The Scene field is whole under the full list.
     shell.click("Add a scene");
-    for part in ["id:plan-scene-field", "Link a note", "id:plan-scene-add"] {
+    for part in [SCENE_FIELD, "Link a note", "id:plan-scene-add"] {
         shell.expect_unclipped(part);
     }
     shell.click("id:plan-scene-cancel");
@@ -694,7 +694,7 @@ fn plan_scene_field() {
     }
     shell.type_in("Add a scene", "The bridge");
     shell.update_and_notify(move |root| root.app.sessions.select(Some(first)));
-    shell.click("id:plan-scene-field");
+    shell.click(SCENE_FIELD);
     shell.press("ctrl-z");
     let words = |shell: &mut Shell| {
         let own = |(_, words): (_, &str)| words.to_owned();

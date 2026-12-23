@@ -26,11 +26,11 @@ pub(super) fn render(
             .on_click(kit::clicked(cx, |root| {
                 root.app.sessions.templates_list_only = true;
             }));
-        let page = kit::v_flex()
+        return kit::v_flex()
             .size_full()
             .child(kit::button::inset_toolbar(back))
-            .child(div().flex_1().min_h_0().child(editor));
-        return kit::ListDetail::alone("template-columns", page).into_any_element();
+            .child(div().flex_1().min_h_0().child(editor))
+            .into_any_element();
     }
     let list = list(root, cx);
     let widths = super::LIST_MIN..super::LIST_MAX;
