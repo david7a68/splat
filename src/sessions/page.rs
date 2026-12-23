@@ -241,7 +241,8 @@ pub struct Sessions {
     /// Play that waited in a session that the DM deleted. The Undo of the delete takes it back,
     /// and play of another session ends it.
     deleted_play: Option<play::Resume>,
-    reopened_run: Option<play::ReopenedRun>,
+    /// The fight that a restart interrupted. It keeps its session until the DM chooses play.
+    interrupted: Option<play::Interrupted>,
     pub party_bar: Option<bool>,
     pub party_hidden: bool,
 
