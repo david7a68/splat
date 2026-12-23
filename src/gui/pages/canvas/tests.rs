@@ -2459,6 +2459,9 @@ fn an_arrow_label_is_never_written_over_an_outside_change() {
                 let waits = format!("{BOARD} has unsaved words. Save or discard them first.");
                 for left in [&*words, ""] {
                     let refused = shell.update(|root, _, _| {
+                        let mut labels = root.pages.canvas.label_uses();
+                        assert_eq!(labels.next().unwrap().words, format!("Goes home?\n{left}"));
+                        drop(labels);
                         crate::gui::pages::world::protect(root);
                         let index = root.app.lookup.index().unwrap();
                         let note = Note::of(&index, stable_id(MARA)).unwrap();

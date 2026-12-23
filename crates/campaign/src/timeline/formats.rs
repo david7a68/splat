@@ -762,7 +762,16 @@ pub fn not_read_back<'a>(events: &'a [Event], read: &[Event]) -> Option<&'a Even
 /// Where that gives other words than an edit of the value (an escape, a quote), the value is
 /// written again. The id of an event that has none comes from its title, so the event gets that id
 /// with the new title; a day with no line for Splat has no place for one, and its title stays.
-pub fn map_words(text: &str, mut find: impl FnMut(&str) -> Vec<Edit>) -> (Option<String>, bool) {
+/// `None`: a list would read as plain text after its edit.
+pub fn map_words(
+    text: &str,
+    mut find: impl FnMut(&str) -> Vec<Edit>,
+) -> Option<(Option<String>, bool)> {
+    // YAML reads `[[Bram]]` as a list, but here it is a link.
+    let is_list = |value: &str| {
+        let read = unknown_value(value);
+        !value.starts_with("[[") && (read.is_sequence() || read.is_mapping())
+    };
     let mut found = find(text).into_iter().peekable();
     let mut before = |end: usize| {
         let next = || found.next_if(|(at, _)| at.start < end);
@@ -800,7 +809,11 @@ pub fn map_words(text: &str, mut find: impl FnMut(&str) -> Vec<Edit>) -> (Option
                         .iter()
                         .map(|(at, new)| (at.start - start..at.end - start, new));
                     let inside: Vec<_> = inside.map(|(at, new)| (at, new.clone())).collect();
-                    if scalar(&with_edits(value, &inside)) == after {
+                    let new = with_edits(value, &inside);
+                    if is_list(value) && !is_list(&new) {
+                        return None;
+                    }
+                    if scalar(&new) == after {
                         edits.extend(own);
                     } else if after != words {
                         let comment = comments(value).first().map_or(0, |comment| comment.len());
@@ -816,7 +829,7 @@ pub fn map_words(text: &str, mut find: impl FnMut(&str) -> Vec<Edit>) -> (Option
     edits.extend(before(text.len()));
     edits.sort_by_key(|(at, _)| at.start);
     let after = (!edits.is_empty()).then(|| with_edits(text, &edits));
-    (after, title_stays)
+    Some((after, title_stays))
 }
 
 #[cfg(test)]
@@ -1114,13 +1127,13 @@ My words on [[Wolf]].
                 "- Travel: By [[Lynx's]]",
                 &format!("- Travel: By [[Lynx's]] ^{travel}"),
             );
-        let after = map_words(text, wolf);
+        let after = map_words(text, wolf).unwrap();
         assert_eq!(after, (Some(expected.clone()), false));
         assert_eq!(ids(&expected), ids(text));
-        assert_eq!(map_words(&expected, wolf), (None, false));
+        assert_eq!(map_words(&expected, wolf), Some((None, false)));
         // Without a line for Splat, a day would get one, and that moves the lines below it.
         let day = "## Day 1: By [[Wolf]]\n\n- Travel: [[Wolf]]\n";
-        let (after, title_stays) = map_words(day, wolf);
+        let (after, title_stays) = map_words(day, wolf).unwrap();
         assert!(title_stays);
         assert_eq!(ids(&after.unwrap()), ids(day));
     }

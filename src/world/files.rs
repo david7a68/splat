@@ -990,12 +990,13 @@ fn plan_timeline(
     let edit = file_fault::read_indexed_note(campaign, &path).and_then(|before| {
         let text = splat_content::normalise_line_endings(&before);
         let find = |words: &str| renames.in_body(&path, words, &mut stays);
-        let (after, day_stays) = timeline::formats::map_words(&text, find);
+        let unread = "Splat could not read it with the new name, so its links stay. Change them in Obsidian.";
+        let (after, day_stays) = timeline::formats::map_words(&text, find).ok_or(unread)?;
         if after.is_some() || day_stays {
             timeline::parse(&before)?;
         }
         if after.as_ref().is_some_and(|after| timeline::parse(after).is_err()) {
-            return Err("Splat could not read it with the new name, so its links stay. Change them in Obsidian.".into());
+            return Err(unread.into());
         }
         if day_stays {
             stays.push("The title of a day keeps the old link. Save the Timeline in Splat, then change the title.".into());

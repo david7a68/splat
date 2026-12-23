@@ -1590,7 +1590,7 @@ fn file_rename_follows_links(outside: Option<&std::path::Path>) {
 /// The new name can lead to another file from there, so the link says the path.
 #[test]
 fn each_changed_link_leads_to_the_note_after_a_rename() {
-    let ferry = "[scout][h], [[Hob|him]], [in](Hob.md#Log) and [[../NPCs/Hob]]. Copy \\[[Hob]], read [more](<Hob.md#About [[Hob]]>).\n\n[h]: Hob.md\n";
+    let ferry = "[scout][h], [[Hob|him]], [[Hob|Agent `H`]], [in](Hob.md#Log) and [[../NPCs/Hob]]. Copy \\[[Hob]], read [more](<Hob.md#About [[Hob]]>).\n\n[h]: Hob.md\n";
     let camp = "[in](Hob.md)\n";
     let mut desk = Desk::hob(&[
         ("Routes/Rook.md", "Another.\n"),
@@ -1603,7 +1603,7 @@ fn each_changed_link_leads_to_the_note_after_a_rename() {
     let new = "NPCs/Rook.md";
     assert_eq!(
         desk.read("Routes/Ferry.md"),
-        "[scout][h], [[NPCs/Rook|him]], [in](NPCs/Rook.md#Log) and [[../NPCs/Rook]]. Copy \\[[Hob]], read [more](<NPCs/Rook.md#About [[Hob]]>).\n\n[h]: NPCs/Rook.md\n"
+        "[scout][h], [[NPCs/Rook|him]], [[NPCs/Rook|Agent `H`]], [in](NPCs/Rook.md#Log) and [[../NPCs/Rook]]. Copy \\[[Hob]], read [more](<NPCs/Rook.md#About [[Hob]]>).\n\n[h]: NPCs/Rook.md\n"
     );
     // From this folder each way to say it leads to another note.
     assert_eq!(desk.read("Camps/Night.md"), camp);
@@ -1664,19 +1664,26 @@ fn a_rename_and_its_undo_wait_for_unsaved_words_in_each_file_that_they_write() {
     );
 }
 
-/// The quotes of a property end at the apostrophe of the new name.
+/// The quotes of a property and of a list end at the apostrophe of the new name.
 #[test]
 fn a_timeline_that_would_not_read_with_the_new_name_stays() {
     let book = "Sessions/Timeline.md";
-    let words = "---\ntimeline_version: 3\nhome: '[[Hob]]'\n---\n- Travel: [[Hob]] ^road\n";
-    let mut desk = Desk::hob(&[(book, words)]);
-    desk.rename(HOB, "Rook's", false).unwrap();
-    assert_eq!(desk.read(book), words);
-    let kept = desk.kept_files();
-    assert!(
-        kept.len() == 1 && kept[0].starts_with(&format!("Kept {book}: ")),
-        "{kept:?}"
-    );
+    let front = "---\ntimeline_version: 3\nhome: '[[Hob]]'\n---\n- Travel: [[Hob]] ^road\n";
+    let list = "---\ntimeline_version: 3\n---\n- Travel: [[Hob]] ^road\n  - NPCs: ['[[Hob]]', '[[Ada]]']\n  - Guide: [[Hob]]\n";
+    for words in [front, list] {
+        let mut desk = Desk::hob(&[(book, words)]);
+        desk.rename(HOB, "Rook's", false).unwrap();
+        assert_eq!(desk.read(book), words);
+        let kept = desk.kept_files();
+        assert!(
+            kept.len() == 1 && kept[0].starts_with(&format!("Kept {book}: ")),
+            "{kept:?}"
+        );
+        desk.undo_file().unwrap();
+        desk.load();
+        desk.rename(HOB, "Rook", false).unwrap();
+        assert_eq!(desk.read(book), words.replace("[[Hob]]", "[[Rook]]"));
+    }
 }
 
 #[test]

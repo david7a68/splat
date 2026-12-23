@@ -150,9 +150,22 @@ impl Marks {
     fn read(&mut self, words: &str, part: Range<usize>) {
         use pulldown_cmark::{Event, LinkType, Tag};
         let within = |at: Range<usize>| part.start + at.start..part.start + at.end;
+        let mut wiki_end = 0;
         for (event, at) in crate::note_editor::parse(&words[part.clone()]) {
             let at = within(at);
             match event {
+                Event::Start(
+                    Tag::Link {
+                        link_type: LinkType::WikiLink { .. },
+                        ..
+                    }
+                    | Tag::Image {
+                        link_type: LinkType::WikiLink { .. },
+                        ..
+                    },
+                ) => wiki_end = at.end,
+                // Code in the label of a link is a part of the link.
+                Event::Code(_) if at.start < wiki_end => {}
                 Event::Code(_) | Event::Start(Tag::CodeBlock(_)) => self.code.push(at),
                 Event::Html(_) | Event::InlineHtml(_) => {
                     if let Some(open) = words[at.clone()].find("<!--") {
@@ -161,11 +174,7 @@ impl Marks {
                         self.read(words, start..start + rest.find("-->").unwrap_or(rest.len()));
                     }
                 }
-                Event::Start(Tag::Link {
-                    link_type,
-                    dest_url,
-                    ..
-                }) if !matches!(link_type, LinkType::WikiLink { .. }) => {
+                Event::Start(Tag::Link { dest_url, .. }) => {
                     let borrowed = splat_content::markdown_events::borrowed_range;
                     if let Some(at) = borrowed(&dest_url, &words[part.clone()]).map(within) {
                         let angled = words[..at.start].ends_with('<');
