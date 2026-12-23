@@ -606,7 +606,7 @@ impl Encounters {
     // The groups of the open encounter.
 
     fn settle_group(&mut self, id: Uuid) {
-        self.row_changed(Owner::Groups, &format!("group:{id}"));
+        self.row_changed(Owner::Rows(Table::Group(id)), &format!("group:{id}"));
     }
 
     pub fn new_owned_group(&mut self) {
@@ -648,18 +648,24 @@ impl Encounters {
             let words = format!("Copied “{name}” for later.");
             let label = format!("Undo copy {name}");
             let object = format!("group:{id}");
-            self.row_done(Owner::Groups, &object, words, label, move |world| {
-                let groups = &mut world.open.draft.as_mut()?.groups;
-                let same = |group: &Doc<Team>| {
-                    group.id == id
-                        && group.typed.is_empty()
-                        && **group == *made
-                        && group.notes.as_str() == made.notes.as_str()
-                };
-                let at = groups.iter().position(same)?;
-                groups.remove(at);
-                Some(())
-            });
+            self.row_done(
+                Owner::Rows(Table::Group(id)),
+                &object,
+                words,
+                label,
+                move |world| {
+                    let groups = &mut world.open.draft.as_mut()?.groups;
+                    let same = |group: &Doc<Team>| {
+                        group.id == id
+                            && group.typed.is_empty()
+                            && **group == *made
+                            && group.notes.as_str() == made.notes.as_str()
+                    };
+                    let at = groups.iter().position(same)?;
+                    groups.remove(at);
+                    Some(())
+                },
+            );
         }
         self.focus_group = Some(id);
         self.pane = NarrowPane::Roster;
@@ -708,11 +714,17 @@ impl Encounters {
         let words = format!("{name} moves to {to} when you save.");
         let label = format!("Undo move {name}");
         let object = format!("group:{id}");
-        self.row_done(Owner::Groups, &object, words, label, move |world| {
-            let group = world.group_mut(id).filter(|g| g.more.encounter == owner);
-            group?.more.encounter.clone_from(&from);
-            Some(())
-        });
+        self.row_done(
+            Owner::Rows(Table::Group(id)),
+            &object,
+            words,
+            label,
+            move |world| {
+                let group = world.group_mut(id).filter(|g| g.more.encounter == owner);
+                group?.more.encounter.clone_from(&from);
+                Some(())
+            },
+        );
     }
 
     /// The group's file goes with the next save.

@@ -610,6 +610,40 @@ fn a_cleared_roll_still_has_its_notice_after_the_second_comparison() {
 
 #[test]
 fn a_file_changed_outside_keeps_both_versions_until_the_dm_chooses() {
+    for group_first in [true, false] {
+        let mut desk = Desk::arena();
+        let (arena, group) = (desk.draft().id, desk.group().id);
+        let scout = desk.group().rows[0].key.clone();
+        desk.draft().add_to = Some(group);
+        desk.page.add_creature(Roster::Encounter, desk.guard, true);
+        desk.page
+            .type_in(&scout, "effect", Some("Hidden by fog".into()));
+        desk.page.remove_row(&scout);
+        desk.group().notes.loaded("On the roof.");
+        desk.draft().notes.loaded("At dusk.");
+        let mut order = [(group, RIVALS, "Rivals"), (arena, ARENA, "Arena")];
+        if !group_first {
+            order.reverse();
+        }
+        for (id, path, _) in order {
+            desk.write(path, &desk.text(path).replace("splat_schema:", TAGGED));
+            desk.refuses();
+            assert_eq!(desk.page.disk_views()[0].0, id);
+            desk.page.disk_choice(id, false);
+            desk.page.end_discards();
+        }
+        desk.page.back();
+        assert!(desk.page.editor(arena).is_none());
+        for (_, _, name) in order.into_iter().rev() {
+            assert_eq!(desk.undo(&format!("Undo discard of {name}")), None);
+            desk.page.end_discards();
+        }
+        assert_eq!(desk.draft().notes.as_str(), "At dusk.");
+        assert_eq!(desk.group().notes.as_str(), "On the roof.");
+        assert_eq!(desk.undo("Undo remove Scout"), None);
+        assert_eq!(desk.page.typed(&scout, "effect"), Some("Hidden by fog"));
+    }
+
     // A clean reloaded editor can close. The old rows travel with the discarded draft.
     for editor in [Editor::Encounter, Editor::Group] {
         let (mut desk, path) = editor.open();
@@ -707,6 +741,8 @@ fn a_file_changed_outside_keeps_both_versions_until_the_dm_chooses() {
         assert!(!desk.page.save());
         let rows = editor.rows(&mut desk);
         desk.page.remove_row(&rows[0]);
+        let old = |act: &acts::Act<_>| act.undo.as_deref() == Some("Undo remove Scout");
+        let removed = desk.page.row_results().find(|act| old(act)).unwrap().id;
         desk.page.disk_choice(id, false);
         assert_eq!(editor.words(&mut desk), "Their words", "{editor:?}");
         if editor == Editor::Encounter {
@@ -717,10 +753,10 @@ fn a_file_changed_outside_keeps_both_versions_until_the_dm_chooses() {
         }
         // The Undo of a row belongs to the draft that it was removed from.
         assert_eq!(editor.rows(&mut desk).len(), rows.len());
-        let old = |act: &acts::Act<_>| act.undo.as_deref() == Some("Undo remove Scout");
         assert!(!desk.page.row_results().any(old));
         if editor == Editor::Owned {
-            assert!(desk.undo("Undo remove Scout").is_some());
+            // A click sent before the reload cannot act on the new rows.
+            assert!(acts::undo(&mut desk.page, |page| &mut page.open.row_acts, removed).is_some());
             assert_eq!(editor.rows(&mut desk).len(), rows.len());
             assert_eq!(desk.draft().name, "Pit", "only the group is read again");
             desk.page.back();
@@ -1328,6 +1364,22 @@ fn undo_puts_back_only_what_its_act_left() {
 
 #[test]
 fn undo_of_a_group_act_keeps_the_other_edits() {
+    let mut desk = Desk::arena();
+    let (arena, group) = (desk.draft().id, desk.group().id);
+    let moved = |act: &acts::Act<_>| act.undo.as_deref() == Some("Undo move Rivals");
+    desk.page.set_owner(group, None);
+    assert!(desk.page.row_results().any(moved));
+    desk.write(RIVALS, &desk.text(RIVALS).replace("splat_schema:", TAGGED));
+    desk.refuses();
+    desk.page.disk_choice(group, false);
+    assert!(desk.group().belongs_to(arena));
+    assert!(!desk.page.row_results().any(moved));
+    assert_eq!(desk.undo("Undo discard of Rivals"), None);
+    assert!(desk.group().for_any());
+    assert!(desk.page.row_results().any(moved));
+    assert_eq!(desk.undo("Undo move Rivals"), None);
+    assert!(desk.group().belongs_to(arena));
+
     let mut desk = Desk::arena();
     let id = desk.group().id;
     // The group brought a side; a later choice about that side is the DM’s.

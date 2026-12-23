@@ -2764,6 +2764,37 @@ fn unfinished_forms(name: &'static str, seed: Seed, take_file: bool) {
 
 #[test]
 fn encounter_comparison_layout() {
+    let warnings =
+        crate::gui::harness::layouts("encounter-delete-conflict", Seed::OwnedGroups, |shell| {
+            ready(shell);
+            open_encounter(shell, "Shrine of Cinders");
+            let group = shell.note("Encounter Groups/Shrine Reserve.md");
+            let original = std::fs::read(&group).unwrap();
+            shell.scroll_into_view("More actions for Shrine Reserve");
+            shell.click_through(&["More actions for Shrine Reserve", "Delete group"]);
+            shell.replace_in("Encounter name", "Pit");
+            let file = shell.note("Encounters/Shrine of Cinders.md");
+            let outside = std::fs::read_to_string(&file).unwrap() + "\nOutside words.\n";
+            std::fs::write(file, outside).unwrap();
+            shell.click_through(&["Save encounter", "Use disk version", "Undo discard of Pit"]);
+            shell.expect_unclipped("Overwrite with my draft");
+            shell.expect_words("Save to delete the group file.");
+            let button = shell.expect_unclipped("Undo delete group");
+            shell.capture_layout("encounter-delete-conflict");
+            shell.click_through(&[
+                "Undo delete group",
+                "Overwrite with my draft",
+                "Replace file",
+            ]);
+            assert_eq!(std::fs::read(group).unwrap(), original);
+            button.top()
+        });
+    assert!(
+        warnings.minimum < warnings.narrow
+            && warnings.compact < warnings.desktop
+            && warnings.desktop < warnings.tall,
+        "the warning stays at the foot and leaves more height for the comparison"
+    );
     let sizes = crate::gui::harness::layouts("encounter-comparison", Seed::Campaign, |shell| {
         compare_outside_edit(shell);
         shell.click("Compare source text");

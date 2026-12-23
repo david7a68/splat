@@ -8,10 +8,9 @@ use std::cell::Cell;
 /// A roll can return to the same place only in the same file and the same lists.
 pub(super) type Rolls = BTreeMap<Uuid, (Print, Vec<(usize, String)>)>;
 
-pub(super) fn keep_list(
-    rolls_by_file: &mut Rolls,
-    (id, seen, keys, typed): (Uuid, Print, Vec<String>, &mut edit::Typed),
-) {
+type List<'a> = (Uuid, Print, Vec<String>, &'a mut edit::Typed);
+
+pub(super) fn keep_list(rolls_by_file: &mut Rolls, (id, seen, keys, typed): List<'_>) {
     let places = keys.iter().enumerate();
     let rolls: Vec<_> = places
         .filter_map(|(i, key)| Some((i, typed.remove(key)?)))
@@ -83,23 +82,48 @@ impl Open {
         group.or_else(|| draft.map(|draft| (draft.key, draft.name.clone())))
     }
 
-    fn note_dirty(&self) -> bool {
-        self.draft.as_ref().is_some_and(|d| d.doc.dirty())
-            || self.group.as_ref().is_some_and(Doc::dirty)
+    /// A reload can come back only over the clean version it left.
+    fn version(&self, id: Uuid) -> Result<Option<(String, Print)>, String> {
+        fn seen<M: super::Kind>(doc: &Doc<M>) -> Result<(String, Print), String> {
+            if doc.dirty() {
+                return Err("This draft already has newer changes.".into());
+            }
+            Ok((doc.path.clone(), Print::of(doc.source.as_bytes())))
+        }
+        if let Some(draft) = self.draft.as_ref().filter(|draft| draft.id == id) {
+            return seen(&draft.doc).map(Some);
+        }
+        self.groups()
+            .find(|group| group.id == id)
+            .map(seen)
+            .transpose()
     }
 
-    /// Only the named file changes hands, both on reload and on Undo.
-    fn swap_note(&mut self, other: &mut Open) {
-        let opening = |open: &Open| open.title().expect("the note being exchanged").0;
-        self.row_acts.move_owner(opening(self), &mut other.row_acts);
-        other
-            .row_acts
-            .move_owner(opening(other), &mut self.row_acts);
+    /// `other` holds just the document being exchanged. An absent owned group
+    /// represents a deleted file. Its pending edits and results still travel together.
+    fn swap_note(&mut self, id: Uuid, other: &mut Open) -> Result<(), String> {
+        let incoming = other.title();
         match (&mut self.draft, &mut other.draft) {
-            (Some(a), Some(b)) => std::mem::swap(&mut a.doc, &mut b.doc),
-            (None, None) => std::mem::swap(&mut self.group, &mut other.group),
-            _ => unreachable!("the file was read as the same kind of note"),
+            (Some(a), Some(b)) if a.id == id => std::mem::swap(&mut a.doc, &mut b.doc),
+            (None, None) if self.group.as_ref().is_some_and(|group| group.id == id) => {
+                std::mem::swap(&mut self.group, &mut other.group);
+            }
+            (Some(draft), None) if draft.id != id => {
+                let groups = &mut draft.groups;
+                let at = groups.iter().position(|group| group.id == id);
+                let start = at.unwrap_or(groups.len());
+                let end = start + usize::from(at.is_some());
+                other.group = groups.splice(start..end, other.group.take()).next();
+            }
+            _ => return Err("Open the original note first.".into()),
         }
+        if let Some((key, _)) = other.title() {
+            self.row_acts.move_owner(key, &mut other.row_acts);
+        }
+        if let Some((key, _)) = incoming {
+            other.row_acts.move_owner(key, &mut self.row_acts);
+        }
+        Ok(())
     }
 
     fn destination(&self, in_plan: bool) -> Destination {
@@ -119,22 +143,26 @@ impl Open {
     }
 
     /// Whether the file is gone, and its path when the editor has one.
-    fn file(&self) -> (bool, Option<&str>) {
+    fn file(&self, id: Uuid) -> Option<(bool, Option<&str>)> {
         fn file<M>(doc: &Doc<M>) -> (bool, Option<&str>) {
             let path = doc.baseline.as_ref().map(|_| &*doc.path);
             (doc.disk.file_gone(), path)
         }
-        let group = self.group.as_ref().map(file);
-        let draft = self.draft.as_ref().map(|draft| file(&draft.doc));
-        draft.or(group).unwrap_or_default()
+        let group = self.groups().find(|group| group.id == id).map(file);
+        let draft = self
+            .draft
+            .as_ref()
+            .filter(|d| d.id == id)
+            .map(|draft| file(&draft.doc));
+        draft.or(group)
     }
 
-    fn lists(&mut self) -> impl Iterator<Item = (Uuid, Print, Vec<String>, &mut edit::Typed)> {
+    fn lists(&mut self) -> impl Iterator<Item = (Uuid, List<'_>)> {
         let draft = self.draft.iter_mut().flat_map(|draft| {
-            let groups = draft.groups.iter_mut().map(Doc::lists);
-            std::iter::once(draft.doc.lists()).chain(groups)
+            let groups = draft.groups.iter_mut().map(|doc| (doc.key, doc.lists()));
+            std::iter::once((draft.doc.key, draft.doc.lists())).chain(groups)
         });
-        draft.chain(self.group.iter_mut().map(Doc::lists))
+        draft.chain(self.group.iter_mut().map(|doc| (doc.key, doc.lists())))
     }
 
     pub(super) fn dirty(&self) -> bool {
@@ -439,22 +467,22 @@ impl Encounters {
 
     /// Set aside rolls for the file being replaced, or for the whole editor on close or reload.
     pub(super) fn keep_rolls(&mut self, file: Option<Uuid>) {
-        for (id, seen, keys, typed) in self.open.lists() {
-            if file.is_some_and(|file| file != id) {
+        for (_, list) in self.open.lists() {
+            if file.is_some_and(|file| file != list.0) {
                 continue;
             }
-            keep_list(&mut self.rolls, (id, seen, keys, typed));
+            keep_list(&mut self.rolls, list);
         }
     }
 
     pub(super) fn take_rolls(&mut self) {
-        let mut lost = false;
-        for (id, now, keys, typed) in self.open.lists() {
+        let mut lost = Vec::new();
+        for (opening, (id, now, keys, typed)) in self.open.lists() {
             let Some((seen, rolls)) = self.rolls.remove(&id) else {
                 continue;
             };
             if now != seen {
-                lost = true;
+                lost.push(opening);
                 continue;
             }
             for (at, roll) in rolls {
@@ -463,7 +491,7 @@ impl Encounters {
                 }
             }
         }
-        if lost && let Some((key, _)) = self.open.title() {
+        for key in lost {
             self.open.row_acts.say(
                 format!("{key}:rolls"),
                 "This note changed. Splat cleared its pending loot rolls.",
@@ -480,8 +508,10 @@ impl Encounters {
     }
 
     /// A disk choice applies to one file. The other forms keep their edits and baselines.
-    pub(super) fn take_disk_note(&mut self) -> Result<(), String> {
-        let Some(mut old) = self.fresh(&self.open)? else {
+    pub(super) fn take_disk_note(&mut self, id: Uuid) -> Result<(), String> {
+        let owner = self.open.id().ok_or("Open the original note first.")?;
+        let read = self.fresh(&self.open, id)?;
+        if read.is_none() && owner == id {
             if self.creature_dirty() || self.open.owned_edits().next().is_some() {
                 return Err(
                     "Restore the missing file first. Removing it would discard other edits.".into(),
@@ -489,25 +519,27 @@ impl Encounters {
             }
             self.discard();
             return Ok(());
-        };
-        self.open.swap_note(&mut old);
-        let id = old.id().expect("the note just read");
+        }
+        let mut old = read.unwrap_or_default();
+        let expected = old.version(id)?;
+        self.open.swap_note(id, &mut old)?;
         let (_, name) = old.title().expect("the note just read");
-        let (words, label) = save::discarded(&name, false);
+        let (words, label) = save::discarded(&name, expected.is_none());
         self.acts
             .done(format!("reload:{id}"), words, label, move |world| {
-                if world.editor(id).is_some_and(Open::note_dirty) {
+                if world.owner(id).is_some_and(|who| who != owner) {
                     return Err("This draft already has newer changes.".into());
                 }
-                if world.open.id() != Some(id) {
-                    world.visit(id, old.destination(world.open.in_plan), None)?;
+                if world.open.id() != Some(owner) {
+                    world.visit(owner, old.destination(world.open.in_plan), None)?;
                 }
-                if world.open.id() != Some(id) || world.open.group.is_some() != old.group.is_some()
-                {
-                    return Err("Open the original note first.".into());
+                if owner != id {
+                    world.read_owned_groups();
                 }
-                world.open.swap_note(&mut old);
-                Ok(())
+                if world.open.id() != Some(owner) || world.open.version(id)? != expected {
+                    return Err("This note changed again. Open the original version first.".into());
+                }
+                world.open.swap_note(id, &mut old)
             });
         Ok(())
     }
@@ -522,12 +554,13 @@ impl Encounters {
         open.release_clean_groups(&mut self.rolls);
         self.open.in_plan = open.in_plan;
         self.open.from_session = open.from_session;
-        let gone = match self.fresh(&open) {
+        let id = open.id().expect("discarded editor");
+        let gone = match self.fresh(&open, id) {
             Ok(Some(fresh)) => {
                 self.open = fresh;
                 false
             }
-            Ok(None) => open.file().0,
+            Ok(None) => open.file(id).is_some_and(|(gone, _)| gone),
             Err(error) => {
                 self.fail(error);
                 false
@@ -535,7 +568,6 @@ impl Encounters {
         };
         let name = open.title().map(|(_, name)| name).unwrap_or_default();
         let (words, undo) = save::discarded(&name, gone);
-        let id = open.id().expect("discarded editor");
         let open = Cell::new(Some(open));
         self.acts.done(object, words, undo, move |world| {
             let draft = open.take().expect("discard still has its editor");
@@ -549,21 +581,23 @@ impl Encounters {
     }
 
     /// The editor as its file has it now, also after a move of the file. `None` without a file.
-    fn fresh(&self, open: &Open) -> Result<Option<Open>, String> {
-        let ((false, Some(path)), Some(active)) = (open.file(), &self.active) else {
+    fn fresh(&self, open: &Open, id: Uuid) -> Result<Option<Open>, String> {
+        let file = open.file(id).ok_or("Open the original note first.")?;
+        let active = self.active.as_ref().ok_or("Open a campaign first.")?;
+        let (false, Some(path)) = file else {
             return Ok(None);
         };
         let read = |path: &str| {
-            let again: Open = if open.group.is_some() {
+            let again: Open = if open.group.is_some() || open.id() != Some(id) {
                 Doc::open_group(&active.path, path, self.snapshot.as_ref())?.into()
             } else {
                 Encounter::open(&active.path, path)?.into()
             };
-            let mine = again.id() == open.id();
+            let mine = again.id() == Some(id);
             mine.then_some(again)
                 .ok_or_else(|| format!("{path} holds another note now."))
         };
-        let moved = || self.snapshot.as_ref()?.own_file(open.id()?);
+        let moved = || self.snapshot.as_ref()?.own_file(id);
         let again = read(path).or_else(|why| moved().map_or(Err(why), |(path, _)| read(path)));
         again.map(|again| {
             Some(Open {
@@ -576,7 +610,18 @@ impl Encounters {
 
     /// A change of a draft ends the Undo of its last discard.
     pub(super) fn end_discards(&mut self) {
-        if let Some(id) = self.open.id().filter(|_| self.open.note_dirty()) {
+        let own = self
+            .open
+            .draft
+            .iter()
+            .filter(|d| d.doc.dirty())
+            .map(|d| d.id);
+        let groups = self
+            .open
+            .groups()
+            .filter(|group| group.dirty())
+            .map(|group| group.id);
+        for id in own.chain(groups) {
             self.acts.changed(format!("reload:{id}"));
         }
         let open = self.open.object().filter(|_| self.open.dirty());
