@@ -3573,6 +3573,7 @@ blocks the acts that would write it.
 ### Notes panel
 
 Ctrl+J opens the notes of the session in play beside any page, at **What happened**, and puts the caret there.
+On the DM screen it writes in the [What happened tile](#section-tile) when the grid has one.
 The panel shows the note from that heading to its end; it is a view of the same draft as on the Session page.
 Press empty space on the page to type or paste in the open panel. A shortcut that leaves the keyboard
 there keeps that choice. Ctrl+S then saves the note. Pressing a control or selectable text, changing pages
@@ -3605,8 +3606,12 @@ one session that every tile reads:
   Under 1,000 px of page width, `⋯` also has **Notes**, the paused fight and the **End play** of a session that
   waits. It then shows in play too. Under 640 px, beside a panel, the bar leaves out the date. The section of
   play stands in the [Current section tile](#current-section-tile), not in the bar.
-- When play cannot start, a line under the bar says why, with **Open Session**. A note that is gone has no words
-  in the tiles.
+- When play cannot start, a line under the bar says why, with **Open Session**. When two files claim the session,
+  it names both. A note that is gone has no words in the tiles.
+- A note that waits for the DM's choice (its file changed or moved, or cannot be written) stops only what writes in
+  that file. Play, a fight and a recording start and end. The tiles show and change the draft, also when they tick
+  a task. The message at the foot of each page has the choices. An act of Splat on the note, such as the tick of a
+  rest or rewards, says that it was not made, with the name of the note.
 - A section that the DM takes before play is a look: play starts with it. The Undo of **End play** goes back to the
   section where play ended.
 - **Open note**, **Open Session** and the plan go to the session in the bar, in place of what the Session page
@@ -3836,7 +3841,7 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - It is read-only. A press on a task changes the draft of the session in play. The result in the screen footer has
   Undo. Undo and Redo check that the task line still has the same words. An empty section says
   `Nothing under “Tower” yet.`
-- With no session, show `No session yet` and `Open Session`. Say when the note is missing or changed on disk.
+- With no session, show `No session yet` and `Open Session`. Say when the note is missing.
 
 ### Section tile
 
@@ -3861,11 +3866,15 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - A repeated heading says `This heading occurs more than once. Rename it or choose another.` and shows no words.
 - A note that the tile cannot edit is read-only in it, and Enter says why in the footer. **Open note** opens the
   session, or the note in Lookup.
-- When the file changes under unsaved words, name the note and link to where the DM chooses: `Choose in Notes`,
-  `Choose in Session` or `Choose in Lookup`. When a note's file is gone, name its path and offer **Copy draft
-  text** for unsaved words.
-- Ctrl+Shift+J writes at the end of What happened for the session in play. It selects the tab first when the
-  only one is hidden. Enter on a focused Section tile puts the caret in its section.
+- When the file of a World note changes under unsaved words, name the note and link to `Choose in Lookup`. The
+  message at the foot of the page has the choices for a session's note. When a note's file is gone, name its path
+  and offer **Copy draft text** for unsaved words.
+- Ctrl+J, the rail and `Notes` in the bar open a new line at the end of What happened for the session in play. They
+  select its tab first when it is hidden. A second press gives the keyboard back. Enter on a focused Section tile puts
+  the caret in its section.
+- The Notes panel opens beside the grid only when no What happened tile takes words: the grid has none, the
+  heading is missing or repeated, the DM arranges, or play has not started. Before play the footer says
+  `The What happened tile takes words only in play, so Notes opened.`
 
 ### Lookup tile
 

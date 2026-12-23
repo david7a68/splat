@@ -30,7 +30,7 @@ pub(super) struct Rewards {
     destination: Option<(Uuid, Uuid)>,
     xp: BTreeMap<Owner, bool>,
     usual_xp: Option<(XpKey, bool)>,
-    /// Closed notes whose rewards can still be taken back.
+    /// Closed notes whose rewards, reload or discard can still be taken back.
     parked: BTreeMap<Uuid, Draft>,
     /// Why the last act from the fight's own page did nothing, at that draft revision.
     fault: Option<(Owner, Option<u64>, String)>,
@@ -43,7 +43,7 @@ type XpKey = (Uuid, u64, design::memo::Revision, Option<u64>);
 impl Rewards {
     pub(super) fn park(&mut self, id: Uuid, draft: Draft) {
         let record = draft.rewards_now().filter(|_| !draft.unsaved());
-        if record.is_some_and(|record| !record.live.is_empty()) {
+        if record.is_some_and(|record| !record.live.is_empty()) || draft.dropped.is_some() {
             self.parked.insert(id, draft);
         } else {
             self.parked.remove(&id);
@@ -52,7 +52,7 @@ impl Rewards {
 
     pub(super) fn open(&mut self, note: &Note) -> Result<Draft, String> {
         if let Some(mut draft) = self.parked.remove(&note.id)
-            && draft.follow_rewards(note)
+            && draft.follow_undo(note)
         {
             return Ok(draft);
         }
@@ -474,9 +474,10 @@ impl Sessions {
         note: Uuid,
         act: impl FnOnce(&mut Draft) -> Result<R, ActFault>,
     ) -> Result<R, String> {
+        let name = self.gv_name_of(note);
         let why = |fault| match fault {
             ActFault::LineChanged => "The note changed after they were added.".to_owned(),
-            fault => fault.words().to_owned(),
+            fault => fault.words_of(name.as_deref()),
         };
         let folder = self
             .folder
@@ -492,7 +493,7 @@ impl Sessions {
             );
         };
         if let Some(draft) = self.session_draft(note) {
-            if draft.path != file.path && !draft.follow_rewards(&file) {
+            if draft.path != file.path && !draft.follow_undo(&file) {
                 return Err(
                     "The session note moved. Open it again before changing rewards.".into(),
                 );
@@ -502,7 +503,8 @@ impl Sessions {
         let root = self.campaign_root();
         let draft = self.rewards.open(&file)?;
         let mut draft = draft.in_campaign(root.as_deref());
-        let before = draft.rewards_now().is_some().then(|| draft.clone());
+        let keeps = draft.rewards_now().is_some() || draft.dropped.is_some();
+        let before = keeps.then(|| draft.clone());
         let done = act(&mut draft).map_err(why);
         let failed = draft.unsaved().then(|| draft.problem().unwrap_or_default());
         if let Some(keep) = if failed.is_some() {

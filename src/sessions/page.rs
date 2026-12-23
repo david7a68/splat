@@ -370,6 +370,11 @@ impl Sessions {
             }
             return;
         }
+        self.read_folder();
+    }
+
+    /// The folder as it is now. The open note follows its file, unless its words wait.
+    pub(super) fn read_folder(&mut self) {
         let gone = self.gv_selected_note().is_none();
         self.refresh();
         let Some(id) = self.selected else {
@@ -1148,7 +1153,7 @@ mod tests {
             sessions.acts_here().any(|act| act.words == words)
         };
         sessions.select(Some(newest));
-        assert!(sessions.gv_start_play(newest));
+        assert!(sessions.play_shown(newest).is_ok());
         assert_eq!(sessions.stage(newest, &book), Some(InPlay));
         // Its file goes, and comes back later.
         let file = path(&mut sessions, newest);
@@ -1165,7 +1170,7 @@ mod tests {
         assert_eq!(sessions.gv_explicit_play(), Some(newest));
         // Another session takes play. The first one was played.
         sessions.select(Some(today));
-        assert!(sessions.gv_start_play(today));
+        assert!(sessions.play_shown(today).is_ok());
         assert_eq!(sessions.stage(newest, &book), Some(Played));
         // The open note waits for a choice, so the page does not leave it.
         sessions.select(Some(later));
@@ -1191,7 +1196,9 @@ mod tests {
             selected: Some(session),
             ..Sessions::default()
         };
-        sessions.start_recording(&settings, session).unwrap();
+        let tool = settings.ready_recorder().unwrap();
+        let input = settings.in_use().input.as_deref();
+        sessions.begin_recording(session, tool, input).unwrap();
         let recorder = &sessions.live.as_ref().unwrap().recorder;
         let private = recorder.path().to_owned();
         let first = recorder.destination().to_owned();
@@ -1333,6 +1340,8 @@ mod tests {
             let mine = words(&mut sessions);
             press(&mut sessions, DraftAct::Reload);
             assert!(words(&mut sessions).contains("Outside"));
+            // A template does not keep this Undo when another one opens.
+            assert_eq!(says(&sessions, "open another template"), is_template);
             poll(&mut sessions);
             assert_eq!(undo(&mut sessions, &format!("Undo reload {name}")), None);
             assert_eq!(words(&mut sessions), mine);
@@ -1356,6 +1365,14 @@ mod tests {
                         .contains("Two files")
                 );
                 assert_eq!(fs::read_to_string(&copy).unwrap(), written);
+                // A recording starts play, so it asks what play asks, also of a new second file.
+                fs::remove_file(&copy).unwrap();
+                sessions.scan_folder();
+                fs::copy(&path, &copy).unwrap();
+                let id = sessions.selected.unwrap();
+                let settings = ProcessingSettings::default();
+                let why = sessions.start_recording(&settings, id).unwrap_err();
+                assert!(why.contains("Two files"), "{why}");
                 fs::remove_file(copy).unwrap();
                 sessions.scan_folder();
             }
