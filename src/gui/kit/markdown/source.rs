@@ -774,7 +774,7 @@ fn exact_source(map: &Map, words: &str, shown: Range<usize>, source: &str) -> Op
     (source.get(bytes.clone())? == words.get(shown)?).then_some(bytes)
 }
 
-fn misspelled(
+pub(super) fn misspelled(
     layout: &TextLayout,
     text: &str,
     clip: Bounds<Pixels>,
