@@ -2,7 +2,7 @@
 use crate::canvas::Board;
 use crate::fixtures::Seed;
 use crate::gui::harness::{MouseInput, Shell, layout, pointer};
-use crate::gui::kit::probe::{Query, whole_targets, whole_targets_where};
+use crate::gui::kit::probe::{self, Query, whole_targets, whole_targets_where};
 use crate::gui::pages::sessions::tests::{
     new_session, new_session_on_page, note_words, session_file,
 };
@@ -409,9 +409,20 @@ fn a_session_draft_beside_the_canvas() {
     assert_eq!(read(&mut shell, BOARD), original, "one Undo for the move");
     shell.press("right");
     assert_eq!(board(&mut shell).card("mara").unwrap().x, 16);
+    shell.press("enter ctrl-end");
+    shell.type_text(" At dusk.");
+    let edited = edited.replace("Nell has the ledger.", "Nell has the ledger. At dusk.");
     shell.type_in("Change Place", "Fallow Reach");
     shell.press("enter");
+    let closed = !shell.has_target("Canvas note text");
+    shell.press("enter");
+    let reopened = shell.has_target("Canvas note text");
+    shell.press("ctrl-s escape");
     let home = read(&mut shell, MARA);
+    assert!(
+        closed && reopened && !shell.has_target("Canvas note text") && home.contains("At dusk."),
+        "after Place, Enter reopens the draft and Escape closes it: {closed} {reopened} {home}"
+    );
     assert!(home.contains("Fallow Reach]]'\nsplat_home: "));
 
     // Neither Undo belongs to another campaign with a canvas of the same name.
@@ -435,7 +446,11 @@ fn a_session_draft_beside_the_canvas() {
     assert_eq!(read(&mut shell, BOARD), original);
     assert_eq!(read(&mut shell, MARA), home, "Place stays");
     shell.click("Undo change to Place");
-    assert_eq!(read(&mut shell, MARA), edited);
+    assert_eq!(
+        read(&mut shell, MARA),
+        edited,
+        "Undo Place keeps the edited prose"
+    );
 }
 
 #[test]
@@ -646,10 +661,54 @@ fn cards_and_arrows_by_key_and_menu() {
         shell.press(keys);
         let removed = board(&mut shell);
         assert!(removed.card("mara").is_none() && removed.edges().is_empty());
-        assert_eq!(selected(&mut shell).as_deref(), Some("reach"));
+        shell.press("delete");
+        assert!(
+            selected(&mut shell).is_none()
+                && board(&mut shell).card("reach").is_some()
+                && probe::focused().is_some_and(|(at, _)| Some(at) == probe::find("Canvas area")),
+            "a second Delete leaves the board unselected and the next card safe"
+        );
         assert_eq!(read(&mut shell, MARA), note);
+        if keys == "delete" {
+            shell.capture("world-canvas__removed__1200x800");
+        }
+        shell.click("Card Fallow Reach");
+        shell.press("delete");
+        if keys == "delete" {
+            shell.click_through(&["1 older result", "Undo remove “Mara Venn”"]);
+            let partial: serde_json::Value =
+                serde_json::from_str(&read(&mut shell, BOARD)).unwrap();
+            assert!(
+                partial["nodes"][0]["id"] == "mara"
+                    && partial["nodes"][1]["id"] == "vote"
+                    && partial["edges"] == json!([]),
+                "restoring Mara first keeps the arrows out of the file until Reach returns"
+            );
+        } else {
+            shell.press("ctrl-z");
+        }
         shell.press("ctrl-z");
-        assert_eq!(read(&mut shell, BOARD), original);
+        assert_eq!(
+            read(&mut shell, BOARD),
+            original,
+            "both cards and labelled arrows return"
+        );
+        if keys == "delete" {
+            shell.capture("world-canvas__restored__1200x800");
+        }
+    }
+    for blank in [true, false] {
+        shell.click("Card Mara Venn");
+        if blank {
+            let gap = shell.expect_unclipped("Card Mara Venn").origin + point(px(286.), px(0.));
+            shell.click_at(gap);
+        } else {
+            shell.press("escape");
+        }
+        assert!(
+            selected(&mut shell).is_none(),
+            "clear the selection, blank click = {blank}"
+        );
     }
     shell.click("Card Mara Venn");
     for (link, id) in [
@@ -975,6 +1034,35 @@ fn an_outside_change_of_the_canvas_shows() {
     shell.update_and_notify(|root| root.pages.canvas.follow.go_to_its_wake());
     shell.expect_target("At sea · Fallow Reach", "the check finds the change");
     shell.expect_no_target("Undo move card", "the canvas changed on disk");
+    shell.click("Card Mara Venn");
+    shell.press("delete");
+    shell.click("Open Fallow Reach in World");
+    shell.choose_menu("More actions for Fallow Reach", "Rename…");
+    shell.replace_in("New name", "The Reach");
+    shell.click("Rename and keep alias");
+    shell.click("Canvases");
+    let undo = "Undo remove “Mara Venn”";
+    if shell.has_target(undo) {
+        shell.click(undo);
+    }
+    let restored = board(&mut shell);
+    assert!(
+        restored.card("mara").is_some()
+            && restored.card("reach").unwrap().file == "Notes/The Reach.md"
+            && restored.edge("trip").is_some(),
+        "undoing a removal keeps the new path from World"
+    );
+    shell.click("Card Mara Venn");
+    shell.press("delete");
+    let outside = read(&mut shell, BOARD).replace("The Reach.md", "New Reach.md");
+    write(&mut shell, BOARD, &outside);
+    shell.focus_window_again();
+    assert!(
+        !shell.has_target(undo)
+            && shell.has_text(|text| text.contains("Low water.canvas changed outside Splat")),
+        "an outside edit explains why the removal Undo ended"
+    );
+    shell.capture("world-canvas__removal-ended__960x640");
     write(&mut shell, BOARD, "{");
     shell.focus_window_again();
     shell.expect_contains("Cannot read");

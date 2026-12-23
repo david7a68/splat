@@ -412,6 +412,43 @@ impl Layout {
     }
 }
 
+/// Positions include the hidden items. A second removal must not renumber the first.
+#[derive(Default)]
+struct Missing(Vec<(usize, Value)>);
+
+impl Missing {
+    /// Rebuild the stacking order, then set aside the items that are still missing.
+    fn split(&self, live: &mut Vec<Value>, hide: impl Fn(&Value) -> bool) -> Self {
+        let mut kept = std::mem::take(live).into_iter();
+        let mut all = Vec::with_capacity(kept.len() + self.0.len());
+        for (at, item) in &self.0 {
+            all.extend(kept.by_ref().take(at.saturating_sub(all.len())));
+            all.push(item.clone());
+        }
+        all.extend(kept);
+        let mut missing = Vec::new();
+        for (at, item) in all.into_iter().enumerate() {
+            if hide(&item) {
+                missing.push((at, item));
+            } else {
+                live.push(item);
+            }
+        }
+        Self(missing)
+    }
+}
+
+enum Removals {
+    None,
+    Pending {
+        since: Revision,
+        nodes: Missing,
+        arrows: Missing,
+        original: Option<Arc<[u8]>>,
+    },
+    ChangedOutside,
+}
+
 pub struct Wrote {
     pub act: Arc<FileAct>,
     pub words: String,
@@ -423,6 +460,7 @@ pub struct Board {
     path: PathBuf,
     bytes: Vec<u8>,
     receipt: Receipt,
+    removals: Removals,
     layout: Revised<Layout>,
     pub wrote: Option<Wrote>,
 }
@@ -456,6 +494,7 @@ impl Board {
         Ok(Self {
             name: name.to_owned(),
             receipt: Receipt::watch(&path),
+            removals: Removals::None,
             path,
             bytes: Vec::new(),
             layout: Revised::default(),
@@ -466,6 +505,7 @@ impl Board {
     /// Read the file again. A failed read leaves the last good layout, whose bytes still guard
     /// the next edit. The answer says whether the file changed.
     pub fn refresh(&mut self) -> Result<bool, String> {
+        let written = self.receipt.ended();
         self.receipt = Receipt::watch(&self.path);
         let bytes =
             fs::read(&self.path).map_err(|error| FileFault::read(&self.path, &error).message())?;
@@ -473,6 +513,9 @@ impl Board {
             return Ok(false);
         }
         self.layout = Revised::new(Layout::read(&self.name, &bytes)?);
+        if !written && matches!(self.removals, Removals::Pending { .. }) {
+            self.removals = Removals::ChangedOutside;
+        }
         self.bytes = bytes;
         Ok(true)
     }
@@ -536,10 +579,16 @@ impl Board {
         cards.find(|card| card.note_id.is_none_or(|id| id == note))
     }
 
-    pub fn warning(&self) -> Option<&'static str> {
+    pub fn warning(&self) -> Option<String> {
+        if matches!(self.removals, Removals::ChangedOutside) {
+            return Some(format!(
+                "{}.canvas changed outside Splat. You can no longer undo earlier card removals.",
+                self.name
+            ));
+        }
         let file = &self.layout.document;
         (file.nodes.len() != self.cards().len() || file.edges.len() != self.edges().len())
-            .then_some("This canvas has items Splat keeps but cannot show.")
+            .then(|| "This canvas has items Splat keeps but cannot show.".to_owned())
     }
 
     fn record(&mut self, act: FileAct, (did, verb): (&str, &str), object: &str) {
@@ -596,17 +645,38 @@ impl Board {
         verb: (&str, &str),
         object: &str,
     ) -> Result<(), String> {
-        let bytes = layout.document.text()?.into_bytes();
+        let act = self.install(before, layout, None)?;
+        self.record(act, verb, object);
+        Ok(())
+    }
+
+    fn install(
+        &mut self,
+        before: Option<Vec<u8>>,
+        layout: Layout,
+        original: Option<&[u8]>,
+    ) -> Result<FileAct, String> {
+        let mut bytes = layout.document.text()?.into_bytes();
+        if let Some(original) = original
+            && Layout::read(&self.name, original)?
+                .document
+                .text()?
+                .as_bytes()
+                == bytes
+        {
+            bytes = original.to_vec();
+        }
         let after = Some(bytes.clone());
         let act = FileAct::write(vec![Change {
             path: self.path.clone(),
             before,
             after,
         }])?;
-        self.record(act, verb, object);
+        self.receipt = Receipt::watch(&self.path);
+        self.wrote = None;
         self.layout = Revised::new(layout);
         self.bytes = bytes;
-        Ok(())
+        Ok(act)
     }
 
     fn change(
@@ -665,14 +735,69 @@ impl Board {
         })
     }
 
-    pub fn remove_card(&mut self, id: &str) -> Result<(), String> {
+    pub fn removal_history(&self) -> Option<Revision> {
+        match self.removals {
+            Removals::Pending { since, .. } => Some(since),
+            _ => None,
+        }
+    }
+
+    pub fn remove_card(&mut self, id: &str) -> Result<usize, String> {
         self.require(id)?;
-        self.change(("Removed", "remove"), "card", |document| {
-            document.nodes.retain(|node| node["id"] != id);
-            document
-                .edges
-                .retain(|edge| edge["fromNode"] != id && edge["toNode"] != id);
-        })
+        let count = self.layout.document.edges.len();
+        self.set_removed(id, true)?;
+        Ok(count - self.layout.document.edges.len())
+    }
+
+    pub fn restore(&mut self, id: &str) -> Result<(), String> {
+        self.set_removed(id, false)
+    }
+
+    fn set_removed(&mut self, id: &str, remove: bool) -> Result<(), String> {
+        let mut document = self.layout.document.clone();
+        let empty = Missing::default();
+        let (since, nodes, arrows, original) = match &self.removals {
+            Removals::Pending {
+                since,
+                nodes,
+                arrows,
+                original,
+            } => (*since, nodes, arrows, original.clone()),
+            _ => {
+                let original = (document.text()?.as_bytes() != self.bytes)
+                    .then(|| Arc::from(self.bytes.as_slice()));
+                (self.revision(), &empty, &empty, original)
+            }
+        };
+        let mut hidden: HashSet<_> = nodes
+            .0
+            .iter()
+            .filter_map(|(_, node)| node["id"].as_str())
+            .collect();
+        if remove {
+            hidden.insert(id);
+        } else if !hidden.remove(id) {
+            return Err("This card is no longer available to restore.".into());
+        }
+        let missing = |id: &Value| id.as_str().is_some_and(|id| hidden.contains(id));
+        let nodes = nodes.split(&mut document.nodes, |node| missing(&node["id"]));
+        let arrows = arrows.split(&mut document.edges, |edge| {
+            missing(&edge["fromNode"]) || missing(&edge["toNode"])
+        });
+        let finished = hidden.is_empty();
+        let source = if finished { original.as_deref() } else { None };
+        self.install(Some(self.bytes.clone()), Layout::of(document)?, source)?;
+        self.removals = if finished {
+            Removals::None
+        } else {
+            Removals::Pending {
+                since,
+                nodes,
+                arrows,
+                original,
+            }
+        };
+        Ok(())
     }
 
     pub fn connect(&mut self, from: &str, to: &str, label: &str) -> Result<(), String> {

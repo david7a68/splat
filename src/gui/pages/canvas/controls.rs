@@ -204,29 +204,33 @@ pub(super) fn remove(root: &mut SplatRoot, id: &str, revision: Revision) {
     if !super::at_revision(root, revision) {
         return;
     }
+    let name = title(root, id);
     let state = &mut root.pages.canvas;
-    let mut ends = match &state.mode {
-        Mode::Form(Form {
-            field: Field::Arrow { from, to, .. },
-            ..
-        }) => from == id || to == id,
-        Mode::Search(super::Placement::Reconnect(card), _) => card == id,
-        _ => false,
+    let Some(removed) = state.change(|board| board.remove_card(id)) else {
+        return;
     };
     let Some(tab) = state.tab() else { return };
-    let next = super::viewport::neighbour(&tab.board, id, None);
-    let other = tab.selection.clone().filter(|selected| selected != id);
-    ends |= other.is_none();
-    if state.change(|board| board.remove_card(id)).is_none() {
-        return;
-    }
-    match other {
-        _ if ends => state.select(next),
-        Some(other) if matches!(state.mode, Mode::Browse | Mode::Editing(_)) => {
-            state.reading().return_to(&other);
-        }
-        _ => {}
-    }
+    let Some(key) = tab.removal_key() else { return };
+    let object = format!("{key}/{id}");
+    let words = match removed {
+        0 => format!("Removed “{name}”."),
+        1 => format!("Removed “{name}” and 1 arrow."),
+        n => format!("Removed “{name}” and {n} arrows."),
+    };
+    let undo = format!("Undo remove “{name}”");
+    let id = id.to_owned();
+    let owner = tab.board.removal_history();
+    state.active.acts.done(object, words, undo, move |state| {
+        let tab = state
+            .tab_mut()
+            .filter(|tab| tab.board.removal_history() == owner);
+        let tab = tab.ok_or("The canvas changed. Open it again.")?;
+        tab.board.restore(&id)?;
+        state.select(Some(id.clone()));
+        Ok(())
+    });
+    state.active.acts.owned_by(key);
+    state.select(None);
 }
 
 #[derive(Clone, Copy)]
@@ -361,12 +365,7 @@ fn card_picker(root: &SplatRoot, picking: bool, cx: &mut Context<SplatRoot>) -> 
         })
 }
 
-fn card_controls(
-    root: &mut SplatRoot,
-    width: Pixels,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+fn card_controls(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRoot>) -> AnyElement {
     let picking = super::connect_mode(root);
     let searching = matches!(root.pages.canvas.mode, Mode::Search(..));
     let overview = matches!(root.pages.canvas.mode, Mode::Overview(_));
@@ -376,12 +375,7 @@ fn card_controls(
             .reserve_label("Add note")
             .on_click(kit::clicked(cx, super::cancel))
     } else {
-        let focus = kit::focus::own_stop(&"canvas-add".into(), window, cx);
-        if root.pages.canvas.reading().take_add() {
-            window.focus(&focus, cx);
-        }
         kit::Button::quiet("canvas-add", "Add note")
-            .track(&focus)
             .reserve_label("Cancel")
             .icon(icons::ADD)
             .hint("Double-click empty space to choose where the card goes.")
@@ -553,7 +547,7 @@ pub(super) fn render(
     if kit::menu::is_open(&CARDS.into(), window, cx) {
         index_cards(root);
     }
-    let cards = card_controls(root, width, window, cx);
+    let cards = card_controls(root, width, cx);
     let controls = kit::v_flex().gap(XS).flex_none().child(head.child(menu));
     controls.child(cards).into_any_element()
 }
@@ -567,15 +561,21 @@ pub(super) fn footer(
     let faults = [&state.read_error, &state.error].into_iter().flatten();
     let faults = faults.map(|why| (kit::Tone::Error, why.clone()));
     let warning = state.tab().and_then(|tab| tab.board.warning());
-    let warning = warning.map(|words| (kit::Tone::Warning, words.to_owned()));
+    let warning = warning.map(|words| (kit::Tone::Warning, words));
     let line = |(tone, words)| kit::Message::new(tone, words).small().into_any_element();
     let mut lines: Vec<_> = faults.chain(warning).map(line).collect();
     let here = state.tab();
     let here = here.filter(|tab| tab.acted == Some(tab.board.revision()));
     let here = here.map(super::Tab::key);
     let open: Vec<_> = state.active.open.values().map(super::Tab::key).collect();
-    let acts = (state.active.acts)
-        .shown(|owner| here.as_deref() == Some(owner) || !open.iter().any(|key| key == owner));
+    let removed = state.tab().and_then(super::Tab::removal_key);
+    let acts = state.active.acts.shown(|owner| {
+        if owner.starts_with("removed/") {
+            removed.as_deref() == Some(owner)
+        } else {
+            here.as_deref() == Some(owner) || !open.iter().any(|key| key == owner)
+        }
+    });
     lines.extend(kit::acts(
         "canvas-acts",
         scope,

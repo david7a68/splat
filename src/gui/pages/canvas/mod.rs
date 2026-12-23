@@ -86,6 +86,10 @@ impl Tab {
         format!("{:?}", self.opened)
     }
 
+    fn removal_key(&self) -> Option<String> {
+        Some(format!("removed/{:?}", self.board.removal_history()?))
+    }
+
     fn refresh(&mut self, outside: bool) -> Option<String> {
         let read = if outside {
             self.board.refresh()
@@ -285,6 +289,18 @@ impl State {
         names.push(name.clone());
         self.set_names(names);
         self.switch(Some(name));
+        self.resume();
+    }
+
+    fn resume(&mut self) {
+        self.reset();
+        if let Some(tab) = self.tab_mut() {
+            let card = tab.selection.as_ref().and_then(|id| tab.board.card(id));
+            match card {
+                Some(card) if tab.view.title_visible(card) => tab.view.resume(&card.id),
+                _ => tab.view.focus_board(),
+            }
+        }
     }
 
     #[cfg(test)]
@@ -339,14 +355,12 @@ impl State {
             return Ok(());
         };
         let selected = tab.selection.clone();
-        let next = selected.as_ref();
-        let next = next.and_then(|id| viewport::neighbour(&tab.board, id, None));
         let fault = tab.board.put_back(&path).err();
         let gone = selected.is_some_and(|id| tab.board.card(&id).is_none());
         if tab.board.name() != name {
             self.renamed(&name);
         } else if gone {
-            self.select(next);
+            self.select(None);
         } else {
             self.reset();
         }
@@ -359,7 +373,7 @@ impl State {
         let Some(tab) = self.tab_mut() else { return };
         match &next {
             Some(id) => tab.view.return_to(id),
-            None => tab.view.focus_add(),
+            None => tab.view.focus_board(),
         }
         tab.selection = next;
     }
@@ -410,7 +424,7 @@ impl State {
                 self.set_names(names);
                 self.active.open.insert(name.clone(), Tab::new(board));
                 self.switch(Some(name));
-                self.reading().focus_add();
+                self.reading().focus_board();
                 self.wrote();
                 return Ok(note);
             }
@@ -455,7 +469,7 @@ impl State {
             return false;
         }
         if selected && tab.selection.is_none() {
-            tab.view.focus_add();
+            tab.view.focus_board();
             if matches!(self.mode, Mode::Editing(_) | Mode::Target) {
                 self.reset();
             }
@@ -558,15 +572,11 @@ fn cancel(root: &mut SplatRoot) {
     if matches!(state.mode, Mode::Search(..)) {
         *state.search() = Default::default();
     }
-    if let Some(tab) = state.tab_mut() {
-        let card = tab.selection.as_ref().and_then(|id| tab.board.card(id));
-        match card {
-            Some(card) if !temporary => tab.view.return_to(&card.id),
-            Some(card) if tab.view.title_visible(card) => tab.view.resume(&card.id),
-            _ => tab.view.focus_add(),
-        }
+    if temporary {
+        state.resume();
+    } else {
+        state.select(state.tab().and_then(|tab| tab.selection.clone()));
     }
-    state.reset();
 }
 
 fn connect_mode(root: &SplatRoot) -> bool {
@@ -652,7 +662,7 @@ pub(crate) fn return_to(root: &mut SplatRoot, visit: CardVisit) {
             if let Some(tab) = state.tab_mut() {
                 tab.selection = None;
                 tab.view.scroll.set_offset(offset);
-                tab.view.focus_add();
+                tab.view.focus_board();
             }
         }
     }
@@ -945,9 +955,17 @@ pub(super) fn render(
             let mode = &root.pages.canvas.mode;
             if event.keystroke.key == "escape"
                 && plain
-                && !matches!(mode, Mode::Browse | Mode::Editing(_) | Mode::Form(_))
+                && !matches!(mode, Mode::Editing(_) | Mode::Form(_))
+                && !cx.has_active_drag()
             {
-                cancel(root);
+                if matches!(mode, Mode::Browse) {
+                    if selected(root).is_none() {
+                        return;
+                    }
+                    root.pages.canvas.select(None);
+                } else {
+                    cancel(root);
+                }
                 cx.stop_propagation();
                 cx.notify();
             }
