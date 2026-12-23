@@ -617,6 +617,9 @@ fn watch(state: &Entity<NoteState>) -> impl IntoElement + use<> {
             }
         });
         window.on_mouse_event(move |up: &gpui::MouseUpEvent, phase, window, cx| {
+            if phase.capture() && ups.update(cx, |state, _| state.page_pressed(false)) {
+                window.refresh();
+            }
             if !phase.capture() || up.button != MouseButton::Left {
                 return;
             }
@@ -757,12 +760,16 @@ impl RenderOnce for NoteEditor {
             None => content.into_any_element(),
             Some(above) => {
                 let page = state.read(cx).page.as_ref();
-                let (gap, end) = page.map_or_else(Default::default, |page| (page.gap, page.end));
-                let placed = state.clone();
+                let room = page.map_or(px(0.), page::Page::room);
+                let least = page.map_or(view, |page| page.least_height(view));
+                let (placed, pressed) = (state.clone(), state.clone());
                 let placed = super::on_prepaint(move |bounds, window, cx| {
                     placed.update(cx, |state, cx| state.page_placed(bounds, window, cx));
                 });
-                let above = div().relative().w_full().flex_none().pb(gap).child(above);
+                let above = div().relative().w_full().flex_none().pb(room).child(above);
+                let above = above.capture_any_mouse_down(move |_, _, cx| {
+                    pressed.update(cx, |state, _| state.page_pressed(true));
+                });
                 let text = div()
                     .w_full()
                     .flex()
@@ -772,7 +779,7 @@ impl RenderOnce for NoteEditor {
                 let text = self.keyed(text.child(content), &state, &find, at_rest, window, cx);
                 super::v_flex()
                     .w_full()
-                    .min_h(view + end)
+                    .min_h(least)
                     .child(above.child(placed))
                     .child(text)
                     .into_any_element()

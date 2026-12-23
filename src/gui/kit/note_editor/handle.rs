@@ -121,6 +121,10 @@ impl NoteHandle {
         self.select(at..at, window, cx);
     }
 
+    pub(crate) fn show_caret(&self, window: &mut Window, cx: &mut App) {
+        host(&self.0, window, cx, |ed| ed.reveal_caret());
+    }
+
     pub(crate) fn jump_to(&self, at: usize, window: &mut Window, cx: &mut App) {
         host(&self.0, window, cx, |ed| {
             ed.program(|model| model.jump_to(at));

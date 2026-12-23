@@ -864,13 +864,9 @@ impl Ed<'_, '_> {
         if let Some(scroll) = &given.scroll {
             self.scroll = scroll.clone();
         }
-        self.page = given.above.is_some().then(|| {
-            let mut page = self.page.take().unwrap_or_default();
-            // The room at the end goes when the DM scrolls up.
-            page.left = self.scroll.offset().y.min(px(0.));
-            page.end = page.end.min(-page.left);
-            page
-        });
+        let page = given.above.is_some();
+        self.page = page.then(|| self.page.take().unwrap_or_default());
+        self.s.page_scrolled(self.window, self.cx);
         if !self.cx.has_active_drag() {
             self.held_drop = None;
         }

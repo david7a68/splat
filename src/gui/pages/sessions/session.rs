@@ -12,7 +12,7 @@ use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, Window,
     div, px,
 };
-use theme::{Density, L, LIST_MEASURE, READER_MEASURE, S, Type, TypeFace as _, XS, colors};
+use theme::{Density, L, LIST_MEASURE, READER_MEASURE, S, Type, XS, colors};
 
 fn least_left() -> Pixels {
     super::LIST_MIN + Density::Read.control() * 2. + XS
@@ -179,13 +179,10 @@ pub(super) fn render(
                 .child(kit::layer::room_end()),
         );
     }
-    // The rows and the note are one page under the Add strip. An open group has no rows, and leaves
-    // the note ten lines.
+    // The rows and the note are one page under the Add strip. An open group has no rows: it scrolls
+    // by itself, and leaves the note the rest of the height.
     let (head, rows) = plan.map_or((None, None), |plan| (Some(plan.head), plan.rows));
-    let least = match (&head, &rows) {
-        (Some(_), None) => Type::Prose.line_px() * 10.,
-        _ => px(0.),
-    };
+    let head = head.map(|head| head.when(rows.is_none(), |head| head.max_h(gpui::relative(0.62))));
     let above = rows.map_or_else(div, |rows| rows.pb(theme::M));
     let note = super::note::render(root, NoteView::Page, Some(above), window, cx).0;
     let writing = kit::v_flex()
@@ -197,7 +194,7 @@ pub(super) fn render(
         .child(kit::layer::room_start(super::plan::menu_lane()))
         .children(head)
         .child(kit::layer::room_end())
-        .child(div().flex_1().min_h(least).child(note));
+        .child(div().flex_1().min_h_0().child(note));
     let draft = kit::v_flex()
         .size_full()
         .gap(XS)
@@ -554,6 +551,9 @@ pub(crate) fn navigate(
             toggle_events(root, root.page_width(window, cx));
             if !root.app.sessions.agenda_open() {
                 root.app.sessions.gv_focus_words();
+                if let Some(note) = super::note::handle(root, NoteView::Page) {
+                    note.show_caret(window, cx);
+                }
             }
         }
         SessionKey::Compare | SessionKey::Older | SessionKey::Newer

@@ -114,17 +114,16 @@ pub(super) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> Drawn {
     let group_open = root.app.encounters.group_open_in_plan();
+    let opening = root.app.sessions.gv_take_plan_focus();
     if root.app.sessions.gv_editing_group_here(group_open) {
+        root.app.encounters.focus_name |= opening;
         let editor = crate::gui::pages::encounters::render_group_in_plan(root, window, cx);
-        // Above the note it leaves ten lines of prose, and keeps four short rows.
         let head = plan_scope().surface(kit::v_flex());
-        let head = head.h_full().max_h(gpui::relative(0.62)).flex_shrink(1.);
         return Drawn {
-            head: head.min_h(Density::Scan.control() * 8.).child(editor),
+            head: head.h_full().child(editor),
             rows: None,
         };
     }
-    let opening = root.app.sessions.gv_take_plan_focus();
     let index = root.app.lookup.index();
     let rows = with_plan(root, |sessions, _, book, plan| {
         sessions.open_plan(book, plan, index.as_deref())
@@ -132,7 +131,7 @@ pub(super) fn render(
     let Some(rows) = rows else {
         return Drawn {
             head: div(),
-            rows: None,
+            rows: Some(div()),
         };
     };
     let details = event_details(root, &rows, window, cx);

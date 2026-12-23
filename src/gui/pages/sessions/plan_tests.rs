@@ -209,8 +209,10 @@ fn the_plan_and_the_note_are_one_page() {
         shell.type_text("Lantern line 31 of");
         shell.press("enter");
         assert!(shell.line_top("Lantern line 31 of").is_some(), "{size}");
-        shell.press("escape ctrl-j");
-        shell.caret_top();
+        for key in ["escape", "ctrl-j"] {
+            shell.press(key);
+            shell.caret_top();
+        }
 
         // A new row comes into view, wherever the page is.
         shell.click_through(&["Rest", "Add long rest to Timeline"]);
@@ -236,14 +238,14 @@ fn the_plan_and_the_note_are_one_page() {
         shell.press("ctrl-shift-e");
         assert_eq!(shell.event_count(), 47);
         shell.expect_no_target("Add a fight", "Events is closed");
+        shell.caret_top();
         shell.type_text("bank");
         assert!(note_words(shell).contains("bank"), "{size}");
         shell.press("ctrl-shift-e");
         assert_eq!(shell.page_scroll(), px(0.), "{size}");
         shell.expect_unclipped("More actions for Day 1");
-        let words = note_words(shell);
-        shell.type_text("x");
-        assert_eq!(note_words(shell), words, "the keyboard is at the Add strip");
+        shell.press("enter");
+        shell.expect_unclipped("New encounter");
     }
 }
 
@@ -291,6 +293,19 @@ fn a_short_page_keeps_the_line_that_the_dm_types() {
         heading(shell) < with_room,
         "the room goes with the keyboard"
     );
+    assert_eq!(shell.page_scroll(), px(0.));
+    // The same for the room at the end, which the wheel does not make longer.
+    shell.focus_note_at(toll);
+    shell.press("enter");
+    shell.insert_text("[[Shrine of Cinders]]");
+    let with_room = shell.page_scroll();
+    assert!(with_room < px(0.));
+    for _ in 0..4 {
+        shell.wheel_page(-300.);
+        assert_eq!(shell.page_scroll(), with_room);
+    }
+    shell.click("Rest");
+    shell.press("escape");
     assert_eq!(shell.page_scroll(), px(0.));
 
     // A preview above the line gets taller.
@@ -443,8 +458,10 @@ fn the_note_shows_its_plan() {
 /// An added row comes into view between the Add strip and the footer with its Undo.
 #[test]
 fn plan_add_reveals_its_row() {
-    let mut shell = Shell::sized("session-plan-reveal", Seed::Campaign, SMALL.0, SMALL.1);
+    let mut shell = Shell::sized("session-plan-reveal", Seed::Groups, SMALL.0, SMALL.1);
     plan_open(&mut shell, TITLE);
+    // The act writes its line far below in the note.
+    set_plan_text(&mut shell, &"- [ ] Check the gate\n".repeat(30));
     for day in 1..=4 {
         shell.click("id:plan-add-more-button");
         if day == 1 {
@@ -473,6 +490,8 @@ fn plan_add_reveals_its_row() {
     shell.click_through(&["Add a fight", "Shrine of Cinders"]);
     shell.expect_unclipped("More actions for Shrine of Cinders");
     shell.expect_unclipped("Undo add Shrine of Cinders");
+    shell.click_through(&["Add a group", "Goblin Wave"]);
+    shell.expect_unclipped("More actions for Goblin Wave");
     assert!(shell.has_text(|words| words.starts_with("5 party · ")));
     shell.click_through(&["More actions for Shrine of Cinders", "Edit encounter"]);
     shell.update_and_notify(|root| root.app.encounters.set_count("actor_cultist_1", &Ok(3)));
@@ -490,6 +509,12 @@ fn plan_add_reveals_its_row() {
     shell.click("Add a scene");
     for part in [SCENE_FIELD, "Link a note", "id:plan-scene-add"] {
         shell.expect_unclipped(part);
+    }
+    for scene in ["Pay the toll", "Meet Mara"] {
+        shell.type_text(scene);
+        shell.press("enter");
+        shell.expect_unclipped(SCENE_FIELD);
+        shell.expect_in_note(&format!("- [ ] {scene}\n"), "the scene is in the plan");
     }
     shell.click("id:plan-scene-cancel");
     // The fight's file leaves between the pick and Start.
@@ -989,13 +1014,19 @@ fn plan_scene_field() {
     );
     shell.press("enter");
     assert!(note_words(shell).contains("- [ ] Meet the ferryman"));
-    shell.expect_unclipped("Open task: Meet the ferryman");
+    shell.expect_unclipped(field);
     shell.type_text("Hunt the");
     shell.type_in("Link a note", "cinder wolf");
     shell.capture("session-plan-scenes__09-scene-link__960x640");
     shell.press("enter");
+    // Beside the note, the note shows the line too.
+    shell.resize(1920., 640.);
+    let line = "Open task: Hunt the Cinder Wolf";
+    shell.expect_no_target(line, "it is not a scene yet");
     shell.click(field);
     shell.press("enter");
+    shell.expect_unclipped(field);
+    shell.expect_unclipped(line);
     shell.expect_in_note("- [ ] Hunt the [[Cinder Wolf]]", "the pick is a link");
 }
 
@@ -1040,11 +1071,15 @@ fn travel_checks_in_the_plan() {
     shell.click("Undo roll 1 travel check");
     assert!(event(&mut shell).checks.is_empty());
     shell.click(&roll);
+    let top = shell.page_scroll();
     shell.type_in("Enter a roll for Day 2", "19");
     shell.press("enter");
     assert_eq!(event(&mut shell).checks.len(), 2);
-    let top = shell.read(|root| root.pages.sessions.plan.scroll.offset().y);
-    assert_eq!(top, px(0.0), "an act on the open row keeps its place");
+    assert_eq!(
+        shell.page_scroll(),
+        top,
+        "an act on the open row keeps its place"
+    );
     shell.capture("travel-checks__01-travel-checks-rolled__1200x800");
     shell.click("Plan “Shrine of Cinders”");
     shell.expect_in_note("[[Shrine of Cinders]] <!--", "the line names its check");

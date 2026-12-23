@@ -3608,7 +3608,24 @@ fn the_page_uses_the_window() {
             .visible_words()
             .filter(|text| text.starts_with("Lantern line"))
             .count();
-        (rows, shell.expect_unclipped("Recording text").size.height)
+        let text = shell.expect_unclipped("Recording text").size.height;
+        // A group that opens in the plan leaves the note its room, or has its own column.
+        shell.click_through(&["Events", "Add a group", "New group"]);
+        shell.capture_layout("session-group");
+        let note = shell.expect_unclipped("Note text");
+        let creatures = shell.texts().into_iter();
+        let creatures = creatures.filter(|(words, _)| words.starts_with("CR "));
+        let last = creatures
+            .map(|(_, at)| at.bottom())
+            .fold(px(0.), gpui::Pixels::max);
+        if last > note.top() {
+            assert!(last > note.bottom() - px(80.), "{last:?} beside {note:?}");
+        } else {
+            let tools = shell.expect_unclipped("Note state");
+            assert!(note.bottom() <= tools.top(), "{note:?} over {tools:?}");
+            assert!(note.size.height >= crate::gui::theme::Type::Prose.line_px() * 6.);
+        }
+        (rows, text)
     });
     assert!(views.minimum.0 > 0 && views.minimum < views.narrow);
     assert!(views.compact.0 < views.desktop.0 && views.desktop.0 < views.full_4k.0);

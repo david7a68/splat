@@ -6,21 +6,39 @@ use gpui::{App, Bounds, Pixels, Window, point, px};
 
 #[derive(Default)]
 pub(super) struct Page {
-    /// The scroll that the DM left. A page that got shorter draws less of it.
-    pub left: Pixels,
-    /// The scroll of this frame, and where the text starts without it.
+    /// Where the page starts, from the top of the view. The line that the DM types can hold it at
+    /// a place that the page cannot scroll to: past its top or its end it has empty room then.
+    place: Pixels,
+    /// Only now the page can have such room: the note has the keyboard, or the DM presses
+    /// something above the text or has its menu open. Nothing moves away under a press.
+    roomy: bool,
+    pressed: bool,
+    /// The scroll and the lowest place without room, as the last frame left them.
+    left: Pixels,
+    lowest: Pixels,
+    /// The place that this frame draws, and where the text starts from there.
     drawn: Pixels,
     start: Pixels,
     /// Something above the text asks to be in view.
     asked: bool,
     held: Option<Held>,
-    /// Empty room above the text and at the end of the page. The line that the DM types keeps its
-    /// place with it where the page cannot scroll.
-    pub gap: Pixels,
-    pub end: Pixels,
 }
 
-/// The line that the DM types or reads, as the last frame drew it, without the scroll.
+impl Page {
+    /// The empty room between the part above and the text.
+    pub fn room(&self) -> Pixels {
+        self.place.max(px(0.))
+    }
+
+    pub fn least_height(&self, view: Pixels) -> Pixels {
+        match self.roomy {
+            true => view - self.place.min(px(0.)),
+            false => view,
+        }
+    }
+}
+
+/// The line that the DM types or reads, as the last frame drew it, from the start of the page.
 struct Held {
     of: Target,
     start: Pixels,
@@ -31,25 +49,43 @@ struct Held {
 }
 
 impl NoteState {
+    /// Before a frame: the DM scrolls no farther than the page goes.
+    pub(super) fn page_scrolled(&mut self, window: &Window, cx: &App) {
+        let (keys, scroll) = (self.owns_keys(window, cx), self.scroll.offset().y);
+        let menu = crate::gui::kit::menu::any_open(window, cx);
+        if let Some(page) = &mut self.page {
+            let (lowest, highest) = (page.lowest.min(page.place), page.room());
+            page.place = (page.place + scroll - page.left).clamp(lowest, highest);
+            page.roomy = keys || menu || page.pressed;
+            if !page.roomy {
+                page.place = page.place.min(px(0.));
+            }
+        }
+    }
+
+    /// A press of something above the text starts or ends. `true`: it changed.
+    pub(super) fn page_pressed(&mut self, down: bool) -> bool {
+        let page = self.page.as_mut();
+        page.is_some_and(|page| std::mem::replace(&mut page.pressed, down) != down)
+    }
+
     /// Before the text is placed: what stands above it.
     pub(super) fn page_placed(&mut self, above: Bounds<Pixels>, window: &Window, cx: &App) {
-        let drawn = self.scroll.offset().y;
+        let scroll = self.scroll.offset().y;
         if let Some(page) = &mut self.page {
-            (page.drawn, page.start) = (drawn, above.bottom() - drawn);
+            page.drawn = scroll + page.room();
+            page.start = above.bottom() - page.drawn;
             page.asked = crate::gui::kit::focus::page_asks_in(above, window, cx);
         }
     }
 
     /// How far a change above it moved the line of the last frame. With the top of the text in view
     /// and the keyboard elsewhere there is no such line: the top of the page stays.
-    fn moved(&self, typing: bool, cx: &App) -> Pixels {
-        let page = self.page.as_ref();
-        let Some((page, held)) = page.and_then(|page| Some((page, page.held.as_ref()?))) else {
+    fn moved(&self, page: &Page, typing: bool, cx: &App) -> Pixels {
+        let line = page.held.as_ref();
+        let Some(held) = line.filter(|held| held.reads || typing && held.typed) else {
             return px(0.);
         };
-        if !held.reads && !(typing && held.typed) {
-            return px(0.);
-        }
         // An edit or a move of the caret changes the line itself, so only the start counts.
         let line = held.line.filter(|_| held.of == target(&self.model));
         let line = line.and_then(|(at, y)| Some(self.top_of(at, cx)? - page.drawn - y));
@@ -78,70 +114,67 @@ impl NoteState {
     /// the DM types or reads stays where it is. `true`: draw again.
     pub(super) fn after_paint(&mut self, smaller: bool, window: &Window, cx: &App) -> bool {
         let typing = self.page.is_some() && self.owns_keys(window, cx) && !self.selecting();
-        let page = self.page.as_ref();
         // On a page the DM can look at the plan with the caret out of view.
-        let smaller = smaller && page.is_none_or(|page| typing && !page.asked);
-        let reveal = self.reveal.take();
-        let reveal = reveal.or(smaller.then_some(Reveal::Nearest));
+        let smaller = smaller && (self.page.is_none() || typing);
+        let reveal = self.reveal.take().or(smaller.then_some(Reveal::Nearest));
+        let (column, offset) = (self.scroll.bounds(), self.scroll.offset());
+        let page = self.page.as_ref();
+        let room = page.map_or(px(0.), Page::room);
+        let drawn = page.map_or(offset.y, |page| page.drawn);
+        let asked = page.is_some_and(|page| page.asked);
+        // One act shows one thing: the part above, before the note.
+        let reveal = reveal.filter(|_| !asked);
         if self.refit {
             self.reveal = reveal;
         }
-        let (column, offset) = (self.scroll.bounds(), self.scroll.offset());
-        let page = self.page.as_ref();
-        let (drawn, asked) = page.map_or((offset.y, false), |page| (page.drawn, page.asked));
-        let (mut y, mut lower, mut lowest) = (offset.y, px(0.), -self.scroll.max_offset().y);
-        match reveal {
+        let scrolls_to = (room - self.scroll.max_offset().y).min(px(0.));
+        let (mut lowest, mut highest) = (scrolls_to, px(0.));
+        let mut place = offset.y + room;
+        match (reveal, page) {
             // In this frame the page is at a place that the DM asked for.
-            _ if asked || y != drawn => {}
-            Some(Reveal::Keep(at, top)) => {
-                y += (self.top_of(at, cx)).map_or(px(0.), |now| column.top() + top - now);
+            _ if asked || place != drawn => {}
+            (Some(Reveal::Keep(at, top)), _) => {
+                place += (self.top_of(at, cx)).map_or(px(0.), |now| column.top() + top - now);
             }
-            _ => {
-                y = self.page.as_ref().map_or(y, |page| page.left) - self.moved(typing, cx);
-                if let Some(page) = &mut self.page {
-                    let gap = if typing { y + page.gap } else { px(0.) };
-                    (y, lower) = ((y + page.gap).min(px(0.)), -page.gap);
-                    page.gap = gap.max(px(0.));
-                    lower += page.gap;
-                    if typing && y < lowest {
-                        page.end = -y;
-                    }
+            (_, Some(page)) => {
+                place = page.place - self.moved(page, typing, cx);
+                if page.roomy {
+                    (lowest, highest) = (lowest.min(place), highest.max(place));
                 }
             }
-        }
-        if let Some(page) = &self.page {
-            lowest = lowest.min(-page.end);
+            _ => {}
         }
         let caret = self.caret_line(cx).filter(|_| !self.model.holding());
         if let (Some(Reveal::Nearest), Some(caret)) = (reveal, caret) {
-            let (line, by) = (Type::Prose.line_px(), y - drawn + lower);
+            let (line, by) = (Type::Prose.line_px(), place - drawn);
             let over = column.top() - (caret.top() - line + by);
             let under = caret.bottom() + line + by - column.bottom();
-            y += if over > px(0.) {
+            place += if over > px(0.) {
                 over
             } else {
                 -under.max(px(0.))
             };
         }
-        let y = y.clamp(lowest, px(0.));
-        self.scroll.set_offset(point(offset.x, y));
-        if self.page.is_some() {
-            let (line, typed) = self.line_in_use(typing, y - drawn + lower, cx);
-            let (line, of) = (
-                line.map(|(at, y)| (at, y - drawn + lower)),
-                target(&self.model),
-            );
-            if let Some(page) = &mut self.page {
-                let start = page.start + lower;
-                page.held = Some(Held {
-                    of,
-                    start,
-                    line,
-                    typed,
-                    reads: start + y < column.top(),
-                });
-            }
+        let place = place.clamp(lowest, highest);
+        // The layout rounds, so a rest of less than a pixel is no move.
+        let far = |a: Pixels, b: Pixels| (a - b).abs() >= px(1.);
+        let scroll = place.min(px(0.));
+        let moves = far(scroll, offset.y) || far(place.max(px(0.)), room);
+        if moves {
+            self.scroll.set_offset(point(offset.x, scroll));
         }
-        y != offset.y || lower != px(0.)
+        let (line, typed) = self.line_in_use(typing, place - drawn, cx);
+        let (of, left) = (target(&self.model), self.scroll.offset().y);
+        if let Some(page) = &mut self.page {
+            (page.place, page.left, page.lowest) = (place, left, scrolls_to);
+            page.held = Some(Held {
+                of,
+                start: page.start,
+                line: line.map(|(at, y)| (at, y - drawn)),
+                typed,
+                reads: page.start + place < column.top(),
+            });
+        }
+        moves
     }
 }
