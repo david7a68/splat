@@ -657,6 +657,7 @@ impl Sessions {
         }
         let (check, root) = (self.disk_checks, self.campaign_root());
         let Some(note) = self.gv_note_of(id) else {
+            self.reads.notes.remove(&id);
             return 0;
         };
         let (path, also) = (note.path.clone(), note.also.clone());
@@ -694,7 +695,8 @@ impl Sessions {
         read.body.as_deref().map_err(Some)
     }
 
-    /// The words of a note that is not open, for a reader that keeps its place.
+    /// The words of a note that is not open, for a reader that keeps its place. A file that is
+    /// gone has none.
     pub(super) fn read_snapshot(&mut self, note: Uuid) -> Option<Snapshot> {
         self.words_revision(note);
         let kept = self.reads.notes.get_mut(&note)?;

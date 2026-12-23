@@ -136,10 +136,8 @@ pub(super) fn render(
     let form = sessions.gv_form_heading();
     let editing = !templates && sessions.gv_editing_details();
     let locked = sessions.gv_locked();
-    let browsing = !templates
-        && !folder_missing
-        && (form.is_none() || editing)
-        && !sessions.gv_notes().is_empty();
+    let browsing =
+        !templates && !folder_missing && (form.is_none() || editing) && !sessions.gv_none_yet();
     let selected = sessions.gv_selected_note();
     let date = selected.map(|note| note.date.clone());
     let selected = selected.map(|note| (note.id, note.label()));
@@ -169,7 +167,7 @@ pub(super) fn render(
     }
     actions.extend(record);
     if let Some(id) = acts.filter(|_| can_play) {
-        actions.extend(planner::play_controls(root, id, compact, window, cx));
+        actions.extend(planner::play_controls(root, id, compact, cx));
     }
     if !editing {
         let menu = action_menu(root, open, cx);

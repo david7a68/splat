@@ -3,7 +3,7 @@
 use super::tests::rows;
 use super::tile::{Body, Room, View};
 use crate::gui::{SplatRoot, kit};
-use crate::screen::{Kind, Section, TabKey, Target, Why};
+use crate::screen::{Kind, TabKey, Why};
 use gpui::{Context, IntoElement, Window};
 
 mod due;
@@ -43,19 +43,7 @@ fn trackers_fault(root: &SplatRoot) -> Option<View> {
     ))
 }
 
-fn waits_for_play(root: &SplatRoot, kind: &Kind) -> bool {
-    let reads = match kind {
-        Kind::Entry(_) | Kind::Lookup => true,
-        Kind::Section(Section { target, .. }) => *target != Target::ThisSession,
-        _ => false,
-    };
-    super::rehearsing(root) && !reads
-}
-
 pub(super) fn view(room: &mut Room, kind: &Kind) -> View {
-    if !room.arranging && waits_for_play(room.root, kind) {
-        return View::empty("Play a session to use this tile.", None);
-    }
     match kind {
         Kind::Party => party::view(room),
         Kind::Encounters => encounters::view(room),
@@ -117,7 +105,7 @@ pub(super) fn key(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> bool {
-    if waits_for_play(root, kind) || matches!(kind, Kind::Lookup) {
+    if matches!(kind, Kind::Lookup) {
         return false;
     }
     let lists = matches!(kind, Kind::Party | Kind::Encounters | Kind::Due);

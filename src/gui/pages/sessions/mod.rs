@@ -405,9 +405,8 @@ fn notes_view(
 ) -> (AnyElement, Columns) {
     let sessions = &root.app.sessions;
     let holding = sessions.gv_locked();
-    let empty = sessions.gv_notes().is_empty() && sessions.resume_offer().is_none();
-    if !sessions.gv_form_open() && !holding && (empty || sessions.gv_selected().is_none()) {
-        let content = if sessions.gv_notes().is_empty() {
+    if !sessions.gv_form_open() && !holding && sessions.gv_selected().is_none() {
+        let content = if sessions.gv_none_yet() {
             let button = kit::Button::primary("session-empty-new", "New session")
                 .opens_form()
                 .on_click(kit::clicked(cx, new_item));
