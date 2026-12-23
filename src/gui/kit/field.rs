@@ -72,7 +72,6 @@ impl<M: InputModeKind> FieldState<M> {
         if *words == self.last {
             return;
         }
-        let own = own && !self.last.is_empty();
         self.last = words.clone();
         self.input.update(cx, |input, cx| match own {
             true => input.replace_all(words.clone(), window, cx),
@@ -90,6 +89,13 @@ pub struct TextField {
     set: FieldSettings,
 }
 
+#[derive(PartialEq)]
+enum FieldFocus {
+    Caret,
+    Select,
+    Typed,
+}
+
 #[derive(Default)]
 struct FieldSettings {
     placeholder: SharedString,
@@ -103,9 +109,7 @@ struct FieldSettings {
     on_escape: Option<super::OnAct>,
     on_blur: Option<super::OnAct>,
     on_focused: Option<super::OnAct>,
-    focus: bool,
-    /// The field takes the keyboard with all its words selected.
-    focus_selected: bool,
+    focus: Option<FieldFocus>,
     text_type: Option<Type>,
     search: bool,
     tight: bool,
@@ -211,8 +215,6 @@ impl TextField {
         name(text),
         warning(Option<SharedString>),
         disabled(bool),
-        focus(bool),
-        focus_selected(bool),
         width(gpui::Pixels),
         text_type(Type),
         placeholder(impl Into<SharedString>),
@@ -223,6 +225,26 @@ impl TextField {
         on_escape(fn()),
         on_focused(fn()),
         on_blur(fn()),
+    }
+
+    pub fn focus(mut self, wanted: bool) -> Self {
+        if wanted {
+            self.set.focus = Some(FieldFocus::Caret);
+        }
+        self
+    }
+
+    pub fn focus_selected(mut self, wanted: bool) -> Self {
+        if wanted {
+            self.set.focus = Some(FieldFocus::Select);
+        }
+        self
+    }
+
+    /// Accept a keystroke sent here by the page as an edit of this field.
+    pub fn focus_typed(mut self) -> Self {
+        self.set.focus = Some(FieldFocus::Typed);
+        self
     }
 
     pub fn trailing(mut self, trailing: impl IntoElement) -> Self {
@@ -264,7 +286,7 @@ impl RenderOnce for TextField {
         state.update(cx, |state, cx| {
             state.on_blur = set.on_blur;
             state.on_change = set.on_change;
-            state.show(&value, false, window, cx);
+            state.show(&value, set.focus == Some(FieldFocus::Typed), window, cx);
         });
         let input = state.read(cx).input.clone();
         input.update(cx, |input, cx| {
@@ -273,10 +295,10 @@ impl RenderOnce for TextField {
                 input.set_placeholder(set.placeholder.clone(), window, cx);
             }
         });
-        if set.focus || set.focus_selected {
+        if set.focus.is_some() {
             input.update(cx, |input, cx| input.focus(window, cx));
         }
-        if set.focus_selected {
+        if set.focus == Some(FieldFocus::Select) {
             window.dispatch_action(Box::new(gpui_component::input::SelectAll), cx);
         }
         let keyboard = input.read(cx).focus_handle(cx);
@@ -514,8 +536,9 @@ impl EditorHandle {
 
     pub fn show_words(&self, words: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
         let words = words.into();
-        self.0
-            .update(cx, |state, cx| state.show(&words, true, window, cx));
+        self.0.update(cx, |state, cx| {
+            state.show(&words, !state.last.is_empty(), window, cx)
+        });
     }
 }
 

@@ -120,8 +120,16 @@ impl Run {
         if self.fault.take().is_some() {
             self.error = None;
         }
-        (self.unsaved, self.copy_failure) = (false, None);
+        self.saved();
         Ok(())
+    }
+
+    fn saved(&mut self) {
+        (self.unsaved, self.copy_failure) = (false, None);
+        // A file refusal blocks the key only until the fight can write again.
+        for step in self.steps.iter_mut().chain(&mut self.undone) {
+            step.refused = false;
+        }
     }
 
     pub fn save(&mut self) -> Result<(), String> {
@@ -259,8 +267,8 @@ impl Run {
         self.changed();
         self.added.clear();
         (self.id, self.recovery, self.storage) = (id, recovery, Some(copy));
-        (self.unsaved, self.fault, self.error) = (false, None, None);
-        self.copy_failure = None;
+        (self.fault, self.error) = (None, None);
+        self.saved();
         Ok(())
     }
 
@@ -292,7 +300,6 @@ impl Run {
             self.steps.remove(0);
         }
         self.added.clear();
-        self.waiting = None;
         self.steps.push(step);
         self.dm_steps += 1;
         self.count_step();
@@ -376,20 +383,25 @@ impl Run {
         step.refused = false;
         step.position.moved(key);
         self.unsaved = self.storage.is_none();
+        // A number stays with its row: the row can go, and Setup can choose another one.
+        if state.phase != Phase::Running || state.participants.len() < self.rows().len() {
+            self.leave_amount();
+        }
         let was = self.install(state);
         let started = was != Phase::Running && self.state.phase == Phase::Running;
         let turn = step.label == NEXT_STEP;
         let there = Step { file, ..step };
         self.notice = None;
         self.dock.offer = None;
+        self.waiting = None;
+        self.travel_numbers(&there, forward);
         if forward {
-            let cast = there.cast.is_some();
+            let cast = there.cast.as_ref().map(|cast| cast.number);
             self.push_step(there);
-            if cast {
-                self.end_cast();
+            if let Some(applied) = cast {
+                self.end_cast(applied);
             }
         } else {
-            self.waiting = None;
             self.dm_steps += 1;
             self.count_step();
             self.added.clear();
@@ -409,7 +421,7 @@ impl Run {
         self.forget_removed_participants();
         let untouched = self.page.follows_turn
             && self.armed().is_none()
-            && self.dock.amount.is_empty()
+            && self.amount().is_empty()
             && self.keyboard_mark().is_none()
             && self.dock.shares.is_empty();
         if (turn && (forward || untouched)) || (forward && started) {

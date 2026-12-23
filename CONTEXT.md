@@ -363,8 +363,8 @@ An entry kept as a tab of a tile on the DM screen until the DM closes it.
 _Avoid_: Bookmark, favourite.
 
 **Session plan**:
-The fights, groups and scenes a session's note lists under its plan, with what has happened so far. The note
-holds the plan, so that Obsidian sees it too.
+The scenes, fights and groups under the plan heading of a session's note, as the DM wrote them. The note holds
+the plan, so that Obsidian sees it too.
 
 **Rewards**:
 What the party received in a fight: its loot results and, where the notes use XP, its XP, as one block in the

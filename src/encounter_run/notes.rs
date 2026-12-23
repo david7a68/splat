@@ -17,6 +17,8 @@ pub enum Fix {
     SaveAsNew,
     Replace,
     Dismiss,
+    Unapplied(bool),
+    Untargeted,
     Log,
     Packages,
     EditGroup(uuid::Uuid),
@@ -65,6 +67,17 @@ impl Run {
         }
         if let Some(error) = self.error.as_ref().filter(|_| refused.is_none()) {
             notes.push(Note::new(Tone::Error, error).dismiss());
+        }
+        if let Some(words) = self.unapplied_note() {
+            let mut note = Note::new(Tone::Warning, words);
+            if self.waits().any(|number| number.row.is_some()) {
+                note = note.choice("Apply", Fix::Unapplied(true));
+            }
+            if let Some(number) = self.untargeted() {
+                let number = super::dock::amount_words(&number.words);
+                note = note.choice(format!("Put {number} in Amount"), Fix::Untargeted);
+            }
+            notes.push(note.choice("Drop", Fix::Unapplied(false)));
         }
         if let Some(words) = self
             .notice
@@ -164,6 +177,8 @@ impl Run {
                 (self.error, self.notice) = (None, None);
                 self.page.return_to_side();
             }
+            Fix::Unapplied(apply) => self.settle_unapplied(None, apply),
+            Fix::Untargeted => self.take_untargeted(),
             Fix::Log => {
                 self.page.show(super::Panel::Log);
                 self.page.wants_side_closed = true;

@@ -107,21 +107,25 @@ fn plan_scenes_and_their_fold() {
             );
             assert!(shell.has_text(|words| words.contains("Down") && !words.contains("**")));
             shell.capture("session-plan-scenes__02-inline-words__1200x800");
-            shell.click("stairs");
+            shell.click(Query::under("session-plan", "stairs"));
             assert!(shell.has_text(|words| words == "Cellar"));
             let mut texts = shell.texts().into_iter();
             assert!(
                 !texts.any(|(words, at)| words.starts_with("The hall") && at.size.height > px(0.))
             );
-            shell.click("the oath");
+            shell.click(Query::under("session-plan", "the oath"));
             assert_eq!(
                 shell.read(|root| (root.app.page, root.app.timeline_page.selected.clone())),
                 (crate::Page::Timeline, Some(event))
             );
             continue;
         }
-        for _ in 0..4 {
-            shell.click_through(&["id:plan-add-more-button", "Day"]);
+        for day in 1..=4 {
+            shell.click("id:plan-add-more-button");
+            if day == 1 {
+                shell.capture("session-plan-scenes__07-start-day__960x640");
+            }
+            shell.click(&format!("Start Day {day}"));
         }
         shell.expect_unclipped("2 scenes");
         // A new fight comes into view, and the scenes stay folded.
@@ -164,6 +168,78 @@ fn plan_scenes_and_their_fold() {
     );
     assert!(views.minimum < views.narrow && views.compact < views.desktop);
     assert!(views.desktop <= views.tall);
+}
+
+/// The note shows the plan whole, each line once. In play no heading goes away.
+#[test]
+fn the_note_shows_its_plan() {
+    let layout = crate::gui::harness::layout(
+        "session-plan-in-note",
+        Seed::Campaign,
+        |shell| {
+            captain(shell);
+            expect_fights(shell);
+            new_session_on_page(shell, "The Crossing");
+            let districts = (1..=60).map(|at| format!("- [ ] Check district {at}\n"));
+            let plan = format!(
+                "- [[Shrine of Cinders]]\n- [ ] Ask [[{VARRA}]] about the toll\n  - He lies about the date\n\nThe ferry leaves at dusk.\n\n"
+            );
+            set_plan_text(shell, &(plan + &districts.collect::<String>()));
+        },
+        |shell| {
+            let ask = format!("Ask {VARRA} about the toll");
+            for words in [&*ask, "He lies about the date", "The ferry leaves at dusk."] {
+                let shown = shell.texts().into_iter().filter(|(text, _)| text == words);
+                assert_eq!(shown.count(), 1, "{words}");
+            }
+            let note = shell.expect_unclipped("Note text");
+            let lines = shell.texts().into_iter();
+            let whole = |at: &gpui::Bounds<gpui::Pixels>| {
+                note.top() <= at.top() && at.bottom() <= note.bottom()
+            };
+            lines
+                .filter(|(text, at)| text.starts_with("Check district") && whole(at))
+                .count()
+        },
+    );
+    let taller = [layout.minimum, layout.narrow, layout.tall];
+    assert!(
+        taller.is_sorted_by(|short, tall| short < tall),
+        "a taller window shows more of the plan: {taller:?}"
+    );
+
+    let mut shell = Shell::new("session-plan-whole", Seed::Campaign);
+    let shell = &mut shell;
+    new_session_on_page(shell, "The Crossing");
+    set_plan_text(shell, "- [ ] Pay the ferryman\n");
+    let recap = "## Recap of last time\n";
+    shell.replace_in_note(recap, &format!("{recap}\nThe ropes burned.\n"));
+    shell.click("Play session");
+    shell.show_page(Page::Sessions);
+    for heading in ["Secrets and clues", "What happened"] {
+        shell.expect_words(heading);
+    }
+    // Find reaches the words of the plan.
+    shell.press("ctrl-f");
+    shell.type_text("ferryman");
+    shell.expect_words("1 of 1");
+    shell.press("escape");
+
+    // A note with no plan section: the panel names the headings that it reads, and Add makes one.
+    let own = "The ferry leaves at dusk.\n";
+    set_note(shell, own);
+    expect_fights(shell);
+    shell.click("Plan");
+    shell.expect_contains("Splat reads the plan under “Plan for tonight”");
+    shell.capture("session-plan-in-note__no-plan-section__1200x800");
+    shell.click_through(&["Add a fight", "Shrine of Cinders"]);
+    shell.expect_contains("Splat added the section “Plan for tonight”.");
+    let link = "[[Encounters/Shrine of Cinders|Shrine of Cinders]]";
+    let made = format!("{own}\n## Plan for tonight\n\n- {link}\n");
+    shell.expect_note(&made, "the fight has a section");
+    shell.capture("session-plan-in-note__section-added__1200x800");
+    shell.click("Undo add Shrine of Cinders");
+    shell.expect_note(own, "the section goes with the fight");
 }
 
 /// An added row comes into view between the Add strip and the footer with its Undo.
@@ -461,6 +537,35 @@ fn plan_events_move_in_the_timeline() {
         shell.expect_no_target("Add to notes: River", &link);
         set_note(shell, &before);
     }
+
+    shell.click_through(&["id:plan-add-more-button", "Start Day 1"]);
+    shell.click_through(&["Rest", "Add long rest to Timeline"]);
+    shell.click_through(&["id:plan-add-more-button", "Major event"]);
+    let timed = |shell: &mut Shell| shell.shows_text("Day 1, 08:00");
+    let after_rest = timed(shell);
+    shell.capture("session-plan-events__after-rest__960x1080");
+    shell.click_through(&["More actions for Major event", "Move up"]);
+    assert_eq!(
+        (after_rest, timed(shell)),
+        (true, false),
+        "the plan follows the rest"
+    );
+
+    let mut narrow = Shell::sized("session-plan-long-day", Seed::Campaign, SMALL.0, SMALL.1);
+    plan_open(&mut narrow, TITLE);
+    let session = narrow.selected_session();
+    narrow.update_app(|app| {
+        use crate::timeline::Kind;
+        let book = &mut app.timeline;
+        book.add(Kind::Day, session);
+        let road = book.add(Kind::Travel, session);
+        book.edit_event(&road, |event| event.duration = "12344 days".into());
+        book.add(Kind::LongRest, session);
+        let id = book.add(Kind::Event, session);
+        book.edit_event(&id, |event| event.title = "Reach the gates".into());
+    });
+    narrow.scroll_into_view("More actions for Reach the gates");
+    narrow.capture("session-plan-long-day__after-rest__960x640");
 }
 
 /// A frame with no change copies no saved run, and a look at the folder reads only new files.
@@ -597,13 +702,11 @@ fn plan_scene_tick_and_remove() {
     shell.click("Done: Meet the ferryman");
     assert_eq!(saved(shell), outside);
     // The box in the drawn note is the same task. The note's Ctrl+Z takes that press back.
-    shell.expect_no_target("Open task: Pay the toll", "the plan shows it");
-    shell.click_through(&["id:session-source", "Open task: Meet the ferryman"]);
+    shell.click("Open task: Meet the ferryman");
     shell.expect_unclipped("Done: Meet the ferryman");
     shell.focus_note();
     shell.press("ctrl-z ctrl-s");
     assert_eq!(saved(shell), outside);
-    shell.click("id:session-source");
 
     // A removal has its own Undo, which stays through other acts and pages.
     shell.click_through(&["More actions for Meet the ferryman", "Remove from plan"]);
@@ -1051,9 +1154,9 @@ fn plan_group_assembly() {
     assert!(!is_open(shell));
     shell.expect_in_note("Ash Pack", "the saved group joins the plan");
     shell.capture("session-plan-groups__03-plan-group-saved__1200x800");
-    shell.click("Ash Pack");
+    shell.click("id:plan-row-- [[Encounter Groups/Ash Pack|Ash Pack]]-0-0");
     shell.expect_words("2 × Wolf");
-    shell.click("Ash Pack");
+    shell.click("id:plan-row-- [[Encounter Groups/Ash Pack|Ash Pack]]-0-0");
     assert!(!shell.shows_text("2 × Wolf"));
     shell.click_through(&["Edit group Ash Pack", "id:group-back"]);
     assert!(!is_open(shell), "a saved group lets Back go");

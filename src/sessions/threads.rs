@@ -4,7 +4,7 @@ use super::{Played, Sessions, carry};
 use crate::{
     lookup::{ContentIndex, NoteFile},
     note_editor::comments::{Commented, without_comments},
-    sessions::{ActFault, Draft, Kind, headings, task_mark, task_parts},
+    sessions::{ActFault, Draft, Headings, Kind, headings, task_mark, task_parts},
     world::{self, Go},
 };
 use std::{collections::HashMap, sync::Arc};
@@ -125,7 +125,8 @@ impl Edit {
                     return None;
                 }
                 let line = format!("- [ ] {words}");
-                let range = crate::sessions::add_below(&mut after, heading, &line);
+                let place = |found: &Headings<'_>| found.section(heading);
+                let range = crate::sessions::add_below(&mut after, place, heading, &line);
                 if !open(&after)
                     .1
                     .iter()

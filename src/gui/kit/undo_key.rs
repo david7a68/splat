@@ -291,13 +291,14 @@ impl SplatRoot {
             || self.app.page == Run && super::menu::any_open(window, cx)
             || self.app.window_dialog_open()
             || super::dialog::any_open(window, cx)
-            || super::field::typing(window)
             || super::find::bar_has_keyboard(window)
-            || window
-                .context_stack()
-                .iter()
-                .any(|k| k.contains("Input") || k.contains("NoteEditor"))
         {
+            return;
+        }
+        // GPUI passes on the key only when the field has no edit left to replay.
+        let stack = window.context_stack();
+        let in_field = super::field::typing(window) || stack.iter().any(|k| k.contains("Input"));
+        if in_field && !stack.iter().any(|k| k.contains("RunAmount")) {
             return;
         }
         cx.stop_propagation();

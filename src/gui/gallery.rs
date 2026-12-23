@@ -291,6 +291,8 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
             .w(px(width))
             .child(kit::field(label, None, None, control))
     };
+    // Name takes its own typing. A page that sends it a first letter from another control
+    // would use focus_typed() for that frame so the field can undo the letter too.
     let name = kit::TextField::new("g-name", gallery.name.clone())
         .name("Name")
         .placeholder(gallery.kind.unwrap_or("Choose a kind"))

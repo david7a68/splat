@@ -298,7 +298,9 @@ impl RecordedMarker {
 pub struct Shape {
     pub starts: Vec<Option<u64>>,
     pub days: Vec<u64>,
-    pub now: Option<u64>,
+    pub times: Vec<Option<Moment>>,
+    pub now: Option<Moment>,
+    session_ends: HashMap<Uuid, (usize, Option<Moment>)>,
     at: HashMap<String, usize>,
     sessions: HashMap<Option<Uuid>, Vec<usize>>,
     runs: HashMap<Uuid, Vec<usize>>,
@@ -307,14 +309,16 @@ pub struct Shape {
 
 impl Shape {
     fn new(events: &[Event]) -> Self {
-        let (starts, now) = clock_and_now(events);
-        let mut shape = Self {
-            days: starts.iter().copied().map(day_number).collect(),
-            starts,
-            now,
-            ..Default::default()
-        };
-        for (at, event) in events.iter().enumerate() {
+        let mut shape = Self::default();
+        for (at, (event, (start, now))) in events.iter().zip(moments(events)).enumerate() {
+            let minute = start.map(Moment::minute);
+            shape.days.push(day_number(minute));
+            shape.starts.push(minute);
+            shape.times.push(start);
+            shape.now = now;
+            if let Some(session) = event.session {
+                shape.session_ends.insert(session, (at + 1, now));
+            }
             shape.at.insert(event.id.clone(), at);
             if let Some(run) = event.run {
                 shape.runs.entry(run).or_default().push(at);
@@ -330,7 +334,7 @@ impl Shape {
     }
 
     pub fn day_now(&self) -> Option<u64> {
-        self.now.map(|now| day_number(Some(now)))
+        self.now.map(|now| day_number(Some(now.minute())))
     }
 
     pub fn of_session(&self, session: Option<Uuid>) -> &[usize] {
@@ -925,10 +929,20 @@ impl Book {
         known(fact.id) || fact.copied_from.is_some_and(known)
     }
 
+    fn insertion(&self, session: Option<Uuid>) -> (usize, Option<Moment>) {
+        let shape = self.made_shape();
+        session
+            .and_then(|id| shape.session_ends.get(&id).copied())
+            .unwrap_or((self.events.len(), shape.now))
+    }
+
     fn session_end(&self, session: Option<Uuid>) -> usize {
-        let own = |event: &Event| event.session == session;
-        let last = session.and_then(|_| self.events.iter().rposition(own));
-        last.map_or(self.events.len(), |last| last + 1)
+        self.insertion(session).0
+    }
+
+    pub fn start_day_label(&self, session: Option<Uuid>) -> String {
+        let day = Moment::start_day(self.insertion(session).1);
+        format!("Start {}", day.words())
     }
 
     pub fn next_order(&self) -> u64 {
@@ -2046,8 +2060,8 @@ mod tests {
         for (events, days, now) in [
             (
                 vec![(Travel, "1 day"), (Day, ""), (Travel, "1 day"), (Day, "")],
-                vec![0, 1, 1, 3],
-                2 * DAY,
+                vec![0, 1, 1, 2],
+                DAY,
             ),
             (
                 vec![(Day, ""), (LongRest, ""), (Day, "")],

@@ -391,9 +391,6 @@ impl Draw {
             .on_click(move |_, window, cx| edit(range.clone(), window, cx))
         });
         let (file, caption) = match &embed.shown {
-            Embedded::Summary(words) => {
-                return kit::secondary_text(words.clone()).into_any_element();
-            }
             Embedded::Fault(words) => {
                 return kit::Message::new(kit::Tone::Warning, words.clone())
                     .small()

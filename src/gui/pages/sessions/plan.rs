@@ -8,8 +8,8 @@ use crate::gui::{SplatRoot, icons, kit};
 use crate::lookup::NoteFile;
 use crate::rests::{AskedIn, Rest, Who};
 use crate::sessions::page::{
-    AddFile, FIGHT_SEARCH_FROM, Item, Plan, PlanAct, Reveal, Row, RowId, Rows, Scene, Sessions,
-    What, fight_words, in_party_order,
+    AddFile, FIGHT_SEARCH_FROM, Plan, PlanAct, Reveal, Row, RowId, Rows, Scene, Sessions, What,
+    fight_words, in_party_order,
 };
 use crate::timeline::{Book, FightStatus, Kind, checks as travel};
 use gpui::{
@@ -18,6 +18,10 @@ use gpui::{
 };
 use std::{cell::Cell, collections::HashMap, rc::Rc};
 use uuid::Uuid;
+
+/// The most used of the names that `sessions::plan_section` reads.
+const PLAN_HEADINGS: &str =
+    "Splat reads the plan under “Plan for tonight”, “Plan”, “Prep”, “Scenes” or “Tonight”.";
 
 /// A menu over the draft stops before the editor's scroll bar.
 pub(super) fn menu_lane() -> Pixels {
@@ -183,10 +187,11 @@ pub(super) fn render(
     });
     let empty = lines.is_empty() && scene.is_none() && footer.is_empty();
     let empty = empty.then(|| {
-        kit::secondary_text(match carry {
+        let first = match carry {
             true => "Choose Carry over to bring in last time’s notes.",
             false => "Nothing planned yet.",
-        })
+        };
+        [first, PLAN_HEADINGS].map(kit::secondary_text)
     });
     let shares = placement == Placement::Above && root.app.sessions.gv_event_open();
     let share = shares.then(|| {
@@ -206,7 +211,7 @@ pub(super) fn render(
         .children(changes)
         .children(lines)
         .children(rows.xp.clone().map(small))
-        .children(empty)
+        .children(empty.into_iter().flatten())
         .children(scene);
     let column = kit::scroll_column("session-plan", content)
         .fit()
@@ -347,7 +352,11 @@ fn add_strip(
     let more = kit::IconButton::overflow("plan-add-more-button", "More to add");
     let mut more = kit::MenuButton::icon("plan-add-more", more);
     for kind in [Kind::Day, Kind::Travel, Kind::Event] {
-        let item = kit::MenuItem::new(kind.word())
+        let label = match kind {
+            Kind::Day => root.app.timeline.start_day_label(session),
+            _ => kind.word().to_owned(),
+        };
+        let item = kit::MenuItem::new(label)
             .icon(crate::timeline::kind_icon(kind))
             .blocked(blocked)
             .on_click(add(kind));
@@ -720,8 +729,8 @@ impl Draw<'_> {
         cx: &mut Context<SplatRoot>,
     ) -> Line {
         let event = &book.events()[at];
-        let (key, day) = (event.id.clone(), book.shape().days[at]);
-        let label = event.label(day);
+        let (key, shape) = (event.id.clone(), book.shape());
+        let label = event.label(shape.days[at]);
         let status = book.fight_status(event, self.plan.saved_runs);
         let running = matches!(status, FightStatus::Live(_));
         let file = match status {
@@ -732,8 +741,11 @@ impl Draw<'_> {
         let ended = file.filter(|file| file.standing == Standing::Ended);
 
         let own = event.facts("");
-        let day = (event.kind != Kind::Day && day > 0).then(|| format!("Day {day}"));
-        let facts = day.into_iter().chain((!own.is_empty()).then_some(own));
+        let start = shape.times[at].filter(|_| event.kind != Kind::Day);
+        let facts = start
+            .map(|time| time.words())
+            .into_iter()
+            .chain((!own.is_empty()).then_some(own));
         let mut second: Vec<AnyElement> = facts.map(small).collect();
         if event.run.is_none() {
             second.extend(crate::timeline::time_warning(event).map(warning));
@@ -782,7 +794,7 @@ impl Draw<'_> {
         }
         if event.run.is_none() {
             let linked = self.rows.linked.contains(&key);
-            let link = crate::timeline::reference(event, book.shape().days[at]);
+            let link = crate::timeline::reference(event, shape.days[at]);
             let name = label.clone();
             let add = on(cx, move |sessions, _, _| {
                 sessions.add_to_note(&link, name.clone());
@@ -1055,8 +1067,7 @@ impl Draw<'_> {
         });
         let item = kit::MenuItem::new("Edit scene").icon(icons::EDIT);
         items.push(item.on_click(edit));
-        let nested = self.rows.list[at].item.as_ref();
-        items.push(match nested.map_or(0, Item::nested_lines) {
+        items.push(match self.rows.list[at].item.nested_lines() {
             0 => remove,
             nested => {
                 let lines = crate::design::count(nested, "nested line", "nested lines");
@@ -1116,7 +1127,7 @@ fn plan_rows(
         let scenes = rows.scenes();
         let folds = scenes > 0 && events.len() + rows.list.len() > scenes;
         let reveal = view.reveal.take();
-        let last = rows.list.iter().rposition(|row| row.item.is_some());
+        let last = rows.list.len().checked_sub(1);
         let folded = folds && view.folded.unwrap_or(overflow && !field);
         let fold = (folds && (overflow || view.folded.is_some())).then(|| {
             let words = crate::design::count(scenes, "scene", "scenes");
@@ -1261,7 +1272,7 @@ fn travel_block(
     let tables = tables.map(|index| index.loot_sources().tables.clone());
     let tables = tables.unwrap_or_default();
     let book = &root.app.timeline;
-    let (event, start) = (&book.events()[at], book.shape().starts[at]);
+    let (event, start) = (&book.events()[at], book.shape().times[at]);
     let (key, length) = (event.id.clone(), event.duration.clone());
     let help = travel::span(start, &length).or_else(|| {
         let unread = crate::timeline::read_duration(&length).is_none();

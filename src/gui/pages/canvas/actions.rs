@@ -340,7 +340,7 @@ fn create(
         Ok((id, card)) => {
             root.pages.canvas.search().placed();
             super::choose_card(root, &id);
-            root.pages.canvas.mode = Mode::Editing(super::note::State::New);
+            root.pages.canvas.set_editor(Some(super::note::State::New));
             card
         }
         Err(why) => {

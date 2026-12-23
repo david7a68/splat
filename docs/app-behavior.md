@@ -61,9 +61,8 @@ This reference describes how Splat behaves across pages. The
   only. The [design system](design-system.md#notes-and-templates) lists the keys of the editor.
 - Drop an image or a link at the insertion caret. A drop keeps all selected
   words, including words out of view. Paste replaces the selection.
-- In play, sections with no words hide once the note has words. If the plan shows every line under
-  `Plan for tonight`, the editor hides the repeated section. The caret in a hidden line shows it,
-  and `Source` shows all.
+- A session note shows every heading and the whole plan, before and during play. Only the title
+  and date lines of its template hide, and `Source` shows them.
 - Ctrl+F finds where the keyboard is: in the note, the entry or the Lookup reader that you use or
   pressed last. Elsewhere it goes to the page's search field and selects its words. In a dialog or
   a menu it finds only there. It ignores case by default and shows the position, such as

@@ -4,7 +4,7 @@ use crate::gui::kit::list_place::Scroller as _;
 use crate::gui::theme::{HAIRLINE_WIDTH, PANEL_MIN_WIDTH, S, Type, TypeExt, TypeFace, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::timeline::page::{matching_passage, row_words, short_session};
-use crate::timeline::{Event, Kind, kind_icon, time_of_day};
+use crate::timeline::{Event, Kind, Moment, kind_icon};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, ScrollStrategy,
     SharedString, StatefulInteractiveElement, Styled, StyledText, TextRun, div, prelude::*, px,
@@ -246,8 +246,9 @@ fn row_element(
     let session = session_label(root, event);
     let words = row_words(book, &page.plan_names.saved_runs, at, session);
     let selected = page.selected.as_deref() == Some(id);
-    let start = book.shape().starts[at].filter(|_| !day && clock);
-    let time = start.map(time_of_day);
+    let time = book.shape().times[at]
+        .filter(|_| clock)
+        .and_then(Moment::time);
     let spine = |line: gpui::Div| line.w(HAIRLINE_WIDTH).when(!day, |line| line.bg(c.rule));
     let icon_color = if day { c.text } else { c.muted };
     let icon = kit::v_flex()

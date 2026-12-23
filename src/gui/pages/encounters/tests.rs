@@ -1639,6 +1639,13 @@ fn the_encounters_loot_list() {
     let link = loot(&mut shell).last().unwrap().clone();
     assert!(loot_editor::single_target(&link).is_some());
     assert_eq!(loot_editor::Reward::parse(&link).count, 2);
+    // The letters typed in a closed menu do not go on in the next one: E is Edit, not Remove.
+    let (line, added) = (loot(&mut shell).len(), loot(&mut shell));
+    let menu = format!("More actions for the encounter loot line {line}");
+    shell.click(&menu);
+    shell.press("r escape enter e enter");
+    assert_eq!(loot(&mut shell), added);
+    shell.press("escape");
     shell.click("Undo add loot");
     let words = "a key wrapped in blue thread";
     shell.type_in("Add loot to the encounter", words);
@@ -2468,6 +2475,32 @@ fn unfinished_roster_numbers_wait_for_correction() {
         vec![(Some(7), Some(0)); 10],
         "a fresh fight reads the corrected roster"
     );
+}
+
+#[test]
+fn allied_creatures_keep_their_count_in_a_saved_fight() {
+    let mut shell = Shell::new("roster-allies", Seed::Campaign);
+    ready(&mut shell);
+    open_encounter(&mut shell, "Shrine of Cinders");
+    shell.replace_in("id:roster-count:actor_cultist_2-well", "3");
+    shell.click("id:roster-edit:actor_cultist_2");
+    shell.click_starting("id:roster-side:");
+    shell.click(Query::menu("Party"));
+    shell.click("id:roster-count:actor_cultist_2-more");
+    shell.capture("roster-allies__01-allies__1200x800");
+    shell.click_through(&["Done with changes", "Save encounter", "id:encounter-back"]);
+    shell.click("Select Shrine of Cinders");
+    shell.capture("roster-allies__02-saved-allies__1200x800");
+    shell.click("Start fight for Shrine of Cinders");
+    shell.capture("roster-allies__03-allies-in-setup__1200x800");
+    let allies = shell.read_run(|run| {
+        run.state()
+            .participants
+            .iter()
+            .filter(|p| p.row_key() == "actor_cultist_2" && p.side == "party")
+            .count()
+    });
+    assert_eq!(allies, 4, "the fight has all four allies");
 }
 
 /// The open roster's difficulty, as its heading says it.

@@ -1,7 +1,7 @@
 //! The card's Conditions and Correct tabs.
 use super::{named, on_command, on_run, on_run_plain, on_value, run_field};
 use crate::encounter_run::{
-    Command, Field, MAX_FROM_SHEET, Participant, Phase, RowFocus, Run, view,
+    Command, Field, MAX_FROM_SHEET, Panel, Participant, Phase, RowFocus, Run, view,
 };
 use crate::gui::kit::WithTooltip;
 use crate::gui::pages::party::sync_editor;
@@ -54,7 +54,17 @@ pub(super) fn conditions(
             .density(Density::Read)
             .selected(selected)
             .focus_handle(&focus[at])
-            .on_click(on_command(cx, command));
+            .on_click(Box::new(cx.listener(
+                move |root: &mut SplatRoot, event: &gpui::ClickEvent, _, cx| {
+                    let run = root.app.encounters.run_mut().expect("the fight on screen");
+                    run.run_command(command.clone());
+                    if by_enter(event) && super::is_running(run) {
+                        run.page.show(Panel::Reference);
+                        run.follow_with_keyboard();
+                    }
+                    cx.notify();
+                },
+            )));
         grid = grid.child(
             kit::v_flex()
                 .w(choice)
@@ -122,6 +132,11 @@ pub(super) fn conditions(
         .into_any_element()
 }
 
+fn by_enter(event: &gpui::ClickEvent) -> bool {
+    use gpui::{ClickEvent, KeyboardButton};
+    matches!(event, ClickEvent::Keyboard(key) if key.button == KeyboardButton::Enter)
+}
+
 fn grid_keys(
     root: &mut SplatRoot,
     columns: usize,
@@ -140,12 +155,14 @@ fn grid_keys(
         "down" => at + columns,
         "left" => at.saturating_sub(1),
         "right" => at + 1,
+        // A number is an amount.
+        key if key.chars().all(|c| c.is_ascii_digit()) => return,
         _ => {
-            let initial = |row: usize| kit::focus::initial(CONDITIONS[row].1);
-            match kit::focus::type_ahead(key, at, CONDITIONS.len(), initial) {
-                Some(next) => next,
-                None => return,
+            let words = |row: usize| CONDITIONS[row].1;
+            if kit::focus::type_ahead(key, at, handles, words, window, cx) {
+                cx.stop_propagation();
             }
+            return;
         }
     };
     if let Some(handle) = handles.get(next) {

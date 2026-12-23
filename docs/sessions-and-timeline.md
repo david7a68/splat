@@ -99,7 +99,14 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
 - Open **Lookup** on the right with **Ctrl+K**. Select **Play session** to open the
   **DM screen**. **Return to play** takes you back to the same live section
   even if you opened another draft.
-- Select **Plan** above the draft to see the session’s plan. It stays open
+- Write the plan in the note, under **Plan for tonight**. Splat also reads a heading of
+  your own at level 2 or below: `Plan`, `The plan`, `Tonight`, `Tonight’s plan`,
+  `Plan for the session`, `Session plan`, `Prep`, `Session prep`, `Preparation` or
+  `Scenes`. The first one is the plan. It ends where another section starts, such as
+  **Secrets and clues** or **Open threads**, also at a lower level. A fight or group that you
+  link elsewhere in the note is not planned. If the note has none, Splat adds
+  `Plan for tonight` when you add a fight or a scene, and says so.
+- Select **Plan** above the draft to see its rows and the session’s events. It stays open
   when you change sessions. With an event open, choose **More note space**
   to make room for writing, or **More plan space** to restore the split.
 - Select **Fight** to add or create an encounter. Splat adds a link such as
@@ -192,12 +199,7 @@ where to drop it. A drop keeps selected words. A paste replaces them.
 Use **Sections** to check the word count or jump to a section. Choosing an
 empty section from **Sections** or **Outline** puts the caret below
 its heading. Splat adds any missing blank lines around your first words
-when you type. To rename a heading, click its words. In play, sections with no
-words hide once the note has words. Choose one from **Sections** to write in it or use
-**Source** to see them all.
-
-If the open **Plan** shows every line under **Plan for tonight**, the
-editor hides that section. Use **Source** to edit the plan lines.
+when you type. To rename a heading, click its words.
 
 A vertical line marks the extent of an embedded passage. **Read only** means
 you cannot change that text here. Select the name after **From** to open
@@ -347,8 +349,11 @@ its final HP, **Log**, **Whole run** and **Timeline** links.
 ## Adjust the timeline
 
 **Timeline** saves events in story order in `Timeline.md` in the session folder.
-The clock starts on the first **Day**. **Day** moves it to the start of the
-next day. A long rest adds 8 hours and a short rest adds 1 hour by default.
+Choose **Start Day 1** to start the clock. Each day shows a time only after
+an event with a length. The button names the day it will start. After a
+one-day journey from Day 1, choose **Start Day 2** to mark the arrival.
+Choose **Start Day 3** to go on to the next day.
+A long rest adds 8 hours and a short rest adds 1 hour by default.
 Use a duration such as `3 days` or `an hour` to set another length. An unreadable
 length shows a warning and leaves the clock in place. A fight leaves the clock
 in place too.
@@ -371,8 +376,9 @@ in place too.
   keys and Enter to open a result.
 - Use **Alt+Up** or **Alt+Down** on an event to move it one place. Use
   **Place after** to move it farther. You can undo a move from the plan or
-  Timeline while the event and the order are unchanged. A Day shows only its start time.
+  Timeline while the event and the order are unchanged.
 - For **Travel**, go to **Encounter checks** and select **Table for new rolls**.
+  Before the first day, checks show the time since departure, such as **After 8 hours**.
   Choose **Roll**, or type a die result and press Enter or **Use roll**.
   **Roll empty rows** skips the results you typed. Two tables with
   the same heading show their source file. The plan and Timeline share **Undo** for the last change

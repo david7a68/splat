@@ -228,8 +228,9 @@ the tiles, and nothing is saved.
 ## Transitions
 
 What each event does to an armed action, the results on the rows, a save's
-rolls in the AC cells, and Amount. The tests are in
-`src/encounter_run/rolling.rs`.
+rolls in the AC cells, and Amount. Where Amount is left or cleared, a number
+that is not applied waits on its row: [A number is never lost](../design-system.md#header-and-selected-participant).
+The tests are in `src/encounter_run/rolling.rs`.
 
 | Event | Armed action | Results on rows | Saves in AC cells | Amount and targets |
 | --- | --- | --- | --- | --- |

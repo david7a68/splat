@@ -11,7 +11,8 @@ use std::collections::HashMap;
 #[derive(Default)]
 struct Mentioned {
     notes: Vec<(Uuid, String)>,
-    labels: HashMap<String, usize>,
+    labels: BTreeMap<String, usize>,
+    offer: design::memo::Memo<design::memo::Revision, Option<LinkOffer>>,
 }
 
 pub(super) struct TimelineLinks {
@@ -19,6 +20,7 @@ pub(super) struct TimelineLinks {
     events: HashMap<String, Mentioned>,
 }
 
+#[derive(Clone)]
 pub struct LinkOffer {
     pub words: String,
     pub label: String,
@@ -35,22 +37,37 @@ pub fn event_key(event: &str) -> String {
     format!("event:{event}")
 }
 
-pub(super) fn links_for_event(body: &str, book: &Book, only: &str) -> (String, usize) {
+/// A day link carries its own previous number. Recreate its exact label with the
+/// current title so that a different title or an alias stays the DM’s own.
+fn outdated(book: &Book, at: usize, title: &str, label: &str) -> bool {
+    if label == title {
+        return false;
+    }
+    let event = &book.events()[at];
+    if book
+        .renamed_links
+        .get(&event.id)
+        .is_some_and(|old| old.iter().any(|s| s == label))
+    {
+        return true;
+    }
+    event.kind == timeline::Kind::Day
+        && label
+            .strip_prefix("Day ")
+            .and_then(|s| s.split(':').next()?.parse::<u64>().ok())
+            .is_some_and(|day| day > 0 && timeline::reference_label(event, day) == label)
+}
+
+fn links_for_event(body: &str, book: &Book, at: usize, title: &str) -> (String, usize) {
     let (mut out, mut copied, mut count) = (String::new(), 0, 0);
-    let renamed = book.renamed_links.get(only);
-    let at = book.position(only);
+    let (event, day) = (&book.events()[at], book.shape().days[at]);
     timeline::each_reference(body, |start, end, id, label| {
-        if let (Some(at), Some(label)) = (at.filter(|_| id == only), label)
-            && renamed.is_some_and(|old| old.iter().any(|old| old == label))
-        {
-            let (event, day) = (&book.events()[at], book.shape().days[at]);
-            if label != timeline::reference_label(event, day) {
-                out.push_str(&body[copied..start]);
-                let bar = splat::content::links::Inside::of(&body[start + 2..end - 2]).bar();
-                out.push_str(&timeline::reference(event, day).replacen('|', bar, 1));
-                copied = end;
-                count += 1;
-            }
+        if id == event.id && label.is_some_and(|label| outdated(book, at, title, label)) {
+            out.push_str(&body[copied..start]);
+            let bar = splat::content::links::Inside::of(&body[start + 2..end - 2]).bar();
+            out.push_str(&timeline::reference(event, day).replacen('|', bar, 1));
+            copied = end;
+            count += 1;
         }
     });
     out.push_str(&body[copied..]);
@@ -123,7 +140,7 @@ impl Sessions {
             .zip(self.draft.as_ref().map(|draft| draft.body.revision()))
     }
 
-    fn timeline_links(&mut self, event: &str) -> Option<&Mentioned> {
+    fn timeline_links(&mut self, event: &str) -> Option<&mut Mentioned> {
         let draft = self.draft_read();
         if self
             .timeline_links
@@ -147,7 +164,7 @@ impl Sessions {
             }
             self.timeline_links = Some(TimelineLinks { draft, events });
         }
-        self.timeline_links.as_ref()?.events.get(event)
+        self.timeline_links.as_mut()?.events.get_mut(event)
     }
 
     pub fn mentioning(&mut self, event: &str) -> &[(Uuid, String)] {
@@ -156,18 +173,23 @@ impl Sessions {
     }
 
     pub fn event_link_offer(&mut self, book: &Book, event: &str) -> Option<LinkOffer> {
-        let renamed = book.renamed_links.get(event)?;
         let at = book.position(event)?;
-        let title = timeline::reference_label(&book.events()[at], book.shape().days[at]);
-        let labels = &self.timeline_links(event)?.labels;
-        let old = renamed.iter().filter(|label| **label != title);
-        let old: Vec<_> = old.filter(|label| labels.contains_key(*label)).collect();
-        let count = old.iter().map(|label| labels[*label]).sum();
-        let named = old.iter().map(|old| old.as_str()).collect::<Vec<_>>();
-        (count > 0).then(|| LinkOffer {
-            words: format!("Change links from “{}” to “{title}”.", named.join("” or “")),
-            label: format!("Update {}", design::count(count, "link", "links")),
-        })
+        let Mentioned { labels, offer, .. } = self.timeline_links(event)?;
+        offer
+            .get_or(book.revision(), || {
+                let title = timeline::reference_label(&book.events()[at], book.shape().days[at]);
+                let old = labels
+                    .keys()
+                    .map(String::as_str)
+                    .filter(|label| outdated(book, at, &title, label));
+                let named: Vec<_> = old.collect();
+                let count = named.iter().map(|label| labels[*label]).sum();
+                (count > 0).then(|| LinkOffer {
+                    words: format!("Change links from “{}” to “{title}”.", named.join("” or “")),
+                    label: format!("Update {}", design::count(count, "link", "links")),
+                })
+            })
+            .clone()
     }
 
     pub(super) fn with_note<R>(
@@ -224,7 +246,7 @@ impl Sessions {
             let (file, mut count) = (self.file_name_of(id), 0);
             let result = self.with_note(id, |draft| {
                 draft.apply(id, |body| {
-                    let (body, found) = links_for_event(body, book, event);
+                    let (body, found) = links_for_event(body, book, at, &title);
                     count = found;
                     (found > 0).then_some(body).ok_or(ActFault::LineChanged)
                 })

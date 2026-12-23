@@ -126,6 +126,7 @@ impl Run {
     }
 
     pub fn ask_end(&mut self) {
+        self.leave_amount();
         self.open_dialog(Dialog::End);
     }
 
@@ -197,6 +198,7 @@ pub enum FocusTarget {
     Begin,
     Roster,
     Amount,
+    TypeAmount,
     Outcome,
     Side,
     Arrival(ad_hoc::ArrivalFocus),
@@ -275,6 +277,9 @@ pub struct Run {
     /// The last roll with no target: of the row with this key, or of the dice field.
     standalone: Option<(Option<String>, crate::rolls::Rolled)>,
     typed: BTreeMap<(String, Field), String>,
+    /// Each number that is not applied: the one in Amount and those that wait.
+    numbers: Vec<dock::Number>,
+    next_number: u64,
     pub effect_refused: Option<(String, String)>,
     pub dice: String,
     pub dice_error: Option<String>,
@@ -346,6 +351,8 @@ pub(crate) fn continue_blocked(
 #[derive(Clone, Debug)]
 pub enum Draft {
     Row(String, Panel, Option<RowFocus>),
+    /// A number with no target.
+    Amount,
     Creature,
     Outcome,
 }
@@ -458,7 +465,9 @@ impl Run {
             let sync = self.syncs.get(&index);
             let rest = sync.is_some_and(|sync| sync.preparing_rest());
             let (note, effect) = (Some(RowFocus::Note), Some(RowFocus::OtherEffect));
+            let waits = !self.waits_for(Some(&p.key)).is_empty();
             for (_, what, panel, field) in [
+                (waits, "amount", Panel::Reference, None),
                 (typed(Field::Note), "DM note", Panel::Record, note),
                 (typed(Field::Effect), "effect", Panel::Conditions, effect),
                 (rest, "rest", Panel::Record, None),
@@ -469,6 +478,9 @@ impl Run {
                 let words = format!("{what} for {}", p.shown_name());
                 drafts.push((words, Draft::Row(p.key.clone(), panel, field)));
             }
+        }
+        if self.untargeted().is_some() {
+            drafts.push(("amount with no target".to_owned(), Draft::Amount));
         }
         if self.ad_hoc.has_input() {
             let form = &self.ad_hoc;
@@ -512,6 +524,7 @@ impl Run {
         }
         self.page.wants_side_closed = true;
         match draft {
+            Draft::Amount => self.page.show(Panel::Reference),
             Draft::Creature => self.show_arrivals(),
             Draft::Outcome if self.state.phase == Phase::Running => self.open_dialog(Dialog::End),
             Draft::Outcome => {}
@@ -826,10 +839,19 @@ impl Run {
             let words = self.typed.get(&(p.key.clone(), Field::Effect));
             let words = words.filter(|words| !words.is_empty());
             claim.changes(drafts, words.is_some(), || words);
+            let (claim, saved) = drafts.claim(&self.draft_editor, field("amount"));
+            let key = p.key.clone();
+            self.recover_numbers(Some(&key), saved.unwrap_or_default());
+            let waits = self.waits_for(Some(&key));
+            claim.changes(drafts, !waits.is_empty(), || waits);
             if let Some(sync) = self.syncs.get_mut(&index) {
                 sync.recover_rest(drafts, &row);
             }
         }
+        let (claim, saved) = drafts.claim(&self.draft_editor, key::run(&owner, "amount"));
+        self.recover_numbers(None, saved.unwrap_or_default());
+        let free = self.waits_for(None);
+        claim.changes(drafts, !free.is_empty(), || free);
         let arrival = key::run(&owner, "arrival");
         let saved = !self.unsaved;
         self.ad_hoc
@@ -875,6 +897,8 @@ impl Run {
     }
 
     fn follow_turn(&mut self) {
+        self.leave_amount();
+        self.waiting = None;
         if let Some(current) = self.current() {
             self.page.follow_turn(current);
         }
@@ -4245,6 +4269,20 @@ mod tests {
             ("Ashori Deepcut", "Guard")
         );
         assert!(p.named_stat_block() && !p.stat_changes());
+        // An NPC with the numbers of a hero, by hand or linked, is no second player.
+        for fields in [&["splat_party", "splat_character"][..], &["splat_external"]] {
+            let mut hero = creature();
+            for field in fields {
+                hero.fields.insert((*field).into(), "dndbeyond:1".into());
+            }
+            run.add_entry_to_fight(Arc::new(hero), Some(&npc)).unwrap();
+            let p = run.rows().last().unwrap();
+            assert_eq!(
+                (is_player(p), p.max_hp),
+                (false, run.row(3).max_hp),
+                "{fields:?}"
+            );
+        }
     }
 
     #[test]

@@ -144,6 +144,7 @@ fn end_dialog(run: &Run, window: &mut Window, cx: &mut Context<SplatRoot>) -> An
     kit::Dialog::new("run-end-dialog", "End fight?")
         .child(kit::secondary_text("Outcome (optional)"))
         .child(super::run_field(field))
+        .children(run.unapplied_note().map(kit::body_text))
         .on_escape(on_run_plain(cx, Run::dismiss_dialog))
         .action(
             kit::Button::secondary("run-keep-playing", crate::encounters::BACK_TO_FIGHT)
