@@ -10,8 +10,8 @@ use crate::history::Step;
 use crate::lookup::panel_view::{Results, Showing};
 use crate::lookup::{Lookup, SearchFocus, Written, WrittenIn};
 use gpui::{
-    AnyElement, Context, FocusHandle, InteractiveElement, IntoElement, MouseButton,
-    NavigationDirection, ParentElement, Styled, Window, actions, div,
+    AnyElement, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Styled,
+    Window, actions, div,
 };
 
 actions!(lookup, [Back, Forward,]);
@@ -256,14 +256,7 @@ pub(crate) fn takes_input(
 ) -> gpui::Stateful<gpui::Div> {
     scope
         .surface_in(area, "Lookup")
-        .on_mouse_down(
-            MouseButton::Navigate(NavigationDirection::Back),
-            cx.listener(|root, _, window, cx| press_step(root, Step::Back, window, cx)),
-        )
-        .on_mouse_down(
-            MouseButton::Navigate(NavigationDirection::Forward),
-            cx.listener(|root, _, window, cx| press_step(root, Step::Forward, window, cx)),
-        )
+        .child(crate::gui::places::side_buttons(cx, press_step))
 }
 
 fn frame(

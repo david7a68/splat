@@ -354,6 +354,10 @@ fn obsidian_canvas_layout() {
                 let before = examined(shell);
                 for i in 0..100 {
                     doc["nodes"].as_array_mut().unwrap().push(json!({
+                        "id":format!("group{i}"), "type":"group", "label":"Far bank",
+                        "x":4000+300*i, "y":0, "width":280, "height":200
+                    }));
+                    doc["nodes"].as_array_mut().unwrap().push(json!({
                         "id":format!("far{i}"), "type":"text", "text":"Far away", "x": 4000+300*i,
                         "y":0, "width":200, "height":80
                     }));
@@ -367,7 +371,7 @@ fn obsidian_canvas_layout() {
                 assert!(
                     before > 1
                         && before == examined(shell)
-                        && shell.read(|root| super::board(root).unwrap().cards().len()) == 210,
+                        && shell.read(|root| super::board(root).unwrap().cards().len()) == 310,
                     "a large group does not add distant cards to the view search: {before} {}",
                     examined(shell)
                 );
@@ -683,6 +687,28 @@ fn new_notes_start_in_their_world_template() {
 
 #[test]
 fn a_double_click_places_a_card() {
+    for act in ["Fit", "Zoom out", "pan"] {
+        let mut shell = world(&format!("canvas-cancel-{act}"), 1200., 800.);
+        let view =
+            |shell: &mut Shell| shell.read(|root| root.pages.canvas.tab().unwrap().view.place());
+        let start = view(&mut shell);
+        shell.click("Add note");
+        let proposed = view(&mut shell);
+        assert_ne!(proposed, start);
+        if act == "pan" {
+            pan(&mut shell, -32., 0.);
+        } else {
+            shell.click(act);
+        }
+        let chosen = view(&mut shell);
+        assert_ne!(chosen, proposed, "{act}");
+        shell.click("Cancel");
+        assert_eq!(
+            view(&mut shell),
+            chosen,
+            "Cancel keeps the view after {act}"
+        );
+    }
     for act in ["full", "roomy", "resize", "pan"] {
         let width = if act == "full" { 960. } else { 1920. };
         let mut shell = world(&format!("canvas-preview-{act}"), width, 800.);
@@ -1087,6 +1113,11 @@ fn selected_cards_move_and_leave_together() {
         ..Default::default()
     };
     let reach = shell.expect_unclipped("Card Fallow Reach").center();
+    shell.click_at(reach);
+    let kind = shell.text_bounds(|s| s == "NPC").unwrap();
+    shell.click_at_with(kind.center(), shift);
+    shell.expect_unclipped("Remove 2 cards");
+    shell.click_at(body);
     shell.click_at_with(reach, shift);
     shell.expect_unclipped("Remove 2 cards");
     let delta = point(px(51.), px(32.));
@@ -1096,6 +1127,7 @@ fn selected_cards_move_and_leave_together() {
         reach + delta
     );
     shell.release(body + delta);
+    shell.expect_contains("Moved 2 cards.");
     let saved = board(&mut shell);
     for (id, x) in [("mara", 51), ("reach", 363), ("vote", 624)] {
         let card = saved.card(id).unwrap();
@@ -1106,12 +1138,14 @@ fn selected_cards_move_and_leave_together() {
     shell.press("escape");
     let start = shell.expect_unclipped("Canvas area").origin + point(px(5.), px(5.));
     let end = start + point(px(609.), px(295.));
-    shell.mouse(MouseInput::Down, start, shift);
-    shell.mouse(MouseInput::Move, end, shift);
-    shell.press("escape");
-    shell.mouse(MouseInput::Up, end, shift);
-    shell.press("delete");
-    assert_eq!(read(&mut shell, BOARD), original, "Escape cancels the box");
+    for key in ["escape", "shift-escape"] {
+        shell.mouse(MouseInput::Down, start, shift);
+        shell.mouse(MouseInput::Move, end, shift);
+        shell.press(key);
+        shell.mouse(MouseInput::Up, end, shift);
+        shell.press("delete");
+        assert_eq!(read(&mut shell, BOARD), original, "{key} cancels the box");
+    }
     shell.mouse(MouseInput::Down, start, shift);
     shell.mouse(MouseInput::Move, end, shift);
     shell.capture("world-canvas__box__1200x800");
@@ -1861,10 +1895,25 @@ fn an_outside_change_of_the_canvas_shows() {
     shell.click("Card Mara Venn");
     shell.press("right");
     let changed = read(&mut shell, BOARD).replace("Goes home?", "At sea");
+    let reach = shell.expect_unclipped("Card Fallow Reach").center();
+    shell.click_at_with(
+        reach,
+        gpui::Modifiers {
+            shift: true,
+            ..Default::default()
+        },
+    );
+    shell.expect_unclipped("Remove 2 cards");
+    let end = reach + point(px(25.), px(34.));
+    shell.hold_and_move(reach, end);
+    assert_eq!(shell.expect_unclipped("Card Fallow Reach").center(), end);
     write(&mut shell, BOARD, &changed);
     shell.update_and_notify(|root| root.pages.canvas.follow.go_to_its_wake());
     shell.expect_target("At sea · Fallow Reach", "the check finds the change");
     shell.expect_no_target("Undo move card", "the canvas changed on disk");
+    shell.release(end);
+    assert_eq!(read(&mut shell, BOARD), changed);
+    shell.expect_contains("The canvas changed on disk. The cards stay where they were.");
     write(&mut shell, BOARD, "{");
     shell.focus_window_again();
     shell.expect_contains("Cannot read");

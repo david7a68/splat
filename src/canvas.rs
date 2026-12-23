@@ -700,12 +700,11 @@ impl Board {
         if !changed {
             return Ok(());
         }
-        let object = if positions.len() == 1 {
-            "card"
-        } else {
-            "cards"
+        let object = match positions.len() {
+            1 => "card".to_owned(),
+            n => format!("{n} cards"),
         };
-        self.change(("Moved", "move"), object, |document| {
+        self.change(("Moved", "move"), &object, |document| {
             for node in &mut document.nodes {
                 if let Some(&(x, y)) = node["id"].as_str().and_then(|id| positions.get(id)) {
                     node.edit(|node| (node["x"], node["y"]) = (x.into(), y.into()));

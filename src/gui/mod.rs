@@ -1130,7 +1130,6 @@ fn on_press(ctx: StateContext, cx: &Context<SplatRoot>) -> impl IntoElement {
         root.places.pressed();
         root.cancel_undo(cx);
     });
-    let side_button = cx.listener(places::side_button);
     let scrolled = cx.listener(|root, _: &gpui::ScrollEvent, _, cx| root.cancel_undo(cx));
     let listen = move |_, _, window: &mut Window, _: &mut App| {
         let down = ctx.clone();
@@ -1138,8 +1137,6 @@ fn on_press(ctx: StateContext, cx: &Context<SplatRoot>) -> impl IntoElement {
             if phase == gpui::DispatchPhase::Capture {
                 down.tick_clock();
                 pressed(event, window, cx);
-            } else if let gpui::MouseButton::Navigate(way) = event.button {
-                side_button(&way, window, cx);
             }
         });
         window.on_mouse_event(move |event: &gpui::ScrollEvent, phase, window, cx| {

@@ -296,11 +296,10 @@ impl Layout {
         rect
     }
 
-    pub fn candidates(&self, view: Rect) -> Vec<usize> {
+    fn candidates(&self, view: Rect, order: &mut Vec<usize>) {
         let view = view.dilate(minimum());
         let (x, y) = self.grid.cell_of(self.world(view.origin));
         let (right, bottom) = self.grid.cell_of(self.world(view.bottom_right()));
-        let mut order = self.grid.groups.clone();
         let cards = &self.grid.cards;
         let (rows, cols) = (y - 1..=bottom, x - 1..=right);
         // At Fit the gaps between distant islands can cover millions of empty cells.
@@ -314,8 +313,6 @@ impl Layout {
             let cells = rows.flat_map(|row| cols.clone().map(move |col| (col, row)));
             order.extend(cells.filter_map(|cell| cards.get(&cell)).flatten().copied());
         }
-        order[self.grid.groups.len()..].sort_unstable();
-        order
     }
 
     pub fn visible(
@@ -325,11 +322,22 @@ impl Layout {
         front: Option<&str>,
         slide: Option<super::Slide>,
     ) -> (Vec<Card>, Vec<(Rect, Rect)>) {
-        let mut order = self.candidates(view);
+        // Groups never move with a note. Keep only the visible ones, in file order.
+        let mut order: Vec<_> = self
+            .grid
+            .groups
+            .iter()
+            .copied()
+            .filter(|&at| self.rect(&board.cards()[at]).intersects(&view))
+            .collect();
+        let groups = order.len();
+        self.candidates(view, &mut order);
         if let Some(slide) = &slide {
             let offset = point(px(slide.dx as f32), px(slide.dy as f32)) * self.scale;
-            order.extend(self.candidates(view - offset));
-            order.sort_unstable();
+            self.candidates(view - offset, &mut order);
+        }
+        order[groups..].sort_unstable();
+        if slide.is_some() {
             order.dedup();
         }
         #[cfg(test)]

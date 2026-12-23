@@ -1,7 +1,7 @@
 //! The scrolling plane of a canvas and its cards.
 mod geometry;
 
-use super::{Mode, Placement};
+use super::{AutoPan, Mode, Placement};
 use crate::canvas::{Board, Card, Content, Edge};
 use crate::design::memo::Revision;
 use crate::gui::kit::WithTooltip as _;
@@ -109,7 +109,10 @@ impl State {
                 .unwrap_or(0);
             return Placement::Add {
                 at: (x, 0),
-                shift: Some(Point::default()),
+                pan: Some(AutoPan {
+                    by: Point::default(),
+                    to: self.place(),
+                }),
             };
         };
         let view = Bounds::new(Point::default() - self.scroll.offset(), layout.room);
@@ -121,7 +124,10 @@ impl State {
         self.pan(shift);
         Placement::Add {
             at,
-            shift: Some(shift + shifted),
+            pan: Some(AutoPan {
+                by: shift + shifted,
+                to: self.place(),
+            }),
         }
     }
 
@@ -306,7 +312,10 @@ impl<'a> Slide<'a> {
 
 fn place(root: &mut SplatRoot, drag: &Drag, to: (i32, i32)) {
     if !super::at_revision(root, drag.revision) {
-        return;
+        return super::error(
+            root,
+            "The canvas changed on disk. The cards stay where they were.".into(),
+        );
     }
     if !super::chosen(root, &drag.id) {
         super::choose_card(root, &drag.id);
@@ -871,7 +880,11 @@ fn outgoing(
     }
     let height = kit::IconButton::SIZE * count.min(2) as f32;
     let rows = kit::scroll_column(named("arrows", id), rows);
-    let links = div().w_full().flex_none().h(height).child(rows);
+    let links = kit::row_control(div())
+        .w_full()
+        .flex_none()
+        .h(height)
+        .child(rows);
     (Some(links.into_any_element()), height + XS)
 }
 
@@ -1124,11 +1137,13 @@ fn render_card(
         frame = kit::focus::tab_stop(frame, &group, kit::focus::Ring::None, window, cx);
     }
     let header = header(root, &drawn, layout, window, cx);
+    if drawn.compact || !drawn.editing && !connecting {
+        frame = frame.on_click(card_click(root, &drawn, None, cx));
+    }
     if drawn.compact {
         let inset = if rect.size.width < px(160.) { XS } else { S };
         let inset = inset
             .min(((rect.size.width - theme::MIN_TARGET) / 2. - theme::FOCUS_WIDTH).max(px(0.)));
-        frame = frame.on_click(card_click(root, &drawn, None, cx));
         frame = frame.px(inset).child(header);
         if rect.size.height >= Density::Read.control() + Type::Small.line_px() + S {
             frame = frame.children(kind.map(|name| kit::secondary_text(name).truncate()));
@@ -1161,8 +1176,6 @@ fn render_card(
             .flex_1()
             .min_h_0()
             .gap(XS)
-            .id(named("missing", id))
-            .on_click(card_click(root, &drawn, None, cx))
             .child(kit::secondary_text("Check the note path"))
             .child(path)
             .child(
@@ -1218,7 +1231,7 @@ fn background(
         let free = matches!(state.mode, Mode::Browse) || state.adding();
         let point = state.viewport().point(window.mouse_position());
         if event.click_count() == 2 && free && current {
-            super::search(root, Placement::Add { at:layout.position(point), shift:None });
+            super::search(root, Placement::Add { at:layout.position(point), pan:None });
             cx.notify();
         } else if matches!(state.mode, Mode::Browse)
             && matches!(event, gpui::ClickEvent::Mouse(click) if (click.up.position - click.down.position).magnitude() <= DRAG_THRESHOLD)
@@ -1305,13 +1318,7 @@ pub(super) fn render(
         };
         (motion.drag.clone(), to)
     });
-    let proposal = match root.pages.canvas.mode {
-        Mode::Search(Placement::Add {
-            at,
-            shift: Some(by),
-        }) => Some((at, by)),
-        _ => None,
-    };
+    let proposal = root.pages.canvas.proposal();
     let Some(tab) = root.pages.canvas.tab_mut() else {
         return div().into_any_element();
     };
@@ -1434,10 +1441,9 @@ pub(super) fn render(
     // Over the cards, so that a card can land on another one.
     let drop = div().id("canvas-drop").absolute().inset_0();
     let revision = layout.revision;
-    let drop = kit::drag::target(
+    let drop = kit::drag::target_with_feedback(
         drop,
-        move |drag: &Drag, _| drag.revision == revision,
-        |_| kit::drag::Mark::Into,
+        move |drag: &Drag, _| (drag.revision == revision).then_some(kit::drag::Mark::Into),
         cx.listener(|root, drag: &Drag, window, cx| {
             let to = root.pages.canvas.viewport().destination(window);
             place(root, drag, to);

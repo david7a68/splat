@@ -181,9 +181,15 @@ enum Placement {
     Add {
         at: (i32, i32),
         /// None for an exact board point chosen by double-click.
-        shift: Option<gpui::Point<Pixels>>,
+        pan: Option<AutoPan>,
     },
     Reconnect(String),
+}
+
+#[derive(Clone)]
+struct AutoPan {
+    by: gpui::Point<Pixels>,
+    to: CanvasTarget,
 }
 
 struct Form {
@@ -215,6 +221,18 @@ impl State {
 
     fn adding(&self) -> bool {
         matches!(self.mode, Mode::Search(Placement::Add { .. }))
+    }
+
+    // A deliberate pan or zoom (including either scrollbar) ends the automatic pan.
+    fn proposal(&mut self) -> Option<((i32, i32), gpui::Point<Pixels>)> {
+        let here = self.tab()?.view.place();
+        let Mode::Search(Placement::Add { at, pan: Some(pan) }) = &mut self.mode else {
+            return None;
+        };
+        if pan.to != here {
+            pan.by = Default::default();
+        }
+        Some((*at, pan.by))
     }
 
     fn search(&mut self) -> &mut actions::State {
@@ -690,11 +708,8 @@ fn error(root: &mut SplatRoot, reason: String) {
 
 fn cancel(root: &mut SplatRoot) {
     let state = &mut root.pages.canvas;
-    if let Mode::Search(Placement::Add {
-        shift: Some(shift), ..
-    }) = state.mode
-    {
-        state.viewport().pan(gpui::Point::default() - shift);
+    if let Some((_, by)) = state.proposal() {
+        state.viewport().pan(gpui::Point::default() - by);
     }
     if matches!(state.mode, Mode::Search(..)) {
         *state.search() = Default::default();
@@ -1106,13 +1121,15 @@ pub(super) fn render(
             let plain = !event.keystroke.modifiers.modified();
             let mode = &root.pages.canvas.mode;
             if event.keystroke.key == "escape"
-                && plain
                 && !matches!(mode, Mode::Form(_))
                 && !cx.has_active_drag()
             {
                 if root.pages.canvas.viewport().cancel_box() {
                     cx.stop_propagation();
                     cx.notify();
+                    return;
+                }
+                if !plain {
                     return;
                 }
                 if matches!(root.pages.canvas.mode, Mode::Browse) {
