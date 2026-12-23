@@ -6,7 +6,9 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
 
 - Choose **Play session** on the Session page. Starting or resuming a fight and
   starting a recording also start play. Opening History leaves play alone.
-- The **DM screen** shows the party, scene and notes together. Splat keeps
+- The **DM screen** shows the party, scene and notes together. Before play it
+  shows the next session to read, and **Play session** in its bar lets you
+  write in the same tiles. Splat keeps
   saved grids and tiles in `DM screen.json` in the campaign folder
   ([Obsidian file layouts](obsidian-file-layouts.md#dm-screen)).
 - Select a player, or press Enter on the party tile, to open the sheet on
@@ -242,7 +244,10 @@ In a list, **Enter** starts the next item with a bullet, the next number
 or an empty task box. This also works after words in a later paragraph of
 an item. If the first bullet would turn the text above it into a heading,
 Splat adds a blank line before the list. Press **Enter** on an empty item
-to end the list. In a nested list, the item moves out one level.
+to end the list. In a nested list, the item moves out one level. Press
+**Tab** to move an item in one level and **Shift+Tab** to move it out.
+Press **Backspace** at the first letter of an item to take away its task
+box, then its level, then its bullet.
 In a quote, **Enter** continues the quote. A blank quoted line keeps both
 paragraphs in the quote. Press **Enter** on an empty quote after a bullet
 to keep just the bullet.
@@ -256,9 +261,12 @@ Use **Link** with words on one line to search for a note. Press **F1** and
 look under **In a note** for these shortcuts.
 
 Press **Ctrl+B** or **Ctrl+I** again to remove that style. With no selection
-in formatted text, press the key and start typing. If you move the caret
-before you type, the file stays unchanged. In **Source**, the keys insert
-the Markdown marks immediately.
+in formatted text, press the key and type. All words have the style until
+you press the key again, press **Enter** or move the caret. In **Source**,
+the keys insert the Markdown marks immediately.
+
+Type `*`, `_`, `` ` ``, `~`, `(`, `[` or `"` over selected words to put the
+marks around them. Type `[[` over them to choose a note to link.
 
 Type `#` after a note name to complete a heading, or `#^` for a block.
 Leave out the note name to choose a place in this note. Type `|` and
@@ -351,7 +359,10 @@ its final HP, **Log**, **Whole run** and **Timeline** links.
 ## Adjust the timeline
 
 **Timeline** saves events in story order in `Timeline.md` in the session folder.
-Choose **Start Day 1** to start the clock. Each day shows a time only after
+Choose **Start Day 1** to start the clock. If events already exist, choose **Before the first event**
+to count them. Choose **Here** to start after the last event, or after the row where you opened
+**Add event after…**. The link above the list can move Day 1
+back to the beginning. Each day shows a time only after
 an event with a length. The button names the day it will start. After a
 one-day journey from Day 1, choose **Start Day 2** to mark the arrival.
 Choose **Start Day 3** to go on to the next day.
@@ -377,9 +388,14 @@ you and leaves the clock in place. A fight with no length leaves the clock in pl
   in **Notes** or the saved encounter check. Lookup finds these checks too.
   Choose **Unassigned** to find events without a session. Use the arrow
   keys and Enter to open a result.
-- Use **Alt+Up** or **Alt+Down** on an event to move it one place. Use
-  **Place after** to move it farther. You can undo a move from **Events** or
-  Timeline while the event and the order are unchanged.
+- Use **Ctrl+N** to choose an event to add. To fill a gap, point at the line beside the events and
+  press **+**, choose **Add event after…** on the row above or press **Ctrl+Enter** on that row.
+  The new event goes immediately after that row. A session filter sets its session. With no session
+  filter it takes the row’s session. Undo takes you to the next visible event or the last one left.
+- Use **Alt+Up** or **Alt+Down** on an event to move it one place. Drag it to the gap or use
+  **Place after** to move it farther. Press **Escape** to cancel a drag. You can undo a move from **Events** or
+  Timeline while the event and the order are unchanged. If a sync splits the two events around
+  a gap, choose the gap again before you move or insert an event.
 - For **Travel**, go to **Encounter checks** and select **Table for new rolls**.
   Before the first day, checks show the time since departure, such as **After 8 hours**.
   Choose **Roll**, or type a die result and press Enter or **Use roll**.
@@ -390,14 +406,15 @@ you and leaves the clock in place. A fight with no length leaves the clock in pl
   If a roll links to an encounter or group, use **Assign session** to choose a
   session for the journey. Then you can plan the encounter without rolling again.
 - Use **Add to** to file manual entries in another session or choose **No session**.
-  This choice lasts until you leave Timeline or go back with the link beside it. Play stays in
-  the same session. A new event shows in the list even when your filters would hide it. Combat
+  A session filter sets **Add to** for as long as the filter is on. Clear it to return to your choice.
+  This choice lasts until you leave Timeline or use the link beside it. Play stays in the same session.
+  Events outside the filters stay in the list until you change a filter. Combat
   adds its own event when it begins. If you edit that event, Undo of the start clears its result
   and keeps your edits and links. **Redo** puts the result back on the same event.
 - Use **Record fight** for a manual record. To plan a fight, use the session plan.
-  A fight linked to combat keeps its kind. Check the session shown under
-  **Add long rest**. For a fight that continued in another session, use **Add to**
-  to choose where the rest goes. Choose **Add long rest** under **Linked fight**,
+  A fight linked to combat keeps its kind. A long rest after it goes in the session where
+  the fight started. To use a session where it continued, filter by that session first.
+  Choose **Add long rest after this fight**,
   then **Count for starting HP** if the rest should restore HP in that session.
 - If you start a session during a fight, choose **Move it here** to move that
   fight's Timeline event. **Started in** identifies the first session and

@@ -60,12 +60,34 @@ pub(crate) struct State {
 
 struct Selection {
     id: String,
-    editor: Option<note::State>,
+    mode: Selected,
+}
+
+enum Selected {
+    Arrow(Ends),
+    Cards(HashSet<String>),
+    Editing(note::State),
 }
 
 impl Selection {
     fn new(id: String) -> Self {
-        Self { id, editor: None }
+        Self {
+            id,
+            mode: Selected::Cards(HashSet::new()),
+        }
+    }
+
+    fn contains(&self, id: &str) -> bool {
+        self.id == id || matches!(&self.mode, Selected::Cards(ids) if ids.contains(id))
+    }
+
+    fn members(&self) -> HashSet<String> {
+        let mut ids = match &self.mode {
+            Selected::Cards(others) => others.clone(),
+            _ => HashSet::new(),
+        };
+        ids.insert(self.id.clone());
+        ids
     }
 }
 
@@ -73,6 +95,7 @@ struct Tab {
     /// The first revision names this tab through a rename and its Undo.
     opened: Revision,
     board: Board,
+    labels: Vec<Form>,
     /// The layout that its last act left. The result ends when the layout changes again.
     acted: Option<Revision>,
     selection: Option<Selection>,
@@ -86,6 +109,7 @@ impl Tab {
         Self {
             opened: board.revision(),
             board,
+            labels: Vec::new(),
             acted: None,
             selection: None,
             unreadable: false,
@@ -98,13 +122,39 @@ impl Tab {
         format!("{:?}", self.opened)
     }
 
+    fn cards(selection: Option<&Selection>) -> Option<&Selection> {
+        selection.filter(|s| !matches!(s.mode, Selected::Arrow(_)))
+    }
+
     fn selected(&self) -> Option<&str> {
-        Some(&self.selection.as_ref()?.id)
+        Some(&Self::cards(self.selection.as_ref())?.id)
+    }
+
+    fn arrow(&self) -> Option<&str> {
+        let selection = self.selection.as_ref()?;
+        matches!(selection.mode, Selected::Arrow(_)).then_some(&selection.id)
+    }
+
+    fn suggest(&mut self, shifted: gpui::Point<Pixels>) -> Placement {
+        self.view.suggest(
+            &self.board,
+            Self::cards(self.selection.as_ref()).map(|s| s.id.as_str()),
+            shifted,
+        )
     }
 
     fn selection_gone(&self) -> bool {
-        self.selected()
-            .is_some_and(|id| self.board.card(id).is_none())
+        let Some(selection) = &self.selection else {
+            return false;
+        };
+        let missing = |id: &String| !self.board.card(id).is_some_and(canvas::Card::note);
+        match &selection.mode {
+            Selected::Arrow(ends) => ends.edge(&self.board, &selection.id).is_none(),
+            Selected::Cards(ids) if !ids.is_empty() => {
+                missing(&selection.id) || ids.iter().any(missing)
+            }
+            _ => self.board.card(&selection.id).is_none(),
+        }
     }
 
     fn refresh(&mut self, outside: bool) -> Option<String> {
@@ -137,12 +187,23 @@ enum Mode {
         focus: bool,
     },
     Form(Form),
+    Label,
 }
 
 #[derive(Clone)]
 enum Placement {
-    Add(Option<(i32, i32)>),
+    Add {
+        at: (i32, i32),
+        /// None for an exact board point chosen by double-click.
+        pan: Option<AutoPan>,
+    },
     Reconnect(String),
+}
+
+#[derive(Clone)]
+struct AutoPan {
+    by: gpui::Point<Pixels>,
+    to: CanvasTarget,
 }
 
 struct Form {
@@ -152,15 +213,50 @@ struct Form {
     focus: bool,
 }
 
+impl Form {
+    fn unfinished(&self) -> bool {
+        self.words != self.was
+    }
+}
+
 #[derive(Clone)]
 enum Field {
     Name(Option<Box<Note>>),
     Rename,
-    Arrow {
-        from: String,
-        to: String,
-        edge: Option<String>,
-    },
+    Arrow { ends: Ends, edge: Option<String> },
+}
+
+#[derive(Clone, PartialEq)]
+struct Ends {
+    from: String,
+    to: String,
+}
+
+impl Ends {
+    fn edge<'a>(&self, board: &'a Board, id: &str) -> Option<&'a canvas::Edge> {
+        board
+            .edge(id)
+            .filter(|e| e.from == self.from && e.to == self.to)
+    }
+}
+
+impl Field {
+    fn arrow(&self) -> Option<(&Ends, Option<&str>)> {
+        match self {
+            Self::Arrow { ends, edge } => Some((ends, edge.as_deref())),
+            _ => None,
+        }
+    }
+
+    fn label<'a>(&self, board: &'a Board) -> Result<Option<&'a str>, String> {
+        let Some((ends, Some(id))) = self.arrow() else {
+            return Ok(None);
+        };
+        let edge = ends
+            .edge(board, id)
+            .ok_or("The arrow is no longer on this canvas.")?;
+        Ok(Some(&edge.label))
+    }
 }
 
 impl State {
@@ -173,7 +269,19 @@ impl State {
     }
 
     fn adding(&self) -> bool {
-        matches!(self.mode, Mode::Search(Placement::Add(_)))
+        matches!(self.mode, Mode::Search(Placement::Add { .. }))
+    }
+
+    // A deliberate pan or zoom (including either scrollbar) ends the automatic pan.
+    fn proposal(&mut self) -> Option<((i32, i32), gpui::Point<Pixels>)> {
+        let here = self.tab()?.view.place();
+        let Mode::Search(Placement::Add { at, pan: Some(pan) }) = &mut self.mode else {
+            return None;
+        };
+        if pan.to != here {
+            pan.by = Default::default();
+        }
+        Some((*at, pan.by))
     }
 
     fn search(&mut self) -> &mut actions::State {
@@ -188,13 +296,58 @@ impl State {
 
     fn open_form(&mut self, field: Field, was: String) {
         self.reset();
-        let words = was.clone();
-        self.mode = Mode::Form(Form {
+        let form = Form {
             field,
-            words,
+            words: was.clone(),
             was,
             focus: true,
-        });
+        };
+        if form.field.arrow().is_some() {
+            self.resume_label(Some(form));
+        } else {
+            self.mode = Mode::Form(form);
+        }
+    }
+
+    fn form_mut(&mut self) -> Option<&mut Form> {
+        match self.mode {
+            Mode::Form(ref mut form) => Some(form),
+            Mode::Label => self.tab_mut()?.labels.last_mut(),
+            _ => None,
+        }
+    }
+
+    fn resume_label(&mut self, requested: Option<Form>) {
+        let Some(tab) = self.tab_mut() else { return };
+        let labels = &mut tab.labels;
+        labels.retain(Form::unfinished);
+        // Reopening an arrow makes its own entry the next one to resume.
+        if let Some(form) = requested {
+            let key = form.field.arrow();
+            match labels.iter().position(|f| f.field.arrow() == key) {
+                Some(i) => labels[i..].rotate_left(1),
+                None => labels.push(form),
+            }
+        }
+        let Some(form) = labels.last_mut() else {
+            return;
+        };
+        form.focus = true;
+        let error = form.field.label(&tab.board).err();
+        if let Some((ends, id)) = form.field.arrow() {
+            tab.selection = match id {
+                Some(id) if error.is_none() => Some(Selection {
+                    id: id.to_owned(),
+                    mode: Selected::Arrow(ends.clone()),
+                }),
+                None if tab.board.card(&ends.from).is_some() => {
+                    Some(Selection::new(ends.from.clone()))
+                }
+                _ => None,
+            };
+        }
+        self.error = error;
+        self.mode = Mode::Label;
     }
 
     pub(crate) fn property_reader(&mut self) -> Option<&mut crate::world::Reader> {
@@ -242,12 +395,21 @@ impl State {
     }
 
     fn editor(&self) -> Option<&note::State> {
-        self.tab()?.selection.as_ref()?.editor.as_ref()
+        match &self.tab()?.selection.as_ref()?.mode {
+            Selected::Editing(editor) => Some(editor),
+            _ => None,
+        }
     }
 
     fn set_editor(&mut self, editor: Option<note::State>) {
         if let Some(card) = self.tab_mut().and_then(|tab| tab.selection.as_mut()) {
-            card.editor = editor;
+            match editor {
+                Some(editor) => card.mode = Selected::Editing(editor),
+                None if matches!(card.mode, Selected::Editing(_)) => {
+                    card.mode = Selected::Cards(HashSet::new())
+                }
+                None => {}
+            }
         }
     }
 
@@ -329,7 +491,10 @@ impl State {
             let card = tab.selected().and_then(|id| tab.board.card(id));
             match card {
                 Some(card) if tab.view.title_visible(card) => tab.view.resume(&card.id),
-                _ => tab.view.focus_board(),
+                _ => match tab.arrow().map(str::to_owned) {
+                    Some(id) => tab.view.focus_arrow(id),
+                    None => tab.view.focus_board(),
+                },
             }
         }
     }
@@ -418,6 +583,26 @@ impl State {
         self.resume();
     }
 
+    fn mark(&mut self, mut ids: HashSet<String>, preferred: Option<&str>) {
+        let Some(tab) = self.tab_mut() else { return };
+        ids.retain(|id| tab.board.card(id).is_some_and(canvas::Card::note));
+        let first = tab
+            .board
+            .cards()
+            .iter()
+            .filter(|card| ids.contains(&card.id))
+            .max_by_key(|card| (tab.view.title_visible(card), preferred == Some(&card.id)))
+            .map(|card| card.id.as_str());
+        tab.selection = first.map(|id| {
+            ids.remove(id);
+            Selection {
+                id: id.to_owned(),
+                mode: Selected::Cards(ids),
+            }
+        });
+        self.resume();
+    }
+
     fn remove_board(&mut self) -> Result<(), String> {
         let Some(tab) = self.tab_mut() else {
             return Ok(());
@@ -446,13 +631,11 @@ impl State {
     }
 
     fn submit(&mut self) -> Result<Option<Box<Note>>, String> {
-        let Mode::Form(form) = &mut self.mode else {
+        let Some(form) = self.form_mut() else {
             return Ok(None);
         };
         let (field, words) = (form.field.clone(), form.words.clone());
-        let current = self.active.current.as_ref();
-        let tab = current.and_then(|name| self.active.open.get_mut(name));
-        match (field, tab) {
+        match (field, self.tab_mut()) {
             (Field::Name(note), _) => {
                 let Some((_, folder)) = &self.owner else {
                     return Ok(None);
@@ -474,23 +657,23 @@ impl State {
                 tab.board.rename(&words)?;
                 self.renamed(&old);
             }
-            (Field::Arrow { from, to, edge }, Some(tab)) => {
+            (Field::Arrow { ends, edge }, Some(tab)) => {
                 if let Some(why) = tab.refresh(true) {
                     return Err(why);
                 }
-                if let Some(id) = &edge {
-                    let edge = tab.board.edge(id).filter(|e| e.from == from && e.to == to);
-                    let now = &edge.ok_or("The arrow is no longer on this canvas.")?.label;
-                    if *now != form.was && *now != words {
-                        form.was.clone_from(now);
+                let form = tab.labels.last_mut().unwrap();
+                if let (Some(id), Some(now)) = (&edge, form.field.label(&tab.board)?) {
+                    if now != form.was && now != words {
+                        now.clone_into(&mut form.was);
                         let why = "Save again to use your words.";
                         return Err(format!("The label changed to “{now}”. {why}"));
                     }
                     tab.board.label(id, &words)?;
                 } else {
-                    tab.board.connect(&from, &to, &words)?;
+                    tab.board.connect(&ends.from, &ends.to, &words)?;
                 }
-                self.select(Some(from));
+                tab.labels.pop();
+                self.resume();
             }
         }
         self.wrote();
@@ -498,6 +681,7 @@ impl State {
     }
 
     fn refresh(&mut self, outside: bool) -> bool {
+        let editing_label = matches!(self.mode, Mode::Label);
         let Some(tab) = self.tab_mut() else {
             return false;
         };
@@ -508,8 +692,17 @@ impl State {
         if !outside && !changed && error.is_none() && unreadable == tab.unreadable {
             return false;
         }
-        if selected && tab.selection.is_none() && matches!(self.mode, Mode::Target) {
+        let lost = selected && tab.selection.is_none();
+        if changed
+            && editing_label
+            && let Some(form) = tab.labels.last()
+            && let Err(why) = form.field.label(&tab.board)
+        {
+            self.error = Some(why);
+        }
+        if lost && matches!(self.mode, Mode::Target) {
             self.reset();
+            self.error = Some("The starting card is no longer on this canvas.".into());
         }
         let previous = std::mem::replace(&mut self.read_error, error);
         changed || previous != self.read_error
@@ -526,6 +719,21 @@ fn at_revision(root: &SplatRoot, revision: Revision) -> bool {
 
 fn selected(root: &SplatRoot) -> Option<&str> {
     root.pages.canvas.tab()?.selected()
+}
+
+fn selection(root: &SplatRoot) -> Option<&Selection> {
+    Tab::cards(root.pages.canvas.tab()?.selection.as_ref())
+}
+
+fn chosen(root: &SplatRoot, id: &str) -> bool {
+    selection(root).is_some_and(|selection| selection.contains(id))
+}
+
+fn group(root: &SplatRoot, id: &str) -> HashSet<String> {
+    selection(root)
+        .filter(|selection| selection.contains(id))
+        .map(Selection::members)
+        .unwrap_or_else(|| HashSet::from([id.to_owned()]))
 }
 
 /// Never resolve a card by its title. Two files can share a name, and another note can take
@@ -605,10 +813,28 @@ fn error(root: &mut SplatRoot, reason: String) {
 
 fn cancel(root: &mut SplatRoot) {
     let state = &mut root.pages.canvas;
+    if let Some((_, by)) = state.proposal() {
+        state.viewport().pan(gpui::Point::default() - by);
+    }
     if matches!(state.mode, Mode::Search(..)) {
         *state.search() = Default::default();
     }
     state.resume();
+}
+
+fn discard_form(root: &mut SplatRoot) {
+    let state = &mut root.pages.canvas;
+    if matches!(state.mode, Mode::Label)
+        && let Some(tab) = state.tab_mut()
+    {
+        tab.labels.pop();
+    }
+    cancel(root);
+}
+
+pub(crate) fn takes_escape(root: &SplatRoot, window: &Window, cx: &gpui::App) -> bool {
+    matches!(root.pages.canvas.mode, Mode::Target | Mode::Label)
+        && board_focus(root).is_some_and(|f| f.contains_focused(window, cx))
 }
 
 fn connect_mode(root: &SplatRoot) -> bool {
@@ -631,8 +857,10 @@ fn choose_card(root: &mut SplatRoot, id: &str) {
         }
         Some(from) => {
             let field = Field::Arrow {
-                from,
-                to: id.to_owned(),
+                ends: Ends {
+                    from,
+                    to: id.to_owned(),
+                },
                 edge: None,
             };
             state.open_form(field, String::new());
@@ -698,9 +926,6 @@ pub(crate) fn return_to(root: &mut SplatRoot, visit: CardVisit) {
 
 fn edit_card(root: &mut SplatRoot, id: &str, at: Option<usize>) {
     let target = connect_mode(root);
-    if editing(root, id) {
-        return;
-    }
     choose_card(root, id);
     if !target && selected(root) == Some(id) && resolved(root, id).is_some() {
         root.pages
@@ -714,9 +939,9 @@ pub(super) fn add_note(root: &mut SplatRoot) {
     let state = &mut root.pages.canvas;
     if state.adding() {
         state.search().refocus();
-    } else if let Some(tab) = state.tab() {
-        let at = viewport::next_position(&tab.board, tab.view.width());
-        search(root, Placement::Add(Some(at)));
+    } else if let Some(tab) = state.tab_mut() {
+        let placement = tab.suggest(Default::default());
+        search(root, placement);
     } else if !matches!(state.mode, Mode::Form(_)) {
         state.open_form(Field::Name(None), String::new());
     }
@@ -725,7 +950,7 @@ pub(super) fn add_note(root: &mut SplatRoot) {
 fn search(root: &mut SplatRoot, placement: Placement) {
     let state = &mut root.pages.canvas;
     match &mut state.mode {
-        Mode::Search(old @ Placement::Add(_)) if matches!(placement, Placement::Add(_)) => {
+        Mode::Search(old @ Placement::Add { .. }) if matches!(placement, Placement::Add { .. }) => {
             *old = placement;
         }
         _ => {
@@ -821,7 +1046,7 @@ fn from_world(root: &mut SplatRoot, note: &Note) {
     let at = index.campaign_file(campaign.id, &note.path);
     let item = at.map(|at| &index.items[at]);
     match item.filter(|item| item.entry.id == note.id && crate::world::is_world(item)) {
-        Some(item) => place_note(root, item, Placement::Add(None)),
+        Some(item) => place_note(root, item, None),
         None => {
             let why = format!("{} changed or moved. Choose the note again.", note.path);
             error(root, why);
@@ -829,16 +1054,20 @@ fn from_world(root: &mut SplatRoot, note: &Note) {
     }
 }
 
-fn place_note(root: &mut SplatRoot, item: &Item, placement: Placement) {
+fn place_note(root: &mut SplatRoot, item: &Item, placement: Option<Placement>) {
     let entry = &item.entry;
     let typed = (entry.kind == "world").then_some(entry.id);
-    if matches!(placement, Placement::Add(_))
+    if !matches!(placement, Some(Placement::Reconnect(_)))
         && let Some(card) = board(root).and_then(|board| board.placement(&entry.path, entry.id))
     {
         let id = card.id.clone();
         root.pages.canvas.search().placed();
         return go_to(root, &id);
     }
+    let Some(tab) = root.pages.canvas.tab_mut() else {
+        return;
+    };
+    let placement = placement.unwrap_or_else(|| tab.suggest(Default::default()));
     match put(root, &entry.path, typed, placement) {
         Ok((id, _)) => {
             root.pages.canvas.search().placed();
@@ -858,11 +1087,9 @@ fn put(
 ) -> Result<(String, Option<canvas::Placement>), String> {
     let state = &mut root.pages.canvas;
     let tab = state.tab_mut().ok_or("Open a canvas first.")?;
-    let room = tab.view.width();
     let done = match placement {
         Placement::Reconnect(id) => tab.board.reconnect(&id, file, note).map(|()| id),
-        Placement::Add(at) => {
-            let (x, y) = at.unwrap_or_else(|| viewport::next_position(&tab.board, room));
+        Placement::Add { at: (x, y), .. } => {
             let (width, height) = (viewport::CARD_WIDTH, viewport::CARD_HEIGHT);
             tab.board.add(file, note, x, y, width, height)
         }
@@ -936,7 +1163,7 @@ pub(crate) fn poll(root: &mut SplatRoot, activated: bool) {
     }
     if !visible {
         state.follow = Default::default();
-        if matches!(state.mode, Mode::Form(_)) {
+        if matches!(state.mode, Mode::Form(_) | Mode::Label) {
             state.reset();
         }
     } else if state.follow.due(true, activated, &root.ctx) && state.refresh(true) {
@@ -1013,15 +1240,22 @@ pub(super) fn render(
     let panel = panel
         .children(controls::footer(root, cx))
         .on_key_down(cx.listener(|root, event: &gpui::KeyDownEvent, _, cx| {
-            let plain = !event.keystroke.modifiers.modified();
-            let mode = &root.pages.canvas.mode;
             if event.keystroke.key == "escape"
-                && plain
-                && !matches!(mode, Mode::Form(_))
                 && !cx.has_active_drag()
+                && !matches!(root.pages.canvas.mode, Mode::Form(_))
             {
-                if matches!(mode, Mode::Browse) {
-                    if selected(root).is_none() {
+                if root.pages.canvas.viewport().cancel_box() {
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
+                if matches!(root.pages.canvas.mode, Mode::Browse) {
+                    if root
+                        .pages
+                        .canvas
+                        .tab()
+                        .is_none_or(|t| t.selection.is_none())
+                    {
                         return;
                     }
                     root.pages.canvas.select(None);

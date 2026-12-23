@@ -67,7 +67,7 @@ pub use forms::{CloseWork, Form, FormField};
 pub use journey::{RoadFight, road_key};
 pub use links::{LinkOffer, WrittenRead, event_key};
 pub use list::ListModel;
-pub use note::{EmbedFrom, NotePreview, NotePreviews, PreviewContent};
+pub use note::{EmbedFrom, NOTE_WAITS, NotePreview, NotePreviews, PreviewContent};
 use panel::PanelState;
 pub use panel::{Notebook, NotesPanel, Panel};
 pub use plan::{
@@ -574,6 +574,14 @@ impl Sessions {
     pub fn gv_note_of(&mut self, id: Uuid) -> Option<&Note> {
         let at = *self.note_places().get(&id)?;
         self.notes.get(at)
+    }
+
+    /// The name of a session. Splat keeps it for the one in play, or that waits, when its file is
+    /// gone.
+    pub fn gv_name_of(&self, id: Uuid) -> Option<String> {
+        let place = self.place().filter(|place| place.session == id);
+        self.label_of(id)
+            .or_else(|| place.map(|place| place.label.clone()))
     }
 
     pub fn gv_selected(&self) -> Option<Uuid> {

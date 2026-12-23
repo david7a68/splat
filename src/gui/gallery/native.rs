@@ -16,6 +16,10 @@ impl Host for Browser {
         &self.focus
     }
 
+    fn room(&self, window: &Window, _: &gpui::App) -> gpui::Pixels {
+        window.viewport_size().width - theme::M * 2.0
+    }
+
     fn gallery(&self) -> &Gallery {
         &self.samples
     }

@@ -3,7 +3,7 @@ use super::{Book, Event, FightStatus, Kind, checks, choices};
 use crate::design::{self, Color, Status, colors, icons, memo::Revision};
 use crate::saved_runs::SavedRuns;
 use splat_content::matching::LiteralIndex;
-use std::{path::Path, sync::Arc};
+use std::{collections::HashSet, path::Path, sync::Arc};
 use uuid::Uuid;
 
 pub use super::{SessionLink, choices::Session};
@@ -34,21 +34,19 @@ impl Filters {
         FILTERS[self.kind].1.contains(&event.kind)
             && self.session.is_none_or(|session| event.is_in(session.id()))
     }
-
-    fn holds(&self, event: &Event, day: u64) -> bool {
-        let search = self.search.trim().to_lowercase();
-        let number = search.strip_prefix("day ");
-        if let Some(number) = number.and_then(|number| number.parse::<u64>().ok()) {
-            return day > 0 && number == day;
-        }
-        let mut found = false;
-        searched(event, day, &mut |text| found |= text.contains(&search));
-        found
-    }
 }
+
+fn day_query(phrase: &str) -> Option<u64> {
+    phrase.strip_prefix("day ")?.parse().ok()
+}
+
+#[cfg(test)]
+thread_local! { static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) } }
 
 /// The words that the search reads, in lower case.
 fn searched(event: &Event, day: u64, add: &mut dyn FnMut(&str)) {
+    #[cfg(test)]
+    READS.set(READS.get() + 1);
     let mut add = |text: &str| add(&text.to_lowercase());
     add(&event.label(day));
     for text in [&event.place, &event.notes, &event.result] {
@@ -115,10 +113,10 @@ pub struct TimelinePage {
     pub filters: Filters,
     /// The places of the events that the filters show, and what they were made from. An edit of
     /// words keeps the list, so a row does not go away while the DM types.
-    rows: Option<(Revision, Filters, Arc<Vec<usize>>)>,
+    rows: Option<(Seen, Filters, Arc<Vec<usize>>)>,
     /// The events that the DM added or opened from another page, while these filters stay: the
     /// list shows them too.
-    also: (Filters, Vec<String>),
+    also: (Filters, HashSet<String>),
     words: Option<(Seen, LiteralIndex)>,
     pub selected: Option<String>,
     pub focus_title: bool,
@@ -135,7 +133,7 @@ pub struct TimelinePage {
     pub session_choices_of: Option<u64>,
     pub event_choices: choices::ChoiceList<String>,
     pub event_choices_of: Option<(Seen, u64)>,
-    pub place_refused: Option<(String, &'static str)>,
+    pub outside_filters: HashSet<usize>,
 }
 
 #[derive(Clone)]
@@ -180,12 +178,43 @@ impl TimelinePage {
         self.event_choices_of = Some(((shape, edited.len()), listing));
     }
 
+    fn exceptions(&mut self) -> &mut HashSet<String> {
+        if self.also.0 != self.filters {
+            self.also = (self.filters.clone(), Default::default());
+        }
+        &mut self.also.1
+    }
+
     pub fn view(&mut self, book: &Book) -> Arc<Vec<usize>> {
         let shape = book.shape_revision();
-        if let Some((of, filters, rows)) = &self.rows
+        let edited = book.words_edited().len();
+        if let Some(((of, seen), filters, rows)) = &mut self.rows
             && *of == shape
             && *filters == self.filters
         {
+            // A word edit can change the count, but never hides the row under the DM.
+            if *seen == edited || filters.search.trim().is_empty() {
+                return rows.clone();
+            }
+            let phrase = filters.search.trim().to_lowercase();
+            if day_query(&phrase).is_none() {
+                for at in book.edited_since(*seen) {
+                    let event = &book.events()[at];
+                    if rows.binary_search(&at).is_err() || !filters.shows(event) {
+                        continue;
+                    }
+                    let mut hit = false;
+                    searched(event, book.shape().days[at], &mut |s| {
+                        hit |= s.contains(&phrase)
+                    });
+                    if hit {
+                        self.outside_filters.remove(&at);
+                    } else {
+                        self.outside_filters.insert(at);
+                    }
+                }
+            }
+            *seen = edited;
             return rows.clone();
         }
         let (events, days) = (book.events(), book.shape());
@@ -195,7 +224,6 @@ impl TimelinePage {
             let shown = (0..events.len()).filter(|&at| self.filters.shows(&events[at]));
             shown.collect()
         } else {
-            let edited = book.words_edited();
             let words = match self.words.take() {
                 Some(((of, seen), mut words)) if of == shape => {
                     for at in book.edited_since(seen) {
@@ -208,22 +236,26 @@ impl TimelinePage {
                 }
             };
             let found = words.holding_phrase(&phrase).into_iter();
-            self.words = Some(((shape, edited.len()), words));
+            self.words = Some(((shape, edited), words));
+            // The index already matched the words. Only a day number needs an exact check.
+            let day = day_query(&phrase);
             let shown = |&at: &usize| {
-                self.filters.shows(&events[at]) && self.filters.holds(&events[at], days[at])
+                self.filters.shows(&events[at]) && day.is_none_or(|n| n > 0 && n == days[at])
             };
             found.filter(shown).collect()
         };
-        if self.also.0 != self.filters {
-            self.also = (self.filters.clone(), Vec::new());
-        }
-        for at in self.also.1.iter().filter_map(|id| book.position(id)) {
-            if let Err(row) = rows.binary_search(&at) {
-                rows.insert(row, at);
-            }
+        self.outside_filters = self
+            .exceptions()
+            .iter()
+            .filter_map(|id| book.position(id))
+            .filter(|at| rows.binary_search(at).is_err())
+            .collect();
+        if !self.outside_filters.is_empty() {
+            rows.extend(&self.outside_filters);
+            rows.sort_unstable();
         }
         let rows = Arc::new(rows);
-        self.rows = Some((shape, self.filters.clone(), rows.clone()));
+        self.rows = Some(((shape, edited), self.filters.clone(), rows.clone()));
         rows
     }
 
@@ -243,9 +275,6 @@ impl TimelinePage {
     }
 
     pub fn select(&mut self, selected: Option<String>) {
-        if selected != self.selected {
-            self.place_refused = None;
-        }
         self.selected = selected;
     }
 
@@ -258,13 +287,13 @@ impl TimelinePage {
         self.select(Some(id));
     }
 
-    /// Open an event from another page. The list shows it beside what the filters show.
+    /// Keep new events and events opened from another page visible until the filters change.
     pub fn reveal(&mut self, id: &str, book: &Book) {
-        self.scroll_to = Some(id.to_owned());
-        if let Some(at) = book.position(id)
-            && self.view(book).binary_search(&at).is_err()
+        self.scroll_to = book.position(id).map(|_| id.to_owned());
+        if self.scroll_to.is_some()
+            && !self.filters.all()
+            && self.exceptions().insert(id.to_owned())
         {
-            self.also.1.push(id.to_owned());
             self.rows = None;
         }
         self.select(Some(id.to_owned()));
@@ -477,6 +506,27 @@ mod tests {
             event.record_play(session(2), 1);
         });
         book
+    }
+
+    #[test]
+    fn a_search_reads_only_changed_events_after_indexing() {
+        let mut book = story();
+        let mut page = TimelinePage::default();
+        let mut find = |book: &Book, words: &str, reads: usize, count: usize| {
+            READS.set(0);
+            page.filters.search = words.into();
+            assert_eq!(page.view(book).len(), count, "{words}");
+            assert_eq!(READS.get(), reads, "{words}");
+        };
+        find(&book, "d", 6, 6);
+        for words in ["da", "day", "da"] {
+            find(&book, words, 0, 6);
+        }
+        find(&book, "day 2", 0, 2);
+        let id = book.events()[2].id.clone();
+        book.edit_event(&id, |e| e.notes = "A lost turn".into());
+        find(&book, "lost", 1, 1);
+        find(&story(), "lost turn", 6, 0);
     }
 
     #[test]

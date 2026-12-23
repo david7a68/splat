@@ -10,7 +10,7 @@ use crate::{
     encounter_run::{RunGroup, SavedRunInfo, Standing},
     persistence::Campaign,
     sessions::{NewNote, Note, create_note, headings},
-    timeline::{Check, page::PlanNames},
+    timeline::{Check, Kind, page::PlanNames},
 };
 use std::fs;
 

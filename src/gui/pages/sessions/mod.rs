@@ -387,6 +387,11 @@ fn folder_fault(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement
     column.child(message).into_any_element()
 }
 
+/// The campaign has no session, and the page has none that is gone: it offers the first one.
+fn none_yet(sessions: &Sessions) -> bool {
+    sessions.gv_notes().is_empty() && sessions.gv_selected().is_none()
+}
+
 fn notes_view(
     root: &mut SplatRoot,
     width: Pixels,
@@ -395,9 +400,8 @@ fn notes_view(
 ) -> (AnyElement, Columns) {
     let sessions = &root.app.sessions;
     let holding = sessions.gv_locked();
-    let empty = sessions.gv_notes().is_empty() && sessions.resume_offer().is_none();
-    if !sessions.gv_form_open() && !holding && (empty || sessions.gv_selected().is_none()) {
-        let content = if sessions.gv_notes().is_empty() {
+    if !sessions.gv_form_open() && !holding && sessions.gv_selected().is_none() {
+        let content = if none_yet(sessions) {
             let button = kit::Button::primary("session-empty-new", "New session")
                 .opens_form()
                 .on_click(kit::clicked(cx, new_item));

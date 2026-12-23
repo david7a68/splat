@@ -263,7 +263,7 @@ fn foot(room: &mut Room, label: &'static str) -> AnyElement {
 }
 
 fn party_tiles(root: &mut SplatRoot) -> Vec<TabKey> {
-    if root.pages.screen.arranging || super::super::rehearsing(root) {
+    if root.pages.screen.arranging {
         return Vec::new();
     }
     let Some(shown) = super::super::shown(root) else {

@@ -206,7 +206,7 @@ pub(super) fn tab_actions(
         }
         menu = move_items(menu, key, tile, false, cx);
     }
-    if kind == Kind::Party && !super::rehearsing(root) {
+    if kind == Kind::Party {
         menu = super::tiles::party::rest_menu(menu, root, key, cx);
     }
     if let Some(settings) = SettingsKind::of(&kind) {

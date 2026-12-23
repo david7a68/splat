@@ -146,7 +146,7 @@ pub(super) fn render(
     });
     let Some(rows) = rows else { return div() };
     let details = event_details(root, &rows, window, cx);
-    let strip = add_strip(root, width >= ICONS_FROM, cx);
+    let strip = add_strip(root, width >= ICONS_FROM, window, cx);
     let lines = plan_rows(root, &rows, details, window, cx);
     let footer = footer(root, cx);
     let played = root.app.plan_in_play();
@@ -259,7 +259,12 @@ fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> 
 }
 
 /// `Add`: Fight and Group (menus of what the campaign has), Scene, Rest, and the rarer kinds.
-fn add_strip(root: &mut SplatRoot, icons: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn add_strip(
+    root: &mut SplatRoot,
+    icons: bool,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let button = |key: &'static str, word: &'static str, icon| {
         let button = action(key, word);
         match icons {
@@ -278,9 +283,7 @@ fn add_strip(root: &mut SplatRoot, icons: bool, cx: &mut Context<SplatRoot>) -> 
     let unreadable = root.app.timeline.unreadable();
     let blocked = unreadable.map(|_| "The timeline file must be repaired first.");
     let add = |kind| {
-        on(cx, move |sessions, book, plan| {
-            sessions.add_event(kind, book, plan.saved_runs)
-        })
+        cx.listener(move |root, _, window, cx| timeline::add_kind(root, kind, None, window, cx))
     };
     let rest_blocked = root.app.plan_rest_blocker();
     let sends = root.app.rest_on_sheets(&Who::Party);
@@ -347,7 +350,12 @@ fn add_strip(root: &mut SplatRoot, icons: bool, cx: &mut Context<SplatRoot>) -> 
         .child(group)
         .child(scene)
         .child(rests)
-        .child(more)
+        .child(
+            div()
+                .relative()
+                .child(more)
+                .children(timeline::choices(root, window, cx)),
+        )
         .into_any_element()
 }
 

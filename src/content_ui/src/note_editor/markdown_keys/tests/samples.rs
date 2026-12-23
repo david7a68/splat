@@ -6,6 +6,8 @@ const BLOCKS: &[&str] = &[
     "The party rode east.\nAnd **on**.",
     "A **strong** word, an *italic* one, a [link](https://example.com) and [[Hobb]].",
     "- one\n- two\n  - nested",
+    "1. one\n   - **ash** elm\n   - fir\n\n   tail",
+    "> - ash\n>   - elm\n>\n>     oak\n> - fir",
     "- [ ] task\n- [x] done",
     "- loose\n\n  second paragraph",
     "1. first\n2. second",

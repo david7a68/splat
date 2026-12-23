@@ -109,9 +109,10 @@ fn link_and_folder() {
         (Some(other), "Leave this draft".to_owned())
     );
     std::fs::write(moved.join("Campaign.md"), "---\nsplat_id: [\n---\n").unwrap();
-    shell.update_and_notify(|root| root.app.campaigns.reload_from_disk());
-    shell.click("Campaign");
+    assert_eq!(shell.reload_from_disk(), Shell::RELOADED);
     let fault = shell.read_app(|app| app.campaigns.manifest_error(first).unwrap().to_owned());
+    assert!(shell.shows_text(&fault), "in the row of the campaign");
+    shell.click("Campaign");
     assert!(shell.shows_text(&fault));
 }
 
@@ -460,6 +461,24 @@ fn rules_and_runs_discard_and_undo() {
     shell.capture("campaign-rules__02-discarded__1200x800");
     shell.click("Undo discard of Run settings");
     assert_eq!(ties(&mut shell), !saved_ties);
+    // A sync writes Campaign.md under the draft. The command that the refusal names helps.
+    let manifest = shell.campaign().path.join("Campaign.md");
+    let synced = std::fs::read_to_string(&manifest).unwrap() + "\nFrom the laptop.\n";
+    std::fs::write(&manifest, &synced).unwrap();
+    shell.click("Save run settings");
+    shell.expect_contains(crate::design::RELOAD);
+    shell.click_through(&["Settings", "id:settings-reload"]);
+    shell.expect_contains("Splat did not read the list of campaigns.");
+    shell.click("Campaign");
+    run_settings_read(&mut shell);
+    assert_eq!(ties(&mut shell), !saved_ties, "the draft stays");
+    shell.click("Save run settings");
+    let saved = std::fs::read_to_string(&manifest).unwrap();
+    assert!(saved.contains("From the laptop.") && saved != synced);
+    shell.click("Break initiative ties in roster order");
+    shell.click("Save run settings");
+    run_settings_read(&mut shell);
+    shell.click("Break initiative ties in roster order");
     shell.click("Link and folder");
     let saved = folder(&mut shell);
     let id = shell.campaign().id;
@@ -544,7 +563,6 @@ fn packages_repair_an_invalid_note() {
     shell.expect_campaign_content();
     let active = shell.campaign();
     shell.update_and_notify(|root| root.app.campaign_content.stop_initial_load());
-    shell.expect_no_target("Reload from disk", "no snapshot");
     shell.click("Try again");
     shell.expect_campaign_content();
     std::fs::create_dir_all(active.path.join("Notes")).unwrap();
@@ -552,7 +570,20 @@ fn packages_repair_an_invalid_note() {
     std::fs::write(&file, "---\nsplat_schema: 2\nsplat_id: [\n---\n").unwrap();
     let marches = shell.read_app(|app| app.campaign_content.package_rows()[1].id);
     shell.click(&format!("id:content-use-{marches}"));
-    shell.click("Reload from disk");
+    // Splat stays in front, as when a sync writes. The choices stay.
+    let held = "Splat did not read the list of campaigns.";
+    assert!(shell.reload_from_disk().contains(held));
+    let away = active.path.with_extension("away");
+    std::fs::rename(&active.path, &away).unwrap();
+    let answer = shell.reload_from_disk();
+    assert!(
+        answer.ends_with("It was moved or deleted outside Splat."),
+        "{answer}"
+    );
+    assert!(shell.shows_text("Folder missing"));
+    std::fs::rename(&away, &active.path).unwrap();
+    assert!(shell.reload_from_disk().contains(held));
+    shell.click("Campaign");
     shell.expect_campaign_content();
     assert!(shell.read_app(|app| app.campaign_content.dirty()));
     shell.expect_contains("Notes/Broken.md cannot be read. Line 3 opens a list");
@@ -564,12 +595,19 @@ fn packages_repair_an_invalid_note() {
     let valid = crate::library::note_text("Broken", "rule", None);
     let words = valid.clone();
     shell.update_app(move |app| app.library.edit_draft(&words));
+    // The key of a blocked act moves to its button, which says why.
+    shell.click("Campaign");
+    shell.press("ctrl-n");
+    assert_eq!(shell.page(), Page::Campaign);
+    shell.expect_contains("Save or discard to copy, add an entry");
+    shell.click("Library");
     shell.click("id:library-save");
     crate::gui::pages::library::tests::loaded(&mut shell);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), valid);
     shell.click("Campaign");
     shell.expect_campaign_content();
     assert!(!shell.has_target("Repair Broken.md in Library"));
+    assert_eq!(shell.reload_from_disk(), Shell::RELOADED);
 }
 
 fn checked(shell: &mut Shell) {
@@ -641,7 +679,7 @@ fn packages_review_and_apply() {
         ),
     )
     .unwrap();
-    shell.click("Reload from disk");
+    shell.focus_window_again();
     shell.expect_campaign_content();
     recheck(&mut shell);
     shell.click_through(&["Link and folder", "1 to review"]);
@@ -922,7 +960,7 @@ fn list_formats_campaign() {
     fs::write(&path, &after).unwrap();
     shell.click("Campaign");
     shell.expect_campaign_content();
-    shell.click("Reload from disk");
+    shell.focus_window_again();
     shell.expect_campaign_content();
     assert!(shell.has_target("Use Ashen Marches"));
     expect_mixed_package(shell);
@@ -939,7 +977,7 @@ fn list_formats_campaign() {
         1,
     );
     fs::write(&path, extra).unwrap();
-    shell.click("Reload from disk");
+    shell.focus_window_again();
     shell.expect_campaign_content();
     shell.expect_unclipped("Remove from this campaign");
     shell.expect_contains("Lost Patrol needs entries that Splat cannot find.");
@@ -961,10 +999,10 @@ fn list_formats_campaign() {
             .contains("- [x] Missing ^")
     );
     fs::write(&path, &after).unwrap();
-    shell.click("Reload from disk");
+    shell.focus_window_again();
     shell.expect_campaign_content();
     fs::write(&path, "---\nsplat_schema: 2\nsplat_id: [\n---\n").unwrap();
-    shell.click("Reload from disk");
+    shell.focus_window_again();
     shell.expect_campaign_content();
     shell.capture("campaign-content__21-broken-manifest__1200x800");
     shell.click("Repair Campaign.md in Library");
@@ -976,14 +1014,14 @@ fn list_formats_campaign() {
     shell.expect_campaign_content();
     let broken = shell.campaign().path.join("Broken.md");
     fs::write(&broken, "---\nsplat_schema: 2\nsplat_id: [\n---\n").unwrap();
-    shell.click("Reload from disk");
+    shell.focus_window_again();
     shell.expect_campaign_content();
     shell.expect_unclipped("Repair Broken.md in Library");
     shell.expect_unclipped("Repair Lost Patrol in Library · line 13");
     fs::remove_file(broken).unwrap();
     let flagged = flagged_manifest(&after);
     fs::write(&path, &flagged).unwrap();
-    shell.click("Reload from disk");
+    shell.focus_window_again();
     shell.expect_campaign_content();
     assert!(shell.has_target("Choose in Rules and runs"));
     shell.click("Choose in Rules and runs");
@@ -1000,7 +1038,8 @@ fn list_formats_campaign() {
     });
     fs::rename(&wolf, wolf.with_extension("aside")).unwrap();
     fs::write(&path, &flagged).unwrap();
-    shell.click_through(&["Packages", "Reload from disk"]);
+    shell.click("Packages");
+    shell.focus_window_again();
     shell.expect_campaign_content();
     shell.press("ctrl-k");
     shell.replace_in("Find a needed entry", "Ember Cultist");
@@ -1032,7 +1071,7 @@ fn list_formats_campaign() {
             .join("Creatures/Ember Cultist.md")
     });
     fs::rename(&file, file.with_extension("aside")).unwrap();
-    shell.click("Reload from disk");
+    shell.focus_window_again();
     shell.expect_campaign_content();
     let issues = shell.update_app(|app| app.campaign_content.issues(&app.campaigns).unwrap());
     let repairs = issues.rows.iter().flat_map(|issue| &issue.repairs);

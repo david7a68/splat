@@ -9,11 +9,12 @@ pub mod callout;
 pub mod comments;
 mod display;
 pub(crate) use display::normalised_at;
-pub use display::{CopiedNote, NotePaste};
+pub use display::{CopiedNote, HIDDEN_WORDS, KEEPS_WORDS, NO_STYLE, NotePaste};
 pub mod folds;
 pub mod history;
 pub mod markdown_keys;
 pub mod projection;
+mod reader;
 pub mod table;
 use history::{Change, Edit, Joining, LinkEdit, Placement};
 pub use table::excess as excess_cells;
@@ -424,6 +425,10 @@ pub enum Taken {
     Same,
     Moved,
     Edited(Edit),
+    /// The `[` that the DM typed first is gone again: a second one links the selected words.
+    Linked(Edit),
+    /// The mark goes nowhere, for this reason.
+    Refused(&'static str),
 }
 
 pub type Revision = u64;
@@ -466,6 +471,13 @@ enum Since {
     Move,
     TypingPosition,
     FreshLine(FreshLine),
+    /// The DM broke the line: the words typed next go on in the same block.
+    LineBreak,
+    /// Tab on an empty item that Markdown cannot hold one level deeper before it has words. It is
+    /// drawn there, and its first words write it there.
+    Nested,
+    /// The DM typed `[` over the words that this selection had. A second one links them.
+    Bracket(Selection),
 }
 
 #[derive(Clone, Default)]
@@ -473,7 +485,8 @@ pub struct NoteModel {
     source: String,
     source_view: bool,
     projection: OnceCell<Option<Arc<projection::Projection>>>,
-    pending_stars: usize,
+    /// The style of the words typed next, in stars. `None`: the style at the caret.
+    style: Option<usize>,
     split: Split,
     open: Option<Open>,
     part: Option<Part>,
@@ -625,6 +638,25 @@ impl NoteModel {
         }
     }
 
+    /// The caret is at the first letter of an item whose mark is drawn.
+    pub fn at_mark(&self) -> bool {
+        let caret = self.selection().filter(|now| now.range().is_empty());
+        !self.source_view
+            && caret.is_some_and(|caret| {
+                let mark = self.owner(caret.head.0).mark.as_ref();
+                mark.is_some_and(|mark| mark.end == caret.head.0)
+            })
+    }
+
+    /// Left at the first letter of an item goes over its mark to the end of the block above.
+    pub fn step_over_mark(&mut self) -> bool {
+        let at_mark = self.at_mark();
+        if let Some(above) = self.neighbour(Toward::Start).filter(|_| at_mark) {
+            self.set_typing_caret(self.byte(above.text.end));
+        }
+        at_mark
+    }
+
     pub fn view(&self) -> Option<View<'_>> {
         let seat = self.seat()?;
         Some(View {
@@ -645,8 +677,26 @@ impl NoteModel {
         (&self.source[start..range.end], range.start - start)
     }
 
+    /// Ends what waits for the next key: a style, a broken line, an indent or a second `[`. Each
+    /// change of the words, the selection or the view comes here, and nothing else ends them. Typed
+    /// words take what waits.
+    pub fn stop_waiting(&mut self) {
+        self.style = None;
+        self.since = match self.since {
+            Since::LineBreak | Since::Nested | Since::Bracket(_) => Since::Move,
+            since @ (Since::Edit | Since::Move | Since::TypingPosition | Since::FreshLine(_)) => {
+                since
+            }
+        };
+    }
+
+    pub(in crate::note_editor) fn moved(&mut self) {
+        self.stop_waiting();
+        self.since = Since::Move;
+    }
+
     fn resplit(&mut self) {
-        self.cancel_style();
+        self.stop_waiting();
         self.projection.take();
         self.split = split(&self.source, self.managed);
         self.find_part();
@@ -800,7 +850,8 @@ impl NoteModel {
         self.go_in(selection, table.as_ref());
     }
 
-    fn go_in(&mut self, selection: Selection, table: Option<&table::Table>) {
+    /// A caret in the formatted view never stands in front of a mark that is drawn.
+    fn go_in(&mut self, mut selection: Selection, table: Option<&table::Table>) {
         let seat = match self.gap() {
             // A line that is not written has a seat of no bytes, never the next block's.
             Some(line) if selection.range() == (line.at..line.at) => Seat {
@@ -809,6 +860,10 @@ impl NoteModel {
                 end: NoteByte(line.at),
             },
             _ => {
+                if !self.source_view && selection.range().is_empty() {
+                    let words = self.owner(selection.head.0).words_start();
+                    selection = Selection::caret(selection.head.0.max(words));
+                }
                 let seat = derived(&self.split.segments, selection);
                 let table = table.filter(|_| !self.source_view);
                 table
@@ -821,7 +876,7 @@ impl NoteModel {
 
     fn set_open(&mut self, selection: Selection, seat: Seat) {
         if self.selection() != Some(selection) {
-            self.cancel_style();
+            self.stop_waiting();
         }
         if self.seat() != Some(seat) {
             self.projection.take();
@@ -903,7 +958,7 @@ impl NoteModel {
     }
 
     pub fn set_selection(&mut self, selection: Selection) {
-        self.since = Since::Move;
+        self.moved();
         self.go(selection.map(|at| self.byte(at).0));
     }
 
@@ -914,6 +969,7 @@ impl NoteModel {
         } else if line.before.is_empty() && line.then.is_empty() {
             self.jump_to(line.at);
         } else {
+            self.moved();
             self.since = Since::FreshLine(line);
             self.go(caret);
         }
@@ -983,7 +1039,7 @@ impl NoteModel {
             }
         }
         if stated.is_none() || !matches!(self.since, Since::Edit | Since::Move) {
-            self.since = Since::Move;
+            self.moved();
         }
         let mut after = after.unwrap_or_default().map(|at| self.in_words(at));
         let table = self.table_at(after.head.0).filter(|_| cells);
@@ -1024,12 +1080,20 @@ impl NoteModel {
     pub fn markdown_proposal(
         &self,
         key: markdown_keys::MarkdownKey,
-        reader: impl FnOnce(&str, &markdown_keys::Proposal) -> bool,
     ) -> Option<markdown_keys::Proposal> {
-        let selection = self.selection()?;
+        let before = self.selection()?;
+        let mut selection = before;
+        if key == markdown_keys::MarkdownKey::Enter
+            && before.range().is_empty()
+            && let Some((seat, map)) = self.seat().zip(self.projection())
+        {
+            // At the end of a styled word the new line starts after its marks.
+            let at = map.shown(before.head.0 - seat.start.0);
+            selection = Selection::caret(seat.start.0 + map.caret(at));
+        }
         if let Some(line) = self.fresh_line() {
             let mut proposal = markdown_keys::markdown_key(key, "", 0..0, false)
-                .filter(|proposal| reader("", proposal))?;
+                .filter(|proposal| reader::accepts("", proposal))?;
             let edit = &mut proposal.edit;
             edit.range = selection.range();
             edit.before = selection;
@@ -1045,28 +1109,92 @@ impl NoteModel {
             return None;
         }
         let cell = self.seat().filter(|seat| seat.cell.is_some());
-        let proposal = markdown_keys::propose(key, &self.source, selection, cell.map(Seat::range))?;
+        let mut proposal =
+            markdown_keys::propose(key, &self.source, selection, cell.map(Seat::range))?;
+        proposal.edit.before = before;
         let edit = &proposal.edit.range;
         let cuts = |block: Range<usize>| block.start < edit.end && edit.start < block.end;
         let cuts_managed = self.managed_blocks().any(cuts);
-        (!cuts_managed && reader(&self.source, &proposal)).then_some(proposal)
+        (!cuts_managed && reader::accepts(&self.source, &proposal)).then_some(proposal)
     }
 
-    pub fn markdown_key(
-        &mut self,
-        key: markdown_keys::MarkdownKey,
-        reader: impl FnOnce(&str, &markdown_keys::Proposal) -> bool,
-    ) -> Option<Edit> {
-        let proposal = self.markdown_proposal(key, reader)?;
-        if !self.source_view
-            && proposal.declared == markdown_keys::Declared::Pair
-            && proposal.edit.range.is_empty()
-        {
-            let strong = key == markdown_keys::MarkdownKey::Strong;
-            self.pending_stars ^= if strong { 2 } else { 1 };
+    /// `Some(None)`: the key waits for the words typed next, or an item has no level to go to.
+    /// `None`: it does nothing here.
+    pub fn markdown_key(&mut self, key: markdown_keys::MarkdownKey) -> Option<Option<Edit>> {
+        use markdown_keys::MarkdownKey::{Emphasis, Nest, Strong, Unlist, Unmark, Unnest};
+        let mut proposal = self.markdown_proposal(key);
+        if key == Unmark && proposal.is_none() {
+            proposal = self.markdown_proposal(Unlist);
+        }
+        let caret = self.selection()?.range().is_empty();
+        if matches!(key, Strong | Emphasis) && caret && !self.literal() {
+            let mark = if key == Strong { 2 } else { 1 };
+            return self.toggle_style(mark, proposal.is_some()).then_some(None);
+        }
+        if let Some(proposal) = proposal {
+            return Some(Some(self.write(proposal.edit)));
+        }
+        if key == Nest && !self.source_view && self.nested("x", 1).is_some() {
+            self.since = Since::Nested;
+            return Some(None);
+        }
+        let range = self.selection()?.range();
+        let stays = matches!(key, Nest | Unnest)
+            && markdown_keys::markdown_key(key, &self.source, range, false).is_none();
+        stays.then_some(None)
+    }
+
+    pub fn is_nested(&self) -> bool {
+        self.since == Since::Nested
+    }
+
+    /// The item that Tab moved in goes back out.
+    pub fn end_nested(&mut self) -> bool {
+        let nested = self.is_nested();
+        if nested {
+            self.stop_waiting();
+        }
+        nested
+    }
+
+    /// The empty item at the caret one level deeper, with its first `words`. A letter shows where the
+    /// item goes, because its first words can be marks too. The lines after the first stand as the
+    /// item does.
+    fn nested(&self, words: &str, caret: usize) -> Option<Edit> {
+        let before = self.selection().filter(|_| self.at_mark())?;
+        let at = before.head.0;
+        if at < line_end(&self.source, at) {
             return None;
         }
-        Some(self.write(proposal.edit))
+        let lead = if self.source[..at].ends_with([' ', '\t']) {
+            ""
+        } else {
+            " "
+        };
+        let mut new = self.source.clone();
+        new.insert_str(at, &format!("{lead}x"));
+        let caret_now = Selection::caret(at + lead.len() + 1);
+        let made = markdown_keys::propose(markdown_keys::MarkdownKey::Nest, &new, caret_now, None)?;
+        if !reader::accepts(&new, &made) {
+            return None;
+        }
+        new.replace_range(made.edit.range, &made.edit.text);
+        let letter = made.edit.after.head.0 - 1;
+        let item = &new[line_start(&new, letter)..letter];
+        let indent = item.len() - markdown_keys::after_indent(item).len();
+        let line = format!("\n{}", &item[..indent]);
+        let own = words.trim_start_matches([' ', '\t']);
+        let caret = caret.saturating_sub(words.len() - own.len());
+        let [words, to_caret] = [own, &own[..caret]].map(|words| words.replace('\n', &line));
+        new.replace_range(letter..=letter, &words);
+        let (prefix, suffix) = common(&self.source, &new);
+        let range = prefix..self.source.len() - suffix;
+        let text = new[prefix..new.len() - suffix].to_owned();
+        let after = Selection::caret(letter + to_caret.len());
+        Some(Edit {
+            joining: Joining::NewThought,
+            ..Edit::alone(range, text, before, after)
+        })
     }
 
     pub fn in_list_item(&self) -> bool {
@@ -1074,20 +1202,6 @@ impl NoteModel {
             && self.selection().is_some_and(|selection| {
                 markdown_keys::in_list_item(&self.source, selection.range())
             })
-    }
-
-    pub fn paste_link(
-        &mut self,
-        pasted: &str,
-        reader: impl FnOnce(&str, &markdown_keys::LinkProposal) -> bool,
-    ) -> Option<Edit> {
-        let selection = self.selection()?;
-        let range = selection.range();
-        if !self.can_pick(&range) {
-            return None;
-        }
-        let proposal = markdown_keys::link_over(&self.source, range, selection.reversed(), pasted)?;
-        reader(&self.source, &proposal).then(|| self.write(proposal.edit))
     }
 
     pub fn replace_matches(
@@ -1172,9 +1286,7 @@ impl NoteModel {
     }
 
     fn write(&mut self, mut edit: Edit) -> Edit {
-        if self.fresh_line().is_some() {
-            self.since = Since::Move;
-        }
+        self.moved();
         let from_cell = self.active_cell().is_some();
         let cells = self.uses_cells();
         self.replace_bytes(edit.range.clone(), &edit.text);
@@ -1227,7 +1339,7 @@ impl NoteModel {
     }
 
     pub fn hold(&mut self, anchor: NoteByte, head: NoteByte) {
-        self.cancel_style();
+        self.stop_waiting();
         self.open = Some(Open {
             selection: Selection {
                 anchor: self.byte(anchor.0),
@@ -1243,7 +1355,7 @@ impl NoteModel {
             let anchor = open.selection.anchor.0;
             let head = head.unwrap_or(open.selection.head).0;
             let selection = self.drawn_range(anchor, head, open.seat.map(Seat::range));
-            self.since = Since::Move;
+            self.moved();
             self.go(selection);
         }
     }
