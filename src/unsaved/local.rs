@@ -96,7 +96,16 @@ impl SplatRoot {
             rows.push(local(key::TRACKER_CHOICES, "", name, "Trackers", open));
         }
         let index = app.lookup.index();
-        for (board, id, title) in pages.canvas.text_drafts(campaign) {
+        for card in pages.canvas.text_drafts(campaign) {
+            let (board, id) = (card.board.clone(), card.id.clone());
+            let title: String = card
+                .words
+                .lines()
+                .next()
+                .unwrap_or("Empty card")
+                .chars()
+                .take(48)
+                .collect();
             let key = format!("{board}/{id}");
             let name = format!("Text card · {board} · {title}");
             rows.push(local(key::CANVAS_TEXT, key, name, "World", move |root| {

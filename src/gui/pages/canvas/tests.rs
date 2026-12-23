@@ -109,6 +109,18 @@ fn pan(shell: &mut Shell, x: f32, y: f32) {
     shell.scroll(at, gpui::ScrollDelta::Pixels(point(px(x), px(y))), alt);
 }
 
+fn rename_mara(root: &mut crate::gui::SplatRoot) -> Option<String> {
+    crate::gui::pages::world::protect(root);
+    let index = root.app.lookup.index().unwrap();
+    let note = Note::of(&index, stable_id(MARA)).unwrap();
+    let words = "Mara Vane".into();
+    let files = &mut root.app.world_page.files;
+    files.rename = Some(Rename { note, words });
+    files.submit_rename(false);
+    files.rename = None;
+    files.error.take()
+}
+
 fn add_note_here(shell: &mut Shell, at: gpui::Point<gpui::Pixels>) {
     shell.pointer_batch(Vec::from(pointer::click(
         at,
@@ -623,6 +635,33 @@ fn obsidian_canvas_layout() {
                 "the imported items and the small file card share the board at their own sizes: {note:?}"
             );
             let count = whole_targets("Canvas item ", area);
+            let original = read(shell, BOARD);
+            let tide = "Canvas item The tide turns at midnight.";
+            shell.right_click(tide);
+            shell.expect_unclipped(Query::menu("Edit text"));
+            shell.capture_step("world-canvas-text__menu");
+            shell.click(Query::menu("Edit text"));
+            shell.press("ctrl-end");
+            shell.insert_text(&"\nMore".repeat(12));
+            shell.press("escape");
+            assert_eq!(board(shell).card("tide").unwrap().height, 90);
+            shell.press("enter ctrl-a");
+            shell.insert_text("Dawn");
+            shell.press("escape");
+            assert_eq!(board(shell).card("tide").unwrap().height, 90);
+            shell.press("enter ctrl-a");
+            shell.insert_text("Midday");
+            write(shell, BOARD, &original);
+            shell.advance_clock(SECOND * 2);
+            shell.settle();
+            shell.expect_unclipped("Discard draft");
+            shell.capture_step("world-canvas-text__compare");
+            shell.click("Discard draft");
+            shell.click("Undo discard text");
+            shell.click("Review text");
+            shell.click("Copy draft");
+            shell.expect_clipboard("Midday", "Undo of discard restores the edited card");
+            shell.click("Discard draft");
             shell.click("Fit");
             shell.capture_step("world-canvas-obsidian__fit");
             if shell.size() == gpui::size(px(960.), px(640.)) {
@@ -1447,6 +1486,11 @@ fn a_double_click_places_a_card() {
     shell.expect_unclipped("Text card editor");
     shell.press("escape");
     assert_eq!(read(&mut shell, BOARD), original);
+    shell.press("shift-f10");
+    shell.expect_unclipped(Query::menu("Add note here…"));
+    shell.click(Query::menu("Add text"));
+    shell.expect_unclipped("Text card editor");
+    shell.press("escape");
     shell.click_at_count(empty, 2);
     let mut words = String::new();
     for part in ["What if", " the captain lied?"] {
@@ -1479,12 +1523,19 @@ fn a_double_click_places_a_card() {
     assert_eq!(read(&mut shell, BOARD), original, "one visit is one Undo");
     shell.press("ctrl-shift-z");
     assert_eq!(read(&mut shell, BOARD), complete);
+    shell.click("Canvas item What if the captain lied?");
+    shell.press("right");
+    let moved = read(&mut shell, BOARD);
+    assert!(board(&mut shell).card(id).unwrap().x > card.x);
+    shell.press("delete delete");
+    assert_eq!(board(&mut shell).cards().len(), 9);
+    shell.press("ctrl-z");
+    assert_eq!(read(&mut shell, BOARD), moved);
 }
 
 #[test]
 fn pasted_text_survives_sync_and_restart() {
     let mut shell = world("canvas-text-sync", 1200., 800.);
-    let original = read(&mut shell, BOARD);
     shell.click("Card Mara Venn");
     shell.update(|_, _, cx| {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string("The harbour".into()))
@@ -1516,14 +1567,25 @@ fn pasted_text_survives_sync_and_restart() {
     let mut shell = shell.restart("canvas-text-sync", crate::gui::harness::Exit::Crash);
     shell.open_draft("Text card · Low water · Sunset");
     assert_eq!(read(&mut shell, BOARD), outside);
+    write(&mut shell, BOARD, &after);
     shell.click("Use draft");
+    shell.expect_unclipped("Use draft");
+    assert_eq!(read(&mut shell, BOARD), after, "the file changed again");
+    write(&mut shell, BOARD, &outside);
+    shell.focus_window_again();
+    shell.click("Use draft");
+    let json = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
     assert_eq!(
-        read(&mut shell, BOARD),
-        after.replace("The harbour at dawn", "Sunset")
+        json(&read(&mut shell, BOARD)),
+        json(&after.replace("The harbour at dawn", "Sunset"))
     );
     shell.press("ctrl-z");
     assert_eq!(read(&mut shell, BOARD), outside);
-    assert_ne!(original, outside);
+    pick_card(&mut shell, "High tide");
+    shell.press("enter ctrl-a");
+    shell.insert_text("At dusk with [[Mara Venn]]");
+    assert_eq!(shell.update(|root, _, _| rename_mara(root)), None);
+    assert!(read(&mut shell, BOARD).contains("At dusk with [[Mara Vane]]"));
 }
 
 #[test]
@@ -2869,15 +2931,7 @@ fn an_arrow_label_is_never_written_over_an_outside_change() {
                         let mut labels = root.pages.canvas.label_uses();
                         assert_eq!(labels.next().unwrap().words, format!("Goes home?\n{left}"));
                         drop(labels);
-                        crate::gui::pages::world::protect(root);
-                        let index = root.app.lookup.index().unwrap();
-                        let note = Note::of(&index, stable_id(MARA)).unwrap();
-                        let words = "Mara Vane".into();
-                        let files = &mut root.app.world_page.files;
-                        files.rename = Some(Rename { note, words });
-                        files.submit_rename(false);
-                        files.rename = None;
-                        files.error.take()
+                        rename_mara(root)
                     });
                     assert_eq!(refused.as_ref(), Some(&waits), "{left}");
                     shell.click("Resume label");

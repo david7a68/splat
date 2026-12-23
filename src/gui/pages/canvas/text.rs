@@ -3,6 +3,7 @@ use super::{Campaign, Mode, Selection, SplatRoot, State, kit, theme, viewport};
 use crate::canvas::{Card, Content, TextCard};
 use crate::gui::theme::{Type, TypeFace};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, px};
+use splat_campaign::file_batch::Print;
 use splat_content::recovery::{self, Editor, Kind};
 use splat_content_ui::note_draft::SaveDeadline;
 use std::time::Duration;
@@ -37,11 +38,6 @@ pub(super) struct Visit {
     size: (i32, i32),
     fit: bool,
     focus: bool,
-    copied: Option<kit::Copied<()>>,
-}
-
-fn now() -> Duration {
-    Duration::from_secs_f64(splat_design::frame_clock::now())
 }
 
 fn height(window: &Window, width: i32, words: &str) -> i32 {
@@ -61,7 +57,6 @@ impl Visit {
             size: (viewport::CARD_WIDTH, viewport::CARD_HEIGHT),
             fit: true,
             focus: true,
-            copied: None,
         }
     }
 
@@ -87,12 +82,12 @@ impl Visit {
         if self.fit {
             self.size.1 = height(window, self.size.0, words);
         }
-        self.save = Save::Dirty(SaveDeadline::edited(previous, now()));
+        self.save = Save::Dirty(SaveDeadline::edited_now(previous));
     }
 }
 
 impl State {
-    fn unsaved_text(&self) -> Option<&TextCard> {
+    pub(super) fn unsaved_text(&self) -> Option<&TextCard> {
         match &self.mode {
             Mode::Text(v) if !matches!(v.save, Save::Clean) => Some(&v.card),
             _ => None,
@@ -117,44 +112,38 @@ impl State {
                 text.held.push(card);
             }
         }
-        let mut pending: Vec<_> = text.held.iter().collect();
-        if active
-            && let Mode::Text(v) = &self.mode
-            && !matches!(v.save, Save::Clean)
-        {
-            pending.push(&v.card);
-        }
+        let pending: Vec<_> = self.text_drafts(campaign.id).collect();
         claim.changes(drafts, !pending.is_empty(), || pending);
     }
 
-    pub(crate) fn text_drafts(&self, campaign: Uuid) -> Vec<(String, String, String)> {
-        let text = if self.owner.as_ref().is_some_and(|o| o.0 == campaign) {
-            &self.active.text
-        } else if let Some((_, ws)) = self.parked.iter().find(|(o, _)| o.0 == campaign) {
-            &ws.text
+    pub(crate) fn text_drafts(&self, campaign: Uuid) -> impl Iterator<Item = &TextCard> {
+        let active = self.owner.as_ref().is_some_and(|o| o.0 == campaign);
+        let workspace = if active {
+            Some(&self.active)
         } else {
-            return Vec::new();
+            self.parked
+                .iter()
+                .find(|(o, _)| o.0 == campaign)
+                .map(|(_, space)| space)
         };
-        text.held
-            .iter()
-            .chain(
-                self.unsaved_text()
-                    .filter(|_| self.owner.as_ref().is_some_and(|o| o.0 == campaign)),
-            )
-            .map(|card| {
-                (
-                    card.board.clone(),
-                    card.id.clone(),
-                    card.words
-                        .lines()
-                        .next()
-                        .unwrap_or("Empty card")
-                        .chars()
-                        .take(48)
-                        .collect(),
-                )
-            })
-            .collect()
+        workspace
+            .into_iter()
+            .flat_map(|ws| &ws.text.held)
+            .chain(self.unsaved_text().filter(|_| active))
+    }
+
+    // World saves open editors before it checks what a rename would overwrite.
+    pub(crate) fn protect_text(&mut self, campaign: Uuid) -> impl Iterator<Item = super::DraftUse> {
+        if matches!(&self.mode, Mode::Text(v) if matches!(v.save, Save::Dirty(_))) {
+            self.finish_text();
+        }
+        self.text_drafts(campaign).map(|card| super::DraftUse {
+            field: None,
+            note: None,
+            path: format!("Canvases/{}.canvas", card.board),
+            // Clearing a card is an edit too.
+            words: format!("{}\n", card.words),
+        })
     }
 
     pub(crate) fn review_text(root: &mut SplatRoot, board: &str, id: &str) {
@@ -165,13 +154,7 @@ impl State {
             .world_page
             .open_view(crate::world::page::View::Canvases);
         super::visit(root);
-        let state = &mut root.pages.canvas;
-        state.reset();
-        state.reload();
-        if state.names.iter().any(|name| name == board) {
-            state.load(board.to_owned());
-        }
-        state.edit_text(board, id);
+        root.pages.canvas.resume_text(board, id);
     }
 
     pub(super) fn add_text(&mut self, site: super::Site, words: String, window: &Window) {
@@ -182,9 +165,17 @@ impl State {
         visit.pan = site.pan;
         if !visit.card.words.is_empty() {
             visit.measure(None, window);
-            visit.save = Save::Dirty(SaveDeadline::edited(None, now()));
+            visit.save = Save::Dirty(SaveDeadline::edited_now(None));
         }
         self.mode = Mode::Text(Box::new(visit));
+    }
+
+    fn resume_text(&mut self, name: &str, id: &str) {
+        self.reload();
+        if self.names.iter().any(|n| n == name) {
+            self.load(name.to_owned());
+        }
+        self.edit_text(name, id);
     }
 
     pub(super) fn open_text(&mut self, id: &str) {
@@ -223,11 +214,27 @@ impl State {
         self.mode = Mode::Text(Box::new(visit));
     }
 
+    pub(super) fn text_changed(&mut self) {
+        let Mode::Text(v) = &mut self.mode else {
+            return;
+        };
+        match v.save {
+            Save::Clean => self.finish_text(),
+            Save::Dirty(_) => {
+                v.save = Save::Review(format!(
+                    "{}.canvas changed. Check both versions.",
+                    v.card.board
+                ))
+            }
+            Save::Review(_) => {}
+        }
+    }
+
     pub(super) fn poll_text(&mut self, ctx: &crate::state_context::StateContext) {
         if let Mode::Text(v) = &self.mode
             && let Save::Dirty(time) = v.save
         {
-            let left = time.due.saturating_sub(now());
+            let left = time.remaining();
             if left.is_zero() {
                 self.save_text();
             } else {
@@ -267,18 +274,25 @@ impl State {
     }
 
     fn take_text(&mut self) -> Option<TextCard> {
-        if !matches!(self.mode, Mode::Text(_)) {
-            return None;
-        }
         self.save_text();
+        let Mode::Text(_) = self.mode else {
+            return None;
+        };
         let Mode::Text(mut v) = std::mem::take(&mut self.mode) else {
             unreachable!()
         };
         if let Some(wrote) = v.card.wrote.take() {
             v.card.at = None;
-            if let Some(tab) = self.tab_mut() {
+            if let Some(tab) = self
+                .tab_mut()
+                .filter(|tab| tab.board.name() == v.card.board)
+            {
+                let current = v.card.current(&tab.board);
                 tab.board.wrote = Some(wrote);
-                self.wrote();
+                self.wrote(None);
+                if !current {
+                    self.tab_mut().unwrap().acted = None;
+                }
             }
         }
         (!matches!(v.save, Save::Clean)).then_some(v.card)
@@ -288,24 +302,24 @@ impl State {
         let mut card = self.take_text();
         let Some(draft) = &card else { return };
         self.resume();
-        let board = draft.board.clone();
-        self.active.acts.done(
-            format!("text/{board}/{}", draft.id),
+        let (board, id) = (draft.board.clone(), draft.id.clone());
+        let words = Print::of(draft.words.as_bytes());
+        self.active.acts.swap(
+            format!("text/{board}/{id}"),
             format!("Discarded the text card draft from {board}."),
             "Undo discard text",
             move |state| {
-                let v = card.as_ref().unwrap();
-                if state
-                    .active
-                    .text
-                    .held
-                    .iter()
-                    .chain(state.unsaved_text())
-                    .any(|other| other.board == v.board && other.id == v.id)
-                {
-                    return Err("The card already has a draft.".into());
+                let same = |v: &TextCard| v.board == board && v.id == id;
+                let open = state.unsaved_text().is_some_and(same);
+                let held = &mut state.active.text.held;
+                let index = held.iter().position(same);
+                match (open, index, &card) {
+                    (false, None, Some(_)) => held.push(card.take().unwrap()),
+                    (false, Some(i), None) if Print::of(held[i].words.as_bytes()) == words => {
+                        card = Some(held.remove(i))
+                    }
+                    _ => return Err("The text card draft has changed.".into()),
                 }
-                state.active.text.held.push(card.take().unwrap());
                 Ok(())
             },
         );
@@ -369,18 +383,27 @@ pub(super) fn review(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<AnyEle
             Content::Text(words) => Some(words),
             _ => None,
         });
+    let reason = if saved.is_none() && v.card.at.is_none() {
+        format!(
+            "The text card is missing from {}.canvas. You can copy the draft.",
+            v.card.board
+        )
+    } else {
+        reason.clone()
+    };
     let words = saved.cloned().unwrap_or_default();
     let comparison =
         kit::DraftComparison::new("canvas-text-compare", v.card.words.clone(), words).source();
-    let mut buttons = vec![
-        kit::Button::secondary("canvas-text-back", "Keep draft")
-            .on_click(kit::clicked(cx, super::cancel)),
-    ];
+    let keep = kit::Button::secondary("canvas-text-back", "Keep draft")
+        .on_click(kit::clicked(cx, super::cancel));
+    let mut message = kit::Message::new(kit::Tone::Warning, reason)
+        .action(keep)
+        .copy_draft("canvas-text-copy", v.card.words.clone());
     if let Some(board) = board
         && (saved.is_some() || v.card.at.is_some() && board.card(&v.card.id).is_none())
     {
         let revision = board.revision();
-        buttons.push(
+        message = message.action(
             kit::Button::primary("canvas-text-save", "Use draft").on_click(cx.listener(
                 move |root, _, window, cx| {
                     let state = &mut root.pages.canvas;
@@ -390,11 +413,13 @@ pub(super) fn review(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<AnyEle
                     }
                     let board = &tab.board;
                     let Mode::Text(v) = &state.mode else { return };
-                    let mut fresh = TextCard::open(board, &v.card.id)
-                        .unwrap_or_else(|| TextCard::new(board, v.card.at.unwrap(), String::new()));
+                    let Some(mut fresh) = TextCard::open(board, &v.card.id)
+                        .or_else(|| Some(TextCard::new(board, v.card.at?, String::new())))
+                    else {
+                        return;
+                    };
                     fresh.words.clone_from(&v.card.words);
-                    let mut visit =
-                        Visit::new(fresh, Save::Dirty(SaveDeadline::edited(None, now())));
+                    let mut visit = Visit::new(fresh, Save::Dirty(SaveDeadline::edited_now(None)));
                     visit.measure(board.card(&visit.card.id), window);
                     state.take_text();
                     state.mode = Mode::Text(Box::new(visit));
@@ -407,29 +432,18 @@ pub(super) fn review(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<AnyEle
             )),
         );
     }
-    let copy = kit::Button::quiet("canvas-text-copy", "Copy draft")
-        .copied(v.copied.as_ref().and_then(kit::Copied::owner).is_some())
-        .on_click(cx.listener(|root, _, window, cx| {
-            if let Mode::Text(v) = &mut root.pages.canvas.mode {
-                v.copied = Some(kit::Copied::write((), v.card.words.clone(), window, cx));
-            }
-            cx.notify();
-        }));
-    buttons.push(copy);
-    buttons.push(
+    let discard =
         kit::Button::destructive("canvas-text-discard", "Discard draft")
             .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
                 root.pages.canvas.discard_text()
-            })),
-    );
+            }));
     Some(
         kit::v_flex()
             .flex_1()
             .min_h_0()
             .gap(theme::S)
-            .child(kit::help(reason.clone()))
+            .child(message.action(discard))
             .child(comparison)
-            .child(kit::button::line(buttons))
             .into_any_element(),
     )
 }
@@ -443,12 +457,7 @@ pub(super) fn resume(state: &State, cx: &Context<SplatRoot>) -> Option<AnyElemen
     let button = kit::Button::quiet("canvas-resume-text", "Review text").on_click(kit::clicked(
         cx,
         move |root: &mut SplatRoot| {
-            let state = &mut root.pages.canvas;
-            state.reset();
-            if state.names.contains(&board) {
-                state.load(board.clone());
-            }
-            state.edit_text(&board, &id);
+            root.pages.canvas.resume_text(&board, &id);
         },
     ));
     Some(

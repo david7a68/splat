@@ -783,13 +783,6 @@ fn note_actions(
     cx: &Context<SplatRoot>,
 ) -> Vec<(kit::MenuItem, AnyElement)> {
     let (id, title) = (&drawn.card.id, &drawn.title);
-    if matches!(drawn.card.content, Content::Text(_)) {
-        let card = id.clone();
-        let item = kit::MenuItem::new("Edit text").on_click(seen(cx, revision, move |root| {
-            root.pages.canvas.open_text(&card)
-        }));
-        return vec![(item, div().into_any_element())];
-    }
     let Some(owner) = super::Subject::current(root, id) else {
         let click = || {
             let card = id.clone();
@@ -961,9 +954,19 @@ fn with_menu(
     let open = kit::menu::is_open(&menu, window, cx).then(|| {
         let at = root.pages.canvas.viewport().menu_at;
         let revision = layout.revision;
-        let actions = note_actions(root, drawn, revision, cx)
-            .into_iter()
-            .map(|(item, _)| item);
+        let actions = if drawn.card.note() {
+            note_actions(root, drawn, revision, cx)
+                .into_iter()
+                .map(|(item, _)| item)
+                .collect()
+        } else {
+            let card = id.clone();
+            vec![
+                kit::MenuItem::new("Edit text").on_click(seen(cx, revision, move |root| {
+                    root.pages.canvas.open_text(&card)
+                })),
+            ]
+        };
         let scroll = &root.pages.canvas.tab().unwrap().view.scroll;
         let view = Bounds::new(Point::default() - scroll.offset(), layout.room);
         let r = layout.rect(drawn.card);
@@ -990,7 +993,7 @@ fn with_menu(
                 }
                 pull.search(root, None);
             }));
-        let actions = actions.chain([linked]);
+        let actions = actions.into_iter().chain([linked]);
         let mut seen = std::collections::HashMap::new();
         let arrows = super::board(root)
             .into_iter()
@@ -1400,9 +1403,9 @@ fn background(
             };
             let site = Site { at: layout.position(point), pan: None };
             if state.adding() {
-                super::search(root,Placement::Add{site,from});
+                super::search(root, Placement::Add { site, from });
             } else {
-                state.add_text(site,String::new(),window);
+                state.add_text(site, String::new(), window);
             }
             cx.notify();
         } else if matches!(state.mode, Mode::Browse) {

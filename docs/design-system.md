@@ -2081,7 +2081,7 @@ editor, Reconnect or removal action. Pictures and group backgrounds use exact ca
 colours in the file. Add note leaves space for all these items. Ctrl+Alt+arrows work on every item.
 Tab into long text to use the reading keys.
 
-Drag a note or text card to move it. While editing, drag its title. Pan past the outer cards by dragging empty
+Drag a note or text card to move it. While editing a note, drag its title. Pan past the outer cards by dragging empty
 space. Holding a card within 40 px of an edge scrolls the board. Shift+click adds or removes a card
 from the selection. Shift+drag on empty space selects the note and text cards the box touches. Ctrl+A selects all
 note and text cards. A drag, an arrow key or Delete acts on the whole selection with one Undo. Save a move on

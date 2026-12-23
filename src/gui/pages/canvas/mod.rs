@@ -596,6 +596,10 @@ impl State {
 
     /// Change the canvas on screen. A file that changed outside refuses, and is read again.
     fn change<T>(&mut self, write: impl FnOnce(&mut Board) -> Result<T, String>) -> Option<T> {
+        self.save_text();
+        if self.unsaved_text().is_some() {
+            return None;
+        }
         self.finish_text();
         match write(&mut self.tab_mut()?.board) {
             Ok(did) => {
@@ -689,6 +693,7 @@ impl State {
     }
 
     fn select(&mut self, next: Option<String>) {
+        self.finish_text();
         if let Some(tab) = self.tab_mut() {
             tab.selection = next.map(Selection::new);
         }
@@ -788,6 +793,9 @@ impl State {
         if lost && matches!(self.mode, Mode::Target) {
             self.reset();
             self.error = Some("The starting card is no longer on this canvas.".into());
+        }
+        if changed || error.is_some() {
+            self.text_changed();
         }
         let previous = std::mem::replace(&mut self.read_error, error);
         changed || previous != self.read_error
@@ -1280,13 +1288,12 @@ pub(crate) fn poll(root: &mut SplatRoot, activated: bool) {
         state.poll_text(&root.ctx);
     } else {
         state.finish_text();
-    }
-    if !visible {
         state.follow = Default::default();
         if matches!(state.mode, Mode::Form(_) | Mode::Label) {
             state.reset();
         }
-    } else if state.follow.due(true, activated, &root.ctx) {
+    }
+    if visible && state.follow.due(true, activated, &root.ctx) {
         if state.empty_page() {
             state.reload();
         } else if state.refresh(true) {
