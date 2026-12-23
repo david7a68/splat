@@ -67,7 +67,13 @@ pub(super) fn active(
         Form::Entry => new_entry(root, window, cx),
         Form::Closed => return None,
     };
-    Some(div().pl(S).child(form).into_any_element())
+    let leave = kit::on_window_act(cx, super::dismiss);
+    Some(
+        kit::pane_step::form(Default::default(), leave)
+            .pl(S)
+            .child(form)
+            .into_any_element(),
+    )
 }
 
 pub(super) fn owns_save(root: &SplatRoot) -> bool {

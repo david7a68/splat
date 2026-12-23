@@ -30,6 +30,8 @@ kit::key_table::actions! {
             "Cast the keyboard row\u{2019}s concentration spell that rolls nothing; again for the next",
         Absent [Chord::Alt("a")] => "Mark absent or present. At 0 HP: skip or keep the turns of a monster",
         Effect [Chord::Plain("e")] => "Effect on the keyboard row",
+        Remove [Chord::Plain("delete")] =>
+            "With the keyboard in the list: remove the row from the fight",
         Hit [Chord::Plain("i")] => "Make the attack a hit",
         Miss [Chord::Plain("m")] => "Make the attack a miss",
         Arm [Chord::CtrlDigit] => "Arm an action for one use; Enter or a click uses it on a row; Escape stops",
@@ -159,17 +161,31 @@ fn take_key(
         cx.stop_propagation();
         return;
     }
-    let menu = action == RunKey::RowMenu && !matches!(place, Place::Other { .. }) && !run.ended();
-    if menu && let Some(p) = run.rows().get(run.key_row()) {
-        let id = if run.state().phase == Phase::Setup {
-            let mut rows = stack.iter().rev();
-            let row = rows.find_map(|context| context.get(super::setup::ROW_KEY));
-            super::setup::row_menu_id(row.map_or(&p.key, |row| row))
-        } else {
-            super::roster::row_menu_id(&p.key)
-        };
+    let on_row = !matches!(place, Place::Other { .. }) && !run.ended();
+    let on_row = on_row && matches!(action, RunKey::RowMenu | RunKey::Remove);
+    let mut setup_rows = stack.iter().rev();
+    let setup_row = setup_rows.find_map(|context| context.get(super::setup::ROW_KEY));
+    if let Some(row) = setup_row.filter(|_| on_row) {
+        run.page.keyboard_row = Some(row.to_string());
+    }
+    let in_list = place == Place::Roster && run.state().phase == Phase::Running;
+    if on_row && action == RunKey::Remove && (in_list || setup_row.is_some()) {
+        if event.is_held {
+            return cx.stop_propagation();
+        }
+        run.remove_row(run.key_row());
+        // The keyboard is on the next row, so the key again takes that one out.
+        run.page.focus = Some(FocusTarget::Roster);
+        run.page.scroll = true;
+    } else if on_row && action == RunKey::RowMenu {
         // The menu opens only from a row that is on screen.
         run.page.scroll = true;
+        let key = &run.rows()[run.key_row()].key;
+        let id = if run.state().phase == Phase::Setup {
+            super::setup::row_menu_id(key)
+        } else {
+            super::roster::row_menu_id(key)
+        };
         kit::menu::open_popup(id, window, cx);
     } else if !take(run, action, key, place, free) {
         return;
@@ -216,13 +232,12 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place, free: bool) -> b
     match action {
         RunKey::Escape => {
             if run.page.panel == Panel::Record {
-                run.page.show(Panel::Reference);
-                run.follow_with_keyboard();
+                super::panel::leave(run);
             } else if place == Place::Amount && !run.amount().is_empty() {
                 run.leave_amount();
-            } else if run.page.panel == Panel::Conditions
-                || (run.armed().is_none() && run.page.panel != Panel::Reference)
-            {
+            } else if run.page.panel == Panel::Conditions {
+                super::panel::leave(run);
+            } else if run.armed().is_none() && run.page.panel != Panel::Reference {
                 run.page.show(Panel::Reference);
                 run.page.focus = Some(FocusTarget::Amount);
             } else if run.armed().is_some() {

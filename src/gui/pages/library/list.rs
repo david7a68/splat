@@ -622,6 +622,7 @@ fn entry_keys(root: &mut SplatRoot, count: usize, reveal: Option<&Reveal>) -> ki
         root.pages.library.keys.reset();
     }
     let lead = library.leading_row().filter(|row| *row < count);
+    let open = library.selected_row();
     let keys = kit::Keys::new(
         count,
         10,
@@ -638,6 +639,7 @@ fn entry_keys(root: &mut SplatRoot, count: usize, reveal: Option<&Reveal>) -> ki
             taken
         },
     )
+    .start_at(open.and_then(|row| library.rows()?.id(row)))
     .rows(
         |root: &mut SplatRoot| Rc::new(EntryIds(root.app.library.rows())),
         entry_commands,
@@ -647,6 +649,10 @@ fn entry_keys(root: &mut SplatRoot, count: usize, reveal: Option<&Reveal>) -> ki
     let leads = active.is_none() || root.pages.library.keys.suggested();
     if reveal == Some(&Reveal::Start) && count > 0 {
         keys.track_active(root, 0);
+    } else if reveal.is_some()
+        && let Some(row) = open
+    {
+        keys.track_active(root, row);
     } else if changed || leads && (answered || active != lead) {
         keys.suggest(root, lead, answered);
     }

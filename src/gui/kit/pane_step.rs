@@ -1,7 +1,6 @@
 use gpui::{
-    AnyElement, App, Bounds, ElementId, FocusHandle, GlobalElementId, InteractiveElement,
-    IntoElement, KeyContext, ParentElement, Pixels, SharedString, Styled, WeakFocusHandle, Window,
-    div,
+    AnyElement, App, Bounds, ElementId, FocusHandle, InteractiveElement, IntoElement, KeyContext,
+    ParentElement, Pixels, SharedString, Styled, WeakFocusHandle, Window, div,
 };
 use std::collections::HashMap;
 
@@ -49,7 +48,7 @@ const WALK: usize = 4096;
 
 #[derive(Clone)]
 pub(crate) struct Origin {
-    focus: WeakFocusHandle,
+    focus: FocusHandle,
     field: Option<ElementId>,
     writing: bool,
 }
@@ -57,52 +56,56 @@ pub(crate) struct Origin {
 impl Origin {
     pub(crate) fn here(window: &Window, cx: &App) -> Option<Self> {
         window.focused(cx).map(|focus| Self {
-            field: super::field::name_of(&focus, window, cx),
-            ..Self::at(&focus)
+            field: super::layer::get(window, cx).and_then(|layer| {
+                layer
+                    .panes
+                    .fields
+                    .iter()
+                    .find_map(|(id, field)| (field.focus == focus).then(|| id.clone()))
+            }),
+            // A restored form can open before the first frame has a key context.
+            writing: focus.is_rendered(window) && super::field::typing(window),
+            focus,
         })
     }
 
-    fn at(focus: &FocusHandle) -> Self {
-        Self {
-            focus: focus.downgrade(),
-            field: None,
-            writing: false,
-        }
+    pub(crate) fn writing(&self) -> bool {
+        self.writing
     }
 
     fn trigger(window: &Window, cx: &mut App) -> Option<Self> {
         if !window.last_input_was_keyboard()
             && let Some(origin) = drawn(window, cx, |drawn| drawn.writing.take())
         {
-            return Some(Self {
-                writing: true,
-                ..origin
-            });
+            return Some(origin);
         }
         Self::here(window, cx)
     }
 
-    pub(crate) fn resume(self, page: &FocusHandle, window: &mut Window, cx: &mut App) {
-        let page = page.clone();
-        let old = self.focus.upgrade();
-        if !old.is_some_and(|focus| focus.is_rendered(window)) && page.is_focused(window) {
-            let names = super::field::names(window, cx);
-            names.wanted = names.wanted.take().or(self.field);
-        }
-        window.defer(cx, move |window, cx| {
-            let names = super::field::names(window, cx);
-            names.wanted = None;
-            let anew = names.anew.take();
-            let now = window.focused(cx);
-            if now.is_some_and(|now| now != page && now.is_rendered(window)) {
-                return;
-            }
-            match self.focus.upgrade() {
-                Some(target) if target.is_rendered(window) => window.focus(&target, cx),
-                _ => anew.into_iter().for_each(|take| take(window, cx)),
-            }
+    pub(crate) fn resume(self, page: &FocusHandle, window: &Window, cx: &mut App) {
+        drawn(window, cx, |d| {
+            d.back.push((page.clone(), self.focus, self.field))
         });
     }
+}
+
+/// A picker inside the form takes Escape first. The next Escape belongs to
+/// the whole form, including the control that opened the picker.
+pub(crate) fn form(
+    mut context: KeyContext,
+    leave: impl Fn(&mut Window, &mut App) + 'static,
+) -> gpui::Div {
+    use crate::gui::keys::{AppKey, is};
+    context.add("OwnEscape");
+    super::v_flex()
+        .key_context(context)
+        // Fields handle Escape on key down. A form action runs before that.
+        .on_key_down(move |event, window, cx| {
+            if is(AppKey::Escape, event, cx) {
+                leave(window, cx);
+                cx.stop_propagation();
+            }
+        })
 }
 
 /// A form that takes the keyboard for a while.
@@ -110,21 +113,16 @@ impl Origin {
 pub(crate) struct Detour<K> {
     open: Option<(K, Option<Origin>)>,
     control: Option<Origin>,
-    /// The form closed in the last draw: where the keyboard goes, the first choice first.
-    back: Vec<Origin>,
 }
 
 impl<K: PartialEq> Detour<K> {
-    /// The control that the form stands in for. The keyboard comes back to it, but a DM who was
-    /// writing before goes back to the words.
+    /// The control that the form stands in for. A DM who was writing goes back to the words first.
     pub(crate) fn stands_for(&mut self, control: &FocusHandle) {
-        self.control = Some(Origin::at(control));
-    }
-
-    /// The control for a keyboard that went away with the form.
-    pub(crate) fn back(&self, window: &Window) -> Option<FocusHandle> {
-        let mut controls = self.back.iter().filter_map(|to| to.focus.upgrade());
-        controls.find(|control| control.is_rendered(window))
+        self.control = Some(Origin {
+            focus: control.clone(),
+            field: None,
+            writing: false,
+        });
     }
 
     pub(crate) fn show(
@@ -137,33 +135,202 @@ impl<K: PartialEq> Detour<K> {
     ) {
         if self.open.as_ref().is_some_and(|(key, _)| *key != owner) {
             self.open = None;
+            self.control = None;
         }
-        self.back.clear();
         if open {
             self.open
                 .get_or_insert_with(|| (owner, Origin::trigger(window, cx)));
         } else if let Some((_, origin)) = self.open.take() {
             let mut back = [self.control.take(), origin];
             back.sort_by_key(|to| !to.as_ref().is_some_and(|to| to.writing));
-            self.back.extend(back.into_iter().flatten());
-            for to in self.back.clone() {
+            for to in back.into_iter().flatten() {
                 to.resume(page, window, cx);
             }
         }
     }
 }
 
+enum Home {
+    Control(FocusHandle),
+    Action(super::OnAct),
+}
+
+type Caret = (std::ops::Range<usize>, bool);
+
+struct Field {
+    focus: WeakFocusHandle,
+    caret: Caret,
+}
+
 #[derive(Default)]
 pub(super) struct Drawn {
+    back: Vec<(FocusHandle, FocusHandle, Option<ElementId>)>,
+    home: Option<Home>,
+    next: Option<ElementId>,
+    // A return can outlive the element, for example a value button replaced by its field.
+    controls: HashMap<gpui::GlobalElementId, WeakFocusHandle>,
+    fields: HashMap<ElementId, Field>,
     writing: Option<Origin>,
     regions: Vec<(SharedString, Bounds<Pixels>)>,
     pressed: Option<SharedString>,
     left_at: HashMap<SharedString, WeakFocusHandle>,
 }
 
+/// An action can name a new control in this window. A missing target
+/// expires at the end of the draw, before the next input.
+pub(crate) fn request(id: ElementId, window: &Window, cx: &mut App) {
+    drawn(window, cx, |d| d.next = Some(id));
+}
+
+pub(super) fn requested(id: &ElementId, window: &Window, cx: &mut App) -> bool {
+    drawn(window, cx, |d| d.next.take_if(|next| next == id).is_some())
+}
+
+/// All controls, including measured rows, have been built by paint. A deferred
+/// callback from a previous frame can run after the next input.
+pub(crate) fn end_frame() -> impl IntoElement {
+    super::on_paint(|_, window, cx| drawn(window, cx, |d| d.next = None))
+}
+
 pub(crate) fn begin_frame(window: &Window, cx: &mut App) {
-    drawn(window, cx, |d| d.regions.clear());
-    super::field::names(window, cx).anew = None;
+    drawn(window, cx, |d| {
+        d.back.clear();
+        d.regions.clear();
+        d.home = None;
+        d.controls.retain(|_, handle| handle.upgrade().is_some());
+        d.fields.retain(|_, field| field.focus.upgrade().is_some());
+    });
+}
+
+/// Reuse an opener while a visit or detour holds it. A key is the full path in this window.
+pub(super) fn control(
+    key: &gpui::GlobalElementId,
+    window: &mut Window,
+    cx: &mut App,
+) -> FocusHandle {
+    if let Some(handle) = drawn(window, cx, |d| {
+        d.controls.get(key).and_then(WeakFocusHandle::upgrade)
+    }) {
+        return handle;
+    }
+    let handle = cx.focus_handle();
+    drawn(window, cx, |d| {
+        d.controls.insert(key.clone(), handle.downgrade());
+    });
+    handle
+}
+
+/// A field keeps its own id when a resize changes its path. Give the new
+/// field any pending return, and the selection if the DM was typing in it.
+pub(super) fn field(
+    id: &ElementId,
+    handle: &FocusHandle,
+    caret: Caret,
+    window: &Window,
+    cx: &mut App,
+) -> Option<Caret> {
+    let holder = window.focused(cx);
+    drawn(window, cx, |d| {
+        let field = Field {
+            focus: handle.downgrade(),
+            caret,
+        };
+        for (_, target, name) in &mut d.back {
+            if name.as_ref() == Some(id) {
+                *target = handle.clone();
+            }
+        }
+        let old = d.fields.insert(id.clone(), field)?;
+        if old.focus == *handle {
+            return None;
+        }
+        let holder = holder.filter(|holder| old.focus == *holder)?;
+        d.back.push((holder, handle.clone(), None));
+        Some(old.caret)
+    })
+}
+
+/// A removed row leaves its successor in its place, or the previous row at the end.
+pub(crate) fn neighbor(at: usize, count: usize) -> Option<usize> {
+    count.checked_sub(1).map(|last| at.min(last))
+}
+
+/// The page's list, document, chosen tab or first tile, in this frame.
+pub(crate) fn home(handle: FocusHandle, window: &Window, cx: &mut App) {
+    drawn(window, cx, |d| {
+        d.home.get_or_insert(Home::Control(handle));
+    });
+}
+
+/// For a page that chooses which of its editors receives the keyboard.
+pub(crate) fn home_action(
+    act: impl Fn(&mut Window, &mut App) + 'static,
+    window: &Window,
+    cx: &mut App,
+) {
+    drawn(window, cx, |d| {
+        d.home
+            .get_or_insert_with(|| Home::Action(std::rc::Rc::new(act)));
+    });
+}
+
+/// The act's own rendered control wins. Otherwise a closing form or a
+/// returning visit can give the keyboard back. A missing opener is skipped.
+pub(crate) fn back(window: &Window, cx: &mut App) -> Option<FocusHandle> {
+    let now = window.focused(cx).filter(|focus| focus.is_rendered(window));
+    let target = drawn(window, cx, |d| {
+        d.back
+            .iter()
+            .find(|(owner, to, _)| {
+                now.as_ref().is_none_or(|now| now == owner) && to.is_rendered(window)
+            })
+            .map(|(_, to, _)| to.clone())
+    })?;
+    super::focus::restored(&target, window, cx);
+    Some(target)
+}
+
+/// Give an empty page its first Tab stop when its list or document is absent.
+pub(crate) fn settle(page: &FocusHandle, window: &mut Window, cx: &mut App) {
+    let page = page.clone();
+    let before = window.focused(cx);
+    window.defer(cx, move |window, cx| {
+        // An input or another control may already have taken the keyboard since this draw.
+        let now = window.focused(cx);
+        if now != before {
+            return;
+        }
+        if let Some(target) = back(window, cx) {
+            window.focus(&target, cx);
+            return;
+        }
+        if now.is_some_and(|now| now != page && now.is_rendered(window))
+            || super::layer::raised_drawn(window, cx)
+        {
+            return;
+        }
+        match drawn(window, cx, |d| d.home.take()) {
+            Some(Home::Control(home)) if page.contains(&home, window) => {
+                return window.focus(&home, cx);
+            }
+            Some(Home::Action(act)) => return act(window, cx),
+            _ => {}
+        }
+        let mut first = None;
+        for _ in 0..WALK {
+            window.focus_next(cx);
+            let Some(now) = window.focused(cx).filter(|now| first.as_ref() != Some(now)) else {
+                break;
+            };
+            if page.contains(&now, window) {
+                return;
+            }
+            first.get_or_insert(now);
+        }
+        if let Some(first) = first {
+            window.focus(&first, cx);
+        }
+    });
 }
 
 pub(crate) fn before_press(event: &gpui::MouseDownEvent, window: &mut Window, cx: &mut App) {
@@ -179,9 +346,7 @@ pub(crate) fn before_press(event: &gpui::MouseDownEvent, window: &mut Window, cx
         });
     }
     if !super::menu::any_open(window, cx) {
-        let writing = super::field::typing(window)
-            .then(|| Origin::here(window, cx))
-            .flatten();
+        let writing = Origin::here(window, cx).filter(Origin::writing);
         drawn(window, cx, |drawn| drawn.writing = writing);
     }
 }

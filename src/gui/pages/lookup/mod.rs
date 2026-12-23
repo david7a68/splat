@@ -149,9 +149,6 @@ pub(crate) fn keeps_lost_focus(
     {
         return None;
     }
-    if let Some(control) = root.pages.lookup.jump.back(window) {
-        return Some(control);
-    }
     cx.notify();
     if root.app.lookup.on_trackers() {
         root.pages.trackers.resume.set(true);

@@ -661,6 +661,7 @@ fn a_missing_place_survives_recovery_until_cleared() {
     shell.world_entry("Places/Moor.md", "location", "");
     shell.reload_index(None);
     shell.click_through(&["New ▾", "Generate NPC"]);
+    shell.expect_focus("NPC name");
     shell.type_in("Place for new note", "Moor");
     shell.press("enter");
     shell.replace_in("NPC name", "The ferryman");
