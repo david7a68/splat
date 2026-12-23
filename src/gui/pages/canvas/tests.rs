@@ -24,7 +24,7 @@ const DRAFT: &str = "## Before the vote\n\nAsk the ferryman about Mara";
 const SECOND: Duration = Duration::from_secs(1);
 
 /// An existing campaign canvas. Some cards need a wider or taller window to come into view.
-fn low_water(shell: &mut Shell) {
+pub(crate) fn low_water(shell: &mut Shell) {
     let cards = [
         ("mara", "Mara Venn", 0, 0, "npc"),
         ("reach", "Fallow Reach", 312, 0, "location"),
@@ -2923,7 +2923,9 @@ fn a_note_joins_a_canvas_from_world_and_by_filter() {
 fn back_and_forward_follow_the_cards() {
     for session in [false, true] {
         let page = if session { "Session" } else { "World" };
-        let mut shell = Shell::new(&format!("{page}-canvas-back"), Seed::Campaign);
+        // Beside a note the canvas takes half of the page. This window has room for the cards.
+        let name = format!("{page}-canvas-back");
+        let mut shell = Shell::sized(&name, Seed::Campaign, 1440., 800.);
         if session {
             new_session_on_page(&mut shell, "Low water");
         }
