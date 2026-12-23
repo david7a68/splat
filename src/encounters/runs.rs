@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::encounter_run::{
-    Participant as Fighter, Phase, PlannedGroups, Run, RunFolderFault, RunTarget, SETUP_HEADING,
-    SavedRunInfo,
+    CarryHp, Participant as Fighter, Phase, PlannedGroups, Run, RunFolderFault, RunTarget,
+    SETUP_HEADING, SavedRunInfo,
 };
 use snapshot::Again;
 use splat::content::list_formats;
@@ -34,7 +34,7 @@ enum Fight {
 struct Participants {
     folder: PathBuf,
     rows: Vec<(Fighter, u64)>,
-    automatic_hp: Vec<usize>,
+    automatic_hp: Vec<(usize, CarryHp)>,
 }
 
 const EMPTY: &str = "Add participants first.";
@@ -421,7 +421,7 @@ impl Encounters {
         if editor.creature.as_ref().is_some_and(CreatureDraft::dirty) {
             return Err(BLOCKED_BY_CREATURE.into());
         }
-        if !new && !draft.dirty() {
+        if !new && !draft.dirty(self.snapshot.as_ref()) {
             return Ok(());
         }
         let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
@@ -451,8 +451,19 @@ impl Encounters {
             let fighter = snapshot.fighter(row, initial).map_err(named)?;
             let count = row.number();
             let end = placed + usize::try_from(count.max(1)).unwrap_or(1);
-            if !initial.contains_key("hp") && crate::encounter_run::is_player(&fighter) {
-                automatic_hp.extend(placed..end);
+            if crate::encounter_run::is_player(&fighter) {
+                let take = match (
+                    initial.contains_key("hp"),
+                    initial.contains_key("temporary_hp"),
+                ) {
+                    (false, false) => Some(CarryHp::Both),
+                    (true, false) => Some(CarryHp::TempOnly),
+                    (false, true) => Some(CarryHp::HpOnly),
+                    (true, true) => None,
+                };
+                if let Some(take) = take {
+                    automatic_hp.extend((placed..end).map(|index| (index, take)));
+                }
             }
             placed = end;
             rows.push((fighter, count));
@@ -511,7 +522,7 @@ impl Encounters {
         };
         let follows = run.is_some_and(|run| run.source == draft.id);
         Some(Start {
-            word: if draft.dirty() { saving } else { plain },
+            word: if draft.dirty(self.snapshot.as_ref()) { saving } else { plain },
             fight,
             reserve: saving,
             hint,

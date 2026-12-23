@@ -1696,6 +1696,10 @@ fn a_rows_changes_are_edited_in_its_form() {
         "a typed key takes priority over a similar label"
     );
     other_side(&mut shell, "id:roster-side:", "night watch");
+    assert_eq!(
+        shell.read_app(|app| app.encounters.row(&key).unwrap().side.clone()),
+        "night watch"
+    );
     shell.click_starting("More changes");
     shell.click_starting("id:changes-how:AC:");
     shell.click(Query::menu("Add"));
@@ -1795,6 +1799,7 @@ fn a_members_changes_and_its_replacement() {
     assert_eq!(side.as_deref(), Some("Watch"), "the member's side");
     shell.click("All members of Watch are hostile to the party");
     shell.capture("encounter-groups__03a-neutral-member__1200x800");
+    shell.click("Same as group");
     other_side(&mut shell, "id:group-side:", "watch");
     let (side, id) = shell.read_app(|app| {
         let group = app.encounters.open.group.as_ref().unwrap();
@@ -1843,10 +1848,9 @@ fn a_members_changes_and_its_replacement() {
     let note = splat_content::content::Entry::parse("Encounters/Night shift.md", &saved).unwrap();
     let plan = &note.fields["splat_encounter"];
     let slots = plan["roster"].as_sequence().unwrap();
-    let slot = slots
-        .iter()
-        .find(|slot| slot["key"] == captain.key.as_str())
-        .unwrap();
+    let saved_row = |key: &str| slots.iter().find(|slot| slot["key"] == key).unwrap();
+    assert_eq!(saved_row(&wolf)["side"], "Watch");
+    let slot = saved_row(&captain.key);
     assert_eq!(slot["overrides"]["side"], "Watch");
     assert_eq!(slot["side"], "Watch");
     assert_eq!(
@@ -1978,6 +1982,61 @@ fn lookup_adds_to_the_chosen_group_with_the_finder_hidden() {
     );
 }
 
+#[test]
+fn starting_hp_and_temp_hp_each_override_the_last_fight() {
+    let mut shell = Shell::new("encounter-carry", Seed::OwnedGroups);
+    ready(&mut shell);
+    open_encounter(&mut shell, "Shrine of Cinders");
+    shell.click("id:encounter-sync");
+    let party: Vec<_> = shell
+        .roster_lines()
+        .into_iter()
+        .filter(|line| line.party)
+        .collect();
+    let cases = [
+        (None, Some(5), (7, 5)),
+        (Some(9), None, (9, 2)),
+        (Some(9), Some(0), (9, 0)),
+        (None, None, (7, 2)),
+    ];
+    assert!(party.len() >= cases.len());
+    let campaign = shell.campaign();
+    shell.update_app(|app| {
+        let page = &mut app.encounters;
+        page.carry = Some(splat_campaign::encounter_run::Carry {
+            rest_order: 0,
+            full: false,
+            from: "the bridge".into(),
+            missing: Vec::new(),
+            values: party
+                .iter()
+                .map(|row| (row.creature.unwrap(), (7, 2)))
+                .collect(),
+        });
+        for (row, (hp, temp, _)) in party.iter().zip(cases) {
+            page.set_starting(&row.key, "hp", hp.map(Ok).as_ref());
+            page.set_starting(&row.key, "temporary_hp", temp.map(Ok).as_ref());
+        }
+        page.start(false, &campaign);
+    });
+    shell.read_run(|run| {
+        for (row, (_, _, (hp, temp))) in party.iter().zip(cases) {
+            let player = run
+                .state()
+                .participants
+                .iter()
+                .find(|p| p.row_key() == row.key)
+                .unwrap();
+            assert_eq!(
+                (player.hp(), player.temporary_hp),
+                (Some(hp), temp),
+                "{}",
+                row.name
+            );
+        }
+    });
+}
+
 /// Groups of an encounter: a copy, a new group, moves to another owner, each with its Undo.
 #[test]
 fn an_encounters_own_groups() {
@@ -1991,34 +2050,52 @@ fn an_encounters_own_groups() {
         .find(|row| row.party)
         .unwrap()
         .key;
-    shell.update_and_notify(|root| {
-        root.app.encounters.set_starting(&hero, "hp", Some(&Ok(9)));
-    });
-    for sync in [true, false, true] {
-        shell.update_and_notify(|root| {
-            root.app
-                .encounters
-                .edit_encounter(|draft| draft.more.combat_sync = sync);
-        });
-        shell.settle();
-        let hp = shell.read_app(|app| {
-            app.encounters
-                .starting(&hero)
-                .and_then(|fields| fields[0].value)
-        });
-        assert_eq!(hp, (!sync).then_some(9));
-        let line = shell
-            .roster_lines()
-            .into_iter()
-            .find(|line| line.key == hero)
-            .unwrap();
-        assert_eq!(
-            line.changed.unwrap_or_default().contains("Starting HP 9"),
-            !sync,
-            "the sheet supplies HP during sync"
-        );
+    let edit = format!("id:roster-edit:{hero}");
+    let hp = format!("id:roster-number:hp:{hero}-well");
+    let temp = format!("id:roster-number:temporary_hp:{hero}-well");
+    shell.click_through(&["id:encounter-sync", "id:roster-party", &edit]);
+    shell.click_starting("More changes");
+    for (field, well, value) in [("hp", &hp, "9-"), ("temporary_hp", &temp, "5-")] {
+        shell.click(&format!("id:roster-value:{field}:{hero}"));
+        shell.replace_in(well, value.trim_end_matches('-'));
+        shell.press("end");
+        shell.type_text("-");
     }
-    shell.update_and_notify(|root| root.app.encounters.set_starting(&hero, "hp", None));
+    assert!(
+        shell
+            .target_starting("More changes")
+            .contains("Starting HP 9")
+    );
+    shell.click("id:encounter-sync");
+    assert!(shell.read_app(|app| app.encounters.starting(&hero).is_none()));
+    assert_eq!(
+        shell.target_starting("More changes"),
+        "More changes",
+        "the sheet supplies HP during sync"
+    );
+    shell.click("Save encounter");
+    assert!(
+        !shell.encounter_dirty(),
+        "hidden numbers do not block Save or Start"
+    );
+    assert!(shell.read_app(|app| app.encounters.start_button().unwrap().blocked().is_none()));
+    shell.click("id:encounter-sync");
+    assert_eq!(
+        shell.read_app(|app| app.encounters.starting(&hero).unwrap()[0].value),
+        Some(9)
+    );
+    for (field, well, value) in [("hp", &hp, "9-"), ("temporary_hp", &temp, "5-")] {
+        shell.click(well);
+        shell.press("ctrl-a ctrl-c");
+        shell.expect_clipboard(value, "switching sync off restores the unfinished number");
+        shell.click(&format!("id:roster-value:{field}:{hero}"));
+    }
+    shell.click_through(&[
+        "Done with changes",
+        "id:roster-party",
+        "id:encounter-sync",
+        "Save encounter",
+    ]);
     shell.capture("encounter-owned-groups__04-encounter-with-its-groups__1200x800");
     shell.click("id:participant-groups");
     shell.type_text("rival");

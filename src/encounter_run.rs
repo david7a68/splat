@@ -32,6 +32,7 @@ pub(crate) use command::keyed;
 pub use command::{Command, TableStep, mode_label};
 use command::{Joins, roll_block_first};
 use save::{Fault, Storage};
+pub(crate) use splat_campaign::encounter_run::CarryHp;
 #[cfg(test)]
 use splat_campaign::encounter_run::Changes;
 pub use splat_campaign::encounter_run::{
@@ -169,6 +170,7 @@ fn hp_of(p: &Participant) -> Hp {
 }
 
 struct CarriedRow {
+    take: CarryHp,
     index: usize,
     sheet: Hp,
     now: Hp,
@@ -550,11 +552,16 @@ impl Run {
         }
     }
 
-    pub(super) fn starting_hp(&mut self, rows: Vec<usize>, carry: Option<&Carry>) {
-        let row = |index: usize| {
+    pub(super) fn starting_hp(&mut self, rows: Vec<(usize, CarryHp)>, carry: Option<&Carry>) {
+        let row = |(index, take)| {
             let now = hp_of(&self.rows()[index]);
             let sheet = now;
-            CarriedRow { index, sheet, now }
+            CarriedRow {
+                index,
+                sheet,
+                now,
+                take,
+            }
         };
         self.carried.rows = rows.into_iter().map(row).collect();
         let rows = self.carry_hp(carry);
@@ -582,7 +589,7 @@ impl Run {
         for row in &mut self.carried.rows {
             let mut p = on_sheet(&self.state.participants[row.index], row.sheet);
             if let Some(carry) = carry {
-                p.carry_over(carry);
+                p.carry_over(carry, row.take);
             }
             if hp_of(&p) != row.now {
                 row.now = hp_of(&p);
@@ -629,6 +636,7 @@ impl Run {
         let rows = self.rows().iter().enumerate();
         let rows = rows.filter(|(_, p)| is_player(p) && p.max_hp.is_some());
         let rows = rows.map(|(index, p)| CarriedRow {
+            take: CarryHp::Both,
             index,
             sheet: hp_of(p),
             now: (p.max_hp, 0),
@@ -3551,7 +3559,7 @@ mod tests {
         let campaign = stored(&mut run, dir.path());
         linked(&mut run, 0, "11");
         let id = run.row(0).definition.id;
-        run.starting_hp(vec![0], Some(&carry(0, id)));
+        run.starting_hp(vec![(0, CarryHp::Both)], Some(&carry(0, id)));
         assert_eq!(health(&run, 0), (Some(7), 2));
         first_sync(&mut run, 20, 5);
         let read = (conflicts(&run), health(&run, 0));
@@ -3679,10 +3687,13 @@ mod tests {
         )
         .unwrap();
         let guard = health(&run, 1);
-        run.starting_hp(vec![1], Some(&last_fight));
+        run.starting_hp(vec![(1, CarryHp::Both)], Some(&last_fight));
         let nothing = run.last_log().clone();
         assert_eq!(nothing, "Fight prepared from the saved encounter.");
-        run.starting_hp(vec![0, 1], Some(&last_fight));
+        run.starting_hp(
+            vec![(0, CarryHp::Both), (1, CarryHp::Both)],
+            Some(&last_fight),
+        );
         assert_eq!((health(&run, 0), health(&run, 1)), ((Some(7), 2), guard));
         assert_eq!(run.last_log(), "Party HP carried over from the bridge.");
         assert_eq!(run.state().last_change.as_ref(), Some(run.last_log()));

@@ -186,7 +186,7 @@ impl Encounter {
     }
 
     fn own_fault(&self, snapshot: &Snapshot) -> Result<(), Fault> {
-        if let Some(fault) = self.unfinished(snapshot) {
+        if let Some(fault) = self.unfinished(snapshot, self.more.combat_sync) {
             return Err(fault);
         }
         if let Some(words) = unread_roster(self.entry()?, &snapshot.known_names) {
@@ -372,7 +372,7 @@ impl Doc<Team> {
             .owner()
             .filter(|id| Some(*id) != saving && snapshot.templates.first_with_id(*id).is_none());
         let own = [
-            self.unfinished(snapshot),
+            self.unfinished(snapshot, false),
             name.is_empty()
                 .then(|| Fault::missing("Enter a group name.", At::Note)),
             taken(&snapshot.group_names)
@@ -430,8 +430,8 @@ pub(super) fn starting_fault(initial: &Mapping, changed_max: Option<i64>) -> Opt
 
 impl<M: Kind> Doc<M> {
     /// Typed text that is not a value yet. A save would leave it behind.
-    pub(super) fn unfinished(&self, snapshot: &Snapshot) -> Option<Fault> {
-        let (key, field) = self.half_typed()?.rsplit_once(':')?;
+    pub(super) fn unfinished(&self, snapshot: &Snapshot, sync: bool) -> Option<Fault> {
+        let (key, field) = self.half_typed(sync.then_some(snapshot))?;
         let what: Cow<str> = match field {
             line if line.starts_with("loot line ") => {
                 "Finish or remove the loot line first.".into()

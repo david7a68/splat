@@ -347,7 +347,7 @@ impl Participant {
             initial,
         })
     }
-    pub fn carry_over(&mut self, carry: &Carry) -> Option<(Option<i64>, i64)> {
+    pub fn carry_over(&mut self, carry: &Carry, take: CarryHp) -> Option<(Option<i64>, i64)> {
         if !is_player(self) {
             return None;
         }
@@ -357,15 +357,20 @@ impl Participant {
             None if carry.full => (self.max_hp?, 0),
             None => return None,
         };
-        let hp = self.max_hp.map_or(hp, |max| hp.min(max));
+        let hp = Some(self.max_hp.map_or(hp, |max| hp.min(max)));
+        let (hp, temp) = match take {
+            CarryHp::Both => (hp, temp),
+            CarryHp::HpOnly => (hp, self.temporary_hp),
+            CarryHp::TempOnly => (self.hp, temp),
+        };
         let sheet = (self.hp, self.temporary_hp);
-        if sheet == (Some(hp), temp) {
+        if sheet == (hp, temp) {
             return None;
         }
-        self.set_hp(Some(hp));
+        self.set_hp(hp);
         self.temporary_hp = temp;
         if from_a_fight.is_some() {
-            self.started.hp = Some(hp);
+            self.started.hp = hp;
             self.started.temp = temp;
         }
         Some(sheet)
@@ -791,6 +796,14 @@ fn valid_state(state: &State) -> bool {
             Phase::Setup => state.round == 0,
             _ => state.round > 0 && state.unfit_for_combat().is_none(),
         }
+}
+
+/// Which starting values the DM left open for the previous fight or rest.
+#[derive(Clone, Copy)]
+pub enum CarryHp {
+    Both,
+    HpOnly,
+    TempOnly,
 }
 
 #[derive(Clone, Debug, PartialEq)]

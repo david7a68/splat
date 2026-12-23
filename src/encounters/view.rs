@@ -138,7 +138,8 @@ impl Encounters {
                 .rows
                 .iter()
                 .filter_map(|row| row.overrides.get("side")?.as_str());
-            for name in members.chain([group.more.side.as_str()]) {
+            let declared = group.more.sides.names();
+            for name in declared.chain(members).chain([group.more.side.as_str()]) {
                 choices.admit(name, &group.more.sides);
             }
         }

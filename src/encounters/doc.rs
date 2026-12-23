@@ -439,16 +439,35 @@ impl<M: Kind> Doc<M> {
     }
 
     pub fn dirty(&self) -> bool {
-        self.baseline.is_none() || self.edited()
+        self.baseline.is_none() || self.edited(None)
     }
 
-    pub(super) fn edited(&self) -> bool {
-        self.now != self.saved || self.notes_changed() || self.half_typed().is_some()
+    pub(super) fn edited(&self, synced: Option<&Snapshot>) -> bool {
+        self.now != self.saved || self.notes_changed() || self.half_typed(synced).is_some()
     }
 
-    /// The first typed words that a save would leave behind.
-    pub(super) fn half_typed(&self) -> Option<&String> {
-        self.typed.keys().find(|name| !is_roll(name))
+    /// A draft keeps all text. The editor and Save see only the fields in use.
+    pub(super) fn typed_fields<'a>(
+        &'a self,
+        synced: Option<&'a Snapshot>,
+    ) -> impl Iterator<Item = (&'a str, &'a str)> {
+        self.typed.keys().filter_map(move |name| {
+            let (key, field) = name.rsplit_once(':')?;
+            if matches!(field, "hp" | "temporary_hp")
+                && let Some(snapshot) = synced
+                && let Some(row) = self.row(key)
+            {
+                snapshot.starting(row, true)?;
+            }
+            Some((key, field))
+        })
+    }
+
+    pub(super) fn half_typed<'a>(
+        &'a self,
+        synced: Option<&'a Snapshot>,
+    ) -> Option<(&'a str, &'a str)> {
+        self.typed_fields(synced).find(|(_, field)| *field != ROLL)
     }
 
     /// What the place of a roll depends on: the file, and the lists that this draft changed.
@@ -551,7 +570,7 @@ impl<M: Kind> Doc<M> {
         if self.baseline.as_ref() == Some(&text) {
             return;
         }
-        if self.half_typed().is_none() && self.text(snapshot).as_ref() == Ok(&text) {
+        if self.half_typed(None).is_none() && self.text(snapshot).as_ref() == Ok(&text) {
             path.clone_into(&mut self.path);
             self.is_saved(text);
         } else if self.baseline.is_none() {
@@ -868,12 +887,12 @@ impl Encounter {
         self.doc.loot_owned
     }
 
-    pub(super) fn dirty(&self) -> bool {
-        self.baseline.is_none() || self.edited()
+    pub(super) fn dirty(&self, snapshot: Option<&Snapshot>) -> bool {
+        self.baseline.is_none() || self.edited(snapshot)
     }
 
-    pub(super) fn edited(&self) -> bool {
-        self.doc.edited()
+    pub(super) fn edited(&self, snapshot: Option<&Snapshot>) -> bool {
+        self.doc.edited(snapshot.filter(|_| self.more.combat_sync))
             || self.groups.iter().any(Doc::dirty)
             || self.deleted.iter().any(|group| group.baseline.is_some())
     }

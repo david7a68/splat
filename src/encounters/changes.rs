@@ -149,7 +149,7 @@ impl Row {
         entry: &Entry,
         initial: &Mapping,
         fault: Option<&String>,
-        typed: &edit::Typed,
+        typed: &[(&str, &str)],
         ctx: &StateContext,
     ) -> (String, Vec<String>) {
         if values.is_empty() && initial.is_empty() && self.extra.is_empty() && typed.is_empty() {
@@ -201,7 +201,7 @@ impl Row {
                 keys => problems.push(format!("no tables {}", keys.join(", "))),
             }
         }
-        for (row, field) in typed.keys().filter_map(|name| name.rsplit_once(':')) {
+        for &(row, field) in typed {
             if row != self.key {
                 continue;
             }
@@ -336,7 +336,7 @@ impl Snapshot {
         group: &str,
         open: bool,
         (live, sync): (Option<&Party>, bool),
-        typed: &edit::Typed,
+        typed: &[(&str, &str)],
         ctx: &StateContext,
     ) -> RowLine {
         let catalogue = &self.catalogue;
@@ -453,13 +453,16 @@ impl Encounters {
         let live = live.filter(|_| draft.more.combat_sync);
         let copy_at = self.copy_target();
         let mut characters = BTreeSet::new();
+        let typed: Vec<_> = draft
+            .typed_fields(draft.more.combat_sync.then_some(snapshot))
+            .collect();
         let lines = draft.rows.iter().map(|row| {
             let mut line = snapshot.row_line(
                 row,
                 "",
                 self.open.expanded.as_ref() == Some(&row.key),
                 (live, draft.more.combat_sync),
-                &draft.typed,
+                &typed,
                 ctx,
             );
             let linked = |id| snapshot.creature(id).is_some_and(|c| c.linked);
@@ -488,13 +491,14 @@ impl Encounters {
         let (Some(snapshot), Some(group)) = (&self.snapshot, self.group(group)) else {
             return Vec::new();
         };
+        let typed: Vec<_> = group.typed_fields(None).collect();
         let lines = group.rows.iter().enumerate().map(|(at, row)| {
             let mut line = snapshot.row_line(
                 row,
                 &group.more.side,
                 self.open.expanded.as_ref() == Some(&row.key),
                 (None, false),
-                &group.typed,
+                &typed,
                 ctx,
             );
             let number = || group.lines().get(at).copied();

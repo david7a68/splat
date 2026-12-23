@@ -2242,8 +2242,10 @@ encounter already defines it. A neutral creature keeps its row and its turn but 
 label in the encounter roster. Edit and the menu stand at the right edge. Edit shows the display name,
 side and maximum HP below the row. Typing a name leaves the fields in place. `More changes` holds the other
 values, starting conditions, note and loot. Its heading and the row link show the same changes and faults.
-When a sheet supplies HP, omit the row’s saved starting HP and temp HP. The fold opens for a fault or
-unfinished text. After the DM folds it, a new problem or `Show the row` opens it again.
+While a sheet supplies HP, hide starting HP and temp HP. Keep unfinished numbers in the draft until the DM
+turns sync off. They do not block Save or Start while hidden. A previous fight or rest supplies only the
+values the DM left blank. The fold opens for a fault or unfinished text. After the DM folds it, a new
+problem or `Show the row` opens it again.
 
 Drag a row, use the menu or press Alt+Up and Alt+Down to move it. The menu also
 has Open in Lookup, Duplicate, `Make it yours` (a package creature) or `Edit creature` (the campaign's own), and

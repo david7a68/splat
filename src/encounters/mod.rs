@@ -353,7 +353,7 @@ impl Encounters {
     }
 
     pub fn encounter_dirty(&self) -> bool {
-        self.open.dirty()
+        self.open.dirty(self.snapshot.as_ref())
     }
 
     pub fn draft_name(&self) -> Option<String> {

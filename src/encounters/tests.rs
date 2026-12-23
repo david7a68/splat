@@ -316,7 +316,11 @@ fn a_save_keeps_every_word_that_splat_does_not_own() {
     desk.page.disk_choice(id, true);
     let draft = desk.draft();
     assert_eq!(
-        (draft.rows[0].number(), draft.loot.as_slice(), draft.dirty()),
+        (
+            draft.rows[0].number(),
+            draft.loot.as_slice(),
+            draft.dirty(None)
+        ),
         (4, ["A ruby".to_owned()].as_slice(), false),
         "the editor keeps the outside count and loot"
     );
@@ -559,7 +563,7 @@ fn the_file_and_draft_supply_the_parts_the_dm_chose() {
                     edit(&mut expected, here, true);
                 }
             } else {
-                if desk.draft().dirty() {
+                if desk.draft().dirty(None) {
                     expected = desk.draft().doc.clone();
                 }
                 desk.read();
