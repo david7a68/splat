@@ -1878,7 +1878,7 @@ mod tests {
         assert_eq!(
             run.apply(Command::Presence(2, true)).unwrap_err(),
             format!(
-                "{} needs valid HP. Set current and maximum HP in Correct first.",
+                "{} needs valid HP. Set current and maximum HP in Edit first.",
                 names[2]
             )
         );
@@ -1894,6 +1894,8 @@ mod tests {
     #[test]
     fn conditions_notes_and_the_ending_are_undo_steps_with_their_names() {
         let mut run = started();
+        // Its creature is the name of the row, also with the words of a step in it.
+        run.fixture_row(0).name = "Envoy to Ash, for Hire".into();
         let names = names(&run, 0..3);
         for (command, label) in [
             (Command::Condition(0, "Prone".into()), "add Prone on"),
@@ -1918,6 +1920,9 @@ mod tests {
             let before = json(&run);
             run.play(command.clone());
             assert_eq!(run.undo_label(), format!("Undo: {label} {}", names[0]));
+            let (act, link) = label.rsplit_once(' ').unwrap();
+            let who = format!(" {link} {}", names[0]);
+            assert_eq!(run.undo_short(), [act, &who]);
             run.undo();
             assert_eq!(
                 json(&run)["participants"],
@@ -1926,6 +1931,22 @@ mod tests {
             );
             run.play(command);
         }
+        // A step for two creatures names neither of them as the one.
+        for (hits, short) in [
+            ([(0, 1), (1, 2)], ["2 damage", " for 2 participants"]),
+            (
+                [(1, 1), (1, 2)],
+                ["2 changes", &*format!(" to {}", names[1])],
+            ),
+        ] {
+            let hits = hits.map(|(row, hit)| Command::Damage(row, hit));
+            run.play(Command::Several(hits.into()));
+            assert_eq!(run.undo_short(), short);
+        }
+        let both = [Command::Damage(0, 1), Command::Heal(1, 2)];
+        run.play(Command::Several(both.into()));
+        assert_eq!(run.undo_short(), ["2 changes", ""]);
+        (0..3).for_each(|_| run.undo());
         assert_eq!(
             run.row(0).conditions,
             vec!["Poisoned 2", "Wreathed in cinders", "Exhaustion (2)"]
@@ -1945,7 +1966,7 @@ mod tests {
         assert_eq!(run.state().phase, Phase::Running);
     }
 
-    /// T17.6, #1138: each hit on a row marked Conc gives it one more save, its DC 10, or half
+    /// T17.6, #1138: each hit on a concentrating row gives it one more save, its DC 10, or half
     /// the damage if that is more, and at most 30. The oldest save is first.
     #[test]
     fn each_hit_on_a_concentrating_row_owes_a_save() {
@@ -4473,7 +4494,7 @@ mod tests {
         assert_eq!(health(&run, 0), given);
     }
 
-    /// Without HP the hero cannot fight. The row comes back absent, so that Correct can set it.
+    /// Without HP the hero cannot fight. The row comes back absent, so that Edit can set it.
     #[test]
     fn a_hero_who_left_without_hp_comes_back_as_a_row_to_correct() {
         let id = Uuid::new_v4();
@@ -4486,7 +4507,7 @@ mod tests {
         run.member_joins(id, None);
         let refused = run.error.clone().unwrap();
         assert!(
-            refused.contains("Set current and maximum HP in Correct first."),
+            refused.contains("Set current and maximum HP in Edit first."),
             "{refused}"
         );
         assert!(run.state().has(0) && !run.row(0).present);
@@ -4536,7 +4557,7 @@ mod tests {
         // The result keeps its own words when the Log goes on.
         late.state.log.push("Guard’s sheet changed.".into());
         let (said, words, press) = arrived(&late);
-        assert!(said.starts_with("Hero joined: Hero."), "{said}");
+        assert!(said.starts_with("Hero joins. "), "{said}");
         assert!(words.starts_with("Move Hero before Guard 3"), "{words}");
         press(&mut late);
         assert_eq!(
@@ -4570,7 +4591,7 @@ mod tests {
         late.initiative.grouping = Grouping::BySide;
         late.member_joins(id, None);
         let roll = |row: usize| late.row(row).shared_roll.clone();
-        assert!(roll(3) != roll(1) && late.last_log().contains("Hero: "));
+        assert!(roll(3) != roll(1) && late.last_log().contains(" = "));
     }
 
     /// Fight A, then fight B, which ends by mistake. After a restart only B goes on, by what

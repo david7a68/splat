@@ -116,7 +116,7 @@ This reference describes how Splat behaves across pages. The
 - Splat counts missing initiative and ties across the whole roster. Shared
   rolls need no tie ruling. Unread roster rows block **Start fight** and
   **Begin combat**, including starts from the plan and resumed setups.
-- **Correct** opens a participant's values and leaves sync as it was.
+- **Edit** opens a participant's values and leaves sync as it was.
 - Session and Timeline use the same fight and rest states. A long rest's row shows
   **Full starting HP** or **Starting HP unchanged**. Assign a session before counting a rest for
   starting HP. Change the ruling on either page, with Undo.
