@@ -266,10 +266,7 @@ impl Library {
         if self.name_taken(campaigns) || self.new_file.as_ref().is_some_and(there) {
             return Some(format!("{} is already there.", self.new_entry.path()));
         }
-        let loaded = self.loaded.as_ref()?;
-        let used = !self.new_entry.not_used;
-        let blocked = loaded.whole.blocked(owner.key(), used, campaigns);
-        blocked.map(str::to_owned)
+        None
     }
 
     /// Look once for a file at the path of the new entry. The Library does not list each file.
@@ -427,15 +424,9 @@ impl Library {
         })
     }
 
-    pub fn register_blocked(&self, campaigns: &Campaigns) -> Option<&'static str> {
-        self.page_locked().or_else(|| {
-            if self.package.copy_name.trim().is_empty() {
-                return Some(NO_NAME);
-            }
-            campaigns
-                .selection_block()
-                .filter(|_| !self.package.copy_not_used)
-        })
+    pub fn register_blocked(&self) -> Option<&'static str> {
+        let empty = self.package.copy_name.trim().is_empty();
+        self.page_locked().or(empty.then_some(NO_NAME))
     }
 
     pub fn package_parent(&self, campaigns: &Campaigns) -> PathBuf {
@@ -457,7 +448,6 @@ impl Library {
                 return Some(NO_NAME);
             }
             package_path_problem(&folder, &form.name, &namespace)
-                .or_else(|| campaigns.selection_block().filter(|_| !form.not_used))
         });
         (folder, blocked)
     }
@@ -555,7 +545,7 @@ impl Library {
     }
 
     pub fn register_copied_package(&mut self, campaigns: &mut Campaigns) {
-        if self.register_blocked(campaigns).is_none()
+        if self.register_blocked().is_none()
             && let Err(why) = self.register_copy(campaigns)
         {
             self.acts.refuse(why);
@@ -635,7 +625,6 @@ impl Library {
         }
         let mut files = copied.copy.notes.edits.inverse_files()?;
         if let Some(choice) = &copied.choice {
-            campaigns.check_choice()?;
             files.push(choice.undone()?);
         }
         let mut rosters = copied.rosters.borrow_mut();

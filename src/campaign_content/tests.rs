@@ -16,6 +16,10 @@ impl HeldApply {
 }
 
 impl CampaignContent {
+    pub fn loading(&self) -> bool {
+        self.pending.is_some()
+    }
+
     pub fn busy(&self) -> bool {
         self.loading() || self.review.checking()
     }
@@ -84,43 +88,97 @@ fn loaded_page(active: &Campaign) -> CampaignContent {
     }
 }
 
-#[test]
-fn recovered_choices_wait_for_a_file_that_changed() {
-    let (_temp, active) = splat_content_ui::test_support::temp_campaign(|root| {
+#[cfg(test)]
+fn one_package() -> (tempfile::TempDir, Campaign, CampaignContent, Uuid) {
+    let (temp, active) = splat_content_ui::test_support::temp_campaign(|root| {
         let campaign = Campaign::local(Uuid::new_v4(), "Test campaign", root);
         splat_content_ui::test_support::with_document(campaign)
     });
-    let mut drafts = Drafts::new(Some(active.id));
-    let mut content = loaded_page(&active);
+    let content = loaded_page(&active);
     let package = content.package_rows()[0].id;
+    (temp, active, content, package)
+}
+
+#[test]
+fn an_act_is_in_the_file_at_once_and_its_undo_needs_its_own_words() {
+    let (_temp, active, mut content, package) = one_package();
+    let file = active.path.join("Campaign.md");
+    let read = || fs::read_to_string(&file).unwrap();
+    let before = read();
+    let cleared = before.replace("- [x]", "- [ ]");
+    let undo = |content: &mut CampaignContent| {
+        let id = content.acts.of(package).unwrap().id;
+        design::acts::undo(content, |page| &mut page.acts, id);
+        content.acts.of(package).and_then(|act| act.refused.clone())
+    };
+    let walked = splat::content::work::folders_walked();
     content.toggle_package(package, false);
-    content.recover(&mut drafts);
-    drafts.finish();
-    let first_pass = drafts.writer()().0.unwrap();
-    drafts.saved();
-    content.recover(&mut drafts);
-    drafts.finish();
-    assert_eq!(
-        (drafts.changed(), drafts.writer()().0.unwrap()),
-        (false, first_pass)
+    assert_eq!(read(), cleared);
+    assert!(!content.package_rows()[0].chosen);
+    // Words elsewhere in the file are no part of the choice.
+    fs::write(&file, format!("{cleared}\nFrom the laptop.\n")).unwrap();
+    assert_eq!(undo(&mut content), None);
+    assert_eq!(read(), format!("{before}\nFrom the laptop.\n"));
+    assert!(content.package_rows()[0].checked);
+    assert_eq!(splat::content::work::folders_walked(), walked);
+
+    // The DM gives the task another label. The act and its Undo both stop.
+    content.toggle_package(package, false);
+    let name = content.package_rows()[0].name.clone();
+    let mine = read().replace("- [ ] ", "- [ ] My ");
+    fs::write(&file, &mine).unwrap();
+    let why = choice_changed(
+        &content
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .catalogue
+            .package_name(package),
     );
-    drafts.restart();
-    let mut manifest = CampaignDocument::load(&active).unwrap();
-    let extra = PackageSelection::all(Some("Extra".into()), Uuid::new_v4());
-    manifest.selections.push(extra);
-    manifest.save().unwrap();
-    let mut reopened = loaded_page(&active);
-    reopened.recover(&mut drafts);
-    assert!(reopened.dirty());
-    let waits = reopened.save_state().unwrap().waits;
-    assert_eq!(waits.as_deref(), Some(CHANGED_ON_DISK));
-    reopened.discard_choices();
-    reopened.recover(&mut drafts);
-    assert!(!reopened.dirty());
-    drafts.restart();
-    let mut again = loaded_page(&active);
-    again.recover(&mut drafts);
-    assert!(!again.dirty() && drafts.is_empty());
+    assert_eq!(undo(&mut content), Some(why.clone()), "{name}");
+    content.toggle_package(package, true);
+    assert_eq!(content.acts.refusal(), Some(why.as_str()));
+    assert_eq!(read(), mine);
+    assert!(content.refresh_pending);
+    // The page reads the file again, and the act keeps the label.
+    let mut content = loaded_page(&active);
+    content.toggle_package(package, true);
+    assert_eq!(read(), mine.replace("- [ ] My ", "- [x] My "));
+}
+
+#[test]
+fn choices_from_an_old_draft_wait_for_the_dm() {
+    let (_temp, active, _, package) = one_package();
+    let file = active.path.join("Campaign.md");
+    let read = || fs::read_to_string(&file).unwrap();
+    let before = read();
+    let all = vec![PackageSelection::all(None, package)];
+    let draft = |work: OldChoices| {
+        let mut drafts = Drafts::new(Some(active.id));
+        let (claim, _) = drafts.claim::<()>(&Editor::default(), Kind::PACKAGE_CHOICES);
+        claim.update(&mut drafts, &work);
+        drafts.restart();
+        let mut content = loaded_page(&active);
+        content.recover(&mut drafts);
+        (drafts, content)
+    };
+    let (drafts, content) = draft((all.clone(), all.clone(), BTreeMap::new()));
+    assert!(drafts.is_empty() && content.old_draft().is_none());
+
+    let (mut drafts, mut content) = draft((all, Vec::new(), BTreeMap::new()));
+    assert!(content.old_draft().is_some() && !drafts.is_empty());
+    assert_eq!(read(), before);
+    content.discard_old_draft();
+    content.recover(&mut drafts);
+    assert!(drafts.is_empty() && content.old_draft().is_none());
+    let id = content.acts.of("old draft").unwrap().id;
+    design::acts::undo(&mut content, |page| &mut page.acts, id);
+    content.recover(&mut drafts);
+    assert!(content.old_draft().is_some() && !drafts.is_empty());
+    content.use_old_draft();
+    content.recover(&mut drafts);
+    assert_eq!(read(), before.replace("- [x]", "- [ ]"));
+    assert!(drafts.is_empty() && content.old_draft().is_none());
 }
 
 #[cfg(feature = "test-support")]

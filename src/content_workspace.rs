@@ -11,6 +11,7 @@ use petgraph::graphmap::DiGraphMap;
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
 use splat::character::campaign_package;
+use splat::content::list_formats::{Take, Taken, swap_package_row, take_package};
 pub use splat::content::patch_fields;
 use splat::content::{self, Entry, Reference};
 use std::{
@@ -609,8 +610,10 @@ pub fn use_in_campaign(
     package_name: &str,
     entry: Option<Uuid>,
 ) -> Result<(), String> {
-    let mut document = CampaignDocument::load(campaign)?;
-    add_choice(&mut document, package, package_name, entry)
+    let document = CampaignDocument::load(campaign)?;
+    let take = entry.map_or(Take::All, Take::Also);
+    document.take((Some(package), package_name), take, &Default::default())?;
+    Ok(())
 }
 
 /// The open campaign and its folder at the time of an act.
@@ -622,7 +625,6 @@ impl Campaigns {
             .active_campaign()
             .filter(|active| active.id == owner)
             .ok_or("The active campaign changed. Review the package choice again.")?;
-        self.check_choice()?;
         Ok(campaign)
     }
 
@@ -647,48 +649,12 @@ impl Campaigns {
         let module = self
             .registered_module(package)
             .ok_or("Package is no longer registered.")?;
-        let mut document = CampaignDocument::load(&campaign)?;
-        let before = document.text.clone();
-        add_choice(&mut document, module.id, &module.name, entry)?;
-        Ok(ChoiceWrite {
-            campaign,
-            module: module.clone(),
-            text: [before, document.text],
-        })
+        let document = CampaignDocument::load(&campaign)?;
+        let folder = content::read_folder(&module.path)?;
+        let entries = content::formats::Readable::new(&folder.entries);
+        let take = entry.map_or(Take::All, Take::Also);
+        document.take((Some(module.id), &module.name), take, &entries)
     }
-}
-
-fn add_choice(
-    document: &mut CampaignDocument,
-    package: Uuid,
-    package_name: &str,
-    entry: Option<Uuid>,
-) -> Result<(), String> {
-    if let Some(selection) = document
-        .selections
-        .iter_mut()
-        .find(|s| s.package.id == Some(package))
-    {
-        selection.name = Some(package_name.into());
-        match (&mut selection.selection, entry) {
-            (Selection::All, _) => {}
-            (Selection::Selected { entries }, Some(id)) => {
-                if !entries.iter().any(|e| e.id == Some(id)) {
-                    entries.push(EntryRef::id(id));
-                }
-            }
-            (selection, None) => *selection = Selection::All,
-        }
-    } else {
-        document.selections.push(PackageSelection {
-            name: Some(package_name.into()),
-            package: EntryRef::id(package),
-            selection: entry.map_or(Selection::All, |id| Selection::Selected {
-                entries: vec![EntryRef::id(id)],
-            }),
-        });
-    }
-    document.save()
 }
 
 pub fn builtin_manifest() -> Entry {
@@ -1814,7 +1780,7 @@ pub(crate) fn campaign_metadata(entry: &Entry, root: &Path) -> Result<Campaign, 
 
 #[path = "content_workspace/selections.rs"]
 mod selections;
-pub use selections::{Dependencies, WorkingChoices};
+pub use selections::Dependencies;
 
 pub struct CampaignDocument {
     pub campaign: Campaign,
@@ -1822,9 +1788,6 @@ pub struct CampaignDocument {
     pub baseline: Option<String>,
     pub text: String,
     pub selections: Vec<PackageSelection>,
-    keep_by_name: BTreeMap<Uuid, String>,
-    /// Lines that name a package, each with the choice of a second line that gives its ID.
-    unresolved: Vec<(Option<PackageSelection>, PackageSelection)>,
 }
 
 #[derive(Default)]
@@ -1846,18 +1809,6 @@ impl WholePackages {
         self.ids.contains(package)
     }
 
-    pub fn blocked(
-        &self,
-        owner: OwnerKey,
-        choose: bool,
-        campaigns: &Campaigns,
-    ) -> Option<&'static str> {
-        match owner {
-            OwnerKey::Package(id) if choose && !self.contains(&id) => campaigns.selection_block(),
-            _ => None,
-        }
-    }
-
     pub fn create<T>(
         &self,
         owner: OwnerKey,
@@ -1865,9 +1816,6 @@ impl WholePackages {
         campaigns: &Campaigns,
         write: impl FnOnce() -> Result<(Entry, T), String>,
     ) -> Result<((Entry, T), EntryUse), String> {
-        if let Some(reason) = self.blocked(owner, choose, campaigns) {
-            return Err(reason.into());
-        }
         let active = campaigns.active_campaign();
         if matches!(owner, OwnerKey::Package(_))
             && self.campaign.is_some()
@@ -1981,19 +1929,11 @@ impl CampaignDocument {
             "campaign",
             Some(&format!("campaign_{}", campaign.id.simple())),
         );
+        let id = Some(campaign.id.to_string().into());
+        let text = content::formats::patch_model(&text, &[("splat_id", id)])?;
         let builtin = builtin_manifest();
-        let defaults = [PackageSelection::all(
-            Some(builtin.name.clone()),
-            builtin.id,
-        )];
-        let packages = serde_yaml_ng::to_value(defaults).map_err(|e| e.to_string())?;
-        let text = content::formats::patch_model(
-            &text,
-            &[
-                ("splat_id", Some(campaign.id.to_string().into())),
-                ("splat_packages", Some(packages)),
-            ],
-        )?;
+        let package = (Some(builtin.id), builtin.name.as_str());
+        let text = take_package(&text, package, Take::All, &Default::default())?.text;
         let text = Self::with_metadata(&text, campaign)?;
         let entry = Entry::parse("Campaign.md", &text)?;
         Self::from_entry(campaign.clone(), &entry, text, None)
@@ -2021,12 +1961,69 @@ impl CampaignDocument {
                 manifest.id,
             ));
         }
-        let text = fs::read_to_string(note_path(&campaign.path, &manifest.path)?).map_err(|e| {
-            splat_content::file_fault::FileFault::read(&manifest.path, &e).message()
-        })?;
-        let entry = Entry::parse(&manifest.path, &text)?;
+        Self::read(campaign, &manifest.path)
+    }
+
+    /// Read the file again, and no other file of the folder.
+    pub fn again(&self) -> Result<Self, String> {
+        Self::read(&self.campaign, &self.path)
+    }
+
+    fn read(campaign: &Campaign, path: &str) -> Result<Self, String> {
+        let text = fs::read_to_string(note_path(&campaign.path, path)?)
+            .map_err(|e| splat_content::file_fault::FileFault::read(path, &e).message())?;
+        let entry = Entry::parse(path, &text)?;
+        if entry.id != campaign.id {
+            return Err(format!("{path} belongs to another campaign now."));
+        }
         let metadata = campaign_metadata(&entry, &campaign.path)?;
         Self::from_entry(metadata, &entry, text.clone(), Some(text))
+    }
+
+    /// Change the choice of one package in the file, and no other word of it.
+    pub fn take(
+        &self,
+        package: (Option<Uuid>, &str),
+        take: Take,
+        entries: &content::formats::Readable,
+    ) -> Result<ChoiceWrite, String> {
+        let Taken { text, row } = take_package(&self.text, package, take, entries)?;
+        let write = ChoiceWrite {
+            campaign: self.campaign.clone(),
+            path: self.path.clone(),
+            name: package.1.to_owned(),
+            text,
+            row,
+        };
+        if write.changed() {
+            let (root, path) = (write.campaign.path.clone(), write.path.clone());
+            let (before, after) = (self.text.clone(), write.text.clone());
+            ContentEdits::write(vec![(root, path, before, after)])?;
+        }
+        Ok(write)
+    }
+
+    /// The file has this text now.
+    pub fn wrote(&mut self, text: &str, links: &content::formats::Readable) -> Result<(), String> {
+        let entry = Entry::parse(&self.path, text)?;
+        *self = Self::from_entry(
+            self.campaign.clone(),
+            &entry,
+            text.into(),
+            Some(text.into()),
+        )?;
+        self.name_packages(|raw| links.resolve(raw, |entry| entry.kind == "package").ok());
+        Ok(())
+    }
+
+    /// The words of the task of one package.
+    pub fn task(
+        &self,
+        package: (Option<Uuid>, &str),
+        links: &content::formats::Readable,
+    ) -> Result<String, String> {
+        let [now, _] = take_package(&self.text, package, Take::Nothing, links)?.row;
+        Ok(now)
     }
 
     fn from_entry(
@@ -2058,8 +2055,6 @@ impl CampaignDocument {
             baseline,
             text,
             selections,
-            keep_by_name: BTreeMap::new(),
-            unresolved: Vec::new(),
         })
     }
     pub fn whole_packages(self, catalogue: &Catalogue) -> WholePackages {
@@ -2084,143 +2079,85 @@ impl CampaignDocument {
         Ok(document)
     }
     fn resolve_packages(&mut self, mut packages: impl Iterator<Item = Arc<content::Folder>>) {
+        let mut manifests = None;
+        self.name_packages(|raw| {
+            let manifests = manifests.get_or_insert_with(|| {
+                let manifests = std::iter::once(builtin_manifest())
+                    .chain(packages.by_ref().filter_map(|folder| {
+                        let mut entries = folder.entries.iter();
+                        entries.find(|entry| entry.kind == "package").cloned()
+                    }))
+                    .collect::<Vec<_>>();
+                content::formats::Readable::new(&manifests)
+            });
+            manifests.resolve(raw, |_| true).ok()
+        });
+    }
+
+    /// Find the package of each task without an ID. A task that names no package is no choice.
+    fn name_packages(&mut self, mut find: impl FnMut(&str) -> Option<Uuid>) {
         let explicit: BTreeSet<_> = self
             .selections
             .iter()
             .filter_map(|s| s.package.id)
             .collect();
-        let mut manifests = None;
-        let mut doubled = HashMap::new();
-        let listed = std::cell::LazyCell::new(|| {
-            content::list_formats::package_tasks(&self.text)
-                .into_iter()
-                .filter_map(|task| Uuid::parse_str(&task.id).ok())
-                .collect::<BTreeSet<_>>()
-        });
         for selection in &mut self.selections {
             if selection.package.id.is_none()
                 && selection.package.key.is_none()
                 && let Some(raw) = selection.package.link.as_deref()
+                && let Some(id) = find(raw)
+                && !explicit.contains(&id)
             {
-                let manifests = manifests.get_or_insert_with(|| {
-                    let manifests = std::iter::once(builtin_manifest())
-                        .chain(packages.by_ref().filter_map(|folder| {
-                            let mut entries = folder.entries.iter();
-                            entries.find(|entry| entry.kind == "package").cloned()
-                        }))
-                        .collect::<Vec<_>>();
-                    content::formats::Readable::new(&manifests)
-                });
-                if let Ok(id) = manifests.resolve(raw, |_| true) {
-                    if explicit.contains(&id) {
-                        doubled.insert(raw.to_owned(), id);
-                        continue;
-                    }
-                    if listed.contains(&id) {
-                        self.keep_by_name.insert(id, raw.to_owned());
-                    }
-                    selection.package = EntryRef::id(id);
-                }
+                selection.package = EntryRef::id(id);
             }
         }
-        let named = self
-            .selections
-            .extract_if(.., |s| s.package.id.is_none() && s.package.key.is_none());
-        let named: Vec<_> = named.collect();
-        let double = |named: &PackageSelection| {
-            let id = doubled.get(named.package.link.as_ref()?)?;
-            let mut choices = self.selections.iter();
-            choices.find(|s| s.package.id == Some(*id)).cloned()
-        };
-        self.unresolved = named.into_iter().map(|s| (double(&s), s)).collect();
+        self.selections
+            .retain(|s| s.package.id.is_some() || s.package.key.is_some());
     }
 
-    fn package_edit(
-        &self,
-        selections: &[PackageSelection],
-    ) -> Result<(String, Vec<usize>), String> {
-        let same = |old: &PackageSelection| selections.iter().any(|new| same_choice(old, new));
-        let preserved = self.unresolved.iter();
-        let preserved = preserved.filter(|(double, _)| double.as_ref().is_none_or(same));
-        let preserved: Vec<_> = preserved.map(|(_, named)| named).collect();
-        let choices = preserved.iter().copied().chain(selections);
-        let names = choices
-            .clone()
-            .filter_map(|s| s.package.link.as_deref())
-            .collect();
-        let packages = choices
-            .map(|choice| {
-                let Some(name) = choice.package.id.and_then(|id| self.keep_by_name.get(&id)) else {
-                    return serde_yaml_ng::to_value(choice);
-                };
-                let mut named = choice.clone();
-                named.name = Some(name.clone());
-                named.package.id = None;
-                named.package.link = Some(name.clone());
-                serde_yaml_ng::to_value(named)
-            })
-            .collect::<Result<_, _>>()
-            .map_err(|e| e.to_string())?;
-        let (text, order) = content::list_formats::patch_packages(&self.text, packages)?;
-        let mut entries = content::read_directory(&self.campaign.path)?.0;
-        entries.extend(content::builtin::entries().iter().cloned());
-        let text = content::list_formats::write_resolved_except(
-            &text,
-            &content::formats::Readable::new(&entries),
-            &names,
-        )?;
-        let order = order
-            .into_iter()
-            .filter_map(|i| i.checked_sub(preserved.len()))
-            .collect();
-        Ok((text, order))
-    }
-
+    /// Write `selections` as one act on each package.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn save(&mut self) -> Result<(), String> {
-        let narrows = selections_in(&self.path, &self.text).map_or(true, |mut old| {
-            old.retain(|s| !self.unresolved.iter().any(|(_, named)| named == s));
-            narrows(&old, &self.selections)
-        });
-        if narrows
-            && let Some(path) = content::read_folder(&self.campaign.path)?.may_require_anything()
-        {
-            return Err(save_lock_words(path));
+        let entries = content::formats::Readable::new(content::builtin::entries());
+        let key = |choice: &PackageSelection| {
+            let link = choice.package.link.clone();
+            let id = choice.package.id.map(|id| id.to_string());
+            let name = choice.name.clone().or(link).or(id).unwrap_or_default();
+            (choice.package.id, name)
+        };
+        let mut text = self.text.clone();
+        let mut act = |choice: &PackageSelection, take: Take| {
+            let (id, name) = key(choice);
+            text = take_package(&text, (id, &name), take, &entries)?.text;
+            Ok::<_, String>(())
+        };
+        for old in selections_of(&Entry::parse(&self.path, &self.text)?)? {
+            if !self.selections.iter().any(|new| new.package == old.package) {
+                act(&old, Take::Nothing)?;
+            }
         }
-        let (text, order) = self.package_edit(&self.selections)?;
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "write the campaign manifest after checking package choices"
-        )]
-        save_entry(
-            &self.campaign.path,
-            &self.path,
-            self.baseline.as_deref(),
-            &text,
-        )?;
-        note_path(&self.campaign.path, &self.path)?;
-        self.baseline = Some(text.clone());
-        self.text = text;
-        let same = |old: &PackageSelection| self.selections.iter().any(|s| same_choice(old, s));
-        self.unresolved
-            .retain(|(double, _)| double.as_ref().is_none_or(same));
-        self.selections = order
-            .into_iter()
-            .map(|i| self.selections[i].clone())
-            .collect();
+        for choice in &self.selections {
+            let Selection::Selected { entries: chosen } = &choice.selection else {
+                act(choice, Take::All)?;
+                continue;
+            };
+            let ids = chosen.iter().map(|entry| {
+                let known = entry.id.ok_or("");
+                known.or_else(|_| entries.resolve(&entry.label(), |_| true))
+            });
+            let ids = ids.collect::<Result<Vec<_>, _>>()?;
+            let (entries, own) = (&ids, &|_| true);
+            act(choice, Take::Only { entries, own })?;
+        }
+        #[allow(clippy::disallowed_methods, reason = "write a test campaign")]
+        save_entry(&self.campaign.path, &self.path, self.baseline.as_deref(), &text)?;
+        (self.baseline, self.text) = (Some(text.clone()), text);
         Ok(())
     }
 }
 
-fn same_choice(a: &PackageSelection, b: &PackageSelection) -> bool {
-    a.package.id == b.package.id && a.selection == b.selection
-}
-
 pub fn save_lock_words(path: &str) -> String {
     format!("Fix {path} first.")
-}
-
-fn selections_in(path: &str, text: &str) -> Result<Vec<PackageSelection>, String> {
-    selections_of(&Entry::parse(path, text)?)
 }
 
 fn selections_of(entry: &Entry) -> Result<Vec<PackageSelection>, String> {
@@ -2229,22 +2166,6 @@ fn selections_of(entry: &Entry) -> Result<Vec<PackageSelection>, String> {
             .map_err(|e| format!("Invalid package selection: {e}")),
         None => Ok(Vec::new()),
     }
-}
-
-fn narrows(old: &[PackageSelection], new: &[PackageSelection]) -> bool {
-    old.iter().any(
-        |old| match new.iter().find(|new| new.package == old.package) {
-            None => true,
-            Some(new) => match (&old.selection, &new.selection) {
-                (_, Selection::All) => false,
-                (Selection::All, Selection::Selected { .. }) => true,
-                (Selection::Selected { entries: had }, Selection::Selected { entries: has }) => {
-                    let kept: HashSet<_> = has.iter().map(EntryRef::identity).collect();
-                    had.iter().any(|entry| !kept.contains(&entry.identity()))
-                }
-            },
-        },
-    )
 }
 
 pub fn check_destination(root: &Path, id: Uuid, private: bool) -> Result<(), String> {
@@ -2890,7 +2811,6 @@ impl Made {
         let Some(choice) = &self.choice else {
             return self.act.undo();
         };
-        campaigns.check_choice()?;
         self.act.verify()?;
         let choice = choice.undo()?;
         self.act.undo().map_err(|why| match choice.undo() {
@@ -2900,29 +2820,47 @@ impl Made {
     }
 }
 
-/// A campaign file before and after an act that chose one package or an entry of it.
+/// An act on the campaign's choice of one package: the words of its task before and after.
 #[derive(Clone, Debug)]
 pub struct ChoiceWrite {
     campaign: Campaign,
-    module: Module,
-    text: [String; 2],
+    path: String,
+    name: String,
+    /// The file as the act left it.
+    pub text: String,
+    row: [String; 2],
 }
 
 impl ChoiceWrite {
-    /// Put the row of this one package back. Everything else in the campaign file stays as it is now.
+    pub fn changed(&self) -> bool {
+        self.row[0] != self.row[1]
+    }
+
+    /// Put the task of this one package back. Everything else in the file stays as it is now.
     pub fn undone(&self) -> Result<FileEdit, String> {
-        let now = CampaignDocument::load(&self.campaign)?;
-        let text = content::list_formats::undo_package_row(&now.text, &self.text, self.module.id);
-        let text = text.ok_or_else(|| {
-            let name = &self.module.name;
-            format!("The campaign’s choice of {name} changed. Change it in Campaign → Packages.")
-        })?;
+        let now = CampaignDocument::read(&self.campaign, &self.path)?;
+        let [before, after] = &self.row;
+        let text = swap_package_row(&now.text, [after, before])
+            .ok_or_else(|| choice_changed(&self.name))?;
         Ok((self.campaign.path.clone(), now.path, now.text, text))
     }
 
     pub fn undo(&self) -> Result<ContentEdits, String> {
         ContentEdits::write(vec![self.undone()?])
     }
+
+    /// Undo the act, or make it again after its Undo.
+    pub fn swap(&mut self) -> Result<(), String> {
+        let edit = self.undone()?;
+        self.text.clone_from(&edit.3);
+        ContentEdits::write(vec![edit])?;
+        self.row.swap(0, 1);
+        Ok(())
+    }
+}
+
+pub fn choice_changed(name: &str) -> String {
+    format!("The choice for “{name}” changed in Campaign.md.")
 }
 
 #[cfg(test)]
@@ -3722,185 +3660,35 @@ mod tests {
     }
 
     #[test]
-    fn campaign_package_choices_save_and_reopen_by_task_identity() {
+    fn a_task_without_an_id_is_the_choice_of_the_one_package_with_its_name() {
         let (_temp, campaign) = temp_campaign(campaign);
         let path = campaign.path.join("Campaign.md");
         let text = fs::read_to_string(&path).unwrap();
         let head = text.split_once("## Packages").unwrap().0;
-        let section = format!("{head}## Packages\n\n");
         let folders = tempfile::tempdir().unwrap();
-        let registered = [
-            ("book", "Book", 0xabc1),
-            ("guide", "Guide", 0xabc2),
-            ("other", "Guide", 0xabc3),
-        ]
-        .map(|(namespace, name, id)| {
+        let modules = [("guide", 0xabc2), ("other", 0xabc3)].map(|(namespace, id)| {
             let folder = folders.path().join(namespace);
-            write_package(
-                &folder,
-                namespace,
-                name,
-                "dnd2024:package",
-                Uuid::from_u128(id),
-            );
+            let id = Uuid::from_u128(id);
+            write_package(&folder, namespace, "Guide", "dnd2024:package", id);
             crate::library::local_module(&folder).unwrap()
         });
-        let [book, guide, _] = registered.each_ref().map(|module| module.id);
-        let unique = &registered[..2];
-        let guide_grant = PackageSelection::all(Some("Guide".into()), guide);
-        let guide_subset = PackageSelection {
-            selection: Selection::Selected {
-                entries: vec![EntryRef::id(book)],
-            },
-            ..guide_grant.clone()
-        };
-
-        let check_saved =
-            |case: &str, modules: &[Module], doc: &CampaignDocument, after: &str, grants| {
-                assert_eq!(
-                    fs::read_to_string(&path).unwrap(),
-                    format!("{section}{after}"),
-                    "{case}: saved Markdown"
-                );
-                let reopened = CampaignDocument::load_with_modules(&campaign, modules).unwrap();
-                assert_eq!(reopened.selections, grants, "{case}: reopened grants");
-                assert_eq!(
-                    doc.selections, reopened.selections,
-                    "{case}: saved choices agree with reopening"
-                );
-                let before = content::work::folders_walked();
-                let (both, _) = Catalogue::load_with_document(modules, &campaign).unwrap();
-                let walked = content::work::folders_walked() - before;
-                assert_eq!(
-                    walked,
-                    modules.len() + 1,
-                    "{case}: each folder is read once"
-                );
-                assert_eq!(both.selections, reopened.selections, "{case}");
-            };
-        let check_save = |case: &str, modules, tasks: &str, choices, after: &str, grants| {
-            fs::write(&path, format!("{section}{tasks}")).unwrap();
-            let mut doc = CampaignDocument::load_with_modules(&campaign, modules).unwrap();
-            doc.selections = choices;
-            doc.save().unwrap_or_else(|error| panic!("{case}: {error}"));
-            check_saved(case, modules, &doc, after, grants);
-            doc
-        };
-
-        let book_on = format!("- [x] Book ^{book}\n");
-        let book_off = format!("- [ ] Book ^{book}\n");
-        let named = "- [x] Guide\n  - Only:   [[Goblin]]\n";
-        let explicit = format!("- [x] Guide ^{}\n", guide.to_string().to_uppercase());
-        let guide_by_name = format!("- [x] Guide\n- [ ] Guide ^{guide}\n  - Only: [[Goblin]]\n");
-        let select_ambiguous = format!("{named}{book_off}- [x] Guide ^{guide}\n");
-        let manual = format!(
-            "{named}{explicit}  - Only:   [[{}]]\n",
-            book.to_string().to_uppercase()
-        );
-        for (case, modules, tasks, choices, after, grants) in [
-            (
-                "unique enabled name beside a disabled ID",
-                unique,
-                format!("{guide_by_name}{book_on}"),
-                vec![guide_grant.clone()],
-                format!("{guide_by_name}{book_off}"),
-                vec![guide_grant.clone()],
-            ),
-            (
-                "ambiguous name",
-                &registered[..],
-                format!("{named}{book_on}"),
-                vec![],
-                format!("{named}{book_off}"),
-                vec![],
-            ),
-            (
-                "choose one ambiguous package by ID",
-                &registered[..],
-                format!("{named}{book_off}"),
-                vec![guide_grant.clone()],
-                select_ambiguous.clone(),
-                vec![guide_grant.clone()],
-            ),
-            (
-                "an unrelated save keeps both handwritten subsets",
-                unique,
-                format!("{manual}{book_on}"),
-                vec![guide_subset.clone()],
-                format!("{manual}{book_off}"),
-                vec![guide_subset.clone()],
-            ),
+        let guide = modules[0].id;
+        let named = "- [x] Guide\n";
+        let off = format!("{named}- [ ] Guide ^{guide}\n");
+        let on = format!("{named}- [x] Guide ^{guide}\n");
+        for (tasks, modules, chosen) in [
+            (named, &modules[..1], Some(guide)),
+            (named, &modules[..], None),
+            (&off, &modules[..1], Some(guide)),
+            (&on, &modules[..1], Some(guide)),
         ] {
-            check_save(case, modules, &tasks, choices, &after, grants);
-        }
-
-        fs::write(&path, format!("{section}{select_ambiguous}")).unwrap();
-        use_in_campaign(&campaign, book, "Book", None).unwrap();
-        let added_book = format!("{named}{book_on}- [x] Guide ^{guide}\n");
-        assert_eq!(
-            fs::read_to_string(&path).unwrap(),
-            format!("{section}{added_book}"),
-            "adding Book without a catalogue keeps both Guide tasks"
-        );
-        check_save(
-            "the name resolves to the explicit package once the other Guide is gone",
-            unique,
-            &added_book,
-            vec![guide_grant.clone()],
-            &select_ambiguous,
-            vec![guide_grant.clone()],
-        );
-
-        for (order, tasks) in [
-            ("name before ID", format!("{named}{explicit}")),
-            ("ID before name", format!("{explicit}{named}")),
-        ] {
-            let before = format!("{tasks}{book_on}");
-            let after = format!("{tasks}{book_off}");
-            let load = |tasks: &str| {
-                check_save(
-                    order,
-                    unique,
-                    tasks,
-                    vec![guide_grant.clone()],
-                    &after,
-                    vec![guide_grant.clone()],
-                )
-            };
-            let mut doc = load(&before);
-            doc.selections = vec![guide_subset.clone()];
-            doc.save().unwrap();
-            let reopened = CampaignDocument::load_with_modules(&campaign, unique).unwrap();
-            assert_eq!(
-                reopened.selections,
-                std::slice::from_ref(&guide_subset),
-                "{order}: the line without an ID does not keep the whole package"
-            );
-            let mut doc = load(&after);
-
-            let cleared = after.replace("[x] Guide", "[ ] Guide");
-            doc.selections.clear();
-            doc.save()
-                .unwrap_or_else(|error| panic!("{order}: {error}"));
-            check_saved(order, unique, &doc, &cleared, vec![]);
-        }
-    }
-
-    #[test]
-    fn a_smaller_selection_narrows_it() {
-        let choices = |n: u128| {
-            let entries = (1..=n).map(|id| EntryRef::id(Uuid::from_u128(id)));
-            [PackageSelection {
-                package: EntryRef::id(Uuid::from_u128(1)),
-                name: None,
-                selection: Selection::Selected {
-                    entries: entries.collect(),
-                },
-            }]
-        };
-        let saved = choices(100_000);
-        for (n, narrower) in [(100_000, false), (100_001, false), (99_999, true)] {
-            assert_eq!(narrows(&saved, &choices(n)), narrower, "{n}");
+            fs::write(&path, format!("{head}## Packages\n\n{tasks}")).unwrap();
+            let before = content::work::folders_walked();
+            let (document, _) = Catalogue::load_with_document(modules, &campaign).unwrap();
+            let walked = content::work::folders_walked() - before;
+            assert_eq!(walked, modules.len() + 1, "each folder is read once");
+            let ids: Vec<_> = document.selections.iter().map(|s| s.package.id).collect();
+            assert_eq!(ids, chosen.map(Some).into_iter().collect::<Vec<_>>());
         }
     }
 

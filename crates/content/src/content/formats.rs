@@ -486,7 +486,7 @@ pub fn patch_model(text: &str, changes: &[(&str, Option<Value>)]) -> Result<Stri
     let text = crate::normalise_line_endings(text);
     let original = Entry::parse("note.md", &text)?;
     if list_formats::resolves_fields(&original) {
-        return list_formats::patch_parsed(&text, original, changes, None);
+        return list_formats::patch_parsed(&text, original, changes);
     }
     let roots = if stat_blocks::owns(
         &original.kind,

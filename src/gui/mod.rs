@@ -359,14 +359,6 @@ impl SplatRoot {
         let Self { app, ctx, .. } = self;
         ctx.begin_pass();
         let applied = app.campaign_content.tick(ctx, &app.campaigns);
-        // A restart can open the Library or Copy before Packages has read its local draft.
-        let pending = app
-            .recovery
-            .drafts_mut()
-            .filter(|drafts| drafts.is_pending(splat_content::recovery::key::PACKAGE_CHOICES));
-        let pending = pending.and_then(|drafts| drafts.campaign());
-        let draft = app.campaign_content.selection_draft().or(pending);
-        app.campaigns.selection_draft = draft;
         let activated = ctx.get(requests::WINDOW_ACTIVATED).is_some();
         app.poll_background(ctx);
         let modal = app.window_dialog_open();

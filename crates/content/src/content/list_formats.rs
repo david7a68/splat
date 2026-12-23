@@ -473,11 +473,12 @@ fn front_matter_member_lines(text: &str) -> Vec<usize> {
     found
 }
 
-fn only_references(raw: &str) -> Result<Vec<Value>, String> {
+/// The links of an `Only:` line as the DM wrote them.
+fn only_links(raw: &str) -> Result<Vec<&str>, String> {
     let mut square = 0usize;
     let mut round = 0usize;
     let mut start = 0;
-    let mut values = Vec::new();
+    let mut links = Vec::new();
     for (at, ch) in raw.char_indices() {
         match ch {
             '[' => square += 1,
@@ -485,7 +486,7 @@ fn only_references(raw: &str) -> Result<Vec<Value>, String> {
             '(' if square == 0 => round += 1,
             ')' if square == 0 => round = round.saturating_sub(1),
             ',' if square == 0 && round == 0 => {
-                values.push(reference(raw[start..at].trim())?);
+                links.push(raw[start..at].trim());
                 start = at + 1;
             }
             _ => {}
@@ -495,9 +496,13 @@ fn only_references(raw: &str) -> Result<Vec<Value>, String> {
         return Err("Only: link not closed".into());
     }
     if !raw.trim().is_empty() {
-        values.push(reference(raw[start..].trim())?);
+        links.push(raw[start..].trim());
     }
-    Ok(values)
+    Ok(links)
+}
+
+fn only_references(raw: &str) -> Result<Vec<Value>, String> {
+    only_links(raw)?.into_iter().map(reference).collect()
 }
 
 fn read_packages(text: &str, flags: &mut Vec<Flag>) -> Vec<Value> {
@@ -1147,47 +1152,16 @@ pub(super) fn write(entry: &Entry, fields: &Mapping, body: &str) -> Result<Strin
 }
 
 pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, String> {
-    patch_lists(text, changes, None)
-}
-
-pub fn patch_packages(
-    text: &str,
-    mut packages: Vec<Value>,
-) -> Result<(String, Vec<usize>), String> {
-    // A parsed UUID need not have the spelling the DM gave it.
-    let spellings: BTreeMap<_, _> = package_tasks(text)
-        .into_iter()
-        .filter_map(|task| Some((Uuid::parse_str(&task.id).ok()?, task.id)))
-        .collect();
-    for choice in &mut packages {
-        if let Ok(id) = Uuid::parse_str(words(&choice["package"], "id"))
-            && let Some(spelling) = spellings.get(&id)
-        {
-            choice["package"]["id"] = spelling.clone().into();
-        }
-    }
-    let mut order: Vec<_> = (0..packages.len()).collect();
-    let changes = [("splat_packages", Some(Value::Sequence(packages)))];
-    let after = patch_lists(text, &changes, Some(&mut order))?;
-    Ok((after, order))
-}
-
-fn patch_lists(
-    text: &str,
-    changes: &[(&str, Option<Value>)],
-    package_order: Option<&mut [usize]>,
-) -> Result<String, String> {
     let text = &*crate::normalise_line_endings(text);
-    patch_parsed(text, Entry::parse("note.md", text)?, changes, package_order)
+    patch_parsed(text, Entry::parse("note.md", text)?, changes)
 }
 
 pub(super) fn patch_parsed(
     text: &str,
     original: Entry,
     changes: &[(&str, Option<Value>)],
-    mut package_order: Option<&mut [usize]>,
 ) -> Result<String, String> {
-    let mut expected = formats::changed(&original, changes);
+    let expected = formats::changed(&original, changes);
     let mut after = text.to_owned();
     for (key, value) in changes {
         let needs_slot_keys = *key == "splat_encounter"
@@ -1203,75 +1177,7 @@ pub(super) fn patch_parsed(
         if original.fields.get(*key) == value.as_ref() && !needs_slot_keys {
             continue;
         }
-        if *key == "splat_packages" {
-            let mut wanted: Vec<_> = value
-                .as_ref()
-                .and_then(Value::as_sequence)
-                .into_iter()
-                .flatten()
-                .enumerate()
-                .collect();
-            let mut positions = vec![usize::MAX; wanted.len()];
-            let mut tasks = task_lines(&after, Some(&mut Vec::new()));
-            // An unchecked namesake must not take a choice from an existing task.
-            tasks.sort_by_key(|task| (task.id.is_empty(), !task.enabled));
-            let mut patches = Vec::new();
-            for task in tasks {
-                let selected = wanted
-                    .iter()
-                    .position(|(_, p)| {
-                        if task.id.is_empty() {
-                            words(p, "name") == task.name
-                                || words(&p["package"], "link") == task.name
-                        } else {
-                            words(&p["package"], "id") == task.id
-                        }
-                    })
-                    .map(|at| wanted.remove(at));
-                if task.enabled != selected.is_some() {
-                    let tick = if task.enabled { " " } else { "x" };
-                    patches.push((task.tick..task.tick + 1, tick.to_owned()));
-                }
-                let Some((index, package)) = selected else {
-                    continue;
-                };
-                positions[index] = task.tick;
-                let id = words(&package["package"], "id");
-                if task.id.is_empty() && !id.is_empty() {
-                    let at = task.label.end;
-                    patches.push((at..at, format!(" ^{id}")));
-                }
-                if let Some(name) = package["name"].as_str()
-                    && task.enabled
-                    && task.name != name
-                {
-                    patches.push((task.label, name.to_owned()));
-                }
-                if task.enabled.then_some(&task.selection) != package.get("selection")
-                    && let Some((line, children)) = task.lines.split_first()
-                {
-                    let range = children.last().cloned().unwrap_or(line.end..line.end);
-                    patches.push((range, only_line(package)));
-                }
-            }
-            apply(&mut after, patches);
-            if !wanted.is_empty() {
-                let mut added = String::new();
-                for (_, package) in wanted {
-                    added.push_str(&package_markdown(package)?);
-                }
-                after.insert_str(package_list_end(&after), &added);
-            }
-            if let Some(order) = package_order.as_deref_mut()
-                && let Some(packages) = expected.sequence_mut(key)
-            {
-                order.sort_by_key(|&index| positions[index]);
-                *packages = order
-                    .iter()
-                    .map(|&index| std::mem::take(&mut packages[index]))
-                    .collect();
-            }
-        } else if let Some((_, flat)) = FOLDERS.iter().find(|(name, _)| name == key) {
+        if let Some((_, flat)) = FOLDERS.iter().find(|(name, _)| name == key) {
             let folder = value.as_ref().and_then(|v| v.get("directory")).cloned();
             after = patch_fields(&after, &[(flat, folder)])?;
         } else if *key == "splat_rule_choices" {
@@ -1426,10 +1332,6 @@ pub fn write_references<'a>(
     write_resolved(text, &formats::Readable::new(entries))
 }
 
-pub fn write_resolved(text: &str, entries: &formats::Readable) -> Result<String, String> {
-    write_resolved_except(text, entries, &Default::default())
-}
-
 fn resolved_link(target: &Entry, reference: &Value, original: Option<&str>) -> String {
     let mut shown = if let Some(key) = &target.key {
         let visible = original.map(visible).unwrap_or_default();
@@ -1458,11 +1360,7 @@ fn resolved_link(target: &Entry, reference: &Value, original: Option<&str>) -> S
     shown
 }
 
-pub fn write_resolved_except(
-    text: &str,
-    entries: &formats::Readable,
-    unresolved: &BTreeSet<&str>,
-) -> Result<String, String> {
+pub fn write_resolved(text: &str, entries: &formats::Readable) -> Result<String, String> {
     let text = &*crate::normalise_line_endings(text);
     let entry = Entry::parse("note.md", text)?;
     let mut patches = Vec::new();
@@ -1490,39 +1388,6 @@ pub fn write_resolved_except(
                     patches.push((cell.range.clone(), self::cell(&shown)));
                 }
             }
-        }
-    }
-    // Only: cells use the same catalogue labels as roster cells.
-    if entry.kind == "campaign" {
-        let preserved: BTreeSet<_> = package_tasks(text)
-            .into_iter()
-            .filter(|task| !task.enabled || unresolved.contains(task.name.as_str()))
-            .flat_map(|task| task.lines.into_iter().skip(1).map(|line| line.start))
-            .collect();
-        for cell in package_section_lines(text) {
-            let PackageLine::Only(only) = package_line(&cell.value) else {
-                continue;
-            };
-            let start = cell.range.start + cell.value.len() - only.len();
-            let refs = only_references(only.trim())?;
-            if preserved.contains(&cell.range.start) {
-                continue;
-            }
-            let mut shown = Vec::new();
-            for reference in refs {
-                let target = resolve_reference(&reference, entries)
-                    .ok()
-                    .and_then(|id| entries.entry(id));
-                shown.push(if let Some(target) = target {
-                    resolved_link(target, &reference, None)
-                } else {
-                    show_reference(&reference)
-                });
-            }
-            patches.push((
-                start..start + only.trim_end().len(),
-                format!(" {}", shown.join(", ")),
-            ));
         }
     }
     let mut after = text.to_owned();
@@ -1910,44 +1775,199 @@ fn task_lines(text: &str, mut flags: Option<&mut Vec<Flag>>) -> Vec<PackageTask>
     tasks
 }
 
-/// `now` with the package's row as it was `before` an act, or without a row that the act
-/// added. None: the row is not as the act left it.
-pub fn undo_package_row(now: &str, [before, after]: &[String; 2], package: Uuid) -> Option<String> {
-    let whole = |text| {
-        let mut text = crate::normalise_line_endings(text).into_owned();
-        if !text.ends_with('\n') {
-            text.push('\n');
+/// What an act does to the task of one package.
+#[derive(Clone, Copy)]
+pub enum Take<'a> {
+    Nothing,
+    All,
+    /// These entries, and one more.
+    Also(Uuid),
+    /// These entries of the package. A link that is not to an entry of the package stays.
+    Only {
+        entries: &'a [Uuid],
+        own: &'a dyn Fn(Uuid) -> bool,
+    },
+}
+
+/// The campaign's text after an act on one package, and the words of its task before and after.
+pub struct Taken {
+    pub text: String,
+    pub row: [String; 2],
+}
+
+pub fn two_tasks(name: &str) -> String {
+    format!("Campaign.md has two tasks for “{name}”. Keep one.")
+}
+
+fn whole_lines(text: &str) -> String {
+    let mut text = crate::normalise_line_endings(text).into_owned();
+    if !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text
+}
+
+impl PackageTask {
+    /// The task from its first line to its last, with the lines of the DM between them.
+    fn span(&self) -> std::ops::Range<usize> {
+        self.lines[0].start..self.lines[self.lines.len() - 1].end
+    }
+}
+
+/// Change the task of one package and no other word. `name` has the words of a task without
+/// a package that Splat knows, and the label of a new task.
+pub fn take_package(
+    text: &str,
+    (id, name): (Option<Uuid>, &str),
+    take: Take,
+    entries: &formats::Readable,
+) -> Result<Taken, String> {
+    let text = whole_lines(text);
+    let named = |label: &str| match id {
+        Some(_) => entries.resolve(label, |entry| entry.kind == "package").ok() == id,
+        None => label == name,
+    };
+    let mut tasks = package_tasks(&text);
+    tasks.retain(|task| match task.id.as_str() {
+        "" => named(&task.name),
+        known => id.is_some() && Uuid::parse_str(known).ok() == id,
+    });
+    if tasks.len() > 1 {
+        return Err(two_tasks(name));
+    }
+    let link = |id: &Uuid| {
+        let reference = map([("id", id.to_string().into())]);
+        match entries.entry(*id) {
+            Some(entry) => resolved_link(entry, &reference, None),
+            None => show_reference(&reference),
         }
-        text
     };
-    let [before, after, now] = &[before, after, now].map(whole);
-    let place = |text: &str| {
-        let mut tasks = package_tasks(text).into_iter();
-        tasks.position(|task| Uuid::parse_str(&task.id) == Ok(package))
+    let new = match &take {
+        Take::Also(entry) => std::slice::from_ref(entry),
+        Take::Only { entries, .. } => entries,
+        Take::Nothing | Take::All => &[],
     };
-    // The lines of a row from its first to its last, and how many between them are the DM's own.
-    let row = |text: &str, at: usize| {
-        let lines = package_tasks(text).into_iter().nth(at)?.lines;
-        let (first, last) = (lines.first()?.start, lines.last()?.end);
-        Some((
-            first,
-            lines.len(),
-            text[first..last].lines().count() - lines.len(),
-        ))
+    let Some(task) = tasks.pop() else {
+        if matches!(take, Take::Nothing | Take::Only { entries: [], .. }) {
+            let row = Default::default();
+            return Ok(Taken { text, row });
+        }
+        let id = id.ok_or("Package needs an id")?;
+        let mut row = format!("- [x] {} ^{id}\n", cell(name));
+        if !new.is_empty() {
+            let links: Vec<_> = new.iter().map(link).collect();
+            row.push_str(&format!("  - Only: {}\n", links.join(", ")));
+        }
+        let text = with_new_row(text, &row);
+        return Ok(Taken {
+            text,
+            row: [String::new(), row],
+        });
     };
-    // A new row goes under the others, so a row that was there has the same place in both.
-    let at = place(after)?;
-    let (left, old) = (row(after, at)?, row(before, at));
-    // The act can add or remove the last line of a row, but no line of the DM's own.
-    let between = left.2.max(old.map_or(0, |old| old.2));
-    let part = |text: &str, (start, own, _): (usize, usize, usize)| {
-        let lines = text[start..].split_inclusive('\n').take(own + between);
-        start..start + lines.map(str::len).sum::<usize>()
+    let (children, all) = (&task.lines[1..], task.enabled && task.lines.len() == 1);
+    let mut patches = Vec::new();
+    let mut on = true;
+    match take {
+        Take::Nothing => on = false,
+        Take::Also(_) if all => {}
+        Take::All => patches.extend(children.iter().map(|line| (line.clone(), String::new()))),
+        Take::Also(_) | Take::Only { .. } => {
+            // The last line counts. An unchecked task has no choice that an act can add to.
+            let line = children.last().map(|line| {
+                let words = text[line.clone()].trim_end_matches('\n');
+                let only = match package_line(words) {
+                    PackageLine::Only(only) => only,
+                    _ => "",
+                };
+                let at = line.start + words.len() - only.len();
+                (at..at + only.trim_end().len(), only.trim())
+            });
+            let unchecked = |_: Uuid| !task.enabled;
+            let own = match take {
+                Take::Only { own, .. } => own,
+                _ => &unchecked,
+            };
+            let wanted: BTreeSet<_> = new.iter().copied().collect();
+            let mut there = BTreeSet::new();
+            let mut links = Vec::new();
+            let mut changed = false;
+            for link in only_links(line.as_ref().map_or("", |line| line.1))? {
+                let reference = reference(link)?;
+                let known = ["id", "key", "link"].map(|key| reference[key].as_str());
+                let known = known.into_iter().flatten().next();
+                let known = known.and_then(|known| {
+                    let found = entries.resolve(known, |_| true).ok();
+                    found.or_else(|| Uuid::parse_str(known).ok())
+                });
+                there.extend(known);
+                match known.is_some_and(|id| own(id) && !wanted.contains(&id)) {
+                    true => changed = true,
+                    false => links.push(link.to_owned()),
+                }
+            }
+            for id in new.iter().filter(|id| !there.contains(*id)) {
+                changed = true;
+                links.push(link(id));
+            }
+            on = !links.is_empty();
+            match line {
+                Some((range, _)) if on && changed => {
+                    patches.push((range, format!(" {}", links.join(", "))));
+                }
+                None if on => {
+                    let at = task.lines[0].end;
+                    patches.push((at..at, format!("  - Only: {}\n", links.join(", "))));
+                }
+                _ => {}
+            }
+        }
+    }
+    if task.enabled != on {
+        let tick = if on { "x" } else { " " };
+        patches.push((task.tick..task.tick + 1, tick.to_owned()));
+    }
+    let span = task.span();
+    let (before, tail) = (text[span.clone()].to_owned(), text.len() - span.end);
+    let mut after = text;
+    apply(&mut after, patches);
+    let row = [before, after[span.start..after.len() - tail].to_owned()];
+    Ok(Taken { text: after, row })
+}
+
+fn with_new_row(mut text: String, row: &str) -> String {
+    if !super::layout::content_lines(&text)
+        .iter()
+        .any(|line| line.value.trim().eq_ignore_ascii_case("## Packages"))
+    {
+        let at = package_list_end(&text);
+        text.insert_str(at, "\n## Packages\n");
+    }
+    text.insert_str(package_list_end(&text), row);
+    text
+}
+
+/// Exchange the words of one task, for an Undo or a Redo. None: the task does not have the
+/// words that the act left.
+pub fn swap_package_row(now: &str, [from, to]: [&str; 2]) -> Option<String> {
+    let mut now = whole_lines(now);
+    let tasks = package_tasks(&now);
+    if from.is_empty() {
+        let new = package_tasks(&format!("## Packages\n{to}")).pop()?;
+        let there = |task: &PackageTask| match task.id.is_empty() {
+            true => task.name == new.name,
+            false => task.id.eq_ignore_ascii_case(&new.id),
+        };
+        return (!tasks.iter().any(there)).then(|| with_new_row(now, to));
+    }
+    let same = |span: &std::ops::Range<usize>| {
+        now[span.start..].starts_with(from) && span.len() <= from.len()
     };
-    let mine = part(now, row(now, place(now)?)?);
-    let old = old.map_or("", |old| &before[part(before, old)]);
-    let same = now[mine.clone()] == after[part(after, left)];
-    same.then(|| [&now[..mine.start], old, &now[mine.end..]].concat())
+    let mut found = tasks.iter().map(PackageTask::span).filter(same);
+    let (span, None) = (found.next()?, found.next()) else {
+        return None;
+    };
+    now.replace_range(span.start..span.start + from.len(), to);
+    Some(now)
 }
 
 fn package_list_end(text: &str) -> usize {

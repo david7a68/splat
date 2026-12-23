@@ -17,7 +17,6 @@ enum Editor {
     Threads,
     Lookup,
     NoteLinks,
-    Packages,
     RunSettings,
     Encounters,
     Run,
@@ -174,17 +173,6 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
             shell.update_app(|app| app.sessions.flush());
             local(key::SLASH_NPCS)
         }
-        Packages => {
-            shell.click("Campaign");
-            let first = shell.read_app(|app| app.campaign_content.package_rows()[0].id);
-            shell.click(&format!("id:content-use-{first}"));
-            Case {
-                key: key::PACKAGE_CHOICES,
-                lock: Some(CHANGES),
-                close: &["Package selections have unsaved changes."],
-                menu: &["Package selections draft"],
-            }
-        }
         RunSettings => {
             shell.update_app(|app| app.encounters.set_weigh_for(Some((4, 2))));
             Case {
@@ -279,7 +267,6 @@ fn unfinished_work_follows_its_editor() {
         Threads,
         Lookup,
         NoteLinks,
-        Packages,
         RunSettings,
         Encounters,
         Run,
