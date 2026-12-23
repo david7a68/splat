@@ -1255,6 +1255,29 @@ fn a_long_timeline_opens_at_its_end_and_keeps_its_place() {
         shell.press("enter");
         assert_eq!(selected(&mut shell), Some(next));
     }
+
+    // Taking the checked place leaves a hidden event out of the filtered list.
+    let (mut shell, ids) = long_timeline("timeline-same-place", 60);
+    shell.update_and_notify(|root| {
+        let book = &mut root.app.timeline;
+        for event in &mut book.events_mut()[..59] {
+            event.kind = Kind::Day;
+        }
+        book.events_mut()[59].kind = Kind::Travel;
+        book.touch();
+        root.app.timeline_page.scroll_to = Some(59);
+    });
+    shell.click(&row(&ids[59]));
+    shell.click("Days");
+    shell.update_and_notify(|root| root.app.timeline_page.scroll_to = Some(20));
+    let days = rows(&mut shell);
+    assert_eq!(days, (0..59).collect::<Vec<_>>());
+    let place = shell.expect_unclipped(&row(&ids[20]));
+    shell.click("Place this event after");
+    shell.press("enter");
+    assert_eq!(self::ids(&mut shell), ids);
+    assert_eq!(rows(&mut shell), days);
+    assert_eq!(shell.expect_unclipped(&row(&ids[20])), place);
 }
 
 #[test]
