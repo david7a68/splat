@@ -51,7 +51,7 @@ impl FileBytes for String {
 }
 
 /// The words of a file: a byte order mark and `\r\n` make no difference.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Print([u8; 32]);
 
 impl Print {

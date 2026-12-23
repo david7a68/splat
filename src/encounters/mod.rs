@@ -269,7 +269,12 @@ impl Encounters {
         self.active = Some(active);
         match read {
             Some((Ok(snapshot), basis)) => {
+                self.keep_rolls(None);
+                if let Err(error) = self.open.refresh(&snapshot) {
+                    self.fail(error);
+                }
                 self.install(snapshot, basis);
+                self.take_rolls();
                 if let Some(active) = self.active.clone().filter(|_| !first) {
                     self.read_run_list(&active, false);
                 }

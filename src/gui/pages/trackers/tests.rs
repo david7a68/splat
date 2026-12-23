@@ -250,7 +250,7 @@ fn quick_actions_amounts_and_values() {
     race_in_play(&mut shell);
     the_race_session(&mut shell);
     shell.press("ctrl-t");
-    shell.click("Plan");
+    shell.click("Events");
     shell.capture("trackers__02-trackers-beside-the-plan__1200x800");
     shell.click("Enter room");
     assert_eq!(value(&mut shell, "race_clock", None), 10);
@@ -398,7 +398,7 @@ fn a_notice_from_its_mark_to_done() {
     race_in_play(&mut shell);
     the_race_session(&mut shell);
     shell.press("ctrl-t");
-    shell.click("Plan");
+    shell.click("Events");
     shell.capture("trackers__02-trackers-beside-the-plan__960x640");
     shell.click("Cistern or Sands");
     assert_eq!(shell.due_count(), 1);

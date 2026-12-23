@@ -846,12 +846,12 @@ pub fn shareable_words(body: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(kept)
 }
 
-pub fn insert_in_plan(body: &mut String, words: &str) -> Result<(), NotShown> {
+pub fn insert_in_plan(body: &mut String, words: &str) -> Result<Range<usize>, NotShown> {
     let mut out = body.clone();
     let at = add_below(&mut out, plan_section, PLAN, words.trim());
-    inserted_in(&out, plan_section, at)?;
+    inserted_in(&out, plan_section, at.clone())?;
     *body = out;
-    Ok(())
+    Ok(at)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -866,31 +866,6 @@ pub struct TaskLine {
     pub line: String,
     pub done: bool,
     pub words: String,
-}
-
-impl TaskLine {
-    pub fn edit_in(&self, body: &str) -> Option<Range<usize>> {
-        let start = body
-            .split_inclusive('\n')
-            .take(self.at)
-            .map(str::len)
-            .sum::<usize>();
-        let line = body[start..].lines().next()?;
-        if line != self.line {
-            return None;
-        }
-        let (_, words) = task_parts(line)?;
-        let mut range = task_range(start, line, words);
-        let text = &body[range.clone()];
-        if let Some(at) = [text.find("<!--"), text.find("%%")]
-            .into_iter()
-            .flatten()
-            .min()
-        {
-            range.end = range.start + text[..at].trim_end().len();
-        }
-        Some(range)
-    }
 }
 
 fn task_range(start: usize, line: &str, words: &str) -> Range<usize> {
@@ -1115,11 +1090,9 @@ pub fn plan_entries_in(headings: &Headings<'_>) -> Vec<PlanEntry> {
         .collect()
 }
 
-pub fn add_scene(body: &str, words: &str) -> Result<String, NotShown> {
+pub fn add_scene(body: &mut String, words: &str) -> Result<Range<usize>, NotShown> {
     let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut out = body.to_owned();
-    insert_in_plan(&mut out, &format!("- [ ] {words}"))?;
-    Ok(out)
+    insert_in_plan(body, &format!("- [ ] {words}"))
 }
 
 pub fn rename_links(body: &mut String, old: &str, new: &str) -> bool {
@@ -2738,9 +2711,9 @@ mod tests {
             let _ = (plan_lines(&body), without_empty_sections(&body), nested_in_note(&body));
             let _ = parts_of(&body);
             // A scene and a plan line: written only where the plan's reader shows them.
-            if let Ok(scened) = add_scene(&body, "A scene") {
-                // The generator never makes this line, so its one place is the new scene.
-                let at = scened.find("- [ ] A scene").unwrap();
+            let mut scened = body.clone();
+            if let Ok(at) = add_scene(&mut scened, "A scene") {
+                let at = at.start;
                 proptest::prop_assert!(
                     !headings(&scened).code().iter().any(|code| code.contains(&at)),
                     "a scene written outside every code block"
@@ -2849,7 +2822,7 @@ mod tests {
             let mut words = open.to_owned();
             let refused = Err(NotShown { in_code });
             assert_eq!(insert_in_plan(&mut words, "- [[Hobb]]"), refused);
-            assert_eq!(add_scene(open, "Meet Hobb").map(drop), refused);
+            assert_eq!(add_scene(&mut words, "Meet Hobb"), refused);
             assert_eq!(words, open);
         }
     }
@@ -2858,14 +2831,6 @@ mod tests {
     /// new scene change only their own line.
     #[test]
     fn a_task_line_of_the_plan_is_a_scene_line_and_changes_alone() {
-        let checked = "## Plan for tonight\n- [x]  x  <!-- splat:check journey=t-road -->\n";
-        let PlanLine::Task(task) = &plan_lines(checked)[0] else {
-            panic!("task")
-        };
-        let edit = task.edit_in(checked).unwrap();
-        assert_eq!(edit.start, checked.find("x  <!--").unwrap());
-        assert_eq!(&checked[edit], "x");
-        assert_eq!(task.edit_in(&checked.replace("[x]", "[ ]")), None);
         // Each line as the plan reads it. A line in a code block is no plan line.
         let listed = |body: &str| {
             let lines = plan_lines(body).into_iter().map(|line| match line {
@@ -2881,7 +2846,7 @@ mod tests {
         assert_eq!(listed(fenced), "2 false Ride north|9 false Ride south");
 
         let varra = "- [ ] [[Captain Varra]]";
-        let tick = change_line(body, 3, varra, Some(&ticked(varra, true)));
+        let tick = change_line(body, 3, varra, &ticked(varra, true));
         let ticked_body = body.replace(varra, "- [x] [[Captain Varra]]");
         assert_eq!(tick.unwrap(), ticked_body);
         assert_eq!(ticked("* [x] The miller", false), "* [ ] The miller");
@@ -2889,21 +2854,23 @@ mod tests {
         // that holds other words now changes nothing.
         let once = "## Plan for tonight\n\n- [ ] A\n- [[Bridge]]\n";
         let twice = format!("{once}- [ ] A\n");
-        assert_eq!(change_line(&twice, 4, "- [ ] A", None).unwrap(), once);
+        let second = change_line(&twice, 4, "- [ ] A", "- [x] A");
+        assert_eq!(second.unwrap(), format!("{once}- [x] A\n"));
         for (at, words) in [(2, "- [ ] B"), (3, "- [ ] A"), (9, "- [ ] A")] {
-            assert_eq!(change_line(&twice, at, words, None), None);
+            assert_eq!(change_line(&twice, at, words, ""), None);
         }
         let plan = "## Plan for tonight\n\n";
         for (before, heading, after) in [
             (format!("{plan}- [[Bridge]]\n"), "", "\n## What happened\n"),
             ("# Session 1\n\nWords.\n".into(), &*format!("\n{plan}"), ""),
         ] {
-            let scened = add_scene(&format!("{before}{after}"), "  Meet\nHobb ").unwrap();
+            let mut scened = format!("{before}{after}");
+            add_scene(&mut scened, "  Meet\nHobb ").unwrap();
             assert_eq!(scened, format!("{before}{heading}- [ ] Meet Hobb\n{after}"));
         }
         // The same scene already above an open code block does not make the new one show.
         let doubled = "## Plan for tonight\n\n- [ ] Meet Wren\n\n```\nMap key\n";
-        assert!(add_scene(doubled, "Meet Wren").is_err());
+        assert!(add_scene(&mut doubled.to_owned(), "Meet Wren").is_err());
     }
 
     #[test]

@@ -266,7 +266,7 @@ Read the part's doc comment and its callers. See
 | Offer a first step in an empty pane | [Empty state](../src/gui/kit/empty.rs) fits each action to its label and gives forms the available width up to the reading measure | Supply the purpose, first action or form and any alternatives |
 | Say what an act did, with its Undo | [`kit::acts`](../src/gui/kit/acts.rs) draws the refusal, the newest result and the older ones of an `Acts` store | Use `Acts::swap` for a checked change and register the store in `kit::undo_key`. See [Messages and results](#messages-and-results) |
 | Save a draft | [`SaveBar`](../src/gui/kit/acts.rs) draws the state, Discard or Cancel, and Save | Fill a `design::Save`. See [The save row](#the-save-row) |
-| Resolve a changed file | [`Message::draft_choices`](../src/gui/kit/message.rs) orders the actions and asks before a write that has no Undo. [`DraftComparison`](../src/gui/kit/comparison.rs) aligns changed lines, scrolls to the selected group and copies either side | Supply the draft and the disk text, the risk of each choice and the checked writes |
+| Resolve a changed file | [`Message::draft_choices`](../src/gui/kit/message.rs) orders the actions and asks before a write that has no Undo. [`DraftComparison`](../src/gui/kit/comparison.rs) aligns changed lines, scrolls to the selected group and copies either side. Use `file_first` for Encounters | Supply the draft and the disk text, the risk of each choice and the checked writes |
 | Return from a form or panel | [`pane_step::Detour`](../src/gui/kit/pane_step.rs) remembers the control and checks that it is still on screen after closing | Identify the owner, the page and when the detour is open |
 | Find and edit a passage | [`FindBar`](../src/gui/kit/find.rs) owns the query, the options, navigation, Edit match and Replace | Which documents share the same `FindHandle` |
 | Show copy confirmation | [`Button::copied`](../src/gui/kit/button.rs) reserves both labels and keeps the action name. [`Copied`](../src/gui/kit/copied.rs) writes the text or the file and times the confirmation | Supply the owner and the text or file |
@@ -284,7 +284,7 @@ Read the part's doc comment and its callers. See
 | Show HP | [`hp::readout`](../src/gui/kit/hp.rs) draws lost HP with more weight. `hp::current_type` is the type to measure with | Current and maximum HP |
 | Edit a short preview | [`markdown::card`](../src/gui/kit/markdown/card.rs) fits complete lines and maps a press to the Markdown byte | Supply room after the title, properties and actions and open the editor there |
 | Show prose in a DM screen tile | [`TileProse`](../src/gui/kit/markdown/tile.rs) sets the measure, the headings and the tables of a tile | Supply the note and its actions |
-| Inspect a map or picture | [`markdown::image_preview(id, path, name, size)`](../src/gui/kit/markdown/viewer.rs) keeps small art at its own size and opens the same viewer as a Markdown figure | A stable id, local file, label and thumbnail size |
+| Inspect a map or picture | [`markdown::image_preview(id, path, name, size)`](../src/gui/kit/markdown/viewer.rs) keeps small art at its own size. Use `markdown::framed_image` to fit the picture to a document’s frame. Both open the same viewer as a Markdown figure. Use `picture` for a noninteractive background | A stable id, local file, label and thumbnail size or frame |
 | Edit a document | [`NoteEditor::fill`](../src/gui/kit/note_editor/mod.rs) and [`TextEditor::fill`](../src/gui/kit/field.rs) use the page surface and show the focus ring while editing. Use the note editor for link completion, repair, changes and removal | Document, source mode and actions |
 | Preview an object | [`link_card`](../src/gui/kit/link_card.rs) shows the object a link or row opens | Give an object row its key list and row number. Use `None` where the arrows open the row in the reader, and omit the card for the open result |
 | Read a spell | [`spell`](../src/gui/kit/spell.rs) draws the casting facts and the description, including options, tables and upgrades | Supply the casting facts for this creature or sheet. Use `parts` in a reader and `compact` elsewhere. The reader owns navigation and Find |
@@ -292,7 +292,7 @@ Read the part's doc comment and its callers. See
 | Jump to a section or search excerpt | [`note_outline`](../src/gui/kit/note_outline.rs) numbers repeated headings. `NoteHandle::show_passage` reveals and marks the destination. Use [`Markdown::excerpt`](../src/gui/kit/markdown/mod.rs) with an [`Excerpt`](../src/gui/kit/markdown/jump.rs) for a read-only note | Supply the byte range in the current document and keep each visit with its pane |
 | Scroll a passage under a fixed heading | [`scroll_column(…).fit().reading()`](../src/gui/kit/scroll.rs) keeps short text compact and gives long text the reader’s keys | Set the maximum height and supply the heading and text |
 | Measure text or an action | [`measure::width`](../src/gui/kit/measure.rs) uses the widest line when text includes a line break. [`Button::width`](../src/gui/kit/button.rs) and [`Link::width`](../src/gui/kit/link.rs) measure the configured control | Supply the type and words as drawn, or which actions to show |
-| Edit a required number | [`Stepper::review`](../src/gui/kit/stepper.rs) keeps incomplete input in the same field while the DM corrects it | Give the accepted value and any rejected words. Use `on_escape` when the form owns Escape |
+| Edit a required number | [`Stepper::review`](../src/gui/kit/stepper.rs) keeps incomplete input in the same field while the DM corrects it. A new value replaces a valid number | Give the accepted value and any rejected words. Use `on_escape` when the form owns Escape |
 | Suggest a completion | [`MenuButton::in_field`](../src/gui/kit/menu.rs) puts a menu of names inside a text field | Which names fit and what a choice writes |
 | Send typing to a field from another control | [`TextField::focus_typed`](../src/gui/kit/field.rs) gives the field focus and lets it undo the edit | Which keys to send and the new value |
 | Browse for a folder | [`TextField::with_browse`](../src/gui/kit/field.rs) keeps a quiet Browse beside the field | When to block Browse and how to use the path |
@@ -385,7 +385,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Text (`text`) | `text(Type, Hsla, words)`, `body_text(words)`, `secondary_text(words)`, `text::one_line(Type, Hsla, words)`, `text::lines(Type, Hsla, words, n)`, `text::path_line(Type, Hsla, path)`, `text::as_written(Type, Hsla, words)`, `text::with_strong(words, ranges)`, `marked(Type, Hsla, words, terms)`, `icon(glyph, Type, Hsla)`, `rule()`, `gap(px)` | `lines` cuts the last line with `…`. `path_line` cuts a path at its start. `as_written` keeps the DM's own words out of capitals. `marked` shows the search terms |
 | Headings (`text`) | `group_heading(title, count, first)`, `text::group_label(words, count)`, `label(words, count)`, `heading(Type, title, first)`, `ruled_heading(title, first)`, `text::stat_heading(title)` | Use `group_heading` for a group, `group_label` on an existing line and `label` for compact captions and column headings in tracked capitals. `heading` takes the rank: `Section`, `Heading` for a panel or `Display` for an object’s name |
 | Measure (`measure`) | `measure::width(window, Type, words)`, `exact_width(window, Type, words)`, `icon_width(window, Type, glyph)`, `digit_width(window, Type)` | The widest line before wrapping |
-| Button (`button`) | `Button::{primary, secondary, quiet, destructive}(id, label)`, `Button::row_add(id)`, `Button::primary_when(bool, id, label)`, `Button::history(id, step, name)`, then `.icon(glyph)`, `.icon_after(glyph)`, `.name(words)`, `.hint(words)`, `.blocked(Option<reason>)`, `.selected(bool)`, `.copied(bool)`, `.key(words)`, `.key_when(words, shown)`, `.reserve_label(words)`, `.fit()`, `.compact()`, `.full_width()`, `.density(Density)`, `.focus_handle(&FocusHandle)`, `.on_click(f)` | One enabled primary per window. A dialog reserves it for its commit. Otherwise it is the first primary that the page draws. Other candidates use a secondary border. A primary's key matches the colour of its words. With `focus_handle` a button shows its focus ring whenever it has the keyboard, even when a click opened its dialog. A test finds it by its words, its `.name`, or `id:<id>` (`button::element_name`) |
+| Button (`button`) | `Button::{primary, secondary, quiet, destructive}(id, label)`, `Button::row_add(id)`, `Button::primary_when(bool, id, label)`, `Button::history(id, step, name)`, then `.icon(glyph)`, `.icon_after(glyph)`, `.name(words)`, `.hint(words)`, `.blocked(Option<reason>)`, `.selected(bool)`, `.copied(bool)`, `.key(words)`, `.key_when(words, shown)`, `.reserve_label(words)`, `.fit()`, `.compact()`, `.in_line()`, `.full_width()`, `.density(Density)`, `.focus_handle(&FocusHandle)`, `.on_click(f)` | One enabled primary per window. A dialog reserves it for its commit. Otherwise it is the first primary that the page draws. Other candidates use a secondary border. A primary's key matches the colour of its words. With `focus_handle` a button shows its focus ring whenever it has the keyboard, even when a click opened its dialog. A test finds it by its words, its `.name`, or `id:<id>` (`button::element_name`) |
 | Action rows (`button`) | `button::line(buttons)`, `flush_line(buttons)`, `inline_line(buttons)`, `toolbar(first)`, `inset_toolbar(first)`, `form_actions(cancel, commit)`, `inline_form_actions(cancel, commit)`, `form_with_hint(cancel, hint, commit)`, `create_actions(cancel, create, path)` | The row aligns each target and makes room for its neighbours. Give it the controls themselves. `create_actions` shows the new file's path or the reason that blocks Create. See [Buttons and actions](#buttons-and-actions) |
 | Icon button | `IconButton::new(id, glyph, name)`, `IconButton::overflow(id, name)`, `IconButton::more(id, subject)`, then the methods of `Button` | `×`, a view toggle, `⋯`; never an action that needs words. A blocked icon shows its reason on hover and keyboard focus, as a text button does. Use `more` for a row’s `⋯` and `overflow` for a named group. Reserve `IconButton::SIZE` |
 | Clipboard (`copied`) | `Copied::write(owner, text, window, cx)`, `Copied::file(owner, path, window, cx)` | Keep the receipt with the object. Show confirmation while `owner()` matches. Keep the file receipt alive after confirmation so other apps can paste the file. Report a failed copy |
@@ -397,7 +397,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Physical roll (`field`) | `field::roll(id, typed, label)`, `field::roll_label(typed, automatic)` | Keep the action beside the field. Enter and Use roll record the typed result. Only an empty field permits a new roll |
 | Editor (`field`) | `TextEditor::new(id, value).placeholder(..).name(..).rows(n).indent(bool).mono().text_type(Type).fill().read_only(..).focus(bool).handle(&EditorHandle).follow_links(from).on_note_link(f).on_change(f)` | Several lines that wrap. A press anywhere in its frame puts the caret in it. Its words are `Body` by default and `Mono` with `mono()`. With `follow_links(from)`, Ctrl+click (Cmd on a Mac) follows a link in the words: a note opens in Lookup, a web link in the browser. A link that names nothing and a dice link do nothing. A plain press only places the caret. `on_note_link(f)` opens a note link the caller's way |
 | Editor handle | `EditorHandle::new(placeholder, window, cx)`, `.words(cx)`, `.show_words(words, window, cx)`, `.caret(cx)`, `.set_caret(byte, cx)`, `.selection(cx)`, `.select(range, cx)`, `.focus(window, cx)`, `.bounds_at(byte, cx)` | An editor state that the page keeps, to read and place the caret and to write at it. `show_words` keeps the field's Undo history. `bounds_at` places a layer at a character |
-| Number (`stepper`) | `Stepper::new(id, name, value, range)`, then `.on_enter_or_leave(f)` or `.review(rejected, f)`; `.well(px).step(n).change().signed().beside().blocked(Option<reason>).on_escape(f)`; `stepper::well_for(window, digits)`, `stepper::digits(n)` | A value that the DM can change: `Decrease <name>`, a well to type in, `Increase <name>`. See [Editable numbers](#editable-numbers) |
+| Number (`stepper`) | `Stepper::new(id, name, value, range)`, then `.on_enter_or_leave(f)` or `.review(rejected, f)`; `.well(px).step(n).change().signed().beside().blocked(Option<reason>).on_escape(f)`; `stepper::well_for(window, digits)`, `stepper::digits(n)` | A change from the page replaces a valid number. The DM has `Decrease <name>`, a well to type in, `Increase <name>`. See [Editable numbers](#editable-numbers) |
 | Checkbox (`checkbox`) | `Checkbox::new(id, label, checked).mixed(bool).name(words).hint(words).blocked(..).focus_handle(&FocusHandle).on_click(f)`, `Switch::new(id, label, on).blocked(..).on_click(f)` | Yes/no settings. `mixed` draws a dash and reports a mixed state. Words that wrap stay inside the press target. A line that cannot be chosen shows its words alone, muted, in `Small`, with no box |
 | Tabs (`tabs`) | `Segmented::new(id, options, chosen).small().width(px).on_select(\|&usize, window, cx\|)`, `tabs::scope(element, row_id)`, `scope_with(element, "Context", row_id)` | Page tabs and small exclusive choices: words with an underline, no pill and no fill. Each segment is as wide as its words in their widest state (`Strong`), and its words start `S` from its left edge, so nothing moves when the choice changes. Tab stops once, on the chosen segment. There, Left and Right choose the segment before or after and wrap. Ctrl+Tab and Ctrl+Shift+Tab step the row of the innermost tabs scope on the keyboard's path: give the narrowest element that holds the row and its page the scope. A small exclusive choice gets no scope, because it heads nothing |
 | Menu (`menu`) | `MenuButton::new(id, Button)`, `::icon(id, IconButton)`, `::more(menu_id, trigger_id, subject)`, `::link(id, Link)`, `::status(id, StatusLink)`, then `.heading(words).item(MenuItem).items_when_open(f).match_width().in_field(TextField)`; `MenuItem::new(label)` or `::keyed(id, label)`, then `.icon(..).checked(bool).detail(words).key(words).rule_before().heading_before(words).blocked(Option<reason>).destructive().removal().on_click(f)` | `MenuItem::detail` is one muted `Small` line under the words that says what the choice is, read as part of its name; a blocked reason takes its place. `removal` puts the item last. `items_when_open` makes items from data only while the menu is open. `match_width` makes the menu at least as wide as its button. See [Menus, drop-downs and choices](#menus-drop-downs-and-choices) |
@@ -438,14 +438,14 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Undo (`undo_key`) | `kit::acts`, `kit::undo_button(button, press)` | Each button names one change. The root reads the store table on a key press. See [Messages and results](#messages-and-results) |
 | Drag (`drag`) | `drag::source(element, Option<(Entry, Ghost)>)`, `drag::in_place(element, payload, start)`, `drag::target(element, accepts, mark, on_drop)`, `drag::target_with_feedback(element, mark, on_drop)` | Use a chip for a transfer. Use `in_place` when the source follows the pointer, as on a canvas or a column splitter |
 | Find (`find`) | `Pane::find(&handle, placeholder)` or `FindBar::new(id, &handle)`, with `Markdown::find` or `NoteEditor::find` | Share a `FindHandle` across the documents of one pane. The bar offers Match case and Whole word, and wraps in a narrow pane. In editable text it also offers Edit match and Replace, and says how many matches it skipped. After the last match of one document, Replace goes on to the next document |
-| Note editor (`note_editor`) | `NoteEditor::new(id, Snapshot, NoteLinks).handle(&NoteHandle).name(..).fill().rows(n).document(NoteFile).rolls_of(id).file(path).on_edit(f).on_step(f).on_move(f).on_note_link(f).on_table(f).scroll_in(&ScrollHandle).lands(&Landing).find(&FindHandle).entry(name).managed(..)` | Edit [formatted words in place](#notes-and-templates). The caller's draft owns the Markdown, revision and typing history. Each editor follows its snapshot by the logged changes. `on_edit` takes an edit to the draft and answers in the same call. `on_step` asks the draft to undo or redo. `rows(n)` gives the text a scrolling field of n lines. `scroll_in` puts the note in the caller's page: no box and no fill, its words at the page's text edge, and a focus ring around the words while it has the keyboard. `lands` lets the pane's typed jump to a heading land on the note. `managed` names the blocks the caller manages (a world entry's Splat data): Up and Down skip one, a press opens it whole, and it reads as one muted `Small` line. When the pane shrinks, the caret stays visible unless the DM scrolled away from it |
+| Note editor (`note_editor`) | `NoteEditor::new(id, Snapshot, NoteLinks).handle(&NoteHandle).name(..).fill().rows(n).document(NoteFile).rolls_of(id).file(path).on_edit(f).on_step(f).on_move(f).on_note_link(f).on_table(f).scroll_in(&ScrollHandle).lands(&Landing).find(&FindHandle).entry(name).managed(..)` | Edit [formatted words in place](#notes-and-templates). The caller's draft owns the Markdown, revision and typing history. Each editor follows its snapshot by the logged changes. `on_edit` takes an edit to the draft and answers in the same call. `on_step` asks the draft to undo or redo. `rows(n)` gives the text a scrolling field of n lines. `scroll_in` puts the note in the caller's page: no box and no fill, its words at the page's text edge, and a focus ring around the words while it has the keyboard. `lands` lets the pane's typed jump to a heading land on the note. `task_end` puts a control at the right end of a task line, from the words and links that the line shows. `managed` names the blocks the caller manages (a world entry's Splat data): Up and Down skip one, a press opens it whole, and it reads as one muted `Small` line. When the pane shrinks, the caret stays visible unless the DM scrolled away from it |
 | Note handle | `NoteHandle::new(placeholder, window, cx)`, `NoteHandle::part(..)`, `.read(cx)` (`NoteRead`), `.toggle_source(window, cx)`, `.is_source(cx)`, `.caret(cx)`, `.set_caret(byte, window, cx)`, `.select(range, window, cx)`, `.show_passage(range, window, cx)`, `.follow(&Snapshot, window, cx)`, `.focus(window, cx)` | A note editor's state that the page keeps, one per note and place, in bytes of the note's Markdown. A new handle is at rest: nothing is open and the whole note is drawn. The page writes words only to its draft |
 | Sections menu (`note_outline`) | `note_outline::button(id, trigger, word_count)`, `note_outline::choices(&headings, jump)` | Build choices when the menu opens, from the note’s current headings in order. Repeated headings show their occurrence and count |
 | Markdown (`markdown`) | `markdown(id, source)`, then `.document(NoteFile)`, `.rolls_of(id)`, `.entry(name)`, `.find(&FindHandle)`, `.jump_in(&ScrollHandle)`, `.lands(&Landing)`, `.excerpt(Option<&Excerpt>)`, `.compact()`, `.full_width()`, `.wide_tables()`, `.start(byte)`, `.end(byte)` | Every Markdown document, including links in table cells. For a read-only passage, keep `markdown::Excerpt::new(document, bytes, scroll)` with the visit: it reveals the passage and marks it briefly. See [Reader parts](#reader-parts) |
 | Tile prose | `TileProse::new(id, words)`, `::show(markdown)`, `::editor(id, snapshot, links)`, `::preview(words, width, height)`, `::heading(title, first)` | A note, an entry or an editor in a DM screen tile. The design lint (`tile-prose`) keeps the tiles to it |
 | Card preview | `markdown::card(words, width, height, hits, window)` | A clickable excerpt with the reader’s source positions. It keeps only complete lines, with an ellipsis when more follows |
-| Picture | `markdown::image_preview(id, path, name, size)` | A standalone thumbnail. Its target can exceed the picture’s native size |
-| Comparison (`comparison`) | `DraftComparison::new(id, draft, disk).source().compare(f)` | Aligns the two texts with `design::aligned`. Marks changed lines and hatches missing ones. Shows the count, Previous and Next, and a copy button on each side of the selected change. It follows the draft as the DM types. See [Keeping a draft](#keeping-a-draft) |
+| Picture | `markdown::image_preview(id, path, name, size)`, `markdown::framed_image(id, path, name)`, `markdown::picture(path, fit)` | A standalone thumbnail, a picture fitted to its frame or a background without a control |
+| Comparison (`comparison`) | `DraftComparison::new(id, draft, disk).source().file_first().compare(f)` | Aligns the two texts with `design::aligned`. Marks changed lines and hatches missing ones. Shows the count, Previous and Next, and a copy button on each side of the selected change. It follows the draft as the DM types. See [Keeping a draft](#keeping-a-draft) |
 | Empty state (`empty`) | `empty_state(glyph, title, body, Option<action>)`, `empty::with_link(glyph, title, (before, link, after), action)`, `empty::beside_form(glyph, title)`, `empty::steps(buttons)` | An empty pane or page: icon, serif title with no full stop (`Nothing planned yet`), purpose and one next step, at the top with normal padding. Omit the invitation to create while the creation form is open. `steps` separates first steps by `L` across and `S` down. A page’s own empty state comes from `pages::page_empty(page, …)`: its body starts with the page’s purpose line (`Page::purpose`), and the no-campaign state uses the same line |
 | Pager (`pager`) | `Pager::new(section, previous, next).count(words).name(words).on_turn(f)` or `.icons(name, f)` | Previous and next for a part that shows one page of a list |
 | Rail item (`nav`) | `NavItem::new(id, glyph, words).selected(bool).key(words).waiting(bool).count(Option<Button>).hint(..).on_click(f)` | The rail only. A page is selected with the fill and an accent bar. With a key, the item is a panel beside the page: its accessible name is its word alone, and open is its expanded state |
@@ -669,7 +669,8 @@ layer. `Hosted` is the same list beside a field that the page owns.
 - Numbers of a thousand or more show commas (`1,000`), and a typed number can have them or not.
   `Stepper::change` shows a change (`+3`, `−1`) and its steps skip 0. `Stepper::signed` shows a modifier
   (`+0`, `−1`).
-- The well keeps the DM's words while they type. A typed number acts on Enter or when the well loses the
+- The well keeps the DM's words while they type. When the page supplies a different value, it replaces
+  a valid number even in a focused well. A typed number acts on Enter or when the well loses the
   keyboard (`on_enter_or_leave`), so it is one command, one Log line and one Undo step. A press on − or +
   starts from the typed number, and both are one change.
 - A wrong number keeps its words in the well and says why: `Enter a whole number.`,
@@ -960,7 +961,7 @@ an input is not a key.
 - On other pages, the run strip shows the encounter, the state, the current and the next turn. The turn
   colours mark both names. Reminders show on a button that opens the full list. Actions stay whole, and
   names shorten. The strip's Undo says `Undo turn`.
-- The plan's Add strip keeps Fight, Group, Scene and Rest beside Add. The `More to add` menu holds Day,
+- The Add strip of **Events** keeps Fight, Group, Scene and Rest beside Add. The `More to add` menu holds Day,
   Travel and Major event. In a narrow pane the buttons drop their icons and keep their words.
 
 ### Other parts
@@ -1156,7 +1157,7 @@ Protect what the DM would have to recreate. A single scene or a carefully rolled
 than a form with many fields. [What Splat keeps](unsaved-work.md) lists each kind of work and what the DM
 still decides.
 
-- **Files.** Session notes, campaign templates, World text, and event notes in the plan and Timeline save to
+- **Files.** Session notes, campaign templates, World text, and event notes in **Events** and Timeline save to
   their files after 2 seconds without an edit, or within 10 seconds of the first unsaved edit, whichever
   comes first. More typing never resets the 10 seconds.
 - **Work that waits for a decision.** Keep it in a draft on this computer, outside the campaign, also when it
@@ -1208,7 +1209,8 @@ the first difference, with context above, and follows the draft as the DM types.
 - Notes use the prose face, up to `READER_MEASURE` for each side. Sources use `Mono` and the available width.
 - In a session note, a template and World text, `Compare changes` and `Hide comparison` open and close it, and
   the editor keeps its place below. In the encounter editor, one line for each part that differs says it in the
-  DM's words (`your draft says “…”; the file says “…”.`), and the texts are under `Compare source text`.
+  DM's words (`your draft says “…”; the file says “…”.`). Under `Compare source text`, show the file on the
+  left and the original draft on the right (`file_first`).
 
 ## The Reader
 
@@ -1294,7 +1296,7 @@ heading is not there, or when the pane shows something else. The DM's own scroll
 | `.document(NoteFile::of(&entry))` | The file shown: its links resolve from it |
 | `.read_note()` | A DM's note: single line breaks stay. In book prose they read as spaces |
 | `.compact()`, `.full_width()`, `.wide_tables()` | Compact type at any width; fill the parent; give only tables the parent's width |
-| `.fields()`, `.skills()`, `.row_words(muted)` | A stat block's field rows; its Skills row; a plan row's words |
+| `.fields()`, `.skills()` | A stat block's field rows; its Skills row |
 | `.sections(look, at_top)` | Each `##` heading draws as a section heading (`SectionLook`) |
 | `.jump_in(&handle)`, `.lands(&landing)` | The scroll column the document is in; the pane's jump |
 | `.find(&handle)`, `.excerpt(excerpt)` | Find's marks; a passage that a result opened |
@@ -1856,6 +1858,15 @@ title edits the note, and **Done** or Escape returns to the title. The card owns
 owns the words. **Open in World** opens that exact file, and Back returns to the card. Show **Insert link** only
 beside the session draft.
 
+**JSON Canvas.** Draw each item at its saved position and size. If the fields and arrows leave fewer
+than four lines for the editor, or a file card is narrow, show its title and open it in World on Enter.
+Keep all note and arrow actions in the menu at every size, including **Reconnect** for a missing
+note and **Insert link** beside a session draft. Larger cards also show shortcuts. Draw groups behind their contents. Keep text, web links,
+pictures, other files and references to part of a note on the board and in Overview. They have no note
+editor, Reconnect or removal action. Pictures and group backgrounds use exact campaign paths. Use the
+colours in the file. Add note leaves space for all these items. Ctrl+Alt+arrows work on every item.
+Tab into long text to use the reading keys.
+
 Drag the title to move a card. Save one move on release, and cancel on Escape or a release outside the canvas.
 Tab moves the focus ring between titles. Press Space to select a focused card. Delete, A and movement
 keys require the selected title to have the keyboard. Arrows move the card. Shift+arrows move it five
@@ -2210,7 +2221,7 @@ the window. Below that, the order is roster, groups, loot, text, Fight options. 
 The rating stays in view above them. With Lookup open, the page and Lookup share the width so that the roster,
 the finder and Lookup stay side by side.
 
-**The head** holds the way back with its destination (`Encounters`, `Session` or `Plan`), the name, and one save
+**The head** holds the way back with its destination (`Encounters`, `Session` or `Events`), the name, and one save
 row: the state, Discard, Save, then Start or Resume. A press that also saves says so: `Save and start`,
 `Save and resume`. Reserve the longest word, so nothing moves while the DM types. Only a fight in progress
 blocks Start. An ended fight closes first and stays in History. While an encounter's own fight is open, Save
@@ -2243,8 +2254,15 @@ the result below the stepper. An impossible result names the limit in the same p
 conditions and effects, the note, the loot and, in a roster, side, initiative group and starting HP. D&D Beyond
 decides the HP of a player while the encounter syncs. The form says so.
 
+A clean encounter or group follows changes to its file in place. Copy gives the original draft. Under the
+summary, name the parts that Overwrite takes from the draft. It keeps the other parts from the file.
+If Splat cannot separate Loot from notes safely, keep both versions and explain why.
+Check the file again on each attempt. Show a newer version for a fresh choice or name the file and the
+reason for a failure. After saving, show what the file holds.
+
 Each row, group and file owns its last result with its Undo. An edit of the row ends it. Save ends the results
-of the rows. Undo of a discard brings the draft back with them.
+of the rows. Keep a notice about cleared rolls through file comparisons and saves until the DM
+dismisses it or leaves the editor. Undo of a discard brings the draft back with its row results.
 
 ### Loot lists
 
@@ -2264,7 +2282,7 @@ lower count hides results and draws none again when it goes back up. A result th
 roll has to be added by hand. A missing or faulty table says why it cannot roll.
 
 The draft keeps typed words, a quantity and rolled results for their own encounter. A roll holds neither Back
-nor Save.
+nor Save. When Splat reloads a changed file, it clears that file’s pending rolls and says so.
 
 A creature's list is one cell of a table, so it refuses `;`. A Loot section that holds more than a list belongs
 to the text, and the editor says so.
@@ -2681,7 +2699,7 @@ newest. When it is not the open note, a line says where events go, with a button
 session with an earlier date shows **Play this one**.
 
 **Messages and tools.** The draft's save state, the **Sections** menu (headed by the word count) and **Source**
-stand below the editor. The page's results stand under the plan, or below the draft when the plan is closed. A
+stand below the editor. The page's results stand under **Events**, or below the draft when **Events** is closed. A
 file conflict, a missing file and a failed save show a banner above the draft ([Keeping a
 draft](#keeping-a-draft)); **Compare changes** then puts the disk version above the local draft. When two files
 claim one session, the banner offers to make one a separate session.
@@ -2834,23 +2852,29 @@ count. The plan ends at the next heading of its own level or higher, and at the 
 at any level. Only the plan section gives planned fights and groups: a link elsewhere in the note plans nothing.
 
 Splat adds its lines at the end of the plan section, and refuses when the note would not show them. When the note
-has none, the act adds `## Plan for tonight` at the end of the note, and its result says so. The empty **Plan**
+has none, the act adds `## Plan for tonight` at the end of the note, and its result says so. The empty **Events**
 names the most used headings.
 
-**Plan** lists what is planned and what happened: first the session's Timeline events in story order, then the
-scenes, fights and groups of the plan section in the order of the note. One **Plan** heading with a count
-opens and closes it. It has its own column when a reader's measure is free beside the draft. Else it stands
+**Scenes** are task lines of the note. The DM ticks, changes, orders and removes them in the note. A done task
+that links a World entry has **Add to Log** at the end of its line. It opens that entry's Log field with the
+scene's words, and asks which entry when there are several. The stamp is the session of that note, so a note
+whose file is gone has no **Add to Log**. A task to do keeps the room for it, so a tick moves no words. A linked
+creature or NPC opens in Lookup, which has **Start fight**.
+
+**Events** holds what the note cannot show in a line: first the session's Timeline events in story order, then
+the fights and groups of the plan section in the order of the note. One heading with a count opens and closes
+it. It has its own column, a reader's measure wide, when that much is free beside the draft. Else it stands
 above the draft, at the height that it needs up to 62% of the space. While a row is open, **More note space**
 gives the draft more.
 
 **Add strip.** **Fight** and **Group** list what the campaign has, with a new one first. **Scene** opens a field
-at the end of the plan; Enter writes `- [ ] <words>`, and unfinished words stay with their session. **Rest**
-offers a reminder in the plan, an event on the Timeline, or a rest in play. **More to add** offers **Start Day N**, Travel
-or a Major event on the Timeline. The words **In play** name where a rest goes: Splat only, or also D&D Beyond.
+below the rows; Enter writes `- [ ] <words>` in the plan section and brings the line into view in the note.
+Unfinished words stay with their session. **Rest** offers a reminder in the plan, an event on the Timeline, or a
+rest in play. **More to add** offers **Start Day N**, Travel or a Major event on the Timeline. The words
+**In play** name where a rest goes: Splat only, or also D&D Beyond.
 
 **Rows.** A row has an icon, its name, one main action and a menu. Its second line gives the day, then the
-facts, then the state. One row is open at a time. When the closed rows do not fit, the scenes fold above the
-strip as `N scenes`, so that the next fight stays in view.
+facts, then the state. One row is open at a time.
 
 - **Fight.** The row shows the roster and the [difficulty](#the-encounter-ledger-and-editor). **Start fight** is primary on the first
   planned fight. A saved run offers **Resume fight**; **Start another fight** and **Delete the saved run** are
@@ -2858,10 +2882,6 @@ strip as `N scenes`, so that the next fight stays in view.
 - **Played fight.** The row shows the outcome and the last round, then on opening the party's HP, the log, where
   it was, and links to the whole run and the Timeline.
 - **Group.** **Add to fight…** and **Edit**. The group editor opens in place.
-- **Scene.** A task line with no link to an encounter or a group. The checkbox writes the task mark. The second
-  line says what its World links are now (`NPC · alive · Ashfall Keep`), or `Not found`. A done scene with a
-  World link offers **Add to Log**, which opens that entry's Log field with the scene's words. **Start fight**
-  is in the menu for a linked creature or NPC. Scenes with the same words are numbered.
 - **Other events.** The title and the notes. A journey also has its [encounter checks](#timeline).
 
 **World changes** folds the Log lines that this session gave to World entries, each with a link to its owner.
@@ -2870,16 +2890,16 @@ A fight or a group is a link to its file in a list line of the note. The row sho
 link that names several files lists them and the DM opens the right one.
 
 **Order.** Alt+Up and Alt+Down, the menu, or a drag moves a row within its part. An event moves in the Timeline.
-A scene, fight or group moves with all its nested lines, and no other byte changes. **Remove from plan** takes
-out one line and says how many nested lines go with it. **Delete event** deletes the event from the Timeline.
+A fight or group moves with all its nested lines, and no other byte changes. **Remove from plan** takes out
+the link, and keeps the words around it and below it. **Delete event** deletes the event from the Timeline.
 
 **Rewards.** A played fight offers **Add rewards**, with an **Include XP** choice, on its row, in the run and in
 History. It writes one block under **Loot and rewards**: the fight, the XP and the loot. Then the row says
 `In notes`, also after a restart, because Splat reads it from the note. The result names loot rolls that were
-not made and awards that are not known. The plan shows the session's XP so far. A run that Splat cannot read
+not made and awards that are not known. **Events** shows the session's XP so far. A run that Splat cannot read
 blocks the act.
 
-**Results.** Each act on the plan leaves one result in the plan's footer, with an Undo that names it. An act on
+**Results.** Each act on the plan leaves one result in the footer of **Events**, with an Undo that names it. An act on
 the note reads the file first, saves the DM's words, and changes one fragment. The latest act has the
 button. The keys reach earlier acts on the same note. Undo and Redo keep later edits to other words.
 When a line changed since the row was drawn, the act changes nothing and says so.
@@ -2925,13 +2945,13 @@ Below stand the fight's result from the run, the notes that mention the event, a
 does not know.
 
 **Clock.** Each event starts when the one before it ends. A day heading gives the day only. The header,
-list, form and plan show a time of day once a length gives one. **Start Day N** names the day at the end of
+list, form and **Events** show a time of day once a length gives one. **Start Day N** names the day at the end of
 the chosen session. When a length ends at midnight, the heading marks that day. Press again to start the next
 one. The clock skips events before the first day and offers to add or move a day there. Day numbers in the
 file that differ from the clock have a warning on each row and one message for the file.
 
 **Encounter checks.** A journey rolls for encounters on a table that a World note marks with **Add to roll
-tables**. The form and the plan row show one line for each check. Before the first day, use
+tables**. The form and the **Events** row show one line for each check. Before the first day, use
 `At departure` or `After 8 hours`. Once the clock starts, use `Day 3` or `Day 3, 08:00`. The DM rolls it,
 types a roll, or rolls all empty lines. A result that links an encounter or a group offers **Plan “<name>”**,
 which adds it to the plan of the journey's session. Splat rolls and offers; it never plans or starts a fight
@@ -3262,7 +3282,7 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 ### Encounter tile
 
 - **Fights and groups** lists what is still to come of the plan of the session in play, in the plan's order: the
-  name, then the plan row's second line. It changes no selection on the Session page.
+  name, then the second line of its **Events** row. It changes no selection on the Session page.
 - A fight's button is the plan's action: `Start fight`, `Resume fight`, `Continue fight` for the last fight that
   may still go on, or the strip's return action. A group's is `Edit group`, or `Add to fight now` during a
   fight, which stays here and gives a result with Undo. A refusal shows in the footer.

@@ -656,7 +656,7 @@ fn each_campaign_keeps_its_own_drafts() {
     shell.open_draft("New session");
     let title = shell.update_app(|app| app.sessions.form.clone().unwrap().title);
     assert_eq!(title, "The winter court");
-    shell.click_through(&["Create session", "Plan", "Add a scene"]);
+    shell.click_through(&["Create session", "Events", "Add a scene"]);
     assert!(!locked(&mut shell));
     shell.type_text("A warning");
     assert!(locked(&mut shell));

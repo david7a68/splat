@@ -88,6 +88,14 @@ impl Sessions {
     }
 
     pub fn gv_show_in_note(&mut self, at: usize) {
+        self.show_added(at);
+        if self.caret_to_show.is_some() {
+            self.refocus_note = true;
+        }
+    }
+
+    /// The note brings the line that an act added into view. The keyboard stays at the act.
+    pub(super) fn show_added(&mut self, at: usize) {
         let Some(session) = self.selected else {
             return;
         };
@@ -96,9 +104,6 @@ impl Sessions {
             .as_ref()
             .and_then(|draft| draft.body.place_now(at..at))
             .map(|place| (session, place));
-        if self.caret_to_show.is_some() {
-            self.refocus_note = true;
-        }
     }
 
     pub fn gv_cancel_note_jump(&mut self) {
@@ -132,7 +137,7 @@ impl Sessions {
                 sessions
                     .with_note(session, |draft| {
                         draft.apply(session, |body| {
-                            crate::sessions::change_line(body, line, &expected, Some(&back))
+                            crate::sessions::change_line(body, line, &expected, &back)
                                 .ok_or(ActFault::LineChanged)
                         })
                     })
@@ -340,19 +345,20 @@ impl Sessions {
         Ok(())
     }
 
-    /// A line for the plan. The result says when the plan section is new.
+    /// A line for the plan, shown in the note. The result says when the plan section is new.
     pub(super) fn insert_planned(
         &mut self,
         said: String,
         undo: String,
-        insert: impl FnOnce(&mut String) -> Result<(), NotShown>,
+        insert: impl FnOnce(&mut String) -> Result<std::ops::Range<usize>, NotShown>,
     ) -> Result<(), String> {
+        let mut at = 0;
         self.insert_line(undo, |body| {
             let said = said_of_plan(body, said);
-            insert(body)?;
+            at = insert(body)?.end;
             Ok(said)
         })?;
-        self.reveal_added();
+        self.show_added(at);
         Ok(())
     }
 
@@ -396,7 +402,9 @@ impl Sessions {
         let said = format!("Added “{name}” to the plan.");
         self.insert_planned(said, format!("Undo add {name}"), |body| {
             insert_in_plan(body, &line)
-        })
+        })?;
+        self.scenes.reveal = Some(plan::Reveal::Added);
+        Ok(())
     }
 
     pub fn gv_open_link(
