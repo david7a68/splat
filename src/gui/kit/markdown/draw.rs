@@ -880,6 +880,8 @@ impl Draw {
             let figure = div()
                 .id(self.part(format!("figure-{control}-{}", self.version)))
                 .max_w_full()
+                .min_w(MIN_TARGET)
+                .min_h(MIN_TARGET)
                 .rounded(RADIUS_CONTROL)
                 .relative()
                 .cursor_pointer()
@@ -929,12 +931,28 @@ impl Draw {
             }
             element = self.marked(at, &p, false, element, window, cx);
         }
-        let area = div().id(self.part("hole")).w_full().child(element);
-        let area = source::control(area, self.presses.as_ref()).into_any_element();
         let row = self.rows.get(covered.start);
         let blocks = row.map_or(0..0, |row| row.blocks.clone());
         let clamp = |row: usize| row.clamp(drawn.start, drawn.end);
         let covered = clamp(covered.start)..clamp(covered.end);
+        let empty = |at: usize| match &self.blocks[at] {
+            Block::Blank(height) if covered.len() == 1 => {
+                let lines = self.source[at].as_ref().map_or(1, |line| line.lines.len());
+                Some((*height, Type::Prose.line_px() * lines as f32))
+            }
+            _ => None,
+        };
+        let area = div().id(self.part("hole")).w_full();
+        let area = match blocks.clone().find_map(empty) {
+            // An open empty line keeps its height, and its text area can stand over the rows
+            // beside it.
+            Some((height, lines)) => {
+                let over = div().absolute().top((height - lines) / 2.0).w_full();
+                area.relative().h(height).child(over.child(element))
+            }
+            None => area.child(element),
+        };
+        let area = source::control(area, self.presses.as_ref()).into_any_element();
         let place = |element: AnyElement| placed::HoleRow {
             covered: covered.clone(),
             element: v_flex()
@@ -945,6 +963,8 @@ impl Draw {
                 })
                 .into_any_element(),
         };
+        // The measure is for the whole row, also for the mark before the words.
+        let open = |row: Div| place(self.measured(row.w_full()).into_any_element());
         let editor = self.doc.table_editor.as_ref();
         if let Some((editor, cell)) = editor.and_then(|editor| Some((editor, editor.active?)))
             && self.table_width.is_some()
@@ -974,10 +994,9 @@ impl Draw {
             });
         }
         if covered.len() != 1 {
-            return place(area);
+            return open(div().child(area));
         }
-        // An open heading keeps its arrow and the space around it, an open code block its box, and
-        // an open empty line its height.
+        // An open heading keeps its arrow and the space around it, and an open code block its box.
         for at in blocks {
             match &self.blocks[at] {
                 Block::Paragraph(p) if p.heading.is_some() => {
@@ -987,25 +1006,15 @@ impl Draw {
                         }
                         _ => area,
                     };
-                    let row = self.measured(div().w_full()).child(area);
-                    let row = row.pt(p.before).pb(p.after);
-                    return place(row.into_any_element());
+                    return open(div().pt(p.before).pb(p.after).child(area));
                 }
                 Block::Paragraph(p) if p.code_block => {
-                    let row = code_box(self.measured(div().w_full())).child(area);
-                    return place(row.into_any_element());
-                }
-                Block::Blank(height) => {
-                    let lines = self.source[at].as_ref().map_or(1, |line| line.lines.len());
-                    let over = (*height - Type::Prose.line_px() * lines as f32) / 2.0;
-                    let area = div().absolute().top(over).w_full().child(area);
-                    let row = div().relative().w_full().h(*height).child(area);
-                    return place(row.into_any_element());
+                    return open(code_box(div()).child(area));
                 }
                 _ => {}
             }
         }
-        place(area)
+        open(div().child(area))
     }
 
     fn fields(&self, at: usize, rows: &[Vec<String>]) -> impl IntoElement {

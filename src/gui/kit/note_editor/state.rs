@@ -418,7 +418,7 @@ impl NoteState {
             None => {}
         }
         let (column, source) = (self.scroll.bounds(), self.model.source());
-        let (input, area) = (self.input.read(cx), self.input.read(cx).input_bounds());
+        let (input, open) = (self.input.read(cx), self.open_heights(cx));
         if self.origin.y >= column.top() {
             return None;
         }
@@ -426,7 +426,7 @@ impl NoteState {
         let mut rows = rows.take_while(|y| *y < column.bottom());
         rows.find_map(|y| {
             let place = point(column.center().x, y);
-            let at = if self.hole().is_some() && area.top() <= y && y < area.bottom() {
+            let at = if open.as_ref().is_some_and(|open| open.contains(&y)) {
                 self.source_byte(input.index_for_mouse_position(place).0)?
             } else {
                 self.now(self.probe.at(place)?)?.get()

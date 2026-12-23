@@ -1108,6 +1108,30 @@ fn the_pointer_places_selects_and_drags() {
     assert!(!bench.focused());
     bench.click_word("Last");
     assert!(bench.focused());
+    // The text area of an empty line beside a heading is higher than its row. A point in the rows
+    // beside it is theirs: for a press, a drag and a task box.
+    let up = point(px(0.), px(6.));
+    for next in ["Elm", "- Elm", "> Elm", "> [!warning] Ice"] {
+        let words = format!("## Road\n\n{next}");
+        for (word, by) in [("Road", up), ("Ice", -up), ("Elm", -up)] {
+            if let Some(at) = words.find(word) {
+                bench.set(&mark(&words, 8..8));
+                let at = bench.at(at) + by;
+                bench.click_at(at);
+                bench.type_text("Q");
+                bench.expect_words(&words.replace(word, &format!("Q{word}")));
+            }
+        }
+    }
+    bench.set("## Road\n‸\n- [ ] Elm grove");
+    let (elm, grove) = (bench.of("Elm"), bench.of("grove"));
+    let (from, to) = (bench.at(elm) - up, bench.at(grove) - up);
+    bench.drag(from, to);
+    assert_eq!(bench.selection(), elm..grove);
+    bench.select(8..8, false);
+    let task = bench.expect_bounds("Open task: Elm grove", "the task's box");
+    bench.click_at(point(task.center().x, task.top() + px(3.)));
+    bench.expect("## Road\n‸\n- [x] Elm grove");
 }
 
 #[test]
@@ -1262,7 +1286,10 @@ fn a_block_opens_in_place() {
     let rest = rows(&mut bench);
     assert_eq!(rest.len(), 3);
     let same = |now: Vec<(String, gpui::Bounds<Pixels>)>, open: &str| {
-        for (was, now) in rest.iter().zip(now) {
+        let rest = rest.iter().filter(|(words, _)| words != open);
+        assert_eq!(rest.clone().count(), now.len(), "{open:?}");
+        for (was, now) in rest.zip(now) {
+            assert_eq!(was.0, now.0, "{open:?}");
             let moved = f32::from((was.1.top() - now.1.top()).abs());
             assert!(moved <= 1., "{open:?} moves {:?} by {moved}", was.0);
         }
@@ -1285,7 +1312,6 @@ fn a_block_opens_in_place() {
             !shown.starts_with(['#', '-', '>']),
             "{word}: no marks in {shown:?}"
         );
-        assert_eq!(rows(&mut bench).len() + usize::from(word == "Later"), 3);
         same(rows(&mut bench), word);
         bench.expect_words(NOTE);
     }
@@ -1306,6 +1332,36 @@ fn a_block_opens_in_place() {
         tree.contains("Note editor"),
         "the text area has the note's name"
     );
+    // The lines break at the same words, in a pane that is wider than the words and in a narrow one.
+    let run = "oak elm fir ash ".repeat(10);
+    let words = format!(
+        "{run}plain\n\n- [ ] {run}task\n  1. {run}nested\n     - {run}deep\n\n> {run}quoted\n>\n> - {run}listed\n\n> [!warning] Ice\n> {run}warned\n\n```\n{run}typed\n```\n\n## Road\n\nEnd."
+    );
+    for view in ["Formatted", "Source"] {
+        bench.press("ctrl-e");
+        for width in [1100., 480.] {
+            bench.size.set((width, 1060.));
+            bench.load(&words);
+            for word in [
+                "plain", "task", "nested", "deep", "quoted", "listed", "warned", "typed",
+            ] {
+                let (at, end) = (bench.of(word) + 1, bench.of("End."));
+                bench.select(end..end, false);
+                let was = (bench.at(at), bench.at(end));
+                bench.select(at..at, false);
+                if (view, width, word) == ("Formatted", 1100., "task") {
+                    bench.capture("note-editor__14-wide-item__1200x1080");
+                }
+                let now = (bench.at(at), bench.at(end));
+                let moved = [now.0 - was.0, now.1 - was.1];
+                let stays = |by: &Point<Pixels>| by.x.abs() <= px(1.) && by.y.abs() <= px(1.);
+                assert!(
+                    moved.iter().all(stays),
+                    "{word} moves, {view} at {width}: {moved:?}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -1371,7 +1427,15 @@ fn sections_fold() {
     let note = bench.note.clone();
     bench.update(move |_, window, cx| note.jump_to(two, window, cx));
     assert!(place(&bench, &bench.note, two).is_some() && !bench.painted("Three bells"));
-    bench.press("ctrl-e ctrl-e");
+    // The arrow stays while the DM writes the heading in Source.
+    bench.press("ctrl-e");
+    bench.click_word("First");
+    bench.capture("note-editor__15-source-heading__1200x800");
+    assert!(
+        bench.has_target("Section: First"),
+        "an open heading in Source keeps its arrow"
+    );
+    bench.press("ctrl-e");
     assert!(!bench.painted("Three bells"));
     // A find opens the fold that holds the words.
     bench.press("ctrl-f");
@@ -1905,6 +1969,22 @@ fn tables_by_the_keys() {
     assert!(grown.x > late.x && bench.cell_at("After") == after);
     bench.press("ctrl-backspace ctrl-backspace");
     assert_eq!(bench.cell_at("Late"), grown);
+    // The words of a wide cell take its column, also while they are edited.
+    let run = "oak elm fir ash ".repeat(9);
+    let words = format!("Lead\n\n| Post | Trees |\n| --- | --- |\n| East | {run} |\n\nAfter");
+    for width in [520., 1100.] {
+        bench.size.set((width, 560.));
+        bench.load(&words);
+        bench.select(0..0, false);
+        let after = bench.cell_at("After");
+        let trees = bench.text_bounds(|drawn| drawn == run.trim_end());
+        bench.click_at(trees.expect("the wide cell").center());
+        assert_eq!(bench.cell(), Some((1, 1)));
+        if width == 1100. {
+            bench.capture("note-table__04-wide-cell__1200x800");
+        }
+        assert_eq!(bench.cell_at("After"), after, "at {width}");
+    }
 }
 
 #[test]
@@ -1920,6 +2000,13 @@ fn tables_by_the_mouse() {
         (bench.cell(), bench.cell_at("At dawn")),
         (Some((1, 1)), dawn)
     );
+    // A drag out of the open cell, to its side, goes to the end of the cell.
+    let side = bench.cell_at("Bell") - point(px(0.), px(6.));
+    bench.drag(gate, side);
+    let (from, end) = (bench.of("gate |"), bench.of(" | Bell"));
+    let held = bench.selection();
+    assert!(from < held.start && held.end == end, "{held:?}");
+    bench.click_at_count(gate, 1);
     bench.click_at_count(gate, 2);
     bench.press("ctrl-b");
     bench.expect_words(&words.replace("gate | Bell", "**gate** | Bell"));

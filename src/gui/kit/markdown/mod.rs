@@ -256,6 +256,10 @@ impl SourceProbe {
         self.ask(source::Presses::document_extent)
     }
 
+    pub(crate) fn open_row(&self) -> Option<Range<Pixels>> {
+        self.ask(source::Presses::open_row)
+    }
+
     /// Nothing is held. The note editor still calls it.
     pub(crate) fn let_go(&self, _: &mut App) {}
 

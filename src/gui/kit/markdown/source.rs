@@ -451,6 +451,14 @@ impl Presses {
         Some((placement.top, placement.bottom))
     }
 
+    /// Where the row of the open block is.
+    pub fn open_row(&self) -> Option<Range<Pixels>> {
+        let placement = self.placement.borrow();
+        let Placement { top, layout, .. } = placement.as_ref()?;
+        let row = layout.open_row()?;
+        Some(*top + row.start..*top + row.end)
+    }
+
     fn rows(&self, hit: &Hit) -> Vec<DrawnRow> {
         let mut stops = Vec::new();
         match &hit.kind {

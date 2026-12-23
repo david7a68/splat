@@ -304,7 +304,6 @@ impl NoteEditor {
             .relative()
             .ml(-side)
             .mr(-(side + LIBRARY_WRAP_MARGIN))
-            .max_w(self.prose_measure + side * 2.0 + LIBRARY_WRAP_MARGIN)
             .ty(frame.ty)
             .line_height(line)
             .text_color(colors().text)
@@ -314,6 +313,9 @@ impl NoteEditor {
             }))
             .child(field::caret_mark(input.clone()))
             .capture_any_mouse_down(move |down, window, cx| {
+                if presses.read(cx).off_open_row(down.position.y) {
+                    return window.prevent_default();
+                }
                 let (left, follow) = (down.button == MouseButton::Left, down.modifiers);
                 if !left || follow.secondary(cx) {
                     edit(&presses, window, cx, |_| ());
@@ -458,7 +460,8 @@ impl NoteEditor {
         match (seat, area) {
             (None, Some(area)) => {
                 let column = super::v_flex().w_full();
-                column.child(area).child(reader).into_any_element()
+                let line = div().w_full().max_w(self.prose_measure).child(area);
+                column.child(line).child(reader).into_any_element()
             }
             (Some(seat), Some(area)) => reader.hole(seat, area, nested).into_any_element(),
             _ => reader.into_any_element(),

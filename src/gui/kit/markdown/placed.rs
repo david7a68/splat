@@ -99,6 +99,12 @@ impl Layout {
         self.slots.get(at)?.hole.then_some(at)
     }
 
+    /// The heights that the open block's row takes.
+    pub fn open_row(&self) -> Option<Range<Pixels>> {
+        let slot = self.hole()?;
+        Some(self.slots[slot].top..self.end(slot))
+    }
+
     fn slot_at(&self, rows: &[Row], at: usize) -> Option<usize> {
         self.of_row(rows::containing(rows, self.shown.drawn.clone(), at)?)
     }

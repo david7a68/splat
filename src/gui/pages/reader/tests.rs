@@ -521,6 +521,13 @@ fn a_figure_opens_full_size() {
     rewrite(&mut shell, &words, MAP, "The keep burned down.");
     shell.expect_no_target(FULL_SIZE, "the note has no picture now");
     assert!(shell.shows_text("The keep burned down."));
+    // The button of a small picture has room for a press, and the picture keeps its size.
+    let small = Art::new(16, 32);
+    small.draws(&mut shell, &["map"]);
+    rewrite(&mut shell, &words, "The keep burned down.", MAP);
+    shell.capture("reader-map__small__960x640");
+    let button = shell.expect_bounds("The keep", "the picture's button");
+    assert_eq!(button.size, gpui::size(MIN_TARGET, px(32.)));
 }
 
 #[test]

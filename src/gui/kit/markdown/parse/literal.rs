@@ -77,10 +77,12 @@ pub(super) fn blocks(
             out.push(Block::Blank(height), Some(source));
             continue;
         }
+        let heading = match segment.kind {
+            BlockKind::Heading(level) => HeadingLevel::try_from(level as usize).ok(),
+            _ => None,
+        };
         let ty = match segment.kind {
-            BlockKind::Heading(level) => {
-                HeadingLevel::try_from(level as usize).map_or(Type::Prose, heading_type)
-            }
+            BlockKind::Heading(_) => heading.map_or(Type::Prose, heading_type),
             BlockKind::Code | BlockKind::Table => Type::Mono,
             _ => Type::Prose,
         };
@@ -95,6 +97,7 @@ pub(super) fn blocks(
             task: task.map(|(done, _)| done),
             task_source: task.map(|(_, at)| at),
             words_at,
+            heading,
             size: ty.size_px(),
             fold,
             ..Paragraph::default()
