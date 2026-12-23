@@ -4,6 +4,7 @@ use super::{Book, EventTarget, FolderFault, Form, Sessions, View};
 use serde::{Deserialize, Serialize};
 use splat_content_ui::note_draft::Refused;
 use splat_content_ui::note_template::Date;
+use splat_content_ui::requests::Ask;
 use uuid::Uuid;
 
 /// The form in the UI state.
@@ -436,7 +437,7 @@ impl Sessions {
             return self.acts.refuse(why);
         }
         self.focus_notes = Some(super::note::NoteLine::Play);
-        self.asks.push(crate::requests::Ask::SessionsPage);
+        self.asks.push(Ask::SessionsPage);
     }
 
     pub fn gv_explicit_play(&mut self) -> Option<Uuid> {

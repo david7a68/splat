@@ -1548,7 +1548,7 @@ fn each_way_out_of_templates_leads_to_the_open_session() {
         let draft = app.sessions.editor_draft(true).unwrap();
         draft.body.as_str().contains("Rain{{number}}!")
     }));
-    shell.capture("templates-ways__field__960x640");
+    shell.capture("templates-ways__field__1200x800");
     // Another page keeps no Templates: Session is the note again.
     assert!(templates(&mut shell));
     shell.click_through(&["World", "Session"]);
