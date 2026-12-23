@@ -7,7 +7,9 @@ mod tests;
 use crate::gui::SplatRoot;
 use crate::gui::kit;
 use crate::gui::theme::{Density, FORM_WIDTH, L, READER_MEASURE, S, SCROLL_BAR_WIDTH, XL, XS};
-use gpui::{AnyElement, Context, Div, IntoElement, ParentElement, Styled, Window, div};
+use gpui::{
+    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
+};
 #[derive(Default)]
 pub struct State {
     archives: Option<archives::Cleanup>,
@@ -253,6 +255,8 @@ fn this_computer(root: &SplatRoot, cx: &Context<SplatRoot>) -> Div {
             root.can_leave_campaign();
             reload(root);
         }));
+    let words = reload_words(root);
+    let status = kit::help(words.clone()).id("settings-reload-status");
     kit::v_flex()
         .pl(S)
         .pt(L)
@@ -261,7 +265,7 @@ fn this_computer(root: &SplatRoot, cx: &Context<SplatRoot>) -> Div {
         .child(root.touchpad_control(cx))
         .child(kit::gap(S))
         .child(kit::button::line([reload]))
-        .child(kit::help(reload_words(root)))
+        .child(kit::named_target(status, gpui::Role::Status, words))
 }
 
 fn about(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
