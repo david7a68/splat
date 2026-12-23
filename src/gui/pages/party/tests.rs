@@ -903,7 +903,7 @@ fn sheet_entries_keep_their_owner_and_keyboard() {
 /// keyboard to the button that opens it.
 #[test]
 fn a_new_character_form_stands_still() {
-    crate::gui::harness::layouts("party-new-form", Seed::Campaign, |shell| {
+    let room = crate::gui::harness::layouts("party-new-form", Seed::Campaign, |shell| {
         shell.update_app(|app| {
             let _ = app.campaigns.link(None);
         });
@@ -931,7 +931,10 @@ fn a_new_character_form_stands_still() {
         assert_eq!(form(shell), place, "Discard empties the form");
         shell.click("Cancel");
         expect_form_closed(shell);
+        shell.size().height - place[2].bottom()
     });
+    assert!(room.minimum >= px(0.), "the numbers show at every size");
+    assert!(room.minimum < room.compact && room.compact < room.desktop);
 }
 
 /// A campaign with no D&D Beyond link has a party made by hand. `New character…` opens a

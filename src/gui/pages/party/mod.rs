@@ -39,7 +39,6 @@ pub struct State {
     measured: Memo<Stamp, Arc<Vec<Measured>>>,
     focus_name: bool,
     /// The keyboard goes back to `New character…` when the form closes.
-    add: Option<gpui::FocusHandle>,
     form_origin: kit::pane_step::Detour<()>,
     pub(crate) page: usize,
     pub(crate) search: sheet::Search,
@@ -369,8 +368,8 @@ pub(crate) fn render(
     let form = root.app.party.by_hand.form.as_ref();
     let form = form.is_some_and(|form| form.id().is_none());
     let page = root.focus.clone();
+    let add = kit::focus::own_handle(&"party-new-character".into(), window, cx);
     let state = &mut root.pages.party;
-    let add = state.add.get_or_insert_with(|| cx.focus_handle()).clone();
     if form {
         state.form_origin.stands_for(&add);
     }
