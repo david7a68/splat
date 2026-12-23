@@ -68,8 +68,8 @@ impl AddAction {
     }
 }
 
-/// A campaign as Splat held it, the other name that its file gives, and the file with its words.
-type NewName = (Campaign, String, (String, String));
+/// A campaign as Splat held it, the name that its file gives, and the file with its words.
+type NameRead = (Campaign, String, (String, String));
 
 #[derive(Default)]
 pub struct Campaigns {
@@ -85,7 +85,7 @@ pub struct Campaigns {
     held_manifests: std::cell::RefCell<HashMap<Uuid, (String, String)>>,
     names_due: bool,
     /// The files that are read for their names. A slow drive holds only its own campaign.
-    names: HashMap<Uuid, mpsc::Receiver<Option<NewName>>>,
+    names: HashMap<Uuid, mpsc::Receiver<Option<NameRead>>>,
     /// The campaign whose package choices are not saved.
     pub selection_draft: Option<Uuid>,
     owner: FormOwner,
@@ -815,7 +815,7 @@ impl Campaigns {
                     && !self.names.contains_key(&id)
                 {
                     let (campaign, file) = (campaign.clone(), file.clone());
-                    let read = ctx.background(move || other_name(campaign, &file));
+                    let read = ctx.background(move || name_in(campaign, &file));
                     self.names.insert(id, read);
                 }
             }
@@ -830,9 +830,12 @@ impl Campaigns {
         for (then, name, words) in found {
             let mut data = self.data.clone();
             // A save since then has read the file itself.
-            if let Some(campaign) = data.campaigns.iter_mut().find(|now| **now == then) {
+            let Some(campaign) = data.campaigns.iter_mut().find(|now| **now == then) else {
+                continue;
+            };
+            self.held_manifests.get_mut().insert(then.id, words);
+            if campaign.name != name {
                 campaign.name = name;
-                self.held_manifests.get_mut().insert(then.id, words);
                 self.replace_data(data);
             }
         }
@@ -1220,12 +1223,11 @@ fn links_to(campaign: &Campaign, remote_id: &str) -> bool {
         == Some(remote)
 }
 
-fn other_name(campaign: Campaign, file: &str) -> Option<NewName> {
+fn name_in(campaign: Campaign, file: &str) -> Option<NameRead> {
     let text = std::fs::read_to_string(campaign.path.join(file)).ok()?;
     let entry = splat::content::Entry::parse(file, &text).ok()?;
     let own = entry.kind == "campaign" && entry.id == campaign.id;
-    let words = (file.to_owned(), text);
-    (own && entry.name != campaign.name).then(|| (campaign, entry.name.clone(), words))
+    own.then(|| (campaign, entry.name.clone(), (file.to_owned(), text)))
 }
 
 fn discover_folder(path: &Path) -> Result<Option<Campaign>, String> {
@@ -1486,22 +1488,28 @@ mod tests {
         assert_eq!(campaigns.form_words().0, "Mine");
         assert!(campaigns.save_form().is_err());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), named("Fourth"));
-        // The copy that a repair writes holds the name too.
+        // The copy that a repair writes has the last words, also those that came after the name.
+        let more = named("Fourth") + "\nA storm comes.\n";
+        std::fs::write(&file, &more).unwrap();
+        assert_eq!(back(&mut campaigns), "Fourth, South");
         std::fs::remove_file(&file).unwrap();
         let north = campaigns.all()[0].clone();
         campaigns.write_campaign_again(&north).unwrap();
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), named("Fourth"));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), more);
 
-        // A save during the read has the last word, and a fault waits for the reload.
+        // A save during the read has the last word: the answer for North comes after it.
         std::fs::write(&file, named("Fifth")).unwrap();
-        campaigns.check_names();
-        campaigns.poll_names(&ctx);
-        campaigns.wait_for_names();
+        let late = name_in(north, "Campaign.md").expect("the name before the save");
+        let (send, answer) = mpsc::channel();
+        campaigns.names.insert(ids[0], answer);
         campaigns.reload_from_disk();
         campaigns.save_form().unwrap();
-        assert!(campaigns.reading_names(), "the answer still waits");
+        send.send(Some(late)).unwrap();
         campaigns.poll_names(&ctx);
         assert_eq!(campaigns.all()[0].name, "Mine");
+        let saved = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(campaigns.held_manifests.get_mut()[&ids[0]].1, saved);
+        // A fault waits for the reload.
         std::fs::remove_file(&file).unwrap();
         campaigns.reload_from_disk();
         std::fs::write(&file, named("Sixth")).unwrap();
