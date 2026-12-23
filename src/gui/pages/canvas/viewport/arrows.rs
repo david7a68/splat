@@ -312,18 +312,16 @@ fn stroke([a, p, q, b]: [P; 4], offset: P, tint: gpui::Hsla, head: bool, window:
     }
 }
 
-fn card_hit(layout: &geometry::Layout, card: &Card, at: P) -> bool {
-    let r = layout.rect(card);
-    r.contains(&at)
-        && (!matches!(card.content, Content::Group { .. })
-            || at.y < r.top() + Type::Strong.line_px() + XS * 2.
-            || !r.inset(S).contains(&at))
-}
-
 pub(super) fn card_at<'a>(layout: &geometry::Layout, cards: &'a [Card], at: P) -> Option<&'a Card> {
     cards
         .iter()
-        .filter(|card| card_hit(layout, card, at))
+        .filter(|card| {
+            card_hit(
+                layout.rect(card),
+                matches!(card.content, Content::Group { .. }),
+                at,
+            )
+        })
         .max_by_key(|card| !matches!(card.content, Content::Group { .. }))
 }
 

@@ -48,8 +48,8 @@ Save placements and visual connections in [JSON Canvas 1.0](https://jsoncanvas.o
 Each note card refers to a Markdown file by its exact campaign path. Its ID
 belongs to that placement. Draw the sizes, colours and positions from the file.
 A text card stores its own words. Keep its JSON until the DM edits it.
-Show groups, links, pictures and other file references as read-only items.
-Keep their original JSON on save, including unfamiliar fields. Name a missing
+The menu changes the colour of one item, including a group, link, picture
+or other file reference. Keep the rest of its JSON, including unfamiliar fields. Name a missing
 path and let the DM choose a replacement without losing the connections.
 Apply the [campaign file guarantees](../../AGENTS.md#data-integrity) to both
 files. Recovery never submits an action.

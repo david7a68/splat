@@ -53,16 +53,21 @@ pub enum Content {
 }
 
 /// Both cards and arrows take the six JSON Canvas colours or the author’s own RGB.
+pub const COLORS: [(&str, &str, &str); 6] = [
+    ("1", "Red", "fb464c"),
+    ("2", "Orange", "e9973f"),
+    ("3", "Yellow", "e0de71"),
+    ("4", "Green", "44cf6e"),
+    ("5", "Cyan", "53dfdd"),
+    ("6", "Purple", "a882ff"),
+];
+
 fn color(value: &str) -> Option<crate::design::Color> {
-    let hex = match value {
-        "1" => "fb464c",
-        "2" => "e9973f",
-        "3" => "e0de71",
-        "4" => "44cf6e",
-        "5" => "53dfdd",
-        "6" => "a882ff",
-        custom => custom.strip_prefix('#').filter(|rgb| rgb.len() == 6)?,
-    };
+    let hex = COLORS
+        .iter()
+        .find(|c| c.0 == value)
+        .map(|c| c.2)
+        .or_else(|| value.strip_prefix('#').filter(|rgb| rgb.len() == 6))?;
     u32::from_str_radix(hex, 16).ok().map(crate::design::Color)
 }
 
@@ -881,6 +886,21 @@ impl Board {
         self.card(id)
             .filter(|card| card.editable())
             .ok_or_else(|| "Choose a card on this canvas.".into())
+    }
+
+    pub fn set_color(&mut self, id: &str, code: Option<&str>) -> Result<(), String> {
+        let card = self.card(id).ok_or("Choose a card on this canvas.")?;
+        if card.color.as_deref() == code {
+            return Ok(());
+        }
+        self.change(("Changed", "change"), "card colour", |file| {
+            item(&mut file.nodes, id).edit(|node| match code {
+                Some(value) => node["color"] = value.into(),
+                None => {
+                    node.as_object_mut().unwrap().remove("color");
+                }
+            });
+        })
     }
 
     pub fn move_card(&mut self, id: &str, x: i32, y: i32) -> Result<(), String> {

@@ -926,21 +926,61 @@ fn seen(
     })
 }
 
+fn card_hit(r: Bounds<Pixels>, group: bool, at: Point<Pixels>) -> bool {
+    r.contains(&at)
+        && (!group
+            || at.y < r.top() + Type::Strong.line_px() + XS * 2.
+            || !r.inset(S).contains(&at))
+}
+
+fn colors_menu(
+    menu: ElementId,
+    card: &Card,
+    revision: Revision,
+    cx: &Context<SplatRoot>,
+) -> kit::LayerMenu {
+    let mut layer = kit::LayerMenu::new(menu);
+    let choices = crate::canvas::COLORS.map(|(code, name, _)| (Some(code), name));
+    for (code, name) in [(None, "No colour")].into_iter().chain(choices) {
+        let id = card.id.clone();
+        let click = seen(cx, revision, move |root| {
+            root.pages.canvas.change(|board| board.set_color(&id, code));
+        });
+        layer = layer.item(
+            kit::MenuItem::new(name)
+                .checked(card.color.as_deref() == code)
+                .on_click(click),
+        );
+    }
+    layer
+}
+
 fn with_menu(
     root: &mut SplatRoot,
     frame: Stateful<Div>,
     drawn: &Drawn<'_>,
     layout: &geometry::Layout,
-    origin: Point<Pixels>,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Stateful<Div> {
     let id = &drawn.card.id;
     let menu = named(&format!("menu-{:?}", layout.revision), id);
-    let (pointer, keys) = (menu.clone(), menu.clone());
+    let palette = named(&format!("colour-{:?}", layout.revision), id);
+    let pointer = if drawn.card.editable() {
+        menu.clone()
+    } else {
+        palette.clone()
+    };
+    let keys = pointer.clone();
+    let rect = drawn.rect;
+    let group = matches!(drawn.card.content, Content::Group { .. });
     let press = cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
         let state = root.pages.canvas.viewport();
-        state.menu_at = state.point(event.position) - origin;
+        let at = state.point(event.position);
+        if !card_hit(rect, group, at) {
+            return;
+        }
+        state.menu_at = at - rect.origin;
         kit::menu::open_popup(pointer.clone(), window, cx);
         cx.stop_propagation();
     });
@@ -951,9 +991,16 @@ fn with_menu(
             cx.stop_propagation();
         }
     });
+    let frame = frame
+        .on_mouse_down(MouseButton::Right, press)
+        .on_key_down(key);
+    let revision = layout.revision;
+    if kit::menu::is_open(&palette, window, cx) {
+        let layer = colors_menu(palette, drawn.card, revision, cx);
+        return frame.child(layer.at(root.pages.canvas.viewport().menu_at));
+    }
     let open = kit::menu::is_open(&menu, window, cx).then(|| {
         let at = root.pages.canvas.viewport().menu_at;
-        let revision = layout.revision;
         let actions = if drawn.card.note() {
             note_actions(root, drawn, revision, cx)
                 .into_iter()
@@ -993,7 +1040,10 @@ fn with_menu(
                 }
                 pull.search(root, None);
             }));
-        let actions = actions.into_iter().chain([linked]);
+        let color = kit::MenuItem::new("Card colour…").on_click(move |_, window, cx| {
+            kit::menu::open_popup(palette.clone(), window, cx);
+        });
+        let actions = actions.into_iter().chain([color, linked]);
         let mut seen = std::collections::HashMap::new();
         let arrows = super::board(root)
             .into_iter()
@@ -1015,8 +1065,7 @@ fn with_menu(
             });
         super::controls::card_menu(root, menu, id, revision, actions.chain(arrows), cx).at(at)
     });
-    let frame = frame.on_mouse_down(MouseButton::Right, press);
-    frame.on_key_down(key).children(open)
+    frame.children(open)
 }
 
 fn imported(
@@ -1108,11 +1157,7 @@ fn imported(
     };
     let frame = frame.on_key_down(card_keys(key, cx));
     let handle = named(if card.editable() { "header" } else { "import" }, id);
-    let focus = if choosing || card.editable() {
-        kit::focus::own_stop(&handle, window, cx)
-    } else {
-        kit::focus::own_handle(&handle, window, cx)
-    };
+    let focus = kit::focus::own_stop(&handle, window, cx);
     let state = root.pages.canvas.viewport();
     if state
         .keyboard
@@ -1181,13 +1226,16 @@ fn render_card(
         } else {
             tint.unwrap_or(c.hairline)
         });
+    if let Some(tint) = tint {
+        frame = frame.child(div().absolute().left_0().top_0().bottom_0().w(XS).bg(tint));
+    }
     if !matches!(card.content, Content::Group { .. }) {
         frame = frame.occlude();
     }
     let shown = || kit::reveal::reveal(kit::reveal::Align::Least);
-    if card.editable() && !connecting {
-        frame = with_menu(root, frame, &drawn, layout, rect.origin, window, cx);
-        if !drawn.editing {
+    if !connecting {
+        frame = with_menu(root, frame, &drawn, layout, window, cx);
+        if card.editable() && !drawn.editing {
             frame = draggable(frame, card, layout, cx);
         }
     }

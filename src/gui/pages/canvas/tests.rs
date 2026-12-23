@@ -607,7 +607,7 @@ fn obsidian_canvas_layout() {
                 json!({"id":"map","type":"file","file":"River.png","x":400,"y":48,"width":240,"height":160}),
                 json!({"id":"url","type":"link","url":"https://example.org/river","x":20,"y":168,"width":260,"height":64}),
                 json!({"id":"here","type":"file","file":"Setting.md","x":20,"y":268,"width":250,"height":60}),
-                json!({"id":"there","type":"file","file":"Powers/Verori.md","x":360,"y":268,"width":250,"height":60}),
+                json!({"id":"there","type":"file","file":"Powers/Verori.md","color":"6","x":360,"y":268,"width":250,"height":60}),
             ];
             for (text, x, y) in [
                 ("South bank", 0, 660),
@@ -645,6 +645,62 @@ fn obsidian_canvas_layout() {
             );
             let count = whole_targets("Canvas item ", area);
             let original = read(shell, BOARD);
+            let tide = "Canvas item The tide turns at midnight.";
+            shell.click(tide);
+            shell.press("shift-f10");
+            shell.click(Query::menu("Card colour…"));
+            for name in [
+                "No colour",
+                "Red",
+                "Orange",
+                "Yellow",
+                "Green",
+                "Cyan",
+                "Purple",
+            ] {
+                shell.expect_unclipped(Query::menu(name));
+            }
+            shell.press("end enter");
+            let purple = read(shell, BOARD);
+            let mut expected: serde_json::Value = serde_json::from_str(&original).unwrap();
+            expected["nodes"][1]["color"] = json!("6");
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&purple).unwrap(),
+                expected
+            );
+            assert_eq!(selected(shell).as_deref(), Some("tide"));
+            shell.capture_step("world-canvas-colour__selected");
+            shell.right_click(tide);
+            shell.click(Query::menu("Card colour…"));
+            shell.capture_step("world-canvas-colour__choices");
+            shell.click(Query::menu("No colour"));
+            assert!(board(shell).card("tide").unwrap().color.is_none());
+            shell.click("Undo change card colour");
+            assert_eq!(read(shell, BOARD), purple);
+            shell.press("ctrl-z");
+            assert_eq!(read(shell, BOARD), original, "restore the custom colour");
+            if shell.size() == gpui::size(px(960.), px(640.)) {
+                shell.right_click("River.png");
+                assert!(Query::menu("Remove from canvas").starting().is_none());
+                shell.click(Query::menu("Yellow"));
+                assert_eq!(
+                    board(shell).card("map").unwrap().color.as_deref(),
+                    Some("3")
+                );
+                shell.press("ctrl-z");
+                assert_eq!(read(shell, BOARD), original);
+                shell.press("ctrl-shift-z");
+                assert_eq!(
+                    board(shell).card("map").unwrap().color.as_deref(),
+                    Some("3")
+                );
+                shell.right_click("River.png");
+                write(shell, BOARD, &original);
+                shell.click(Query::menu("Green"));
+                shell.expect_contains("Low water.canvas changed");
+                assert_eq!(read(shell, BOARD), original);
+            }
+            shell.press("escape");
             let mut compact: serde_json::Value = serde_json::from_str(&original).unwrap();
             compact["nodes"].as_array_mut().unwrap().push(json!({
                 "id":"label","type":"text","text":"Low tide","x":290,"y":170,"width":120,"height":24
@@ -1064,7 +1120,8 @@ fn note_actions_at_both_card_sizes() {
                 }
                 let has = |name| Query::menu(name).starting().is_some();
                 assert!(
-                    has("Open in World") == present
+                    has("Card colour…")
+                        && has("Open in World") == present
                         && has("Insert link") == (session && present)
                         && has("Reconnect") != present
                         && has("Remove from canvas")
