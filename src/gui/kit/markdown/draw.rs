@@ -761,7 +761,7 @@ impl Draw {
                     .cursor_pointer()
                     .on_click(pressed(move |window, cx| press(window, cx)));
                 if draw.doc.in_row {
-                    element = kit::row_control(element);
+                    element = kit::link::in_row(element);
                 }
                 if let Some(presses) = editable {
                     let (presses, focus) = (presses.clone(), focus.clone());
@@ -777,6 +777,9 @@ impl Draw {
                 }
                 element = source::control(element, presses);
                 if let Some((to, _)) = &card {
+                    if let link_card::Subject::Link(destination) = to {
+                        element = kit::link::middle_click(element, destination.clone());
+                    }
                     element = link_card::hook(element, link_id.clone(), id, to.clone());
                 } else if let Some(tip) = follow::hint(&target) {
                     element = element.tooltip(kit::tooltip::tip(tip.into()));

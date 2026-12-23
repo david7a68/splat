@@ -182,7 +182,6 @@ pub(crate) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
     }
     let scroll = follow_place(root, &rows);
     let first = first_whole(&scroll);
-    let width = scroll.viewport_bounds().size.width;
     let marks = Marks::of(root);
     let keys = keys(root);
     let row_keys = keys.clone();
@@ -194,12 +193,8 @@ pub(crate) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         })
     };
     let list = keys.measured("timeline-list", "Events", root, &scroll, draw, cx);
-    // GPUI clears height hints when it first learns the width or the width changes.
     let follow = kit::on_prepaint(move |_, window, _| {
-        if scroll.viewport_bounds().size.width != width {
-            scroll.with_uniform_item_height(Density::Read.row());
-            kit::refresh_next_frame(window);
-        } else if first_whole(&scroll) != first {
+        if first_whole(&scroll) != first {
             kit::refresh_next_frame(window);
         }
     });
@@ -233,16 +228,20 @@ fn follow_place(root: &mut SplatRoot, rows: &Arc<Vec<usize>>) -> ListState {
     let events = root.app.timeline.events();
     let column = &mut root.pages.timeline.column;
     column.take_if(|(kept, _)| !Arc::ptr_eq(kept, rows));
+    let changed = column.is_none();
     let (_, scroll) = column.get_or_insert_with(|| {
-        root.pages.lists.rebuilt(&key);
         (
             rows.clone(),
-            ListState::new(rows.len(), gpui::ListAlignment::Top, px(0.)),
+            ListState::new_with_height_hint(
+                rows.len(),
+                gpui::ListAlignment::Top,
+                px(0.),
+                Some(Density::Read.row()),
+            ),
         )
     });
-    root.pages.lists.keep(&key, scroll, rows.len(), |row| {
-        Some(kit::RowKey::of(&events.get(*rows.get(row)?)?.id))
-    });
+    let order = rows.iter().map(|&at| kit::RowKey::of(&events[at].id));
+    root.pages.lists.measured(&key, scroll, changed, order);
     if let Some(target) = root.app.timeline_page.scroll_to.take()
         && let Ok(row) = rows.binary_search(&target)
     {
@@ -273,17 +272,7 @@ pub(super) fn delete_event(
         return;
     }
     if let Some(row) = row {
-        let next = row.min(rows.len() - 1);
-        if root
-            .pages
-            .timeline
-            .column
-            .as_ref()
-            .is_some_and(|(_, list)| list.logical_scroll_top().item_ix == row)
-        {
-            root.app.timeline_page.scroll_to = Some(rows[next]);
-        }
-        keys(root).set_active(root, next);
+        keys(root).set_active(root, row.min(rows.len() - 1));
     }
     super::focus_list(root, window, cx);
 }
@@ -383,7 +372,7 @@ fn preview(root: &SplatRoot, event: &Event) -> Option<AnyElement> {
 }
 
 fn control(link: kit::Link) -> gpui::Div {
-    kit::row_control(div().min_w_0().child(link))
+    kit::link::in_row(div().min_w_0().child(link))
 }
 
 fn row_element(

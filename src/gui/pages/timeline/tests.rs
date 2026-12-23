@@ -742,6 +742,40 @@ fn a_long_timeline_opens_at_its_end_and_keeps_its_place() {
     shell.click("Undo delete Stop 35");
     assert_eq!(self::ids(&mut shell), ids);
     shell.expect_unclipped(&row(&ids[35]));
+
+    shell.press("ctrl-s");
+    let path = file(&mut shell);
+    for filtered in [false, true] {
+        shell.update(super::close_details);
+        if filtered {
+            shell.type_in("Search the timeline", "Stop");
+        }
+        shell.update_and_notify(|root| root.app.timeline_page.scroll_to = Some(36));
+        let mut outside = events(&mut shell);
+        let next = outside[36].id.clone();
+        shell.click(&row(&next));
+        shell.update(super::close_details);
+        assert_eq!(
+            shell.read(|root| root.pages.timeline.last_list.as_ref().unwrap().1),
+            35
+        );
+        if filtered {
+            outside[35].title = "A different name".into();
+        } else {
+            outside.remove(35);
+        }
+        let text = crate::timeline::formats::render(&outside, &Default::default());
+        fs::write(&path, text).unwrap();
+        shell.advance_clock(Duration::from_secs(2));
+        shell.settle();
+        assert!(
+            events(&mut shell) == outside,
+            "Timeline read the outside edit"
+        );
+        shell.expect_unclipped(&row(&next));
+        shell.press("enter");
+        assert_eq!(selected(&mut shell), Some(next));
+    }
 }
 
 #[test]
@@ -752,7 +786,23 @@ fn a_key_in_a_long_list_costs_the_rows_on_screen() {
         shell.press("down");
         crate::gui::kit::key_list::take_visits();
         shell.press("down pagedown end up home");
-        crate::gui::kit::key_list::take_visits()
+        let visits = crate::gui::kit::key_list::take_visits();
+        let width = |shell: &mut Shell| {
+            shell.read(|root| {
+                let (_, list) = root.pages.timeline.column.as_ref().unwrap();
+                let view = list.viewport_bounds().size;
+                let total = list.max_offset_for_scrollbar().y + view.height;
+                assert!(
+                    total >= crate::gui::theme::MIN_TARGET * count as f32,
+                    "the bar covers the unseen rows"
+                );
+                view.width
+            })
+        };
+        let wide = width(&mut shell);
+        shell.press("enter");
+        assert!(width(&mut shell) < wide);
+        visits
     };
     let few = visits(5_000);
     assert!(few > 0);
@@ -818,6 +868,19 @@ fn the_result_opens_the_ended_fights_log() {
             .into_iter()
             .find(|event| event.run.is_some())
             .unwrap();
+        let other = shell.update_app(|app| {
+            let runs = app.encounters.saved_runs();
+            let old = runs
+                .iter()
+                .find(|run| run.encounter == "Old Mill Raid")
+                .unwrap();
+            let id = app.timeline.add(Kind::Encounter, None);
+            app.timeline.edit_event(&id, |event| {
+                event.title = old.encounter.clone();
+                event.run = old.id;
+            });
+            id
+        });
         shell.click(&row(&fight.id));
         let log = shell.expect_unclipped("Open the log");
         let rest = shell.expect_unclipped("Add long rest after fight");
@@ -828,7 +891,13 @@ fn the_result_opens_the_ended_fights_log() {
         shell.expect_words("Ended in round 1. Outcome: Party won.");
         shell.capture_step("timeline-log__entries");
         shell.scroll_into_view(NOTES);
-        (width, shell.expect_bounds(NOTES, "the notes").size.height)
+        let height = shell.expect_bounds(NOTES, "the notes").size.height;
+        shell.update(super::close_details);
+        shell.click(&row(&other));
+        shell.click("Open the log");
+        shell.expect_words("Ended in round 1. Outcome: Party fled.");
+        assert!(!shell.shows_text("Ended in round 1. Outcome: Party won."));
+        (width, height)
     });
     assert!(views.narrow.0 < views.desktop.0);
     assert!(views.compact.1 < views.full_4k.1);
@@ -1046,19 +1115,31 @@ fn the_timeline_at_each_window_size() {
         if shell.size().width == px(1920.) && shell.size().height == px(1080.) {
             let gate = events.last().unwrap();
             shell.click(&row(gate));
-            shell.click("Mara");
-            assert_eq!(shell.lookup_entry_name().as_deref(), Some("Mara"));
+            let ctrl = gpui::Modifiers {
+                control: true,
+                ..Default::default()
+            };
+            let title = shell
+                .text_bounds(|text| text == "A bargain at the docks")
+                .unwrap();
+            shell.click_at_with(title.center(), ctrl);
             assert_eq!(selected(shell).as_ref(), Some(gate));
-            shell.press("escape");
+            for (button, modifiers) in [
+                (gpui::MouseButton::Left, gpui::Modifiers::default()),
+                (gpui::MouseButton::Left, ctrl),
+                (gpui::MouseButton::Middle, gpui::Modifiers::default()),
+            ] {
+                let mara = shell.expect_unclipped("Mara").center();
+                assert!(!shell.lookup_open());
+                shell.button_at(mara, button, modifiers);
+                assert!(shell.lookup_open());
+                assert_eq!(shell.lookup_entry_name().as_deref(), Some("Mara"));
+                assert_eq!(selected(shell).as_ref(), Some(gate));
+                shell.press("escape");
+            }
             let place =
                 shell.expect_unclipped(&format!("id:timeline-place-{}", events[events.len() - 5]));
-            shell.click_at_with(
-                place.center(),
-                gpui::Modifiers {
-                    control: true,
-                    ..Default::default()
-                },
-            );
+            shell.click_at_with(place.center(), ctrl);
             assert_eq!(shell.lookup_entry_name().as_deref(), Some("Low Quay"));
             assert_eq!(selected(shell).as_ref(), Some(gate));
             shell.press("escape");

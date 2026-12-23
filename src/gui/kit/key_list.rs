@@ -921,15 +921,11 @@ impl<V: 'static> Keys<V> {
             let gesture = |object: &SharedString, key: RowAction| {
                 let (keys, entity, object) = (keys.clone(), entity.clone(), object.clone());
                 move |window: &mut Window, cx: &mut App| {
-                    entity
-                        .update(cx, |view, cx| {
-                            let handled = keys.command(view, key, Some(object.clone()), window, cx);
-                            if handled {
-                                cx.notify();
-                            }
-                            handled
-                        })
-                        .unwrap_or(false)
+                    let _ = entity.update(cx, |view, cx| {
+                        if keys.command(view, key, Some(object.clone()), window, cx) {
+                            cx.notify();
+                        }
+                    });
                 }
             };
             let mut end = super::h_flex().absolute().top_0().right_0().h_full();
@@ -984,10 +980,8 @@ impl<V: 'static> Keys<V> {
                 })
                 // Ctrl+click is the row's beside, before the row's own press hears it.
                 .capture_any_mouse_down(move |event, window, cx| {
-                    if event.button == gpui::MouseButton::Left
-                        && event.modifiers.secondary(cx)
-                        && held(window, cx)
-                    {
+                    if event.button == gpui::MouseButton::Left && event.modifiers.secondary(cx) {
+                        held(window, cx);
                         cx.stop_propagation();
                     }
                 });
