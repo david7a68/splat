@@ -3,6 +3,7 @@
 use super::{ContentIndex, Item};
 use crate::library::presentation;
 use crate::world::Go;
+use crate::world::lines::{Kind, lines, visible};
 use serde_yaml_ng::Value;
 use uuid::Uuid;
 
@@ -196,25 +197,19 @@ impl Facts {
         let entry = &item.entry;
         let creature = entry.fields.get("splat_creature");
         if let Some(spell) = entry.spell() {
-            let words = crate::note_editor::comments::without_comments(spell.description);
             return Self {
-                line: shorten(words.trim().lines().next().unwrap_or_default()),
+                line: spell_line(spell.description),
                 ..Self::for_spell(
                     String::new(),
                     crate::library::reader::SpellDisplay::new(&spell, item.is_builtin()),
                 )
             };
         }
-        let magic = entry.fields.get("splat_item");
         let (kind, facts) = if let Some(creature) = creature.filter(|_| entry.kind == "creature") {
             ("Creature".to_owned(), creature_facts(entry, creature))
-        } else if let Some(magic) = magic {
-            let kind = if magic.get("rarity").is_some() {
-                "Magic item"
-            } else {
-                "Item"
-            };
-            (kind.to_owned(), item_facts(magic))
+        } else if let Some(item) = crate::library::reader::item_summary(entry) {
+            let kind = Some(item.identity).filter(|words| !words.is_empty());
+            (kind.unwrap_or_else(|| "Item".to_owned()), item.facts)
         } else if item.in_world() {
             (
                 crate::world::type_label(&crate::world::world_type(entry)),
@@ -228,15 +223,14 @@ impl Facts {
         Facts {
             kind,
             facts,
-            line: first_line(item),
+            line: shorten(&first_words(item)),
             ..Self::default()
         }
     }
 }
 
 fn shown(value: Option<&Value>) -> Option<String> {
-    let value = value.filter(|value| !crate::library::reader::blank(value))?;
-    Some(crate::library::reader::display_value(value))
+    crate::library::reader::shown(value?)
 }
 
 fn stat(entry: &splat::content::Entry, name: &str) -> Option<String> {
@@ -265,30 +259,82 @@ fn creature_facts(entry: &splat::content::Entry, creature: &Value) -> Vec<(Strin
     .collect()
 }
 
-fn item_facts(item: &Value) -> Vec<(String, String)> {
-    let kind = shown(item.get("weapon_category")).or_else(|| shown(item.get("category")));
-    [("Kind", kind), ("Rarity", shown(item.get("rarity")))]
-        .into_iter()
-        .filter_map(|(label, value)| Some((label.to_owned(), presentation::book_case(&value?))))
-        .collect()
+/// The second line of a result that has no match in its text: an item's or a creature's facts, else
+/// the first line of the words. A sheet's own HP is not in its note, so a sheet gives its words.
+pub(super) fn result_line(item: &Item) -> String {
+    let entry = &item.entry;
+    if let Some(spell) = entry.spell() {
+        return spell_line(spell.description);
+    }
+    let creature = entry.fields.get("splat_creature");
+    let creature = creature.filter(|_| entry.fields.get("splat_external").is_none());
+    let mut words = Vec::new();
+    let facts = if let Some(item) = crate::library::reader::item_summary(entry) {
+        words.push(item.identity);
+        item.facts
+    } else if let Some(creature) = creature.filter(|_| entry.kind == "creature") {
+        creature_facts(entry, creature)
+    } else {
+        Vec::new()
+    };
+    let facts = facts.into_iter().filter(|(label, _)| label != "CR");
+    words.extend(facts.map(|(label, value)| format!("{label} {value}")));
+    words.retain(|words| !words.is_empty());
+    match words.is_empty() {
+        true => shorten(&first_words(item)),
+        false => words.join(" · "),
+    }
 }
 
-fn first_line(item: &Item) -> String {
+/// The first words in the section of the heading with this number. The outline gives the text
+/// between its headings, so no heading can be part of the words. A heading in a quote or an item
+/// is not in the outline and has no section.
+pub(super) fn line_under(item: &Item, heading: usize) -> Option<String> {
+    let body = crate::world::edit::editor_body(&item.entry.body, &item.entry.name);
+    let outline = crate::note_draft::headings::headings(body);
+    outline.as_slice().get(heading)?;
+    let shown = visible(body);
+    let all = &outline.as_slice()[heading..];
+    let end = outline.section_end(heading);
+    let inside = all.iter().take_while(|own| own.lines.start < end);
+    inside.enumerate().find_map(|(at, own)| {
+        let next = all.get(at + 1).map_or(body.len(), |next| next.lines.start);
+        let words = lines(&shown[own.lines.end..next], "", &Default::default());
+        let first = words.iter().find(|line| line.kind != Kind::Heading)?;
+        Some(shorten(&first.words()))
+    })
+}
+
+/// The first words of a session note or an event that the line of its facts does not say.
+pub(super) fn written_line(note: &super::Written) -> String {
+    let lines = lines(&note.text, &note.title, &Default::default());
+    let mut lines = lines.iter().filter(|line| line.kind != Kind::Heading);
+    lines
+        .find(|line| !note.says(&line.words()))
+        .map(|line| shorten(&line.words()))
+        .unwrap_or_default()
+}
+
+fn spell_line(description: &str) -> String {
+    let words = crate::note_editor::comments::without_comments(description);
+    shorten(words.trim().lines().next().unwrap_or_default())
+}
+
+/// The first words of an entry that a reader sees.
+pub fn first_words(item: &Item) -> String {
     let summary = item.summary();
-    let body = splat::content::generated::searched_body(&item.entry);
-    let line = if summary.is_empty() {
-        body.lines()
-            .map(|line| line.trim().trim_end_matches('\\').trim())
-            .find(|line| {
-                !line.is_empty()
-                    && !line.starts_with(['#', '|', '>', '!', '<', '-', '*', '%', '`'])
-                    && !presentation::hidden_provenance_line(line)
-            })
-            .unwrap_or_default()
-    } else {
-        summary.lines().next().unwrap_or_default()
-    };
-    shorten(line)
+    if !summary.is_empty() {
+        return summary.lines().next().unwrap_or_default().to_owned();
+    }
+    let body = crate::body_search::visible_body(&item.entry);
+    let lines = body.lines();
+    let mut lines = lines.map(|line| line.trim().trim_end_matches('\\').trim());
+    let words = lines.find(|line| {
+        !line.is_empty()
+            && !line.starts_with(['#', '|', '>', '!', '<', '-', '*', '%', '`'])
+            && !presentation::hidden_provenance_line(line)
+    });
+    words.unwrap_or_default().to_owned()
 }
 
 fn shorten(line: &str) -> String {

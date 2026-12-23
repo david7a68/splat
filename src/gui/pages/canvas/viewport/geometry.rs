@@ -3,7 +3,7 @@
 use super::{CARD_HEIGHT, CARD_WIDTH};
 use crate::canvas::{Board, Card, Content, Edge};
 use crate::design::memo::Revision;
-use crate::gui::theme::{self, S};
+use crate::gui::theme::{self, S, Type, TypeFace};
 use gpui::{Bounds, Pixels, Point, ScrollHandle, Size, point, px, size};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -304,8 +304,21 @@ impl Layout {
     }
 
     pub fn picker(&self, view: Rect, position: Option<(i32, i32)>) -> (Rect, bool) {
+        self.overlay(view, position, (CARD_WIDTH, CARD_HEIGHT))
+    }
+
+    pub fn overlay(
+        &self,
+        view: Rect,
+        position: Option<(i32, i32)>,
+        (width, height): (i32, i32),
+    ) -> (Rect, bool) {
         let room = view.inset(S);
-        let card = size(px(CARD_WIDTH as f32), px(CARD_HEIGHT as f32));
+        let inset = (S + theme::FOCUS_WIDTH) * 2.;
+        let card = size(
+            px(width as f32).max(inset + theme::MIN_TARGET + theme::SCROLL_BAR_WIDTH),
+            px(height as f32).max(inset + Type::Body.line_px()),
+        );
         let size = card.min(&room.size).max(&Size::default());
         let last = room.bottom_right() - size.into();
         let place =

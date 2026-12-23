@@ -1,5 +1,5 @@
 //! The parts of an entry's text: facts, prose and headings, planned once and drawn in order.
-use super::parts::{detail, identity, item};
+use super::parts::{detail, identity, item, stat_detail};
 use super::stat_block::{Prose, Spells, draw_prose};
 use super::{LibraryWidth, Out, prose_text};
 use crate::design::reader::human_label;
@@ -20,7 +20,6 @@ pub(super) enum Part {
     Facts(Vec<(String, String)>),
     Heading(SharedString),
     Prose(SharedString),
-    Spell(reader::SpellDisplay),
     Sections(SharedString),
     Rules(Prose),
 }
@@ -29,7 +28,6 @@ impl Part {
     fn prose(&self) -> Option<&str> {
         match self {
             Self::Prose(text) | Self::Sections(text) => Some(text),
-            Self::Spell(spell) => Some(&spell.description),
             _ => None,
         }
     }
@@ -101,10 +99,6 @@ pub(super) fn library_columns(parts: &mut Vec<Part>, three: bool) -> LibraryWidt
     for to in splits.into_iter().chain([length]) {
         let text = words[from..to].trim_end().to_owned();
         columns.push(match &parts[at] {
-            Part::Spell(spell) if from == 0 => Part::Spell(reader::SpellDisplay {
-                description: text.into(),
-                ..spell.clone()
-            }),
             Part::Sections(_) => Part::Sections(text.into()),
             _ => Part::Prose(text.into()),
         });
@@ -152,23 +146,28 @@ pub(super) fn plan(
         .map(|body| presentation::reading_sections(body, ""));
     let sections = clean.as_deref().unwrap_or(sections);
     if let Some(entry) = entry {
-        if let Some(summary) = reader::item_summary_parts(entry) {
-            if !summary.identity.is_empty() {
-                parts.push(Part::Identity(summary.identity.into()));
+        let casting = entry.fields.get("splat_spell");
+        let head = match reader::item_summary(entry) {
+            Some(item) => Some((item.identity, item.facts)),
+            None => casting.map(|casting| {
+                let identity = reader::spell_identity(casting);
+                (identity, reader::spell_facts(casting))
+            }),
+        };
+        if let Some((identity, facts)) = head {
+            if !identity.is_empty() {
+                parts.push(Part::Identity(identity.into()));
             }
-            parts.push(Part::Facts(summary.facts));
-            parts.push(Part::Facts(summary.details));
+            parts.push(Part::Facts(facts));
         }
         let (facts, completion) = reader::preparation_parts(entry);
         parts.push(Part::Facts(facts));
         parts.extend(completion.map(|mode| Part::Facts(vec![("Completion".into(), mode)])));
     }
-    let mut spell = entry
-        .and_then(Entry::spell)
-        .map(|spell| Part::Spell(reader::SpellDisplay::new(&spell, builtin)));
-    if !sections.iter().any(|s| is_description(&s.title)) {
-        parts.extend(spell.take());
-    }
+    let mut description = entry.and_then(Entry::spell).map(|spell| {
+        let words = reader::SpellDisplay::new(&spell, builtin).description;
+        Part::Prose(SharedString::from(words))
+    });
     let mut run = String::new();
     let flush = |parts: &mut Vec<Part>, run: &mut String| {
         if !run.is_empty() {
@@ -177,10 +176,10 @@ pub(super) fn plan(
     };
     for section in sections {
         if is_description(&section.title)
-            && let Some(display) = spell.take()
+            && let Some(words) = description.take()
         {
             flush(&mut parts, &mut run);
-            parts.push(display);
+            parts.push(words);
             continue;
         }
         let source = section.title == "Source text";
@@ -225,10 +224,14 @@ pub(super) fn draw(
             Part::Identity(words) => out.push(identity(words.clone())),
             Part::Facts(rows) if rows.is_empty() => {}
             Part::Facts(rows) => {
-                let rows: Vec<_> = rows
-                    .iter()
-                    .map(|(label, value)| detail(label, value.clone(), out.window))
-                    .collect();
+                let rows = rows.iter().map(|(label, value)| {
+                    let color = match label.as_str() {
+                        "Classes" => colors().muted,
+                        _ => colors().text,
+                    };
+                    stat_detail(label, value.clone(), color, out.window)
+                });
+                let rows: Vec<_> = rows.collect();
                 out.push(kit::v_flex().pb(S).children(rows));
             }
             Part::Heading(title) => {
@@ -236,16 +239,6 @@ pub(super) fn draw(
                 out.section_heading(title.clone(), at_top && out.items.len() == start);
             }
             Part::Prose(text) => out.prose(text),
-            Part::Spell(spell) => {
-                let id = out.next_id("spell");
-                let (facts, document) = kit::spell::parts(id, spell);
-                if !spell.facts.is_empty() {
-                    out.push(facts.pb(S));
-                }
-                if !spell.description.is_empty() {
-                    out.items.push(out.document_of(document));
-                }
-            }
             Part::Sections(text) => out.sections(text),
             Part::Rules(prose) => draw_prose(out, prose, &mut spells),
         }

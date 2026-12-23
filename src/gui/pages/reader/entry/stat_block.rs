@@ -4,7 +4,7 @@ use super::parts::{self, detail_row, heavy_rule, identity, item, stat_detail};
 use super::{Out, combat};
 use crate::design::signed;
 use crate::gui::kit;
-use crate::gui::kit::{WithTooltip as _, action_tile};
+use crate::gui::kit::action_tile;
 use crate::gui::theme::{Density, L, S, Type, TypeExt, XL, XS, colors};
 use crate::library::creature::{self, ABILITIES, ABILITY_CELLS, DETAILS, SAVE_CELL, stat, value};
 use crate::library::spells::{self, Resolved, SpellLine, SpellTile};
@@ -214,8 +214,8 @@ fn action(out: &mut Out<'_>, paragraph: &str, action: &Action) {
         let row = row
             .cursor_pointer()
             .hover(|s| s.bg(c.hover))
-            .when(view.armed, kit::selected_look)
-            .with_tooltip(view.tip.join("\n"));
+            .when(view.armed, kit::selected_look);
+        let row = kit::tooltip::above(row, view.tip.join("\n"));
         let row = kit::roll_link::bind(row, id.clone(), ask, None, rolls::inspired(&ctx));
         let row = out.keyboard(&id.to_string()).on(row, &name);
         kit::named_target(row, gpui::Role::Button, name.clone())
@@ -510,7 +510,7 @@ fn cell(width: f32, text: &str, role: Type, color: gpui::Hsla) -> AnyElement {
 fn link_cell(out: &Out<'_>, width: f32, text: &str, link: &RollLink) -> AnyElement {
     let id = format!("dice-{}", link.destination());
     let keyboard = out.keyboard(&id);
-    let name = format!("{} {text}", rolls::link_label(link));
+    let name = rolls::number_name(link, text);
     let number = kit::RollNumber::new(
         out.child(id),
         text.to_owned(),
@@ -523,6 +523,18 @@ fn link_cell(out: &Out<'_>, width: f32, text: &str, link: &RollLink) -> AnyEleme
     .w(px(width))
     .h(ABILITY_ROW);
     keyboard.on(number, &name).into_any_element()
+}
+
+fn ability_head(saves: bool) -> gpui::Div {
+    let [label, score, modifier] = ABILITY_CELLS;
+    let head = |words, width| {
+        let words = kit::text(Type::Label, colors().muted, words).whitespace_nowrap();
+        kit::flex_row().w(px(width)).justify_end().child(words)
+    };
+    kit::flex_row()
+        .gap(XS)
+        .child(head("MOD", label + score + modifier + f32::from(XS) * 2.))
+        .children(saves.then(|| head("SAVE", SAVE_CELL)))
 }
 
 fn ability_row(out: &Out<'_>, entry: &Entry, ability: &str) -> AnyElement {
@@ -543,9 +555,8 @@ fn ability_row(out: &Out<'_>, entry: &Entry, ability: &str) -> AnyElement {
         row = row.child(cell(modifier_cell, "—", Type::Stat, c.muted));
     }
     if let Some(bonus) = stat(entry, &format!("save_{ability}")) {
-        let save = format!("Save {}", signed(bonus));
         let link = RollLink::d20(D20::Save, bonus, name);
-        row = row.child(link_cell(out, SAVE_CELL, &save, &link));
+        row = row.child(link_cell(out, SAVE_CELL, &signed(bonus), &link));
     }
     kit::find::line(row)
 }
@@ -604,7 +615,10 @@ fn vitals(out: &mut Out<'_>, entry: &Entry) {
 pub(super) fn abilities(out: &Out<'_>, entry: &Entry) -> Option<AnyElement> {
     ABILITIES.iter().find(|a| stat(entry, a).is_some())?;
     let halves = ABILITIES.chunks(3).map(|half| {
-        kit::v_flex().children(half.iter().map(|ability| ability_row(out, entry, ability)))
+        let saves = |ability: &&str| stat(entry, &format!("save_{ability}")).is_some();
+        kit::v_flex()
+            .child(ability_head(half.iter().any(saves)))
+            .children(half.iter().map(|ability| ability_row(out, entry, ability)))
     });
     let table = kit::flex_row().flex_wrap().gap_x(XL).children(halves);
     Some(out.measured(item(table)))
