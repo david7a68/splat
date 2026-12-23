@@ -6,7 +6,7 @@ use splat::content::{
     uses::link_spans,
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap, HashSet},
     ops::Range,
     path::{Path, PathBuf},
 };
@@ -41,6 +41,20 @@ impl LinkReport {
 
     pub fn words(&self) -> String {
         self.details().collect::<Vec<_>>().join(" ")
+    }
+
+    /// The first file that stays, and how many more.
+    pub(crate) fn short(&self) -> Option<String> {
+        let first = self.details().next()?;
+        Some(match self.len() - 1 {
+            0 => first,
+            more => format!("{first} {more} more."),
+        })
+    }
+
+    /// A line for each file, when the short words name only one of them.
+    pub(crate) fn list(&self) -> Option<String> {
+        (self.len() > 1).then(|| self.details().collect::<Vec<_>>().join("\n"))
     }
 }
 
@@ -261,6 +275,12 @@ impl PlannedEdits {
         Some(self.changes.remove(at).1)
     }
 
+    /// This file already has the words that it must have.
+    pub(crate) fn done(&mut self, path: &str) {
+        self.changes.retain(|(file, _)| file.path != path);
+        self.kept.retain(|kept| kept.path != path);
+    }
+
     pub(crate) fn include(
         &mut self,
         root: &Path,
@@ -439,6 +459,35 @@ impl LinkEdits {
 
     pub(crate) fn paths(&self) -> impl Iterator<Item = &str> {
         self.written.iter().map(|file| file.path.as_str())
+    }
+
+    /// Gives each file that is as this act left it its exact words back. `back` holds the edits
+    /// of the links as they are now. They stay in it for the files of this act that changed since.
+    /// A file that this act did not write keeps its links, and `stays` says so.
+    pub(crate) fn restore(&self, back: &mut PlannedEdits, stays: &str) {
+        let mut changed = HashMap::new();
+        let mut restored = HashSet::new();
+        for file in &self.written {
+            let path = under(&file.root, &file.path);
+            match file_act::restore_entry(&file.undo, &file.root, path) {
+                Ok(()) => _ = restored.insert(&*file.path),
+                Err(reason) => _ = changed.insert(&*file.path, reason),
+            }
+        }
+        back.kept
+            .retain(|kept| !restored.contains(&*kept.path) && !self.report.kept.contains(kept));
+        for (file, after) in std::mem::take(&mut back.changes) {
+            if changed.remove(&*file.path).is_some() {
+                back.changes.push((file, after));
+            } else if !restored.contains(&*file.path) {
+                back.keep(&file.path, stays.to_owned());
+            }
+        }
+        for file in self.written.iter().filter(|file| file.undo.path().exists()) {
+            if let Some(reason) = changed.remove(&*file.path) {
+                back.keep(&file.path, reason);
+            }
+        }
     }
 
     pub fn undo(&self) -> Result<(Vec<PathBuf>, LinkReport), LinkReport> {

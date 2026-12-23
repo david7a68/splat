@@ -147,11 +147,15 @@ impl Desk {
     }
 
     fn undo_file(&mut self) -> Result<(), String> {
-        let act = self
-            .files
-            .acts
-            .newest_first()
-            .find(|act| act.undo.is_some());
+        self.undo_file_act("Undo")
+    }
+
+    /// Presses the newest Undo of a file act whose label starts with these words.
+    fn undo_file_act(&mut self, label: &str) -> Result<(), String> {
+        let act = self.files.acts.newest_first().find(|act| {
+            let undo = act.undo.as_ref();
+            undo.is_some_and(|words| words.starts_with(label))
+        });
         let id = act.ok_or("No Undo.")?.id;
         design::acts::undo(&mut self.files, |files| &mut files.acts, id);
         let mut left = self.files.acts.newest_first().filter(|act| act.id == id);
@@ -1714,6 +1718,84 @@ fn a_timeline_that_would_not_read_with_the_new_name_stays() {
         desk.read(book),
         words.replace("[[Hob]]", "[[Rook, the Red]]")
     );
+}
+
+/// Another rename, an outside edit and a new link came since. The Undo takes back its own links.
+#[test]
+fn an_undo_of_a_rename_keeps_what_came_since_in_the_same_files() {
+    let book = "---\ntimeline_version: 3\n---\n- Travel: [[Hob]] meets [[Ash]] ^road\n";
+    let early = "[[Rook]] is a name for later.\n";
+    let map = "Canvases/Map.canvas";
+    let board = |file: &str, x: u8| {
+        format!(
+            r#"{{"nodes":[{{"id":"a","type":"file","file":"{file}","x":{x},"y":0,"width":9,"height":9}}],"edges":[]}}"#
+        )
+    };
+    for note in [&*hob(), "Keeps the gate.\n"] {
+        let mut desk = Desk::new(&[
+            (HOB, note),
+            ("NPCs/Ash.md", "Alone.\n"),
+            ("Sessions/Timeline.md", book),
+            ("Early.md", early),
+            ("Quay.md", "Ask [[Hob|him]] or `[[Rook]]`.\n"),
+            ("Same.md", "[[Hob]]\r\n"),
+            ("Cut.md", "Old [[Hob]].\n"),
+            ("Gone.md", "Old [[Hob]].\n"),
+            (map, &board(HOB, 1)),
+        ]);
+        let id = desk.note(HOB).id;
+        desk.rename(HOB, "Rook", false).unwrap();
+        desk.load();
+        desk.rename("NPCs/Ash.md", "Elm", false).unwrap();
+        desk.put(
+            "Quay.md",
+            "Rain. Ask [[Rook|him]] or `[[Rook]]`, by [here](NPCs/Rook.md).\n",
+        );
+        desk.put("Cut.md", "Old.\n");
+        desk.put(map, &board("NPCs/Rook.md", 5));
+        fs::remove_file(desk.dir.path().join("Gone.md")).unwrap();
+        desk.put("Plain.md", "---\nguide: Rook\n---\n");
+        desk.load();
+        desk.undo_file_act("Undo rename Rook").unwrap();
+        assert_eq!(
+            (desk.read(HOB), desk.exists("NPCs/Rook.md")),
+            (note.into(), false)
+        );
+        assert_eq!(
+            desk.read("Sessions/Timeline.md"),
+            book.replace("[[Ash]]", "[[Elm]]")
+        );
+        assert_eq!(
+            desk.read("Quay.md"),
+            "Rain. Ask [[Hob|him]] or `[[Rook]]`, by [here](NPCs/Hob.md).\n"
+        );
+        assert_eq!(desk.read(map), board(HOB, 5), "the card moved since");
+        assert_eq!(desk.read("Same.md"), "[[Hob]]\r\n");
+        assert_eq!(
+            (desk.read("Early.md"), desk.read("Cut.md")),
+            (early.into(), "Old.\n".into())
+        );
+        assert!(!desk.exists("Gone.md"));
+        // The words about the files that stay are on the note that came back, also after a reload.
+        desk.load();
+        let act = desk.files.acts.newest_first().next().unwrap();
+        assert!(
+            desk.files.shows_act(&act.object, Some(id), false),
+            "{}",
+            act.words
+        );
+        let kept = desk.kept_files();
+        assert_eq!(kept.len(), 3, "{kept:?}");
+        for part in [
+            "Kept Cut.md: ",
+            "Kept Early.md: It still links to Rook.",
+            "Kept Plain.md: ",
+        ] {
+            assert!(kept.iter().any(|line| line.starts_with(part)), "{kept:?}");
+        }
+        assert!(desk.undo_file_act("Undo rename Elm").is_ok());
+        assert_eq!(desk.read("Sessions/Timeline.md"), book);
+    }
 }
 
 #[test]

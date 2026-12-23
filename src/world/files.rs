@@ -3,7 +3,7 @@
 use super::{file_fault::read_note, *};
 use crate::{
     design::Acts,
-    link_rename::{self, Follows, LinkEdits, Linking, Place, PlannedEdits, Renames},
+    link_rename::{self, Follows, LinkEdits, LinkReport, Linking, Place, PlannedEdits, Renames},
     lookup::{Changed, GeneratedCard, NoteFile, RelativeLink},
 };
 use splat::content::{
@@ -640,11 +640,6 @@ impl Files {
         writable(&campaign.path, &note.path)?;
         let at = note.current(index)?;
         let target = Target::of(&index.items[at].entry, index);
-        let file = sessions_folder(campaign, index).join(timeline::FILE);
-        if retitle.is_some() && target.placed(&file, Some(&note.name)) {
-            let file = timeline::FILE;
-            return Err(format!("{file} links to this note. Remove the link first."));
-        }
         let (before, after, edits) = plan_move(campaign, index, at, to, retitle)?;
         let writes: Vec<_> = edits.paths().collect();
         target.settled(&self.texts, index, campaign.id, &writes)?;
@@ -653,6 +648,7 @@ impl Files {
         let moved = Moved {
             from: note.path.clone(),
             to: to.to_owned(),
+            name: note.name.clone(),
             retitled: retitle.is_some(),
             links: edits.write(),
             before,
@@ -679,21 +675,27 @@ impl Files {
         } else {
             "Undo rename file".to_owned()
         };
-        let kept: Vec<_> = moved.links.report.details().collect();
-        let list = (kept.len() > 1).then(|| kept.join("\n"));
-        let (words, kept) = (moved.words(), object.clone());
+        let list = moved.links.report.list();
+        let (words, now) = (moved.words(), object.clone());
         self.acts.done(object, words, label, move |files| {
             let campaign = files.campaign.clone().ok_or("Open the campaign first.")?;
             let index = files.index.as_ref().ok_or("Open the campaign first.")?;
             let index = index.checked()?;
-            let left = moved.undo(&files.texts, &campaign, &index, [id, from])?;
+            let report = moved.undo(&files.texts, &campaign, &index, [id, from])?;
             files.moved_files(&campaign, &moved);
             files.went.push(Went::Moved { from: id, to: from });
-            if let Some(words) = left {
-                files.acts.say(&kept, words);
+            // The file at the new name is gone, and that must not end the words about the Undo.
+            files.watch.forget(&now);
+            if let Some(words) = report.short() {
+                files.acts.say(Self::object(&campaign, from), words);
+                files.offer_list(report.list());
             }
             Ok(())
         });
+        self.offer_list(list);
+    }
+
+    fn offer_list(&mut self, list: Option<String>) {
         if let Some(list) = list {
             self.acts.offer("Copy file list", move |files| {
                 files.copy = Some(list.clone())
@@ -714,6 +716,8 @@ impl Files {
 struct Moved {
     from: String,
     to: String,
+    /// The name of the note before.
+    name: String,
     before: String,
     after: String,
     retitled: bool,
@@ -738,28 +742,28 @@ impl Moved {
             let boards = design::count(boards, "canvas", "canvases");
             words.push_str(&format!(" Updated {boards}."));
         }
-        if let Some(first) = self.links.report.details().next() {
-            words.push_str(&format!(" {first}"));
-        }
-        if self.links.report.len() > 1 {
-            words.push_str(&format!(" {} more.", self.links.report.len() - 1));
+        if let Some(kept) = self.links.report.short() {
+            words.push_str(&format!(" {kept}"));
         }
         words
     }
 
-    /// Moves the file back, then gives each linking file its words back. The answer names the
-    /// files that keep the new name.
+    /// Moves the file back, then gives each linking file its words back. In a file that changed
+    /// since, only the links go back, as in a rename to the old name. The answer names the files
+    /// that keep the new name.
     fn undo(
         &self,
         texts: &texts::Texts,
         campaign: &Campaign,
         index: &ContentIndex,
         [now, before]: [Uuid; 2],
-    ) -> Result<Option<String>, String> {
+    ) -> Result<LinkReport, String> {
         let at = index
             .at_file(now, &self.to)
             .ok_or_else(|| batch::Refusal::Changed.words(Path::new(&self.to)))?;
         let target = Target::of(&index.items[at].entry, index);
+        let (_, mut back) = plan_links(campaign, index, at, (&self.from, &self.name), false)?;
+        back.done(&self.from);
         let writes: Vec<_> = self.links.paths().collect();
         target.settled(texts, index, campaign.id, &writes)?;
         move_retitled(
@@ -769,11 +773,10 @@ impl Moved {
             &self.after,
             &self.before,
         )?;
-        let report = match self.links.undo() {
-            Ok((_, report)) | Err(report) => report,
-        };
+        let stays = format!("It still links to {}.", path_and_stem(&self.to).1);
+        self.links.restore(&mut back, &stays);
         texts.moved(campaign, Some(before), &self.from);
-        Ok((report.len() > 0).then(|| report.words()))
+        Ok(back.write().report)
     }
 }
 
@@ -785,16 +788,49 @@ fn plan_move(
     to: &str,
     retitle: Option<bool>,
 ) -> Result<(String, String, PlannedEdits), String> {
+    let item = &index.items[at];
+    let name = match item.is_note() || retitle.is_some() {
+        true => path_and_stem(to).1,
+        false => &item.entry.name,
+    };
+    let (before, mut edits) = plan_links(campaign, index, at, (to, name), retitle.is_some())?;
+    let own = edits.take_after(&campaign.path, to);
+    let mut after = own.unwrap_or_else(|| before.clone());
+    if let Some(keep_alias) = retitle {
+        after = retitled(&after, item, name, to)?;
+        if keep_alias {
+            after = fields::keep_alias(&after, &item.entry.name)?;
+        }
+    }
+    Ok((before, after, edits))
+}
+
+/// The words of the note, and the edits of each link to it when it gets this path and name. A file
+/// that names the note without a link refuses the act, or keeps the name and is in the result.
+fn plan_links(
+    campaign: &Campaign,
+    index: &ContentIndex,
+    at: usize,
+    (to, name): (&str, &str),
+    refuse: bool,
+) -> Result<(String, PlannedEdits), String> {
     let entry = &index.items[at].entry;
     let from = entry.path.as_str();
+    let renamed = entry.name != name;
+    let sessions = sessions_folder(campaign, index);
+    let book = sessions.join(timeline::FILE);
+    let placed = renamed && Target::of(entry, index).placed(&book, Some(&entry.name));
+    if placed && refuse {
+        let file = timeline::FILE;
+        return Err(format!("{file} links to this note. Remove the link first."));
+    }
     let changed =
         |path: &str| format!("{path} changed while the files were checked. Nothing was renamed.");
     let before = index.read_as_seen(from)?.ok_or_else(|| changed(from))?;
     let (old_stem, new_stem) = (path_and_stem(from).1, path_and_stem(to).1);
-    let renamed = index.items[at].is_note() || retitle.is_some();
     let links = NoteLinks {
         now: index,
-        then: index.after_move(at, to, if renamed { new_stem } else { &entry.name }),
+        then: index.after_move(at, to, name),
         at,
         from,
         to,
@@ -836,12 +872,12 @@ fn plan_move(
                 _ => links.names_in_properties(value),
             })
         });
-        if in_properties && retitle.is_some() {
+        if in_properties && refuse {
             return Err(format!(
                 "{path} uses {old_stem} as a name. Change it to [[{old_stem}]] before renaming the note."
             ));
         }
-        if in_properties && index.items[at].is_note() {
+        if in_properties && renamed {
             edits.keep(path, format!(
                 "Its properties name {old_stem} without a link. Change them to {new_stem} in Obsidian."
             ));
@@ -867,7 +903,6 @@ fn plan_move(
             text,
         });
     }
-    let sessions = sessions_folder(campaign, index);
     outside_notes(campaign, &sessions, &mut linking, &mut edits);
     linking.push(Linking {
         root: campaign.path.clone(),
@@ -876,16 +911,15 @@ fn plan_move(
     });
     edits.plan(linking, renames);
     plan_timeline(campaign, &sessions, renames, &mut edits);
-    canvas::plan(&campaign.path, (from, to, entry.id), renames, &mut edits);
-    let own = edits.take_after(&campaign.path, to);
-    let mut after = own.unwrap_or_else(|| before.clone());
-    if let Some(keep_alias) = retitle {
-        after = retitled(&after, &index.items[at], new_stem, to)?;
-        if keep_alias {
-            after = fields::keep_alias(&after, &entry.name)?;
-        }
+    if placed {
+        let why = format!(
+            "An event has the place {} without a link. Change it to {name}.",
+            entry.name
+        );
+        edits.keep(&indexed_path(&campaign.path, &book), why);
     }
-    Ok((before, after, edits))
+    canvas::plan(&campaign.path, (from, to, entry.id), renames, &mut edits);
+    Ok((before, edits))
 }
 
 fn retitled(text: &str, item: &Item, name: &str, to: &str) -> Result<String, String> {
