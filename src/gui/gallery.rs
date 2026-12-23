@@ -146,8 +146,8 @@ impl<V: Host> kit::PickerSource<V> for Fights {
         keys.iter()
             .copied()
             .map(|key| {
-                // A folder distinguishes these fights. For a number after the title,
-                // use Detail::Numbered so a long name cannot hide the number.
+                // These fights have a path detail. For a folder or number that is
+                // part of the title, use Detail::Suffix so a long title cannot hide it.
                 let (words, detail) = fight(key);
                 kit::PickerRow {
                     key,

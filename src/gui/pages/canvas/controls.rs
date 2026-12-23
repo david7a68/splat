@@ -19,26 +19,41 @@ pub(super) struct Cards {
     rows: Vec<kit::PickerRow<String>>,
 }
 
-fn list_names(root: &SplatRoot, cards: &[&Card]) -> Vec<(String, Option<usize>)> {
+fn list_names(root: &SplatRoot, cards: &[&Card]) -> Vec<(String, String)> {
+    let index = root.app.lookup.index();
+    let mut names = Vec::with_capacity(cards.len());
     let mut groups = HashMap::<String, Vec<usize>>::new();
     for (at, card) in cards.iter().enumerate() {
-        let title = super::card_title(&root.app, card);
+        let note = index.as_ref().zip(super::resolve(&root.app, card));
+        let title = note.map_or_else(
+            || card.caption(),
+            |(index, at)| index.items[at].entry.name.as_str(),
+        );
+        let folder = note.and_then(|(index, at)| index.shared_folder(at));
         let name = match (&card.content, title.trim()) {
             (Content::Group { .. }, "") => "Unnamed group",
             (Content::Text(words), _) if words.trim().is_empty() => "Empty card",
             (_, "") => "Empty card",
             (_, name) => name,
         };
-        groups.entry(name.to_owned()).or_default().push(at);
-    }
-    let mut names = vec![Default::default(); cards.len()];
-    for (name, group) in &groups {
-        if let [at] = group[..] {
-            names[at] = (name.clone(), None);
+        let end = folder.map_or_else(String::new, |folder| format!("({folder})"));
+        let full = if end.is_empty() {
+            name.to_owned()
         } else {
+            format!("{name} {end}")
+        };
+        groups.entry(full).or_default().push(at);
+        names.push((name.to_owned(), end));
+    }
+    for (name, group) in &groups {
+        if group.len() > 1 {
             let numbers = (1..).filter(|n| !groups.contains_key(&format!("{name} {n}")));
             for (&at, numbered) in group.iter().zip(numbers) {
-                names[at] = (name.clone(), Some(numbered));
+                let end = &mut names[at].1;
+                if !end.is_empty() {
+                    end.push(' ');
+                }
+                end.push_str(&numbered.to_string());
             }
         }
     }
@@ -56,15 +71,16 @@ fn index_cards(root: &mut SplatRoot) {
     cards.sort_by_key(|card| (card.y, card.x));
     let mut rows = Vec::with_capacity(cards.len());
     let names = list_names(root, &cards);
-    let choices = ChoiceList::new(cards.into_iter().zip(names).map(|(card, (name, number))| {
+    let choices = ChoiceList::new(cards.into_iter().zip(names).map(|(card, (name, end))| {
         use kit::picker::Detail;
         let kind = super::note::card_type(root, &card.id);
         let row = kit::PickerRow {
             key: card.id.clone(),
             words: name.into(),
-            detail: match number {
-                Some(n) => Some(Detail::Numbered(n, kind.clone().map(Into::into))),
-                None => kind.clone().map(|words| Detail::Words(words.into())),
+            detail: if end.is_empty() {
+                kind.clone().map(|words| Detail::Words(words.into()))
+            } else {
+                Some(Detail::Suffix(end.into(), kind.clone().map(Into::into)))
             },
         };
         let words = format!(

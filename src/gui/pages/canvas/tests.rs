@@ -745,6 +745,53 @@ fn obsidian_canvas_layout() {
                     assert_eq!(selected(shell).as_deref(), Some("right"));
                 }
             }
+            doc["nodes"].as_array_mut().unwrap().truncate(1);
+            let report = "Reports from the lighthouse on the northern shore of the island";
+            for folder in ["West", "East"] {
+                let file = format!("{folder}/{report}.md");
+                write(shell, &file, "The light is out.");
+                doc["nodes"].as_array_mut().unwrap().push(json!({
+                    "id":folder,"type":"file","file":file,"x":0,"y":800,"width":180,"height":100
+                }));
+            }
+            write(shell, BOARD, &doc.to_string());
+            shell.reload_index(None);
+            shell.focus_window_again();
+            for arrow in [false, true] {
+                if arrow {
+                    shell.click("Card Setting");
+                    shell.press("a");
+                    shell.type_text("Reports");
+                } else {
+                    shell.click("Find a card");
+                }
+                for folder in ["West", "East"] {
+                    let suffix = format!("({folder})");
+                    let row = shell.expect_unclipped(&format!("{report} {suffix}"));
+                    let mut part = |words: &str| {
+                        shell.expect_text(Query::child(
+                            "canvas-cards",
+                            format!("row:{folder:?}"),
+                            words,
+                        ))
+                    };
+                    let name = part(report);
+                    let end = part(&suffix);
+                    assert!(
+                        name.size.width > px(24.)
+                            && name.right() <= end.left()
+                            && row.contains(&end.center())
+                            && end.size.width >= px(36.)
+                            && end.right() <= row.right()
+                    );
+                }
+                if arrow {
+                    shell.capture_step("world-canvas-obsidian__folders");
+                    shell.press("escape escape");
+                } else {
+                    shell.press("escape");
+                }
+            }
             write(shell, BOARD, &imported);
             shell.focus_window_again();
             board(shell).add("Tiny.md", None, 60000, 0, 60, 60).unwrap();

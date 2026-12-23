@@ -88,10 +88,10 @@ pub struct PickerRow<K> {
 }
 
 impl<K> PickerRow<K> {
-    /// Include the number in the searchable and accessible name.
+    /// Include the suffix in the searchable and accessible name.
     pub fn title(&self) -> String {
         match &self.detail {
-            Some(Detail::Numbered(n, _)) => format!("{} {n}", self.words),
+            Some(Detail::Suffix(end, _)) => format!("{} {end}", self.words),
             _ => self.words.to_string(),
         }
     }
@@ -232,14 +232,14 @@ where
 pub enum Detail {
     Words(SharedString),
     Path(SharedString),
-    /// The number belongs to the title. Keep it visible when the title is cut.
-    Numbered(usize, Option<SharedString>),
+    /// The suffix distinguishes equal titles. Keep it visible when the title is cut.
+    Suffix(SharedString, Option<SharedString>),
 }
 
 impl Detail {
     fn shown(&self, words: &str) -> Option<SharedString> {
         Some(match self {
-            Self::Numbered(_, words) => words.clone()?,
+            Self::Suffix(_, words) => words.clone()?,
             Self::Words(detail) => detail.clone(),
             Self::Path(path) => match crate::design::layout::picker_folder(path, words) {
                 Some(folder) => SharedString::from(folder.to_owned()),
@@ -849,20 +849,24 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         };
         let checked = self.choices.start.as_ref() == Some(&choice);
         let mut title = super::text::one_line(Type::Body, c.text, words.clone());
-        if let Some(Detail::Numbered(number, _)) = &row.detail {
+        if let Some(Detail::Suffix(end, _)) = &row.detail {
             title = flex_row()
                 .items_baseline()
                 .min_w_0()
                 .gap(XS)
                 .child(title.min_w_0())
-                .child(super::text::one_line(Type::Body, c.text, number.to_string()).flex_none());
+                .child(
+                    super::text::one_line(Type::Body, c.text, end.clone())
+                        .flex_none()
+                        .max_w(gpui::relative(0.75)),
+                );
         }
         let detail = row.detail.and_then(|detail| {
             let shown = detail.shown(&words)?;
             name.push_str(" · ");
             name.push_str(&shown);
             let line = match detail {
-                Detail::Words(_) | Detail::Numbered(..) => {
+                Detail::Words(_) | Detail::Suffix(..) => {
                     super::text::one_line(Type::Small, c.muted, shown)
                 }
                 Detail::Path(_) => super::text::path_line(Type::Small, c.muted, shown),
