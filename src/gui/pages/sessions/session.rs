@@ -72,9 +72,9 @@ pub(super) fn render(
     let aside = shown && !stacked;
     let offset = if aside { left_width + L } else { px(0.) };
     let available = width - offset;
-    let spare = (available - LIST_MEASURE - L).min(LIST_MEASURE);
+    let spare = available - LIST_MEASURE - L;
     let beside = expanded && !paired && !canvas && spare >= READER_MEASURE;
-    let start = offset + if beside { spare + L } else { px(0.) };
+    let start = offset + if beside { READER_MEASURE + L } else { px(0.) };
     let edge = width - start;
     let last = with_plan(root, |sessions, _, book, plan| {
         sessions.gv_last_time(book, plan)
@@ -86,8 +86,8 @@ pub(super) fn render(
             sessions.gv_plan_count(book, plan, index.as_deref())
         })
         .unwrap_or_default();
-        kit::FoldHeading::new("draft-events", "Plan", expanded)
-            .child(kit::text::group_label("Plan", count))
+        kit::FoldHeading::new("draft-events", "Events", expanded)
+            .child(kit::text::group_label("Events", count))
             .on_toggle(cx.listener(move |root, _, _, cx| {
                 if temporary_list && !expanded {
                     root.app.sessions.gv_hide_panel();
@@ -112,7 +112,7 @@ pub(super) fn render(
         .child(super::form::metadata(root, date, cx));
     let top = kit::v_flex().flex_none().w_full().child(toolbar);
     let content_width = if stacked { edge } else { left_width - S };
-    let plan_width = if beside { spare } else { edge };
+    let plan_width = if beside { READER_MEASURE } else { edge };
     let columns = super::Columns {
         first: if aside { content_width } else { plan_width },
         draft: start..width,
@@ -148,7 +148,7 @@ pub(super) fn render(
     if beside {
         body = body.child(
             kit::v_flex()
-                .w(spare)
+                .w(READER_MEASURE)
                 .flex_none()
                 .h_full()
                 .relative()

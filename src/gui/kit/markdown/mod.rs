@@ -26,7 +26,7 @@ pub use jump::{Landing, PaneJump};
 pub(crate) use keys::KeyReader;
 pub use parse::SectionLook;
 pub(crate) use parse::{heading_type, relative_note};
-pub(crate) use previews::{Preview, PreviewContent, Previews, Visual};
+pub(crate) use previews::{AtEnd, DrawnTask, Preview, PreviewContent, Previews, TaskEnd, Visual};
 pub(crate) use roll::{ADD_TO_ROLL_TABLES, ROLL_RESULT, TABLE, YOUR_ROLL};
 #[cfg(test)]
 pub(crate) use tests::*;
@@ -333,11 +333,6 @@ impl Markdown {
     pub fn skills(mut self) -> Self {
         self.entries = true;
         self.fields()
-    }
-
-    pub fn row_words(mut self, muted: bool) -> Self {
-        self.mode = Mode::Row { muted };
-        self.full_width()
     }
 
     pub(super) fn prose_width(mut self, width: Pixels) -> Self {
@@ -688,8 +683,7 @@ impl Markdown {
                 previews: key.previews.as_ref(),
             },
         );
-        let selectable =
-            self.view.is_reader() && !matches!(self.mode, Mode::Row { .. } | Mode::Card);
+        let selectable = self.view.is_reader() && self.mode != Mode::Card;
         kept.update(cx, |kept, _| {
             let heights = height_keys(&prepared.rows, &prepared.blocks, &prepared.source);
             kept.heights.borrow_mut().carry(heights);
@@ -1051,7 +1045,7 @@ impl RenderOnce for Markdown {
             }),
             spacing: match self.mode {
                 Mode::Dense => px(3.0),
-                Mode::Row { .. } | Mode::Tile => px(0.0),
+                Mode::Tile => px(0.0),
                 Mode::Reader | Mode::Compact | Mode::Card => LINE_GAP,
             },
             prose_measure: self.measure.filter(|_| self.wide_tables),

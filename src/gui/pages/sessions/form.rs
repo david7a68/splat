@@ -96,7 +96,7 @@ pub(super) fn metadata(
         let date = input(&id.to_string(), FormField::Date, "Date", words, cx)
             .placeholder("YYYY-MM-DD")
             .focus_selected(focus.is_some());
-        return controls(cx).w(L * 9.).child(date).into_any_element();
+        return controls(cx).w(L * 8.).child(date).into_any_element();
     }
     let date = kit::Button::quiet("session-date", date)
         .density(theme::Density::Read)

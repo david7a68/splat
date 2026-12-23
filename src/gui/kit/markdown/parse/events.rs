@@ -129,7 +129,7 @@ impl<'a> Events<'a, '_> {
                     self.out.push(self.piece(at..range.end));
                 }
             }
-            Event::Code(_) | Event::InlineHtml(_) if whole => {}
+            Event::Code(_) | Event::InlineHtml(_) | Event::Start(Tag::Link { .. }) if whole => {}
             _ if whole && !written => {}
             event => self.out.push((event, range)),
         }
