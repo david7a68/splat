@@ -5,7 +5,7 @@ use crate::canvas::{Board, Card, Content, Edge};
 use crate::design::memo::Revision;
 use crate::gui::theme::{self, S};
 use gpui::{Bounds, Pixels, Point, ScrollHandle, Size, point, px, size};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 type Rect = Bounds<Pixels>;
@@ -20,10 +20,13 @@ pub(super) struct Layout {
     pub extent: Size<Pixels>,
     pub scale: f32,
     pub room: Size<Pixels>,
-    shift: Point<Pixels>,
+    pub shift: Point<Pixels>,
+    pub routes: Rc<std::cell::OnceCell<super::arrows::Tree>>,
     grid: Rc<Grid>,
     #[cfg(test)]
     pub examined: std::cell::Cell<usize>,
+    #[cfg(test)]
+    pub arrow_checks: std::cell::Cell<usize>,
 }
 
 struct Grid {
@@ -72,9 +75,7 @@ impl Grid {
             layout.cards.entry(cell).or_default().push(at);
         }
         for (at, edge) in board.edges().iter().enumerate() {
-            for id in BTreeSet::from([&edge.from, &edge.to]) {
-                layout.edges.entry(id.clone()).or_default().push(at);
-            }
+            layout.edges.entry(edge.from.clone()).or_default().push(at);
         }
         layout
     }
@@ -105,10 +106,16 @@ impl Layout {
         };
         let scale = previous.map_or(1., |old| old.scale);
         let mut layout = Self {
+            routes: previous
+                .filter(|old| old.revision == board.revision())
+                .map(|old| old.routes.clone())
+                .unwrap_or_default(),
             grid,
             revision: board.revision(),
             #[cfg(test)]
             examined: Default::default(),
+            #[cfg(test)]
+            arrow_checks: Default::default(),
             room,
             scale,
             shift: Point::default(),
@@ -123,6 +130,9 @@ impl Layout {
     }
 
     pub fn place(&mut self, origin: Point<Pixels>, scale: f32, scroll: &ScrollHandle) {
+        if self.scale != scale {
+            self.routes = Default::default();
+        }
         self.scale = scale;
         let margin = point(S, S);
         let spread = self.grid.spread;
@@ -321,7 +331,7 @@ impl Layout {
         view: Rect,
         front: Option<&str>,
         slide: Option<super::Slide>,
-    ) -> (Vec<Card>, Vec<(Rect, Rect)>) {
+    ) -> Vec<Card> {
         // Groups never move with a note. Keep only the visible ones, in file order.
         let mut order: Vec<_> = self
             .grid
@@ -349,53 +359,24 @@ impl Layout {
             }
             card
         };
-        let cards: Vec<_> = order
+        order
             .into_iter()
             .map(|at| shown(&board.cards()[at]))
             .filter(|card| front != Some(&card.id) && self.rect(card).intersects(&view))
             .chain(front.and_then(|id| board.card(id)).map(shown))
-            .collect();
-        let edges = cards
-            .iter()
-            .filter_map(|card| self.grid.edges.get(&card.id))
-            .flatten();
-        let lines = edges.collect::<BTreeSet<_>>().into_iter().filter_map(|at| {
-            let edge = &board.edges()[*at];
-            Some((
-                self.rect(&shown(board.card(&edge.from)?)),
-                self.rect(&shown(board.card(&edge.to)?)),
-            ))
-        });
-        let lines = lines.collect();
-        (cards, lines)
+            .collect()
     }
 
-    pub fn outgoing<'a>(&'a self, board: &'a Board, id: &'a str) -> impl Iterator<Item = &'a Edge> {
-        let edges = self
-            .grid
+    pub fn outgoing<'a>(
+        &'a self,
+        board: &'a Board,
+        id: &'a str,
+    ) -> impl Iterator<Item = (usize, &'a Edge)> {
+        self.grid
             .edges
             .get(id)
             .into_iter()
             .flatten()
-            .map(|at| &board.edges()[*at]);
-        edges.filter(move |edge| edge.from == id)
+            .map(|at| (*at, &board.edges()[*at]))
     }
-}
-
-pub(super) fn arrow(path: &mut gpui::PathBuilder, from: Rect, to: Rect) {
-    let delta = to.center() - from.center();
-    let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
-    let (width, height) = (f32::from(to.size.width), f32::from(to.size.height));
-    let inset = (width / dx.abs()).min(height / dy.abs()) / 2.;
-    if inset >= 1. {
-        return;
-    }
-    let tip = to.center() - delta * inset;
-    let back = delta * (f32::from(theme::S) / dx.hypot(dy));
-    let wing = point(-back.y, back.x) * 0.6;
-    path.move_to(from.center());
-    path.line_to(tip);
-    path.move_to(tip - back + wing);
-    path.line_to(tip);
-    path.line_to(tip - back - wing);
 }

@@ -1914,7 +1914,7 @@ under the pointer. Enter on the title gives the keyboard to the editor, and **Do
 title. The card owns its place and its arrows. World owns the words. **Open in World** opens that exact file,
 and Back returns to the card. Show **Insert link** only beside the session draft.
 
-**JSON Canvas.** Draw each item at its saved position and size. If the fields and arrows leave fewer
+**JSON Canvas.** Draw each item at its saved position and size. If the fields leave fewer
 than four lines for the editor, or a file card is narrow, show its title and open it in World on Enter.
 Keep all note and arrow actions in the menu at every size, including **Reconnect** for a missing
 note and **Insert link** beside a session draft. Larger cards also show shortcuts. Draw groups behind
@@ -1928,7 +1928,7 @@ space. Holding a card within 40 px of an edge scrolls the board. Shift+click add
 from the selection. Shift+drag on empty space selects the note cards the box touches. Ctrl+A selects all
 note cards. A drag, an arrow key or Delete acts on the whole selection with one Undo. Save a move on
 release and cancel on Escape or a release outside the canvas.
-Tab moves the focus ring between titles. Press Space to select a focused card. Delete, A and movement
+Tab visits each card and then the arrows that leave it. Press Space to select a focused card. Delete, A and movement
 keys require the selected title to have the keyboard. Arrows move the card. Shift+arrows move it five
 steps. A draws an arrow and Delete removes the card. Ctrl+Alt+arrows go to the next card. Shift+F10
 opens the menu. Holding an arrow key previews the move and releasing it saves the move.
@@ -1946,16 +1946,25 @@ A card whose file is gone says `Check the note path` with **Reconnect**. When a 
 write its name in that search and wait for the DM to choose. Never find a card by its title alone: two files can
 share a name.
 
-**Arrows.** **Draw arrow** becomes **Cancel**, and the next card is the target. A press on **Draw arrow** with
-the keyboard opens the list of cards. Put the form for the optional label near the target, inside the visible
-canvas. List a card's arrows at its foot, each with its label, target, **Edit label** and **Remove arrow**. A
-press on one goes to the target. When the label changed in the file, say so and keep the DM's words for the next
-save.
+**Arrows.** A small bar beside the selection holds **Draw arrow** and **Remove from canvas**. Keep it
+in view when the card is partly outside. For several cards, show the removal count at the group.
+**Draw arrow** becomes **Cancel**. A line follows the pointer until the DM chooses a target. A on
+the selected title or the keyboard on **Draw arrow** opens the card list. Escape or a click on empty
+space cancels. Put the optional label field near the target. Keep typed words if the file changes.
+Say when the arrow is gone, or show the new label before a second save.
+
+Draw a curve from the sides in the file, or the facing sides, in the file colour or muted ink. Use the
+accent for the selected arrow, the one under the pointer and the arrows of selected cards. Separate
+parallel arrows. Centre the label on the curve in Small at every zoom, including Fit. When the curve
+is shorter than the label and arrowhead together, show the label only on hover or selection.
+Every arrow has a 24 px target, even without a label. Click the line or press Space to select it.
+Double-click or Enter edits the label. The bar and menu also offer **Go to target** and **Remove arrow**.
+Delete removes the selected arrow. Escape closes the field, then clears the selection.
 
 **Move around.** Keep one position and zoom per open board, shared by World and Session. Only a pan, zoom
 or deliberate jump moves the view. **Cards**, a link, Ctrl+Alt+arrows and Back or Forward go to a card.
 Opening the other page goes to the selected card with the least movement needed.
-When the selected title is out of view, its name beside the actions goes back to it. Show a newly added
+When the selected title is out of view, the return button in the bar goes back to it. Show a newly added
 card if it is wholly outside the view. Leave the board still for a drop, an edit, Escape, Undo and a
 change on disk. At the edge, bring the open editor inside the view. Keep the other cards in place.
 

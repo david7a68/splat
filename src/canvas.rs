@@ -52,19 +52,23 @@ pub enum Content {
     Other(String),
 }
 
+/// Both cards and arrows take the six JSON Canvas colours or the author’s own RGB.
+fn color(value: &str) -> Option<crate::design::Color> {
+    let hex = match value {
+        "1" => "fb464c",
+        "2" => "e9973f",
+        "3" => "e0de71",
+        "4" => "44cf6e",
+        "5" => "53dfdd",
+        "6" => "a882ff",
+        custom => custom.strip_prefix('#').filter(|rgb| rgb.len() == 6)?,
+    };
+    u32::from_str_radix(hex, 16).ok().map(crate::design::Color)
+}
+
 impl Card {
-    /// The six JSON Canvas preset colours and the author’s own RGB values are document data.
     pub fn color(&self) -> Option<crate::design::Color> {
-        let hex = match self.color.as_deref()? {
-            "1" => "fb464c",
-            "2" => "e9973f",
-            "3" => "e0de71",
-            "4" => "44cf6e",
-            "5" => "53dfdd",
-            "6" => "a882ff",
-            custom => custom.strip_prefix('#').filter(|rgb| rgb.len() == 6)?,
-        };
-        u32::from_str_radix(hex, 16).ok().map(crate::design::Color)
+        color(self.color.as_deref()?)
     }
 
     pub fn note(&self) -> bool {
@@ -93,6 +97,27 @@ pub struct Edge {
     pub to: String,
     #[serde(default, deserialize_with = "optional")]
     pub label: String,
+    #[serde(default, rename = "fromSide", deserialize_with = "optional")]
+    pub from_side: Option<Side>,
+    #[serde(default, rename = "toSide", deserialize_with = "optional")]
+    pub to_side: Option<Side>,
+    #[serde(default, deserialize_with = "optional")]
+    color: Option<String>,
+}
+
+impl Edge {
+    pub fn color(&self) -> Option<crate::design::Color> {
+        color(self.color.as_deref()?)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Side {
+    Left,
+    Right,
+    Top,
+    Bottom,
 }
 
 /// Bad optional metadata stays in the source and does not prevent reading the card.
