@@ -14,7 +14,7 @@ use std::{rc::Rc, sync::Arc};
 
 pub(super) const SEARCH_HINT: &str = "Search name or text…";
 
-fn scope_menu(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> impl IntoElement + use<> {
+pub(super) fn scope_menu(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> kit::Dropdown<Scope> {
     let (choices, group) = root.app.library.scope_choices(&root.app.campaigns);
     let scope = root.app.library.view.scope;
     let label = |scope| choices.iter().find(|(choice, ..)| *choice == scope);
@@ -79,33 +79,55 @@ fn section_row(
         )
 }
 
-fn browse_controls(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> impl IntoElement + use<> {
+/// The sections of a page that has no room for their column. `count` stands after the chosen one.
+fn section_menu(
+    root: &SplatRoot,
+    count: Option<usize>,
+    cx: &mut Context<SplatRoot>,
+) -> Option<impl IntoElement + use<>> {
     let library = &root.app.library;
-    let sections: Vec<_> = Section::GROUPS
-        .iter()
-        .flat_map(|(_, sections)| sections.iter().copied())
-        .filter(|section| library.count(*section) > 0)
-        .map(|section| (section, section.label().to_owned()))
-        .collect();
+    let about = about(library).map(|(label, mark)| {
+        let mark = mark.map(|(icon, _)| format!("{icon} ")).unwrap_or_default();
+        (None, mark + &label)
+    });
+    let sections = Section::GROUPS.iter().flat_map(|(_, sections)| *sections);
+    let sections = sections.filter(|section| library.count(**section) > 0);
+    let sections = sections.map(|section| (Some(*section), section.label().to_owned()));
+    let choices: Vec<_> = about.into_iter().chain(sections).collect();
+    if choices.is_empty() {
+        return None;
+    }
     let chosen = (!library.about_open()).then_some(library.view.section);
-    let part = |least| div().flex_1().min_w(least);
-    kit::flex_row()
-        .flex_wrap()
-        .gap_x(S)
-        .gap_y(XS)
-        .pb(XS)
-        .child(part(super::SCOPE_WIDTH).child(scope_menu(root, cx)))
-        .when(!sections.is_empty(), |line| {
-            line.child(
-                part(px(110.0)).child(
-                    kit::Dropdown::keyed("library-section", "Section", sections, chosen)
-                        .placeholder("Section")
-                        .on_select(kit::on_edit(cx, |root, section: &Section| {
-                            root.app.library.choose_section(*section);
-                        })),
-                ),
-            )
-        })
+    let menu = kit::Dropdown::keyed("library-section", "Section", choices, Some(chosen))
+        .placeholder("Section")
+        .small()
+        .one_line();
+    let menu = match (chosen, count) {
+        (Some(section), Some(count)) => {
+            let count = crate::design::grouped_number(count);
+            menu.trigger_label(chosen, format!("{} {count}", section.label()))
+        }
+        _ => menu,
+    };
+    let choose = kit::on_edit(cx, |root, section: &Option<Section>| match section {
+        Some(section) => root.app.library.choose_section(*section),
+        None => {
+            root.app.library.open_about();
+        }
+    });
+    Some(div().flex_1().min_w_0().child(menu.on_select(choose)))
+}
+
+/// The details of the package that the list shows, and the mark of their fault.
+fn about(library: &Library) -> Option<(String, Option<(&'static str, gpui::Hsla)>)> {
+    let (at, loaded) = (library.about()?, library.loaded.as_ref()?);
+    let (note, c) = (&loaded.notes[at], colors().result);
+    let mark = match &note.error {
+        Some(_) if !note.manifest_gone => Some((icons::ERROR, c.error)),
+        None if !loaded.has_problem(at) => None,
+        _ => Some((icons::WARN, c.warning)),
+    };
+    Some((format!("About {}", note.owner.source()), mark))
 }
 
 pub(super) fn sections_column(
@@ -113,20 +135,13 @@ pub(super) fn sections_column(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let sections = sections_list(root, true, window, cx);
-    let column = kit::scroll_column("library-sections", sections);
-    kit::v_flex()
-        .size_full()
-        .gap(XS)
-        .child(div().pr(SCROLL_BAR_WIDTH).child(scope_menu(root, cx)))
-        .child(div().flex_1().min_h_0().child(column))
-        .into_any_element()
+    let sections = sections_list(root, window, cx);
+    kit::scroll_column("library-sections", sections).into_any_element()
 }
 
 /// The sections that hold entries, and the package details as the row without a section.
 fn sections_list(
     root: &mut SplatRoot,
-    groups: bool,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -138,20 +153,13 @@ fn sections_list(
         Row(Box<kit::Row>),
         Heading(AnyElement),
     }
-    if let (Some(at), Some(loaded)) = (library.about(), &library.loaded) {
-        let (note, c) = (&loaded.notes[at], colors().result);
-        let mark = match &note.error {
-            Some(_) if !note.manifest_gone => Some((icons::ERROR, c.error)),
-            None if !loaded.has_problem(at) => None,
-            _ => Some((icons::WARN, c.warning)),
-        };
-        let label = format!("About {}", note.owner.source());
-        let unsaved = library.dirty() && library.selected() == Some(at);
+    if let Some((label, mark)) = about(library) {
+        let unsaved = library.dirty() && about_open;
         let row = section_row("library-about", label.into(), None, about_open, mark);
         let row = AnyRow::Row(row.unsaved(unsaved).into());
         rows.push((Some(("about".into(), None)), about_open, row));
     }
-    for (group_at, (title, sections)) in Section::GROUPS.iter().enumerate().filter(|_| groups) {
+    for (group_at, (title, sections)) in Section::GROUPS.iter().enumerate() {
         let listed = sections
             .iter()
             .map(|&section| (section, library.count(section)));
@@ -210,8 +218,7 @@ fn sections_list(
             AnyRow::Heading(heading) => heading,
         });
     let rows = rows.collect();
-    let name = if groups { "Sections" } else { "About" };
-    keys.column("library-sections-keys", name, root, rows, window, cx)
+    keys.column("library-sections-keys", "Sections", root, rows, window, cx)
 }
 
 /// The second line of a row: its fault and facts, then where it comes from. The facts are cut first,
@@ -452,24 +459,36 @@ pub(super) fn entries_column(
     if to_list && !to_search {
         root.pages.library.keys.focus(window, cx);
     }
-    let mut column = kit::v_flex()
-        .size_full()
-        .when(compact, |column| column.child(browse_controls(root, cx)))
-        .child(search_field(root, &keys, to_search, cx));
-    if compact && root.app.library.about().is_some() {
-        column = column.child(sections_list(root, false, window, cx));
-    }
+    let search = search_field(root, &keys, to_search, cx);
     let library = &root.app.library;
     let (view, filter) = (&library.view, library.view.filter());
-    let searching = library.searching_bodies();
+    let (facts, searching) = (view.facts(), library.searching_bodies());
     let title = match view.section {
         _ if view.searching() => Some("Results"),
         _ if !filter.is_empty() => Some("Matches"),
         Section::All => None,
-        section => compact.then(|| section.label()),
+        section => (compact || facts.is_none()).then(|| section.label()),
     };
-    let mut heading = kit::wrapping_row().gap_x(S).gap_y(XS).pt(XS);
-    if let Some((facts, entries)) = view.facts() {
+    let counted = title.filter(|_| !searching);
+    let more = hidden(root, cx).filter(|_| count > 0);
+    let more = more.map(|more| more.small().cut());
+    // One line at each width, so that a side panel does not move the first entry. A narrow list has
+    // the sections in it, and the rest under the entries.
+    let mut heading = kit::flex_row().flex_1().min_w_0().items_center().gap(S);
+    let mut foot = None;
+    if compact {
+        heading = heading.children(section_menu(root, counted.map(|_| count), cx));
+        foot = match searching {
+            true => Some(kit::searching().into_any_element()),
+            false => more.map(IntoElement::into_any_element),
+        };
+    } else if searching {
+        heading = heading.child(kit::searching());
+    } else {
+        let title = title.map(|title| kit::text::group_label(title, count).flex_none());
+        heading = heading.children(title).children(more);
+    }
+    let heading = if let Some((facts, entries)) = facts {
         let help = "Counts include all entries in the selected sources.";
         let bar = kit::FilterBar::new(
             "library-filter",
@@ -485,27 +504,19 @@ pub(super) fn entries_column(
             .on_change(kit::on_edit(cx, |root, filter: &Filter| {
                 root.app.library.set_filter(filter.clone());
             }));
-        heading = heading.child(div().min_w_0().child(bar));
-    }
-    if searching {
-        heading = heading.child(kit::searching());
-    } else if let Some(title) = title {
-        heading = heading
-            .child(kit::text::group_label(title, count).flex_none())
-            .children(hidden(root, cx).filter(|_| count > 0).map(kit::Link::small));
-    }
-    column = column
-        .children(
-            library
-                .outside()
-                .map(|name| kit::secondary_text(format!("“{name}” is outside these results."))),
-        )
-        .child(heading)
-        .children(
-            library
-                .close_names()
-                .map(|words| kit::text(Type::Body, colors().muted, words)),
-        );
+        bar.beside(heading).into_any_element()
+    } else {
+        let line = kit::flex_row().min_h(Density::Scan.control());
+        line.items_center().child(heading).into_any_element()
+    };
+    let words = |words: String| kit::text::one_line(Type::Small, colors().muted, words);
+    let outside = library.outside();
+    let mut column = kit::v_flex()
+        .size_full()
+        .child(search)
+        .children(outside.map(|name| words(format!("Outside these results: {name}"))))
+        .child(div().pt(XS).child(heading))
+        .children(library.close_names().map(|close| words(close.to_owned())));
     if count == 0 && !searching {
         column = column
             .when(title.is_none(), |column| column.child(kit::gap(S)))
@@ -576,8 +587,15 @@ pub(super) fn entries_column(
     });
     let rows = keys.fill("library-entries", "Entries", root, rows, cx);
     root.pages.library.entry_keys = Some(keys);
+    let list = div().min_h_0().pt(XS).child(rows);
+    let list = match &foot {
+        // The foot stands directly under the last entry of a short list.
+        Some(_) => list.h(XS + kit::KeyList::height_for_rows(height, count)),
+        None => list.flex_1(),
+    };
     column
-        .child(div().flex_1().min_h_0().pt(XS).child(rows))
+        .child(list)
+        .children(foot.map(|foot| div().flex_none().pt(XS).pl(S).child(foot)))
         .into_any_element()
 }
 
