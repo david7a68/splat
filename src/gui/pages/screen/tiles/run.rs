@@ -66,7 +66,7 @@ pub(super) fn view(room: &mut Room) -> View {
 /// the smallest says who is next.
 fn order(run: &Run, running: bool, height: Pixels) -> Option<AnyElement> {
     let mut listed = run.state().listed();
-    let fit = f32::from(height / MIN_TARGET).max(0.0) as usize;
+    let fit = (height / MIN_TARGET).max(0.0) as usize;
     if listed.is_empty() || fit == 0 {
         return None;
     }
