@@ -6,6 +6,7 @@ use splat::content::{
     uses::link_spans,
 };
 use std::{
+    borrow::Cow,
     collections::BTreeMap,
     ops::Range,
     path::{Path, PathBuf},
@@ -163,6 +164,7 @@ impl Renames<'_> {
 
     fn in_properties(self, path: &str, front: &str, asked: &mut Asked) -> Vec<Edit> {
         let mut edits = Vec::new();
+        let values = apostrophe_values(front);
         let (mut start, mut key) = (0, None);
         for line in front.split_inclusive('\n') {
             key = splat::content::line_key(line).or(key);
@@ -171,8 +173,7 @@ impl Renames<'_> {
                 let mut marks = Marks::default();
                 marks.read(line, line.len() - line.trim_start().len()..line.len());
                 let found = link_edits(line, &marks.without_links(), |at, name| {
-                    // YAML has two apostrophes for one in such a value.
-                    let quoted = in_apostrophes(&line[..at]);
+                    let quoted = values.iter().any(|value| value.contains(&(start + at)));
                     let name = match quoted {
                         true => name.replace("''", "'"),
                         false => name.to_owned(),
@@ -297,18 +298,84 @@ fn link_edits(
     edits
 }
 
-/// Whether the words after `before` stand in a `'…'` value of the properties.
-fn in_apostrophes(before: &str) -> bool {
-    let (mut open, mut last) = (None, ' ');
-    for c in before.chars() {
-        match open {
-            Some(quote) if c == quote && (quote == '\'' || last != '\\') => open = None,
-            None if matches!(c, '\'' | '"') && !last.is_alphanumeric() => open = Some(c),
-            _ => {}
+/// The `'…'` values of the properties, where YAML writes two apostrophes for one. A quotation mark
+/// opens a value only where a value can start. Lines that go on with a text have none.
+fn apostrophe_values(front: &str) -> Vec<Range<usize>> {
+    let mut found = Vec::new();
+    // The open quotation mark, the open `[` and `{`, and the indent of the text that can go on.
+    let (mut open, mut depth, mut text) = (None, 0_usize, None);
+    let (mut starts, mut from) = (true, 0);
+    for line in front.split_inclusive('\n') {
+        let at = from;
+        from += line.len();
+        let indent = line.len() - line.trim_start().len();
+        if open.is_none() && depth == 0 {
+            if text.is_some_and(|text| indent > text || line.trim().is_empty()) {
+                continue;
+            }
+            starts = true;
         }
-        last = c;
+        let (mut parent, mut word) = (indent, indent);
+        let mut chars = line.char_indices().peekable();
+        let mut before = ' ';
+        while let Some((i, c)) = chars.next() {
+            let next = chars.peek().map_or('\n', |&(_, next)| next);
+            match (open, c) {
+                (Some(('\'', _)), '\'') if next == '\'' => {
+                    chars.next();
+                }
+                (Some(('"', _)), '\\') => {
+                    chars.next();
+                }
+                (Some((quote, start)), _) if c == quote => {
+                    if quote == '\'' {
+                        found.push(start..at + i);
+                    }
+                    (open, starts) = (None, false);
+                }
+                (Some(_), _) => {}
+                (None, '#') if before.is_whitespace() => break,
+                (None, '\'' | '"') if starts => open = Some((c, at + i)),
+                (None, '[' | '{') if starts => depth += 1,
+                (None, ']' | '}') if depth > 0 => (depth, starts) = (depth - 1, false),
+                (None, ',') if depth > 0 => starts = true,
+                (None, '-') if starts && depth == 0 && next.is_whitespace() => parent = i,
+                (None, ':') if next.is_whitespace() => {
+                    starts = true;
+                    if depth == 0 {
+                        parent = word;
+                    }
+                }
+                (None, _) if c.is_whitespace() => {}
+                (None, _) => {
+                    if starts {
+                        word = i;
+                    }
+                    starts = false;
+                }
+            }
+            before = c;
+        }
+        text = (open.is_none() && depth == 0 && !starts).then_some(parent);
     }
-    open == Some('\'')
+    found
+}
+
+/// The properties with each name as YAML reads it, for a search in their words.
+pub(crate) fn names_as_read(front: &str) -> Cow<'_, str> {
+    if !front.contains("''") {
+        return front.into();
+    }
+    let values = apostrophe_values(front).into_iter();
+    let edits: Vec<_> = values
+        .map(|at| {
+            (
+                at.start + 1..at.end,
+                front[at.start + 1..at.end].replace("''", "'"),
+            )
+        })
+        .collect();
+    with_edits(front, &edits).into()
 }
 
 /// The words with another name in each `[[link]]` that `new_name` changes, and how many it changed.
@@ -767,6 +834,16 @@ mod tests {
             (&[PROPERTIES_STAY.into()][..], 1)
         );
         assert_eq!(renamed.text, note.replace("See [[Old]]", "See [[New]]"));
+        // The value reads before the rename and not after it.
+        let note = "---\nrelated: See [[Old]]\n---\nSee [[Old]].\n";
+        let renamed = renamed_in(note, "A.md", names(&by_name("Old", "Lee: the Red")));
+        assert_eq!(
+            (&*renamed.asked.stays, renamed.text),
+            (
+                &[PROPERTIES_STAY.into()][..],
+                note.replace("See [[Old]].", "See [[Lee: the Red]].")
+            )
+        );
         // YAML writes an apostrophe twice in `'…'` and one time elsewhere.
         let note = |name: &str, twice: &str| {
             format!(
@@ -774,6 +851,19 @@ mod tests {
             )
         };
         let (old, new) = (note("Rook's", "Rook''s"), note("Lee's Inn", "Lee''s Inn"));
+        // Only the mark that opens the value counts, and not the nearest one.
+        let quoted = "---\n\
+            said: Ann said '[[Rook's]]' today\n\
+            - more: \"Ann's '[[Rook's]]'\" # '[[Rook's]]\n  text: |-\n    '[[Rook's]]'\n\n    'and [[Rook's]]'\n\
+            - 'By [[Rook''s]]'\n\
+            - Ann, '[[Rook's]]\n  '[[Rook's]]'\n\
+            list: [a, 'By\n  [[Rook''s]]', \"[[Rook's]]\", {b: '[[Rook''s]]'}]\n\
+            last: '[[Rook''s]]'\n---\n";
+        let read = |words: &str| words.replace("Rook''s", "Rook's");
+        assert_eq!(names_as_read(quoted), read(quoted));
+        let edits =
+            names(&by_name("Rook's", "Lee's")).in_properties("A.md", quoted, &mut Asked::default());
+        assert_eq!(with_edits(quoted, &edits), quoted.replace("Rook", "Lee"));
         for (from, to, before, after) in [
             ("Rook's", "Lee's Inn", &old, &new),
             ("Rook's", "Lee", &old, &note("Lee", "Lee")),

@@ -955,6 +955,14 @@ fn a_rename_updates_the_links_that_still_are_as_read() {
         assert!(!loaded.can_rename_links(at, "Watch", "Ward"), "{path}");
         fs::remove_file(bench.file(path)).unwrap();
     }
+    // YAML writes an apostrophe two times in such a property.
+    bench.write(
+        "Road.md",
+        road.replacen("---\n", "---\nby: '[[Smith''s Oath]]'\n", 1),
+    );
+    bench.watch();
+    let loaded = bench.library.loaded.as_ref().unwrap();
+    assert_eq!(loaded.linking("Smith's Oath").len(), 1);
 }
 
 #[test]

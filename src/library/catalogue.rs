@@ -450,7 +450,10 @@ fn keys_of(note: &Note) -> HashSet<(What, String)> {
         .collect();
     keys.insert((What::Path, note.path.clone()));
     if note.owner.editable() {
-        for link in crate::world::links_in(&note.text) {
+        let (_, front, body) = crate::link_rename::parts(&note.text);
+        let front = crate::link_rename::names_as_read(front);
+        let links = [&*front, body].map(crate::world::links_in);
+        for link in links.into_iter().flatten() {
             keys.extend(
                 content::links::LinkText::of(&link)
                     .lower()

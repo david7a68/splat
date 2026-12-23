@@ -326,7 +326,7 @@ pub(crate) fn plain_note(
             .map(crate::lookup::text_hash),
         session_links: front
             .filter(|front| role == Role::Session && front.contains("[["))
-            .map(str::to_lowercase),
+            .map(|front| crate::link_rename::names_as_read(front).to_lowercase()),
         properties,
     })
 }

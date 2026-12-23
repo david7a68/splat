@@ -1486,7 +1486,11 @@ fn a_rename_takes_the_facts_that_lead_to_the_note_and_leaves_a_link_with_two_ans
 /// YAML has two apostrophes for one in the value that Splat writes for such a name.
 #[test]
 fn a_rename_follows_the_fact_that_splat_wrote_for_a_name_with_an_apostrophe() {
-    let mut desk = Desk::hob(&NEAR);
+    let night = "Sessions/12.md";
+    let met = "---\nsession_id: x\nnpc: '[[Smith''s Rest]]'\n---\nRain.\n";
+    let mut desk = Desk::hob(&[&NEAR[..], &[(night, met)]].concat());
+    let session = desk.index.at_path(night).unwrap();
+    assert_eq!(desk.index.items[session].note_role(), Some(Role::Session));
     desk.reader.press_change("in");
     let new = FieldCreation::of("in", "Smith's Rest", None).unwrap();
     desk.reader.pick(PickAct::Create(new));
@@ -1498,13 +1502,15 @@ fn a_rename_follows_the_fact_that_splat_wrote_for_a_name_with_an_apostrophe() {
         ("Smith's Rest", "Old Ford", &ford),
         ("Old Ford", "Smith's Rest", &smith),
     ] {
-        let before = desk.read(HOB);
+        let before = [HOB, night].map(|path| desk.read(path));
         let from = format!("Locations/{from}.md");
         desk.rename(&from, to, false).unwrap();
         assert_eq!(desk.read(HOB), *after);
+        let name = to.replace('\'', "''");
+        assert_eq!(desk.read(night), met.replace("Smith''s Rest", &name));
         desk.load();
         desk.undo_file().unwrap();
-        assert_eq!(desk.read(HOB), before);
+        assert_eq!([HOB, night].map(|path| desk.read(path)), before);
         desk.load();
         desk.rename(&from, to, false).unwrap();
         desk.load();
