@@ -201,6 +201,11 @@ impl Bench {
         words
     }
 
+    /// The number of the current match of Find, from 0.
+    fn current(&mut self) -> Option<usize> {
+        self.inspect(|cx| self.note.search(cx).current())
+    }
+
     fn selection(&mut self) -> Range<usize> {
         self.inspect(|cx| self.note.read(cx).selection)
     }
@@ -350,6 +355,25 @@ fn keys_edit_the_markdown_and_undo_in_one_step() {
         ("- [x] Count‸", "shift-enter", "- [x] Count\n‸"),
         ("Pond\n- ‸fish", "enter", "Pond\n\n- \n- ‸fish"),
         ("- First\n\n  second‸", "enter", "- First\n\n  second\n- ‸"),
+        // The indent of an item's line is no words: it goes with its line break.
+        ("- First\n\n  ‸second", "backspace", "- First\n‸  second"),
+        ("- First\n  ‸second", "backspace", "- First‸second"),
+        // A `>` that is text is a word, and it stays.
+        ("- Roll‸\n      >= 10 wins", "delete", "- Roll‸>= 10 wins"),
+        ("Roll‸\n    >= 10 wins", "delete", "Roll‸    >= 10 wins"),
+        (
+            "> Hit if `1d20 + 5‸\n>     >= 15` to hit.",
+            "delete",
+            "> Hit if `1d20 + 5‸    >= 15` to hit.",
+        ),
+        (
+            "> Hit if `1d20 + 5\n> ‸    >= 15` to hit.",
+            "backspace",
+            "> Hit if `1d20 + 5‸    >= 15` to hit.",
+        ),
+        ("> > ash\n> ‸oak", "backspace", "> > ash‸oak"),
+        ("- > ash\n  > ‸oak", "backspace", "- > ash‸oak"),
+        ("- > ash‸\n  > oak", "enter", "- > ash\n  > ‸\n  > oak"),
         ("- ash\n\t+ birch‸", "enter", "- ash\n\t+ birch\n\t+ ‸"),
         ("- > ‸", "enter", "- ‸"),
         ("> a‸\n> b", "enter", "> a\n> ‸\n> b"),
@@ -1108,6 +1132,39 @@ fn the_pointer_places_selects_and_drags() {
     assert!(!bench.focused());
     bench.click_word("Last");
     assert!(bench.focused());
+    // The text area of an empty line beside a heading is higher than its row. A point in the rows
+    // beside it is theirs: for a press, a drag and a task box.
+    let up = point(px(0.), px(6.));
+    for next in ["Elm", "- Elm", "> Elm", "> [!warning] Ice"] {
+        let words = format!("## Road\n\n{next}");
+        for (word, by) in [("Road", up), ("Ice", -up), ("Elm", -up)] {
+            if let Some(at) = words.find(word) {
+                bench.set(&mark(&words, 8..8));
+                let at = bench.at(at) + by;
+                bench.click_at(at);
+                bench.type_text("Q");
+                bench.expect_words(&words.replace(word, &format!("Q{word}")));
+            }
+        }
+    }
+    bench.set("## Road\n‸\n- [ ] Elm grove");
+    let (elm, grove) = (bench.of("Elm"), bench.of("grove"));
+    let (from, to) = (bench.at(elm) - up, bench.at(grove) - up);
+    bench.drag(from, to);
+    assert_eq!(bench.selection(), elm..grove);
+    bench.select(8..8, false);
+    let task = bench.expect_bounds("Open task: Elm grove", "the task's box");
+    bench.click_at(point(task.center().x, task.top() + px(3.)));
+    bench.expect("## Road\n‸\n- [x] Elm grove");
+    // The rows keep their heights until the release, also the line that an edit left empty.
+    bench.set("## Road\nx‸\n- Elm grove\n- Oak grove");
+    bench.press("backspace");
+    let (elm, grove, oak) = (bench.of("Elm"), bench.of("grove"), bench.of("Oak"));
+    let (from, to, row) = (bench.at(elm), bench.at(grove), bench.at(oak));
+    bench.hold_and_move(from, to);
+    assert_eq!((bench.selection(), bench.at(oak)), (elm..grove, row));
+    bench.release(to);
+    assert_eq!(bench.selection(), elm..grove);
 }
 
 #[test]
@@ -1212,19 +1269,43 @@ fn the_caret_stays_in_view() {
     let note = bench.note.clone();
     bench.update(move |_, window, cx| note.jump_to(far, window, cx));
     assert!(in_view(&mut bench) && bench.selection() == (far..far));
-    bench.load(&long);
-    let note = bench.note.clone();
-    bench.update(move |_, window, cx| note.show_passage(far..far + 8, window, cx));
-    let at = place(&bench, &bench.note, far).expect("the passage is drawn");
-    let row = |bench: &mut Bench| {
-        let (x, y) = (f32::from(at.x) as u32, f32::from(at.y) as u32);
-        let shot = bench.shell.screenshot();
-        let row = (x + 3..x + 40).map(|x| *shot.get_pixel(x, y));
-        row.collect::<Vec<_>>()
-    };
-    let marked = row(&mut bench);
-    bench.wait(Duration::from_millis(2100));
-    assert_ne!(marked, row(&mut bench), "the mark goes");
+    let secret = "Ash.\n\n> [!secret] Key\n> One reed hides it.";
+    let table = "One reed.\n\n| Gear | Use |\n| --- | --- |\n| Lantern | A reed pipe |";
+    let (first, last) = (table.find("reed").unwrap(), table.rfind("reed").unwrap());
+    let secret = (secret, secret.find("reed").unwrap());
+    let mut inks = Vec::new();
+    let places = [(&*long, far), secret, (table, first), (table, last)];
+    // The last one is a passage outside the cell that stays open.
+    let places = places.map(|(words, at)| (words, at, true));
+    for (words, at, opens) in places.into_iter().chain([(table, first, false)]) {
+        let note = bench.note.clone();
+        if opens {
+            bench.load(words);
+            bench.update(move |_, window, cx| note.show_passage(at..at + 4, window, cx));
+        } else {
+            bench.update(move |_, window, cx| note.mark_passage(at..at + 4, window, cx));
+        }
+        let at = place(&bench, &bench.note, at).expect("the passage is drawn");
+        // The colour over the first letter of the passage, and in the cell beside it.
+        let look = |bench: &mut Bench| {
+            let shot = bench.shell.screenshot();
+            let ink = |at: Point<Pixels>| {
+                let (x, y) = (f32::from(at.x) as u32, f32::from(at.y) as u32);
+                *shot.get_pixel(x, y)
+            };
+            let beside = bench.text_bounds(|drawn: &str| drawn == "Lantern");
+            assert_eq!(beside.is_some(), words == table);
+            let beside = beside.map(|cell| ink(cell.origin + point(px(1.), px(1.))));
+            (ink(at + point(px(3.), px(-9.))), beside)
+        };
+        let marked = look(&mut bench);
+        bench.wait(Duration::from_millis(2100));
+        let plain = look(&mut bench);
+        assert_ne!(marked.0, plain.0, "the mark of {words:?} shows, and goes");
+        assert_eq!(marked.1, plain.1, "the cell beside it keeps its colour");
+        inks.push(marked.0);
+    }
+    assert_eq!(inks[3..], [inks[2]; 2], "one mark, in a cell and beside it");
     // A drag held below the column scrolls it, and the selection follows.
     bench.set(&format!("‸{long}"));
     bench.click_word("Line 0 ");
@@ -1261,6 +1342,15 @@ fn a_block_opens_in_place() {
     };
     let rest = rows(&mut bench);
     assert_eq!(rest.len(), 3);
+    let same = |now: Vec<(String, gpui::Bounds<Pixels>)>, open: &str| {
+        let rest = rest.iter().filter(|(words, _)| words != open);
+        assert_eq!(rest.clone().count(), now.len(), "{open:?}");
+        for (was, now) in rest.zip(now) {
+            assert_eq!(was.0, now.0, "{open:?}");
+            let moved = f32::from((was.1.top() - now.1.top()).abs());
+            assert!(moved <= 1., "{open:?} moves {:?} by {moved}", was.0);
+        }
+    };
     bench.capture("note-editor__01-at-rest__1200x1080");
     for word in [
         "Ashford",
@@ -1279,13 +1369,17 @@ fn a_block_opens_in_place() {
             !shown.starts_with(['#', '-', '>']),
             "{word}: no marks in {shown:?}"
         );
-        assert_eq!(rows(&mut bench).len() + usize::from(word == "Later"), 3);
-        for (was, now) in rest.iter().zip(rows(&mut bench)) {
-            let moved = f32::from((was.1.top() - now.1.top()).abs());
-            assert!(moved <= 1., "{word} moves {:?} by {moved}", was.0);
-        }
+        same(rows(&mut bench), word);
         bench.expect_words(NOTE);
     }
+    for (at, _) in NOTE.match_indices("\n\n") {
+        bench.select(at + 1..at + 1, false);
+        same(rows(&mut bench), &NOTE[..at + 1]);
+    }
+    let later = NOTE.find("Later").unwrap();
+    bench.select(later..later, false);
+    let (was, now) = (rest[1].1, bench.at(later));
+    assert!(rest[1].0 == "Later" && (was.left() - now.x).abs() <= px(1.));
     bench.capture("note-editor__02-open__1200x1080");
     bench.press("ctrl-e");
     bench.capture("note-editor__03-source__1200x1080");
@@ -1295,6 +1389,62 @@ fn a_block_opens_in_place() {
         tree.contains("Note editor"),
         "the text area has the note's name"
     );
+    // The lines break at the same words, in a pane that is wider than the words and in a narrow one.
+    let run = "oak elm fir ash ".repeat(10);
+    let words = format!(
+        "{run}plain\n\n- [ ] {run}task\n  1. {run}nested\n     - {run}deep\n\n> {run}quoted\n>\n> - {run}listed\n\n> [!warning] Ice\n> {run}warned\n\n```\n{run}typed\n```\n\n## Road\n\nEnd."
+    );
+    let more = format!("- Ash\n\n  {run}\n  below\n\n> - Elm\n>\n>   {run}also\n\nEnd.");
+    let cases = [
+        "plain", "task", "nested", "deep", "quoted", "listed", "warned", "typed",
+    ]
+    .map(|word| (&words, word))
+    .into_iter()
+    .chain(["below", "also"].map(|word| (&more, word)));
+    for view in ["Formatted", "Source"] {
+        bench.press("ctrl-e");
+        for width in [1100., 480.] {
+            bench.size.set((width, 1060.));
+            for (words, word) in cases.clone() {
+                bench.load(words);
+                let (at, end) = (bench.of(word) + 1, bench.of("End."));
+                bench.select(end..end, false);
+                let was = (bench.at(at), bench.at(end));
+                bench.select(at..at, false);
+                if (view, width, word) == ("Formatted", 1100., "task") {
+                    bench.capture("note-editor__14-wide-item__1200x1080");
+                }
+                let now = (bench.at(at), bench.at(end));
+                let moved = [now.0 - was.0, now.1 - was.1];
+                let stays = |by: &Point<Pixels>| by.x.abs() <= px(1.) && by.y.abs() <= px(1.);
+                assert!(
+                    moved.iter().all(stays),
+                    "{word} moves, {view} at {width}: {moved:?}"
+                );
+            }
+        }
+    }
+    bench.press("ctrl-e");
+    // Blocks that a selection opens together take the height that they have, new words too.
+    for marked in [
+        "## Road\n‸\nElm grove\n\nEnd.",
+        "### R‸oad\n\nElm grove\n\nEnd.",
+        "## R‸oad\nElm grove\n\nEnd.",
+        "A‸sh\n\n# Road\n\n| A | B |\n| - | - |\n| C | D |\n\nElm grove\n\nEnd.",
+    ] {
+        bench.set(marked);
+        let (grove, end) = (bench.of("grove"), bench.of("End."));
+        let (from, to, row) = (bench.selection().start, bench.at(grove), bench.at(end));
+        bench.click_at_with(to, Modifiers::shift());
+        assert_eq!(bench.selection(), from..grove);
+        let opened = bench.at(end);
+        bench.press("delete");
+        bench.press("ctrl-z");
+        assert_eq!(bench.selection(), from..grove);
+        for now in [opened, bench.at(end)] {
+            assert!((now.y - row.y).abs() <= px(1.), "{marked:?} moves the end");
+        }
+    }
 }
 
 #[test]
@@ -1360,7 +1510,15 @@ fn sections_fold() {
     let note = bench.note.clone();
     bench.update(move |_, window, cx| note.jump_to(two, window, cx));
     assert!(place(&bench, &bench.note, two).is_some() && !bench.painted("Three bells"));
-    bench.press("ctrl-e ctrl-e");
+    // The arrow stays while the DM writes the heading in Source.
+    bench.press("ctrl-e");
+    bench.click_word("First");
+    bench.capture("note-editor__15-source-heading__1200x800");
+    assert!(
+        bench.has_target("Section: First"),
+        "an open heading in Source keeps its arrow"
+    );
+    bench.press("ctrl-e");
     assert!(!bench.painted("Three bells"));
     // A find opens the fold that holds the words.
     bench.press("ctrl-f");
@@ -1414,6 +1572,56 @@ fn a_part_of_a_note_keeps_the_rest() {
 #[test]
 fn find_and_replace_in_the_note() {
     let mut bench = Bench::new("note-find");
+    // The match that Find has is the one that Replace takes. No match is no change.
+    let [same, second, all] = [
+        "The ferry waits. The **ferry** sinks.\n\n- One ferry",
+        "The ferry waits. The **barge** sinks.\n\n- One ferry",
+        "The barge waits. The **barge** sinks.\n\n- One barge",
+    ];
+    // A match over a mark is skipped. Its place is the start of its row, before the first cell.
+    let [row, first] = ["gate watch", "barge"]
+        .map(|cell| format!("Road.\n\n| A | B |\n|---|---|\n| {cell} | **gate** watch |"));
+    let (row, first) = (&*row, &*first);
+    let skipped = "Replaced 0. Skipped 1. Edit in Source.";
+    let rest = "Replaced 1. Skipped 1. Edit in Source.";
+    for (same, words, act, count, said, after) in [
+        (same, "ferry", "Replace", "2 of 3", "Replaced 1.", second),
+        (same, "ferry", "Replace all", "2 of 3", "Replaced 3.", all),
+        (same, "ferry", "escape", "2 of 3", "", same),
+        (row, "gate watch", "Replace", "2 of 2", skipped, row),
+        (row, "gate watch", "Replace all", "2 of 2", rest, first),
+        (row, "gate watch", "escape", "2 of 2", "", row),
+        (same, "zebra", "Replace", "No matches", "No matches", same),
+        (
+            same,
+            "zebra",
+            "Replace all",
+            "No matches",
+            "No matches",
+            same,
+        ),
+        (same, "zebra", "escape", "No matches", "", same),
+    ] {
+        bench.set(&format!("‸{same}"));
+        bench.press("ctrl-f");
+        bench.type_text(words);
+        bench.press("enter");
+        for keys in ["", "ctrl-h"] {
+            bench.press(keys);
+            assert!(bench.shows_text(count), "{words}, {keys}: {count}");
+        }
+        if act != "escape" {
+            bench.replace_in("Replace with", "barge");
+            bench.click(act);
+            assert!(bench.shows_text(said), "{words}, {act}: {said}");
+        }
+        // The skipped match was the last one: one more press changes nothing.
+        if said == skipped {
+            bench.click(act);
+        }
+        bench.press("escape");
+        bench.expect_words(after);
+    }
     bench.set("‸The ferry waits. The **ferry** sinks.\n\n- One ferry");
     bench.press("ctrl-h");
     bench.type_text("ferry");
@@ -1430,6 +1638,272 @@ fn find_and_replace_in_the_note() {
     bench.update(move |_, window, cx| note.focus(window, cx));
     bench.press("ctrl-z");
     bench.expect_words("The ferry waits. The **barge** sinks.\n\n- One ferry");
+    // Each mark shows on each ground: code in a line, a box, a code block and a rolled row.
+    let boxes = "By `reed 9` here.\n\n> [!read-aloud] Dusk\n> A reed bends low.\n\n> [!secret] Key\n> One reed hides it.\n\n> [!warning] Ice\n> No reed holds you.\n\n```\nroll reed 3\n```\n\n<!-- splat:rolls key=gift dice=1d6 -->\n\n| d6 | Gift |\n| --- | --- |\n| 1-6 | A reed pipe |\n\nThe end.";
+    bench.set(&format!("{boxes}‸"));
+    bench.click("Roll 1d6");
+    bench.select(boxes.len()..boxes.len(), false);
+    let top = |bench: &mut Bench| {
+        let note = bench.note.clone();
+        bench.update(move |_, _, cx| note.scroll(cx).set_offset(Point::default()));
+    };
+    top(&mut bench);
+    let reeds: Vec<_> = boxes.match_indices("reed").map(|(at, _)| at).collect();
+    // The colour over the first letter of each `reed`.
+    let inks = |bench: &mut Bench, picture: &image::RgbaImage| {
+        let scale = picture.width() as f32 / 1200.;
+        let ink = |at: &usize| {
+            let note = bench.note.clone();
+            // A rolled row has no place for each word.
+            let at = if Some(at) == reeds.last() {
+                let cell = bench.text_bounds(|drawn: &str| drawn == "A reed pipe");
+                cell.map(|cell| cell.origin)
+            } else {
+                place(bench, &note, *at).map(|at| at + point(px(1.), px(-9.)))
+            };
+            let at = at.expect("each word is drawn");
+            *picture.get_pixel(
+                (f32::from(at.x) * scale) as u32,
+                (f32::from(at.y) * scale) as u32,
+            )
+        };
+        reeds.iter().map(ink).collect::<Vec<_>>()
+    };
+    let picture = bench.screenshot();
+    let plain = inks(&mut bench, &picture);
+    let mut covered = Vec::new();
+    for mark in ["passage", "match", "selection"] {
+        match mark {
+            "passage" => {
+                let note = bench.note.clone();
+                bench.update(move |_, window, cx| note.mark_passage(0..boxes.len(), window, cx));
+            }
+            "match" => {
+                bench.press("ctrl-f");
+                bench.type_text("reed");
+            }
+            _ => {
+                bench.press("escape");
+                top(&mut bench);
+                let (from, to) = (bench.of("By"), bench.of("The end"));
+                let (from, to) = (bench.at(from), bench.at(to));
+                bench.hold_and_move(from, to);
+            }
+        }
+        let picture = bench.capture_pixels(&format!("note-editor__19-{mark}-on-grounds__1200x800"));
+        let shown = inks(&mut bench, &picture).into_iter().zip(&plain);
+        let under = reeds
+            .iter()
+            .zip(shown)
+            .filter(|(_, (now, plain))| now == *plain);
+        covered.extend(under.map(|(at, _)| (mark, boxes[*at..].lines().next())));
+        // The mark of the passage goes, so that it cannot stand for the next one.
+        bench.wait(Duration::from_millis(2100));
+    }
+    assert_eq!(covered, [], "a ground covers these marks");
+    let end = bench.of("The end");
+    let end = bench.at(end);
+    bench.release(end);
+}
+
+/// Where `gate watch` shows, as this test reads the raw note: its first letter, or the start of the link
+/// that shows it, and whether Replace takes it.
+fn gates(note: &str) -> Vec<(usize, bool)> {
+    let gates = note.match_indices("gate").map(|(at, _)| at);
+    let whole = gates.filter_map(|at| {
+        let (before, rest) = (&note[..at], &note[at + 4..]);
+        let link = before
+            .rfind("[[")
+            .filter(|link| !before[*link..].contains("]]"));
+        let taken = rest.starts_with(" watch");
+        (taken || rest.starts_with("** watch"))
+            .then(|| (link.unwrap_or(at), taken && link.is_none()))
+    });
+    whole.collect()
+}
+
+fn gate_table(rows: &str) -> String {
+    format!("Road.\n\n| A | B |\n|---|---|\n{rows}")
+}
+
+/// Each kind of words with each kind of new words. The match after Replace is the first one from the
+/// end of the new words. After a skip, it is the next one.
+#[test]
+fn replace_goes_to_the_first_match_after_its_words() {
+    const SESSION: &str = "[[Session 1 - gate watch]]";
+    let mut shell = Shell::new("note-replace", Seed::Campaign);
+    for title in ["gate watch", "Gatehouse at the East Gate"] {
+        crate::gui::pages::sessions::tests::new_session_on_page(&mut shell, title);
+    }
+    let mut bench = Bench::over(shell);
+    // Whole word takes the first of two matches out of a label. The mark stays on the other one.
+    bench.load("[[Session 2 - Gatehouse at the East Gate]]\n\nSouth gate.");
+    let find = bench.note.clone();
+    bench.update(move |_, window, cx| find.search(cx).open(window, cx));
+    bench.type_text("gate");
+    bench.press("enter");
+    let label = |bench: &mut Bench| {
+        let note = bench.note.clone();
+        bench.inspect(move |cx| note.search(cx).current_source()) == Some(0)
+    };
+    assert!(bench.current() == Some(1) && label(&mut bench));
+    bench.click_through(&["Find options", "Whole word"]);
+    assert!(bench.shows_text("1 of 2") && label(&mut bench));
+    bench.press("escape");
+    let last = "| gate watch | x |";
+    let kinds = [
+        (
+            "a paragraph",
+            "The gate watch watch, a gate watch and a gate watch.".to_owned(),
+        ),
+        (
+            "two paragraphs",
+            "Road.\n\nThe gate watch watch.\n\nA gate watch.".to_owned(),
+        ),
+        (
+            "a link that shows a name",
+            format!("Road.\n\nThe gate watch watch.\n\nSee {SESSION}.\n\nA gate watch."),
+        ),
+        (
+            "two cells",
+            gate_table(&format!("| gate watch watch | gate watch |\n{last}")),
+        ),
+        (
+            "a cell with a mark",
+            gate_table(&format!("| gate watch watch | **gate** watch |\n{last}")),
+        ),
+        (
+            "a cell with a link that shows a name",
+            gate_table(&format!("| gate watch watch | {SESSION} |\n{last}")),
+        ),
+        (
+            "a list",
+            "Road.\n\n- gate watch watch\n- The gate watch".to_owned(),
+        ),
+    ];
+    // A note at rest draws the new words. With a caret, it shows their source.
+    let kinds = [true, false].map(|rest| kinds.iter().map(move |kind| (rest, kind)));
+    for (rest, (kind, note)) in kinds.into_iter().flatten() {
+        for with in [
+            "barge",
+            "",
+            "gate watch tower",
+            "**gate** watch",
+            SESSION,
+            // It joins with the next word to a new match.
+            "the gate",
+            // A cell does not take a bar.
+            "a|b",
+        ] {
+            let case = format!("{kind}, {with:?}, at rest: {rest}");
+            let mut note = note.clone();
+            bench.load(&note);
+            if !rest {
+                bench.select(0..0, false);
+            }
+            let named = bench.has_text(|text| text.contains("Session 1: gate watch"));
+            assert_eq!(named, note.contains(SESSION), "{case}");
+            let handle = bench.note.clone();
+            bench.update(move |_, window, cx| handle.search(cx).open(window, cx));
+            bench.type_text("gate watch");
+            bench.press("ctrl-h");
+            bench.replace_in("Replace with", with);
+            let (mut next, mut presses) = (0, 0);
+            loop {
+                let found = gates(&note);
+                let current = found.iter().position(|(at, _)| *at >= next);
+                assert_eq!(bench.current(), current, "{case}, after {presses} presses");
+                if let Some(at) = current {
+                    // A step back and forth shows the count again.
+                    bench.click("Previous match");
+                    bench.click("Next match");
+                    let count = format!("{} of {}", at + 1, found.len());
+                    assert!(bench.shows_text(&count), "{case}: {count}");
+                }
+                bench.click("Replace");
+                let Some(at) = current else { break };
+                let (at, taken) = found[at];
+                presses += 1;
+                if taken && !(with.contains('|') && note.contains("---")) {
+                    note.replace_range(at..at + "gate watch".len(), with);
+                    next = at + with.len();
+                } else {
+                    next = at + 1;
+                }
+                assert_eq!(bench.words(), note, "{case}, press {presses}");
+            }
+            assert_eq!(bench.words(), note, "{case}: no match is left");
+            assert_eq!(bench.current(), None, "{case}: only the DM starts over");
+            assert!(presses >= 2, "{case}: {presses}");
+            let handle = bench.note.clone();
+            assert_eq!(bench.inspect(move |cx| handle.at_rest(cx)), rest, "{case}");
+            bench.press("escape");
+        }
+    }
+}
+
+/// An edit elsewhere in the note. While there are as many matches, the current one keeps its number.
+/// Else it is the first one from its old place.
+#[test]
+fn an_edit_keeps_the_current_match() {
+    let mut bench = Bench::new("note-find-edit");
+    for (kind, note) in [
+        (
+            "a paragraph",
+            "East gate watch.\n\nThe gate watch and the gate watch.".to_owned(),
+        ),
+        (
+            "a cell",
+            gate_table("| East | gate watch |\n| x | **gate** watch |\n| West | gate watch |"),
+        ),
+    ] {
+        for (edit, place, typed) in [
+            ("a letter less", "East", ""),
+            ("a letter more", "East", "s"),
+            ("a match more", "East", " gate watch"),
+            ("a match less", "gate", ""),
+        ] {
+            bench.set(&format!("‸{note}"));
+            bench.press("ctrl-f");
+            bench.type_text("gate watch");
+            bench.press("enter");
+            let in_cell = note.contains("---");
+            if in_cell {
+                let cell = bench.cell_at("East");
+                bench.click_at(cell);
+            }
+            let caret = note.find(place).unwrap() + place.len();
+            bench.select(caret..caret, false);
+            assert_eq!(bench.cell().is_some(), in_cell, "{kind}, {edit}");
+            let (mut was, mut current) = (gates(&note), 1);
+            assert_eq!(bench.current(), Some(current), "{kind}, {edit}");
+            let letters = typed.chars().map(String::from);
+            let less = typed.is_empty().then(|| "backspace".to_owned());
+            let edited = match typed {
+                "" => format!("{}{}", &note[..caret - 1], &note[caret..]),
+                _ => format!("{}{typed}{}", &note[..caret], &note[caret..]),
+            };
+            for key in letters.chain(less).chain(["ctrl-z".to_owned()]) {
+                if key == "ctrl-z" {
+                    assert_eq!(bench.words(), edited, "{kind}, {edit}: each letter is in");
+                }
+                match key.len() {
+                    1 => bench.type_text(&key),
+                    _ => bench.press(&key),
+                }
+                let now = gates(&bench.words());
+                if now.len() != was.len() {
+                    let first = now.iter().position(|(at, _)| *at >= was[current].0);
+                    current = first.expect("a match after the old place");
+                }
+                let case = format!("{kind}, {edit}, {key}: {:?}", bench.words());
+                assert_eq!(bench.current(), Some(current), "{case}");
+                was = now;
+            }
+            assert_eq!(bench.words(), note, "{kind}, {edit}: Undo");
+            bench.press("escape");
+        }
+    }
 }
 
 /// A campaign with two notes of one name, a note with a heading, and a book's creature.
@@ -1881,6 +2355,35 @@ fn tables_by_the_keys() {
     bench.expect_unclipped("Edit table as source");
     bench.click("Paste as one line");
     bench.expect_words(&table.replace("L‸ate", "LateNorth Road"));
+    // A column grows with the words while there is room, and keeps its width until the caret
+    // leaves the table.
+    bench.set("| Post | Watch |\n| --- | --- |\n| East | Late |\n\nAf‸ter");
+    let east = bench.cell_at("East");
+    bench.click_at(east);
+    let (late, after) = (bench.cell_at("Late"), bench.cell_at("After"));
+    bench.press("end");
+    bench.type_text(" gate by the old tower");
+    bench.capture("note-table__03-column-grows__1200x800");
+    let grown = bench.cell_at("Late");
+    assert!(grown.x > late.x && bench.cell_at("After") == after);
+    bench.press("ctrl-backspace ctrl-backspace");
+    assert_eq!(bench.cell_at("Late"), grown);
+    // The words of a wide cell take its column, also while they are edited.
+    let run = "oak elm fir ash ".repeat(9);
+    let words = format!("Lead\n\n| Post | Trees |\n| --- | --- |\n| East | {run} |\n\nAfter");
+    for width in [520., 1100.] {
+        bench.size.set((width, 560.));
+        bench.load(&words);
+        bench.select(0..0, false);
+        let after = bench.cell_at("After");
+        let trees = bench.text_bounds(|drawn| drawn == run.trim_end());
+        bench.click_at(trees.expect("the wide cell").center());
+        assert_eq!(bench.cell(), Some((1, 1)));
+        if width == 1100. {
+            bench.capture("note-table__04-wide-cell__1200x800");
+        }
+        assert_eq!(bench.cell_at("After"), after, "at {width}");
+    }
 }
 
 #[test]
@@ -1896,6 +2399,13 @@ fn tables_by_the_mouse() {
         (bench.cell(), bench.cell_at("At dawn")),
         (Some((1, 1)), dawn)
     );
+    // A drag out of the open cell, to its side, goes to the end of the cell.
+    let (from, end) = (bench.selection().start, bench.of(" | Bell"));
+    let side = bench.cell_at("Bell") - point(px(0.), px(6.));
+    bench.drag(gate, side);
+    assert!(bench.of("gate |") < from && from < end);
+    assert_eq!(bench.selection(), from..end);
+    bench.click_at_count(gate, 1);
     bench.click_at_count(gate, 2);
     bench.press("ctrl-b");
     bench.expect_words(&words.replace("gate | Bell", "**gate** | Bell"));
@@ -2261,17 +2771,64 @@ pub(crate) fn wrap_breaks(
     (drawn == open).then_some(()).ok_or_else(differ)
 }
 
-pub(crate) fn controls_note(link: &str) -> String {
-    format!(
-        "## What happened\n\nAt the gate.\n\n- [ ] Shut the gate\n\nGo to [[{link}|Gate map]] today.\n\n*Watchtower* ([image](https://a/watchtower.png))\n\n<!-- splat:rolls key=gate_check dice=1d20 -->\n\n| d20 | Result |\n| --- | --- |\n| 1-20 | Arrival. |\n\nLast line."
-    )
-}
+/// A note with each part that a page can hold. `note_art` gives its picture.
+pub(crate) const PAGE: &str = "A walled town on the salt road, half a day from the coast. Its people sell lamp oil and keep the last lighthouse that still burns, and nobody in the town will say who pays for the oil.
 
-/// The picture of `controls_note`, while the folder lives.
-pub(crate) fn controls_art(shell: &mut Shell) -> tempfile::TempDir {
+## Rooms
+
+The gatehouse, the hall and the cellar stand round one yard. [[Lady Isaura Venn]] holds the keys to all three.
+
+### Gate
+
+Two guards stand watch at night. They let in who they know, and they know **everyone** by the sound of a boot on the stones.
+
+- Ask for the captain by name
+- Pay the toll of two silver
+  - Or show a pilgrim's badge
+- [ ] The gate closes at the ninth bell, and it does not open again before the first light of the day
+
+### Hall
+
+> [!read-aloud] The hall at dusk
+> Cold air rolls out of the dark, and a bell answers from far below.
+
+> [!warning] Loose stones
+> A step on the third stone rings the bell.
+
+> [!secret] The cellar door
+> The key is under the third stone.
+
+*The harbour* ([image](https://a/watchtower.png))
+
+The harbour wall was built twice.
+
+## Prices
+
+| Ware | Price | Seller | Where to ask | What the seller wants |
+| --- | --- | --- | --- | --- |
+| Lamp oil | 2 sp | Orrin | At the long table by the door | News from the coast road |
+| Salt fish | 4 cp | Maud | On the quay, before noon | A quiet word with the harbour watch |
+
+> The sea gives back what it is owed.
+
+```
+Watch bell: 3, 6, 9
+```
+
+# After the fire
+
+The town stands again.
+";
+
+/// The picture of `PAGE`, while the folder lives.
+pub(crate) fn note_art(shell: &mut Shell, width: u32, height: u32) -> tempfile::TempDir {
     let root = tempfile::tempdir().expect("a folder");
     std::fs::create_dir(root.path().join("Figures")).expect("the figures folder");
-    let map = image::DynamicImage::new_rgb8(40, 20);
+    let shade = |x: u32, y: u32| ((x * 160 / width) as u8, (y * 160 / height) as u8);
+    let map = image::RgbImage::from_fn(width, height, |x, y| {
+        let (across, down) = shade(x, y);
+        image::Rgb([40 + across / 2, 60 + down / 2, 120 - down / 2])
+    });
     map.save(root.path().join("Figures/map.png"))
         .expect("the image");
     let file = root.path().join(splat::content::art::ART_FILE);
@@ -2280,31 +2837,4 @@ pub(crate) fn controls_art(shell: &mut Shell) -> tempfile::TempDir {
     let index = std::sync::Arc::new(splat::content::art::ArtIndex::load([root.path()]));
     shell.update_and_notify(|root| crate::art::use_index(&root.ctx, index));
     root
-}
-
-/// Each control of `controls_note`, held long, acts as a click does. `rolls`: the page draws the
-/// Roll button.
-pub(crate) fn long_presses_act(shell: &mut Shell, note: &NoteHandle, rolls: bool) {
-    shell.expect_index();
-    shell.update(|_, window, cx| note.set_caret(0, window, cx));
-    let hold = |shell: &mut Shell, label: &str| {
-        let at = shell.scroll_into_view(label);
-        shell.mouse(Down, at, Modifiers::default());
-        shell.wait(Duration::from_millis(1300));
-        shell.mouse(Up, at, Modifiers::default());
-    };
-    hold(shell, "Open task: Shut the gate");
-    let words = shell.inspect(|cx| note.read(cx).words);
-    assert!(words.contains("- [x] Shut the gate"));
-    if rolls {
-        hold(shell, "Roll 1d20");
-        shell.expect_target(kit::markdown::ROLL_RESULT, "the held Roll button rolls");
-    } else {
-        assert!(words.contains("<!-- splat:rolls key=gate_check dice=1d20 -->"));
-        assert!(!shell.has_text(|drawn| drawn.contains("Splat rolls")));
-    }
-    hold(shell, "Watchtower");
-    shell.expect_target(kit::markdown::FULL_SIZE, "the held picture opens");
-    shell.press("escape");
-    hold(shell, "Gate map");
 }

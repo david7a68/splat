@@ -7,7 +7,7 @@ use serde_json::{
     value::{RawValue, to_raw_value},
 };
 use splat_campaign::changes::Receipt;
-use splat_campaign::file_batch::{Change, FileAct};
+use splat_campaign::file_batch::{Change, FileAct, Refusal};
 use splat_content::file_fault::FileFault;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
@@ -113,7 +113,7 @@ impl Edge {
     }
 }
 
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Side {
     Left,
@@ -505,15 +505,34 @@ impl Board {
         if name.is_empty() {
             return Err("Type a canvas name.".into());
         }
-        if crate::session_notes::file_safe(name) != name || name.chars().any(char::is_control) {
-            return Err("Choose a canvas name that can be a file name.".into());
+        if let Some(c) = name
+            .chars()
+            .find(|&c| crate::session_notes::FORBIDDEN_IN_FILE.contains(c))
+        {
+            return Err(format!("{c} cannot be in a name."));
+        }
+        if crate::session_notes::file_safe(name) != name {
+            return Err("Use one space between words.".into());
+        }
+        if name.chars().any(char::is_control) {
+            return Err("A control character cannot be in a name.".into());
         }
         Ok(name)
     }
 
+    fn name_error(path: &Path, name: &str, why: String) -> String {
+        if why == Refusal::Exists.words(path) {
+            format!("You already have a canvas named {name}.")
+        } else {
+            why
+        }
+    }
+
     pub fn create(root: &Path, name: &str) -> Result<Self, String> {
         let mut board = Self::empty(root, Self::valid_name(name)?)?;
-        board.save(None, Layout::default(), ("Created", "create"), "canvas")?;
+        board
+            .save(None, Layout::default(), ("Created", "create"), "canvas")
+            .map_err(|why| Self::name_error(&board.path, &board.name, why))?;
         Ok(board)
     }
 
@@ -634,7 +653,8 @@ impl Board {
             before: None,
             after: Some(self.bytes.clone()),
         };
-        let act = FileAct::write(vec![made, self.removal()])?;
+        let act = FileAct::write(vec![made, self.removal()])
+            .map_err(|why| Self::name_error(&to, name, why))?;
         self.name = name.to_owned();
         self.path = to;
         self.record(act, ("Renamed", "rename"), &format!("“{name}”"));
@@ -696,15 +716,40 @@ impl Board {
         width: i32,
         height: i32,
     ) -> Result<String, String> {
+        self.place(file, note_id, (x, y), (width, height), None)
+    }
+
+    pub fn place(
+        &mut self,
+        file: &str,
+        note_id: Option<Uuid>,
+        (x, y): (i32, i32),
+        (width, height): (i32, i32),
+        from: Option<(&str, Side)>,
+    ) -> Result<String, String> {
         let id = crate::hermetic::new_uuid().simple().to_string();
         let mut node = json!({
             "type": "file", "id": id, "x": x, "y": y, "width": width, "height": height
         });
         check_note(file)?;
         link(&mut node, file, note_id);
-        self.change(("Added", "add"), "card", |file| {
-            file.nodes.push(Item::new(node))
+        let edge = from
+            .map(|(from, side)| self.arrow(from, &id, "", Some(side)))
+            .transpose()?;
+        let object = if edge.is_some() {
+            "card and arrow"
+        } else {
+            "card"
+        };
+        self.change(("Added", "add"), object, |file| {
+            file.nodes.push(Item::new(node));
+            file.edges.extend(edge);
         })?;
+        if from.is_some()
+            && let Some(wrote) = &mut self.wrote
+        {
+            wrote.words = format!("Added card and arrow. Undo keeps {file}.");
+        }
         Ok(id)
     }
 
@@ -768,13 +813,29 @@ impl Board {
     }
 
     pub fn connect(&mut self, from: &str, to: &str, label: &str) -> Result<(), String> {
+        self.connect_from(from, to, label, None)
+    }
+
+    fn arrow(&self, from: &str, to: &str, label: &str, side: Option<Side>) -> Result<Item, String> {
         self.require(from)?;
-        self.card(to).ok_or("Choose a card on this canvas.")?;
         let id = crate::hermetic::new_uuid().simple().to_string();
-        let edge = json!({ "id": id, "fromNode": from, "toNode": to, "label": label });
-        self.change(("Added", "add"), "arrow", |file| {
-            file.edges.push(Item::new(edge))
-        })
+        let mut edge = json!({ "id": id, "fromNode": from, "toNode": to, "label": label });
+        if let Some(side) = side {
+            edge["fromSide"] = json!(side);
+        }
+        Ok(Item::new(edge))
+    }
+
+    pub fn connect_from(
+        &mut self,
+        from: &str,
+        to: &str,
+        label: &str,
+        side: Option<Side>,
+    ) -> Result<(), String> {
+        self.card(to).ok_or("Choose a card on this canvas.")?;
+        let edge = self.arrow(from, to, label, side)?;
+        self.change(("Added", "add"), "arrow", |file| file.edges.push(edge))
     }
 
     pub fn label(&mut self, id: &str, label: &str) -> Result<(), String> {

@@ -31,6 +31,7 @@ pub struct FilterBar {
     counts_help: Option<SharedString>,
     facts: &'static [Facet],
     entries: &'static str,
+    keeps_room: bool,
 }
 
 impl FilterBar {
@@ -73,6 +74,7 @@ impl FilterBar {
             counts_help: None,
             facts: &Facet::ALL,
             entries: "creatures",
+            keeps_room: false,
         }
     }
 
@@ -80,13 +82,17 @@ impl FilterBar {
         counts_help(text),
         facts(&'static [Facet]),
         entries(&'static str),
+        /// The button has the room of its count, so that a filter does not move `beside`.
+        keeps_room(bool),
     }
 
+    /// Controls in the line of the button. The chips then have the line under it.
     pub fn beside(mut self, controls: impl IntoElement) -> Self {
         self.beside = Some(controls.into_any_element());
         self
     }
 
+    /// The line under the button also shows without a chip, and ends with `status`.
     pub fn below(mut self, status: impl IntoElement) -> Self {
         self.below = Some(status.into_any_element());
         self
@@ -97,11 +103,27 @@ impl FilterBar {
         self
     }
 
+    /// The room that a line of `room` leaves beside a button with the room of its count.
+    pub fn room_beside(room: gpui::Pixels, window: &Window) -> gpui::Pixels {
+        room - trigger("filter", 0)
+            .reserve_label(widest_trigger())
+            .width(window)
+            - XS
+    }
+
     pub fn menu_id(id: &ElementId) -> ElementId {
         child(id, "menu")
     }
 
     properties! { in host: on_change(fn(&Filter)), }
+}
+
+fn trigger(id: impl Into<ElementId>, count: usize) -> Button {
+    Button::quiet(id, format!("{} {}", filter_word(count), icons::DOWN))
+}
+
+fn widest_trigger() -> String {
+    format!("Filter (99) {}", icons::DOWN)
 }
 
 fn child(id: &ElementId, name: impl Into<SharedString>) -> ElementId {
@@ -152,13 +174,12 @@ impl RenderOnce for FilterBar {
         let (search_actions, search_count) = self.search_actions.unzip();
         let facts = filter.count();
         let count = facts + search_count.unwrap_or_default();
-        let words = format!("{} {}", filter_word(count), icons::DOWN);
-        let mut trigger = Button::quiet(child(&host.id, "button"), words)
+        let mut trigger = trigger(child(&host.id, "button"), count)
             // Keep the trigger inside the bar so its frame clears the splitter.
             .selected(count > 0)
             .name(format!("Filter {}", self.entries));
-        if self.beside.is_some() {
-            trigger = trigger.reserve_label(format!("Filter (99) {}", icons::DOWN));
+        if self.keeps_room {
+            trigger = trigger.reserve_label(widest_trigger());
         }
         if !host.shortcuts.is_empty() {
             trigger = trigger.compact();
@@ -222,9 +243,11 @@ impl RenderOnce for FilterBar {
             .child(trigger)
             .children(shortcuts)
             .child(controls);
-        let bar = wrapping_row().min_h(Density::Scan.control()).gap(XS);
-        let bar = bar.children(chips).children(self.below);
-        v_flex().gap(XS).child(top).child(bar)
+        let bar = (!chips.is_empty() || self.below.is_some()).then(|| {
+            let bar = wrapping_row().min_h(Density::Scan.control()).gap(XS);
+            bar.children(chips).children(self.below)
+        });
+        v_flex().gap(XS).child(top).children(bar)
     }
 }
 

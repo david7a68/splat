@@ -3,7 +3,7 @@ use super::settings::{self, Field, SettingsKind};
 use super::{GAP, Gauge, Titles, acts_on, on_grid, placement, tabs, viewport};
 use crate::gui::theme::{self, Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::screen::{self, Grid, Kind, Place, Rect, ShownGrid, Span, TabKey, Tile, TileKey, Title};
+use crate::screen::{self, Grid, Kind, Place, Rect, ShownGrid, Span, TabKey, Tile, TileKey};
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels,
     Point, SharedString, Styled, Window, div, px,
@@ -13,6 +13,7 @@ use std::rc::Rc;
 
 pub(super) fn addable() -> [Kind; 9] {
     [
+        Kind::Section(screen::Section::log()),
         Kind::Party,
         Kind::Encounters,
         Kind::Run,
@@ -20,7 +21,6 @@ pub(super) fn addable() -> [Kind; 9] {
         Kind::Due,
         Kind::CurrentScene,
         Kind::Rolls,
-        Kind::Section(screen::Section::log()),
         Kind::Lookup,
     ]
 }
@@ -167,9 +167,11 @@ fn done(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         };
         let tiles = grid.reading_order();
         let of = |id: Option<&String>| tiles.iter().find(|tile| Some(&tile.id) == id);
+        let titled = |tile: &&&Tile| now.titled(&tile.id);
         let tile = of(worked.as_ref())
+            .or_else(|| of(before.as_ref()).filter(titled))
+            .or_else(|| tiles.iter().find(titled))
             .or_else(|| of(before.as_ref()).filter(shows))
-            .or_else(|| tiles.iter().find(|tile| now.titled(&tile.id)))
             .or_else(|| tiles.iter().find(shows))
             .or(tiles.first())?;
         Some((shown.key(&tile.id), shows(&tile)))
@@ -253,7 +255,7 @@ pub(super) fn band(
         .detail(Tile::EMPTY_ABOUT)
         .on_click(empty);
     let new_tile = tabs::Destination::NewTile(grid.clone());
-    let add_tile = tabs::catalog(add_tile, new_tile, None, shown.grid.has_lookup(), cx);
+    let add_tile = tabs::catalog(add_tile, new_tile, None, &shown.grid, cx);
     let add_tile = add_tile.item(empty);
     let height = super::fit_rows(root, &shown.grid, window, cx);
     let well = kit::stepper::well_for(window, 3);
@@ -275,7 +277,9 @@ pub(super) fn band(
         .on_click(kit::clicked(cx, |root| {
             root.app.screen_kept.row_height = None
         }));
-    let mut done = kit::Button::primary("screen-arrange-done", "Done").density(Density::Read);
+    let mut done = kit::Button::primary("screen-arrange-done", "Done")
+        .track(&button_focus(root, cx))
+        .density(Density::Read);
     if grid_width >= px(screen::MIN_GRID_WIDTH) {
         done = done.key("Enter");
     }
@@ -699,7 +703,7 @@ fn element(what: &str, key: &TileKey) -> SharedString {
 
 pub(super) fn movable(
     key: &TileKey,
-    title: &Title,
+    title: &str,
     content: AnyElement,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -724,7 +728,7 @@ pub(super) fn movable(
 
 pub(super) fn tile_layer(
     key: &TileKey,
-    title: &Title,
+    title: &str,
     (width, height): (Pixels, Pixels),
     cx: &mut Context<SplatRoot>,
 ) -> [AnyElement; 2] {
@@ -769,7 +773,7 @@ pub(super) fn tile_actions(
     let mut actions = Vec::new();
     let small = tabs::too_small(tile, tile.least());
     if small.is_none() {
-        actions.push(tabs::add_menu(key, tile, grid.has_lookup(), true, cx));
+        actions.push(tabs::add_menu(key, tile, grid, true, cx));
     }
     let settings =
         active.and_then(|(tab, kind)| Some((tab, SettingsKind::of(kind)?, kind.title())));

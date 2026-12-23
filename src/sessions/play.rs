@@ -86,6 +86,7 @@ impl Sessions {
     }
 
     pub(super) fn choose(&mut self, choice: Option<Resume>) {
+        self.interrupted = None;
         let target = match &choice {
             None => EventTarget::Latest,
             Some(place) => EventTarget::Playing(place.session),
@@ -144,8 +145,7 @@ impl Sessions {
     }
 
     pub(super) fn follow_fight(&mut self, book: &super::Book) {
-        let reopened = self.reopened_run.take();
-        if self.running.is_none() {
+        let Some(run) = self.running else {
             if matches!(
                 self.events_to,
                 EventTarget::Interrupted(_) | EventTarget::Unassigned
@@ -153,12 +153,13 @@ impl Sessions {
                 self.target(EventTarget::Latest);
             }
             return;
+        };
+        if self.events_to != EventTarget::Latest {
+            return;
         }
-        if let Some(run) = reopened {
-            let owner = match run {
-                ReopenedRun::Saved(session) => session,
-                ReopenedRun::FromEvent(id) => book.run_session(id),
-            };
+        // Also when the DM takes its end back.
+        if let Some(of) = self.interrupted.as_ref().filter(|of| of.run == run) {
+            let owner = of.owner.unwrap_or_else(|| book.run_session(run));
             if let Some(id) = owner
                 && self.resume_offer().is_none_or(|place| place.session != id)
             {
@@ -170,14 +171,12 @@ impl Sessions {
                 }));
             }
             self.target(EventTarget::Interrupted(owner));
-        } else if self.events_to == EventTarget::Latest {
-            if let Some(id) = self.current()
-                && let Some(label) = self.label_of(id)
-            {
-                self.play_for_activity(id, label);
-            } else {
-                self.target(EventTarget::Unassigned);
-            }
+        } else if let Some(id) = self.current()
+            && let Some(label) = self.label_of(id)
+        {
+            self.play_for_activity(id, label);
+        } else {
+            self.target(EventTarget::Unassigned);
         }
     }
 
@@ -435,12 +434,16 @@ impl Sessions {
         }
     }
 
-    pub fn restore_run(&mut self, id: Uuid, (saved, session): (Uuid, Option<Uuid>)) {
-        self.reopened_run = Some(if saved == id {
-            ReopenedRun::Saved(session)
-        } else {
-            ReopenedRun::FromEvent(id)
-        });
+    pub fn restore_run(&mut self, run: Uuid, (saved, session): (Uuid, Option<Uuid>)) {
+        let owner = (saved == run).then_some(session);
+        self.interrupted = Some(Interrupted { run, owner });
+    }
+
+    /// The interrupted fight goes on in a copy of its file, which has its own id.
+    pub fn adopt_run_file(&mut self, previous: Uuid, current: Uuid) {
+        if let Some(of) = self.interrupted.as_mut().filter(|of| of.run == previous) {
+            of.run = current;
+        }
     }
 
     pub fn run_destination(&self) -> Option<Uuid> {
@@ -451,7 +454,8 @@ impl Sessions {
     }
 }
 
-pub(super) enum ReopenedRun {
-    Saved(Option<Uuid>),
-    FromEvent(Uuid),
+pub(super) struct Interrupted {
+    run: Uuid,
+    /// The session that it was in, or none. Not known: the event of the fight says it.
+    owner: Option<Option<Uuid>>,
 }

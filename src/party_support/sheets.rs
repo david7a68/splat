@@ -1,6 +1,6 @@
 //! The party: its sheets, the HP that each member has now, and what the pages show of a sheet.
 use crate::library::reader::SpellDisplay;
-use crate::party_bar::{Glance, HpFrom, Source};
+use crate::party_bar::{Glance, HpFrom, Source, common_source, known};
 use crate::rolls::{Chip, SpellOccurrence};
 use crate::state_context::StateContext;
 use crate::{
@@ -14,7 +14,10 @@ pub use splat::character::list as array;
 use splat::character::{self, EntitySnapshot};
 use splat::content::dice_text::{ABILITIES, D20, DamagePart, OnSave, RollLink, plain_dice};
 use splat_campaign::encounter_run::{Carry, FightRow, effect::Condition};
-use std::collections::{BTreeMap, BTreeSet};
+use splat_content::combat::Pool;
+use splat_content::memo::Memo;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 use uuid::Uuid;
@@ -75,13 +78,52 @@ pub struct Party {
     connected: bool,
     campaign: Option<Uuid>,
     pub sync_off: BTreeSet<Uuid>,
-    pub opened: BTreeMap<Uuid, String>,
+    /// The member of each campaign that the DM chose last, and the row of `current` in the list.
+    current: BTreeMap<Uuid, String>,
+    row: usize,
     pub stopping: Option<Vec<String>>,
     pub acts: design::Acts<Party>,
     pub sync_stopped: bool,
     pub by_hand: crate::members::ByHand,
     rested: BTreeMap<Uuid, Uuid>,
+    /// Each member's place and id, by the id of its note.
+    places: RefCell<memo::Memo<(memo::Revision, memo::Revision), Places>>,
 }
+
+type Places = HashMap<Uuid, (usize, String)>;
+
+// Tests: a quiet frame asks for the same count of sheets, whatever the size of the party.
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    pub static SHEETS_ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// A member of the party: the sheet of a linked one, or the note of one made by hand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Member<'a> {
+    Sheet(&'a str),
+    ByHand(Uuid),
+}
+
+impl Member<'_> {
+    pub fn is(self, id: &str) -> bool {
+        match self {
+            Self::Sheet(own) => own == id,
+            Self::ByHand(own) => id.parse() == Ok(own),
+        }
+    }
+}
+
+impl std::fmt::Display for Member<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Sheet(id) => f.write_str(id),
+            Self::ByHand(id) => id.fmt(f),
+        }
+    }
+}
+
+const REST_FILLS_HP: &str = "A long rest in Splat fills only HP.";
 
 pub struct CurrentHp {
     pub hp: Option<i64>,
@@ -116,26 +158,25 @@ impl Party {
         let session = login.and_then(Login::session);
         self.connected = session.is_some();
         let local = campaign.map(|campaign| campaign.id);
-        let opened = local.and_then(|local| self.opened.get(&local)).cloned();
+        let current = local.and_then(|local| self.current.get(&local)).cloned();
         if local != self.campaign {
             self.campaign = local;
             self.linked.clear();
             self.acts.campaign(local);
             self.stopping = None;
             self.sync_stopped = false;
-            let member = opened.as_ref().and_then(|id| id.parse().ok());
-            if let Some(id) = member.filter(|id| self.by_hand.member(*id).is_some())
-                && self.by_hand.form.is_none()
-            {
-                self.by_hand.select(id);
-            }
+            self.row = 0;
         }
         let campaign =
             campaign.and_then(|c| Some((c.id, c.dndbeyond_campaign_id.clone()?, c.path.clone())));
         let wake = self.connected && campaign.is_some();
         let before = self.reader.revision.revision();
         self.reader
-            .sync(ctx, login, campaign, opened.as_deref(), visible);
+            .sync(ctx, login, campaign, current.as_deref(), visible);
+        if let Some(id) = self.by_hand.chosen.take() {
+            self.write_current(id.to_string());
+        }
+        self.follow_members();
         if before != self.reader.revision.revision() {
             self.refresh_sheet_names();
         }
@@ -183,6 +224,8 @@ impl Party {
     }
 
     pub fn sheet(&self, id: &str) -> Option<&EntitySnapshot> {
+        #[cfg(any(test, feature = "test-support"))]
+        SHEETS_ASKED.set(SHEETS_ASKED.get() + 1);
         self.reader.sheet(id)
     }
 
@@ -218,6 +261,26 @@ impl Party {
         self.current_hp(run, id, record.stat("max_hp"), Some(hp), temp)
     }
 
+    /// The sheet does not know the long rest that `sheet_hp` counts.
+    pub fn rest_note(
+        &self,
+        run: &BTreeMap<Uuid, FightRow>,
+        record: &EntitySnapshot,
+    ) -> Option<String> {
+        let (now, sheet) = (self.sheet_hp(run, record), &record.initial);
+        let apart = now.hp != Some(sheet.hp);
+        let used = |(key, pool): (&String, &Pool)| {
+            let left = sheet.resources.get(key);
+            left.is_some_and(|left| *left < pool.max)
+        };
+        let used = record.definition.splat_resources.iter().any(used)
+            || sheet.hit_dice_spent.values().any(|spent| *spent > 0);
+        let hp = || format!(", which says {} HP", fraction(sheet.hp, known(now.max)));
+        let hp = apart.then(hp).unwrap_or_default();
+        let words = format!("From the sheet{hp}. {REST_FILLS_HP}");
+        (now.from == HpFrom::LongRest && (apart || used)).then_some(words)
+    }
+
     /// The death saves that go with `sheet_hp`. A fight that ended and a rest leave none.
     pub fn death_saves(
         &self,
@@ -239,6 +302,38 @@ impl Party {
         let linked = linked.filter_map(|m| Some(self.sheet(&m.id)?.definition.splat_id));
         let by_hand = self.by_hand.members().iter().map(|member| member.id);
         linked.chain(by_hand).collect()
+    }
+
+    /// The member whose note this is: its place in [`Party::glances`], and its id.
+    pub fn member_of(&self, note: Uuid) -> Option<(usize, String)> {
+        let key = (self.reader.revision.revision(), self.by_hand.revision());
+        let mut places = self.places.borrow_mut();
+        places
+            .get_or(key, || self.read_places())
+            .get(&note)
+            .cloned()
+    }
+
+    fn read_places(&self) -> Places {
+        let linked = self.reader.members.iter().map(|member| {
+            let note = self.sheet(&member.id).map(|r| r.definition.splat_id);
+            (note, member.id.clone())
+        });
+        let by_hand = self.by_hand.members().iter();
+        let by_hand = by_hand.map(|member| (Some(member.id), member.id.to_string()));
+        let mut places = Places::new();
+        for (at, (note, id)) in linked.chain(by_hand).enumerate() {
+            if let Some(note) = note {
+                places.entry(note).or_insert((at, id));
+            }
+        }
+        places
+    }
+
+    /// The character made by hand at this place of the party.
+    pub fn made_by_hand(&self, at: usize) -> Option<&crate::members::Member> {
+        let at = at.checked_sub(self.reader.members.len())?;
+        self.by_hand.members().get(at)
     }
 
     pub fn has_members(&self) -> bool {
@@ -310,76 +405,143 @@ impl Party {
         party
     }
 
+    /// Where most members' HP comes from, and who differs. A member made by hand has no other
+    /// place to read.
     pub fn glance_source(&self, glances: &[Glance]) -> Source {
-        let hand = |g: &Glance| g.by_hand && g.hp_from == HpFrom::Sheet;
-        let kinds: BTreeSet<_> = glances.iter().map(|g| (&g.hp_from, hand(g))).collect();
-        let kinds: Vec<_> = kinds.into_iter().collect();
-        let (icon, word, short) = match kinds.as_slice() {
-            [] | [(HpFrom::Sheet, false)] => {
-                let sheets = glances.iter().filter_map(|g| self.sheet(&g.id));
-                let oldest = sheets.min_by_key(|record| record.source.fetched_at);
-                if let Some(oldest) = oldest {
-                    let fresh = connection(self.connected);
-                    return Source {
-                        icon: fresh.icon,
-                        word: format!("Oldest sheet read {}", record_age(oldest)),
-                        short: "Sheets",
-                        sheet_age: Some(record_age(oldest)),
-                        color: fresh.color,
-                    };
-                }
-                (icons::WARN, "No sheets yet".to_owned(), "No sheets")
-            }
-            [(from, _)] => match from {
-                HpFrom::Fight => (icons::RUN, "From the open fight".into(), "This fight"),
-                HpFrom::LongRest => (icons::LONG_REST, "After the long rest".into(), "Long rest"),
-                HpFrom::Tonight(name) => (icons::ENCOUNTERS, format!("After {name}"), "Last fight"),
-                HpFrom::Sheet => (icons::PARTY, "From the Party page".into(), "Party page"),
-            },
-            _ => {
-                let words = "HP sources vary by character";
-                (icons::PARTY, words.into(), "Mixed HP")
-            }
-        };
-        Source {
+        const MIXED: &str = "Mixed HP";
+        let plain = |icon, word: String, short| Source {
             icon,
             word,
             short,
             sheet_age: None,
             color: colors().muted,
+        };
+        let sheets = glances.iter().filter_map(|g| self.sheet(&g.id));
+        let oldest = sheets.min_by_key(|record| record.source.fetched_at);
+        let by_hand = !glances.is_empty() && glances.iter().all(|member| member.by_hand);
+        let source = match (common_source(glances), oldest) {
+            (HpFrom::Fight, _) => plain(icons::RUN, "From the open fight".into(), "This fight"),
+            (HpFrom::LongRest, _) => {
+                plain(icons::LONG_REST, "After the long rest".into(), "Long rest")
+            }
+            (HpFrom::Tonight(name), _) => {
+                plain(icons::ENCOUNTERS, format!("After {name}"), "Last fight")
+            }
+            (HpFrom::Sheet, Some(oldest)) => {
+                let (fresh, age) = (connection(self.connected), record_age(oldest));
+                Source {
+                    icon: fresh.icon,
+                    word: format!("Oldest sheet read {age}"),
+                    short: "Sheets",
+                    sheet_age: Some(age),
+                    color: fresh.color,
+                }
+            }
+            _ if by_hand => plain(icons::PARTY, "From the Party page".into(), "Party page"),
+            _ => plain(icons::WARN, "No sheets yet".into(), "No sheets"),
+        };
+        let mut apart = glances.iter().filter(|member| member.hp_apart);
+        match (apart.next(), apart.next()) {
+            (None, _) => source,
+            (Some(one), None) => {
+                let word = format!("{}, except {}", source.word, one.first_name);
+                plain(source.icon, word, MIXED)
+            }
+            _ => plain(icons::PARTY, "HP sources vary by character".into(), MIXED),
         }
+    }
+
+    /// The members in the order of the list.
+    fn everyone(&self) -> impl Iterator<Item = Member<'_>> {
+        let sheets = self.reader.members.iter();
+        let by_hand = self.by_hand.members().iter();
+        let sheets = sheets.map(|member| Member::Sheet(&member.id));
+        sheets.chain(by_hand.map(|member| Member::ByHand(member.id)))
+    }
+
+    /// The member that is open, or was open last. The marks, the pickers, the keys and a page that
+    /// opens a member by itself all start here. One that has gone leaves its place to the
+    /// neighbour. The form of a new character shows no member.
+    pub fn current(&self) -> Option<Member<'_>> {
+        if let Some(form) = &self.by_hand.form {
+            return form.id().map(Member::ByHand);
+        }
+        let id = self.current.get(&self.campaign?);
+        let kept = id.and_then(|id| self.everyone().find(|member| member.is(id)));
+        kept.or_else(|| {
+            let neighbour = self.everyone().nth(self.row);
+            let neighbour = neighbour.or_else(|| self.everyone().last());
+            // The sheets can still come before the members made by hand.
+            let reads = self.reader.loading() && !self.reader.loaded;
+            neighbour.filter(|member| !reads || matches!(member, Member::Sheet(_)))
+        })
+    }
+
+    /// The DM chose this member, by a press or by the save of a character.
+    fn write_current(&mut self, id: String) {
+        if let Some(local) = self.campaign {
+            self.current.insert(local, id);
+        }
+    }
+
+    /// Follows the members as they come and go. When the roster says that the chosen one left, the
+    /// neighbour takes their place. The cache can lack a member, so it writes nothing.
+    fn follow_members(&mut self) {
+        let Some(local) = self.campaign else {
+            return;
+        };
+        let chosen = self.current.get(&local);
+        let here = chosen.is_some_and(|id| self.everyone().any(|member| member.is(id)));
+        // A form that the page opened by itself gives its place to the chosen member.
+        let form = self.by_hand.form.as_ref().filter(|form| !form.dirty());
+        let form = form.and_then(|form| form.id());
+        if here && form.is_some_and(|id| chosen != Some(&id.to_string())) {
+            self.by_hand.form = None;
+        }
+        let Some(now) = self.current() else {
+            return;
+        };
+        let row = self.everyone().position(|member| member == now);
+        let (id, sheet) = (now.to_string(), matches!(now, Member::Sheet(_)));
+        self.row = row.unwrap_or(self.row);
+        if sheet {
+            self.reader.keep_fresh(id.clone());
+        }
+        if !here && self.reader.has_roster() {
+            self.write_current(id);
+        }
+    }
+
+    /// The current member of each campaign, for the next start.
+    pub fn current_members(&self) -> &BTreeMap<Uuid, String> {
+        &self.current
+    }
+
+    pub fn restore_current(&mut self, members: BTreeMap<Uuid, String>) {
+        self.current = members;
     }
 
     pub fn selected_sheet(&self) -> Option<&str> {
-        let shown = self.by_hand.form.is_none() && !self.reader.members.is_empty();
-        self.reader.selected.as_deref().filter(|_| shown)
+        match self.current()? {
+            Member::Sheet(id) => Some(id),
+            Member::ByHand(_) => None,
+        }
     }
 
-    pub fn choose(&mut self, id: String) {
-        if !self.by_hand.may_leave() {
-            return;
-        }
-        if let Some(local) = self.campaign {
-            self.opened.insert(local, id.clone());
-        }
-        let by_hand = id.parse::<Uuid>().ok();
-        match by_hand.filter(|id| self.by_hand.member(*id).is_some()) {
-            Some(id) => self.by_hand.select(id),
-            None => {
-                self.by_hand.selected = None;
-                self.by_hand.form = None;
-                self.reader.select(id);
+    /// False when a form with unsaved values keeps another member, or a new one.
+    pub fn choose(&mut self, id: String) -> bool {
+        let hand = id.parse().ok();
+        if !hand.is_some_and(|id| self.by_hand.dirty_for(id)) {
+            if !self.by_hand.leave() {
+                return false;
+            }
+            match hand.filter(|id| self.by_hand.member(*id).is_some()) {
+                Some(member) => self.by_hand.open(member),
+                None => self.reader.keep_fresh(id.clone()),
             }
         }
-    }
-
-    pub fn save_character(&mut self) {
-        self.by_hand.save();
-        if let (Some(local), Some(id)) = (self.campaign, self.by_hand.selected)
-            && !self.by_hand.dirty()
-        {
-            self.opened.insert(local, id.to_string());
-        }
+        self.write_current(id);
+        true
     }
 }
 
@@ -507,11 +669,11 @@ pub fn casts_from_slots(record: &EntitySnapshot) -> bool {
 
 pub const BACKGROUND_PAGE: usize = 5;
 pub const SHEET_PAGES: [(usize, &str); 6] = [
-    (0, "Overview"),
+    (0, "Stat block"),
     (1, "Actions"),
     (2, "Spells"),
     (3, "Equipment"),
-    (4, "Features"),
+    (4, "Traits"),
     (BACKGROUND_PAGE, "Background"),
 ];
 
@@ -702,8 +864,14 @@ fn sheet_spell(grant: &Value, def: &Value) -> SpellDisplay {
 const NO_DESCRIPTION: &str = "No description supplied.";
 
 fn printed_words(def: &Value) -> Option<String> {
-    let words = def["description"].as_str().or(def["snippet"].as_str());
-    words.map(character::description_text)
+    // Find reads the closed folds of a sheet in each frame.
+    static WORDS: Memo<String> = Memo::new(128);
+    let words = def["description"].as_str().or(def["snippet"].as_str())?;
+    Some(WORDS.get_or(&[words.as_bytes()], || {
+        #[cfg(any(test, feature = "test-support"))]
+        splat::content::work::entry_work(splat::content::work::EntryWork::Text);
+        character::description_text(words)
+    }))
 }
 
 pub fn definition_words(def: &Value) -> String {
@@ -1178,6 +1346,31 @@ mod sheet_now_tests {
                 Some(fact)
             );
         }
+    }
+
+    #[test]
+    fn a_long_rest_in_splat_says_what_the_sheet_still_holds() {
+        let no_fight = std::collections::BTreeMap::new();
+        let mut party = super::Party::default();
+        let mut note = |full, hp, slots: i64, dice| {
+            party.set_tonight(Some(super::Tonight::new(0, full)));
+            let mut record = wizard(10);
+            record.initial.hp = hp;
+            record.initial.hit_dice_spent.insert("8".into(), dice);
+            for left in record.initial.resources.values_mut() {
+                *left = slots;
+            }
+            party.rest_note(&no_fight, &record)
+        };
+        let whole = "A long rest in Splat fills only HP.";
+        let hurt = format!("From the sheet, which says 17/25 HP. {whole}");
+        assert_eq!(note(true, 17, 1, 0), Some(hurt.clone()));
+        assert_eq!(note(true, 17, 2, 0), Some(hurt));
+        let used = format!("From the sheet. {whole}");
+        assert_eq!(note(true, 25, 1, 0), Some(used.clone()));
+        assert_eq!(note(true, 25, 2, 1), Some(used), "only a Hit Die");
+        assert_eq!(note(true, 25, 2, 0), None, "the sheet took the rest too");
+        assert_eq!(note(false, 17, 1, 1), None, "no rest, or its Undo");
     }
 
     #[test]

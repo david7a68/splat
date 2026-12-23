@@ -131,6 +131,16 @@ impl Glance {
         words.join(" · ")
     }
 
+    /// What supplies the HP. A character made by hand has the maximum until a fight or a rest.
+    pub fn hp_source(&self) -> Option<String> {
+        Some(match (&self.hp_from, self.hp_from.words()) {
+            (HpFrom::Fight, Some(fight)) => format!("from {fight}"),
+            (_, Some(source)) => format!("after {source}"),
+            _ if self.by_hand => return None,
+            _ => "from the sheet".into(),
+        })
+    }
+
     pub fn facts(&self) -> Vec<String> {
         let mut hp = vec![format!(
             "HP {}",
@@ -138,11 +148,7 @@ impl Glance {
         )];
         hp.extend(design::hp_word(self.hp, self.max_hp).map(|(_, word, _)| word.to_owned()));
         hp.extend((self.temp > 0).then(|| format!("Temp HP {}", self.temp)));
-        hp.extend(match (&self.hp_from, self.hp_from.words()) {
-            (HpFrom::Fight, Some(fight)) => Some(format!("from {fight}")),
-            (_, Some(source)) => Some(format!("after {source}")),
-            _ => (!self.by_hand).then(|| "from the sheet".into()),
-        });
+        hp.extend(self.hp_source());
         let dc = self.spell_dc.map(|dc| format!(" · Spell save DC {dc}"));
         let conditions: Vec<_> = self.conditions.iter().map(Condition::words).collect();
         vec![
@@ -194,8 +200,9 @@ const fn step(shown: usize, portrait: bool, names: Names, state_word: bool) -> S
     }
 }
 
-/// From the fullest down: DC and Insight go first, then the portraits, AC, the word of the HP
-/// state, the whole names, and passive Perception last. HP and the state's icon always stay.
+/// From the fullest down: DC and Insight go first, then the portraits, AC, the words of the HP
+/// state and of temporary HP, the whole names, and passive Perception last. HP and the state's
+/// icon always stay.
 pub const STEPS: [Step; 8] = [
     step(4, true, Names::First, true),
     step(3, true, Names::First, true),
@@ -219,6 +226,7 @@ pub struct Measured {
     pub initial: Option<f32>,
     pub hp: f32,
     pub temp: Option<f32>,
+    pub short_temp: Option<f32>,
     pub full_word: Option<f32>,
     pub icon_word: Option<f32>,
     pub stats: Vec<f32>,
@@ -230,6 +238,11 @@ pub struct Measured {
 }
 
 impl Measured {
+    /// The temporary HP says `+5 temp` while the HP state has its word, else `+5`.
+    pub fn temp(&self, word: bool) -> Option<f32> {
+        if word { self.temp } else { self.short_temp }
+    }
+
     pub fn width(&self, step: Step) -> f32 {
         let name = match step.names {
             Names::First => self.first,
@@ -246,7 +259,7 @@ impl Measured {
             + after(design::XS, step.portrait.then_some(PORTRAIT))
             + after(design::S, name)
             + self.hp
-            + after(design::XS, self.temp)
+            + after(design::XS, self.temp(step.state_word))
             + after(design::S, word)
             + stats.map(|width| design::S + width).sum::<f32>()
     }
@@ -285,6 +298,11 @@ mod tests {
             ..Glance::default()
         };
         let read = Some(9);
+        let words = |party: &[Glance]| crate::party::Party::default().glance_source(party).word;
+        assert_eq!(
+            words(&[member(read, true, HpFrom::Sheet)]),
+            "From the Party page"
+        );
         let mut party = vec![
             member(None, false, HpFrom::Sheet),
             member(read, true, HpFrom::Sheet),
@@ -297,6 +315,15 @@ mod tests {
         };
         assert_eq!(apart(&mut party), [false, false, true, false]);
         assert_eq!(common_source(&party), HpFrom::Fight);
+        party[2].first_name = "Oren".into();
+        assert_eq!(words(&party), "From the open fight, except Oren");
+        party[2].hp_from = HpFrom::LongRest;
+        party.push(member(read, false, HpFrom::Fight));
+        party.push(member(read, false, HpFrom::Tonight("Ambush".into())));
+        apart(&mut party);
+        assert_eq!(words(&party), "HP sources vary by character");
+        party.truncate(4);
+        party[2].hp_from = HpFrom::Sheet;
         party.push(member(read, false, HpFrom::Sheet));
         assert_eq!(apart(&mut party), [false, false, false, true, false]);
         assert_eq!(common_source(&party), HpFrom::Sheet);
@@ -308,7 +335,6 @@ mod tests {
             first: Some(60.0),
             initial: Some(14.0),
             hp: 40.0,
-            temp: None,
             full_word: bloodied.then_some(50.0),
             icon_word: bloodied.then_some(12.0),
             // PP, AC, Ins, DC.

@@ -54,7 +54,7 @@ pub fn caster(entry: &Entry, spellcasting: &str) -> Caster {
 }
 
 fn numbers(entry: &Entry, dc: Option<i64>, attack: Option<i64>) -> Caster {
-    let proficiency = entry.body.split_once("PB +").and_then(|(_, rest)| {
+    let proficiency = entry.shown_body().split_once("PB +").and_then(|(_, rest)| {
         rest.split(|c: char| !c.is_ascii_digit())
             .next()?
             .parse::<i64>()
@@ -134,7 +134,7 @@ fn tile(
     item: usize,
 ) -> SpellTile {
     let name = listed.name;
-    let text = crate::note_editor::comments::without_comments(spell.description).into_owned();
+    let text = splat::content::uses::without_comments(spell.description);
     let level = spell.level();
     let cast = listed.level.or(level);
     let mut rolls = level
@@ -343,7 +343,7 @@ pub fn cast_line(
         .iter()
         .filter_map(|r| links.find_spell(r).ok())
         .collect();
-    let base = groups(&entry.body)
+    let base = groups(&entry.shown_body())
         .first()
         .map_or_else(|| caster(entry, ""), |(words, _)| caster(entry, words));
     let caster = match dc_in(paragraph) {
@@ -374,10 +374,7 @@ pub fn cast_line(
     })
 }
 
-pub fn aside(paragraph: &str) -> bool {
-    paragraph.starts_with("<!--") && paragraph.ends_with("-->") && !paragraph[4..].contains("<!--")
-}
-
+/// The lists of spells in the words that a reader shows (`Entry::shown_body`).
 pub fn groups(body: &str) -> Vec<(&str, Vec<&str>)> {
     let mut groups: Vec<(&str, Vec<&str>)> = Vec::new();
     let mut open = false;
@@ -385,7 +382,6 @@ pub fn groups(body: &str) -> Vec<(&str, Vec<&str>)> {
         if spellcasting(paragraph) {
             groups.push((paragraph, Vec::new()));
             open = true;
-        } else if open && aside(paragraph) {
         } else if open && splat::content::spell_list::lines(paragraph).is_some() {
             if let Some((_, lists)) = groups.last_mut() {
                 lists.push(paragraph);
@@ -541,9 +537,10 @@ pub fn resolve(entry: &Entry, links: &dyn Links) -> Arc<Resolved> {
 }
 
 fn build(entry: &Entry, links: &dyn Links) -> Resolved {
+    let body = entry.shown_body();
     let mut resolved = Resolved {
         references: references(entry, links),
-        rolls: crate::rolls::chips(&entry.body),
+        rolls: crate::rolls::chips(&body),
         ..Resolved::default()
     };
     let mut lists: Option<Caster> = None;
@@ -555,7 +552,7 @@ fn build(entry: &Entry, links: &dyn Links) -> Resolved {
             group.clear();
         }
     };
-    for (at, paragraph) in entry.body.split("\n\n").map(str::trim).enumerate() {
+    for (at, paragraph) in body.split("\n\n").map(str::trim).enumerate() {
         if paragraph.is_empty() {
             continue;
         }
@@ -566,9 +563,6 @@ fn build(entry: &Entry, links: &dyn Links) -> Resolved {
             continue;
         }
         if let Some(caster) = lists {
-            if aside(paragraph) {
-                continue;
-            }
             if let Some(texts) = splat::content::spell_list::lines(paragraph) {
                 for (row, text) in texts.iter().enumerate() {
                     if let Some(mut found) = line(text, caster, &resolved.references, links) {
@@ -610,7 +604,7 @@ pub fn run_casts(entry: &Entry, links: &dyn Links) -> Vec<String> {
 
 pub fn ordered_actions(entry: &Entry, links: Option<&dyn Links>) -> Vec<Chip> {
     links.map_or_else(
-        || crate::rolls::chips(&entry.body),
+        || crate::rolls::chips(&entry.shown_body()),
         |links| resolve(entry, links).rolls.clone(),
     )
 }
@@ -618,6 +612,60 @@ pub fn ordered_actions(entry: &Entry, links: Option<&dyn Links>) -> Vec<Chip> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The reader and the fight read the words that show: each daily spell has its own counter, and
+    /// the save DC and the proficiency bonus are the printed ones.
+    #[test]
+    fn a_hidden_rule_gives_no_number() {
+        use splat_campaign::encounter_run::{Participant, effect::Condition};
+        let index = crate::lookup::ContentIndex::load(&[], None).unwrap();
+        let path = "Mage.md";
+        for (open, close) in [("%%", "%%"), ("<!--", "-->")] {
+            let body = format!(
+                "\n# Mage\n\n{open}\n\nSpellcasting. CR 13 (PB +5). It casts the following spells (spell save DC 19):\n{close}\n\nSpellcasting. The mage casts these spells (spell save DC 13):\n\n2/Day Each: Fly\n\n1/Day Each: Shield\n\nEcho. The mage casts Fireball, using the same spellcasting ability as Spellcasting.\n\nCR 5 (PB +3)\n"
+            );
+            let fields = "splat_id: 5b0e2f38-6a7c-4d1e-9a52-0c3f1e2d4b68\nsplat_kind: creature\nsplat_name: Mage\nsplat_creature: {size: medium, type: humanoid}\nsplat_stats: {max_hp: {value: 22}}\n";
+            let note = splat::content::formats::fixture(path, fields, &body).unwrap();
+            let mage = Entry::parse(path, &note).unwrap();
+            let spells = resolve(&mage, &index);
+            let row = Participant::new(
+                "mage".into(),
+                "enemies".into(),
+                mage,
+                &Default::default(),
+                true,
+            );
+            let row = row.unwrap();
+            let counter = |tile: &SpellTile| {
+                let at = tile.occurrence?;
+                let source = format!("spells {}.{}.{}", at.paragraph, at.line, at.item);
+                row.conditions.iter().find_map(|condition| match condition {
+                    Condition::Effect(effect) if effect.from.as_ref() == Some(&source) => {
+                        Some(effect.name.clone())
+                    }
+                    _ => None,
+                })
+            };
+            let tiles = spells.lines.iter().flat_map(|(_, _, line)| &line.tiles);
+            let counters: Vec<_> = tiles
+                .map(|tile| (tile.name.as_str(), counter(tile)))
+                .collect();
+            let fireball = spells.casts[0].1.as_ref().unwrap().tiles[0].chip.as_ref();
+            let modifier = spells.lines[0].1.modifier;
+            assert_eq!(
+                (counters, &*fireball.unwrap().label, modifier),
+                (
+                    vec![
+                        ("Fly", Some("Fly".to_owned())),
+                        ("Shield", Some("Shield".to_owned()))
+                    ],
+                    "Fireball DC 13",
+                    Some(2)
+                ),
+                "{open}"
+            );
+        }
+    }
 
     #[test]
     fn a_list_item_gives_its_name_and_the_level_cast() {
@@ -639,7 +687,7 @@ mod tests {
         let body =
             "Spellcasting. It casts:\n\n<!-- SRD page 325 -->\n\nAt Will: Light\n\nBite. Hit.";
         assert_eq!(
-            groups(body),
+            groups(&splat::content::uses::without_comments(body)),
             vec![("Spellcasting. It casts:", vec!["At Will: Light"])]
         );
         let index = crate::lookup::ContentIndex::load(&[], None).unwrap();

@@ -238,7 +238,7 @@ pub(super) fn starting_hp(max: i64, initial: &Mapping, party: bool) -> String {
         None => max.to_string(),
     };
     if let Some(temp) = value("temporary_hp").filter(|n| *n > 0) {
-        text.push_str(&format!(" {} +{temp}", icons::TEMP_HP));
+        text.push_str(&format!(" {}", design::temp_hp_text(temp)));
     }
     text
 }

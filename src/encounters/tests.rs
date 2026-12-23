@@ -2093,7 +2093,14 @@ fn a_creature_form_keeps_the_note_and_meets_its_file() {
     desk.read();
     // Changed, moved and gone under the form.
     desk.page.make_it_yours(&key, CreatureField::Hp);
+    // An act on another file of the campaign asks for the files with an open edit.
+    let open = |desk: &Desk| {
+        let mut uses = desk.page.draft_uses().into_iter();
+        uses.any(|edit| edit.path == "Scout.md" && !edit.words.is_empty())
+    };
+    assert!(!open(&desk), "a form with no change is no edit");
     desk.page.creature_mut().unwrap().fields.hp = "20".into();
+    assert!(open(&desk));
     desk.rename("Scout.md", "Moved.md");
     let outside = saved.clone() + "\nThe DM's words\n";
     desk.write("Moved.md", &outside);

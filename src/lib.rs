@@ -90,7 +90,7 @@ struct Splat {
     party_sheet_open: bool,
     touchpad_speed: touchpad::TouchpadSpeed,
     shown_page: Page,
-    rail_preview: Option<(Option<Uuid>, rolls::RailPreview)>,
+    rail_preview: Option<(Option<Uuid>, rolls::NumberPreview)>,
     /// Notes closed for Lookup. They come back when it closes.
     notes_gave_way: bool,
     close_state: CloseState,
@@ -389,7 +389,7 @@ impl Splat {
         self.sessions.places.clone_from(&saved.session_places);
         self.sessions.party_bar = saved.party_bar;
         self.party.sync_off.clone_from(&saved.party_sync_off);
-        self.party.opened.clone_from(&saved.party_member);
+        self.party.restore_current(saved.party_member.clone());
         self.sessions.notebooks.clone_from(&saved.notebooks);
         self.screen_kept = saved.dm_screen.clone();
         self.page = saved
@@ -401,8 +401,8 @@ impl Splat {
             && open.campaign == active.id
         {
             self.encounters.restore_run(&open.path, active);
-            if let Some(run) = self.encounters.run() {
-                self.sessions.restore_run(run.id(), open.owner);
+            if let Some(run) = self.running_fight() {
+                self.sessions.restore_run(run, open.owner);
             }
         }
         saved
@@ -426,7 +426,7 @@ impl Splat {
             touchpad_speed: self.touchpad_speed,
             party_bar: self.sessions.party_bar,
             party_sync_off: self.party.sync_off.clone(),
-            party_member: self.party.opened.clone(),
+            party_member: self.party.current_members().clone(),
             notebooks: self.sessions.notebooks.clone(),
             dm_screen: self.screen_kept.clone(),
             page: Some(page.name().to_owned()),
@@ -650,6 +650,7 @@ impl Splat {
             for reader in [&mut self.world_page.reader, &mut self.lookup.reader] {
                 reader.adopt_run_file(campaign.id, previous, run.id());
             }
+            self.sessions.adopt_run_file(previous, run.id());
         }
         Some(result)
     }
@@ -670,15 +671,17 @@ impl Splat {
             .err()
     }
 
-    fn make_house_rule_note(&mut self) {
-        let Some(campaign) = self.campaigns.active_campaign() else {
-            return;
-        };
+    fn make_house_rule_note(&mut self) -> Option<design::ResultOrder> {
+        let campaign = self.campaigns.active_campaign()?;
         match self.encounters.make_house_rule_note(&campaign) {
-            Ok(_) => self.read_files_again(),
+            Ok(()) => {
+                self.read_files_again();
+                Some(self.encounters.made_rule()?.id)
+            }
             Err(error) => {
                 self.encounters.say_settings_error(error);
                 self.open_campaign(CampaignTab::RunSettings);
+                None
             }
         }
     }
@@ -717,26 +720,22 @@ impl Splat {
         }
     }
 
-    fn add_tracker_act_to_timeline(&mut self) {
-        let Some(made) = self.trackers.event_to_add() else {
-            return;
-        };
+    fn add_tracker_act_to_timeline(&mut self) -> Option<design::ResultOrder> {
+        let made = self.trackers.event_to_add()?;
         let event = self.timeline.add(timeline::Kind::Event, made.session);
         self.timeline.edit_event(&event, |added| {
             added.title.clone_from(&made.title);
             added.notes.clone_from(&made.words);
         });
         let runs = self.encounters.saved_runs();
-        let Some(ticket) = self
+        let ticket = self
             .timeline
-            .record_added(&event, Some("the Timeline"), &runs)
-        else {
-            return;
-        };
+            .record_added(&event, Some("the Timeline"), &runs)?;
         self.trackers.event_added(made, event.clone(), ticket);
         self.timeline.acts.offer("Show event", move |book| {
             book.asks.push(Ask::Event(event.clone()));
         });
+        Some(ticket)
     }
 
     fn search_lookup(&mut self) {
@@ -828,22 +827,7 @@ impl Splat {
     }
 
     fn number_preview(&self) -> Option<&rolls::NumberPreview> {
-        match &self.rail_preview.as_ref()?.1 {
-            rolls::RailPreview::Number(roll) => Some(roll),
-            rolls::RailPreview::SelectedSheet => None,
-        }
-    }
-
-    fn sheet_preview(&self, ctx: &StateContext) -> Option<rolls::NumberPreview> {
-        let record = self.party.sheet(self.party.selected_sheet()?)?;
-        rolls::RollSource::sheet_preview(ctx, record)
-    }
-
-    fn rail_roll(&self, ctx: &StateContext) -> Option<rolls::NumberPreview> {
-        self.rail_preview.as_ref()?;
-        self.number_preview()
-            .cloned()
-            .or_else(|| self.sheet_preview(ctx))
+        Some(&self.rail_preview.as_ref()?.1)
     }
 
     /// A participant's own numbers use the run's dice and Log. Other rolls are previews.
@@ -868,25 +852,34 @@ impl Splat {
         };
     }
 
-    pub(crate) fn follow_copy_dialog(&mut self, open: bool) {
-        let Some(dialog) = &mut self.copy_dialog else {
+    /// Each way to the copy dialog: an entry, and a copy that waits.
+    pub(crate) fn show_copy_dialog(&mut self, dialog: Option<copy_dialog::CopyDialog>) {
+        self.library.copy_opened();
+        self.copy_dialog = dialog;
+    }
+
+    /// Make the copy of the open dialog. A dialog that cannot make it stays open with the reason.
+    pub(crate) fn make_copy(&mut self) {
+        let dialog = self.copy_dialog.as_mut();
+        let Some(copied) = dialog.and_then(|dialog| dialog.create(&self.campaigns)) else {
             return;
         };
-        if let Some(entry) = dialog.edit_copy.take() {
-            self.library.edit_copy(entry.id);
-            self.page = Page::Library;
+        let root = copied.root.clone();
+        self.copy_dialog = None;
+        self.library.copy_made(copied, self.campaigns.active_id());
+        self.page = Page::Library;
+        self.folder_changed(&root);
+    }
+
+    /// Close the copy dialog. Changed fields wait for the next copy of the entry.
+    pub(crate) fn close_copy_dialog(&mut self) {
+        let Some(dialog) = self.copy_dialog.take() else {
+            return;
+        };
+        if dialog.changed() {
+            self.library.copy_kept(&dialog.source.entry.name);
         }
-        if let Some((made, name, destination)) = dialog.made.take() {
-            self.library.copy_made(made, name, destination);
-        }
-        let refresh = dialog.refresh.take();
-        if !open {
-            self.copy_drafts.pause(dialog);
-            self.copy_dialog = None;
-        }
-        if let Some(root) = refresh {
-            self.folder_changed(&root);
-        }
+        self.copy_drafts.pause(&dialog);
     }
 
     pub fn begin_draw(&mut self) {
@@ -994,7 +987,7 @@ impl Splat {
             Ask::Rule(id) => {
                 if let Some(campaign) = active {
                     self.library.refresh_destination(&campaign.path);
-                    self.library.edit_copy(id);
+                    self.library.edit_copy(id, Some(campaign.id));
                     self.page = Page::Library;
                 }
             }
@@ -1044,7 +1037,7 @@ impl Splat {
             }
             Ask::Copy(source) => {
                 let dialog = self.copy_drafts.open(source, &self.campaigns, ctx);
-                self.copy_dialog = Some(dialog);
+                self.show_copy_dialog(Some(dialog));
             }
             Ask::Manifest(root) => {
                 self.campaign_content.refresh_destination(&root);
@@ -1079,7 +1072,7 @@ impl Splat {
     }
 
     fn show_event(&mut self, id: &str) {
-        self.timeline_page.reveal(id, &self.timeline);
+        self.timeline_page.reveal(id, &mut self.timeline);
         self.page = Page::Timeline;
     }
 
@@ -1178,7 +1171,7 @@ impl Splat {
                 }
             }
             lookup::WrittenIn::Event(id) => {
-                let (words, book) = (self.lookup.query(), &self.timeline);
+                let (words, book) = (self.lookup.query(), &mut self.timeline);
                 self.timeline_page.open_written(&id, book, words, excerpt);
                 self.page = Page::Timeline;
             }
@@ -1391,9 +1384,7 @@ impl Splat {
         ctx.put(requests::LINK_INDEX, index);
         self.encounters.poll(ctx, &self.campaigns);
         self.lookup.library_draft = self.library.dirty();
-        let running = self.encounters.run();
-        let running = running.filter(|run| run.state().phase == encounter_run::Phase::Running);
-        let running = running.map(encounter_run::Run::id);
+        let running = self.running_fight();
         // The sessions' poll can let go of a closing fight's session before it is written.
         let closing = self.sessions.running.is_some() && running.is_none();
         let closing = closing.then(|| self.sessions.run_destination());
@@ -1423,6 +1414,11 @@ impl Splat {
         self.follow_fight(closing);
         self.encounters.follow_continue_rule(&self.timeline);
         self.update_carry();
+    }
+
+    fn running_fight(&self) -> Option<Uuid> {
+        let run = self.encounters.run()?;
+        (run.state().phase == encounter_run::Phase::Running).then(|| run.id())
     }
 
     fn follow_fight(&mut self, closing: Option<Option<Uuid>>) {
@@ -1494,8 +1490,6 @@ impl Splat {
         if left == Page::Sessions {
             // The note can have changed there, so an old caret could be inside a line.
             self.sessions.fresh_focus_in_panel();
-        } else if self.page != Page::Sessions {
-            self.sessions.return_focus_to_note();
         }
         Some(left)
     }

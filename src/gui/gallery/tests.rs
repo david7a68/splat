@@ -51,6 +51,9 @@ fn gallery_layouts() {
         shell.click("Session notes");
         shell.press("ctrl-a ctrl-c");
         assert_eq!(shell.clipboard_text().as_deref(), Some("Cross the ford."));
+        shell.click("Controls");
+        shell.press("enter");
+        shell.expect_words("Last action · Start fight");
         (editor.size, rows)
     });
     assert!(views.minimum.0.width < views.compact.0.width);

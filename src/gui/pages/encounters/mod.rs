@@ -111,9 +111,6 @@ pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
 
 pub(crate) fn poll(root: &mut SplatRoot, _: &mut Window, _: &mut Context<SplatRoot>) {
     let (page, state) = (&root.app.encounters, &mut root.pages.encounters);
-    if root.app.page != crate::Page::Encounters || page.editor_open() {
-        state.list.here = false;
-    }
     let open = page.open.id();
     if state.editor != open {
         let list = std::mem::take(&mut state.list);
@@ -246,9 +243,13 @@ fn results(id: &'static str, root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<A
     lines
 }
 
+fn row_menu_button(id: ElementId) -> ElementId {
+    ElementId::NamedChild(std::sync::Arc::new(id), "button".into())
+}
+
 fn row_menu(id: impl Into<ElementId>, name: &str, items: Vec<kit::MenuItem>) -> Div {
     let id: ElementId = id.into();
-    let button = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "button".into());
+    let button = row_menu_button(id.clone());
     let menu = items.into_iter().fold(
         kit::MenuButton::more(id, button, name),
         kit::MenuButton::item,

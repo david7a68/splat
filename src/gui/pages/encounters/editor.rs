@@ -143,6 +143,8 @@ pub(super) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let group = which == Roster::Group;
+    let leave = kit::on_act(cx, |root| root.app.encounters.back());
+    let editor = kit::pane_step::form(Default::default(), leave).size_full();
     root.app.encounters.read_owned_groups();
     let conflict = root.app.encounters.disk_views().into_iter().next();
     if let Some((id, disk)) = conflict {
@@ -159,8 +161,7 @@ pub(super) fn render(
             .icon(icons::HISTORY_BACK)
             .name(label)
             .on_click(page_act(cx, Encounters::back));
-        return kit::v_flex()
-            .size_full()
+        return editor
             .child(kit::button::inset_toolbar(back))
             .child(
                 div()
@@ -250,8 +251,7 @@ pub(super) fn render(
     let head = kit::v_flex().child(head).child(kit::rule());
     let body = div().size_full().pt(S).child(body);
     let pane = kit::Pane::editor(id, head, body).messages(lines);
-    div()
-        .size_full()
+    editor
         .relative()
         .child(probe)
         .child(
@@ -293,9 +293,6 @@ fn head(
         .placeholder(title)
         .text_type(Type::Title)
         .focus_selected(focus)
-        .on_escape(kit::on_act(cx, |root: &mut SplatRoot| {
-            root.app.encounters.back()
-        }))
         .on_change(page_edit(cx, |page, words: &str| page.rename(words)))
         .on_enter(kit::on_act(cx, |root| {
             finder::reset(root);
