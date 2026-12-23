@@ -611,8 +611,14 @@ impl Element for PlacedRows {
         }
         if let Some((presses, bytes)) = presses.zip(doc.passage.as_ref()) {
             let clip = window.content_mask().bounds;
-            let mut marks = presses.tint(&doc.source, bytes, window);
-            if let Some(input) = &doc.find_input {
+            let input = doc.find_input.as_ref();
+            // A passage in the open cell marks its words, and not the row around them.
+            let in_cell = input.is_some_and(|input| input.has_in_cell(bytes));
+            let mut marks = match in_cell {
+                true => Vec::new(),
+                false => presses.tint(&doc.source, bytes, window),
+            };
+            if let Some(input) = input {
                 input.passage(bytes, clip, cx, |part| marks.push(part));
             }
             for bounds in marks {

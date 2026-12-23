@@ -30,6 +30,10 @@ impl Input {
         map.map_or(self.range.len(), |map| map.text().len())
     }
 
+    pub(super) fn has_in_cell(&self, bytes: &Range<usize>) -> bool {
+        self.cell.is_some() && self.range.start <= bytes.start && bytes.end <= self.range.end
+    }
+
     /// The places of the bytes of a passage that are in the text area.
     pub(super) fn passage(
         &self,

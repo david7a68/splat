@@ -1265,25 +1265,35 @@ fn the_caret_stays_in_view() {
     bench.update(move |_, window, cx| note.jump_to(far, window, cx));
     assert!(in_view(&mut bench) && bench.selection() == (far..far));
     let secret = "Ash.\n\n> [!secret] Key\n> One reed hides it.";
-    for (words, at) in [(&*long, far), (secret, secret.find("reed").unwrap())] {
+    let table = "One reed.\n\n| Gear | Use |\n| --- | --- |\n| Lantern | A reed pipe |";
+    let (first, last) = (table.find("reed").unwrap(), table.rfind("reed").unwrap());
+    let secret = (secret, secret.find("reed").unwrap());
+    let mut inks = Vec::new();
+    for (words, at) in [(&*long, far), secret, (table, first), (table, last)] {
         bench.load(words);
         let note = bench.note.clone();
         bench.update(move |_, window, cx| note.show_passage(at..at + 4, window, cx));
         let at = place(&bench, &bench.note, at).expect("the passage is drawn");
-        let row = |bench: &mut Bench| {
-            let (x, y) = (f32::from(at.x) as u32, f32::from(at.y) as u32);
+        // The colour over the first letter of the passage, and in the cell beside it.
+        let look = |bench: &mut Bench| {
             let shot = bench.shell.screenshot();
-            let row = (x + 3..x + 20).map(|x| *shot.get_pixel(x, y));
-            row.collect::<Vec<_>>()
+            let ink = |at: Point<Pixels>| {
+                let (x, y) = (f32::from(at.x) as u32, f32::from(at.y) as u32);
+                *shot.get_pixel(x, y)
+            };
+            let beside = bench.text_bounds(|drawn: &str| drawn == "Lantern");
+            assert_eq!(beside.is_some(), words == table);
+            let beside = beside.map(|cell| ink(cell.origin + point(px(1.), px(1.))));
+            (ink(at + point(px(3.), px(-9.))), beside)
         };
-        let marked = row(&mut bench);
+        let marked = look(&mut bench);
         bench.wait(Duration::from_millis(2100));
-        assert_ne!(
-            marked,
-            row(&mut bench),
-            "the mark of {words:?} shows, and goes"
-        );
+        let plain = look(&mut bench);
+        assert_ne!(marked.0, plain.0, "the mark of {words:?} shows, and goes");
+        assert_eq!(marked.1, plain.1, "the cell beside it keeps its colour");
+        inks.push(marked.0);
     }
+    assert_eq!(inks[3], inks[2], "a cell has one mark, as a paragraph has");
     // A drag held below the column scrolls it, and the selection follows.
     bench.set(&format!("‸{long}"));
     bench.click_word("Line 0 ");
@@ -1582,9 +1592,14 @@ fn find_and_replace_in_the_note() {
         let scale = picture.width() as f32 / 1200.;
         let ink = |at: &usize| {
             let note = bench.note.clone();
-            let words = place(bench, &note, *at).map(|at| at + point(px(1.), px(-9.)));
-            let cell = |drawn: &str| drawn == "A reed pipe";
-            let at = words.unwrap_or_else(|| bench.text_bounds(cell).unwrap().origin);
+            // A rolled row has no place for each word.
+            let at = if Some(at) == reeds.last() {
+                let cell = bench.text_bounds(|drawn: &str| drawn == "A reed pipe");
+                cell.map(|cell| cell.origin)
+            } else {
+                place(bench, &note, *at).map(|at| at + point(px(1.), px(-9.)))
+            };
+            let at = at.expect("each word is drawn");
             *picture.get_pixel(
                 (f32::from(at.x) * scale) as u32,
                 (f32::from(at.y) * scale) as u32,
