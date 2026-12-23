@@ -672,6 +672,19 @@ fn plan_rows_change_their_order() {
         assert_eq!(&read(), expected);
         shell.expect_focus(&format!("id:plan-row-{}", bridge.key(1)));
     }
+    // An Undo while Events is closed asks for no row: Events opens as it always does.
+    for by_key in [true, false] {
+        focus_row(shell, &bridge, 1);
+        shell.press("alt-up");
+        shell.click("Events");
+        shell.press("ctrl-z");
+        assert_eq!(read(), start);
+        match by_key {
+            true => shell.press("ctrl-shift-e"),
+            false => shell.click("Events"),
+        }
+        shell.expect_focus(["Events", "Add a fight"][usize::from(by_key)]);
+    }
     let handle = focus_row(shell, &dusk, 0);
     shell.press("alt-up");
     assert_eq!(read(), order([GOBLINS, DAWN, DUSK, BRIDGE]));
