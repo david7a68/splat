@@ -858,14 +858,39 @@ fn the_timeline_at_each_window_size() {
         "timeline-layout",
         Seed::Campaign,
         |shell| {
-            new_session_on_page(shell, "Camp");
+            new_session_on_page(shell, "The road to the last watchtower");
             let session = shell.selected_session().unwrap();
             shell.update_and_notify(|root| {
-                for _ in 0..80 {
-                    root.app.timeline.add(Kind::Travel, Some(session));
+                let book = &mut root.app.timeline;
+                for day in 1..=17 {
+                    book.add(Kind::Day, Some(session));
+                    for stop in 1..=5 {
+                        let id = book.add(Kind::Travel, Some(session));
+                        book.edit_event(&id, |e| e.title = format!("Mile {}", (day - 1) * 5 + stop));
+                    }
                 }
+                for (kind, title, duration, place, notes) in [
+                    (Kind::Travel, "Across the salt flats", "12 days", "", ""),
+                    (Kind::Day, "Landfall at Low Quay", "", "", ""),
+                    (Kind::Event, "A bargain at the docks", "", "Low Quay", "[[Mara]] agreed to hide the crew until winter."),
+                    (Kind::ShortRest, "", "", "The bell tower", ""),
+                    (Kind::Encounter, "Dockside knives", "1 hour", "Low Quay", ""),
+                    (Kind::Day, "The city falls", "", "", ""),
+                    (Kind::Event, "The gates open", "", "", "The captain handed over the keys before dawn."),
+                ] {
+                    let id = book.add(kind, Some(session));
+                    book.edit_event(&id, |e| {
+                        e.title = title.into();
+                        e.duration = duration.into();
+                        e.place = place.into();
+                        e.notes = notes.into();
+                    });
+                }
+                book.save();
             });
-            shell.click_through(&["id:nav-Timeline", "Add long rest to Timeline"]);
+            shell.click("id:nav-Timeline");
+            shell.capture_step("timeline-story__read");
+            shell.click("Add long rest to Timeline");
             let rest = selected(shell).unwrap();
             edit(shell, &rest, |event| {
                 event.notes = "- A watch by the [[Well of gravel|well]].\n".repeat(100);
