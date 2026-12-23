@@ -397,7 +397,9 @@ impl Encounters {
 
     fn read_note(&self, id: Uuid) -> Option<Open> {
         let (snapshot, root) = (self.snapshot.as_ref()?, &self.active.as_ref()?.path);
-        let (path, _) = snapshot.own_file(id)?;
+        // The row of a new encounter is there before the campaign is read again.
+        let row = || Some(&*snapshot.templates.first_with_id(id)?.path);
+        let path = snapshot.own_file(id).map(|(path, _)| path).or_else(row)?;
         if snapshot.groups.by_id(id).is_some() {
             Doc::open_group(root, path, Some(snapshot))
                 .ok()

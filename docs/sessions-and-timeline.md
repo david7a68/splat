@@ -134,6 +134,8 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
 
 The add row of **Events** has **Fight**, **Group**, **Scene** and **Rest**.
 Its menu has **Day**, **Travel** and **Major event**.
+To plan a new fight, open **Fight**, type its name and choose **Create encounter**. You stay in the
+plan. Select **Edit** on the row when you want to add its creatures.
 
 **Last time** opens the previous session. It shows a plain text excerpt from
 `What happened`, the recording recap, or the first written line of the note,
@@ -340,7 +342,8 @@ If no name has your words, Enter creates a plain note. You can still choose one 
 the notes that has them in its text.
 Press Ctrl+K at an unfinished `[[` link to resume it.
 
-Choose **Create by type…** to make an NPC, location or another type of note.
+Below it, **Create NPC** and **Create location** make that note at once.
+Choose **Create by type…** for another type, or to set a place.
 Search the types without typing the name again. Set **Place** if needed. Check the destination
 and press Enter. Keep typing to finish the sentence, or press Ctrl+Enter
 before you move the caret to follow the new link.
