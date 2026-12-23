@@ -525,6 +525,26 @@ impl Shell {
             }
             let reads = self.read_app(background_reads);
             if reads.iter().all(|(busy, _)| !busy) {
+                if matches!(frames, Settle::Input { .. }) {
+                    self.read_root_window(|root, window, cx| {
+                        // Previews can be drawings with no controls. The page itself
+                        // accepts fight keys and, after a blank press, words for Notes.
+                        if root.pages.reader.preview.is_some() {
+                            return;
+                        }
+                        let page = root.app.page;
+                        let focus = window.focused(cx).expect("Input left no keyboard focus");
+                        assert!(
+                            focus.is_rendered(window)
+                                && (focus != root.focus
+                                    || page == crate::Page::Run
+                                    || super::pages::sessions::note::page_text(root, window)
+                                        .is_some()),
+                            "Input left no control with the keyboard on {page:?}, {:?}",
+                            window.context_stack()
+                        );
+                    });
+                }
                 return;
             }
             assert!(pass < 10, "background reads did not settle");
@@ -1056,6 +1076,20 @@ impl Shell {
         self.own_frame();
         let window = Bounds::new(Default::default(), self.size());
         kit::probe::whole_targets(&format!("id:{id_prefix}"), window)
+    }
+
+    /// The jump must show the control and give it the keyboard, even after a pointer press.
+    #[track_caller]
+    pub(crate) fn expect_focus<'a>(&mut self, name: impl Into<Query<'a>>) {
+        self.settle();
+        self.own_frame();
+        let name = name.into();
+        let target = name.bounds("the control");
+        let focused = kit::probe::focused();
+        assert!(
+            focused.is_some_and(|(bounds, view)| bounds == target && bounds.intersect(&view) == bounds),
+            "{name:?} must have focus in view, got {focused:?} for {target:?}"
+        );
     }
 
     /// The whole control is in view. This never scrolls.

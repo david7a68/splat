@@ -670,15 +670,17 @@ impl Splat {
             .err()
     }
 
-    fn make_house_rule_note(&mut self) {
-        let Some(campaign) = self.campaigns.active_campaign() else {
-            return;
-        };
+    fn make_house_rule_note(&mut self) -> Option<design::ResultOrder> {
+        let campaign = self.campaigns.active_campaign()?;
         match self.encounters.make_house_rule_note(&campaign) {
-            Ok(_) => self.read_files_again(),
+            Ok(()) => {
+                self.read_files_again();
+                Some(self.encounters.made_rule()?.id)
+            }
             Err(error) => {
                 self.encounters.say_settings_error(error);
                 self.open_campaign(CampaignTab::RunSettings);
+                None
             }
         }
     }
@@ -717,26 +719,22 @@ impl Splat {
         }
     }
 
-    fn add_tracker_act_to_timeline(&mut self) {
-        let Some(made) = self.trackers.event_to_add() else {
-            return;
-        };
+    fn add_tracker_act_to_timeline(&mut self) -> Option<design::ResultOrder> {
+        let made = self.trackers.event_to_add()?;
         let event = self.timeline.add(timeline::Kind::Event, made.session);
         self.timeline.edit_event(&event, |added| {
             added.title.clone_from(&made.title);
             added.notes.clone_from(&made.words);
         });
         let runs = self.encounters.saved_runs();
-        let Some(ticket) = self
+        let ticket = self
             .timeline
-            .record_added(&event, Some("the Timeline"), &runs)
-        else {
-            return;
-        };
+            .record_added(&event, Some("the Timeline"), &runs)?;
         self.trackers.event_added(made, event.clone(), ticket);
         self.timeline.acts.offer("Show event", move |book| {
             book.asks.push(Ask::Event(event.clone()));
         });
+        Some(ticket)
     }
 
     fn search_lookup(&mut self) {
@@ -1088,7 +1086,7 @@ impl Splat {
     }
 
     fn show_event(&mut self, id: &str) {
-        self.timeline_page.reveal(id, &self.timeline);
+        self.timeline_page.reveal(id, &mut self.timeline);
         self.page = Page::Timeline;
     }
 
@@ -1187,7 +1185,7 @@ impl Splat {
                 }
             }
             lookup::WrittenIn::Event(id) => {
-                let (words, book) = (self.lookup.query(), &self.timeline);
+                let (words, book) = (self.lookup.query(), &mut self.timeline);
                 self.timeline_page.open_written(&id, book, words, excerpt);
                 self.page = Page::Timeline;
             }
@@ -1503,8 +1501,6 @@ impl Splat {
         if left == Page::Sessions {
             // The note can have changed there, so an old caret could be inside a line.
             self.sessions.fresh_focus_in_panel();
-        } else if self.page != Page::Sessions {
-            self.sessions.return_focus_to_note();
         }
         Some(left)
     }

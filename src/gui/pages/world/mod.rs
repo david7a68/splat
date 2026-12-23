@@ -156,11 +156,19 @@ pub(crate) fn render(
     let page = &root.app.world_page;
     root.pages.world.form_origin.show(
         (campaign.id, page.selected()),
-        page.new_form().is_some() || page.files.rename.is_some(),
+        page.new_form().is_some() || page.card().is_some() || page.files.rename.is_some(),
         &root.focus,
         window,
         cx,
     );
+    let thread = page
+        .selected()
+        .zip(root.app.sessions.gv_played())
+        .map(|(note, session)| (campaign.id, note, session));
+    root.pages
+        .world
+        .threads
+        .show(thread, &root.focus, window, cx);
     super::canvas::visit(root);
     let width = root.page_width(window, cx);
     let directory = matches!(root.app.world_page.at.layout, Layout::Directory(_));
@@ -210,7 +218,11 @@ pub(crate) fn render(
     .child(header);
     let Some(index) = index else {
         return page
-            .child(kit::secondary_text("Loading notes…"))
+            .child(root.pages.world.list.keys.loading(
+                kit::secondary_text("Loading notes…"),
+                window,
+                cx,
+            ))
             .into_any_element();
     };
     if root.app.world_page.view() == View::Canvases {
@@ -401,9 +413,13 @@ fn new_menu(
             .blocked(loading.then_some("Wait for the notes to load before creating a note.")),
     );
     let choice = |item: kit::MenuItem, kind| {
-        item.on_click(kit::clicked(cx, move |root| {
+        item.on_click(cx.listener(move |root, _, window, cx| {
             let index = root.app.lookup.index();
             root.app.world_page.press_new(kind, index.as_deref());
+            if root.app.world_page.card().is_some() {
+                kit::pane_step::request("world-npc-name".into(), window, cx);
+            }
+            cx.notify();
         }))
     };
     let note = kit::MenuItem::new("Note…").key(kit::new_key::CHORD.words());

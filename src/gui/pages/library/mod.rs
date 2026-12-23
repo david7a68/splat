@@ -29,6 +29,7 @@ pub struct State {
     /// The result of an addition to the open encounter draft. It ends with the new row there.
     pub(crate) added: Acts<SplatRoot>,
     added_to: Option<(Uuid, crate::design::ResultOrder)>,
+    form_origin: kit::pane_step::Detour<Option<Uuid>>,
     keys: kit::KeyList,
     /// The keyboard goes to the row of the open entry, or to the search when no row has it.
     to_list: bool,
@@ -200,7 +201,15 @@ pub(crate) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    kit::pane_step::home(root.pages.library.keys.focus_handle(cx), window, cx);
     root.app.library.begin(&root.ctx, &mut root.app.campaigns);
+    root.pages.library.form_origin.show(
+        root.app.campaigns.active_id(),
+        root.app.library.form != Form::Closed,
+        &root.focus,
+        window,
+        cx,
+    );
     let width = f32::from(root.page_width(window, cx));
     let index = link_index(root);
     let header = header::render(root, index.as_ref(), window, cx);
@@ -231,7 +240,9 @@ pub(crate) fn page_keys(
                 }
             }),
         )
-        .on_action(cx.listener(dismiss))
+        .on_action(
+            cx.listener(|root, _: &crate::gui::Dismiss, window, cx| dismiss(root, window, cx)),
+        )
 }
 
 fn list_key(
@@ -268,12 +279,7 @@ pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
     }
 }
 
-fn dismiss(
-    root: &mut SplatRoot,
-    _: &crate::gui::Dismiss,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) {
+fn dismiss(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     let library = &mut root.app.library;
     if kit::menu::any_open(window, cx) || kit::dialog::any_open(window, cx) {
         return cx.propagate();
@@ -281,6 +287,7 @@ fn dismiss(
     if !library.dismiss_links() {
         match library.form {
             Form::Closed => return cx.propagate(),
+            Form::Packages if library.package.naming => library.package.naming = false,
             Form::Packages => library.form = Form::Closed,
             Form::Entry => library.hide_new_entry(),
         }
@@ -310,15 +317,19 @@ fn body(
             Some(error) => kit::Message::new(kit::Tone::Error, format!("Error: {error}"))
                 .action(try_again("library-retry", cx))
                 .into_any_element(),
-            None => kit::h_flex()
-                .gap(theme::S)
-                .child(kit::icon(
+            None => {
+                let busy = kit::icon(
                     crate::gui::icons::BUSY,
                     theme::Type::Body,
                     theme::colors().muted,
-                ))
-                .child(kit::body_text("Loading the Library…"))
-                .into_any_element(),
+                );
+                let reading = kit::h_flex()
+                    .gap(theme::S)
+                    .child(busy)
+                    .child(kit::body_text("Loading the Library…"));
+                let list = &mut root.pages.library.keys;
+                list.loading(reading, window, cx).into_any_element()
+            }
         };
     }
     let compact = width < SECTIONS_WIDTH || library.disk.is_some();

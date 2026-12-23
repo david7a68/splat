@@ -244,6 +244,7 @@ pub(super) fn render<V: Host>(root: &mut V, window: &mut Window, cx: &mut Contex
     gallery
         .dialog_origin
         .show((), gallery.dialog, &page, window, cx);
+    kit::pane_step::settle(&page, window, cx);
     let page = root.gallery().page;
     // For a long list shown in a picker, keep this scope and register tabs::menu_row
     // with the count, chosen index and same handler. Canvas does this at narrow widths.

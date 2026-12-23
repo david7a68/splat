@@ -191,9 +191,23 @@ Keep Ctrl+K, Ctrl+T and Ctrl+J visible in all states. Mark the open panel with t
 fill and an accent bar. A muted bar and pencil identify waiting Notes under Lookup or Trackers.
 Ctrl+J and the rail resume the selection in waiting Notes. Before a campaign opens, the rail
 and F1 explain that Ctrl+J leads to campaign setup. Trackers points to the visible form first.
-On Session, the Notes hint identifies the current session or explains what to do first. A pointer press on a page moves focus into it.
-Enter or Space on a page item keeps focus in the rail. Ctrl+Alt+1 through Ctrl+Alt+8 follow
-the page order. Ctrl+, opens Settings and moves the keyboard to the page, as these shortcuts do.
+On Session, the Notes hint identifies the current session or explains what to do first. Ctrl+Alt+1 through Ctrl+Alt+8 follow
+the page order. Ctrl+, opens Settings. Choosing a page in the rail by click, Enter or Space
+works like its shortcut. A successful switch of campaign in the rail also gives the page the keyboard.
+Return to the last control still on that page. On a first visit, start
+at the open row in the list, the document in reading mode, the first tile or the selected tab.
+When a fault replaces the page content, the home is the action of the fault that changes no file.
+Clicking empty space keeps the keyboard in place. The fight’s command area takes the
+fight keys. With Notes open, choosing a page still gives that page the keyboard. Click the
+empty page area to leave the current field and send words and Ctrl+S to the note. An input
+method keeps the keyboard while it composes text.
+
+A disclosure keeps the keyboard. Close a menu, panel or form to go back to the opener.
+In a form, Escape clears a filled search or closes a picker first. Escape again leaves the form
+from any control.
+Keep the caret and scroll position. Give a new object the keyboard. On removal, use the
+next row, then the previous one, then the main control of the empty list. Bring a row
+outside the view back into view.
 
 Ctrl+N presses the main act of the page. In a page header, that is the framed button: `Add package…`
 on Packages, `Add campaign…` in Settings. One act of a page has the key (`kit::new_key`). Its hint shows
@@ -270,7 +284,8 @@ Read the part's doc comment and its callers. See
 | Say what an act did, with its Undo | [`kit::acts`](../src/gui/kit/acts.rs) draws the refusal, the newest result and the older ones of an `Acts` store | Register checked changes with `Acts::swap` and the store in `kit::undo_key`. A button and the key move the same step. See [Messages and results](#messages-and-results) |
 | Save a draft | [`SaveBar`](../src/gui/kit/acts.rs) draws the state, Discard or Cancel, and Save | Fill a `design::Save`. See [The save row](#the-save-row) |
 | Resolve a changed file | [`Message::draft_choices`](../src/gui/kit/message.rs) orders the actions and asks before a write that has no Undo. [`DraftComparison`](../src/gui/kit/comparison.rs) aligns changed lines, scrolls to the selected group and copies either side. Use `file_first` for Encounters | Supply the draft and the disk text, the risk of each choice and the checked writes |
-| Return from a form or panel | [`pane_step::Detour`](../src/gui/kit/pane_step.rs) remembers the control and checks that it is still on screen after closing. After `stands_for(control)` it prefers the control whose place the form took, unless the DM was writing before | Identify the owner, the page and when the detour is open |
+| Choose where to start or continue | [`pane_step::home`, `home_action` and `request`](../src/gui/kit/pane_step.rs) give a new control priority over a return, then use the page’s first choice | Give the page’s focus handle, its action to focus an editor, or the unique ID of a new control for this draw |
+| Return from a form or panel | [`pane_step::Detour`](../src/gui/kit/pane_step.rs) remembers the control and checks that it is still on screen after closing. After `stands_for(control)` it prefers the control whose place the form took, unless the DM was writing before | Identify the owner, the page and when the detour is open. Give `pane_step::form` the action for Escape after the inner control has finished |
 | Change a value where the DM reads it | [`Button::value`](../src/gui/kit/button.rs) shows words in the text colour and opens a field or a menu in their place. [`Picker::on_value`](../src/gui/kit/picker.rs) keeps a link and opens the choices under it from a small button | Draw the field at the height of the value, and close it when the keyboard leaves |
 | Find and edit a passage | [`FindBar`](../src/gui/kit/find.rs) owns the query, the options, navigation, Edit match and Replace | Which documents share the same `FindHandle` |
 | Show copy confirmation | [`Button::copied`](../src/gui/kit/button.rs) reserves both labels and keeps the action name. [`Copied`](../src/gui/kit/copied.rs) writes the text or the file and times the confirmation | Supply the owner and the text or file |
@@ -316,7 +331,7 @@ Read the part's doc comment and its callers. See
 | Choose and inspect an entry | `Keys::toggle_on_space` gives Space to the box and leaves Enter and click to the row | What to tick and what to open |
 | Align a pinned save row | [`FormLayout::groups_width`](../src/gui/kit/panes/forms.rs) gives the header and groups the same width | Which form owns the row |
 | Fold a branch in a measured list | [`ListPlaces::splice`](../src/gui/kit/list_place.rs) updates the list and its saved position together | Supply the range of rows to remove and the number to insert |
-| Follow a row during refresh | [`Keys::track_active`](../src/gui/kit/key_list.rs) keeps the scroll position | Use `suggest` for a ranked default, lazy `RowIds` for large searches and `set_active` to reveal a row. Pass the total to `opens_as_it_moves` to navigate beyond a preview |
+| Follow a row during refresh | [`Keys::track_active`](../src/gui/kit/key_list.rs) keeps the scroll position | Name the open object with `start_at` on every draw. Use `suggest` for a ranked default, lazy `RowIds` for large searches and `set_active` to reveal a row. Pass the total to `opens_as_it_moves` to navigate beyond a preview |
 | Search a `ChoiceList` | [`picker::Indexed`](../src/gui/kit/picker.rs) searches the index and reads visible rows. `Picker::initial_search` resumes a search after creating an object | Index, revision, exclusions and optional action preview. Use `Detail::Suffix` to keep a distinguishing folder or number visible |
 | Choose a World type or parent | [`world_type`](../src/gui/kit/world_type.rs) lists the built-in types, searches campaign types and checks locations | Field or creation action, current choice including any unavailable place, and destination |
 | Offer another way to create from the same search | [`create_alternate`](../src/gui/kit/picker.rs) of a `Picker` or a `Hosted` adds a choice after Create | Label and action for the typed words |
@@ -433,14 +448,14 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Spell (`spell`) | `spell::parts(id, spell, mark)` for a reader, `spell::compact(id, spell, above, fight)` for a card, combat panel or character sheet, `spell::facts(spell, mark)` for the facts alone | The same labelled facts go above the description. Below them, `compact` puts school, components and classes on a muted line. In a fight, components stay with the casting facts, and school and classes come after the rules. Label the printed level of an upcast spell just above its description. Apply creature exceptions to the cast and keep the printed spell intact. Keep the imported description and casting facts for a character’s own spell. When only the sheet attack gives its range, use it on the card and in both open sheet views |
 | Rows (`list`) | `Row::new(id, name).height(px).grows().steady().selected(bool).unsaved(bool).bind(&keys, at, view).object(..).drags(..).on_click(f).child(..)`, `two_line_row(id, title, detail, selected)`, `list::two_lines(title, detail)`, `list::title(words, selected, terms)`, `list::detail(words, line)`; `selected_look(element)`, `selected_mark()`, `unsaved_mark(id)` | List rows with hover, selection and focus. `grows` makes `height` a minimum, for words that wrap. `steady` draws the focus ring inside the edge. `list::detail` draws the sign of a fault before its words |
 | Tree lists (`list`) | `TreeRow::Plain`, `TreeRow::Fold(Option<FoldHeading>)`, then `.show(width, depth, row)`, `.compact(row, depth)` or `.inset(depth)`; `tree_heading(title, count, first, fold)` | Use it with `Keys::tree(node, set_open)`. The arrow folds the branch and the name selects the row. Left and Right move between parent and child or fold and expand a branch. Pass the width clear of the scroll bar; the row receives the width left after the indent, arrow and gap. Siblings share one column, leaves included |
-| Key list (`key_list`) | `Keys::new(count, page, \|root\| &mut KeyList, \|root, row, window, cx\| ..)` (the last one returns `false` when the page refused the pressed row), then `.rows(index, commands)` or `.indexed(index)`, `.toggle_on_space(f)`, `.start_at(id)`, `.opens_as_it_moves(total, f)`, `.tree(node, set_open)`, `.menus_on(\|id\| bool)`, `.no_menus()`; `RowCommand::keyed(RowAction, words, act)` or `::menu(words, act)`; draw with `.field(search_field, cx)` and `.list(..)`, `.fill(..)`, `.column(..)`, `.strip(..)` or `.measured(..)` | A link in a row takes the press with any modifiers. Ctrl+click on the row itself only opens beside. The list shows its active row when it takes the keyboard. Every list of a page, and a long list with a search. A list can be a `strip` at one width and a `fill` at another; its active row stays in view. See [Key lists](#key-lists) |
+| Key list (`key_list`) | `Keys::new(count, page, \|root\| &mut KeyList, \|root, row, window, cx\| ..)` (the last one returns `false` when the page refused the pressed row), then `.rows(index, commands)` or `.indexed(index)`, `.toggle_on_space(f)`, `.start_at(id)`, `.opens_as_it_moves(total, f)`, `.tree(node, set_open)`, `.menus_on(\|id\| bool)`, `.no_menus()`; `RowCommand::keyed(RowAction, words, act)` or `::menu(words, act)`; draw with `.field(search_field, cx)` and `.list(..)`, `.fill(..)`, `.column(..)`, `.strip(..)` or `.measured(..)` | A link in a row takes the press with any modifiers. Ctrl+click on the row itself only opens beside. The active row follows a newly opened object and comes into view when the keyboard returns. A press, a key or an action that names a row takes priority. Use `KeyList::loading` for a list that is still loading. Every list of a page, and a long list with a search. A list can be a `strip` at one width and a `fill` at another. See [Key lists](#key-lists) |
 | Virtual list (`virtual_list`) | `uniform_column(id, &UniformListScrollHandle, count, visible_rows(cx, \|root, at, window, cx\| Option<row>))`, `measured_column(id, &ListState, \|at, window, cx\| AnyElement)`, `placed_rows(..)` | A long list that builds only the rows in view, in a column that keeps its bar's lane. Use `uniform_column` when every row has one height and `measured_column` when rows have their own; `splice` the `ListState` when the rows change |
 | List place (`list_place`) | `root.pages.lists.keep(&PlaceKey, &handle, count, \|row\| Some(RowKey::of(&id)))` | The row at a list's top, kept by the window for each list, campaign and view ([Lists and rows](#lists-and-rows)). Use `measured(&key, &state, rebuilt, ids)` for a measured list. It reads the order only on a rebuild |
 | Key table (`key_table`) | `key_table::actions! { pub(super) Action, KEYS { Next [Chord::Ctrl("enter")] => "Next turn", } }` or `KeyRow::new(action, chords, words)`; `key_table::find(KEYS, key, modifiers, ctrl)` in a key listener, or `key_table::bindings(KEYS, \|action\| .., cx)` for GPUI actions; `Section::new(heading, KEYS)`, `::in_mode(heading, when, KEYS)` or `::in_field(heading, when, KEYS)` for the Keys panel | Keys as tables: each row is an action, its chords and its words. A key exists only as a row: the dispatch and the Keys panel read the same rows. The design lint refuses a `KeyBinding` made elsewhere (`key-by-hand`). `gui::keys` holds the common and navigation tables (`APP_KEYS`, `PAGE_KEYS`) and each page's sections. A test refuses one keystroke in two rows that are live together on a page (`key_table::clashes`). The app's Escape and Ctrl+Z rows give the order of every press of those keys (`Section::orders`), so one page row of such a key under them is no clash |
 | Panes (`panes`) | `Pane::new(id)`, `Pane::form(id)` or `Pane::editor(id, header, body)`, then `.header(..).find(&handle, placeholder).footer(element).messages(lines).child(..)`; `.fit()`, `.fixed()`, `.scroll(&ScrollHandle)`, `.scroll_ruled(&ScrollHandle)`, `.note_column()`, `.inset()`, `.flush()`; `ListDetail::new(id, EdgeColumn, list).detail(reader)` | Task columns with splitters, and messages in the footer. `.fit()` is for a form above a separate reader. `.fixed()` is for a body that owns its scroll. `.note_column()` is for an editor that fills the width its neighbours leave. See [Panes and footers](#panes-and-footers) |
 | Form layout (`panes`) | `FormLayout::new(width)`, then `.groups(first, second)`, `.groups_width()` for a fixed save row, `.with_instructions(fields, instructions)`; `FormLayout::pair(first, second)` | Use groups for a single scroll and pairs for related fields |
 | Edge column (`edge`) | `EdgeColumn::new(ColumnId, Side, natural, min..=max).page_keeps(px)`, `EdgeColumn::list(ColumnId, natural, min..max)`, `.width(room, cx)`, `.render(room, content, window, cx)` | A side column with a splitter on its inner edge. It follows the window until the edge moves, then keeps the DM's width after a restart. A saved column is the harness target `column <key>`. See [Columns and side panels](#columns-and-side-panels) |
-| Pane steps (`pane_step`) | `pane_step::stop(name, element)`, `Detour::show(owner, open, page, window, cx)` | F6 and Shift+F6 go through every `Pane`, every column of `ListDetail` and `EdgeColumn` and every `PaneStop` surface, in the Tab order of their first stops. F6 gives back the control it left in a pane while that is still a Tab stop, else the pane's first stop, never a splitter. It waits while a raised layer shows. Call `Detour::show` on each draw, before the form takes focus; when the form closes, the keyboard goes back to its control. A changed owner ends the return |
+| Pane steps (`pane_step`) | `pane_step::home(handle, window, cx)`, `home_action(act, window, cx)`, `request(id, window, cx)`, `neighbor(at, count)`, `stop(name, element)`, `Detour::show(owner, open, page, window, cx)`, `form(context, leave)` | After a search field or picker takes its own Escape, the next Escape leaves the inline form. F6 and Shift+F6 go through every `Pane`, every column of `ListDetail` and `EdgeColumn` and every `PaneStop` surface, in the Tab order of their first stops. F6 gives back the control it left in a pane while that is still a Tab stop, else the pane's first stop, never a splitter. It waits while a raised layer shows. Call `Detour::show` on each draw, before the form takes focus; when the form closes, the keyboard goes back to its control. A changed owner ends the return. Call `home` for the list or document each draw. Use `home_action` when the page must choose which editor gets the keyboard. Otherwise `Segmented` offers its selected tab. Only a button or field with the requested ID takes the keyboard on this draw |
 | Page header (`title`) | `Header::new(name).tabs(Segmented).count(Option<words>).status(Option<StatusLink or MenuButton>).quiet(act).main(act).more(item)`, then `.draw(room, window, cx)` with the page's width; `.title(control, width)` when the name is a control | One line, one height and one rule on every page. The main act gets the frame and Ctrl+N. `page_header(..)` and `title::reload(..)` serve the pages whose header still wraps. `title::header_line(heading, actions)` serves Session and Templates: one line, and the heading is cut first. See [Page headers](#page-headers) |
 | New key (`new_key`) | `Button::new_key(window, cx)`, `MenuButton::new_key(window, cx)`, `new_key::claim(words, press, window, cx)` | The one act of Ctrl+N. The first claim in a frame has the key, and its words stand in F1. `Header::main` claims it for you. Claim it yourself only for an act outside a header. Call it while the page is built |
 | Scroll (`scroll`) | `scroll_column(id, content)`, then `.fit()`, `.reading()`, `.ruled(bool)`, `.tracked(&ScrollHandle)`; `scroll::sideways(id, content)` | Use `.fit().reading()` under a fixed heading for a short passage that can grow. The column keeps its bar's lane whether or not the bar shows, so nothing moves when the bar comes. The bar shows whenever the content runs past the column |
@@ -846,17 +861,16 @@ shows them. A page keeps no second active row or scroll for such a list.
 - From the list's search field, Up, Down and Enter move and open as in the list, and only the Menu key
   and Ctrl+Enter reach the row's commands. The other keys edit the words.
 - The active row follows its object. When rows move after a fold or a sync, the keyboard stays on the
-  object and the list does not scroll. When the object goes, no row is active. Only a new search, a key,
-  an explicit open or the arrival of the keyboard scrolls to a row. A row with no object, such as a heading,
-  is not a stop.
-- When a list takes the keyboard, its active row comes into view. The wheel, a narrower pane or a save can
-  have moved it away. A row that is whole in view does not move. A key also shows the row that it acts on.
-  The frame of the list does this (`KeyList::enter`), so a page adds nothing.
+  object and the list does not scroll. If it goes, take the next object or the last one left.
+  A row with no object, such as a heading, is not a stop.
+- When the keyboard comes to a list, or another action opens a different object, the open object becomes
+  active if the list includes it. Otherwise the active row stays. A press or key in the list, a move, an insertion or an Undo that
+  names a row takes priority. The list brings the active row into view. A row already in view stays put.
 - The row with the ring takes Enter and Delete. A press and an arrow put the ring on their row, and the mark stays on
   the open object. The page's `act` answers `false` when it refuses the pressed row (another form keeps its unsaved
-  values, or the file cannot be read). Only then does the keyboard go to the open object, when the list shows it, and
-  that row comes into view. A press on the open object is no refusal, also with unsaved values.
-- `.start_at(id)` names the open object: the first step enters the list there, and a refused press goes back there.
+  values, or the file cannot be read). On refusal the open object gets the ring and comes into view if the list shows it.
+  Otherwise the ring stays on the pressed row. A press on the open object is no refusal, also with unsaved values.
+- `.start_at(id)` names the open object: the keyboard enters the list there, and a refused press goes back there.
   Give it the object that the pane shows, from the condition that the pane uses. `.opens_as_it_moves(total, f)`
   opens each row that the keys reach. Use `suggest` for a ranked default and `replace_results` when the source
   restores the chosen row from new results. A resize that changes the column count keeps the active row in view.
@@ -914,7 +928,7 @@ A link to an object, and a row of a search result, shows a card with the object'
   Give each splitter an accessible name (`Resize Lookup column`) and show its keys on hover. A column keeps
   the page's room (`page_keeps`).
 - Lookup, Trackers and Notes use one saved splitter width. A menu or dialog takes Escape
-  first. Give the active field on the page its own Escape before closing a side panel.
+  first. Give the active field and then its form Escape before closing a side panel.
   In the reader of a note, Escape ends the edit that has the keyboard (the text, the Log line), then closes the
   form around it, then the panel. Ctrl+S saves the text there, or saves and closes the form. Both keys ask
   `keyboard` in `src/gui/pages/world/reader.rs` where the keyboard is.
@@ -3331,8 +3345,10 @@ blocks the acts that would write it.
 
 Ctrl+J opens the notes of the session in play beside any page, at **What happened**, and puts the caret there.
 The panel shows the note from that heading to its end; it is a view of the same draft as on the Session page.
-Words typed while no control has the keyboard go into the open panel. On the Session page, Ctrl+J goes to that
-section in the draft, and Alt+Left goes back.
+Press empty space on the page to type or paste in the open panel. A shortcut that leaves the keyboard
+there keeps that choice. Ctrl+S then saves the note. Pressing a control or selectable text, changing pages
+or moving the keyboard away ends the choice. On the Session page, Ctrl+J goes to that section in the draft,
+and Alt+Left goes back.
 
 Its title line has the note's name, date and **Close**. The save state, **Sections** and **Source** stand at its
 foot, with the results of the acts on that note. When no session is current, the panel offers **Resume session**
@@ -3433,8 +3449,9 @@ write names its target and changes the newest valid layout; a target that is gon
 - **Play.** Tiles act. The DM can pin a reference, also beside a tile that gives it half of its place, add or
   remove a tab, and add a Current section tile from the band. An empty tile offers `Remove empty tile`. A tile
   with content is moved, resized and removed in Arrange.
-- **Arrange.** `Arrange` starts it; `Done`, Enter on a tile and Escape end it. Then the tile that had the
-  keyboard last has it, else the first title in view, or `Arrange` in a grid with no tiles. It works without a
+- **Arrange.** `Arrange` starts it; `Done`, Enter on a tile and Escape end it. Return to the tile last
+  used in Arrange. Otherwise keep the last tile from Play if its title is in view, then the first title in view,
+  or `Arrange` in a grid with no tiles. It works without a
   session. Tiles show their content without live controls, links or editors, and Play's selection and scroll stay
   as they were. A tile has a hairline frame outside its text edge, so its title keeps its place in both modes.
   The title line ends with Add tab, Tile actions, the settings gear and `Remove tile`; a small tile puts them in
@@ -3503,6 +3520,7 @@ write names its target and changes the newest valid layout; a target that is gon
   panes. While Alt is down in Play, the first nine tiles show their numbers; Alt+1 to Alt+9 go to tile N. A
   typed character belongs to the field that has the keyboard. The tables in `src/gui/pages/screen/keys.rs` hold
   the page's keys, and the Keys panel (F1) lists them under `On the DM screen`, `In a tile` and `In Arrange`.
+  F6 enters a new tile at the tile itself. Shift+F10 and the Menu key open its tab actions there.
   With the tile itself focused, Up, Down, Page Up, Page Down, Home and End scroll it.
 - **Cost.** A frame where nothing changed costs nothing in the count of notes, entries or events. A tile builds
   only the rows in view.

@@ -103,7 +103,7 @@ impl State {
     pub(crate) fn tile(&mut self, key: &TileKey, cx: &mut gpui::App) -> &mut TileState {
         let tiles = &mut self.loaded().tiles;
         tiles.entry(key.clone()).or_insert_with(|| TileState {
-            focus: cx.focus_handle(),
+            focus: cx.focus_handle().tab_stop(true),
             tabs: Default::default(),
         })
     }
@@ -552,7 +552,7 @@ pub(crate) fn render(
             if let Some(form) = &mut root.pages.screen.form {
                 form.focus = true;
             }
-            (unreadable(root, &fault, cx), None)
+            (unreadable(root, &fault, window, cx), None)
         }
         Some(View::Grid(shown)) => {
             let form = &mut root.pages.screen.form;
@@ -586,8 +586,12 @@ pub(crate) fn render(
     let temporary = root.app.screen.screen().err().filter(|_| temporary);
     let temporary = temporary.map(|fault| {
         let words = "Using the built-in screen. Layout changes are off.";
-        let message = kit::Message::new(kit::Tone::Warning, words);
-        with_folder(root, message.detail(kit::secondary_text(words_of(fault))))
+        let message = kit::Message::new(kit::Tone::Warning, words)
+            .detail(kit::secondary_text(words_of(fault)));
+        match folder_link(root) {
+            Some(link) => message.action(link),
+            None => message,
+        }
     });
     page_scope()
         .surface_in(div().id("screen-page"), "DmScreen")
@@ -719,17 +723,33 @@ impl Paused {
 }
 
 const ARRANGE_WAITS: &str = "Fix DM screen.json to arrange tiles.";
+const OPEN_FOLDER: &str = "screen-open-folder";
 
 fn unreadable(
     root: &SplatRoot,
     fault: &screen::Unreadable,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    let next = match fault.line {
+        Some(_) => "Fix the line in an editor. Splat reads the file again when it changes.",
+        None => "Splat reads the file again when it changes.",
+    };
+    let mut message = kit::Message::new(kit::Tone::Error, fault.headline())
+        .detail(kit::secondary_text(words_of(fault)))
+        .detail(kit::body_text(next));
+    if let Some(link) = folder_link(root) {
+        let focus = kit::focus::own_stop(&OPEN_FOLDER.into(), window, cx);
+        kit::pane_step::home(focus.clone(), window, cx);
+        message = message.action(link.keyboard(focus, None, None));
+    }
     let temporary = kit::Button::secondary("screen-temporary", "Use the built-in screen for now")
         .on_click(kit::clicked(cx, |root| root.app.screen.use_temporary()));
-    let message = fault_message(root, fault).action(temporary);
-    let message = div().pt(S).max_w(theme::READER_MEASURE).child(message);
-    message.into_any_element()
+    div()
+        .pt(S)
+        .max_w(theme::READER_MEASURE)
+        .child(message.action(temporary))
+        .into_any_element()
 }
 
 fn words_of(fault: &screen::Unreadable) -> String {
@@ -739,26 +759,11 @@ fn words_of(fault: &screen::Unreadable) -> String {
     }
 }
 
-fn fault_message(root: &SplatRoot, fault: &screen::Unreadable) -> kit::Message {
-    let next = match fault.line {
-        Some(_) => "Fix the line in an editor. Splat reads the file again when it changes.",
-        None => "Splat reads the file again when it changes.",
-    };
-    let message = kit::Message::new(kit::Tone::Error, fault.headline())
-        .detail(kit::secondary_text(words_of(fault)))
-        .detail(kit::body_text(next));
-    with_folder(root, message)
-}
-
-fn with_folder(root: &SplatRoot, message: kit::Message) -> kit::Message {
-    let folder = root.app.screen.root();
-    let folder = folder.and_then(|at| Some((at, crate::gui::kit::file::file_url(at)?)));
-    let Some((folder, url)) = folder else {
-        return message;
-    };
-    let link = kit::Link::new("screen-open-folder", "Open the folder");
-    let link = link.hint(folder.display().to_string());
-    message.action(link.on_click(move |_, _, cx| cx.open_url(&url)))
+fn folder_link(root: &SplatRoot) -> Option<kit::Link> {
+    let folder = root.app.screen.root()?;
+    let url = kit::file::file_url(folder)?;
+    let link = kit::Link::new(OPEN_FOLDER, "Open the folder").hint(folder.display().to_string());
+    Some(link.on_click(move |_, _, cx| cx.open_url(&url)))
 }
 
 fn page_scope() -> kit::PaneStop {
@@ -896,6 +901,10 @@ fn grid(
     let row_height = fit_rows(root, &shown.grid, window, cx).px();
     let shown = std::rc::Rc::new(shown);
     let order = shown.tiles();
+    if let Some((first, _)) = order.first() {
+        let focus = root.pages.screen.tile(first, cx).focus.clone();
+        kit::pane_step::home(focus, window, cx);
+    }
     let mut headings = HashMap::new();
     for (key, tile) in &order {
         if let Some(Kind::Section(section)) = selected(root, key, tile).map(|tab| &tab.kind) {

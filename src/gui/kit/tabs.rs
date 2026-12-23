@@ -202,6 +202,10 @@ impl Segmented {
             chosen: self.chosen,
             on_select: self.on_select.clone(),
         };
+        // The page's list or document has first choice. Otherwise start at its chosen tab.
+        if let Some(chosen) = row.focus.get(row.chosen) {
+            super::pane_step::home(chosen.clone(), window, cx);
+        }
         super::layer::of(window, cx).tabs.push(row.clone());
         row
     }

@@ -6,8 +6,8 @@ use crate::gui::theme::{
 };
 use gpui::Focusable as _;
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, IntoElement, ParentElement,
-    RenderOnce, SharedString, Styled, Subscription, WeakFocusHandle, Window, div, prelude::*,
+    AnyElement, App, Context, Div, ElementId, Entity, IntoElement, ParentElement, RenderOnce,
+    SharedString, Styled, Subscription, Window, div, prelude::*,
 };
 use gpui_base::input::{InputBaseState, InputMode, InputModeKind, TextareaMode};
 use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
@@ -80,64 +80,19 @@ impl<M: InputModeKind> FieldState<M> {
     }
 }
 
-/// A page can draw a field anew while the DM types in it, such as after a resize, or when the DM
-/// comes back to the page. The keyboard then finds the field by its id. The layout can be another
-/// one, so the id has no path: each field has an id of its own on its page.
-#[derive(Default)]
-pub(super) struct Names {
-    /// With its selection, and whether the caret is at the start of it.
-    now: Option<(WeakFocusHandle, ElementId, (Range<usize>, bool))>,
-    /// The field that a way back asks for.
-    pub(super) wanted: Option<ElementId>,
-    /// This frame drew that field, or the one with the keyboard, anew. It takes the keyboard after
-    /// the draw if no other control has it: a field that is still drawn keeps it, and so does a
-    /// search or a question that opens.
-    pub(super) anew: Option<super::OnAct>,
-}
-
-/// The name of the field that has the keyboard with `focus`.
-pub(super) fn name_of(focus: &FocusHandle, window: &Window, cx: &App) -> Option<ElementId> {
-    let (now, name, _) = super::layer::get(window, cx)?.fields.now.as_ref()?;
-    (now == focus).then(|| name.clone())
-}
-
-pub(super) fn names<'a>(window: &Window, cx: &'a mut App) -> &'a mut Names {
-    &mut super::layer::of(window, cx).fields
-}
-
-/// The keyboard of a field in this frame. The field takes it now when it `asks`.
 fn keyboard<M: InputModeKind>(
     id: &ElementId,
     input: &Entity<InputBaseState<M>>,
-    asks: bool,
-    window: &mut Window,
+    window: &Window,
     cx: &mut App,
-) -> FocusHandle {
-    if asks {
-        input.update(cx, |input, cx| input.focus(window, cx));
-    }
-    let keyboard = input.read(cx).focus_handle(cx);
-    let words = input.read(cx);
-    let caret = (words.selected_range(), words.is_selection_reversed());
-    let holder = window.focused(cx);
-    let names = names(window, cx);
-    if holder.as_ref() == Some(&keyboard) {
-        names.now = Some((keyboard.downgrade(), id.clone(), caret));
-        return keyboard;
-    }
-    let caret = (names.now.as_ref())
-        .filter(|(now, name, _)| name == id && holder.is_some_and(|holder| *now == holder))
-        .map(|(_, _, caret)| caret.clone());
-    if caret.is_some() || names.wanted.as_ref() == Some(id) {
-        let input = input.clone();
-        names.anew = Some(Rc::new(move |window, cx| {
-            input.update(cx, |input, cx| {
-                if let Some((range, reversed)) = caret.clone() {
-                    input.set_selected_range_with_direction(range, reversed, cx);
-                }
-                input.focus(window, cx);
-            });
-        }));
+) -> gpui::FocusHandle {
+    let state = input.read(cx);
+    let keyboard = state.focus_handle(cx);
+    let caret = (state.selected_range(), state.is_selection_reversed());
+    if let Some((range, reversed)) = super::pane_step::field(id, &keyboard, caret, window, cx) {
+        input.update(cx, |state, cx| {
+            state.set_selected_range_with_direction(range, reversed, cx);
+        });
     }
     keyboard
 }
@@ -335,7 +290,7 @@ pub(crate) fn clears_on_escape(window: &Window) -> bool {
     in_context("FilledSearch", window)
 }
 
-/// The keyboard is in a field that does something of its own on Escape.
+/// A field or its enclosing form handles Escape.
 pub(crate) fn has_own_escape(window: &Window) -> bool {
     in_context("OwnEscape", window)
 }
@@ -364,10 +319,13 @@ impl RenderOnce for TextField {
                 input.set_placeholder(set.placeholder.clone(), window, cx);
             }
         });
-        let keyboard = keyboard(&self.id, &input, set.focus.is_some(), window, cx);
+        if set.focus.is_some() || super::pane_step::requested(&self.id, window, cx) {
+            input.update(cx, |input, cx| input.focus(window, cx));
+        }
         if set.focus == Some(FieldFocus::Select) {
             window.dispatch_action(Box::new(gpui_component::input::SelectAll), cx);
         }
+        let keyboard = keyboard(&self.id, &input, window, cx);
         let focused = keyboard.is_focused(window);
         #[cfg(test)]
         if focused {
@@ -429,11 +387,14 @@ impl RenderOnce for TextField {
                     .on_click(move |_, window, cx| clear(window, cx)),
             )
         });
-        if set.search && !set.keeps_on_escape && !set.disabled && !value.is_empty() {
-            frame = frame.key_context("SplatTextField OwnEscape FilledSearch");
-        } else if escape.is_some() {
-            frame = frame.key_context("SplatTextField OwnEscape");
+        let mut context = input_context(TYPING, input.read(cx).is_composing());
+        if escape.is_some() {
+            context.add("OwnEscape");
         }
+        if set.search && !set.keeps_on_escape && !set.disabled && !value.is_empty() {
+            context.add("FilledSearch");
+        }
+        frame = frame.key_context(context);
         let words = div().flex_1().min_w_0().child(element);
         #[cfg(test)]
         let words = target(words, format!("{name} words"));
@@ -674,7 +635,10 @@ impl RenderOnce for TextEditor {
             state.show(&self.value, false, window, cx);
         });
         let input = state.read(cx).input.clone();
-        let keyboard = keyboard(&self.id, &input, set.focus, window, cx);
+        if set.focus {
+            input.update(cx, |input, cx| input.focus(window, cx));
+        }
+        let keyboard = keyboard(&self.id, &input, window, cx);
         let focused = keyboard.is_focused(window);
         let plain = if set.mono { Type::Mono } else { Type::Body };
         let ty = set.text_type.unwrap_or(plain);
@@ -694,6 +658,7 @@ impl RenderOnce for TextEditor {
             .text_size(ty.size_px())
             .line_height(ty.line_px());
         let mut frame = frame(focused, height, set.fill)
+            .key_context(input_context(TYPING, input.read(cx).is_composing()))
             .ty(ty)
             .text_color(colors().text)
             .items_start()
@@ -1000,6 +965,20 @@ pub(crate) fn compose_in_focused_field(text: &str, window: &mut Window, cx: &mut
 }
 
 const TYPING: &str = "SplatTextField";
+const COMPOSING: &str = "Composing";
+
+pub(super) fn input_context(name: &'static str, composing: bool) -> gpui::KeyContext {
+    let mut context = gpui::KeyContext::default();
+    context.add(name);
+    if composing {
+        context.add(COMPOSING);
+    }
+    context
+}
+
+pub(crate) fn composing(window: &Window) -> bool {
+    in_context(COMPOSING, window)
+}
 
 pub fn typing(window: &Window) -> bool {
     window
@@ -1016,7 +995,6 @@ pub(super) fn frame(focused: bool, height: gpui::Pixels, fill: bool) -> Div {
     let probe: Option<gpui::Empty> = None;
     div()
         .children(probe)
-        .key_context(TYPING)
         .relative()
         .child(super::markdown::select::field())
         .flex()

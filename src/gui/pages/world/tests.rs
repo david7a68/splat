@@ -168,6 +168,7 @@ fn tab_leaves_a_long_list() {
     let first = probe::unique_name(|name| name.starts_with("Crate 0 · ")).expect("Crate 0's row");
     let row = shell.bounds(&first).expect("the row");
     let height = shell.size().height;
+    shell.click("Search the world");
     for key in ["tab", "shift-tab"] {
         let mut heading = false;
         for _ in 0..12 {
@@ -832,7 +833,7 @@ fn world_missing_link_repair() {
 fn world_facts_questions_tick_and_undo() {
     let mut shell = world("world-facts", default_size());
     let horn = shell.flat_note("Lore/Horn Rings.md", "splat_type: lore\nsplat_in: ''\nsplat_status: ''\nsplat_part_of: []",
-        "Tieflings wear one ring on their horns for each kept ancestor.\n\n- [ ] Can a horn ring be sold?\n- [x] A horn ring marks an ancestor.\n",
+        "Tieflings wear one ring on their horns for each kept ancestor.\n\n- [ ] Can a horn ring be sold?\n- [ ] Who chooses the ring?\n- [x] A horn ring marks an ancestor.\n",
     );
     shell.reload_index(Some(horn));
     shell.show_note(horn);
@@ -878,6 +879,7 @@ fn world_facts_questions_tick_and_undo() {
         "the box ticks that line of its note"
     );
     shell.reload_index(None);
+    shell.expect_focus(Query::link("Who chooses the ring?"));
     shell.click_starting("Resolved ");
     shell.expect_unclipped("Reopen: Can a horn ring be sold?");
     shell.click_starting("Undo tick “Can a horn ring be sold?”");
@@ -4080,7 +4082,7 @@ fn world_answers_stay_with_their_questions() {
     shell.click_starting("Questions ·");
     shell.click("Answer Who sent Ira?");
     shell.press("escape");
-    shell.expect_bounds("Answer Who sent Ira?", "Escape closes an empty answer");
+    shell.expect_focus("Answer Who sent Ira?");
     for (question, words) in [
         ("Who sent Ira?", "  The ferryman"),
         ("Has Esen arrived?", "At dusk"),
@@ -4088,11 +4090,15 @@ fn world_answers_stay_with_their_questions() {
         shell.click(&format!("Answer {question}"));
         shell.insert_text(words);
         shell.press("escape");
+        shell.expect_focus(&format!("Save answer to {question}"));
+        shell.press("escape");
+        shell.expect_focus(question);
         shell.expect_unclipped(&format!("Save answer to {question}"));
     }
     shell.expect_no_target("Answer Who sent Ira?", "an answer opens once");
     shell.click("Discard answer to Has Esen arrived?");
     shell.expect_unclipped("Resolve: Has Esen arrived?");
+    shell.expect_focus("Answer Has Esen arrived?");
     shell.click("Undo discard of Has Esen arrived?");
     shell.expect_unclipped("Save answer to Has Esen arrived?");
     shell.show_note(esen);
@@ -4108,6 +4114,7 @@ fn world_answers_stay_with_their_questions() {
     let changed =
         |to: &str| old.replace("- [ ] Who sent Ira?", &format!("From the bridge.\n\n{to}"));
     shell.click_starting("Questions ·");
+    shell.type_in("Filter questions", "Who sent");
     for question in [
         "- [ ] Where is Ira?",
         "- [ ] Who sent Ira?\n- [ ] Who sent Ira?",
@@ -4130,6 +4137,11 @@ fn world_answers_stay_with_their_questions() {
         "the question moved, and its answer goes there",
     );
     shell.reload_index(None);
+    shell.type_text(" Ira");
+    assert_eq!(
+        shell.read_app(|app| app.world_page.at.question_search.clone()),
+        "Who sent Ira"
+    );
     shell.click_starting("Undo answer");
     expect_disk(&path, &changed("- [ ] Who sent Ira?"), "Undo answer");
 }
@@ -4151,12 +4163,26 @@ fn a_thread_draft_belongs_to_its_note() {
         assert!(shell.update_app(|app| app.sessions.gv_start_play(session)));
         (session, session_file(shell))
     };
+    let side = harness::layouts("world-thread-opener", Seed::Campaign, |shell| {
+        let id = shell.flat_note("Ira.md", "splat_type: npc", "");
+        play(shell, "Fog");
+        show(shell, id);
+        shell.scroll_into_view("Add thread…");
+        shell.click("Add thread…");
+        shell.press("escape");
+        shell.expect_focus("Add thread…");
+        shell.capture_layout("world-thread-opener");
+        shell.read(|root| root.pages.world.separate_connections)
+    });
+    assert!(!side.minimum && !side.narrow);
+    assert!(side.desktop && side.tall && side.full_4k);
     let (fog, first) = play(&mut shell, "Fog");
     let first_words = read_note(&first);
     show(&mut shell, ira);
     shell.click("Add thread…");
-    shell.press("escape");
+    shell.press("tab escape");
     shell.expect_no_target("Thread", "Escape closes an untouched thread");
+    shell.expect_focus("Add thread…");
     shell.click("Add thread…");
     let thread = "[[Ira]] owes a chart.";
     shell.replace_in("Thread", thread);

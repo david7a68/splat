@@ -662,6 +662,10 @@ fn library_conflict_layout() {
 fn library_author() {
     let mut shell = Shell::new("library-author", Seed::Campaign);
     library(&mut shell);
+    shell.click("id:library-new");
+    shell.expect_unclipped("Create entry");
+    shell.press("escape");
+    shell.expect_focus("id:library-new");
     scope(&mut shell, "Ashen Marches");
     shell.click("Ash Exposure · Rule");
     shell.expect_library_entry("Ash Exposure");
@@ -1436,13 +1440,19 @@ fn remove_package_in_use() {
 fn library_keys() {
     let mut shell = Shell::new("library-keys", Seed::Campaign);
     library(&mut shell);
-    scope(&mut shell, "Ashen Marches");
+    assert!(shell.read_root_window(|root, window, _| root.pages.library.keys.focused(window)));
     let name = |shell: &mut Shell, row: usize| {
         shell
             .read_app(move |app| app.library.entry_row(row, None, &[]).map(|row| row.name))
             .expect("the row")
     };
+    let initial = name(&mut shell, 1);
+    shell.press("home down enter");
+    shell.expect_entry_after(&initial, "the loaded list takes keys before a click");
+    scope(&mut shell, "Ashen Marches");
     let (first, second) = (name(&mut shell, 0), name(&mut shell, 1));
+    shell.expect_focus("id:library-scope");
+    shell.click("id:library-search");
     shell.press("down down enter");
     shell.expect_entry_after(&second, "Enter opens the row Down reached");
     shell.capture("library-keys__01-down-and-enter__1200x800");
@@ -1675,6 +1685,8 @@ fn library_order() {
     // Tab passes the headings after CR, which are all but Name.
     let tabs = names_starting("Sort by ").len();
     shell.press(&vec!["tab"; tabs].join(" "));
+    let ring = shell.expect_unclipped("Keyboard row");
+    assert!(ring.contains(&shell.expect_unclipped(&row).center()));
     shell.press("enter");
     assert_eq!(open_name(&mut shell), name, "Enter acts on the row in view");
     scroll_over(&mut shell, "Entries", px(-900.0));
