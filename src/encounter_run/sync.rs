@@ -362,7 +362,6 @@ impl Run {
         self.state.last_change = Some(label.clone());
         let step = Step::between(before, self.state.clone());
         self.push_step(label, step);
-        self.dock.offer = None;
     }
 
     /// Follow dependencies in the order of each key. Undo loses earlier steps on

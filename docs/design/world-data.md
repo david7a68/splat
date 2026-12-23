@@ -158,8 +158,8 @@ The target can be any entry. Ixdoash is `in` Verori, and Verrash Gunworks is `pa
 Verori page then shows its places, companies, factions and people, each with its summary. Its
 hand-written "Companies and Brands" and "People" sections go away.
 
-The entry's page has **Place**, **Home base** and **Part of**, each with **Change** and an Undo. A group that Splat
-cannot find shows as "Not found" and stays in the file.
+The entry's page shows the place, **Home base** and **Part of** (**Member of** on an NPC), each with a button
+that changes it and an Undo. A group that Splat cannot find shows as "Not found" and stays in the file.
 
 Home base uses the same single note reference as Place. An absent field means no home base. Only the DM's choice
 sets it.
