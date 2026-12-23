@@ -827,6 +827,7 @@ fn draw_states(
             .line_height(line_height)
             .when(part.gives, |el| el.min_w_0().truncate())
             .when(!part.gives, |el| el.flex_none());
+        let gives = part.gives;
         let card = part.card.as_ref();
         let card = card.and_then(|id| kit::link_card::pinned(id, window, cx));
         let Some((name, press)) = part.press.filter(|_| live) else {
@@ -838,9 +839,14 @@ fn draw_states(
             .min_w(theme::MIN_TARGET)
             .cursor_pointer()
             .on_click(alone(on_row(cx, p, press)))
-            .children(card)
             .with_tooltip(name.clone());
-        line = line.child(kit::named_target(element, gpui::Role::Button, name));
+        let element = kit::named_target(element, gpui::Role::Button, name);
+        // Beside the words, so that it has neither their line nor their cut.
+        let place = div().relative().child(element).children(card);
+        line = line.child(match gives {
+            true => place.min_w_0(),
+            false => place.flex_none(),
+        });
     }
     line
 }

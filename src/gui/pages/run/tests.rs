@@ -7,7 +7,7 @@ use crate::fixtures::{RUN, Seed};
 use crate::gui::harness::{Exit, Query, Shell};
 use crate::gui::kit::probe::{names, unique_name};
 use crate::gui::pages::sessions::tests as sessions;
-use gpui::{Modifiers, Window};
+use gpui::{Modifiers, Window, px};
 use splat_campaign::encounter_run::{NOBODY_ACTS, NOBODY_ELSE, NOBODY_PRESENT};
 use splat_campaign::file_batch::outside;
 use std::fs;
@@ -1751,7 +1751,19 @@ fn effects_and_counters_act_on_their_own_row() {
     let held = aim(&mut shell);
     let still = ["Amount", HERO].map(|name| shell.expect_unclipped(name));
     shell.click("Rule: Blinded");
-    shell.expect_unclipped("Link card");
+    let card = shell.expect_unclipped("Link card");
+    let rule = "Attacks Affected. Attack rolls against you have Advantage, and your attack rolls have Disadvantage.";
+    let rule = shell.text_bounds(|words| words == rule).unwrap();
+    assert!(rule.size.height >= px(30.0) && card.contains(&rule.bottom_right()));
+    let data = |words: String| {
+        ["Original layout", "mechanic"]
+            .iter()
+            .any(|it| words.contains(it))
+    };
+    assert!(
+        !shell.visible_words().any(data),
+        "only the words of the rule"
+    );
     shell.capture("run-effects__05-rule-card__1200x800");
     assert_eq!(
         still,

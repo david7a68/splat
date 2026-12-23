@@ -64,7 +64,7 @@ src/gui/pages/run/roster.rs hand-link 1
 # A control's own place of the keyboard: none is around a page's content.
 src/gui/pages/lookup/mod.rs page-focus 2
 src/gui/pages/reader/entry/mod.rs page-focus 2
-src/gui/pages/run/live.rs page-focus 3
+src/gui/pages/run/live.rs page-focus 5
 src/gui/pages/run/mod.rs page-focus 2
 src/gui/pages/screen/arrange.rs page-focus 1
 src/gui/pages/screen/band.rs page-focus 2

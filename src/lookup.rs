@@ -1064,16 +1064,22 @@ impl ContentIndex {
         self.titled(&wanted).next()
     }
 
-    /// The name and the text of a condition's rule, without the heading that repeats the name.
+    /// The name and the words of a condition's rule, without the heading that repeats the name.
     pub fn condition_text(&self, condition: &str) -> Option<(String, String)> {
         let entry = &self.items.get(self.condition_rule(condition)?)?.entry;
-        let body = entry.shown_body();
-        let body = body.trim();
-        let text = match body.strip_prefix('#') {
-            Some(_) => body.split_once('\n').map_or("", |(_, text)| text.trim()),
-            None => body,
-        };
-        Some((entry.name.clone(), text.to_owned()))
+        let body = crate::body_search::visible_body(entry);
+        let sections = presentation::entry_sections(Some(entry), &body, &entry.name);
+        // The values that Splat reads are no words of the rule.
+        let sections = sections.iter();
+        let sections = sections.filter(|section| !section.body.contains("<!-- splat:"));
+        let texts = sections.map(|section| {
+            let text = presentation::overview_markdown(section.body);
+            match ["Source text", "Overview", entry.name.as_str()].contains(&&*section.title) {
+                true => text,
+                false => format!("**{}**\n\n{text}", section.title),
+            }
+        });
+        Some((entry.name.clone(), Vec::from_iter(texts).join("\n\n")))
     }
 
     pub fn npc_tables(&self) -> crate::npc_generator::Tables {
