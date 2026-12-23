@@ -3758,14 +3758,8 @@ fn an_npc_is_found_and_added_by_its_name() {
 #[test]
 fn use_it_offers_a_creature_from_an_unused_package() {
     crate::hermetic::closed::repeatable_uuids(1);
-    let home = tempfile::tempdir().expect("a test folder");
+    let (home, world) = crate::gui::harness::open_fixture("use-it", Seed::Campaign);
     let root = home.path().join("use-it");
-    let world = crate::fixtures::World::build(
-        &root,
-        &crate::gui::harness::character_cache(),
-        "use-it",
-        Seed::Campaign,
-    );
     let relative = "Creatures/Gloam Stalker.md";
     let text = splat_content::content::formats::fixture(
         relative,

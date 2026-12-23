@@ -283,14 +283,11 @@ fn links_in_a_pin_open_in_lookup_and_ctrl_pins_them() {
     shell.expect_index();
     let pins = pins_of(&mut shell, &["Setting", "Verori"]);
     show(&mut shell, &pins, 6, 8);
-    shell.click("View grid");
     let link = link_at(&mut shell);
     shell.click_at(link);
     shell.expect_entry("Verori", "a link works before play");
     let play = shell.update_app(|app| app.sessions.gv_explicit_play());
     assert_eq!(play, None, "and starts no session");
-    shell.click("Session choices");
-
     playing(&mut shell);
     let file = shell.screen_file();
     let held = file.read().unwrap();

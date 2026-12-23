@@ -1,6 +1,8 @@
 //! The plan's fights and groups that are still to come.
+use super::super::listed_fight;
 use super::super::tile::{Control, Room, RowAct, RowContent, RowControls, View};
-use crate::encounter_run::{RunGroup, RunTarget, Standing};
+use crate::encounter_run::{Run, RunGroup, RunTarget, Standing};
+use crate::encounters::ListAction;
 use crate::gui::pages::sessions::with_plan;
 use crate::gui::theme::{Density, MIN_TARGET, S, Type, TypeFace as _, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
@@ -16,17 +18,20 @@ const NAME_LEAST: f32 = 96.0;
 
 pub(super) fn view(room: &mut Room) -> View {
     let index = room.root.app.lookup.index();
-    let played = room.root.app.sessions.gv_played();
-    let found = played.and_then(|played| {
-        with_plan(room.root, |sessions, _, book, plan| {
-            let index = index.as_deref();
-            let rows = sessions.plan_rows(played, book, plan.files(), index);
-            let coming = rows.map(|rows| coming(&rows, book, plan, index));
-            (coming, plan.blocked.map(str::to_owned))
-        })
+    let shown = match super::section::shown_session(room) {
+        Ok(shown) => shown,
+        Err(none) => return none,
+    };
+    let found = with_plan(room.root, |sessions, _, book, plan| {
+        let index = index.as_deref();
+        let rows = sessions.plan_rows(shown, book, plan.files(), index);
+        let coming = rows.map(|rows| coming(&rows, book, plan, index));
+        // A fight that ended goes on by the Timeline.
+        let unsettled = book.conflict().then_some(Run::UNSETTLED);
+        (coming, plan.blocked.or(unsettled).map(str::to_owned))
     });
     let Some((coming, blocked)) = found else {
-        return super::section::no_session(room);
+        return View::empty(NOTHING_LEFT, None);
     };
     let coming = match coming {
         Ok(coming) => coming,
@@ -181,15 +186,14 @@ impl Act {
     }
 
     fn press(self, root: &mut SplatRoot) -> Result<(), String> {
-        let ask = |root: &mut SplatRoot, act| {
-            root.app.plan_act(act);
-            Ok(())
-        };
         match self {
-            Self::Continue(run) => ask(root, PlanAct::ContinueFight(run)),
-            Self::Resume(run) => ask(root, PlanAct::Resume(run)),
-            Self::Start(path) => ask(root, PlanAct::StartFight(path)),
-            Self::Back(_) => ask(root, PlanAct::BackToRun),
+            Self::Continue(run) => listed_fight(root, ListAction::ContinueFight(run)),
+            Self::Resume(run) => listed_fight(root, ListAction::Resume(run)),
+            Self::Start(path) => listed_fight(root, ListAction::Run(path)),
+            Self::Back(_) => {
+                root.app.plan_act(PlanAct::BackToRun);
+                Ok(())
+            }
             Self::Join(shown, group) => match root.app.encounters.run_mut() {
                 Some(run) if run.id() == shown => run.join_from_plan(group),
                 Some(_) => Ok(()),
@@ -210,17 +214,15 @@ fn edit_group(root: &mut SplatRoot, id: Uuid) -> Result<(), String> {
     if let Some(why) = blocked.flatten() {
         return Err(why);
     }
-    if root.app.sessions.gv_open_played().is_some() {
-        let session = root.app.sessions.gv_selected();
-        match root.app.encounters.open_group_in_plan(id, session) {
-            PlanOpen::Opened => root.app.sessions.gv_group_opened(),
-            PlanOpen::Failed => {
-                root.app.page = crate::Page::Encounters;
-                return Ok(());
-            }
+    root.app.sessions.gv_go_to_shown()?;
+    let session = root.app.sessions.gv_selected();
+    root.app.page = match root.app.encounters.open_group_in_plan(id, session) {
+        PlanOpen::Opened => {
+            root.app.sessions.gv_group_opened();
+            crate::Page::Sessions
         }
-    }
-    root.app.page = crate::Page::Sessions;
+        PlanOpen::Failed => crate::Page::Encounters,
+    };
     Ok(())
 }
 
@@ -236,7 +238,7 @@ fn read(root: &mut SplatRoot, id: Option<Uuid>) {
 
 fn open_plan(root: &mut SplatRoot) {
     let sessions = &mut root.app.sessions;
-    if sessions.gv_open_played().is_some() && !sessions.gv_locked() && !sessions.agenda_open() {
+    if sessions.gv_go_to_shown().is_ok() && !sessions.gv_locked() && !sessions.agenda_open() {
         sessions.toggle_agenda();
     }
 }

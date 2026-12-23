@@ -273,7 +273,8 @@ impl KeyList {
         let rows = uniform_column(id.clone(), &self.scroll, count, rows);
         let body = |frame: gpui::Stateful<Div>| {
             let height = Self::height_for_rows(row_height, count.min(page));
-            frame.rounded(RADIUS_CONTROL).h(height).child(rows)
+            let frame = frame.rounded(RADIUS_CONTROL).h(height).min_h_0();
+            frame.child(rows)
         };
         let list = frame(&id, &name, gpui::Role::ListBox, handler, body, enter);
         let list = super::target(list, name);

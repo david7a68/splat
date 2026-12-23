@@ -522,7 +522,7 @@ fn action_status(run: &Run, actions: bool, cx: &mut Context<SplatRoot>) -> impl 
                 .density(Density::Read)
                 .hint("Choose who gets this damage. Enter applies it.");
             let mut menu = kit::MenuButton::new("run-transfer-menu", button);
-            for &index in &run.state().order {
+            for index in run.state().listed() {
                 let p = &run.rows()[index];
                 let (key, name) = (p.key.clone(), p.shown_name());
                 let item = kit::MenuItem::keyed(key.clone(), name.clone())
