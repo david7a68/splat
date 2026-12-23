@@ -319,15 +319,15 @@ mod tests {
                     splat_name: Bridge\n---\n\n## Roster\n\n\
                     | Side | Count | Creature | Name | Changes | Note |\n\
                     | --- | --- | --- | --- | --- | --- |\n\
-                    | party | 2 | [[Hero]] | | | |\n\
+                    | party | 2 | [[Guard]] | | | |\n\
                     | enemies | 3 | [[Wolf]] | | | |\n\
                     | enemies | | [[Bat]] | | | |\n";
         let entry = Entry::parse("Encounters/Bridge.md", text).unwrap();
         let (facts, _) = preparation_parts(&entry);
         assert_eq!(
             facts[0],
-            ("Participants".to_owned(), "5".to_owned()),
-            "one hero, three wolves and a bat"
+            ("Participants".to_owned(), "6".to_owned()),
+            "two allied guards, three wolves and a bat"
         );
     }
 
