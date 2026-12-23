@@ -1993,6 +1993,9 @@ fn find_knows_every_word_of_a_member() {
             "the folds close with Find"
         );
         assert_eq!(quiet_frame(&mut shell, name), Ok(()));
+        assert!(finds(&mut shell, name));
+        assert_eq!(quiet_frame(&mut shell, name), Ok(()), "with Find");
+        shell.press("escape");
     }
 
     read(&mut shell, "Iselle Marrowind");
@@ -2022,6 +2025,39 @@ fn find_knows_every_word_of_a_member() {
         assert!(!shown(&mut shell), "a press closes {fold}");
         shell.press("ctrl-f escape");
     }
+
+    // Equal words in two spells: each press goes to the next ones, and only their spell is open.
+    assert!(finds(&mut shell, "within range"));
+    let scroll = reader_scroll(&mut shell);
+    let find = shell.read(|root| root.pages.lookup.jump.find.clone());
+    let seen = |shell: &mut Shell| {
+        let found = shell.current_match().expect("a match");
+        assert!(scroll.bounds().intersect(&found) == found, "{found:?}");
+        let open = ["Close Mage Hand", "Close Ash Veil"].map(|close| shell.has_target(close));
+        (find.current(), open)
+    };
+    let mut there = vec![seen(&mut shell)];
+    loop {
+        shell.press("enter");
+        let now = seen(&mut shell);
+        if now == there[0] {
+            break;
+        }
+        there.push(now);
+    }
+    for open in [[true, false], [false, true]] {
+        let here = there.iter().filter(|(_, now)| *now == open);
+        assert_eq!(here.count(), 1, "{there:?}");
+    }
+    let mut back: Vec<_> = there
+        .iter()
+        .map(|_| {
+            shell.press("shift-enter");
+            seen(&mut shell)
+        })
+        .collect();
+    back.reverse();
+    assert_eq!(back, there);
 }
 /// The fixture's saved run open with three of five players Bloodied and two with temporary HP,
 /// then the Session page with the party bar shown and its fight's hold made.

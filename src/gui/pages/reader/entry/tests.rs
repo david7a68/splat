@@ -442,6 +442,21 @@ fn combat_saves_distinguish_targets_from_independent_rolls() {
         let (chip, source) = (&chips[0].1, plain::numbered(source).1);
         super::stat_block::action_text(&ctx, source, chip, link_label(&chip.link))
     };
+    // The name and the bonus roll one attack, in each style of the note.
+    for style in ["", "*", "**", "_", "__", "***"] {
+        let bite = format!(
+            "Bite. Melee Attack Roll: {style}+5{style}, reach 5 ft. Hit: 7 (2d4 + 2) Piercing damage."
+        );
+        let RollLink::D20 { what, bonus, .. } = &plain::actions_of(&bite)[0].1.link else {
+            panic!("{style}: the name rolls no attack");
+        };
+        assert_eq!((what, *bonus), (&D20::Attack, 5), "{style}");
+        let words = text(&bite);
+        let (_, number) = words.split_once("[+5](<").expect(&words);
+        let number = RollLink::from_destination(number.split_once(">)").unwrap().0);
+        let number = number.expect("a roll");
+        assert_eq!(number, RollLink::d20(*what, *bonus, "Bite"), "{style}");
+    }
     let breath = text("Fire Breath. Dexterity Saving Throw: DC 12. Failure: 17 (5d6) Fire damage.");
     assert!(breath.contains("Saving Throw: DC 12."), "{breath}");
     assert!(breath.contains("[17\u{a0}(5d6)]"), "{breath}");

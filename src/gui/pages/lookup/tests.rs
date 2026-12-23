@@ -1010,6 +1010,25 @@ fn whole_rules_and_party_member_layout() {
         );
         shell.capture_step("lookup-rules__03-find-in-an-action");
         shell.press("escape");
+        // A line of facts is one text for Find, and its whole match comes into view.
+        let lines = [
+            "Senses Darkvision 120 ft.; Passive Perception 20",
+            "Skills History +12, Perception +10",
+        ];
+        let lines = std::collections::BTreeSet::from(lines.map(str::to_owned));
+        let (find, scroll) = shell.update(|root, _, _| {
+            let id = root.app.lookup.current_id().expect("an open entry");
+            let jump = &mut root.pages.lookup.jump;
+            (jump.find.clone(), jump.scroll(id))
+        });
+        let end = gpui::point(gpui::px(0.), -scroll.max_offset().y);
+        for from in [gpui::Point::default(), end] {
+            scroll.set_offset(from);
+            let lost = shell.not_found(&find, &scroll, &lines);
+            assert_eq!(lost, Vec::<String>::new(), "from {from:?}");
+        }
+        shell.capture_step("lookup-rules__05-find-a-line-of-facts");
+        shell.press("escape");
 
         read(shell, "Kestrel Dunmoor");
         shell.expect_words("HP from the sheet · Sheet last read 3 h ago");

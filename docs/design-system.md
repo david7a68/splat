@@ -1012,8 +1012,9 @@ an input is not a key.
     embedded note, a closed quiet section, and a closed spell or item of a character. The match opens its
     part, and the part closes when Find goes on, or when the DM closes it. In a World note and a party
     member it also has the title and the values under it. It skips comments and hidden targets. In Source it
-    searches the Markdown. The current match keeps its place when the words before it change. It comes into view
-    a third of the way down in a note, and by the shortest scroll in a reader of facts.
+    searches the Markdown. The current match keeps its place when the words before it change. All of
+    it comes into view: a third of the way down in a note, and by the shortest scroll in a reader of
+    facts. There a label and its value are one text for Find.
   - Escape closes the bar and gives the keyboard back. The bar keeps its words for the next time.
   - With the keyboard on no text, Ctrl+F opens the bar of the text the DM last pressed in, else the search
     field of that part of the window. While a raised layer is open, it acts only in the layer.
@@ -1021,7 +1022,9 @@ an input is not a key.
   `Replace all` (Ctrl+Alt+Enter). Enter in `Replace with` replaces the match and goes on, also to the next
   part of the note. At the end it stops until the next Enter.
   - All the changes of one press are one Undo step in the note.
-  - While Replace is open, Find leaves out the title and the values: they are not in the text.
+  - Replace looks in the text only, and not in the title or the values. When it opens, the current match
+    stays if it is in the text. Else the first match there becomes the current one. It comes into view.
+  - In a reader without a text to change, Ctrl+H does nothing.
   - Replace changes only a match that is one exact run of the Markdown. It skips a match across a mark, a
     protected link target, and a replacement that would split a table cell. The bar says how many it
     skipped, and how many are read-only. Edit those in Source.
@@ -1033,7 +1036,8 @@ an input is not a key.
 The app does not yet meet these rules:
 
 - Find skips the related links of a World note and an embed’s `From` label. It also skips the title of a
-  rules entry (a creature, a spell or an item) in Library and Lookup. On the DM screen, only
+  rules entry (a creature, a spell or an item) in Library and Lookup, the words of `File and source` in
+  a World note, and the title of a World note on a pin. On the DM screen, only
   Current scene, a pinned section, a pinned entry and Lookup have a find bar.
 - A roll table, an inventory table or a table without a reliable source map opens whole in `Mono`.
 - On a soft wrap, Up and Down can land one stop away from the position a plain text field would choose.

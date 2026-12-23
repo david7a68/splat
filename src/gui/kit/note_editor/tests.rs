@@ -1414,6 +1414,35 @@ fn a_part_of_a_note_keeps_the_rest() {
 #[test]
 fn find_and_replace_in_the_note() {
     let mut bench = Bench::new("note-find");
+    // The match that Find has is the one that Replace takes. No match is no change.
+    let [same, second, all] = [
+        "The ferry waits. The **ferry** sinks.\n\n- One ferry",
+        "The ferry waits. The **barge** sinks.\n\n- One ferry",
+        "The barge waits. The **barge** sinks.\n\n- One barge",
+    ];
+    for (words, act, count, after) in [
+        ("ferry", "Replace", "2 of 3", second),
+        ("ferry", "Replace all", "2 of 3", all),
+        ("ferry", "escape", "2 of 3", same),
+        ("zebra", "Replace", "No matches", same),
+        ("zebra", "Replace all", "No matches", same),
+        ("zebra", "escape", "No matches", same),
+    ] {
+        bench.set(&format!("‸{same}"));
+        bench.press("ctrl-f");
+        bench.type_text(words);
+        bench.press("enter");
+        for keys in ["", "ctrl-h"] {
+            bench.press(keys);
+            assert!(bench.shows_text(count), "{words}, {keys}: {count}");
+        }
+        if act != "escape" {
+            bench.replace_in("Replace with", "barge");
+            bench.click(act);
+        }
+        bench.press("escape");
+        bench.expect_words(after);
+    }
     bench.set("‸The ferry waits. The **ferry** sinks.\n\n- One ferry");
     bench.press("ctrl-h");
     bench.type_text("ferry");

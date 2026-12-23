@@ -466,8 +466,7 @@ impl<'a> Sheet<'a> {
         items.peek()?;
         for item in items {
             let key = self.key(&format!("equipped-{}", item.id));
-            let words = definition_words(&item.definition);
-            let text = || prose(Some(&item.name), &words);
+            let text = || prose(Some(&item.name), &definition_words(&item.definition));
             texts.extend(self.host.fold(&key, self.open(&key), text));
             let link = self.fold_link(key, &item.name, cx);
             row = row.child(link.name(format!("Equipped {}", item.name)));

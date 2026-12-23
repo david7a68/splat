@@ -601,6 +601,42 @@ pub fn numbered(paragraph: &str) -> (&str, &str) {
     }
 }
 
+/// The marks of bold and italic words.
+pub const STYLE: [char; 2] = ['*', '_'];
+
+/// A paragraph of an action as it is shown, without its style marks. Its name and its numbers
+/// roll what is read here.
+pub struct Reading {
+    pub plain: String,
+    /// Where each byte of `plain` is in the paragraph.
+    pub places: Vec<usize>,
+    /// The bytes of the title in `plain`.
+    pub title: usize,
+    pub rolls: Vec<dice_text::Span>,
+}
+
+impl Reading {
+    /// None: the paragraph has no title.
+    pub fn of(paragraph: &str) -> Option<Self> {
+        let (mut plain, mut places) = (String::new(), Vec::new());
+        for (at, letter) in paragraph.char_indices() {
+            if !STYLE.contains(&letter) {
+                plain.push(letter);
+                places.extend(at..at + letter.len_utf8());
+            }
+        }
+        let title = design::reader::run_in_title(&plain)?;
+        let name = title.split(" (").next().unwrap_or(title);
+        let (title, rolls) = (title.len(), dice_text::find(&plain, name));
+        Some(Self {
+            plain,
+            places,
+            title,
+            rolls,
+        })
+    }
+}
+
 /// Quotes, tables and headings are not rules, and the lists of spells are tiles of their own.
 fn parse_actions(text: &str) -> Vec<(usize, Chip)> {
     let mut chips: Vec<(usize, Chip)> = Vec::new();
@@ -611,11 +647,9 @@ fn parse_actions(text: &str) -> Vec<(usize, Chip)> {
         {
             continue;
         }
-        let plain = numbered(paragraph).1.replace('*', "");
-        let Some(title) = design::reader::run_in_title(&plain) else {
+        let Some(read) = Reading::of(numbered(paragraph).1) else {
             continue;
         };
-        let spans = dice_text::find(&plain, title.split(" (").next().unwrap_or(title));
         let rank = |link: &RollLink| match link {
             RollLink::D20 {
                 what: D20::Attack, ..
@@ -624,9 +658,9 @@ fn parse_actions(text: &str) -> Vec<(usize, Chip)> {
             RollLink::Damage { .. } => Some(2),
             _ => None,
         };
-        let links = spans.into_iter().map(|span| span.link);
+        let links = read.rolls.into_iter().map(|roll| roll.link);
         let link = links.filter(|link| rank(link).is_some()).min_by_key(rank);
-        let chip = link.and_then(|link| Chip::new(link, plain.replace('_', "")));
+        let chip = link.and_then(|link| Chip::new(link, read.plain));
         chips.extend(
             chip.filter(|chip| chips.iter().all(|(_, known)| known.label != chip.label))
                 .map(|chip| (at, chip)),
