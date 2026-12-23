@@ -181,6 +181,21 @@ fn a_tab_strip_scrolls_and_keeps_the_shown_tab_whole() {
     shell.capture("screen-entries-narrow__02-search__960x1080");
     shell.click("Cancel");
     assert!(tile_has_keyboard(&mut shell, "pins"));
+
+    // In the narrowest strip a tab with a count is whole too.
+    let rolls = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+        { "id": "pins", "col": 0, "row": 0, "cols": 3, "rows": 4, "tabs": [
+            { "id": "log", "kind": "section", "heading": "What happened" },
+            { "id": "rolls", "kind": "rolls" } ] } ] } ] }"#;
+    write_screen(&mut shell, rolls);
+    shell.press("alt-1 ctrl-tab ctrl-j");
+    shell.expect_unclipped("Close Notes");
+    shell.click("Arrange");
+    let strip = shell.expect_bounds("tabs pins", "the strip");
+    let tab = shell.expect_bounds("tab Rolls", "the shown tab");
+    assert!(tab.left() >= strip.left() - px(0.5) && tab.right() <= strip.right() + px(0.5));
+    let drawn = shell.text_bounds(|text| text == "Rolls").expect("Rolls");
+    assert!(tab.contains(&drawn.center()), "{drawn:?} in {tab:?}");
 }
 
 #[test]

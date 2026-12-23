@@ -20,6 +20,8 @@ const MARK: Pixels = px(crate::design::ICON_SLOT + crate::design::XS);
 pub(crate) struct State {
     scroll: ScrollHandle,
     width: Rc<Cell<Pixels>>,
+    /// What `N more` takes from the line beyond the menu button of a line with room for all tabs.
+    more: Pixels,
     revealed: Option<(String, usize, Pixels)>,
     pub(crate) search: Option<entries::Search>,
 }
@@ -159,15 +161,21 @@ pub(super) fn remove_item(
 pub(super) fn tab_actions(
     root: &mut SplatRoot,
     key: &TabKey,
-    (tile, names): (&Tile, Option<&Names>),
+    (tile, line): (&Tile, Option<&Line>),
     compact: bool,
+    window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> (AnyElement, bool) {
     let kind = tile.tab(&key.tab).map(|tab| tab.kind.clone());
     let kind = kind.unwrap_or(Kind::Party);
     let name = super::live_title(root, &kind).to_string();
     let label = format!("Tab actions for {name}");
-    let state = root.pages.screen.tile_if(&key.tile);
+    let line = line.filter(|line| !line.fits);
+    let state = root
+        .pages
+        .screen
+        .tile_if(&key.tile)
+        .filter(|_| line.is_some());
     let whole = state.map(|state| whole_tabs(&state.tabs.scroll, tile.tabs.len()));
     let hidden = whole.into_iter().flatten().filter(|whole| !whole).count();
     let menu_id = id(&key.tile, "tab-actions");
@@ -182,8 +190,11 @@ pub(super) fn tab_actions(
             .density(Density::Read)
             .name(label)
             .hint(format!("{hidden} more tabs and tab actions"));
+        // The widths are rounded: one pixel less, so that the line does not go to and fro.
+        let more = button.width(window) - kit::IconButton::SIZE - px(1.);
+        root.pages.screen.tile(&key.tile, cx).tabs.more = more.max(px(0.));
         let mut menu = kit::MenuButton::new(menu_id, button);
-        let names = names.into_iter().flat_map(|names| &names.words);
+        let names = line.into_iter().flat_map(|line| &line.names.words);
         for (tab, (_, full)) in tile.tabs.iter().zip(names) {
             let target = key.tile.with(&tab.id);
             let show = on_grid(cx, &key.tile.grid, false, move |root, window, cx| {
@@ -374,6 +385,40 @@ impl Names {
     }
 }
 
+/// The line of the tabs in this frame.
+pub(super) struct Line {
+    names: Names,
+    width: Pixels,
+    /// Each tab has its place, although a long name can be cut.
+    fits: bool,
+}
+
+impl Line {
+    /// `room` is the width before the first layout tells it.
+    pub fn of(
+        root: &mut SplatRoot,
+        key: &TileKey,
+        names: Names,
+        room: Pixels,
+        cx: &mut Context<SplatRoot>,
+    ) -> Self {
+        let state = &mut root.pages.screen.tile(key, cx).tabs;
+        let (now, more) = (state.width.get(), std::mem::take(&mut state.more));
+        let width = if now > px(0.) { now } else { room };
+        let count = names.widths.len();
+        let fits = |width: Pixels| {
+            let share = (width - names.marks) / count.max(1) as f32;
+            names.whole(XS) <= width || count <= 4 && share >= MIN_TARGET + S * 2.
+        };
+        let fits = fits(width + more);
+        Self {
+            names,
+            width: if fits { width + more } else { width },
+            fits,
+        }
+    }
+}
+
 /// The count of new rolls has its place at all times, so a roll moves no tab.
 fn mark(tab: &Tab) -> Pixels {
     match tab.kind {
@@ -399,8 +444,8 @@ fn most_width(mut widths: Vec<Pixels>, mut room: Pixels) -> Pixels {
 pub(super) fn strip(
     root: &mut SplatRoot,
     key: &TileKey,
-    (tile, names): (&Tile, &Names),
-    (width, arranging): (Pixels, bool),
+    (tile, line): (&Tile, &Line),
+    arranging: bool,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -409,12 +454,10 @@ pub(super) fn strip(
     let count = tile.tabs.len();
     let state = &root.pages.screen.tile(key, cx).tabs;
     let (handle, measured) = (state.scroll.clone(), state.width.clone());
-    let width = Some(measured.get())
-        .filter(|now| *now > px(0.))
-        .unwrap_or(width);
+    let Line { names, width, fits } = line;
+    let (width, fits) = (*width, *fits);
     let control = kit::IconButton::SIZE;
     let share = (width - names.marks) / count.max(1) as f32;
-    let fits = names.whole(XS) <= width || count <= 4 && share >= MIN_TARGET + S * 2.;
     let least = control * 2. + MIN_TARGET + S * 2. + XS + names.marks;
     let arrows = !fits && width >= least;
     let close = fits && (share < NAME_MOST || names.whole(S) > width);
@@ -436,9 +479,10 @@ pub(super) fn strip(
     let whole = whole_tabs(&handle, count);
     let most = match fits {
         true => most_width(widths.clone(), width - names.marks),
-        false if arrows => (width - control * 2.).min(NAME_MOST + padding * 2.),
-        false => width.min(NAME_MOST + padding * 2.),
+        false => NAME_MOST + padding * 2.,
     };
+    // The strip shows a tab only when it is whole, with its count.
+    let view = if arrows { width - control * 2. } else { width };
     let row = kit::h_flex().id(id(key, "tabs")).flex_1().min_w_0();
     let mut row = row.overflow_x_scroll().track_scroll(&handle);
     for (at, (tab, names)) in tile.tabs.iter().zip(&names.words).enumerate() {
@@ -447,7 +491,7 @@ pub(super) fn strip(
             .pl(if at == 0 { XS } else { padding })
             .pr(padding)
             .min_w(MIN_TARGET)
-            .max_w(most + mark(tab))
+            .max_w((most + mark(tab)).min(view))
             .when(!fits || widths[at] <= most, |tab| tab.flex_none())
             .when(!whole[at], |tab| tab.invisible());
         if !chosen {

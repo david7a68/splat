@@ -613,6 +613,7 @@ fn starter_grid_layout() {
     assert_eq!(views.minimum.2, [true, false, false]);
     assert_eq!(views.compact.2, [true, true, false]);
     assert_eq!(views.desktop.2, [true; 3]);
+    assert_eq!(views.full_4k.2, [true; 3]);
 }
 
 #[test]

@@ -228,6 +228,8 @@ pub(super) fn render(
     });
     let settings = settings.map(|(tab, _)| super::settings::section_button(tab, cx));
     let settings_room = if settings.is_some() { CONTROL } else { px(0.) };
+    let strip_room = line - CONTROL - settings_room;
+    let tab_line = tab_names.map(|names| tabs::Line::of(root, key, names, strip_room, cx));
     let picker = (!arranging)
         .then(|| tiles::entries::picker(root, key, cx))
         .flatten();
@@ -298,7 +300,7 @@ pub(super) fn render(
     } else if temporary {
     } else if let Some((tab, _)) = &active {
         let (menu, hides_tabs) =
-            tabs::tab_actions(root, tab, (tile, tab_names.as_ref()), compact, cx);
+            tabs::tab_actions(root, tab, (tile, tab_line.as_ref()), compact, window, cx);
         quiet.extend(settings);
         if hides_tabs {
             &mut controls
@@ -320,9 +322,8 @@ pub(super) fn render(
 
     let (heading, overlay) = if let Some((field, results)) = picker {
         (field, results)
-    } else if let Some(names) = &tab_names {
-        let room = (line - CONTROL - settings_room, arranging);
-        let strip = tabs::strip(root, key, (tile, names), room, window, cx);
+    } else if let Some(line) = &tab_line {
+        let strip = tabs::strip(root, key, (tile, line), arranging, window, cx);
         (strip, None)
     } else {
         let taken = (kit::IconButton::SIZE + XS) * (quiet.len() + view.actions.len()) as f32;

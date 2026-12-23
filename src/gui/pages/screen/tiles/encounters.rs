@@ -101,12 +101,14 @@ struct Coming {
 }
 
 impl Coming {
-    /// The second line of a fight or a group, which can need more room than one line.
+    /// The second line, which can need more room than one line.
     fn second(&self) -> Option<String> {
         match &self.what {
-            ComingWhat::Fight(_, words, ..) => Some(words.clone()),
+            ComingWhat::Continue(words, ..) | ComingWhat::Fight(_, words, ..) => {
+                Some(words.clone())
+            }
             ComingWhat::Group(group, _) => Some(format!("Group · {}", group.summary())),
-            _ => None,
+            ComingWhat::Many(_) => None,
         }
     }
 }
@@ -324,7 +326,6 @@ fn row(
     controls: &RowControls,
 ) -> RowContent {
     let c = colors();
-    let small = |ink, words: String| kit::text::one_line(Type::Small, ink, words);
     let long = |strong: Vec<std::ops::Range<usize>>| {
         let line = kit::text::with_strong(row.second().unwrap_or_default(), strong).w_full();
         match two {
@@ -335,9 +336,9 @@ fn row(
     let name = row.name.clone();
     let many = |paths: &[String]| format!("{} files match:", paths.len());
     let (link, second, accessible) = match &row.what {
-        ComingWhat::Continue(state, _, encounter) => {
+        ComingWhat::Continue(_, _, encounter) => {
             let verb = encounter.map_or("Open Session", |_| "Read last fight");
-            let second = small(c.text, state.clone()).into_any_element();
+            let second = long(Vec::new()).text_color(c.text).into_any_element();
             (*encounter, second, format!("{verb}: {name}"))
         }
         ComingWhat::Fight(id, _, strong, _) => {
@@ -350,7 +351,8 @@ fn row(
         }
         ComingWhat::Many(paths) => {
             let icon = kit::icon(icons::WARN, Type::Small, c.result.warning);
-            let words = div().flex_1().min_w_0().child(small(c.muted, many(paths)));
+            let words = kit::text::one_line(Type::Small, c.muted, many(paths));
+            let words = div().flex_1().min_w_0().child(words);
             let second = kit::h_flex()
                 .gap(XS)
                 .w_full()
