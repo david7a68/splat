@@ -327,6 +327,8 @@ pub struct Reader {
     typed: Option<(Uuid, InlineField)>,
     /// All text fields stand open in one form.
     pub form: bool,
+    /// Lookup shows the controls of the values, after `Edit fields`.
+    editing: bool,
     logs: Vec<LogDraft>,
     links_from: Option<(Uuid, u64)>,
     pub picker: Option<Picker>,
@@ -433,7 +435,7 @@ impl Reader {
             self.showing = Some((id, item.entry.path.clone()));
             return;
         }
-        self.form = false;
+        (self.form, self.editing) = (false, false);
         self.logs.retain(|log| log.unsaved() || log.note == id);
         self.showing = Some((id, item.entry.path.clone()));
         self.focus_field = None;
@@ -1064,14 +1066,23 @@ impl Reader {
         }
     }
 
-    /// Closes the picker, else the form.
+    /// Closes the picker, else the form, else the controls of the values.
     pub fn escape(&mut self) -> bool {
         let picker = self.picker.take().is_some();
         let form = !picker && self.form;
         if form {
             self.save_form(None);
         }
-        picker || form
+        picker || form || std::mem::take(&mut self.editing)
+    }
+
+    pub fn edit_values(&mut self, edit: bool) {
+        self.editing = edit;
+    }
+
+    /// The controls that change the values show. An open field keeps them.
+    pub fn edits_values(&self) -> bool {
+        self.editing || self.open_fields().next().is_some()
     }
 
     pub fn choose_place(&mut self, at: usize) {

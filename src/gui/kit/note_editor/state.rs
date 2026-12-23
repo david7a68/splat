@@ -50,6 +50,8 @@ pub(super) struct Goal {
 pub(super) enum Reveal {
     /// The byte's line stays this far below the column's top.
     Keep(usize, Pixels),
+    /// The byte's line comes to the column's top, and a line of the first screen moves nothing.
+    Passage(usize),
     Nearest,
 }
 
@@ -84,7 +86,7 @@ pub struct NoteState {
     pub(super) cache: Option<BodyRevision>,
     pub(super) asked: Option<BodyRevision>,
     flush_waits: bool,
-    passage: Option<(Target, Range<usize>, Instant)>,
+    passage: Option<(Target, Range<usize>, Option<Instant>)>,
     pub(super) search: crate::gui::kit::FindHandle,
     pub(super) hint: Option<Stamped<(Selection, &'static str)>>,
     pub(super) focus: FocusHandle,
@@ -361,14 +363,15 @@ impl NoteState {
         })
     }
 
-    pub(super) fn mark_passage(&mut self, bytes: Range<usize>, until: Instant) {
+    pub(super) fn mark_passage(&mut self, bytes: Range<usize>, until: Option<Instant>) {
         self.reveal = None;
         self.passage = Some((target(&self.model), bytes, until));
     }
 
     pub(super) fn passage(&self, cx: &App) -> Option<Range<usize>> {
         let (kept, bytes, until) = self.passage.as_ref()?;
-        let shows = cx.background_executor().now() < *until && *kept == target(&self.model);
+        let now = cx.background_executor().now();
+        let shows = until.is_none_or(|until| now < until) && *kept == target(&self.model);
         shows.then(|| bytes.clone())
     }
 
@@ -400,6 +403,7 @@ impl NoteState {
         };
         match self.reveal {
             Some(Reveal::Keep(at, top)) => return Some(Reveal::Keep(kept(at..at).start, top)),
+            Some(Reveal::Passage(at)) => return Some(Reveal::Passage(kept(at..at).start)),
             Some(Reveal::Nearest) => return self.reveal,
             None => {}
         }
