@@ -138,7 +138,7 @@ impl Encounters {
         self.saved_files().paused().filter(|_| !self.has_run())
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn paused_run(&self) -> Option<&SavedRunInfo> {
         self.paused_runs().next()
     }
@@ -400,7 +400,7 @@ impl Encounters {
             .or_else(|| template.start_blocked().map(str::to_owned))
     }
 
-    pub(crate) fn resume_blocked(&self, target: &RunTarget, file_named: bool) -> Option<String> {
+    pub fn resume_blocked(&self, target: &RunTarget, file_named: bool) -> Option<String> {
         if let Some(reason) = self.plan_blocked() {
             return Some(reason.into());
         }
