@@ -1018,7 +1018,7 @@ fn grid(
         let start = |root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>| {
             arrange::set(root, true, window, cx);
         };
-        let start = kit::Button::secondary("screen-empty-arrange", "Arrange")
+        let start = kit::Button::secondary("screen-empty-arrange", "Arrange this grid")
             .blocked(root.app.screen.temporary().then_some(ARRANGE_WAITS))
             .density(Density::Read)
             .on_click(cx.listener(move |root, _, window, cx| start(root, window, cx)));

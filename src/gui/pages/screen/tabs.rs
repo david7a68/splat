@@ -141,19 +141,6 @@ pub(super) fn remove(
     }
 }
 
-/// The tab that has the keyboard in the line of a tile.
-pub(super) fn with_keyboard(
-    root: &SplatRoot,
-    key: &TileKey,
-    tile: &Tile,
-    window: &mut Window,
-    cx: &mut gpui::App,
-) -> Option<TabKey> {
-    let focus = kit::focus::own_stop(&id(key, "selection"), window, cx);
-    let tab = super::selected(root, key, tile)?;
-    (tile.tabs.len() > 1 && focus.is_focused(window)).then(|| key.with(&tab.id))
-}
-
 pub(super) fn move_items(
     mut menu: kit::MenuButton,
     key: &TabKey,
@@ -534,11 +521,20 @@ pub(super) fn strip(
         }
         let focus = kit::focus::own_stop(&id(key, "selection"), window, cx);
         let (tile_key, next_focus) = (key.clone(), focus.clone());
+        // Delete on the only tab goes on to the tile.
+        let removes = (arranging && tile.tabs.len() > 1).then(|| key.with(&tab.id));
         let keys = cx.listener(move |root, event: &gpui::KeyDownEvent, window, cx| {
             let by = match event.keystroke.key.as_str() {
                 _ if event.keystroke.modifiers.modified() => return,
                 "left" => -1,
                 "right" => 1,
+                "delete" => {
+                    if let Some(tab) = &removes {
+                        cx.stop_propagation();
+                        remove(root, tab, window, cx);
+                    }
+                    return;
+                }
                 _ => return,
             };
             cx.stop_propagation();

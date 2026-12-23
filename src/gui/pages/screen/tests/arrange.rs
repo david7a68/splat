@@ -586,7 +586,8 @@ fn a_grid_is_copied_and_moved() {
 /// The words in Arrange are the words in play, at the same place, also in a note that is scrolled.
 #[test]
 fn a_section_looks_the_same_in_arrange() {
-    let mut shell = playing_screen("screen-arrange-same", SIZES[1], PLACES);
+    let mut shell = plain_session_screen("screen-arrange-same", SIZES[1]);
+    write_screen(&mut shell, PLACES);
     let lines = (1..60).map(|n| format!("- [ ] Step {n} of the *watch*\n\n"));
     let lines: String = lines.collect();
     load_session(&mut shell, &format!("## What happened\n\n{lines}"));

@@ -203,8 +203,13 @@ fn begin(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>)
     let active = root.pages.screen.grid(&shown.grid.id).active.clone();
     let now = viewport::Scene::of(root, &shown.grid, window, cx).now;
     let tiles = shown.grid.reading_order();
-    let tile = (tiles.iter().find(|tile| Some(&tile.id) == active.as_ref()))
-        .or_else(|| tiles.iter().find(|tile| now.titled(&tile.id)))
+    let mut titled = tiles.iter().filter(|tile| now.titled(&tile.id));
+    let had = titled
+        .clone()
+        .find(|tile| Some(&tile.id) == active.as_ref());
+    let tile = had
+        .or_else(|| titled.next())
+        .or_else(|| tiles.iter().find(|tile| now.stays_for(&tile.id, false)))
         .or(tiles.first());
     if let Some(tile) = tile {
         tabs::focus(root, &shown.key(&tile.id), window, cx);
@@ -625,20 +630,20 @@ fn add_here(
         ..screen::ENTRY
     };
     let place = shown.grid.place_at(cell, spec)?;
-    let trigger = kit::Button::quiet("screen-add-here-button", "Add tile")
+    let trigger = kit::Button::quiet("screen-add-here-button", "Add tile here")
         .icon(icons::ADD)
-        .name("Add tile here")
         .density(Density::Read);
     let menu = kit::MenuButton::new("screen-add-here", trigger);
     let menu = new_tile_menu(menu, Some(cell), &shown.grid, cx);
     let here = framed(gauge.rect(place))
         .border(theme::HAIRLINE_WIDTH)
-        .border_color(colors().rule)
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(menu);
-    Some(here.into_any_element())
+        .border_color(colors().rule);
+    // The button is in the cell under the pointer, so it does not go away from it.
+    let col = cell.0.min(place.col + place.span.cols - least.cols);
+    let under = Place::new(col, cell.1, least)?;
+    let button = super::boxed(gauge.rect(under)).flex().items_center();
+    let button = button.child(menu);
+    Some(div().child(here).child(button).into_any_element())
 }
 
 /// The lines between tiles. Each is under the tiles, so their own controls come first.
@@ -1172,10 +1177,7 @@ pub(super) fn key(
             };
             let (across, down) = match key {
                 "delete" if !shift => {
-                    match tabs::with_keyboard(root, key_of, tile, window, cx) {
-                        Some(tab) => tabs::remove(root, &tab, window, cx),
-                        None => remove(root, key_of, window, cx),
-                    }
+                    remove(root, key_of, window, cx);
                     return true;
                 }
                 "left" => (-1, 0),

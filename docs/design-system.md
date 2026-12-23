@@ -3661,7 +3661,7 @@ one session that every tile reads:
   5. The rows keep the most height, so the other tiles keep theirs.
   6. It covers no pin, then takes no part of a tile: free room and an empty tile come first.
   7. The new tile is whole in the view, then as large as can be.
-- An empty grid says `This grid has no tiles. Choose Arrange to add one.`, with an `Arrange` button under it.
+- An empty grid says `This grid has no tiles. Choose Arrange to add one.`, with an `Arrange this grid` button under it.
 - **The band.** One `Read` row at the page's bottom edge, outside the grid's scroll, holds the grid names, the
   latest D&D Beyond roll and `Arrange`. While the names need more than a third of the width, the current name
   opens a menu instead. **Show current section** stands before `Arrange` while that tile is behind another tab. Number names that repeat (`2 · Table`) in the band, previews and pin destinations;
@@ -3709,7 +3709,7 @@ write names its target and changes the newest valid layout; a target that is gon
     Name the obstacle or the least span when a key cannot act. F2 renames the grid.
   - **Add.** `Add tile` lists the kinds, each with one muted line that says what it shows (`Spec::about`), then
     **Entry** and an empty tile. Section asks for a heading and Quick actions for its actions first; Cancel
-    leaves the grid as it was. The new tile gets the keyboard. A free cell under the pointer shows the same
+    leaves the grid as it was. The new tile gets the keyboard. A free cell under the pointer shows `Add tile here` with the same
     menu as `Add tile`, and the tile goes there; an empty grid shows it at its top.
   - **Grids.** `Add grid` asks for the name, with `Grid N` filled in, and adds nothing before the DM confirms.
     `⋯` holds `Rename…`, `Duplicate grid`, `Move left`, `Move right` and `Remove grid`. The last grid cannot be
