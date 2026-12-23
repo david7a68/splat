@@ -78,10 +78,13 @@ impl AddNames {
         };
         let fights = plan.fights.iter().map(|f| item(f.id, &f.name, &f.path));
         let groups = plan.groups.iter().map(|g| item(g.id, &g.name, &g.path));
+        // The menu is narrow, so the rating leaves out its limit and the creatures have the room.
         let fight = |fight: &PlanFight| {
-            let mut words = String::new();
-            let _ = roster_words(&mut words, &fight.summary, &fight.difficulty);
-            words
+            let rating = fight.difficulty.rating.as_ref();
+            let rating = rating.map(|rating| rating.form(false));
+            let parts = [rating.unwrap_or_default(), fight.summary.text()];
+            let parts: Vec<_> = parts.into_iter().filter(|part| !part.is_empty()).collect();
+            parts.join(" · ")
         };
         let about = [
             plan.fights.iter().map(fight).collect(),
@@ -433,28 +436,6 @@ pub struct PlannedFight<'a> {
     pub saved: Option<&'a SavedRunInfo>,
 }
 
-/// Adds the difficulty and the creatures to `words`, and gives the parts to make strong. The
-/// difficulty is before the creatures, so a narrow row cuts them first.
-fn roster_words(
-    words: &mut String,
-    summary: &crate::difficulty::Summary,
-    difficulty: &crate::difficulty::Difficulty,
-) -> Vec<Range<usize>> {
-    let mut strong = Vec::new();
-    for (part, is_word) in difficulty.parts().iter().flatten() {
-        if *is_word {
-            strong.push(words.len()..words.len() + part.len());
-        }
-        words.push_str(part);
-    }
-    if !words.is_empty() && !words.ends_with(" · ") {
-        words.push_str(" · ");
-    }
-    words.push_str(&summary.text());
-    words.truncate(words.trim_end_matches(" · ").len());
-    strong
-}
-
 /// The roster is the one that Start will use. Resume keeps its own state. The open run belongs to
 /// one line: the first of its encounter, or none when the run has its event.
 pub fn planned_fight<'a>(
@@ -488,9 +469,20 @@ pub fn planned_fight<'a>(
             Some(draft) => (&draft.summary, &draft.difficulty),
             None => (&fight.summary, &fight.difficulty),
         };
+        // The difficulty is before the creatures, so a narrow row cuts them first.
         let day = day.filter(|day| !day.is_empty());
         words.extend(day.into_iter().flat_map(|day| [day, " · "]));
-        strong = roster_words(&mut words, summary, difficulty);
+        for (part, is_word) in difficulty.parts().iter().flatten() {
+            if *is_word {
+                strong.push(words.len()..words.len() + part.len());
+            }
+            words.push_str(part);
+        }
+        if !words.is_empty() && !words.ends_with(" · ") {
+            words.push_str(" · ");
+        }
+        words.push_str(&summary.text());
+        words.truncate(words.trim_end_matches(" · ").len());
     }
     let (name, members) = match draft {
         Some(draft) => (draft.name, Cow::Owned(draft.summary.members)),
@@ -1105,8 +1097,7 @@ impl Sessions {
             planned.then_some("In the plan"),
             Some(names.about[list][at].as_str()),
         ];
-        let parts: Vec<_> = parts.into_iter().flatten().collect();
-        let parts = parts.into_iter().filter(|part| !part.is_empty());
+        let parts = parts.into_iter().flatten().filter(|part| !part.is_empty());
         let words = parts.collect::<Vec<_>>().join(" · ");
         Some((row, words))
     }

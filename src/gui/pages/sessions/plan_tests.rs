@@ -1420,7 +1420,7 @@ fn plan_fight_picker_search() {
     };
     open(shell);
     // A row says what the fight holds, and Enter on a new name makes a fight in the plan.
-    shell.target_starting("Shrine of Cinders · XP 400 · Low (");
+    shell.target_starting("Shrine of Cinders · XP 400 · Low · 2 × Ember Cultist");
     let start = saved(shell);
     shell.type_text("Ash Gate");
     shell.capture("session-plan__07-new-fight-name__1200x800");
