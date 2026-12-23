@@ -74,6 +74,7 @@ pub(super) fn pane(
                 };
                 button
                     .key(list::key_words(item.key.expect("draft action")))
+                    .blocked(item.blocked)
                     .on_click(act(cx, item.action.clone()))
             });
             body = body

@@ -294,7 +294,12 @@ impl Encounters {
 
     pub fn new_group_in_plan(&mut self) -> PlanOpen {
         let group = self.named_group("");
-        self.show_in_plan(group)
+        self.show(Open {
+            in_plan: true,
+            ..group.into()
+        });
+        self.focus_name = true;
+        PlanOpen::Opened
     }
 
     pub fn new_group_from_run(&mut self, name: &str) {
@@ -322,20 +327,18 @@ impl Encounters {
         Doc::new_group(&name, None)
     }
 
-    fn show_in_plan(&mut self, group: Doc<Team>) -> PlanOpen {
-        self.focus_name = group.baseline.is_none();
-        self.show(Open {
-            in_plan: true,
-            ..group.into()
-        });
-        PlanOpen::Opened
-    }
-
     pub fn open_group_in_plan(&mut self, path: &str, active: &Campaign) -> PlanOpen {
-        match self.read_group(path, active, None) {
-            Some(group) => self.show_in_plan(group),
-            None => PlanOpen::Failed,
+        let aside = if self.open.in_plan {
+            self.aside
+        } else {
+            self.open.id()
+        };
+        if !self.open_group_file(path, active, None) || self.open.group.is_none() {
+            return PlanOpen::Failed;
         }
+        self.open.in_plan = true;
+        self.aside = aside;
+        PlanOpen::Opened
     }
 
     pub fn group_open_in_plan(&self) -> bool {
@@ -395,9 +398,7 @@ impl Encounters {
     }
 
     pub fn group_name(&self, id: Uuid) -> Option<&str> {
-        let open = self
-            .editors()
-            .find_map(|open| open.group.as_ref().filter(|g| g.id == id));
+        let open = self.editor(id).and_then(|open| open.group.as_ref());
         open.map(|g| g.name.as_str())
             .or_else(|| Some(&self.snapshot.as_ref()?.groups.by_id(id)?.name))
     }
@@ -417,27 +418,26 @@ impl Encounters {
         active: &Campaign,
         expected: Option<Uuid>,
     ) -> bool {
-        let group = self.read_group(path, active, expected);
-        let read = group.is_some();
-        if let Some(group) = group {
-            self.show(group.into());
+        let id = expected.or_else(|| {
+            self.editors()
+                .flat_map(Open::groups)
+                .find(|g| g.path == path)
+                .map(|g| g.id)
+        });
+        if id.is_some_and(|id| self.resume_draft(id)) {
+            self.open.in_plan = false;
+            return true;
         }
-        read
-    }
-
-    fn read_group(
-        &mut self,
-        path: &str,
-        active: &Campaign,
-        expected: Option<Uuid>,
-    ) -> Option<Doc<Team>> {
         let why = match Doc::open_group(&active.path, path, self.snapshot.as_ref()) {
-            Ok(group) if expected.is_none_or(|id| group.id == id) => return Some(group),
+            Ok(group) if expected.is_none_or(|id| group.id == id) => {
+                self.show(group.into());
+                return true;
+            }
             Ok(_) => "The group file changed. Open it from Groups.".into(),
             Err(error) => error,
         };
         self.fail(why);
-        None
+        false
     }
 
     pub fn open_encounter(&self) -> Option<Uuid> {
@@ -445,9 +445,7 @@ impl Encounters {
     }
 
     pub fn encounter_name(&self, id: Uuid) -> Option<&str> {
-        let open = self
-            .editors()
-            .find_map(|open| open.draft.as_ref().filter(|d| d.id == id));
+        let open = self.editor(id).and_then(|open| open.draft.as_ref());
         open.map(|d| d.name.as_str())
             .or_else(|| Some(&self.snapshot.as_ref()?.templates.first_with_id(id)?.name))
     }

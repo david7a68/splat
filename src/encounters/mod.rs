@@ -190,12 +190,9 @@ impl Encounters {
         self.snapshot.is_some()
     }
 
-    /// Another campaign is open: nothing of the old one stays.
-    fn enter(&mut self, campaign: Campaign) {
-        let same = self
-            .active
-            .as_ref()
-            .is_some_and(|old| old.id == campaign.id);
+    fn change_campaign(&mut self, campaign: Option<Campaign>) {
+        let id = campaign.as_ref().map(|c| c.id);
+        let same = self.active.as_ref().map(|c| c.id) == id;
         self.ledger.forget();
         // Recovery reopens the campaign's local drafts, also after a folder change.
         self.aside = None;
@@ -205,8 +202,10 @@ impl Encounters {
         if !same {
             self.recent.clear();
             self.rolls.clear();
-            self.acts.campaign(Some(campaign.id));
-            let settings = self.parked.remove(&campaign.id).unwrap_or_default();
+            self.acts.campaign(id);
+            let settings = id
+                .and_then(|id| self.parked.remove(&id))
+                .unwrap_or_default();
             let kept = std::mem::replace(&mut self.settings, settings);
             if let Some(old) = &self.active {
                 self.parked.insert(old.id, kept);
@@ -215,8 +214,11 @@ impl Encounters {
         self.reveal_run = None;
         self.snapshot = None;
         self.basis = None;
-        self.active = Some(campaign);
-        self.reading.want();
+        self.active = campaign;
+        self.reading = Default::default();
+        if self.active.is_some() {
+            self.reading.want();
+        }
     }
 
     pub fn refresh_content(&mut self, _: &StateContext, campaigns: &Campaigns, _: &Path) {
@@ -249,6 +251,9 @@ impl Encounters {
             return;
         }
         let Some(active) = campaigns.active_campaign() else {
+            if self.active.is_some() && !self.has_run() {
+                self.change_campaign(None);
+            }
             return;
         };
         let own = self.active.as_ref();
@@ -256,7 +261,7 @@ impl Encounters {
             if own.is_some() && self.has_run() {
                 return;
             }
-            self.enter(active.clone());
+            self.change_campaign(Some(active.clone()));
         }
         if self.modules != campaigns.modules() {
             self.modules = campaigns.modules().to_vec();

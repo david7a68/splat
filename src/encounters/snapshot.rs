@@ -225,6 +225,7 @@ pub(super) struct Snapshot {
     /// Names of creatures by id or key, also of creatures that are gone since.
     pub known_names: BTreeMap<String, String>,
     pub claimed_paths: HashSet<String>,
+    pub claims: OnceLock<HashMap<Uuid, Vec<String>>>,
     pub entry_names: HashSet<String>,
     pub creatures: Vec<Arc<Creature>>,
     pub finder: OnceLock<search::Index>,
@@ -318,6 +319,7 @@ impl Snapshot {
         let mut snapshot = Self {
             revision: Revised::new(()).revision(),
             known_names,
+            claims: OnceLock::new(),
             claimed_paths: catalogue
                 .duplicate_world()
                 .map(|e| e.entry.path.clone())

@@ -27,6 +27,7 @@ pub enum RunEntry {
 /// The start button of the open encounter, and what stands beside it.
 pub struct Start {
     pub word: &'static str,
+    pub(super) waits: Option<&'static str>,
     /// The longest word it can show, so that it keeps its width.
     pub reserve: &'static str,
     pub blocked: Option<String>,
@@ -330,21 +331,26 @@ impl Encounters {
 
     // Starting.
 
-    fn unfinished_run(&self) -> Option<SavedRunInfo> {
-        let draft = self.open.draft.as_ref()?;
-        self.saved_runs().unfinished_of(draft.id).cloned()
-    }
-
     fn open_run_is(&self, row: &SavedRunInfo) -> bool {
         let open = self.run.as_ref().and_then(Run::live_info);
         open.is_some_and(|open| open.covers(row))
     }
 
+    fn start_waits(&self, already_open: bool) -> Option<&'static str> {
+        self.start_blocked()
+            .or(self.new_blocked())
+            .filter(|_| !already_open)
+    }
+
     pub fn start_button(&self) -> Option<Start> {
-        let draft = self.open.draft.as_ref()?;
+        self.start_for(&self.open, &self.saved_runs())
+    }
+
+    pub(super) fn start_for(&self, editor: &Open, runs: &SavedRuns) -> Option<Start> {
+        let draft = editor.draft.as_ref()?;
         let run = self.run.as_ref();
-        let paused = self.unfinished_run();
-        let open = paused.as_ref().is_some_and(|run| self.open_run_is(run));
+        let paused = runs.unfinished_of(draft.id);
+        let open = paused.is_some_and(|run| self.open_run_is(run));
         let setup = open && run.is_some_and(|run| matches!(run.state().phase, Phase::Setup));
         let (plain, saving, hint) = match (&paused, open) {
             (Some(_), true) if setup => (
@@ -369,10 +375,13 @@ impl Encounters {
                 "Start a fight from this encounter.",
             ),
         };
-        let held = self.run_holds().then_some(BLOCKED_BY_RUN);
-        let creature = self.creature_dirty().then_some(BLOCKED_BY_CREATURE);
-        let reading = self.reading.busy().then_some(STILL_READING);
-        let waits = held.or(creature).or(reading);
+        let held = self.start_waits(false);
+        let creature = editor
+            .creature
+            .as_ref()
+            .is_some_and(CreatureDraft::dirty)
+            .then_some(BLOCKED_BY_CREATURE);
+        let waits = held.or(creature);
         let names = BTreeMap::new();
         let names = self.snapshot.as_ref().map_or(&names, |s| &s.known_names);
         let unread = draft.entry().ok();
@@ -388,7 +397,8 @@ impl Encounters {
         };
         let follows = run.is_some_and(|run| run.source == draft.id);
         Some(Start {
-            word: if self.encounter_dirty() { saving } else { plain },
+            word: if draft.dirty() { saving } else { plain },
+            waits: self.start_waits(open),
             reserve: saving,
             blocked,
             hint,
@@ -409,12 +419,21 @@ impl Encounters {
             self.open.saved = Some(Err(BLOCKED_BY_CREATURE.into()));
             return;
         }
-        let paused = self.unfinished_run().filter(|_| !another);
+        let Some(draft) = &self.open.draft else {
+            return;
+        };
+        let runs = self.saved_runs();
+        let paused = runs.unfinished_of(draft.id).filter(|_| !another);
+        let open = paused.is_some_and(|row| self.open_run_is(row));
+        if let Some(why) = self.start_waits(open) {
+            self.fail(why);
+            return;
+        }
         if self.encounter_dirty() && !self.save() || self.draft_dirty() {
             return;
         }
         match paused {
-            Some(run) if self.open_run_is(&run) => self.go_to_run = Some(RunEntry::Return),
+            Some(_) if open => self.go_to_run = Some(RunEntry::Return),
             Some(run) => self.open_saved_run(&run.path, active),
             None => {
                 // A fault of the draft is on screen already.
@@ -440,7 +459,7 @@ impl Encounters {
         }
         let draft = Encounter::open(&active.path, path)?;
         if self.resume_draft(draft.id) {
-            self.start(true, active);
+            self.start(false, active);
             return Ok(());
         }
         let was = std::mem::replace(&mut self.open, draft.into());

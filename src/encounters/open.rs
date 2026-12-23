@@ -8,6 +8,19 @@ use std::cell::Cell;
 /// A roll can return to the same place only in the same file and the same lists.
 pub(super) type Rolls = BTreeMap<Uuid, (Print, Vec<(usize, String)>)>;
 
+pub(super) fn keep_list(
+    rolls_by_file: &mut Rolls,
+    (id, seen, keys, typed): (Uuid, Print, Vec<String>, &mut edit::Typed),
+) {
+    let places = keys.iter().enumerate();
+    let rolls: Vec<_> = places
+        .filter_map(|(i, key)| Some((i, typed.remove(key)?)))
+        .collect();
+    if !rolls.is_empty() {
+        rolls_by_file.insert(id, (seen, rolls));
+    }
+}
+
 /// One encounter with its groups, or one group.
 #[derive(Default, Serialize, Deserialize)]
 pub struct Open {
@@ -113,9 +126,33 @@ impl Open {
             .chain(self.draft.iter().flat_map(|d| &d.groups))
     }
 
+    /// These group files move with their encounter, even while deletion waits for Save.
+    pub(super) fn owned_edits(&self) -> impl Iterator<Item = Uuid> + '_ {
+        self.draft.iter().flat_map(|draft| {
+            draft
+                .groups
+                .iter()
+                .filter(|g| g.dirty())
+                .chain(&draft.deleted)
+                .map(|g| g.id)
+        })
+    }
+
+    fn release_clean_groups(&mut self) {
+        if let Some(draft) = &mut self.draft {
+            draft.groups.retain(Doc::dirty);
+            draft.group_faults.clear();
+            draft.groups_read = draft.baseline.is_none();
+        }
+    }
+
+    pub(super) fn missing_parent(&self) -> Option<&Encounter> {
+        self.draft.as_ref().filter(|draft| draft.source.is_empty())
+    }
+
     pub(super) fn follow(&mut self, snapshot: &Snapshot, files: &disk::Files<'_>) {
         let mut result = self.refresh(snapshot);
-        if let Some(draft) = &mut self.draft {
+        if let Some(draft) = self.draft.as_mut().filter(|d| !d.source.is_empty()) {
             result = result.and(draft.check_disk(files));
         }
         for group in self.all_groups_mut() {
@@ -165,21 +202,33 @@ impl Encounters {
         std::iter::once(&self.open).chain(self.waiting.values())
     }
 
+    pub(super) fn editor(&self, id: Uuid) -> Option<&Open> {
+        self.waiting
+            .get(&id)
+            .or_else(|| (self.open.id() == Some(id)).then_some(&self.open))
+    }
+
+    fn owner(&self, id: Uuid) -> Option<Uuid> {
+        if self.editor(id).is_some_and(Open::kept) {
+            return Some(id);
+        }
+        self.editors()
+            .find(|open| open.owned_edits().any(|group| group == id))?
+            .id()
+    }
+
     pub(super) fn has_draft(&self, id: Uuid) -> bool {
-        self.waiting.contains_key(&id)
-            || self.open.id() == Some(id) && self.open.kept()
-            || self
-                .editors()
-                .flat_map(Open::groups)
-                .any(|g| g.id == id && g.dirty())
+        self.owner(id).is_some()
     }
 
     pub fn resume_draft(&mut self, id: Uuid) -> bool {
-        if let Some(open) = self.waiting.remove(&id) {
+        let Some(owner) = self.owner(id) else {
+            return false;
+        };
+        if let Some(open) = self.waiting.remove(&owner) {
             self.show(open);
-            return true;
         }
-        self.open.id() == Some(id) && self.open.kept()
+        true
     }
 
     /// A draft moves whole. Only the editor on screen owns its editable values.
@@ -195,11 +244,7 @@ impl Encounters {
             was.in_plan = false;
             was.from_session = None;
             was.plan_on_save = false;
-            if let Some(draft) = &mut was.draft {
-                draft.groups.retain(Doc::dirty);
-                draft.group_faults.clear();
-                draft.groups_read = draft.baseline.is_none();
-            }
+            was.release_clean_groups();
             self.waiting.insert(id, was);
         }
         if !next.in_plan
@@ -214,9 +259,10 @@ impl Encounters {
                 .unwrap_or_default();
         }
         if let Some(id) = next.id()
-            && let Some(mut kept) = self.waiting.remove(&id)
+            && let Some(owner) = self.owner(id)
+            && let Some(mut kept) = self.waiting.remove(&owner)
         {
-            kept.in_plan = next.in_plan;
+            kept.in_plan = next.in_plan && kept.group.is_some();
             next = kept;
         }
         if (next.kept() || old.is_some())
@@ -230,6 +276,18 @@ impl Encounters {
                 next.follow(snapshot, &files);
             }
         }
+        self.take_refusal();
+        if let Some(parent) = next.missing_parent() {
+            self.fail(format!(
+                "Restore {} to resume this draft. Splat kept your changes.",
+                parent.path
+            ));
+            let id = parent.id;
+            let held = std::mem::take(&mut next);
+            if held.kept() {
+                self.waiting.insert(id, held);
+            }
+        }
         self.open = next;
         self.ledger.forget();
         let empty = self
@@ -240,7 +298,6 @@ impl Encounters {
         let add = empty || self.open.creature.is_some();
         self.pane = [NarrowPane::Roster, NarrowPane::Add][usize::from(add)];
         self.search.clear();
-        self.take_refusal();
         self.take_rolls();
     }
 
@@ -263,13 +320,7 @@ impl Encounters {
             if file.is_some_and(|file| file != id) {
                 continue;
             }
-            let places = keys.iter().enumerate();
-            let rolls: Vec<_> = places
-                .filter_map(|(i, key)| Some((i, typed.remove(key)?)))
-                .collect();
-            if !rolls.is_empty() {
-                self.rolls.insert(id, (seen, rolls));
-            }
+            keep_list(&mut self.rolls, (id, seen, keys, typed));
         }
     }
 
@@ -328,12 +379,13 @@ impl Encounters {
         let id = open.id().expect("discarded editor");
         let open = Cell::new(Some(open));
         self.acts.done(object, words, undo, move |world| {
-            if world.has_draft(id) {
+            let mut draft = open.take().expect("discard still has its editor");
+            if world.has_draft(id) || draft.owned_edits().any(|group| world.has_draft(group)) {
+                open.set(Some(draft));
                 return Err("This draft already has newer changes.".into());
             }
-            if let Some(open) = open.take() {
-                world.show(open);
-            }
+            draft.release_clean_groups();
+            world.show(draft);
             Ok(())
         });
     }
@@ -398,8 +450,8 @@ impl Encounters {
             for open in std::iter::once(&mut kept.active).chain(kept.waiting.values_mut()) {
                 if let Some(draft) = &mut open.draft {
                     draft.doc.resume(snapshot);
-                    draft.groups_read = draft.baseline.is_none();
                 }
+                open.release_clean_groups();
                 open.all_groups_mut()
                     .for_each(|group| group.resume(snapshot));
                 let creature = open.creature.take().filter(CreatureDraft::dirty);

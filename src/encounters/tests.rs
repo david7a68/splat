@@ -1259,11 +1259,18 @@ fn a_discarded_draft_comes_back_beside_another_edit() {
         assert_eq!(desk.undo("Undo discard of Owl"), None, "{editor:?}");
         assert!(desk.undo(&label).is_some(), "{editor:?}");
         desk.page.close_creature();
-        desk.page.new_group();
+        if matches!(editor, Editor::Encounter) {
+            let child = desk.group().id;
+            assert!(desk.page.return_to_group(child, &desk.active));
+        } else {
+            desk.page.new_group();
+        }
         desk.alone().name = "Other changes".into();
         let other = desk.alone().id;
         desk.read();
         assert_eq!(desk.undo(&label), None);
+        desk.page.read_owned_groups();
+        assert!(desk.page.group(other).is_none());
         assert_eq!(
             desk.page.waiting[&other].title().unwrap().1,
             "Other changes"
@@ -1299,17 +1306,38 @@ fn a_waiting_group_keeps_only_its_edits_and_follows_its_file() {
     let mut desk = Desk::arena();
     let mut drafts = Drafts::new(Some(desk.active.id));
     let id = desk.draft().id;
+    let group = desk.group().id;
+    desk.page.back();
+    assert!(desk.page.return_to_group(group, &desk.active));
+    assert_eq!(desk.alone().id, group);
+    desk.page.back();
+    desk.open(ARENA);
     desk.group().notes.loaded("Arrive later");
+    desk.page.back();
+    assert!(desk.page.return_to_group(group, &desk.active));
+    assert_eq!(desk.draft().id, id, "history follows the group's editor");
+    assert_eq!(desk.group().notes.as_str(), "Arrive later");
     desk.page.back();
     desk.page.recover(&mut drafts);
     let bytes = String::from_utf8(drafts.writer()().0.unwrap()).unwrap();
     assert!(!bytes.contains("## Roster"), "a clean parent stays on disk");
-    desk.write(ARENA, &desk.text(ARENA).replace("Arena", "Outside"));
+    let outside = desk.text(ARENA).replace("Arena", "Outside");
+    desk.remove(ARENA);
+    desk.restart(&mut drafts);
+    desk.page.resume_draft(id);
+    assert!(!desk.page.editor_open() && desk.page.disk_views().is_empty());
+    assert!(desk.page.take_refusal().unwrap().contains(ARENA));
+    assert!(!desk.holds(ARENA));
+    desk.write(ARENA, &outside);
     desk.rename(RIVALS, "Moved.md");
     desk.restart(&mut drafts);
     assert!(desk.page.resume_draft(id));
     assert_eq!(desk.draft().name, "Outside");
     assert_eq!(desk.group().path, "Moved.md");
+    assert_eq!(desk.group().notes.as_str(), "Arrive later");
+    desk.write(ARENA, &outside.replace("Outside", "During quit"));
+    desk.restart(&mut drafts);
+    assert_eq!(desk.draft().name, "During quit");
     assert_eq!(desk.group().notes.as_str(), "Arrive later");
     desk.page.back();
     desk.write("Moved.md", &(desk.text("Moved.md") + "\nMore words.\n"));
@@ -1325,7 +1353,11 @@ fn a_waiting_group_keeps_only_its_edits_and_follows_its_file() {
     );
     desk.remove("Moved.md");
     desk.read();
-    assert!(desk.page.resume_draft(id));
+    assert_eq!(
+        desk.page.open_group_in_plan("Moved.md", &desk.active),
+        PlanOpen::Failed
+    );
+    assert_eq!(desk.draft().id, id);
     assert!(desk.group().disk.file_gone());
     assert_eq!(desk.group().notes.as_str(), "Arrive later");
 }
@@ -1449,6 +1481,18 @@ fn drafts_come_back_after_a_restart_with_their_wrong_values() {
     );
     desk.page.type_in(&guard, "loot line 1", None);
     desk.saves();
+
+    // A pending roll follows a member when the group leaves its encounter.
+    let (group, member) = (desk.group().id, desk.group().rows[0].key.clone());
+    desk.page.type_in(&member, ROLL, Some("rings".into()));
+    desk.page.set_owner(group, None);
+    desk.saves();
+    assert!(desk.draft().groups.is_empty());
+    desk.page.back();
+    desk.read();
+    assert!(desk.page.return_to_group(group, &desk.active));
+    let member = desk.alone().rows[0].key.clone();
+    assert_eq!(desk.page.typed(&member, ROLL), Some("rings"));
 
     // A group of a session plan goes back to its plan.
     assert_eq!(desk.page.new_group_in_plan(), PlanOpen::Opened);

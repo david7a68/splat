@@ -682,6 +682,7 @@ impl SplatRoot {
         } else {
             if app.page == Page::Encounters
                 && !edits
+                && !kit::field::typing(window)
                 && app.encounters.editor_open()
                 && app.encounters.open.expanded.is_none()
                 && app.encounters.creature_form().is_none()

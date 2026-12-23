@@ -56,7 +56,8 @@ pub enum ItemKey {
 
 fn item(words: &'static str, action: ListAction, blocked: Option<&'static str>) -> RowItem {
     let key = match words {
-        START_FIGHT | "Save and start" => Some(ItemKey::Start),
+        _ if matches!(action, ListAction::StartDraft(_)) => Some(ItemKey::Start),
+        START_FIGHT => Some(ItemKey::Start),
         "Resume" | "Edit group" | "Edit encounter" => Some(ItemKey::Enter),
         _ => None,
     };
@@ -303,7 +304,7 @@ impl Encounters {
         let Some(snapshot) = &self.snapshot else {
             return Body::Nothing;
         };
-        let (ledger, until) = snapshot.ledger(&runs, story, &names, now, &self.waiting);
+        let (ledger, until) = snapshot.ledger(&runs, story, &names, now, self);
         self.ledger_clock = WordsClock::new(now.clock, until);
         self.ledger.forget();
         Body::Ledger(Arc::clone(self.ledger.get_or(key, || Arc::new(ledger))))
@@ -356,7 +357,7 @@ impl Encounters {
             }
             ListAction::Draft(id) | ListAction::StartDraft(id) => {
                 if self.resume_draft(id) && matches!(action, ListAction::StartDraft(_)) {
-                    self.start(true, active);
+                    self.start(false, active);
                 }
                 Ok(())
             }
@@ -537,7 +538,7 @@ impl Encounters {
 }
 
 impl Open {
-    fn list_row(&self, id: Uuid) -> ListRow {
+    fn list_row(&self, id: Uuid, start: Option<Start>) -> ListRow {
         let group = self.group.is_some();
         let name = self.title().expect("an editor").1;
         let changes = || {
@@ -547,7 +548,8 @@ impl Open {
                 .chain(self.groups().map(|g| &g.disk))
                 .chain(self.creature.iter().map(|form| &form.disk))
         };
-        let detail = if changes().any(disk::Conflict::file_gone) {
+        let detail = if self.missing_parent().is_some() || changes().any(disk::Conflict::file_gone)
+        {
             "Draft · File missing"
         } else if changes().any(|d| d.change.is_some()) || matches!(self.saved, Some(Err(_))) {
             "Draft · File changed"
@@ -555,8 +557,8 @@ impl Open {
             "Draft"
         };
         let mut items = vec![item("Resume", ListAction::Draft(id), None)];
-        if !group {
-            items.push(item("Save and start", ListAction::StartDraft(id), None));
+        if let Some(start) = start {
+            items.push(item(start.word, ListAction::StartDraft(id), start.waits));
         }
         ListRow {
             id: format!("draft:{id}"),
@@ -582,7 +584,7 @@ impl Snapshot {
         story: &Story<'_>,
         names: &PlanNames,
         now: Now,
-        waiting: &BTreeMap<Uuid, Open>,
+        page: &Encounters,
     ) -> (Ledger, Option<u64>) {
         let sessions = (story.sessions)();
         let by_id = sessions
@@ -646,20 +648,21 @@ impl Snapshot {
             }
         }
         self.group_rows(&mut rows);
+        let waiting = &page.waiting;
         if !waiting.is_empty() {
-            let owned: HashSet<_> = waiting
-                .values()
-                .flat_map(|open| &open.draft)
-                .flat_map(|d| d.groups.iter().chain(&d.deleted))
-                .map(|group| group.id)
-                .collect();
+            let owned: HashSet<_> = waiting.values().flat_map(Open::owned_edits).collect();
             rows.retain(|row| match &row.kind {
                 RowKind::Ready { note, .. } | RowKind::Group { note, .. } => {
                     !waiting.contains_key(&note.id) && !owned.contains(&note.id)
                 }
                 _ => true,
             });
-            rows.splice(0..0, waiting.iter().map(|(&id, open)| open.list_row(id)));
+            rows.splice(
+                0..0,
+                waiting
+                    .iter()
+                    .map(|(&id, open)| open.list_row(id, page.start_for(open, runs))),
+            );
         }
         let mut past: Vec<_> = ended
             .into_iter()

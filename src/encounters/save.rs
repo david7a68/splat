@@ -61,7 +61,7 @@ impl Doc<Team> {
 
     fn deletion(&self, campaign: &Campaign, files: &disk::Files<'_>) -> Result<Change, String> {
         let others = files.claiming(self.id).iter();
-        if let Some(other) = others.copied().find(|path| *path != self.path) {
+        if let Some(other) = others.map(String::as_str).find(|path| *path != self.path) {
             let name = &self.name;
             return Err(format!(
                 "{other} uses the identity of {name}. Reload before deleting it."
@@ -133,11 +133,6 @@ impl Encounter {
             }
         }
         self.deleted.clear();
-        let own = self.id;
-        self.groups.retain(|group| group.belongs_to(own));
-        if self.target().is_none() {
-            self.add_to = None;
-        }
         Ok(act)
     }
 }
@@ -222,6 +217,18 @@ impl Encounters {
             return Err(None);
         }
         draft.save(&campaign, snapshot)?;
+        // Save fixed the file print. Move rolls with a group leaving this editor.
+        let own = draft.id;
+        draft.groups.retain_mut(|group| {
+            if group.belongs_to(own) {
+                return true;
+            }
+            open::keep_list(&mut self.rolls, group.lists());
+            false
+        });
+        if draft.target().is_none() {
+            draft.add_to = None;
+        }
         let entry = draft.entry()?;
         let row = snapshot.template(entry, Some(&draft.source));
         snapshot.templates.put(row);
@@ -259,6 +266,8 @@ impl Encounters {
             vec![group.change(&campaign, Some(&text))?],
         )?;
         group.is_saved(text);
+        // Only the next campaign read puts the saved group on the list.
+        self.reading.want();
         let (id, name) = (group.id, group.title().to_owned());
         if new && self.open.in_plan && group.for_any() {
             self.asks.push(Ask::PlanLink(file_link(&group.path, &name)));

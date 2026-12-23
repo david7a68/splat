@@ -2134,8 +2134,10 @@ leaves it there. An untouched new form leaves no draft. Each draft stays local t
 switch. A draft does not block a different encounter, group or fight.
 
 Back selects the note in its tab and gives the list the keys, also after Save or Discard. Duplicate selects
-the copy’s name for typing. Enter resumes a draft. Ctrl+Enter on an encounter draft does `Save and start`.
-If it cannot save, show the editor at the problem.
+the copy’s name for typing. Enter resumes a draft. Ctrl+Enter uses the editor’s fight action. Save and
+resume an existing fight or save and start a new one. If a different fight blocks Start, leave the draft
+unsaved. If the draft needs correction, show the editor at the problem. A draft of a group keeps only a
+reference to its unedited encounter. If the file is missing, keep the draft until the file returns.
 
 Fights in progress follow the drafts. They show on Ready to run, and on the other two tabs several of
 them fold into `Show 3 fights in progress`. Below them stand the rows of the tab: Ready to run, Groups or

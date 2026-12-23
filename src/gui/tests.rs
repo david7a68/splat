@@ -653,7 +653,24 @@ fn the_switcher_lists_and_changes_the_campaign() {
 fn each_campaign_keeps_its_own_drafts() {
     let mut shell = Shell::sized("gpui-switcher", Seed::Campaign, 960., 1080.);
     let emberfall = shell.campaign().id;
+    super::pages::encounters::tests::ready(&mut shell);
+    shell.type_in("New encounter", "The crossing");
+    shell.click("Back to encounters");
+    shell.update_and_notify(|root| root.checkpoint());
+    shell.click_through(&["id:active-campaign", "Close campaign"]);
+    assert_eq!(shell.read_app(|app| app.campaigns.active_id()), None);
+    assert!(!locked(&mut shell));
     let harbor = switch(&mut shell, HARBOR);
+    assert_ne!(harbor, emberfall);
+    assert_eq!(switch(&mut shell, EMBERFALL), emberfall);
+    super::pages::encounters::tests::ready(&mut shell);
+    shell.click("Resume The crossing");
+    assert_eq!(
+        shell.read_app(|app| app.encounters.draft_name()).as_deref(),
+        Some("The crossing")
+    );
+    shell.click("Discard");
+    assert_eq!(switch(&mut shell, HARBOR), harbor);
     shell.click_through(&["Session", "New session"]);
     assert!(!locked(&mut shell), "an empty form holds nothing");
     shell.type_text("The winter court");

@@ -319,7 +319,12 @@ fn ledger_body(
 ) -> AnyElement {
     let reveal = root.app.encounters.reveal_run.take();
     let mut wanted = reveal.map(|path| format!("run:{}", path.display()));
-    let note = root.app.encounters.reveal_note.take();
+    let page = &mut root.app.encounters;
+    let note = if page.busy() {
+        None
+    } else {
+        page.reveal_note.take()
+    };
     if let Some(row) = note.and_then(|id| ledger.note(id)) {
         root.app.encounter_section = match row.kind {
             RowKind::Draft { group: true, .. } | RowKind::Group { .. } => Section::Groups,
@@ -374,6 +379,7 @@ fn ledger_body(
     }
     let column = state.column.as_ref().expect("made above");
     let section = column.section;
+    let focus = !state.here || wanted.is_some();
     if was.is_none_or(|(old, ..)| old != section) {
         let chosen = state.chosen[section as usize].clone();
         wanted = wanted.or(chosen);
@@ -388,7 +394,6 @@ fn ledger_body(
                 .map_or_else(|| kit::RowKey::of(line), |row| kit::RowKey::of(&row.id)),
         )
     });
-    let focus = !state.here || wanted.is_some();
     let to = wanted.and_then(|id| column.index.row_of(&id));
     let (first, counts, paused) = (column.first, column.counts, column.paused.clone());
     let keys = keys(count);

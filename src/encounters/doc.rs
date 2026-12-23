@@ -232,7 +232,7 @@ pub struct Team {
     pub encounter: Option<EntryRef>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 pub(super) struct Setup {
     pub roster: Vec<Row>,
     #[serde(flatten)]
@@ -781,9 +781,10 @@ fn read_parent<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Doc<Plan>, D::E
     Ok(match Parent::deserialize(d)? {
         Parent::Draft(doc) => *doc,
         Parent::File(id, path) => {
-            let mut doc = Encounter::empty(id).doc;
+            // A reference has no Markdown. Only a read of its file can open it.
+            let mut doc = Doc::of_plan(id, String::new(), &path, Setup::default(), "");
             doc.path = path;
-            doc.baseline = Some(doc.source.clone());
+            doc.baseline = Some(String::new());
             doc
         }
     })
@@ -835,19 +836,17 @@ impl Encounter {
     }
 
     pub(super) fn new() -> Self {
-        Self::empty(Uuid::new_v4())
-    }
-
-    fn empty(id: Uuid) -> Self {
+        let id = Uuid::new_v4();
         let source = format!(
             "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: encounter\nsplat_name: New encounter\n---\n\n## Roster\n\n| Side | Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- | --- |\n"
         );
-        let setup = Setup {
-            roster: Vec::new(),
-            plan: Plan::default(),
-            extra: Mapping::new(),
-        };
-        Self::with_doc(Doc::of_plan(id, source, "New encounter", setup, ""))
+        Self::with_doc(Doc::of_plan(
+            id,
+            source,
+            "New encounter",
+            Setup::default(),
+            "",
+        ))
     }
 
     /// A new encounter with the party in its roster.
@@ -892,11 +891,10 @@ impl Encounter {
             .chain(&self.deleted)
             .map(|g| g.id)
             .collect();
-        for group in snapshot
-            .groups
-            .of(Some(self.id))
-            .filter(|g| !held.contains(&g.id) && !waiting.contains_key(&g.id))
-        {
+        let elsewhere: HashSet<_> = waiting.values().flat_map(Open::owned_edits).collect();
+        for group in snapshot.groups.of(Some(self.id)).filter(|g| {
+            !held.contains(&g.id) && !waiting.contains_key(&g.id) && !elsewhere.contains(&g.id)
+        }) {
             match Doc::open_group(root, &group.path, Some(snapshot)) {
                 Ok(draft) if draft.id == group.id && draft.belongs_to(self.id) => {
                     self.groups.push(draft);

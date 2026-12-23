@@ -61,7 +61,10 @@ fn two_drafts_survive_a_third_fight_and_quit() {
             "Back keeps {name} on the list"
         );
     }
+    let file = std::fs::read_to_string(shell.note("Encounters/Shrine of Cinders.md")).unwrap();
+    let shrine = splat_content::content::file_id(&file).whole().unwrap();
     shell.click("Start fight for Shrine of Cinders");
+    assert_eq!(shell.read_run(|run| run.source), shrine);
     shell.click_through(&["Roll NPC initiative", "Initiative for Brannoch Vale"]);
     for (i, total) in ["15", "19", "21", "11", "13"].into_iter().enumerate() {
         if i > 0 {
@@ -86,6 +89,33 @@ fn two_drafts_survive_a_third_fight_and_quit() {
 }
 
 #[test]
+fn a_draft_resumes_its_fight_and_waits_for_another() {
+    let mut shell = Shell::new("encounter-draft-start", Seed::Campaign);
+    ready(&mut shell);
+    let paused = shell.read_app(|app| app.encounters.paused_run().unwrap().id.unwrap());
+    open_encounter(&mut shell, "Bridge Ambush");
+    shell.replace_in("Read-aloud and notes", "A rope hangs loose.");
+    shell.click_through(&["Back to encounters", "Save and resume"]);
+    assert_eq!(shell.read_run(|run| run.id()), paused);
+    ready(&mut shell);
+    if shell.encounter_editor_open() {
+        shell.click("Back to encounters");
+    }
+    let path = shell.note("Encounters/Shrine of Cinders.md");
+    let saved = std::fs::read_to_string(&path).unwrap();
+    open_encounter(&mut shell, "Shrine of Cinders");
+    shell.replace_in("Read-aloud and notes", "The bell rings.");
+    shell.click("Back to encounters");
+    shell.press("ctrl-enter");
+    assert!(!shell.encounter_editor_open());
+    shell.click("Save and start");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
+    assert_eq!(shell.read_run(|run| run.id()), paused);
+    shell.click("Resume Shrine of Cinders");
+    assert!(shell.encounter_dirty());
+}
+
+#[test]
 fn encounter_drafts_layout() {
     let sizes = crate::gui::harness::layouts("encounter-drafts", Seed::Campaign, |shell| {
         ready(shell);
@@ -93,15 +123,30 @@ fn encounter_drafts_layout() {
         assert!(!lists(shell, "New encounter"));
         shell.type_in("New encounter", "The bridge");
         shell.press("escape");
+        shell.update_app(|app| {
+            app.encounters.simulate_scale(120, 0);
+        });
+        shell.settle();
         shell.capture_layout("encounter-drafts");
         shell.expect_unclipped("Resume The bridge");
         shell.expect_unclipped("Save and start");
         let list = shell.expect_unclipped("Search encounters, groups and fights by name");
         let pane = shell.expect_unclipped("Selected encounter pane");
-        (list.size.width, pane.size)
+        let visible = shell
+            .visible_words()
+            .filter(|words| words.starts_with("Scale fight "))
+            .count();
+        (list.size.width, pane.size, visible)
     });
     assert!(sizes.compact.0 < sizes.desktop.0 && sizes.desktop.0 == sizes.full_4k.0);
     assert!(sizes.desktop.1.width < sizes.full_4k.1.width);
+    assert!(
+        sizes.minimum.2 > 0
+            && sizes.minimum.2 < sizes.narrow.2
+            && sizes.compact.2 < sizes.desktop.2
+            && sizes.desktop.2 < sizes.full_4k.2,
+        "a taller list shows more encounters"
+    );
     assert!(
         sizes.minimum.1.height < sizes.narrow.1.height
             && sizes.desktop.1.height < sizes.tall.1.height
@@ -183,6 +228,13 @@ fn encounter_list() {
     for name in ["Scale group 1", "Scale group 20"] {
         assert!(!lists(&mut shell, name), "the search leaves out {name}");
     }
+    shell.press("escape");
+    shell.type_in("Search encounters, groups and fights by name", "group");
+    shell.type_text(" 147");
+    assert!(
+        lists(&mut shell, "Scale group 147") && !lists(&mut shell, "Scale group 14"),
+        "the search keeps the keyboard when it changes tabs again"
+    );
     shell.press("escape");
     shell.type_in("Search encounters, groups and fights by name", "SHRINE");
     assert!(
@@ -1113,9 +1165,13 @@ fn a_new_group_needs_a_creature() {
     shell.replace_in("Group name", "Grey Pack");
     shell.click("Undo add Wolf");
     assert_eq!(shell.group_members(), Some(one));
+    shell.update_app(|app| app.encounters.hold_reads = true);
     shell.press("ctrl-s");
     assert_eq!(shell.group_dirty(), Some(false), "Ctrl+S saves");
     shell.click("Back to encounters");
+    assert!(!lists(&mut shell, "Grey Pack"));
+    shell.update_and_notify(|root| root.app.encounters.hold_reads = false);
+    shell.settle();
     shell.press("enter");
     assert_eq!(shell.draft_name().as_deref(), Some("Grey Pack"));
 }

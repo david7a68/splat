@@ -268,6 +268,9 @@ fn head(
         .placeholder(title)
         .text_type(Type::Title)
         .focus_selected(focus)
+        .on_escape(kit::on_act(cx, |root: &mut SplatRoot| {
+            root.app.encounters.back()
+        }))
         .on_change(page_edit(cx, |page, words: &str| page.rename(words)))
         .on_enter(kit::on_act(cx, |root| {
             finder::reset(root);
