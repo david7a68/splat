@@ -1865,13 +1865,20 @@ fn storyline_copy_keeps_the_task_destinations() {
     set_note(shell, original);
     flush(shell);
     shell.reload_index(Some(court));
-    let links = shell.update(|root, _, cx| {
-        let owner = crate::gui::links::Host::Session(root.app.sessions.gv_selected());
-        crate::gui::links::note_links(root, cx, owner)
+    let (links, from) = shell.update(|root, _, cx| {
+        let session = root.app.sessions.gv_selected();
+        let note = &root.app.sessions.gv_note_of(session.unwrap()).unwrap().path;
+        let from = crate::gui::pages::sessions::note::document(&root.app.campaigns, note);
+        let owner = crate::gui::links::Host::Session(session);
+        (crate::gui::links::note_links(root, cx, owner), from)
     });
-    let found = links.sections("../Places/Court").map(|(key, _)| key);
+    let found = links.sections("../Places/Court", from.as_ref());
+    let found = found.map(|(key, _)| key);
     assert!(matches!(found, Some(crate::gui::kit::NoteKey::File { id, .. }) if id == court));
-    assert!(links.sections("./Court").is_none(), "no such sibling");
+    assert!(
+        links.sections("./Court", from.as_ref()).is_none(),
+        "no such sibling"
+    );
     start_storyline_from_outline(shell, original, "Check");
     shell.type_text("Gate/Inner/The signal");
     shell.press("enter");

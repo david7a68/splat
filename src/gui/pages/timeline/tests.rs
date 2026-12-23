@@ -831,6 +831,70 @@ fn event_notes_link_to_events_and_make_notes() {
     assert_eq!(notes(&mut shell, &day), "Dawn [[Ash Tower");
     assert!(!made.exists());
 
+    // A link with a path leads from the folder of the Timeline, also when the main folder has a
+    // note with that name: in the row, in the notes and where Lookup shows the notes.
+    let (near, root) = (file(&mut shell), shell.campaign().path);
+    assert_ne!(near.parent(), Some(&*root));
+    for name in ["Ferry", "Barge"] {
+        let note = format!("{name}.md");
+        fs::write(root.join(&note), "In the main folder.\n\n## Attic\n").unwrap();
+        let words = format!("The {name} by the river.\n\n## Dock\n");
+        fs::write(near.with_file_name(note), words).unwrap();
+    }
+    shell.reload_index(None);
+    shell.click(NOTES);
+    shell.press("ctrl-home");
+    shell.insert_text("By [[./Ferry|boat]] or by [barge](./Barge.md).\n");
+    for (link, words) in [
+        ("boat", "The Ferry by the river."),
+        ("barge", "The Barge by the river."),
+    ] {
+        shell.click(&row(&rest));
+        let at = shell.scroll_into_view(Query::under(format!("timeline-note-{day}"), link));
+        for press in [MouseInput::Down, MouseInput::Up] {
+            shell.mouse(press, at, Default::default());
+        }
+        assert!(shell.shows_text(words), "{link} in the row");
+        shell.click("Close Lookup");
+        shell.click(&row(&day));
+        shell.click(Query::under(format!("timeline-event-{day}-notes"), link));
+        assert!(shell.shows_text(words), "{link} in the notes");
+        shell.press("ctrl-k ctrl-a");
+        shell.type_text("by boat or by barge");
+        shell.click("id:lookup-result-0");
+        shell.click(link);
+        shell.settle();
+        assert!(shell.shows_text(words), "{link} in Lookup");
+        shell.click("Close Lookup");
+    }
+    shell.click(&row(&day));
+    shell.click(NOTES);
+    shell.press("ctrl-home");
+    shell.insert_text("[scow](./Barge.md) at dusk.\n");
+    shell.click(&row(&rest));
+    let at = shell.scroll_into_view(Query::under(format!("timeline-note-{day}"), "scow"));
+    for press in [MouseInput::Down, MouseInput::Up] {
+        shell.mouse(press, at, Default::default());
+    }
+    let shown = shell.shows_text("The Barge by the river.");
+    assert!(shown, "a Markdown link in the row, with no other link");
+    shell.click("Close Lookup");
+    shell.click(&row(&rest));
+    shell.click(NOTES);
+    shell.press("ctrl-end");
+    shell.type_text(" [[./Ferry#");
+    shell.expect_bounds("Link picker", "the headings of the note");
+    assert!(shell.shows_text("#Dock"));
+    assert!(!shell.shows_text("#Attic"));
+    shell.press("escape");
+    shell.press("ctrl-a");
+    shell.insert_text("![[./Barge]]");
+    shell.click(&row(&day));
+    shell.click(&row(&rest));
+    shell.capture("timeline__embed__960x640");
+    assert!(shell.shows_text("The Barge by the river."), "the embed");
+    shell.click(&row(&day));
+
     shell.click(NOTES);
     shell.press("ctrl-end");
     shell.type_text("]] [[Elm Hill");
