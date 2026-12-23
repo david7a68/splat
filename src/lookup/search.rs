@@ -211,6 +211,18 @@ impl ContentIndex {
         &self.world_lists.filters[op as usize]
     }
 
+    /// The campaign's notes that have this name or alias.
+    pub fn notes_named(&self, name: &str) -> Vec<usize> {
+        let name = name.trim().to_lowercase();
+        let mentions = self.filter_options(Op::Mentions);
+        let has_name = |&at: &usize| {
+            let item = &self.items[at];
+            let exact = || item.name_match(&name).is_some_and(|(tier, _)| tier == 0);
+            item.is_private() && mentions.place(&at).is_some() && exact()
+        };
+        self.named_items(&name).filter(has_name).collect()
+    }
+
     /// The one choice that a filter's value names.
     pub fn filter_target(&self, op: Op, value: &str) -> Option<usize> {
         if op == Op::Type {

@@ -15,7 +15,7 @@ use crate::{
         ActFault, Draft, Headings, NoteUndo, PlanLine, PlanLink, add_scene, bare, change_line,
         plain_links, plan_entries_in, ticked, xp_in_note,
     },
-    timeline::{self, Book, Kind, checks},
+    timeline::{self, Book, checks},
     world::SceneSession,
 };
 use splat::content::links::same_name;
@@ -657,6 +657,7 @@ impl Sessions {
         }
         let (check, root) = (self.disk_checks, self.campaign_root());
         let Some(note) = self.gv_note_of(id) else {
+            self.reads.notes.remove(&id);
             return 0;
         };
         let (path, also) = (note.path.clone(), note.also.clone());
@@ -694,7 +695,8 @@ impl Sessions {
         read.body.as_deref().map_err(Some)
     }
 
-    /// The words of a note that is not open, for a reader that keeps its place.
+    /// The words of a note that is not open, for a reader that keeps its place. A file that is
+    /// gone has none.
     pub(super) fn read_snapshot(&mut self, note: Uuid) -> Option<Snapshot> {
         self.words_revision(note);
         let kept = self.reads.notes.get_mut(&note)?;
@@ -881,11 +883,11 @@ impl Sessions {
         }
     }
 
-    pub fn add_event(&mut self, kind: Kind, book: &mut Book, runs: &SavedRuns) {
-        if book.unreadable().is_some() {
-            return;
-        }
-        let id = book.add(kind, self.selected);
+    pub fn add_event(&mut self, entry: timeline::Insertion<'_>, book: &mut Book, runs: &SavedRuns) {
+        let id = match book.insert(entry, self.selected) {
+            Ok(id) => id,
+            Err(why) => return self.acts.refuse(why),
+        };
         let to = self.added_to_name(self.selected);
         book.record_added(&id, to.as_deref(), runs);
         self.scenes.open = None;

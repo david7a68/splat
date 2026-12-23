@@ -39,7 +39,7 @@ impl Shell {
         self.update_app(|app| app.sessions.gv_played())
     }
 
-    fn explicit_play(&mut self) -> Option<uuid::Uuid> {
+    pub(crate) fn explicit_play(&mut self) -> Option<uuid::Uuid> {
         self.update_app(|app| app.sessions.gv_explicit_play())
     }
 
@@ -47,7 +47,7 @@ impl Shell {
         self.read_app(|app| app.timeline.events().len())
     }
 
-    fn refresh_sessions(&mut self) {
+    pub(crate) fn refresh_sessions(&mut self) {
         self.update_and_notify(|root| root.app.sessions.refresh());
     }
 
@@ -236,11 +236,11 @@ fn load_note(shell: &mut Shell, words: &str) {
     shell.expect_note(words, "the disk check loaded the words");
 }
 
-fn set_note(shell: &mut Shell, words: &str) {
+pub(crate) fn set_note(shell: &mut Shell, words: &str) {
     shell.update_and_notify(|root| root.app.sessions.gv_note_set(words));
 }
 
-fn edit_on_disk_then_flush(shell: &mut Shell) {
+pub(crate) fn edit_on_disk_then_flush(shell: &mut Shell) {
     shell.update_and_notify(|root| {
         root.app.sessions.simulate_disk_change();
         root.app.sessions.flush();
@@ -1706,6 +1706,11 @@ fn words_beside_a_page_go_into_the_note() {
         let blank = match page {
             Page::Run => run_blank(&mut shell),
             Page::Library => page_blank(&mut shell, Corner::BottomRight),
+            // Under the rule of the header.
+            Page::Settings => {
+                let header = shell.expect_unclipped("Page header");
+                header.bottom_left() + gpui::point(px(8.0), px(-4.0))
+            }
             Page::Screen => {
                 let party = shell.expect_bounds("tile Party", "the party tile");
                 let next = shell.expect_bounds("tile Fights and groups", "the tile below");
@@ -2720,14 +2725,29 @@ fn resume_play_waits_for_the_dm() {
     shell.click_through(&[resume, "id:play-current", "Ferry"]);
     let mut shell = shell.reopen(name);
     shell.click("DM screen");
-    shell.expect_no_target(
-        "Play Session 2: The landing",
-        "one act goes on with the evening",
-    );
+    shell.expect_words("Last played");
+    shell.expect_contains("The boat.");
     assert_eq!(shell.explicit_play(), None);
     assert_ne!(shell.read_app(|app| app.sessions.current()), harbor);
-    assert!(!has_words(&mut shell, "The boat."));
     shell.capture("resume-play__01-offer__1200x800");
+    // The newest session is one press away in the menu.
+    shell.choose_menu(
+        "More actions for this session",
+        "Play “Session 2: The landing” instead",
+    );
+    assert_eq!(
+        (shell.page(), shell.explicit_play()),
+        (Page::Screen, landing)
+    );
+    shell.click_through(&["Prep", "id:nav-Session"]);
+    shell.open_session(harbor);
+    shell.choose_menu(
+        "More actions for this session",
+        "Switch play to this session",
+    );
+    shell.click_through(&["id:play-current", "Ferry"]);
+    let mut shell = shell.reopen(name);
+    shell.click("DM screen");
     shell.click(resume);
     shell.expect_contains("The boat.");
     assert_eq!(shell.read_app(|app| app.sessions.current()), harbor);
@@ -2835,13 +2855,14 @@ fn each_way_in_shows_the_session_that_waits() {
         if state == "Templates" && way == "id:nav-Session" {
             shell.click("Sessions");
         }
-        if way == "DM screen" && !waits {
-            let play = if old {
-                "Play Session 1: Harbor"
-            } else {
-                "Play Session 2: Mill"
+        if way == "DM screen" {
+            let name = match shown == harbor {
+                true => "Session 1: Harbor",
+                false => "Session 2: Mill",
             };
-            shell.expect_unclipped(play);
+            let mut top = shell.texts().into_iter();
+            let words = top.any(|(words, at)| at.top() < px(32.) && words.starts_with(name));
+            assert!(words || shell.has_target(name), "the bar names {name}");
         } else {
             assert_eq!(shell.selected_session(), shown);
         }
@@ -2978,11 +2999,13 @@ fn resume_play_respects_the_fight_and_the_recording() {
     campaign(&mut shell, second);
     shell.expect_no_target("Resume session", "the other campaign has no offer");
     campaign(&mut shell, first);
-    let words = "Last played “Session 1: Ferry”.";
-    assert!(
-        shell.has_text(|line| line.ends_with(words)),
-        "the title is said once"
-    );
+    shell.expect_words("Last played");
+    let bar = shell.expect_unclipped("Session 1: Ferry").bottom();
+    let twice = shell
+        .texts()
+        .into_iter()
+        .any(|(words, at)| words == "Session 1: Ferry" && at.top() < bar);
+    assert!(!twice, "the title is said once");
     shell.open_session(station);
     shell.update_app(|app| app.processing.simulate_input("table.mic"));
     shell.click_through(&["Session", "Record", "Start recording"]);

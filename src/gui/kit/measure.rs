@@ -35,6 +35,18 @@ pub(crate) fn shaped(window: &Window, font: Font, size: Pixels, words: &str) -> 
     runs_width(window, size, words, &[run])
 }
 
+/// How far the baseline of a line of this type lies under the middle of the line.
+pub(super) fn baseline(window: &Window, ty: Type) -> Pixels {
+    let run = TextRun {
+        len: 1,
+        font: ty.font(),
+        ..Default::default()
+    };
+    let text = window.text_system();
+    let line = text.shape_line("x".into(), ty.size_px(), &[run], None);
+    (line.ascent - line.descent) / 2.
+}
+
 pub(crate) fn runs_width(window: &Window, size: Pixels, words: &str, runs: &[TextRun]) -> Pixels {
     let text = words.to_owned().into();
     if !words.contains('\n') {

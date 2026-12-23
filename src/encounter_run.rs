@@ -789,7 +789,7 @@ impl Run {
         }
     }
 
-    pub(crate) const UNSETTLED: &'static str = CONTINUE_DISK_CHANGED;
+    pub const UNSETTLED: &'static str = CONTINUE_DISK_CHANGED;
 
     pub fn log_text(&self) -> String {
         format!("{}\n\n{}", self.name, self.state.log.join("\n"))
