@@ -37,12 +37,14 @@ pub fn accepted(word: &str, extra: impl Fn(&str) -> bool) -> bool {
     let game = |word: &str| GAME.split(' ').any(|game| game == word);
     let known = |word: &str| game(word) || extra(word);
     let one = lower.strip_suffix("'s").unwrap_or(&lower);
-    let plural = |end: &str| {
+    let plural = || {
+        let hisses = |one: &str| ["s", "x", "ch", "sh"].iter().any(|end| one.ends_with(end));
+        let long = one.strip_suffix("es").filter(|one| hisses(one));
+        let one = long.or_else(|| one.strip_suffix('s').filter(|one| !hisses(one)));
         // The dictionary has the plurals of its own words: `thes` is no word.
-        let one = one.strip_suffix(end);
         one.is_some_and(|one| game(one) || (extra(one) && !dictionary().check(one, one)))
     };
-    known(&lower) || known(one) || dictionary().check(word, &lower) || plural("s") || plural("es")
+    known(&lower) || known(one) || dictionary().check(word, &lower) || plural()
 }
 
 /// For these links the displayed words are also the destination.
@@ -256,12 +258,13 @@ mod tests {
             "DCs",
             "githyanki",
             "statblocks",
+            "liches",
             "Zyrriths",
             "Zyrrith’s",
         ] {
             assert!(accepted(known, book), "{known}");
         }
-        for wrong in ["thes", "bridgs", "Zyrrit", "dmm"] {
+        for wrong in ["thes", "bridgs", "Zyrrit", "dmm", "lichs", "statblockes"] {
             assert!(!accepted(wrong, book), "{wrong}");
         }
         let root = tempfile::tempdir().unwrap();

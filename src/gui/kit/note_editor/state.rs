@@ -101,8 +101,8 @@ pub struct NoteState {
     pub(super) drop_area: Bounds<Pixels>,
     pub(super) held_drop: Option<super::pointer::HeldDrop>,
     pub(super) picker: super::links::Links,
-    /// The spelling marks of this frame. `None`: the DM does not write here now.
-    pub(super) marks: Option<crate::gui::kit::spelling::Marks>,
+    /// The wrong words of this frame. Their lines are hidden while the DM does not write here.
+    pub(super) marks: crate::gui::kit::spelling::Marks,
     pub(super) menu: Option<super::spelling::Popup>,
     pub(super) folded: super::folds::Kept,
     pub(super) escape_armed: bool,
@@ -241,7 +241,7 @@ impl NoteState {
             drop_area: Default::default(),
             held_drop: None,
             picker: Default::default(),
-            marks: None,
+            marks: Default::default(),
             menu: None,
             folded: Default::default(),
             escape_armed: false,
@@ -858,8 +858,10 @@ impl Ed<'_, '_> {
             self.resume_name(&given.snapshot.words, place)
         });
         let headings = self.keep_folds(&given.snapshot);
-        let writes = self.owns_keys(self.window, self.cx) || self.menu.is_some();
-        self.marks = writes.then(Default::default);
+        let menu = super::spelling::menu_id(&self.cx.entity());
+        let menu = crate::gui::kit::menu::is_open(&menu, self.window, self.cx);
+        let marked = menu || self.owns_keys(self.window, self.cx);
+        self.marks = crate::gui::kit::spelling::Marks::default().hidden(!marked);
         // The rows keep their heights while the pointer is held, so a drag selects what it points at.
         if !self.selecting() {
             let line = self.model.writing_line();

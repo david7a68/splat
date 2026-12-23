@@ -3226,12 +3226,13 @@ deletes them. The header row and one column always stay. A paste of several line
 **Edit table as source**.
 
 **Spelling.** A wavy line in the error colour marks a finished word that can be wrong, in the note that has the
-keyboard. A note that the DM only reads, a preview and a tile have no marks. The word at the caret gets its mark
-when the caret leaves it. Only prose is checked. The menu offers corrections and **Add to campaign words**, which
-has an Undo. Known words are the names and aliases from World, the party, the campaign and its registered
-packages, with their plurals and possessives, and the usual words of the game (DM, NPC, statblock).
-The campaign's own list is a file ([campaign words](obsidian-file-layouts.md#campaign-words)). At start Splat
-takes a dictionary for the computer's languages from the system or its own English ones, else US English.
+keyboard. A note, a preview or a tile that the DM only reads has no marks. A word that the DM types gets its
+mark at the next act that is no letter and no deletion. Only prose is checked. The menu offers corrections and
+**Add to campaign words**, which has an Undo. Known words are the names and aliases from World, the party, the
+campaign and its registered packages, with their plurals and possessives, and the usual words of the game (DM,
+NPC, statblock). The campaign's own list is a file ([campaign words](obsidian-file-layouts.md#campaign-words)).
+At start Splat takes a dictionary for the computer's languages from the system or its own English ones, else US
+English.
 
 **Previews on the Session page.** A line that holds only `![[Note]]` or `![[Note#Heading]]` shows that note or
 section in place, read-only, with a link to its source and **Edit link**. Only one level is drawn. A target that

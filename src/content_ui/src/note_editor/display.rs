@@ -221,8 +221,12 @@ impl NoteModel {
         let mark = selected
             .filter(|selected| replaced.as_ref() == Some(selected))
             .and_then(|selected| text.get(selected.start..selection.range().end));
-        mark.and_then(|mark| self.surround(mark))
-            .unwrap_or_else(|| self.take_display(text, selection, replaced))
+        let marked = mark.and_then(|mark| self.surround(mark));
+        marked.unwrap_or_else(|| {
+            let taken = self.take_display(text, selection, replaced);
+            self.typing |= matches!(taken, Taken::Edited(_));
+            taken
+        })
     }
 
     /// `None`: the typed letters are no mark, or no words are selected.

@@ -283,6 +283,10 @@ impl Bench {
     fn right(&mut self, words: &str) {
         let at = self.of(words) + 1;
         let at = self.at(at);
+        self.right_at(at);
+    }
+
+    fn right_at(&mut self, at: Point<Pixels>) {
         self.pointer_batch(pointer::click(at, MouseButton::Right, Modifiers::default(), 1).into());
     }
 
@@ -2603,6 +2607,35 @@ fn spelling_marks_and_corrections() {
     assert_eq!(wavy(&mut bench), 3, "also in the middle of a word");
     bench.press("left ctrl-home");
     assert_eq!(wavy(&mut bench), 4, "the caret left it");
+    // A paste is finished. So is a typed word when the keyboard goes away and comes back.
+    bench.set("Cross ‸");
+    bench.clip(ClipboardItem::new_string("the brdge".into()));
+    bench.press("ctrl-v");
+    assert_eq!(wavy(&mut bench), 1, "a paste is no typing");
+    bench.set("Cross ‸");
+    bench.type_text("brdge");
+    assert_eq!(wavy(&mut bench), 0);
+    bench.press("ctrl-f");
+    bench.press("escape");
+    assert_eq!(wavy(&mut bench), 1, "the keyboard was away");
+    // The first right click offers the correction: of a word just typed, and with no keyboard before.
+    bench.set("Cross ‸");
+    bench.type_text("brdge");
+    bench.right("brdge");
+    bench.click("bridge");
+    bench.expect_words("Cross bridge");
+    bench.load("Cross brdge");
+    bench.click("Next control");
+    bench.right("brdge");
+    bench.click("bridge");
+    bench.expect_words("Cross bridge");
+    bench.load("| Cross |\n| --- |\n| brdge |\n\nGo");
+    bench.click("Next control");
+    let word = bench.text_bounds(|drawn| drawn == "brdge");
+    let word = word.expect("the word is drawn");
+    bench.right_at(point(word.left() + px(12.), word.center().y));
+    bench.click("bridge");
+    bench.expect_words("| Cross |\n| --- |\n| bridge |\n\nGo");
     bench.load(words);
     // No mark while the keyboard is in another place, but its menu keeps it.
     bench.click("Next control");
@@ -2610,6 +2643,11 @@ fn spelling_marks_and_corrections() {
     bench.click_word("Cross");
     bench.right("Zyrrith");
     assert_eq!(wavy(&mut bench), 3, "under the menu");
+    bench.press("escape");
+    bench.click("Next control");
+    assert_eq!(wavy(&mut bench), 0, "the menu closed");
+    bench.click_word("Cross");
+    bench.right("Zyrrith");
     bench.click("Add to campaign words");
     assert_eq!(wavy(&mut bench), 2);
     let file = bench.campaign().path.join(splat_content_ui::spelling::FILE);

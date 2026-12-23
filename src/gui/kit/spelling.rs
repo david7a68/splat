@@ -127,12 +127,23 @@ pub(super) struct Mark {
     pub cell: Option<Cell>,
 }
 
+/// The wrong words in view. A menu finds each of them, also one that has no line now.
 #[derive(Default, Clone)]
-pub(crate) struct Marks(Rc<RefCell<Vec<Mark>>>);
+pub(crate) struct Marks {
+    found: Rc<RefCell<Vec<Mark>>>,
+    hidden: bool,
+}
 
 impl Marks {
+    pub(super) fn hidden(&self, hidden: bool) -> Self {
+        Self {
+            found: self.found.clone(),
+            hidden: self.hidden || hidden,
+        }
+    }
+
     pub(super) fn find(&self, test: impl Fn(&Mark) -> bool) -> Option<Mark> {
-        self.0.borrow().iter().find(|mark| test(mark)).cloned()
+        self.found.borrow().iter().find(|mark| test(mark)).cloned()
     }
 
     pub(super) fn draw(
@@ -145,8 +156,10 @@ impl Marks {
         if bounds.is_empty() || bounds.intersect(&window.content_mask().bounds).is_empty() {
             return;
         }
-        underline(bounds, window);
-        self.0.borrow_mut().extend(range.map(|range| Mark {
+        if !self.hidden {
+            underline(bounds, window);
+        }
+        self.found.borrow_mut().extend(range.map(|range| Mark {
             range,
             bounds,
             cell,

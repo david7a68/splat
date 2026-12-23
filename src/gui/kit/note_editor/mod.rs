@@ -447,7 +447,7 @@ impl NoteEditor {
                 }),
             })
             .source_probe(&editor.probe)
-            .spelling(editor.marks.clone())
+            .spelling(Some(editor.marks.clone()))
             .table_editor(frame.tables)
             .heading_folds(frame.headings)
             .on_press_source(move |at, down, window, cx| {
