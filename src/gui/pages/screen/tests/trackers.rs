@@ -1,6 +1,6 @@
 //! Quick actions and Due notices: the trackers' own acts from a tile, with their one result.
 use super::*;
-use crate::gui::pages::trackers::tests::{expect_focus, value};
+use crate::gui::pages::trackers::tests::value;
 use crate::trackers::view::AskedIn;
 
 const RACE_ACTIONS: &str = r#"[
@@ -393,7 +393,7 @@ fn the_due_tile_is_the_trackers_due_list() {
     assert_eq!(rows::PLACED.get(), 0, "an unchanged frame reads no notice");
     // Reading opens the notice in Trackers and records nothing. A tick there shows here.
     shell.press("alt-2 down enter");
-    expect_focus(&mut shell, "Roll Rival Track");
+    shell.expect_focus("Roll Rival Track");
     assert_eq!(shell.due_count(), 1);
     shell.click("Crowd Favor +1");
     shell.expect_tile_text("due", "Done applies no changes", "one list of ticks");
@@ -507,7 +507,7 @@ fn trackers_in_the_lookup_tile_and_the_timeline_result() {
     shell.press("ctrl-t");
     shell.click(Query::under("trackers-scroll", "Cistern or Sands"));
     shell.click("Show notice");
-    expect_focus(&mut shell, "Roll Rival Track");
+    shell.expect_focus("Roll Rival Track");
     // A roll that the DM types stays through another act and the rail.
     shell.type_in("Enter a roll for Rival Track", "6");
     shell.click(Query::under("trackers-scroll", "Enter room"));

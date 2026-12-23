@@ -47,7 +47,7 @@ pub(super) fn keyboard(root: &mut SplatRoot, window: &mut Window, cx: &mut Conte
     let keyboard = &mut root.keyboard;
     keyboard.lookup.show(here, beside, &root.focus, window, cx);
     let last = std::mem::replace(&mut keyboard.last, here);
-    let Some(visit) = here.filter(|_| matches!(page, Page::World | Page::Sessions)) else {
+    let Some(visit) = here else {
         return;
     };
     let on_page = root.focus.is_focused(window);

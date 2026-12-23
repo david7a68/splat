@@ -199,7 +199,8 @@ pub fn close_open_popup(window: &mut Window, cx: &mut App) -> bool {
         return false;
     }
     let old = std::mem::take(popup);
-    if let Some(opener) = old.opener.filter(|_| window.last_input_was_keyboard()) {
+    if let Some(opener) = old.opener.filter(|opener| opener.is_rendered(window)) {
+        super::focus::restored(&opener, window, cx);
         window.focus(&opener, cx);
     }
     window.refresh();

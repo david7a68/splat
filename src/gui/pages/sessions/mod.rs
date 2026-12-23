@@ -53,7 +53,7 @@ pub struct State {
     pub(super) list_keys: crate::gui::kit::KeyList,
     pub(super) template_keys: crate::gui::kit::KeyList,
     pub(super) list_index: crate::gui::kit::KeptIndex,
-    pub(super) add_fight_focus: Option<gpui::FocusHandle>,
+    form_origin: kit::pane_step::Detour<Option<uuid::Uuid>>,
     saved_runs: Option<(SavedRunsKey, std::rc::Rc<crate::encounters::SavedRuns>)>,
 }
 
@@ -305,6 +305,13 @@ pub(crate) fn render(
 ) -> AnyElement {
     root.pages.sessions.note.page_visible = false;
     root.app.sessions.gv_follow_context();
+    root.pages.sessions.form_origin.show(
+        root.app.sessions.gv_selected(),
+        root.app.sessions.gv_form_open(),
+        &root.focus,
+        window,
+        cx,
+    );
     root.app.sessions.note_had_focus = false;
     let width = root.page_width(window, cx);
     let sessions = &root.app.sessions;
@@ -315,6 +322,12 @@ pub(crate) fn render(
         Content::Templates => (templates::render(root, window, cx), Columns::single(width)),
         Content::New | Content::Notes => notes_view(root, width, window, cx),
     };
+    let home = if root.app.sessions.gv_templates_shown() {
+        root.pages.sessions.template_keys.focus_handle(cx)
+    } else {
+        root.pages.sessions.list_keys.focus_handle(cx)
+    };
+    kit::pane_step::home(home, window, cx);
     let live = root.app.sessions.recording();
     let header = header::render(root, &columns, width, folder_missing, window, cx);
     let column = if kit::menu::is_open(&header::PICKER.into(), window, cx)

@@ -750,15 +750,26 @@ impl<V: 'static> Keys<V> {
 
     /// The active row is its object's row now.
     fn follow(&self, view: &mut V) {
-        if let Some(rows) = &self.rows
-            && let Some(id) = (self.owner)(view).active_id.clone()
-        {
-            let now = (rows.index)(view).row_of(&id);
-            let list = (self.owner)(view);
-            match now {
-                Some(_) => list.active = now,
-                None => list.reset(),
+        let Some(rows) = &self.rows else { return };
+        let index = (rows.index)(view);
+        let list = (self.owner)(view);
+        if let Some(id) = &list.active_id {
+            if let Some(row) = index.row_of(id) {
+                list.active = Some(row);
+            } else if let Some(row) = list
+                .active
+                .and_then(|at| super::pane_step::neighbor(at, self.count))
+            {
+                let next = self.object_row(view, row, true);
+                self.set_active(view, next);
+            } else {
+                list.reset();
             }
+        } else if list.active.is_none()
+            && let Some(id) = &self.start
+            && let Some(row) = index.row_of(id)
+        {
+            self.track_active(view, row);
         }
     }
 
@@ -899,14 +910,7 @@ impl<V: 'static> Keys<V> {
             }
             return true;
         }
-        // The first step enters the list at the open object.
-        let start = match (&self.rows, &self.start) {
-            (Some(rows), Some(id)) if active.is_none() && command.is_step() => {
-                (rows.index)(view).row_of(id).filter(|&at| at < self.count)
-            }
-            _ => None,
-        };
-        let Some(mut row) = start.or_else(|| command.step(active, count, self.page, wrap)) else {
+        let Some(mut row) = command.step(active, count, self.page, wrap) else {
             return false;
         };
         if row < self.count {

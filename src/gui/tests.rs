@@ -265,17 +265,29 @@ fn the_rail_and_the_tabs_change_the_page() {
             shell.read_root_window(|root, window, cx| root.focus.contains_focused(window, cx)),
             "{word} gives its page the keyboard"
         );
+        if page == Page::Encounters {
+            shell.press("down");
+            shell.expect_unclipped("Keyboard row");
+            shell.capture("gpui-rail__02-encounter-keys__1200x800");
+        }
         shell.press("ctrl-,");
         assert_eq!(shell.page(), Page::Settings);
         shell.press(&format!("ctrl-alt-{}", at + 1));
         assert_eq!(shell.page(), page, "keys follow rail order");
     }
     let tab = |shell: &mut Shell| shell.read_app(|app| app.settings_tab);
-    shell.click_through(&["Settings", "Touchpad", "Scrolling speed", "8×"]);
+    shell.click("Settings");
+    shell.press("right");
+    assert!(tab(&mut shell) == SettingsTab::Recording);
+    shell.press("ctrl-alt-4 ctrl-,");
+    shell.expect_focus("Recording and processing");
+    shell.press("left");
+    assert!(tab(&mut shell) == SettingsTab::Account);
+    shell.click_through(&["Touchpad", "Scrolling speed", "8×"]);
     let eight = crate::touchpad::TouchpadSpeed::Eight;
     assert!(shell.read_app(|app| app.touchpad_speed) == eight);
     // The speed is a choice in the page, not a row of tabs.
-    shell.press("tab ctrl-shift-tab");
+    shell.press("ctrl-shift-tab");
     assert!(tab(&mut shell) == SettingsTab::Recording);
     shell.click("Campaigns and account");
     shell.press("tab ctrl-tab ctrl-tab");
@@ -1252,6 +1264,7 @@ fn dialogs() {
     assert_eq!(destination(&mut shell).unwrap(), first);
     shell.press("escape");
     assert!(destination(&mut shell).is_none());
+    shell.expect_focus("Copy to…");
     open_copy(&mut shell);
     shell.click("Copy name");
     shell.press("ctrl-f ctrl-a");

@@ -99,7 +99,7 @@ impl State {
     pub(crate) fn tile(&mut self, key: &TileKey, cx: &mut gpui::App) -> &mut TileState {
         let tiles = &mut self.loaded().tiles;
         tiles.entry(key.clone()).or_insert_with(|| TileState {
-            focus: cx.focus_handle(),
+            focus: cx.focus_handle().tab_stop(true),
             tabs: Default::default(),
         })
     }
@@ -952,6 +952,10 @@ fn grid(
     let row_height = fit_rows(root, &shown.grid, window, cx).px();
     let shown = std::rc::Rc::new(shown);
     let order = shown.tiles();
+    if let Some((first, _)) = order.first() {
+        let focus = root.pages.screen.tile(first, cx).focus.clone();
+        kit::pane_step::home(focus, window, cx);
+    }
     let mut headings = HashMap::new();
     for (key, tile) in &order {
         if let Some(Kind::Section(section)) = selected(root, key, tile).map(|tab| &tab.kind) {

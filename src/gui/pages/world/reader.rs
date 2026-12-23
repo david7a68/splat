@@ -264,12 +264,6 @@ impl Jump {
         recent_mut(&mut self.visits, key, limit, Default::default)
     }
 
-    /// The control behind a Log line or a field that just closed.
-    pub(crate) fn back(&self, window: &Window) -> Option<gpui::FocusHandle> {
-        let log = || self.log_origin.back(window);
-        self.form_origin.back(window).or_else(log)
-    }
-
     pub(crate) fn scroll(&mut self, id: Uuid) -> gpui::ScrollHandle {
         self.visit(id).scroll.clone()
     }

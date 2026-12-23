@@ -1147,9 +1147,16 @@ fn a_form_creates_and_edits_a_session() {
     let typed = template.replace(plan, &format!("{plan}Find Mara\n\n"));
     shell.expect_note(&typed, "the first words go into the plan");
     shell.undo_to_note(&template, "one step");
+    shell.click("Events");
+    for name in ["Rename session", "Edit date", "New session"] {
+        shell.click(name);
+        shell.press("escape");
+        shell.expect_focus(name);
+    }
     shell.replace_in("Rename session", "The Crossing");
     shell.replace_in("Number", "7");
     shell.press("enter");
+    shell.expect_focus("Rename session");
     let label = "Session 7: The Crossing";
     assert_eq!(selected_label(&mut shell).as_deref(), Some(label));
     let path = session_file(&mut shell);

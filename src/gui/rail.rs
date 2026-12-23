@@ -26,17 +26,15 @@ pub fn width(window: &Window, cx: &gpui::App) -> Pixels {
     column(window).width(window.viewport_size().width, cx)
 }
 
-/// A pointer press starts work on the page. Keyboard users can continue along the rail.
+/// Both the keyboard and a pointer press enter the chosen page.
 fn go(
     cx: &Context<SplatRoot>,
     act: impl Fn(&mut SplatRoot) -> Page + 'static,
 ) -> impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static {
-    cx.listener(move |root, event, window, cx| {
+    cx.listener(move |root, _, window, cx| {
         let page = act(root);
         root.show_page(page, cx);
-        if !matches!(event, ClickEvent::Keyboard(_)) {
-            window.focus(&root.focus, cx);
-        }
+        window.focus(&root.focus, cx);
     })
 }
 

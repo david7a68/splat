@@ -302,7 +302,7 @@ impl RenderOnce for TextField {
                 input.set_placeholder(set.placeholder.clone(), window, cx);
             }
         });
-        if set.focus.is_some() {
+        if set.focus.is_some() || super::pane_step::requested(&self.id, window, cx) {
             input.update(cx, |input, cx| input.focus(window, cx));
         }
         if set.focus == Some(FieldFocus::Select) {

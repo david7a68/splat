@@ -217,6 +217,7 @@ fn plan_add_reveals_its_row() {
     shell.click_through(&["Rest", "Add long rest to Timeline"]);
     let added = timeline_events(&mut shell).last().unwrap().id.clone();
     let row = shell.expect_bounds(&format!("id:plan-row-{added}"), "the new row");
+    shell.expect_focus(&format!("id:plan-row-{added}"));
     let undo = shell.expect_unclipped("Undo add Long rest");
     let strip = shell.expect_unclipped("Add a fight");
     assert!(strip.bottom() <= row.top() && row.bottom() <= undo.top());
@@ -347,10 +348,12 @@ const BRIDGE: &str = "- [[Bridge Ambush]], then [[Rival Team]]\n";
 const MOVE_DUSK: &str = "Undo move Shrine of Cinders";
 
 fn focus_row(shell: &mut Shell, row: &RowId) -> gpui::FocusHandle {
-    let focus = shell.read(|root| root.pages.sessions.plan.row_focus[row].clone());
-    let handle = focus.clone();
-    shell.update(move |_, window, cx| focus.focus(window, cx));
-    handle
+    let title = format!("id:plan-row-{}", row.key(0));
+    shell.scroll_into_view(&title);
+    shell.click(&title);
+    shell.press("space");
+    shell.expect_focus(&title);
+    shell.read_window(|window, cx| window.focused(cx).unwrap())
 }
 
 /// The rows change their order by keys, by the menu and by a drag. A move writes only the lines
@@ -405,8 +408,7 @@ fn plan_rows_change_their_order() {
         (read(), fs::read_to_string(other_path).unwrap()),
         (start.clone(), other)
     );
-    let back = shell.read(|root| root.pages.sessions.plan.row_focus[&dusk].clone());
-    assert!(shell.update(move |_, window, _| back.is_focused(window)));
+    shell.expect_focus(&format!("id:plan-row-{}", dusk.key(0)));
 
     // The button names the latest change. The keyboard reaches both moves.
     focus_row(shell, &dusk);
@@ -428,12 +430,16 @@ fn plan_rows_change_their_order() {
         shell.press(key);
         assert_eq!(&read(), file);
         assert_eq!(note_words(shell), crate::sessions::body_of(file));
-        let focus = shell.read(|root| root.pages.sessions.plan.row_focus[row].clone());
-        assert!(shell.update(move |_, window, _| focus.is_focused(window)));
+        shell.expect_focus(&format!("id:plan-row-{}", row.key(0)));
     }
     shell.click("Undo move Goblin Wave");
     assert_eq!(read(), moved);
     shell.click_through(&["More actions for Goblin Wave", "Remove from plan"]);
+    let dawn = RowId::Item {
+        words: DAWN.trim_end().into(),
+        nth: 0,
+    };
+    shell.expect_focus(&format!("id:plan-row-{}", dawn.key(0)));
     let without = moved.replacen(GOBLINS, "", 1);
     assert_eq!(read(), without);
     // Ctrl+Z in the note, an act on the Timeline and another page leave the Undo of a removal.
@@ -678,8 +684,10 @@ fn plan_scene_field() {
         assert_eq!(shell.expect_unclipped(action).center().y, line, "{action}");
     }
     shell.capture("session-plan-scene__00-created-narrow__960x640");
-    // The plan opens with the keyboard on Fight.
-    shell.press("enter");
+    // The disclosure keeps the keyboard through both moves.
+    shell.press("space");
+    shell.expect_no_target("Add a fight", "Space closes Events");
+    shell.press("space tab tab enter");
     shell.expect_bounds("New encounter", "the Fight menu");
     shell.press("escape");
     // The end of this plan is out of view.

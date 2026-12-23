@@ -67,12 +67,6 @@ impl Render for Browser {
                     cx.stop_propagation();
                 }
             })
-            .on_any_mouse_down(cx.listener(|root, _, window, cx| {
-                if !window.default_prevented() {
-                    window.focus(&root.focus, cx);
-                    window.prevent_default();
-                }
-            }))
             .on_action(
                 cx.listener(|root, &keys::Press(key), window, cx| match key {
                     AppKey::Quit => window.remove_window(),
@@ -84,6 +78,10 @@ impl Render for Browser {
                     _ => {}
                 }),
             )
-            .child(super::render(self, window, cx).track_focus(&self.focus))
+            .child(
+                super::render(self, window, cx)
+                    .track_focus(&self.focus)
+                    .on_any_mouse_down(|_, window, _| window.prevent_default()),
+            )
     }
 }

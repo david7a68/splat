@@ -12,10 +12,10 @@ use crate::sessions::page::{
 };
 use crate::timeline::{Book, FightStatus, Kind, checks as travel};
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, ElementId, FocusHandle, IntoElement, ParentElement,
-    Pixels, ScrollHandle, SharedString, Styled, Window, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, Div, ElementId, IntoElement, ParentElement, Pixels,
+    ScrollHandle, SharedString, Styled, Window, div, prelude::*, px,
 };
-use std::{cell::Cell, collections::HashMap, rc::Rc};
+use std::{cell::Cell, rc::Rc};
 use uuid::Uuid;
 
 /// The most used of the names that `sessions::plan_section` reads.
@@ -34,8 +34,6 @@ pub(crate) struct State {
     pub(super) more_note: bool,
     /// The height of the place that the plan shares with the note, as last drawn.
     height: Rc<Cell<Option<Pixels>>>,
-    /// The menu button's keyboard of each row that can move: a moved row keeps it.
-    pub(super) row_focus: HashMap<RowId, FocusHandle>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -142,14 +140,13 @@ pub(super) fn render(
             .h(limit(false).unwrap_or(theme::FORM_WIDTH))
             .child(div().flex_1().min_h_0().child(editor));
     }
-    let opening = root.app.sessions.gv_take_plan_focus();
     let index = root.app.lookup.index();
     let rows = with_plan(root, |sessions, _, book, plan| {
         sessions.open_plan(book, plan, index.as_deref())
     });
     let Some(rows) = rows else { return div() };
     let details = event_details(root, &rows, window, cx);
-    let strip = add_strip(root, width >= ICONS_FROM, opening, window, cx);
+    let strip = add_strip(root, width >= ICONS_FROM, cx);
     let lines = plan_rows(root, &rows, details, window, cx);
     let footer = footer(root, cx);
     let played = root.app.plan_in_play();
@@ -262,19 +259,7 @@ fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> 
 }
 
 /// `Add`: Fight and Group (menus of what the campaign has), Scene, Rest, and the rarer kinds.
-fn add_strip(
-    root: &mut SplatRoot,
-    icons: bool,
-    opening: bool,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    // A new session is for prep: the keyboard starts at Fight.
-    let focus = &mut root.pages.sessions.add_fight_focus;
-    let focus = focus.get_or_insert_with(|| cx.focus_handle()).clone();
-    if opening {
-        window.focus(&focus, cx);
-    }
+fn add_strip(root: &mut SplatRoot, icons: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
     let button = |key: &'static str, word: &'static str, icon| {
         let button = action(key, word);
         match icons {
@@ -282,9 +267,7 @@ fn add_strip(
             false => button.compact(),
         }
     };
-    let fight = button("plan-add-fight-button", "Fight", icons::ENCOUNTERS)
-        .name("Add a fight")
-        .focus_handle(&focus);
+    let fight = button("plan-add-fight-button", "Fight", icons::ENCOUNTERS).name("Add a fight");
     let group = button("plan-add-group-button", "Group", icons::GROUP).name("Add a group");
     let fight = add_menu(root, false, fight, cx);
     let group = add_menu(root, true, group, cx);
@@ -492,7 +475,6 @@ struct Place {
     ids: Rc<[RowId]>,
     at: usize,
     rows: Rc<Rows>,
-    focus: FocusHandle,
 }
 
 impl Place {
@@ -571,9 +553,8 @@ struct Line {
 impl Line {
     fn render(mut self, place: Option<Place>, cx: &Context<SplatRoot>) -> AnyElement {
         let key = self.key;
-        let mut button = kit::IconButton::more(id(format!("plan-menu-button-{key}")), &self.name);
+        let button = kit::IconButton::more(id(format!("plan-menu-button-{key}")), &self.name);
         if let Some(place) = &place {
-            button = button.track(&place.focus);
             for up in [true, false] {
                 if let Some(to) = place.beside(up) {
                     let place = place.clone();
@@ -708,7 +689,7 @@ impl Draw<'_> {
 
     fn event(
         &mut self,
-        at: usize,
+        (slot, at): (usize, usize),
         sessions: &mut Sessions,
         book: &Book,
         cx: &mut Context<SplatRoot>,
@@ -816,7 +797,8 @@ impl Draw<'_> {
                 .removal()
                 .blocked(running.then_some("This fight is open. Close it first."))
                 .on_click(on(cx, move |sessions, book, _| {
-                    sessions.remove_event(&gone, book)
+                    sessions.remove_event(&gone, book);
+                    sessions.plan_view().reveal = Some(Reveal::AfterRemoval(slot));
                 })),
         );
         let open = self.is_open(&key);
@@ -833,13 +815,14 @@ impl Draw<'_> {
         }
     }
 
-    fn planned(&mut self, at: usize, cx: &Context<SplatRoot>) -> Line {
+    fn planned(&mut self, (slot, at): (usize, usize), cx: &Context<SplatRoot>) -> Line {
         let rows = self.rows;
         let row = &rows.list[at];
         let pressed = rows.clone();
         let remove = kit::MenuItem::new("Remove from plan").removal();
         let remove = remove.on_click(on(cx, move |sessions, _, _| {
-            sessions.remove_row(&pressed.list[at])
+            sessions.remove_row(&pressed.list[at]);
+            sessions.plan_view().reveal = Some(Reveal::AfterRemoval(slot));
         }));
         let line = Line {
             key: row.key.clone(),
@@ -992,8 +975,7 @@ fn plan_rows(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
-    let mut focus = std::mem::take(&mut root.pages.sessions.plan.row_focus);
-    let drawn = with_plan(root, |sessions, _, book, plan| {
+    with_plan(root, |sessions, _, book, plan| {
         let session = sessions.gv_selected();
         let primary = !sessions.asks_to_record;
         let view = sessions.plan_view();
@@ -1001,7 +983,10 @@ fn plan_rows(
         let events = shape.of_session(session);
 
         let reveal = view.reveal.take();
-        let last = rows.list.len().checked_sub(1);
+        let count = events.len() + rows.list.len();
+        if matches!(reveal, Some(Reveal::AfterRemoval(_))) && count == 0 {
+            kit::pane_step::request(id("plan-add-fight-button"), window, cx);
+        }
 
         let mut draw = Draw {
             rows,
@@ -1010,26 +995,32 @@ fn plan_rows(
             details,
             primary,
         };
-        let mut handles = HashMap::new();
-        let mut place = |ids: &Rc<[RowId]>, at: usize, name: &str, cx: &mut Context<SplatRoot>| {
-            let id = ids.get(at)?;
-            let kept = handles.entry(id.clone());
-            let kept =
-                kept.or_insert_with(|| focus.remove(id).unwrap_or_else(|| cx.focus_handle()));
-            Some(Place {
+        let place = |ids: &Rc<[RowId]>, at: usize, name: &str| {
+            ids.get(at).map(|_| Place {
                 name: name.to_owned(),
                 ids: ids.clone(),
                 at,
                 rows: rows.clone(),
-                focus: kept.clone(),
             })
         };
-        let show = |line: Line, place, added: bool, cx: &Context<SplatRoot>| {
+        let show = |line: Line, place: Option<Place>, slot: usize, cx: &mut Context<SplatRoot>| {
             let asked = match &reveal {
-                Some(Reveal::Row(key)) => *key == line.key,
-                Some(Reveal::Added) => added,
+                Some(Reveal::Row(key) | Reveal::Focus(key)) => *key == line.key,
+                Some(Reveal::Added) => slot + 1 == count,
+                Some(Reveal::AfterRemoval(at)) => {
+                    kit::pane_step::neighbor(*at, count) == Some(slot)
+                }
                 None => false,
             };
+            if asked && !matches!(reveal, Some(Reveal::Row(_))) {
+                // An ambiguous file has a static title and only a menu.
+                let part = if line.title.is_some() {
+                    "menu-button"
+                } else {
+                    "row"
+                };
+                kit::pane_step::request(id(format!("plan-{part}-{}", line.key)), window, cx);
+            }
             let row = line.render(place, cx);
             if asked { wanted(row) } else { row }
         };
@@ -1040,9 +1031,9 @@ fn plan_rows(
             .map(|at| RowId::Event(book.events()[*at].id.clone()))
             .collect();
         for (at, event) in events.iter().enumerate() {
-            let line = draw.event(*event, sessions, book, cx);
-            let place = place(&ids, at, &line.name, cx);
-            out.push(show(line, place, false, cx));
+            let line = draw.event((at, *event), sessions, book, cx);
+            let place = place(&ids, at, &line.name);
+            out.push(show(line, place, at, cx));
         }
         let ids = rows.list.iter();
         let mut ids: Vec<RowId> = ids.filter_map(|row| row.id.clone()).collect();
@@ -1053,20 +1044,14 @@ fn plan_rows(
         for (at, row) in rows.list.iter().enumerate() {
             let place = row.id.as_ref().and_then(|id| {
                 nth += usize::from(ids[nth] != *id);
-                place(&ids, nth, &row.name, cx)
+                place(&ids, nth, &row.name)
             });
-            out.push(show(draw.planned(at, cx), place, last == Some(at), cx));
+            let slot = events.len() + at;
+            out.push(show(draw.planned((slot, at), cx), place, slot, cx));
         }
-        if let Some(row) = sessions.gv_take_plan_row_focus()
-            && let Some(handle) = handles.get(&row)
-        {
-            window.focus(handle, cx);
-        }
-        (out, handles)
-    });
-    let (drawn, handles) = drawn.unwrap_or_default();
-    root.pages.sessions.plan.row_focus = handles;
-    drawn
+        out
+    })
+    .unwrap_or_default()
 }
 
 /// The open event's fields: how a played fight ended, the checks of a journey, its words.

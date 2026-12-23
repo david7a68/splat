@@ -174,6 +174,7 @@ pub(crate) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    kit::pane_step::home(root.pages.timeline.list.focus_handle(cx), window, cx);
     kit::layer::scroll_room(page(root, window, cx), px(0.)).into_any_element()
 }
 

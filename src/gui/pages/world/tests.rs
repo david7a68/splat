@@ -168,6 +168,7 @@ fn tab_leaves_a_long_list() {
     let first = probe::unique_name(|name| name.starts_with("Crate 0 · ")).expect("Crate 0's row");
     let row = shell.bounds(&first).expect("the row");
     let height = shell.size().height;
+    shell.click("Search the world");
     for key in ["tab", "shift-tab"] {
         let mut heading = false;
         for _ in 0..12 {

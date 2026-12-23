@@ -356,7 +356,25 @@ pub(super) fn render(
     } else {
         editor
     };
-    let drawn = div()
+    let mut note = div();
+    if view == NoteView::Page {
+        // Reading must not start an edit or give Undo to the text.
+        let focus = kit::focus::own_handle(&"session-reading".into(), window, cx);
+        kit::pane_step::home(focus.clone(), window, cx);
+        let edit = handle.clone();
+        note = kit::focus::tab_stop(note, &focus, kit::focus::Ring::Edge, window, cx).on_key_down(
+            move |event, window, cx| {
+                if focus.is_focused(window)
+                    && !event.keystroke.modifiers.modified()
+                    && matches!(event.keystroke.key.as_str(), "enter" | "up" | "down")
+                {
+                    edit.focus(window, cx);
+                    cx.stop_propagation();
+                }
+            },
+        );
+    }
+    let drawn = note
         .key_context("SessionNote")
         .on_action(find.on_find())
         .on_action(find.on_replace())

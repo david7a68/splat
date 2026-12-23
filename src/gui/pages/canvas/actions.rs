@@ -334,7 +334,9 @@ fn create(
     let changed = crate::lookup::Changed::note(campaign.id, &made.relative);
     root.app.lookup.files_written(changed);
     root.app.lookup.files_changed = true;
-    window.focus(&root.focus, cx);
+    if let Some(board) = super::board_focus(root) {
+        window.focus(&board, cx);
+    }
     let typed = (!kind.is_none()).then_some(made.id);
     let card = match super::put(root, &made.relative, typed, placement) {
         Ok((id, card)) => {

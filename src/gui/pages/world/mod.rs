@@ -156,7 +156,7 @@ pub(crate) fn render(
     let page = &root.app.world_page;
     root.pages.world.form_origin.show(
         (campaign.id, page.selected()),
-        page.new_form().is_some() || page.files.rename.is_some(),
+        page.new_form().is_some() || page.card().is_some() || page.files.rename.is_some(),
         &root.focus,
         window,
         cx,
@@ -399,9 +399,13 @@ fn new_menu(
             .blocked(loading.then_some("Wait for the notes to load before creating a note.")),
     );
     let choice = |item: kit::MenuItem, kind| {
-        item.on_click(kit::clicked(cx, move |root| {
+        item.on_click(cx.listener(move |root, _, window, cx| {
             let index = root.app.lookup.index();
             root.app.world_page.press_new(kind, index.as_deref());
+            if root.app.world_page.card().is_some() {
+                kit::pane_step::request("world-npc-name".into(), window, cx);
+            }
+            cx.notify();
         }))
     };
     menu = menu.item(choice(kit::MenuItem::new("Note…"), "note"));

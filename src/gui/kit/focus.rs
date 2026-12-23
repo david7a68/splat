@@ -139,7 +139,11 @@ pub fn own_handle(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHan
         .use_keyed_state(
             ElementId::NamedChild(std::sync::Arc::new(id.clone()), "focus".into()),
             cx,
-            |_, cx| cx.focus_handle(),
+            |window, cx| {
+                window.with_global_id(id.clone(), |key, window| {
+                    super::pane_step::control(key, window, cx)
+                })
+            },
         )
         .read(cx)
         .clone()

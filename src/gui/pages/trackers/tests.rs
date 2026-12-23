@@ -99,17 +99,6 @@ pub(crate) fn the_race_session(shell: &mut Shell) {
     });
 }
 
-/// The jump must show the control and give it the keyboard, even after a pointer press.
-pub(crate) fn expect_focus(shell: &mut Shell, name: &str) {
-    shell.settle();
-    let target = shell.expect_bounds(name, "the notice control");
-    let focused = crate::gui::kit::probe::focused();
-    assert!(
-        focused.is_some_and(|(bounds, view)| bounds == target && bounds.intersect(&view) == bounds),
-        "{name} must have focus in view, got {focused:?} for {target:?}"
-    );
-}
-
 /// Press `name` in the Trackers view, scrolled into view first.
 pub(crate) fn press_in_view(shell: &mut Shell, name: &str) {
     let target = shell
@@ -197,7 +186,7 @@ fn the_first_house_rule() {
     use crate::trackers::view::{MAKE_HOUSE_RULE, RULES_ROUTE};
     let mut empty = Shell::new("trackers-no-campaign", Seed::Empty);
     empty.press("ctrl-t");
-    expect_focus(&mut empty, "id:trackers-campaign");
+    empty.expect_focus("id:trackers-campaign");
     empty.click("Library");
     empty.click("id:trackers-campaign");
     assert_eq!(empty.page(), crate::Page::Settings);
@@ -210,7 +199,7 @@ fn the_first_house_rule() {
     shell.click("id:nav-lookup");
     assert!(shell.lookup_open() && !shell.trackers_open());
     shell.press("ctrl-t");
-    expect_focus(&mut shell, "New tracker");
+    shell.expect_focus("New tracker");
     shell.capture("trackers__00-no-house-rules__1200x800");
     let mut campaign = shell.campaign();
     let root = campaign.path.with_file_name("Moved campaign");
@@ -377,7 +366,7 @@ fn change_a_tracker() {
     shell.type_in("Remind me at", "1");
     shell.type_in("Message", "Send a guard");
     shell.click("Save tracker");
-    expect_focus(&mut shell, "More actions for Suspicion");
+    shell.expect_focus("More actions for Suspicion");
     shell.click("+1");
     let view = shell.read(|root| root.pages.trackers.hold.scroll.bounds());
     let up = gpui::ScrollDelta::Pixels(gpui::point(px(0.0), view.size.height));
@@ -435,7 +424,7 @@ fn change_a_tracker() {
     );
     shell.choose_menu("More actions for Rations", "Delete tracker");
     assert_eq!(read(), original, "remove only Rations");
-    expect_focus(&mut shell, "More actions for Suspicion");
+    shell.expect_focus("More actions for Suspicion");
     shell.click("Undo delete tracker");
     assert_eq!(read(), both, "restore Rations");
     shell.choose_menu("More actions for Rations", "Edit tracker…");
@@ -534,7 +523,7 @@ fn quick_actions_amounts_and_values() {
     shell.press("ctrl-t");
     assert!(!shell.trackers_open());
     shell.press("ctrl-t");
-    expect_focus(&mut shell, "Enter room");
+    shell.expect_focus("Enter room");
     shell.click("Enter room");
     shell.press("ctrl-z ctrl-z");
     assert_eq!(
@@ -554,7 +543,7 @@ fn quick_actions_amounts_and_values() {
     let read = move |root: &crate::gui::SplatRoot| rules(root) != before;
     shell.outside_change_of("Tournament.md", swapped.as_bytes(), read);
     shell.press("ctrl-t");
-    expect_focus(&mut shell, "Enter room");
+    shell.expect_focus("Enter room");
 
     // An action that asks: a typo keeps the field, Escape closes it, Enter applies it.
     let ledger = ledger_file(&mut shell);
@@ -602,6 +591,7 @@ fn quick_actions_amounts_and_values() {
     press_in_view(&mut shell, "Set value: Crowd Favor");
     shell.type_text("7");
     shell.press("enter");
+    shell.expect_focus("Set value: Crowd Favor");
     press_in_view(&mut shell, "Enter room");
     shell.click("1 older result");
     shell.capture("trackers__02b-a-typed-value__1200x800");
@@ -619,6 +609,7 @@ fn quick_actions_amounts_and_values() {
     press_in_view(&mut shell, "Crowd loves it");
     shell.click("Add to Timeline");
     assert_eq!(events(&mut shell), count + 1);
+    shell.expect_focus(Query::under("lookup-panel", "Show event"));
     let undo_add = || Query::under("lookup-panel", "Undo add Crowd loves it");
     shell.expect_no_target("Add to Timeline", "the event is there");
     // The Timeline page takes the event away, brings it back, and takes it away again.
@@ -683,7 +674,7 @@ fn a_notice_from_its_mark_to_done() {
         shell.expect_unclipped(name);
     }
     shell.click("Show notice");
-    expect_focus(&mut shell, "Roll Rival Track");
+    shell.expect_focus("Roll Rival Track");
     shell.capture("trackers__03-trackers-a-notice__960x640");
     // A physical die: a wrong one rolls nothing.
     let field = "Enter a roll for Rival Track";
@@ -718,7 +709,7 @@ fn a_notice_from_its_mark_to_done() {
                 break;
             }
         }
-        expect_focus(&mut shell, name);
+        shell.expect_focus(name);
     }
     shell.scroll_into_view("Roll Rival Track");
     shell.click("Review delete…");
@@ -731,9 +722,10 @@ fn a_notice_from_its_mark_to_done() {
     assert_eq!(shell.due_count(), 1);
     press_in_view(&mut shell, "Done: Bell");
     assert_eq!(shell.due_count(), 0);
+    shell.expect_focus("Find a tracker");
     shell.press("ctrl-t");
     shell.press("ctrl-t");
-    expect_focus(&mut shell, "Find a tracker");
+    shell.expect_focus("Find a tracker");
     shell.click("Undo: Bell done");
     assert_eq!(shell.due_count(), 1);
 
@@ -749,7 +741,7 @@ fn a_notice_from_its_mark_to_done() {
         ["rival_track", "wander_early"].map(|key| rules.table_name(key)) == ["Encounters"; 2]
     });
     shell.click("First due notice");
-    expect_focus(&mut shell, "Roll Encounters (1, 1d6)");
+    shell.expect_focus("Roll Encounters (1, 1d6)");
     press_in_view(&mut shell, "Roll Encounters (2, 1d8)");
     assert!(shell.has_text(|words| words.starts_with("Encounters: ")));
 }
@@ -774,7 +766,7 @@ fn histories_in_the_readers() {
         )],
     );
     press_in_view(&mut shell, "History of Seals");
-    expect_focus(&mut shell, "Seals history");
+    shell.expect_focus("Seals history");
     for words in ["Take seal: Keyring +1", "Take seal: Old Guard +1"] {
         shell.expect_words(words);
     }
@@ -787,7 +779,7 @@ fn histories_in_the_readers() {
     shell.click("Undo delete Take seal: Keyring +1");
     assert_eq!(value(&mut shell, "seals", Some("Keyring")), 1);
     shell.click("id:lookup-back");
-    expect_focus(&mut shell, "History of Seals");
+    shell.expect_focus("History of Seals");
     shell.press("enter");
 
     let long = (0..600).map(|at| {

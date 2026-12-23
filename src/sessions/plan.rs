@@ -369,7 +369,7 @@ impl Rows {
             list.extend(rows.into_iter().enumerate().map(|(nth, row)| Row {
                 name: row.0,
                 what: row.1,
-                key: format!("{id}-{nth}"),
+                key: id.key(nth),
                 id: moves.then(|| id.clone()),
                 item: item.clone(),
                 link: row.2,
@@ -632,7 +632,9 @@ impl SceneDrafts {
 pub enum Reveal {
     /// An event's id, or `Row::key`.
     Row(String),
+    Focus(String),
     Added,
+    AfterRemoval(usize),
 }
 
 /// The view of the open plan. A change of session starts a new one.
@@ -889,7 +891,7 @@ impl Sessions {
         let to = self.added_to_name(self.selected);
         book.record_added(&id, to.as_deref(), runs);
         self.scenes.open = None;
-        self.scenes.reveal = Some(Reveal::Row(id));
+        self.scenes.reveal = Some(Reveal::Focus(id));
     }
 
     pub fn remove_event(&mut self, id: &str, book: &mut Book) {

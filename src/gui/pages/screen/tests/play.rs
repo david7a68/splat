@@ -354,6 +354,12 @@ fn keys_move_between_tiles_and_grids() {
     }
     shell.press("shift-f6 shift-f6");
     shell.expect_tile_focus("fight", "Shift+F6 goes back");
+    for key in ["shift-f10", "menu"] {
+        shell.press(key);
+        shell.expect_unclipped("Remove tab");
+        shell.press("escape");
+        shell.expect_tile_focus("fight", "the menu returns to its tile");
+    }
     for alt in [true, false] {
         hold_alt(&mut shell, alt);
         assert_eq!(

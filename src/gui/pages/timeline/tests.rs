@@ -717,6 +717,7 @@ fn a_journeys_checks() {
     shell.choose_menu(&table, "On the road");
     shell.replace_in("Enter a roll for Day 2", "16");
     shell.press("enter");
+    shell.expect_focus("Enter a roll for Day 3");
     shell.scroll_into_view("Session of this event");
     shell.click_through(&["Session of this event", "No session"]);
     shell.type_in("Assign session", "Crossing");
@@ -1026,10 +1027,7 @@ fn a_journey_crosses_a_day_mark_and_points_to_the_next_one() {
             shell.expect_no_target(due, "the market is done");
             shell.click(upcoming);
             let note = splat::character::stable_id("Tournament.md");
-            crate::gui::pages::trackers::tests::expect_focus(
-                shell,
-                &format!("id:trackers-history-{note}-oath"),
-            );
+            shell.expect_focus(&format!("id:trackers-history-{note}-oath"));
             shell.expect_words("Next on Day 9");
         }
         (road.size.width, rows)

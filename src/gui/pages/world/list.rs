@@ -325,6 +325,7 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    kit::pane_step::home(root.pages.world.list.keys.focus_handle(cx), window, cx);
     let reveal = root.app.world_page.take_reveal(index);
     let page = &root.app.world_page;
     let (layout, search, filter) = (

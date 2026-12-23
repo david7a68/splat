@@ -204,6 +204,7 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    kit::pane_step::home(root.pages.encounters.list.keys.focus_handle(cx), window, cx);
     let sessions = &root.app.sessions;
     let (links, planned) = (|| sessions.links(), sessions.planned());
     let timeline = &root.app.timeline;

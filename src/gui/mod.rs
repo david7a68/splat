@@ -158,6 +158,7 @@ pub struct SplatRoot {
     state_retry: Option<Instant>,
     pub(crate) places: crate::places::Places,
     keyboard: places::Keyboard,
+    dialog_origin: kit::pane_step::Detour<(Option<uuid::Uuid>, Page)>,
     window: Option<WindowPlace>,
     title: String,
     keys_for_note: bool,
@@ -189,6 +190,7 @@ impl SplatRoot {
             state_retry: None,
             places: Default::default(),
             keyboard: Default::default(),
+            dialog_origin: Default::default(),
             window: saved.window,
             title: String::new(),
             keys_for_note: false,
@@ -221,8 +223,10 @@ impl SplatRoot {
         cx: &mut Context<Self>,
     ) -> Vec<gpui::Subscription> {
         let lost = cx.on_focus_lost(window, |root, window, cx| {
-            let keeps = pages::lookup::keeps_lost_focus(root, window, cx)
-                .or_else(|| pages::canvas::board_focus(root));
+            let keeps = kit::pane_step::back(window, cx)
+                .or_else(|| pages::lookup::keeps_lost_focus(root, window, cx))
+                .or_else(|| pages::canvas::board_focus(root))
+                .or_else(|| window.focus_lost_restore_target(cx));
             let to = keeps.unwrap_or_else(|| root.focus.clone());
             kit::menu::take_lost_focus(&to, window, cx);
         });
@@ -367,7 +371,10 @@ impl SplatRoot {
             app.notes_gave_way = false;
             app.sessions.notes_come_back();
         }
-        app.add_tracker_act_to_timeline();
+        if let Some(ticket) = app.add_tracker_act_to_timeline() {
+            let show = kit::acts::control("tracker-events", "Show event", ticket);
+            kit::pane_step::request(show.into(), window, cx);
+        }
         app.route_rolls(ctx);
         let preview = app.number_preview().map(|roll| roll.detail.as_str());
         let run = app.encounters.run().filter(|_| app.page == Page::Run);
@@ -715,6 +722,23 @@ impl SplatRoot {
         let mut area = div()
             .id("page-area")
             .track_focus(&self.focus)
+            // GPUI gives a click on empty space to its nearest focusable parent.
+            // The fight's command area and the Notes input accept that press.
+            .on_any_mouse_down(cx.listener(|root, _, window, cx| {
+                if window.default_prevented() {
+                    return;
+                }
+                let note = pages::sessions::note::page_text(root);
+                if root.app.page == Page::Run
+                    || note.is_some_and(|text| {
+                        (!kit::field::typing(window) || text.focused(window, cx))
+                            && !text.composing(window, cx)
+                    })
+                {
+                    window.focus(&root.focus, cx);
+                }
+                window.prevent_default();
+            }))
             .relative()
             .child(kit::find::page_region())
             .flex_1()
@@ -745,12 +769,16 @@ impl SplatRoot {
         if let Some(preview) = pages::reader::render_preview(self, window, cx) {
             return (preview, false);
         }
-        match self.app.content_page() {
+        let content = match self.app.content_page() {
             None => (self.no_campaign(cx), false),
             Some(Page::Settings) => (self.settings_page(window, cx), true),
             Some(Page::Campaign) => (self.campaign_page(window, cx), true),
             Some(_) => (pages::render_page(self, window, cx), true),
+        };
+        if self.app.page != Page::Run && pages::sessions::note::page_text(self).is_none() {
+            kit::pane_step::settle(&self.focus, window, cx);
         }
+        content
     }
 
     fn add_campaign_in_settings(&mut self, cx: &mut Context<Self>) {
@@ -909,12 +937,11 @@ fn tabbed<const N: usize>(
         PageTab::Settings(_) => "settings-tabs",
     };
     let at = tabs.iter().position(|tab| *tab == shown).unwrap_or(0);
-    let row = kit::Segmented::new(id, tabs.map(PageTab::label), at).on_select(kit::on_edit(
-        cx,
-        move |root: &mut SplatRoot, at: &usize| {
+    let row = kit::Segmented::new(id, tabs.map(PageTab::label), at)
+        .page_home()
+        .on_select(kit::on_edit(cx, move |root: &mut SplatRoot, at: &usize| {
             root.app.open_tab(tabs[*at]);
-        },
-    ));
+        }));
     kit::tabs::scope(v_flex(), id)
         .size_full()
         .child(header)
@@ -1002,6 +1029,13 @@ impl Render for SplatRoot {
         let rail = rail::column(window).render(window.viewport_size().width, rail, window, cx);
         links::saved_name(self, window, cx);
         let dialogs = self.dialogs(window, cx);
+        self.dialog_origin.show(
+            (self.app.campaigns.active_id(), self.app.page),
+            !dialogs.is_empty(),
+            &self.focus,
+            window,
+            cx,
+        );
         pages::world::reader::end_draw(self, window);
         self.listeners(window_surface().id("splat-root"), window, cx)
             .flex()
@@ -1045,13 +1079,6 @@ impl SplatRoot {
                     cx.stop_propagation();
                 }
             })
-            // A press that no control took gives the keyboard to the page.
-            .on_any_mouse_down(cx.listener(|root, _, window, cx| {
-                if !window.default_prevented() {
-                    window.focus(&root.focus, cx);
-                    window.prevent_default();
-                }
-            }))
             // GPUI calls the first key listener of a path once even after an interceptor stopped
             // the key. This empty one takes that call in place of a part's own.
             .capture_key_down(|_, _, _| {})

@@ -21,6 +21,10 @@ pub(crate) struct State {
     pub(crate) search: Option<entries::Search>,
 }
 
+pub(super) fn actions_id(key: &TileKey) -> ElementId {
+    id(key, "tab-actions")
+}
+
 fn id(key: &TileKey, suffix: &str) -> ElementId {
     ElementId::Name(format!("screen-{}-{}-tabs-{suffix}", key.grid, key.tile).into())
 }
@@ -167,7 +171,7 @@ pub(super) fn tab_actions(
     let state = root.pages.screen.tile_if(&key.tile);
     let whole = state.map(|state| whole_tabs(&state.tabs.scroll, tile.tabs.len()));
     let hidden = whole.into_iter().flatten().filter(|whole| !whole).count();
-    let menu_id = id(&key.tile, "tab-actions");
+    let menu_id = actions_id(&key.tile);
     let trigger = id(&key.tile, "tab-actions-button");
     let mut menu = if hidden > 0 {
         let words = match compact {

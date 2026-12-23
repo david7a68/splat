@@ -1393,6 +1393,8 @@ fn library_keys() {
             .expect("the row")
     };
     let (first, second) = (name(&mut shell, 0), name(&mut shell, 1));
+    shell.expect_focus("id:library-scope");
+    shell.click("id:library-search");
     shell.press("down down enter");
     shell.expect_entry_after(&second, "Enter opens the row Down reached");
     shell.capture("library-keys__01-down-and-enter__1200x800");

@@ -197,6 +197,7 @@ pub(crate) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    kit::pane_step::home(root.pages.library.keys.focus_handle(cx), window, cx);
     root.app.library.begin(&root.ctx, &mut root.app.campaigns);
     let width = f32::from(root.page_width(window, cx));
     let index = link_index(root);
