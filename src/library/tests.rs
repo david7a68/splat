@@ -154,6 +154,11 @@ impl Bench {
         self.library.refresh_destination(&root);
     }
 
+    fn choose(&mut self) {
+        let at = self.library.selected().unwrap();
+        self.library.choose(at, &self.campaigns);
+    }
+
     fn undos(&self) -> Vec<&str> {
         let acts = self.library.acts.newest_first();
         acts.filter_map(|act| act.undo.as_deref()).collect()
@@ -851,7 +856,7 @@ fn a_new_entry_and_a_deleted_one_come_back_byte_for_byte() {
     bench.library.reload(&bench.ctx, &bench.campaigns);
     bench.frame();
     bench.open("House/Oath.md");
-    bench.library.delete_entry();
+    assert_eq!(bench.library.delete(bench.at("House/Oath.md")), Ok(()));
     assert!(!file.exists());
     fs::write(&file, "A new file.").unwrap();
     assert!(bench.undo("Undo delete Oath").is_some());
@@ -863,8 +868,8 @@ fn a_new_entry_and_a_deleted_one_come_back_byte_for_byte() {
 
     // The file as the DM saw it, or no delete.
     fs::write(&file, crlf + "Outside.").unwrap();
-    bench.library.delete_entry();
-    assert!(file.exists() && bench.refusal().is_some());
+    assert!(bench.library.delete(bench.at("House/Oath.md")).is_err());
+    assert!(file.exists());
 }
 
 #[test]
@@ -1038,7 +1043,7 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
     let (before, prose) = (read(&file), "\nWe meet on Sunday.\n");
     // What a saved entry needs is required at once.
     bench.open("Ash.md");
-    bench.library.choose_open(&bench.campaigns);
+    bench.choose();
     bench.frame();
     bench.open("Ash.md");
     let needs = vec![note_id(&bench.read("Wolf.md")).unwrap().to_string()].into();
@@ -1064,7 +1069,7 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
     assert_ne!(own, before);
     // An entry of the package is chosen, and the DM wrote a line of their own above it.
     bench.open("Ash.md");
-    bench.library.choose_open(&bench.campaigns);
+    bench.choose();
     let entry = read(&file).replace("  - Only:", "  %% Mine %%\n  - Only:");
     assert!(entry.contains("Mine"));
     let dos = own.replace('\n', "\r\n");
@@ -1073,7 +1078,7 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
         fs::write(&file, before).unwrap();
         bench.frame();
         bench.open("Package.md");
-        bench.library.choose_open(&bench.campaigns);
+        bench.choose();
         assert!(chosen(&bench, bench.module.id));
         fs::write(&file, read(&file) + outside).unwrap();
         assert_eq!(bench.undo("Undo package choice"), None);
@@ -1086,7 +1091,7 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
     fs::write(&file, last).unwrap();
     bench.frame();
     bench.open("Package.md");
-    bench.library.choose_open(&bench.campaigns);
+    bench.choose();
     fs::write(&file, read(&file) + "- [ ] More games\n").unwrap();
     assert_eq!(bench.undo("Undo package choice"), None);
     assert_eq!(read(&file), format!("{last}\n- [ ] More games\n"));
@@ -1102,7 +1107,7 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
     fs::write(&file, before.replace(first, &linked)).unwrap();
     bench.frame();
     bench.open("Package.md");
-    bench.library.choose_open(&bench.campaigns);
+    bench.choose();
     assert!(chosen(&bench, id) && !read(&file).contains(&linked));
     assert_eq!(bench.undo("Undo package choice"), None);
     assert!(read(&file).contains(&format!("\n{rest}\n")));
@@ -1110,7 +1115,7 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
     bench.frame();
     // Create writes nothing when the package has another choice than the page shows.
     bench.open("Package.md");
-    bench.library.choose_open(&bench.campaigns);
+    bench.choose();
     bench.frame();
     fs::write(&file, &before).unwrap();
     bench.library.new_entry.name = "Drake".into();
@@ -1122,7 +1127,7 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
     bench.library.new_entry = NewEntry::default();
     bench.frame();
     bench.open("Ash.md");
-    bench.library.choose_open(&bench.campaigns);
+    bench.choose();
     let campaign = bench.campaign.clone();
     crate::content_workspace::use_in_campaign(&campaign, id, "Test", None).unwrap();
     let whole = read(&file);

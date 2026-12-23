@@ -212,7 +212,7 @@ impl ContentIndex {
             .entries
             .values()
             .chain(catalogue.duplicate_world())
-            .filter(|e| in_index(&e.entry))
+            .filter(|e| is_content(&e.entry))
             .map(|e| {
                 let mut entry = e.entry.clone();
                 let duplicate = claimed.contains_key(&entry.id);

@@ -90,9 +90,10 @@ This reference describes how Splat behaves across pages. The
 - In Library, **Create entry**, **Copy to…**, **Choose for this campaign** and
   **Delete entry** each leave a result with Undo. Undo refuses, with its reason, when a file or
   the campaign's choices changed since. An entry's row copies its link on Ctrl+C, and its menu
-  (Shift+F10 or a right-click) has **Copy link** and **Open in Lookup**.
+  (Shift+F10 or a right-click) has **Copy link** and each act of the entry. After **Delete entry**
+  the next entry of the list opens.
 - A World note or an encounter of the open campaign has **Open in World** or **Open in
-  Encounters**. A creature has **Open in Lookup**, where it stays while you open another one in
+  Encounters**. Each entry has **Open in Lookup**, where it stays while you open another one in
   the Library, so you can read the two side by side. In either place, use **Start fight** or
   **Add to fight** for a creature your campaign can use.
 - In World and Lookup, press a value under the title to change it there, or press the button after

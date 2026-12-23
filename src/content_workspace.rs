@@ -2700,7 +2700,7 @@ impl CopyPlan {
     }
 
     fn check_name(entry: &Entry, name: &str) -> Result<(), CopyRefusal> {
-        if ["package", "campaign", "reference"].contains(&entry.kind.as_str()) {
+        if !crate::lookup::is_content(entry) {
             let why = "Copy a content entry, not an owner manifest or source archive.";
             return Err(why.to_owned().into());
         }

@@ -1043,7 +1043,8 @@ fn title_line(
     let quiet = |key, label| kit::Button::quiet(host.id(key), label).density(read);
     let pinned = host == Host::World || root.app.lookup.reading_section().is_none();
     let pin = host.id("world-pin");
-    let pin = pinned.then(|| crate::gui::pages::screen::placement::pin_button(root, id, pin, cx));
+    let pin =
+        pinned.then(|| crate::gui::pages::screen::placement::pin_button(root, id, None, pin, cx));
     let reader = host.reader(root);
     let facts = reader.title_facts(item, index);
     let logging = reader.log_view(item, index).is_some();
