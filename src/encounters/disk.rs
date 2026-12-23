@@ -53,10 +53,6 @@ pub(super) struct Change {
 }
 
 impl Conflict {
-    pub fn text(&self) -> Option<&str> {
-        self.change.as_ref()?.text.as_deref()
-    }
-
     pub fn file_gone(&self) -> bool {
         self.change
             .as_ref()

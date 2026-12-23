@@ -91,6 +91,24 @@ impl Open {
             || self.group.as_ref().is_some_and(Doc::dirty)
     }
 
+    pub(super) fn all_groups_mut(&mut self) -> impl Iterator<Item = &mut Doc<Team>> {
+        let owned = self.draft.iter_mut().flat_map(|draft| &mut draft.groups);
+        self.group.iter_mut().chain(owned)
+    }
+
+    /// Follow a background read without closing the editor or moving its scroll position.
+    pub(super) fn refresh(&mut self, snapshot: &Snapshot) -> Result<(), String> {
+        let mut result = self
+            .draft
+            .as_mut()
+            .map_or(Ok(()), |draft| draft.doc.refresh(snapshot));
+        // Report the first error and still refresh the other files.
+        for group in self.all_groups_mut() {
+            result = result.and(group.refresh(snapshot));
+        }
+        result
+    }
+
     /// Whether a row uses this creature. `new` does not count while it is as Splat made it.
     pub(super) fn uses(&self, id: Uuid, new: Option<&Row>) -> bool {
         fn uses<M>(doc: &Doc<M>, id: Uuid, new: Option<&Row>) -> bool {
@@ -129,7 +147,7 @@ impl Encounters {
     }
 
     /// The open editor closes: its rolls wait for their notes.
-    fn keep_rolls(&mut self) {
+    pub(super) fn keep_rolls(&mut self) {
         let Some(Snapshot { catalogue, .. }) = &self.snapshot else {
             return;
         };

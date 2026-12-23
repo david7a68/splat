@@ -2234,6 +2234,9 @@ the result below the stepper. An impossible result names the limit in the same p
 conditions and effects, the note, the loot and, in a roster, side, initiative group and starting HP. D&D Beyond
 decides the HP of a player while the encounter syncs. The form says so.
 
+A clean encounter or group follows changes to its file in place. For a changed draft, Overwrite shows and
+saves the draft’s changed parts. The other parts come from the file and appear in the editor after saving.
+
 Each row, group and file owns its last result with its Undo. An edit of the row ends it. Save ends the results
 of the rows. Undo of a discard brings the draft back with them.
 

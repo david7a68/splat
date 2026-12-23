@@ -292,14 +292,25 @@ impl Encounters {
             }
             return;
         }
-        let own = self.open.draft.as_mut().filter(|draft| draft.id == id);
-        let kept = match own {
-            Some(draft) => draft.keep_mine(),
-            None => self.group_mut(id).is_some_and(Doc::keep_mine),
-        };
-        if kept {
-            self.save();
+        self.keep_rolls();
+        let kept = self.keep_mine(id);
+        self.take_rolls();
+        match kept {
+            Ok(true) => {
+                self.save();
+            }
+            Ok(false) => {}
+            Err(why) => self.open.saved = Some(Err(why)),
         }
+    }
+
+    fn keep_mine(&mut self, id: Uuid) -> Result<bool, String> {
+        let links = &self.snapshot.as_ref().ok_or(STILL_READING)?.group_links;
+        if let Some(draft) = self.open.draft.as_mut().filter(|draft| draft.id == id) {
+            return draft.keep_mine(links);
+        }
+        let group = self.open.all_groups_mut().find(|group| group.id == id);
+        group.map_or(Ok(false), |group| group.keep_mine(links))
     }
 
     /// Read one group of the open encounter again. The other edits stay.

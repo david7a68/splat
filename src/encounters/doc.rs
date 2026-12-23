@@ -294,11 +294,18 @@ pub trait Kind: Clone + PartialEq {
     const FIELD: &'static str;
     #[doc(hidden)]
     fn setup(form: &Form<Self>) -> Result<Value, serde_yaml_ng::Error>;
+    #[doc(hidden)]
+    fn read(entry: &Entry, text: String) -> Result<Doc<Self>, String>;
 }
 
 impl Kind for Plan {
     const WHAT: &'static str = "encounter";
     const FIELD: &'static str = "splat_encounter";
+    fn read(entry: &Entry, text: String) -> Result<Doc<Self>, String> {
+        let setup = setup_of(entry, Self::FIELD)?;
+        let prose = list_formats::prose(entry);
+        Ok(Doc::of_plan(entry.id, text, &entry.name, setup, &prose))
+    }
     fn setup(form: &Form<Self>) -> Result<Value, serde_yaml_ng::Error> {
         serde_yaml_ng::to_value(Setup {
             roster: form.rows.clone(),
@@ -311,6 +318,11 @@ impl Kind for Plan {
 impl Kind for Team {
     const WHAT: &'static str = "group";
     const FIELD: &'static str = "splat_encounter_group";
+    fn read(entry: &Entry, text: String) -> Result<Doc<Self>, String> {
+        let setup = setup_of(entry, Self::FIELD)?;
+        let notes = list_formats::prose(entry);
+        Ok(Doc::of_group(entry.id, text, &entry.name, setup, &notes))
+    }
     fn setup(form: &Form<Self>) -> Result<Value, serde_yaml_ng::Error> {
         serde_yaml_ng::to_value(GroupSetup {
             team: form.more.clone(),
@@ -404,6 +416,13 @@ impl<M: Kind> Doc<M> {
         }
     }
 
+    fn from_file(entry: &Entry, text: String) -> Result<Self, String> {
+        let mut doc = M::read(entry, text.clone())?;
+        doc.path.clone_from(&entry.path);
+        doc.baseline = Some(text);
+        Ok(doc)
+    }
+
     pub fn dirty(&self) -> bool {
         self.baseline.is_none()
             || self.now != self.saved
@@ -461,7 +480,7 @@ impl<M: Kind> Doc<M> {
     }
 
     pub(super) fn text(&self, snapshot: &Snapshot) -> Result<String, String> {
-        let mut source = self.disk.text().unwrap_or(&self.source).to_owned();
+        let mut source = self.source.clone();
         if self.notes.as_str() != self.saved_notes || self.now.loot != self.saved.loot {
             let prose = if self.loot_owned {
                 &loot::with(&self.notes, &self.now.loot, self.loot_before.as_deref())
@@ -518,24 +537,84 @@ impl<M: Kind> Doc<M> {
 
     pub(super) fn disk_view(&self, snapshot: &Snapshot) -> Option<DiskView> {
         self.disk.change.as_ref()?;
+        let mut proposed = self.clone();
+        let _ = proposed.keep_mine(&snapshot.group_links);
         self.disk.view(
-            &self.text(snapshot).unwrap_or_default(),
+            &proposed.text(snapshot).unwrap_or_default(),
             (M::WHAT, &self.now.name),
         )
     }
 
-    /// Keep the draft: the next save replaces the file as it is now.
-    pub(super) fn keep_mine(&mut self) -> bool {
-        let Some(change) = self.disk.accept() else {
-            return false;
-        };
-        self.path = change.path;
-        if let Some(text) = &change.text {
-            self.source.clone_from(text);
-            self.parsed.take();
+    /// Read exactly the version on which the next edit will be based. Only the parts
+    /// changed in this draft replace the file when the DM confirms Overwrite.
+    fn take_source(
+        &mut self,
+        path: &str,
+        text: &str,
+        links: &content::formats::Readable,
+    ) -> Result<(), String> {
+        let mut entry = Entry::parse(path, text)?;
+        if entry.id != self.id || entry.kind != M::FIELD.trim_start_matches("splat_") {
+            return Err(format!("{path} holds another note now."));
         }
-        self.baseline = change.text;
-        true
+        if entry.kind == "encounter_group" {
+            list_formats::resolve(&mut entry, links, "");
+        }
+        let mut fresh = Self::from_file(&entry, text.to_owned())?;
+        if self.now.rows != self.saved.rows || self.half_typed().is_some() {
+            fresh.now.rows = std::mem::take(&mut self.now.rows);
+        } else if entry.kind == "encounter_group" {
+            // Group keys live only in the editor. Keep the open form on its row.
+            for (old, row) in self.now.rows.iter().zip(&mut fresh.now.rows) {
+                if old.creature == row.creature {
+                    row.key.clone_from(&old.key);
+                }
+            }
+            fresh.saved.rows.clone_from(&fresh.now.rows);
+        }
+        if self.now.more != self.saved.more {
+            fresh.now.more.clone_from(&self.now.more);
+        }
+        if self.now.name != self.saved.name {
+            fresh.now.name.clone_from(&self.now.name);
+        }
+        if self.notes.as_str() != self.saved_notes || self.notes.as_str() == fresh.saved_notes {
+            std::mem::swap(&mut fresh.notes, &mut self.notes);
+        }
+        if self.now.loot != self.saved.loot {
+            fresh.now.loot = std::mem::take(&mut self.now.loot);
+            fresh.loot_owned = self.loot_owned;
+        }
+        fresh.key = self.key;
+        fresh.typed = std::mem::take(&mut self.typed);
+        fresh.disk = std::mem::take(&mut self.disk);
+        *self = fresh;
+        Ok(())
+    }
+
+    pub(super) fn refresh(&mut self, snapshot: &Snapshot) -> Result<(), String> {
+        if !self.dirty()
+            && self.disk.change.is_none()
+            && let Some((path, text)) = snapshot.own_file(self.id)
+            && (self.path != path || self.source != text)
+        {
+            self.take_source(path, &text, &snapshot.group_links)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn keep_mine(&mut self, links: &content::formats::Readable) -> Result<bool, String> {
+        let Some(change) = self.disk.change.clone() else {
+            return Ok(false);
+        };
+        if let Some(text) = change.text {
+            self.take_source(&change.path, &text, links)?;
+        } else {
+            self.path = change.path;
+            self.baseline = None;
+        }
+        self.disk.accept();
+        Ok(true)
     }
 
     pub(super) fn change(
@@ -596,8 +675,8 @@ impl std::ops::DerefMut for Encounter {
     }
 }
 
-impl Encounter {
-    fn of(id: Uuid, source: String, name: &str, setup: Setup, prose: &str) -> Self {
+impl Doc<Plan> {
+    fn of_plan(id: Uuid, source: String, name: &str, setup: Setup, prose: &str) -> Self {
         let (notes, lines, owned) = notes_and_loot(prose);
         let form = Form {
             name: name.into(),
@@ -609,11 +688,17 @@ impl Encounter {
         let mut doc = Doc::new(id, source, form, &notes);
         doc.loot_owned = owned;
         doc.loot_before = loot::heading_after(prose);
+        doc
+    }
+}
+
+impl Encounter {
+    fn with_doc(doc: Doc<Plan>) -> Self {
         Self {
-            doc,
             groups: Vec::new(),
             deleted: Vec::new(),
-            groups_read: true,
+            groups_read: doc.baseline.is_none(),
+            doc,
             add_to: None,
             group_faults: Vec::new(),
         }
@@ -629,7 +714,7 @@ impl Encounter {
             plan: Plan::default(),
             extra: Mapping::new(),
         };
-        Self::of(id, source, "New encounter", setup, "")
+        Self::with_doc(Doc::of_plan(id, source, "New encounter", setup, ""))
     }
 
     /// A new encounter with the party in its roster.
@@ -643,13 +728,7 @@ impl Encounter {
 
     pub(super) fn open(root: &std::path::Path, path: &str) -> Result<Self, String> {
         let (text, entry) = read_note(root, path, "encounter")?;
-        let setup = setup_of(&entry, Plan::FIELD)?;
-        let prose = list_formats::prose(&entry);
-        let mut open = Self::of(entry.id, text.clone(), &entry.name, setup, &prose);
-        open.path = path.into();
-        open.baseline = Some(text);
-        open.groups_read = false;
-        Ok(open)
+        Doc::from_file(&entry, text).map(Self::with_doc)
     }
 
     pub fn loot_owned(&self) -> bool {
@@ -741,12 +820,7 @@ impl Doc<Team> {
             }
             list_formats::resolve(&mut entry, &snapshot.group_links, "");
         }
-        let setup = setup_of(&entry, Team::FIELD)?;
-        let notes = list_formats::prose(&entry);
-        let mut group = Self::of_group(entry.id, text.clone(), &entry.name, setup, &notes);
-        group.path = path.into();
-        group.baseline = Some(text);
-        Ok(group)
+        Self::from_file(&entry, text)
     }
 
     /// The members the table does not hold, because their line does not parse.

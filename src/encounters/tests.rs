@@ -281,6 +281,19 @@ fn a_save_keeps_every_word_that_splat_does_not_own() {
     }
     desk.open(ARENA);
     assert_eq!(desk.page.hostility(Table::Roster, "rivals"), Some(false));
+
+    // Overwrite only the notes. The outside roster and loot remain editable.
+    desk.draft().notes.loaded("My new notes.");
+    let outside = saved.replace("| 3 |", "| 4 |") + "\n## Loot\n\n- A ruby\n";
+    desk.write(ARENA, &outside);
+    desk.page.save();
+    desk.page.disk_choice(id, true);
+    let draft = desk.draft();
+    assert_eq!(
+        (draft.rows[0].number(), draft.loot.as_slice(), draft.dirty()),
+        (4, ["A ruby".to_owned()].as_slice(), false),
+        "the editor keeps the outside count and loot"
+    );
 }
 
 #[test]

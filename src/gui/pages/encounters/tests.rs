@@ -2134,6 +2134,30 @@ fn a_changed_file_shows_the_draft_beside_it() {
     assert!(shell.encounter_disk().is_none());
     assert!(!shell.encounter_dirty(), "Overwrite saved the draft");
     assert!(std::fs::read_to_string(&path).unwrap().contains(" again"));
+    let append = |shell: &mut Shell, words: &str| {
+        shell.click("Read-aloud and notes");
+        shell.press("ctrl-end");
+        shell.type_text(words);
+        shell.press("ctrl-s");
+        shell.settle();
+        std::fs::read_to_string(&path).unwrap()
+    };
+    shell.capture("encounter-conflict__01-overwritten__1200x800");
+    let saved = append(&mut shell, " My next line.");
+    assert!(
+        saved.contains("An outside edit. My next line."),
+        "the next save keeps outside words"
+    );
+    let changed = saved.replace("My next line.", "New from disk.");
+    splat_campaign::file_batch::outside::write(&path, changed.as_bytes()).unwrap();
+    shell.focus_window_again();
+    shell.settle();
+    shell.capture("encounter-conflict__02-clean-reload__1200x800");
+    let saved = append(&mut shell, " More.");
+    assert!(
+        saved.contains("New from disk. More."),
+        "the clean editor follows the file"
+    );
 }
 
 /// A roster creature's file is deleted outside Splat after the last read. Start and Save read
