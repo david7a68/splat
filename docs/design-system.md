@@ -866,8 +866,9 @@ A link to an object, and a row of a search result, shows a card with the object'
   the page's room (`page_keeps`).
 - Lookup, Trackers and Notes use one saved splitter width. A menu or dialog takes Escape
   first. Give the active field on the page its own Escape before closing a side panel.
-  The form of a note answers Escape and Ctrl+S before every panel, from each control of the pane that has the
-  keyboard (`keyboard_form` in `src/gui/pages/world/reader.rs`).
+  In the reader of a note, Escape ends the edit that has the keyboard (the text, the Log line), then closes the
+  form around it, then the panel. Ctrl+S saves the text there, or saves and closes the form. Both keys ask
+  `keyboard` in `src/gui/pages/world/reader.rs` where the keyboard is.
   The Encounters editors give Lookup a smaller default when it shares the page with creature search.
 - A pane that can hold an action at its text edge keeps a gutter at least `L` wide, so the target never
   reaches a column splitter.
@@ -2017,7 +2018,8 @@ While the DM types, the field saves after two idle seconds or ten seconds from t
 timer saves a Status, because it also writes a Log line. The change has an Undo, so the field has no Save
 button. **Edit text fields** opens every text value under the line, with one **Done**. Done and Enter in a field
 close this form. Ctrl+S and Escape close it from each control of the pane, and the keyboard goes back to
-**Add field**. The form in another pane stays open.
+**Add field**. In the text of the note, Ctrl+S saves the text and the first Escape leaves it. The form in
+another pane stays open.
 
 Words that cannot be saved stay in the field. The reason stands under the line, with **Discard**, which has an
 Undo, and **Save**. This is so for a relationship without a link, a failed write and words that came back after

@@ -173,6 +173,13 @@ impl Host {
         keys.find_map(|key| InlineField::of_key(key))
     }
 
+    /// Where the keyboard waits in the pane while no control there has it.
+    fn rest(self, root: &SplatRoot) -> gpui::FocusHandle {
+        let panel = root.pages.lookup.panel_focus.as_ref();
+        let panel = panel.filter(|_| self == Host::Lookup);
+        panel.unwrap_or(&root.focus).clone()
+    }
+
     pub(crate) fn jump(self, root: &mut SplatRoot) -> &mut Jump {
         match self {
             Host::World => &mut root.pages.world.jump,
@@ -286,14 +293,20 @@ impl Jump {
     }
 }
 
-/// The note whose open form Escape and Ctrl+S act on: the one in the pane that has the keyboard,
-/// from each control of that pane. The field is the one that the keyboard is in, or whose message
-/// it is in. Another field with its own Escape, such as the Log line, answers for itself.
-fn keyboard_form(
-    root: &mut SplatRoot,
-    window: &Window,
-    cx: &gpui::App,
-) -> Option<(Host, Option<InlineField>)> {
+/// What has the keyboard in the reader of a note.
+enum Keyboard {
+    /// A value of the note, or the message of that value.
+    Field(InlineField),
+    /// The text of the note, in this campaign.
+    Text(Uuid, Uuid),
+    /// Another field with its own Escape, such as the Log line.
+    Own,
+    /// No edit, but a form is open around it.
+    Form,
+}
+
+/// The one answer for Escape and Ctrl+S: the edit in the pane that has the keyboard.
+fn keyboard(root: &mut SplatRoot, window: &Window, cx: &gpui::App) -> Option<(Host, Keyboard)> {
     use super::super::lookup;
     let (host, note) = if lookup::has_keyboard(root, window, cx) {
         (Host::Lookup, lookup::reading(root)?)
@@ -302,42 +315,55 @@ fn keyboard_form(
     } else {
         return None;
     };
-    let field = host.focused_field(window);
+    let text = host.jump(root).writing(window, cx);
     let reader = host.reader(root);
-    let form = reader.form || reader.picker.is_some();
-    let open = field.is_some() || form && !kit::field::has_own_escape(window);
-    (open && reader.showing() == Some(note)).then_some((host, field))
+    let edit = if let Some((campaign, note)) = text {
+        Keyboard::Text(campaign, note)
+    } else if let Some(field) = host.focused_field(window) {
+        Keyboard::Field(field)
+    } else if kit::field::has_own_escape(window) {
+        Keyboard::Own
+    } else if reader.form || reader.picker.is_some() {
+        Keyboard::Form
+    } else {
+        return None;
+    };
+    (reader.showing() == Some(note)).then_some((host, edit))
 }
 
-/// Escape on the form of the pane with the keyboard. It comes before the page and the side panels.
-pub(crate) fn form_escape_key(
+/// Escape in the reader with the keyboard, before the page and the side panels: the edit ends,
+/// then the form around it. `Some(false)` leaves the key to the edit itself.
+pub(crate) fn escape_key(
     root: &mut SplatRoot,
     window: &mut Window,
     cx: &mut gpui::App,
-) -> bool {
-    let Some((host, field)) = keyboard_form(root, window, cx) else {
-        return false;
-    };
+) -> Option<bool> {
+    let (host, edit) = keyboard(root, window, cx)?;
     let reader = host.reader(root);
-    if let Some(field) = field {
-        reader.leave_field(field);
-        window.focus(&root.focus, cx);
-    } else {
-        reader.escape();
+    match edit {
+        Keyboard::Text(..) | Keyboard::Own => return Some(false),
+        Keyboard::Field(field) => {
+            reader.leave_field(field);
+            window.focus(&host.rest(root), cx);
+        }
+        Keyboard::Form => {
+            reader.escape();
+        }
     }
     settle_shown(root, host);
-    true
+    Some(true)
 }
 
-/// Ctrl+S on the same form as Escape.
-pub(crate) fn form_save_key(root: &mut SplatRoot, window: &Window, cx: &gpui::App) -> bool {
-    let Some((host, field)) = keyboard_form(root, window, cx) else {
+/// Ctrl+S on the same edit as Escape.
+pub(crate) fn save_key(root: &mut SplatRoot, window: &Window, cx: &gpui::App) -> bool {
+    let Some((host, edit)) = keyboard(root, window, cx) else {
         return false;
     };
-    let reader = host.reader(root);
-    match field {
-        Some(field) => reader.finish_field(field),
-        None => reader.save_form(None),
+    match edit {
+        Keyboard::Text(campaign, note) => root.app.world_notes.texts().save_now(campaign, note),
+        Keyboard::Own => return false,
+        Keyboard::Field(field) => host.reader(root).finish_field(field),
+        Keyboard::Form => host.reader(root).save_form(None),
     }
     settle_shown(root, host);
     true
@@ -367,21 +393,6 @@ pub(crate) fn lookup_save_key(root: &mut SplatRoot, window: &Window) -> bool {
         lookup.save_generated(&mut root.app.world_page.files);
     }
     here
-}
-
-pub(crate) fn text_save_key(root: &mut SplatRoot, window: &Window, cx: &gpui::App) -> bool {
-    let on_page = root.app.page == crate::Page::World;
-    for host in [Host::Lookup, Host::World] {
-        let visible = match host {
-            Host::Lookup => root.app.lookup.drawn(),
-            Host::World => on_page,
-        };
-        if visible && let Some((campaign, id)) = host.jump(root).writing(window, cx) {
-            root.app.world_notes.texts().save_now(campaign, id);
-            return true;
-        }
-    }
-    false
 }
 
 pub(crate) fn ask_link_heading(root: &mut SplatRoot, host: Host, id: Uuid) {
@@ -548,7 +559,7 @@ pub(crate) fn render_reader(
     let reader = host.reader(root);
     let field_open = reader.types();
     let form_open = reader.form || field_open;
-    let page = root.focus.clone();
+    let page = host.rest(root);
     let owner = (campaign.id, id);
     let jump = host.jump(root);
     jump.log_origin
@@ -912,7 +923,7 @@ fn text_editor(
         move |root: &mut SplatRoot, event: &gpui::KeyDownEvent, window, cx| {
             let key = &event.keystroke;
             if !selected && key.key == "escape" && !key.modifiers.modified() {
-                window.focus(&root.focus, cx);
+                window.focus(&host.rest(root), cx);
                 cx.stop_propagation();
                 cx.notify();
             }
@@ -1134,7 +1145,7 @@ fn log_field(
         if reader.showing() == Some(id) {
             reader.save_log();
             host.settle(root, index);
-            window.focus(&root.focus, cx);
+            window.focus(&host.rest(root), cx);
         }
     });
     // Escape closes an empty line only: the words stay.
@@ -1143,7 +1154,7 @@ fn log_field(
         if empty_line {
             host.reader(root).discard_log();
         }
-        window.focus(&root.focus, cx);
+        window.focus(&host.rest(root), cx);
     });
     let discard = on_note(cx, host, id, |reader, _| reader.discard_log());
     let cancel = if empty_line {

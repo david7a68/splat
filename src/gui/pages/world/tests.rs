@@ -1272,7 +1272,8 @@ fn world_fields_are_written_in_place() {
     }
 }
 
-/// Escape and Ctrl+S act on the form of the pane with the keyboard, from each of its controls.
+/// Escape and Ctrl+S act on the edit that has the keyboard, then on the form around it: key x place
+/// x pane.
 #[test]
 fn the_pane_with_the_keyboard_answers_its_keys() {
     let window = size(px(1920.0), px(1080.0));
@@ -1300,25 +1301,45 @@ fn the_pane_with_the_keyboard_answers_its_keys() {
     let forms = |shell: &mut Shell| {
         shell.read_app(|app| [app.world_page.reader.form, app.lookup.reader.form])
     };
+    let open_form = |shell: &mut Shell, host: usize| {
+        shell.click(Query::under(notes[host].1, "Add field"));
+        shell.click(Query::menu("Edit text fields"));
+    };
+    let close_forms = |shell: &mut Shell| {
+        shell.update_and_notify(|root| {
+            root.app.world_page.reader.save_form(None);
+            root.app.lookup.reader.save_form(None);
+        });
+        shell.settle();
+    };
     // The panes with an open form, the pane with the keyboard, and Notes beside World.
     let hosts = [
         (&[0][..], 0, false),
         (&[0], 0, true),
+        (&[0], 1, false),
+        (&[1], 0, false),
         (&[1], 1, false),
         (&[0, 1], 0, false),
         (&[0, 1], 1, false),
     ];
-    // The control with the keyboard, how it gets there, and whether the keys close the form there.
-    // A menu and a picker close alone, and Ctrl+S waits for them.
-    let controls = [
-        ("a field", true),
-        ("Done", true),
-        ("a menu row", false),
-        ("a picker", false),
+    // The place of the keyboard, the keys, and whether they close the form there. A menu and a
+    // picker close alone, and Ctrl+S waits for them. Words end before the form around them.
+    let places = [
+        ("a field", "escape", true),
+        ("a field", "ctrl-s", true),
+        ("Done", "escape", true),
+        ("Done", "ctrl-s", true),
+        ("a menu row", "ctrl-s escape", false),
+        ("a picker", "ctrl-s escape", false),
+        ("the text", "ctrl-s", false),
+        ("the text", "escape", false),
+        ("the text", "escape escape", true),
+        ("the Log line", "escape", false),
+        ("the Log line", "escape escape", true),
     ];
     let mut turn = 0;
     for (open, here, beside) in hosts {
-        let looks = open.contains(&1);
+        let looks = open.contains(&1) || here == 1;
         if shell.notes_open() != beside {
             shell.press("ctrl-j");
         }
@@ -1326,78 +1347,122 @@ fn the_pane_with_the_keyboard_answers_its_keys() {
             true => root.app.lookup.open_id(notes[1].2),
             false => root.app.lookup.close(),
         });
-        for (control, closes) in controls {
-            let keys: &[&str] = match closes {
-                true => &["escape", "ctrl-s"],
-                false => &["ctrl-s escape"],
-            };
-            for &key in keys {
-                turn += 1;
-                let case = format!("{open:?} {here} notes={beside} {control} {key}");
-                let (file, pane, _) = &notes[here];
-                let at = |name: &'static str| Query::under(*pane, name);
-                // The keyboard ends on Done, so no form takes it back to words of the other one.
-                for &host in open {
-                    shell.click(Query::under(notes[host].1, "Add field"));
-                    shell.click(Query::menu("Edit text fields"));
-                    shell.click(Query::under(notes[host].1, "Portrait"));
+        for (place, key, closes) in places {
+            let form = open.contains(&here);
+            if !form && (closes || place != "the text") {
+                continue;
+            }
+            turn += 1;
+            let case = format!("{open:?} {here} notes={beside} {place} {key}");
+            let (file, pane, _) = &notes[here];
+            let at = |name: &'static str| Query::under(*pane, name);
+            // The keyboard starts on the page and ends on Done, so no form takes it back to words.
+            shell.update(|root, window, cx| window.focus(&root.focus, cx));
+            for &host in open {
+                open_form(shell, host);
+                shell.click(Query::under(notes[host].1, "Portrait"));
+                shell.press("tab");
+            }
+            let words = format!("Boatman {turn}");
+            if form {
+                shell.replace_in(at("Occupation"), &words);
+            }
+            let text = format!(" Rope {turn}.");
+            let menu = matches!(place, "a menu row" | "a picker");
+            match place {
+                "a field" => {}
+                "Done" => {
+                    shell.click(at("Portrait"));
                     shell.press("tab");
                 }
-                let words = format!("Boatman {turn}");
-                shell.replace_in(at("Occupation"), &words);
-                match control {
-                    "a field" => {}
-                    "Done" => {
-                        shell.click(at("Portrait"));
-                        shell.press("tab");
-                    }
-                    _ => {
-                        shell.click(at("Change Member of"));
-                        shell.press("down");
-                    }
+                "the text" => {
+                    shell.click(at("Text"));
+                    shell.press("ctrl-end");
+                    shell.type_text(&text);
                 }
-                if control == "a picker" {
-                    shell.click(Query::menu("Add another…"));
-                    shell.expect_unclipped("Find an organization");
+                "the Log line" => {
+                    shell.click(at("Add to Log"));
+                    shell.type_text(&text);
                 }
-                shell.press(key);
-                shell.settle();
-                let mut left = [0, 1].map(|host| open.contains(&host));
-                left[here] &= !closes;
-                assert_eq!(forms(shell), left, "the open forms: {case}");
-                assert!(read_note(file).contains(&words), "the file: {case}");
-                assert_eq!(shell.lookup_open(), looks, "Lookup: {case}");
-                assert_eq!(shell.notes_open(), beside, "Notes: {case}");
-                if key.ends_with("escape") {
-                    // Enter acts on the control that has the keyboard now.
-                    shell.press("enter");
-                    let row = match closes {
-                        true => "Edit text fields",
-                        false => "Add another…",
-                    };
-                    shell.expect_unclipped(Query::menu(row));
-                    shell.press("enter");
-                    shell.settle();
-                    let picks = shell.read_app(|app| {
-                        [&app.world_page.reader, &app.lookup.reader]
-                            .map(|reader| reader.picker.is_some())
-                    });
-                    match closes {
-                        true => assert!(forms(shell)[here], "the keyboard: {case}"),
-                        false => assert!(picks[here], "the keyboard: {case}"),
-                    }
+                _ => {
+                    shell.click(at("Change Member of"));
+                    shell.press("down");
                 }
-                if !closes {
-                    shell.press("escape");
-                }
-                shell.update_and_notify(|root| {
-                    root.app.world_page.reader.save_form(None);
-                    root.app.lookup.reader.save_form(None);
-                });
-                shell.settle();
             }
+            if place == "a picker" {
+                shell.click(Query::menu("Add another…"));
+                shell.expect_unclipped("Find an organization");
+            }
+            shell.press(key);
+            shell.settle();
+            let mut left = [0, 1].map(|host| open.contains(&host));
+            left[here] &= !closes;
+            assert_eq!(forms(shell), left, "the open forms: {case}");
+            assert!(
+                !form || read_note(file).contains(&words),
+                "the file: {case}"
+            );
+            assert_eq!(shell.lookup_open(), looks, "Lookup: {case}");
+            assert_eq!(shell.notes_open(), beside, "Notes: {case}");
+            if place == "the text" {
+                let writes = shell.update(|root, window, cx| {
+                    let jumps = [&root.pages.world.jump, &root.pages.lookup.jump];
+                    jumps[here].writing(window, cx).is_some()
+                });
+                assert_eq!(writes, key == "ctrl-s", "the keyboard: {case}");
+                assert!(
+                    !writes || read_note(file).contains(&text),
+                    "the text: {case}"
+                );
+            } else if place == "the Log line" {
+                shell.click(at("Discard Log line"));
+            } else if key.ends_with("escape") {
+                // Enter acts on the control that has the keyboard now.
+                shell.press("enter");
+                shell.expect_unclipped(Query::menu(match closes {
+                    true => "Edit text fields",
+                    false => "Add another…",
+                }));
+                shell.press("enter");
+                shell.settle();
+                let picks = shell.read_app(|app| {
+                    [&app.world_page.reader, &app.lookup.reader]
+                        .map(|reader| reader.picker.is_some())
+                });
+                match closes {
+                    true => assert!(forms(shell)[here], "the keyboard: {case}"),
+                    false => assert!(picks[here], "the keyboard: {case}"),
+                }
+            }
+            if menu {
+                shell.press("escape");
+            }
+            close_forms(shell);
         }
     }
+    // A form that is not in view, or beside a session note, gets neither key.
+    shell.update_and_notify(|root| root.app.lookup.close());
+    open_form(shell, 0);
+    shell.click("Canvases");
+    shell.press("ctrl-s escape");
+    assert_eq!(forms(shell), [true, false], "a canvas hides the note");
+    close_forms(shell);
+    shell.click("Session");
+    crate::gui::pages::sessions::tests::new_session(shell, "Ferry");
+    shell.update_and_notify(|root| root.app.lookup.open_id(notes[1].2));
+    open_form(shell, 1);
+    shell.click("Note text");
+    shell.press("ctrl-end");
+    shell.type_text("The rope holds.");
+    shell.press("ctrl-s");
+    let session = crate::gui::pages::sessions::tests::session_file(shell);
+    assert!(read_note(session).contains("The rope holds."));
+    shell.press("escape");
+    assert_eq!(
+        forms(shell),
+        [false, true],
+        "the session note has the keyboard"
+    );
 }
 
 /// Who this is and what they want stand at the top, and a value changes in its place.

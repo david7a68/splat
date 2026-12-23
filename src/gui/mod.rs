@@ -610,15 +610,11 @@ impl SplatRoot {
             return;
         }
         self.pages.save = pages::save::Focus::read(self, window, cx);
-        if pages::world::reader::form_save_key(self, window, cx) {
-            cx.notify();
-            return;
-        }
         if matches!(self.pages.save, pages::save::Focus::SessionNote) {
             self.app.sessions.gv_save_note();
         } else if !pages::screen::save_key(self, window, cx)
             && !pages::canvas::save_key(self, window, cx)
-            && !pages::world::reader::text_save_key(self, window, cx)
+            && !pages::world::reader::save_key(self, window, cx)
             && !pages::world::reader::lookup_save_key(self, window)
             && self.pages.save.on_page()
         {
@@ -646,9 +642,9 @@ impl SplatRoot {
         if left == Some(false) {
             return false;
         }
-        if pages::world::reader::form_escape_key(self, window, cx) {
+        if let Some(took) = pages::world::reader::escape_key(self, window, cx) {
             cx.notify();
-            return true;
+            return took;
         }
         if left.is_none() && self.page_field_beside_panel(window, cx) {
             return false;
