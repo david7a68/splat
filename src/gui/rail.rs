@@ -66,7 +66,7 @@ pub fn render(
         NavItem::new(id, page.icon(), page.name())
             .when_some(keys::page_hint(page), NavItem::hint)
             .selected(page == shown)
-            .on_click(go(cx, move |_| page))
+            .on_click(go(cx, move |root| root.asked(page)))
     });
     let nav: Vec<_> = nav.collect();
     let changes = root.app.campaign_content.review.available();
@@ -130,7 +130,7 @@ fn switcher(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) 
         .placeholder(label)
         .small()
         .blocked(lock.clone())
-        .on_select(cx.listener(|root, id: &Option<uuid::Uuid>, _, cx| {
+        .on_select(cx.listener(|root, id: &Option<uuid::Uuid>, window, cx| {
             let campaigns = &root.app.campaigns;
             let known = |id| campaigns.all().iter().any(|campaign| campaign.id == id);
             if *id != campaigns.active_id()
@@ -139,6 +139,9 @@ fn switcher(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) 
                 && root.can_leave_campaign()
             {
                 root.app.campaigns.choose(*id);
+                if root.app.campaigns.active_id() == *id {
+                    window.focus(&root.focus, cx);
+                }
             }
             cx.notify();
         }));

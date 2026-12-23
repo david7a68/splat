@@ -92,9 +92,9 @@ pub fn matching_passage(event: &Event, needle: &str) -> Option<(DetailReveal, St
         return None;
     }
     passages(event).find_map(|(field, text)| {
-        let (at, line) = crate::sessions::folder_read::matching_passage(text, needle, 7)?;
+        let (hit, line) = crate::sessions::folder_read::excerpt(text, needle)?;
         let field = match field {
-            DetailReveal::Notes(_) => DetailReveal::Notes(at),
+            DetailReveal::Notes(_) => DetailReveal::Notes(hit.start),
             other => other,
         };
         Some((field, line))
@@ -629,8 +629,12 @@ mod tests {
         let mut book = story();
         let mut page = TimelinePage::default();
         let road = book.events()[1].id.clone();
+        let reeds = "\nAsk [him](World/Reeds.md) and [[Reeds]].";
+        book.edit_event(&road, |event| event.notes.push_str(reeds));
+        let named = book.events()[1].notes.rfind("Reeds").unwrap();
         for (search, target) in [
             ("toll", Some(DetailReveal::Notes(11))),
+            ("reeds", Some(DetailReveal::Notes(named))),
             ("wolf", Some(DetailReveal::Check(0))),
             ("old road", None),
         ] {

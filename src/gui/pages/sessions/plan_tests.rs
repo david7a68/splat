@@ -243,7 +243,7 @@ fn plan_add_reveals_its_row() {
     assert!(!rules.is_empty() && rules.iter().all(|rule| rule.right() == note.right()));
     // The Scene field is whole under the full list.
     shell.click("Add a scene");
-    for part in ["id:plan-scene-field", "Link a note", "id:plan-scene-add"] {
+    for part in [SCENE_FIELD, "Link a note", "id:plan-scene-add"] {
         shell.expect_unclipped(part);
     }
     shell.click("id:plan-scene-cancel");
@@ -731,7 +731,9 @@ fn plan_scene_field() {
     // The disclosure keeps the keyboard through both moves.
     shell.press("space");
     shell.expect_no_target("Add a fight", "Space closes Events");
-    shell.press("space tab tab enter");
+    shell.press("space tab");
+    shell.expect_focus("Add a fight");
+    shell.press("enter");
     shell.expect_bounds("New encounter", "the Fight menu");
     shell.press("escape");
     shell.click("Add a scene");
@@ -754,7 +756,7 @@ fn plan_scene_field() {
     }
     shell.type_in("Add a scene", "The bridge");
     shell.update_and_notify(move |root| root.app.sessions.select(Some(first)));
-    shell.click("id:plan-scene-field");
+    shell.click(SCENE_FIELD);
     shell.press("ctrl-z");
     let words = |shell: &mut Shell| {
         let own = |(_, words): (_, &str)| words.to_owned();
@@ -772,7 +774,7 @@ fn plan_scene_field() {
     shell.click_through(&["Add a scene", "Rest", "Plan short rest"]);
     assert!(note_words(shell).contains("- [ ] Short rest"));
     assert_eq!(words(shell).as_deref(), Some("Meet the ferryman"));
-    shell.click("Templates");
+    shell.click_through(&["id:session-actions-button", "Templates"]);
     assert!(!shell.update(|root, window, cx| root.should_close(window, cx)));
     shell.expect_no_target("Save and close", "a save does not add the scene");
     shell.click_through(&["Keep editing", field]);
@@ -1208,7 +1210,16 @@ fn plan_group_assembly() {
     shell.click("Add to Ash Pack");
     let members = shell.read_app(|app| app.encounters.group_members().map(|m| m.len()));
     assert_eq!(members, Some(2));
-    shell.press("escape escape");
+    // Add gives the group search the keyboard. A second Escape would leave the group.
+    shell.expect_unclipped("Clear creature search");
+    shell.press("escape");
+    assert!(
+        is_open(shell),
+        "Escape clears the search before leaving the group"
+    );
+    shell.expect_no_target("Clear creature search", "the group search is empty");
+    shell.click("Close Lookup");
+    assert!(!shell.lookup_open());
     // Ctrl+S in another session does not write the hidden group.
     new_session(shell, "At the gate");
     let other = note_words(shell);

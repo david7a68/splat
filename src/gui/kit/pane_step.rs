@@ -54,24 +54,22 @@ pub(crate) struct Origin {
 
 impl Origin {
     pub(crate) fn here(window: &Window, cx: &App) -> Option<Self> {
-        window.focused(cx).map(|focus| Self::at(&focus))
+        window.focused(cx).map(|focus| Self {
+            // A restored form can open before the first frame has a key context.
+            writing: focus.is_rendered(window) && super::field::typing(window),
+            focus,
+        })
     }
 
-    fn at(focus: &FocusHandle) -> Self {
-        Self {
-            focus: focus.clone(),
-            writing: false,
-        }
+    pub(crate) fn writing(&self) -> bool {
+        self.writing
     }
 
     fn trigger(window: &Window, cx: &mut App) -> Option<Self> {
         if !window.last_input_was_keyboard()
             && let Some(origin) = drawn(window, cx, |drawn| drawn.writing.take())
         {
-            return Some(Self {
-                writing: true,
-                ..origin
-            });
+            return Some(origin);
         }
         Self::here(window, cx)
     }
@@ -87,10 +85,17 @@ pub(crate) fn form(
     mut context: KeyContext,
     leave: impl Fn(&mut Window, &mut App) + 'static,
 ) -> gpui::Div {
+    use crate::gui::keys::{AppKey, is};
     context.add("OwnEscape");
     super::v_flex()
         .key_context(context)
-        .on_action(move |_: &crate::gui::Dismiss, window, cx| leave(window, cx))
+        // Fields handle Escape on key down. A form action runs before that.
+        .on_key_down(move |event, window, cx| {
+            if is(AppKey::Escape, event, cx) {
+                leave(window, cx);
+                cx.stop_propagation();
+            }
+        })
 }
 
 /// A form that takes the keyboard for a while.
@@ -100,10 +105,13 @@ pub(crate) struct Detour<K> {
     control: Option<Origin>,
 }
 
-impl<K: Eq> Detour<K> {
+impl<K: PartialEq> Detour<K> {
     /// The control that the form stands in for. A DM who was writing goes back to the words first.
     pub(crate) fn stands_for(&mut self, control: &FocusHandle) {
-        self.control = Some(Origin::at(control));
+        self.control = Some(Origin {
+            focus: control.clone(),
+            writing: false,
+        });
     }
 
     pub(crate) fn show(
@@ -131,13 +139,26 @@ impl<K: Eq> Detour<K> {
     }
 }
 
+enum Home {
+    Control(FocusHandle),
+    Action(super::OnAct),
+}
+
+type Caret = (std::ops::Range<usize>, bool);
+
+struct Field {
+    focus: WeakFocusHandle,
+    caret: Caret,
+}
+
 #[derive(Default)]
 pub(super) struct Drawn {
     back: Vec<(FocusHandle, FocusHandle)>,
-    home: Option<FocusHandle>,
+    home: Option<Home>,
     next: Option<ElementId>,
     // A return can outlive the element, for example a value button replaced by its field.
     controls: HashMap<gpui::GlobalElementId, WeakFocusHandle>,
+    fields: HashMap<ElementId, Field>,
     writing: Option<Origin>,
     regions: Vec<(SharedString, Bounds<Pixels>)>,
     pressed: Option<SharedString>,
@@ -166,6 +187,7 @@ pub(crate) fn begin_frame(window: &Window, cx: &mut App) {
         d.regions.clear();
         d.home = None;
         d.controls.retain(|_, handle| handle.upgrade().is_some());
+        d.fields.retain(|_, field| field.focus.upgrade().is_some());
     });
 }
 
@@ -181,26 +203,40 @@ pub(super) fn control(
         return handle;
     }
     let handle = cx.focus_handle();
-    register(key, &handle, window, cx);
+    drawn(window, cx, |d| {
+        d.controls.insert(key.clone(), handle.downgrade());
+    });
     handle
 }
 
-/// A field owns its handle. On a return, use the new field at the same path.
-pub(super) fn register(
-    key: &gpui::GlobalElementId,
+/// A field keeps its own id when a resize changes its path. Give the new
+/// field any pending return, and the selection if the DM was typing in it.
+pub(super) fn field(
+    id: &ElementId,
     handle: &FocusHandle,
+    caret: Caret,
     window: &Window,
     cx: &mut App,
-) {
+) -> Option<Caret> {
+    let holder = window.focused(cx);
     drawn(window, cx, |d| {
-        if let Some(old) = d.controls.insert(key.clone(), handle.downgrade()) {
-            for (_, target) in &mut d.back {
-                if old == *target {
-                    *target = handle.clone();
-                }
+        let field = Field {
+            focus: handle.downgrade(),
+            caret,
+        };
+        let old = d.fields.insert(id.clone(), field)?;
+        if old.focus == *handle {
+            return None;
+        }
+        for (_, target) in &mut d.back {
+            if old.focus == *target {
+                *target = handle.clone();
             }
         }
-    });
+        let holder = holder.filter(|holder| old.focus == *holder)?;
+        d.back.push((holder, handle.clone()));
+        Some(old.caret)
+    })
 }
 
 /// A removed row leaves its successor in its place, or the previous row at the end.
@@ -211,7 +247,19 @@ pub(crate) fn neighbor(at: usize, count: usize) -> Option<usize> {
 /// The page's list, document, chosen tab or first tile, in this frame.
 pub(crate) fn home(handle: FocusHandle, window: &Window, cx: &mut App) {
     drawn(window, cx, |d| {
-        d.home.get_or_insert(handle);
+        d.home.get_or_insert(Home::Control(handle));
+    });
+}
+
+/// For a page that chooses which of its editors receives the keyboard.
+pub(crate) fn home_action(
+    act: impl Fn(&mut Window, &mut App) + 'static,
+    window: &Window,
+    cx: &mut App,
+) {
+    drawn(window, cx, |d| {
+        d.home
+            .get_or_insert_with(|| Home::Action(std::rc::Rc::new(act)));
     });
 }
 
@@ -250,11 +298,12 @@ pub(crate) fn settle(page: &FocusHandle, window: &mut Window, cx: &mut App) {
         {
             return;
         }
-        if let Some(home) =
-            drawn(window, cx, |d| d.home.clone()).filter(|handle| page.contains(handle, window))
-        {
-            window.focus(&home, cx);
-            return;
+        match drawn(window, cx, |d| d.home.take()) {
+            Some(Home::Control(home)) if page.contains(&home, window) => {
+                return window.focus(&home, cx);
+            }
+            Some(Home::Action(act)) => return act(window, cx),
+            _ => {}
         }
         let mut first = None;
         for _ in 0..WALK {
@@ -286,9 +335,7 @@ pub(crate) fn before_press(event: &gpui::MouseDownEvent, window: &mut Window, cx
         });
     }
     if !super::menu::any_open(window, cx) {
-        let writing = super::field::typing(window)
-            .then(|| Origin::here(window, cx))
-            .flatten();
+        let writing = Origin::here(window, cx).filter(Origin::writing);
         drawn(window, cx, |drawn| drawn.writing = writing);
     }
 }

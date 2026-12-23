@@ -167,7 +167,7 @@ impl Sessions {
         if self.resume_offer().is_some() {
             return NotesPanel::Waits;
         }
-        if self.selected.is_none() && self.notes.is_empty() {
+        if self.gv_none_yet() {
             return NotesPanel::NoSession;
         }
         if self.selected.is_none() || self.notes_session() != self.selected {

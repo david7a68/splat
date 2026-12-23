@@ -156,6 +156,17 @@ impl<V: Host> kit::PickerSource<V> for Fights {
             .collect()
     }
 
+    fn sides(&self, _: &V, matches: &Self::Matches, row: usize) -> kit::picker::Sides {
+        let night = |row: usize| matches.get(row).map(|key| key / 5 + 1);
+        let own = night(row).unwrap_or_default();
+        let starts = row.checked_sub(1).and_then(night) != Some(own);
+        let label = starts.then(|| format!("Night {own}"));
+        kit::picker::Sides {
+            group: Some(label.unwrap_or_default().into()),
+            facts: vec![crate::design::count(own as usize, "round", "rounds").into()],
+        }
+    }
+
     fn position(&self, _: &V, matches: &Self::Matches, key: &u32) -> Option<usize> {
         matches.iter().position(|at| at == key)
     }
@@ -372,6 +383,7 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
             None => picker.placeholder("Choose a rematch"),
         }
     }
+    .wide_rows(px(400.))
     .search_name("Find a rematch")
     .initial_search(match &gallery.picked {
         Some(kit::Pick::Create(words)) => words.clone(),

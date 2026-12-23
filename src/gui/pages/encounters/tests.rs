@@ -1517,6 +1517,10 @@ fn a_rows_changes_are_edited_in_its_form() {
     );
     shell.replace_in("AC: amount", "-");
     shell.press("escape");
+    shell.expect_no_target(
+        "Done with changes",
+        "Escape keeps the unfinished amount and closes the row",
+    );
     shell = shell.reopen("run-overrides");
     ready(&mut shell);
     if !shell.has_target("Done with changes") {
@@ -1908,7 +1912,9 @@ fn the_encounters_loot_list() {
     shell.click(&menu);
     shell.press("r escape enter e enter");
     assert_eq!(loot(&mut shell), added);
+    shell.expect_focus(&format!("the encounter loot line {line}"));
     shell.press("escape");
+    shell.expect_focus(&menu);
     shell.click("Undo add loot");
     let words = "a key wrapped in blue thread";
     shell.type_in("Add loot to the encounter", words);

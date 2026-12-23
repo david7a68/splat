@@ -8,6 +8,7 @@ use crate::gui::harness::{Exit, Query, Shell};
 use crate::gui::kit::probe::{names, unique_name};
 use crate::gui::pages::sessions::tests as sessions;
 use gpui::{Modifiers, Window};
+use splat_campaign::encounter_run::{NOBODY_ACTS, NOBODY_PRESENT};
 use splat_campaign::file_batch::outside;
 use std::fs;
 use std::path::PathBuf;
@@ -333,7 +334,117 @@ fn a_number_goes_to_the_creature_that_the_panel_names() {
     shell.expect_contains("Not applied: 2 damage for");
 }
 
+/// The names of the rows as they are drawn, from the top. `part` is what each row shows with it.
+fn drawn(shell: &mut Shell, part: &str) -> Vec<String> {
+    let names = shell.read_run(|run| Vec::from_iter(run.rows().iter().map(|p| p.name.clone())));
+    let mut rows = Vec::new();
+    for name in names {
+        let at = shell.bounds(&format!("{part}{name}"));
+        rows.extend(at.map(|at| (at.top(), name)));
+    }
+    rows.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    Vec::from_iter(rows.into_iter().map(|(_, name)| name))
+}
+
 /// Damage makes a concentration save due. The row's menu records it and keeps the DM's work.
+/// A monster at 0 HP waits at the end of the list and gives no turn. The DM gives its turns back.
+#[test]
+fn the_dead_wait_at_the_end_and_the_heading_says_why_no_turn_starts() {
+    let mut shell = Shell::new("fight-dead", Seed::Campaign);
+    open_saved(&mut shell, RUN);
+    let next = |shell: &mut Shell| {
+        let next = shell.read_run(|run| run.next_up().map(|row| run.rows()[row].name.clone()));
+        next.expect("somebody is next")
+    };
+    let drawn = |shell: &mut Shell| drawn(shell, "Name of ");
+    let before = drawn(&mut shell);
+    for _ in 0..before.len() {
+        if next(&mut shell) != OTHER {
+            shell.press("ctrl-enter");
+        }
+    }
+    let standing = Vec::from_iter(before.iter().filter(|name| *name != OTHER).cloned());
+    let dead = [standing.clone(), vec![OTHER.to_owned()]].concat();
+    assert_ne!(before, dead);
+    enter(&mut shell, OTHER, "99");
+    assert_eq!(drawn(&mut shell), dead);
+    let after = next(&mut shell);
+    assert_ne!(after, OTHER);
+    let keep = |shell: &mut Shell, words: &str| {
+        shell.right_click(OTHER);
+        shell.click(Query::menu(words));
+    };
+    keep(&mut shell, "Keep its turns");
+    assert_eq!(
+        (drawn(&mut shell), &*next(&mut shell)),
+        (before.clone(), OTHER)
+    );
+    keep(&mut shell, "Skip its turns");
+    assert_eq!(
+        (drawn(&mut shell), next(&mut shell)),
+        (dead.clone(), after.clone())
+    );
+    shell.press("alt-a");
+    assert_eq!(drawn(&mut shell), before, "Alt+A gives the turns back");
+    shell.press("ctrl-z");
+    let mut shell = shell.restart("fight-dead", Exit::Crash);
+    shell.show_page(Page::Run);
+    assert_eq!((drawn(&mut shell), next(&mut shell)), (dead.clone(), after));
+
+    // The turn goes on from a creature that becomes absent.
+    let current = turn(&mut shell);
+    let follows = next(&mut shell);
+    shell.press("escape alt-a");
+    assert_eq!(turn(&mut shell), Some(follows.clone()));
+    shell.expect_unclipped(&format!("Turn heading: {follows}’s turn"));
+    shell.press("ctrl-z");
+    assert_eq!(turn(&mut shell), current);
+
+    // In a long list a creature that dies leaves the screen. Shift+F10 brings its row back.
+    on_run(&mut shell, |run| {
+        let model = run.rows()[index_in(run, WOLF)].clone();
+        let state = run.fixture_state();
+        for at in 3..33 {
+            let mut copy = model.clone();
+            (copy.key, copy.name) = (format!("wolf-{at}"), format!("Cinder Wolf {at}"));
+            state.order.insert(at - 3, state.participants.len());
+            state.cursor += 1;
+            state.participants.push(copy);
+        }
+    });
+    enter(&mut shell, "Cinder Wolf 3", "99");
+    let third = shell.bounds("Name of Cinder Wolf 3");
+    assert!(third.is_none(), "the dead one is below the list");
+    shell.press("shift-f10");
+    shell.expect_unclipped("Name of Cinder Wolf 3");
+    shell.click(Query::menu("Keep its turns"));
+
+    // A dead one that has the turn keeps the heading when nobody else can act.
+    let (current, last) = (index(&mut shell, CASTER), index(&mut shell, WOLF));
+    on_run(&mut shell, |run| {
+        let state = run.fixture_state();
+        state.cursor = state.order.iter().position(|row| *row == current).unwrap();
+    });
+    let rows = shell.read_run(|run| run.state().order.clone());
+    for row in rows.iter().filter(|row| ![current, last].contains(row)) {
+        play(&mut shell, Command::Presence(*row, false));
+    }
+    play(&mut shell, Command::Damage(current, 999));
+    play(&mut shell, Command::Damage(last, 999));
+    for page in [Page::World, Page::Run] {
+        shell.show_page(page);
+        shell.expect_contains(NOBODY_ACTS);
+    }
+    shell.expect_unclipped(&format!("Turn heading: {CASTER}’s turn"));
+
+    // With no turn at all, the heading says what to do.
+    for row in rows {
+        play(&mut shell, Command::Presence(row, false));
+    }
+    shell.expect_words(NOBODY_PRESENT);
+    shell.capture("fight-dead__01-nobody-present__1200x800");
+}
+
 #[test]
 fn a_concentration_save_waits_on_its_row() {
     let mut shell = Shell::new("encounter-run", Seed::Campaign);

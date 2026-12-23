@@ -3974,6 +3974,34 @@ fn a_session_excerpt_opens_the_actual_occurrence() {
     shell.update_and_notify(|root| root.app.world_page.open_passage(source, Some(stale)));
     shell.settle();
     shell.expect_contains("The passage changed.");
+
+    // Lookup leaves out the line of the template. It read the note before the campaign got another name.
+    let campaign = shell.campaign();
+    let headed = shell.read_app(|app| {
+        let note = app.sessions.gv_selected_note().unwrap();
+        let heading = format!("# Session {}: {}", note.number, note.title);
+        format!("{heading}\n\n{}, {}\n\n{body}", note.date, campaign.name)
+    });
+    shell.click("Session");
+    shell.update_and_notify(|root| {
+        root.app.sessions.gv_note_set(&headed);
+        root.app.sessions.flush();
+    });
+    shell.show_page(Page::World);
+    shell.press("ctrl-k");
+    shell.type_text("foxfireglyph");
+    let words = std::fs::read_to_string(campaign.path.join("Campaign.md")).unwrap();
+    let words = words.replace(&*campaign.name, "Ash Coast");
+    shell.outside_change_of("Campaign.md", words.as_bytes(), |root| {
+        root.app.campaigns.switcher_label() == "Ash Coast"
+    });
+    shell.click("id:lookup-open");
+    shell.settle();
+    let caret = shell.update(|root, _, cx| {
+        let editor = crate::gui::pages::sessions::note::visible_editor(root).unwrap();
+        editor.caret(cx)
+    });
+    assert_eq!(caret, headed.find("foxfireglyph").unwrap());
 }
 
 fn links_to_missing_headings_end_at_once() {

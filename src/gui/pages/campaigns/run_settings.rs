@@ -67,6 +67,11 @@ pub(crate) fn render(
             r.app.encounters.set_roster_ties(!ties)
         })),
     );
+    let leave = form.dead_leave;
+    let leaves = "Monsters at 0 HP leave the turn order";
+    initiative = initiative.child(Checkbox::new(id("run_dead"), leaves, leave).on_click(
+        kit::clicked(cx, move |root| root.app.encounters.set_dead_leave(!leave)),
+    ));
     if let Some(choices) = form.inspiration.take() {
         initiative = initiative.child(kit::gap(L)).child(kit::field(
             "Inspiration rule",

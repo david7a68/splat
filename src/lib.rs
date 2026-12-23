@@ -1341,6 +1341,7 @@ impl Splat {
 
     /// Look at the campaign's files again at the next frame: another app can have written them.
     pub fn check_files(&mut self) {
+        self.campaigns.check_names();
         self.lookup.check_files();
         self.sessions.check_files();
         if let Some(campaign) = self.campaigns.active_campaign() {
@@ -1359,6 +1360,7 @@ impl Splat {
         if activated {
             self.check_files();
         }
+        self.campaigns.poll_names(ctx);
         let open = self.campaigns.active_campaign();
         let root = open.as_ref().map(|campaign| &*campaign.path);
         self.screen

@@ -389,6 +389,11 @@ fn row(
         .encounters
         .typed(&list.key, &field)
         .map(str::to_owned);
+    let item = matches!(parsed, Loot::Text(_))
+        && catalogue.is_some_and(|catalogue| {
+            let one = reward.line(1);
+            catalogue.item(&one).is_some() || loot_editor::single_target(&one).is_some()
+        });
     let editing = list
         .state(root)
         .editing
@@ -451,11 +456,7 @@ fn row(
                 }
             };
         }
-        (Loot::Text(_), Some(catalogue))
-            if editing.is_none()
-                && (catalogue.item(&reward.line(1)).is_some()
-                    || loot_editor::single_target(&reward.line(1)).is_some()) =>
-        {
+        (_, Some(catalogue)) if item && editing.is_none() => {
             let one = reward.line(1);
             let (count, words) = (reward.count, one.clone());
             let edit = list.set(cx, move |state| {
@@ -496,12 +497,21 @@ fn row(
                     leaving.remove(root, at, "Removed an empty line.".to_owned());
                 }
             });
-            let field = kit::TextField::new(id("line"), words)
+            let mut field = kit::TextField::new(id("line"), words)
                 .name(name.clone())
                 .placeholder("What the party finds")
                 .focus_selected(list.state(root).focus_line.take())
                 .on_change(change)
                 .on_blur(blur);
+            if item {
+                let list = list.clone();
+                let menu = row_menu_button(id("menu"));
+                field = field.on_escape(kit::on_window_act(cx, move |root, window, cx| {
+                    list.state(root).editing = None;
+                    kit::pane_step::request(menu.clone(), window, cx);
+                    cx.notify();
+                }));
+            }
             row = row.child(div().flex_1().min_w_0().child(field));
         }
     }

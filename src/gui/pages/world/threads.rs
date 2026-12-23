@@ -270,7 +270,8 @@ pub(super) fn render(
     let save = kit::Button::secondary("world-thread-save", "Save thread")
         .on_click(act(cx, move |root, _, index, _, _| add(root, index, key)));
     let editor = format!("world-thread-{campaign}-{id}-{}", key.2);
-    let field = kit::TextField::new(gpui::ElementId::Name(editor.into()), words)
+    let editor = host.id(gpui::ElementId::Name(editor.into()));
+    let field = kit::TextField::new(editor, words)
         .name("Thread")
         .placeholder("Link the people involved")
         .focus(focus)

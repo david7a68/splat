@@ -55,6 +55,10 @@ pub(super) fn lines(root: &SplatRoot, table: Table) -> Vec<RowLine> {
     }
 }
 
+fn close_changes(root: &mut SplatRoot) {
+    root.app.encounters.open.expanded = None;
+}
+
 fn toggle(root: &mut SplatRoot, key: &str) {
     let page = &mut root.app.encounters;
     page.toggle_row(key);
@@ -177,9 +181,14 @@ pub(super) fn row(
         };
         let change = on_row(key, cx, |page, key, count| page.set_count(key, count));
         let name = format!("How many of {}", line.name);
-        kit::Stepper::new(id("count"), name, line.count as i64, 1..=most as i64)
+        let count = kit::Stepper::new(id("count"), name, line.count as i64, 1..=most as i64)
             .well(kit::stepper::well_for(window, 3))
-            .review(root.app.encounters.typed(key, "count"), change)
+            .review(root.app.encounters.typed(key, "count"), change);
+        if open {
+            count.on_escape(kit::on_act(cx, close_changes))
+        } else {
+            count
+        }
     });
 
     let edit = if line.gone.is_some() {
@@ -257,8 +266,7 @@ pub(super) fn row(
         .children(stepper)
         .child(text);
     let mut block = if open {
-        let leave = kit::on_act(cx, |root| root.app.encounters.open.expanded = None);
-        kit::pane_step::form(Default::default(), leave)
+        kit::pane_step::form(Default::default(), kit::on_act(cx, close_changes))
     } else {
         kit::v_flex()
     }
@@ -557,6 +565,7 @@ fn stat_row(
         });
         let stepper = kit::Stepper::new(id(word), format!("{}: {word}", stat.label), number, range)
             .well(STAT_WELL)
+            .on_escape(kit::on_act(cx, close_changes))
             .review(typed.map(|(_, words)| words), change);
         line = line.child(if set { stepper } else { stepper.change() });
     }
@@ -594,6 +603,7 @@ fn starting(root: &SplatRoot, key: &str, cx: &mut Context<SplatRoot>) -> Div {
             let id = name_id(format!("roster-number:{field}:{key}"));
             kit::Stepper::new(id, value.label, now, 0..=i64::MAX)
                 .well(px(64.0))
+                .on_escape(kit::on_act(cx, close_changes))
                 .review(
                     page.typed(key, field),
                     on_row(key, cx, move |page, key, number| {
@@ -680,6 +690,7 @@ fn conditions(
         .name("Other effect")
         .focus(focus)
         .clearable(name_id(format!("clear-effect:{key}")), "Clear effect")
+        .keeps_on_escape()
         .placeholder("Other effect…")
         .on_change(on_row(key, cx, |page, key, words: &str| {
             page.type_in(key, "effect", (!words.is_empty()).then(|| words.into()));

@@ -371,7 +371,8 @@ fn the_rail_shows_every_fault_and_draft() {
         shell.block_campaign_drafts();
         super::pages::sessions::tests::new_session_on_page(&mut shell, "The crossing");
         shell.update_app(|app| app.processing.simulate_input("table.mic"));
-        shell.click_through(&["Record this session", "Start recording", "New session"]);
+        shell.click_through(&["Record this session", "Start recording"]);
+        shell.press("ctrl-n");
         shell.type_in("Session title", "Bridge night");
         shell.update_app(|app| {
             let silent = crate::recording::Health::Silent;
@@ -564,11 +565,19 @@ fn the_global_keys_open_and_close_panels() {
     let kept = form(&mut shell) == crate::library::Form::Entry;
     assert!(kept && !shell.lookup_open(), "Escape beside a form");
     shell.click("Session");
+    let templates = |shell: &mut Shell| shell.read_app(|app| app.sessions.gv_templates_shown());
     shell.press("ctrl-n");
     shell.expect_unclipped("Session title");
-    shell.click("Templates");
+    shell.click_through(&["id:session-actions-button", "Templates"]);
     shell.press("ctrl-n");
     assert!(shell.read_app(|app| app.sessions.gv_new_template_open()));
+    shell.press("escape");
+    assert!(templates(&mut shell), "the first Escape closes the form");
+    shell.press("escape");
+    assert!(
+        !templates(&mut shell),
+        "the next one goes back to the notes"
+    );
     shell.click("Encounters");
     shell.press("ctrl-n");
     shell.type_text("Ambush");
@@ -876,6 +885,13 @@ fn the_switcher_lists_and_changes_the_campaign() {
         name.right() <= open.left(),
         "a long name clears its actions"
     );
+    // Another campaign gets a name outside: the failed switch still shows.
+    let last = shell.read_app(|app| app.campaigns.all().last().unwrap().path.clone());
+    let manifest = last.join("Campaign.md");
+    let words = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(&manifest, words.replace("Campaign 08", "Renamed outside")).unwrap();
+    shell.focus_window_again();
+    assert!(shell.read_app(|app| app.campaigns.all().last().unwrap().name == "Renamed outside"));
     shell.click("Switch failed");
     shell.expect_contains("Settings changed outside this window");
     shell.click(undo);
@@ -937,7 +953,11 @@ fn each_campaign_keeps_its_own_drafts() {
     assert!(locked(&mut shell));
     shell.click("Library");
     shell.open_draft("Scene draft");
-    shell.click_through(&["id:plan-scene-cancel", "Templates"]);
+    shell.click_through(&[
+        "id:plan-scene-cancel",
+        "id:session-actions-button",
+        "Templates",
+    ]);
     assert!(!locked(&mut shell));
     shell.type_in("New template", "Winter");
     assert!(!locked(&mut shell), "a short name holds nothing");
@@ -979,9 +999,9 @@ fn each_campaign_keeps_its_own_drafts() {
     shell.click("Session");
     assert_eq!(switch(&mut shell, EMBERFALL), emberfall);
     assert!(!shell.read_app(|app| app.sessions.gv_new_template_open()));
+    assert!(shell.read_root_window(|root, window, cx| root.focus.contains_focused(window, cx)));
 
     // A sync can make the last save before a switch fail: the campaign and both texts stay.
-    shell.click("id:templates-back");
     super::pages::sessions::tests::new_session(&mut shell, "Camp");
     let path = super::pages::sessions::tests::session_file(&mut shell);
     shell.update_app(|app| {
@@ -1679,7 +1699,7 @@ fn a_list_keeps_its_place_after_a_visit() {
     (1..=30).for_each(|number| write_place(&format!("Place {number}")));
     shell.reload_index(None);
     shell.click("Session");
-    shell.press("ctrl-\\");
+    shell.choose_menu("Left panel view", "All sessions");
     let session = shell.update_app(|app| {
         let list = app.sessions.gv_list();
         let first = app.sessions.gv_list_id(&list, 0).expect("a session");

@@ -32,6 +32,7 @@ use std::ops::Range;
 
 const LIST_WIDTH: Pixels = px(216.0);
 const LIST_MIN: Pixels = px(170.0);
+const NO_FOLDER: &str = "The session folder is not available.";
 const SWITCH_BLOCKED: &str = "Other sessions wait until you choose what to keep.";
 const LIST_MAX: Pixels = px(420.0);
 const TWO_COLUMNS_FROM: Pixels = px(640.0);
@@ -40,7 +41,6 @@ const TWO_COLUMNS_FROM: Pixels = px(640.0);
 pub struct State {
     pub(crate) planner: planner::State,
     comparison: comparison::State,
-    record_open: bool,
     pub(super) note: note::State,
     reading: [gpui::ScrollHandle; 5],
     recording_find: kit::FindHandle,
@@ -50,6 +50,8 @@ pub struct State {
     pub(crate) focus_template: bool,
     pub(super) plan: plan::State,
     pub(super) list_keys: crate::gui::kit::KeyList,
+    /// The list opened from the keyboard: its search takes it, with the open session in view.
+    list_opens: bool,
     pub(super) template_keys: crate::gui::kit::KeyList,
     pub(super) list_index: crate::gui::kit::KeptIndex,
     form_origin: kit::pane_step::Detour<Option<uuid::Uuid>>,
@@ -136,6 +138,30 @@ pub(crate) fn bindings(cx: &gpui::App) -> Vec<gpui::KeyBinding> {
     )
 }
 
+/// Ctrl+\\ and Ctrl+Shift+\\, also from Templates. The keyboard goes to the search of the list that
+/// opens, and from a list that closes to the open form or the note.
+pub(crate) fn pane_key(root: &mut SplatRoot, list: bool, window: &Window) {
+    root.app.sessions.gv_show_notes();
+    let busy = busy(root);
+    let sessions = &mut root.app.sessions;
+    if !sessions.panel_available() {
+        if let Some(why) = busy {
+            sessions.acts.refuse(why);
+        }
+        return;
+    }
+    let was_open = sessions.list_open();
+    match list {
+        true => sessions.toggle_list(),
+        false => sessions.gv_toggle_panel(),
+    }
+    let opens = list && !was_open;
+    if was_open && list::has_keyboard(window) {
+        sessions.gv_focus_words();
+    }
+    root.pages.sessions.list_opens = opens;
+}
+
 pub(super) fn new_item(root: &mut SplatRoot) {
     let sessions = &mut root.app.sessions;
     if sessions.folder_missing() {
@@ -160,6 +186,17 @@ pub(crate) fn key_sections() -> Vec<kit::key_table::Section> {
             kit::key_list::ORDER_KEYS,
         ),
     ]
+}
+
+/// Escape leaves Templates for the note.
+pub(crate) fn escape(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> bool {
+    let sessions = &mut root.app.sessions;
+    let leaves = sessions.gv_templates_shown() && !sessions.gv_new_template_open();
+    if leaves {
+        sessions.gv_show_notes();
+        cx.notify();
+    }
+    leaves
 }
 
 pub(crate) fn poll(root: &mut SplatRoot) {
@@ -344,11 +381,12 @@ pub(crate) fn render(
     kit::pane_step::home(home, window, cx);
     let live = root.app.sessions.recording();
     let header = header::render(root, &columns, width, folder_missing, window, cx);
-    let column = if kit::menu::is_open(&header::PICKER.into(), window, cx)
-        || kit::menu::is_open(&selector::MENU.into(), window, cx)
-    {
+    let column = if kit::menu::is_open(&selector::MENU.into(), window, cx) {
         px(0.)..columns.first
-    } else if live || header::menu_open(root, window, cx) {
+    } else if live
+        || header::menu_open(root, window, cx)
+        || kit::menu::is_open(&header::PICKER.into(), window, cx)
+    {
         px(0.)..width
     } else {
         columns.draft
@@ -376,7 +414,7 @@ pub(crate) fn render(
 
 fn folder_fault(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let words = root.app.sessions.folder_problem();
-    let words = words.unwrap_or_else(|| "The session folder is not available.".to_owned());
+    let words = words.unwrap_or_else(|| NO_FOLDER.to_owned());
     let edit = kit::Button::secondary("session-choose-folder", "Edit session folder");
     let edit = edit.on_click(kit::clicked(cx, |root| {
         root.pages.campaigns.focus_session_folder = true;
@@ -385,11 +423,6 @@ fn folder_fault(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement
     let message = kit::Message::new(kit::Tone::Warning, words).action(edit);
     let column = kit::v_flex().items_start().max_w(theme::READER_MEASURE);
     column.child(message).into_any_element()
-}
-
-/// The campaign has no session, and the page has none that is gone: it offers the first one.
-fn none_yet(sessions: &Sessions) -> bool {
-    sessions.gv_notes().is_empty() && sessions.gv_selected().is_none()
 }
 
 fn notes_view(
@@ -401,7 +434,7 @@ fn notes_view(
     let sessions = &root.app.sessions;
     let holding = sessions.gv_locked();
     if !sessions.gv_form_open() && !holding && sessions.gv_selected().is_none() {
-        let content = if none_yet(sessions) {
+        let content = if sessions.gv_none_yet() {
             let button = kit::Button::primary("session-empty-new", "New session")
                 .opens_form()
                 .on_click(kit::clicked(cx, new_item));
