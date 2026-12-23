@@ -27,11 +27,11 @@ use gpui::{
     px,
 };
 pub(crate) use note::pinned_note;
-pub(crate) use values::plain as plain_values;
 use splat_content_ui::note_editor::FreshLine;
 use splat_content_ui::note_editor::history::{BodyRevision, Edit, Snapshot};
 use std::sync::Arc;
 use uuid::Uuid;
+pub(crate) use values::plain as plain_values;
 
 pub(crate) const SUMMARY_LINE: FreshLine = FreshLine {
     at: 0,
@@ -323,8 +323,7 @@ fn keyboard(root: &mut SplatRoot, window: &Window, cx: &gpui::App) -> Option<(Ho
         Keyboard::Field(field)
     } else if kit::field::has_own_escape(window) {
         Keyboard::Own
-    } else if reader.form || reader.picker.is_some() || host == Host::Lookup && reader.edits_values()
-    {
+    } else if reader.form || reader.picker.is_some() || reader.ends_editing() {
         Keyboard::Form
     } else {
         return None;
@@ -364,10 +363,7 @@ pub(crate) fn save_key(root: &mut SplatRoot, window: &Window, cx: &gpui::App) ->
         Keyboard::Text(campaign, note) => root.app.world_notes.texts().save_now(campaign, note),
         Keyboard::Own => return false,
         Keyboard::Field(field) => host.reader(root).finish_field(field),
-        Keyboard::Form => {
-            host.reader(root).save_form(None);
-            host.reader(root).edit_values(false);
-        }
+        Keyboard::Form => host.reader(root).save_values(),
     }
     settle_shown(root, host);
     true
@@ -552,7 +548,11 @@ pub(crate) fn render_reader(
         Host::Lookup => subtitle(root, item, index),
     };
     let values = values::values(root, host, item, index, window, cx);
-    let top = kit::v_flex().flex_1().min_w_0().children(title).child(values);
+    let top = kit::v_flex()
+        .flex_1()
+        .min_w_0()
+        .children(title)
+        .child(values);
     let top = top.when(host == Host::Lookup, |top| {
         let acts = kit::wrapping_row().gap_x(theme::S).gap_y(theme::XS);
         top.child(acts.children(acts_of(root, host, at, index, cx)))
@@ -1054,11 +1054,7 @@ fn text_state(
 }
 
 /// The words above the values of an entry in Lookup, where its name stands in the header.
-fn subtitle(
-    root: &SplatRoot,
-    item: &Item,
-    index: &ContentIndex,
-) -> Option<AnyElement> {
+fn subtitle(root: &SplatRoot, item: &Item, index: &ContentIndex) -> Option<AnyElement> {
     if edit::editable_text(item, index) {
         return None;
     }
@@ -1102,16 +1098,23 @@ pub(crate) fn lookup_header(
     let find = find.then(|| host.jump(root).find.clone());
     let name = entry::name_line(&title, changes.then(|| type_words(item)));
     let sections = changes.then(|| sections::menu(root, host, campaign.id, id, cx));
-    let mut first: Vec<_> = fight_item(root, host, item, index, cx).into_iter().collect();
+    let mut first: Vec<_> = fight_item(root, host, item, index, cx)
+        .into_iter()
+        .collect();
     if changes && !root.app.lookup.reader.edits_values() {
-        let edit = on_note(cx, host, id, |reader, _| reader.edit_values(true));
+        let edit = on_note(cx, host, id, |reader, _| reader.edit_values());
         first.push(kit::MenuItem::new("Edit fields").on_click(edit));
     }
     let menu = super::files::title_menu(root, host, item, campaign, first, &more, cx);
     let line = kit::flex_row()
         .items_start()
         .gap(theme::XS)
-        .child(div().flex_1().min_w_0().child(kit::find::searched(find.as_ref(), name)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(kit::find::searched(find.as_ref(), name)),
+        )
         .children(sections)
         .children(menu);
     let open = session_open(root, host, item, cx);
@@ -1236,7 +1239,9 @@ fn title_line(
     if root.app.world_note_unsaved(id) {
         actions.push(kit::unsaved_mark(host.id("world-title-unsaved")).into_any_element());
     }
-    let first = fight_item(root, host, item, index, cx).into_iter().collect();
+    let first = fight_item(root, host, item, index, cx)
+        .into_iter()
+        .collect();
     let more = kit::focus::own_handle(&host.id("world-file-more"), window, cx);
     let menu = super::files::title_menu(root, host, item, campaign, first, &more, cx);
     let facts = host.reader(root).title_facts(item, index);

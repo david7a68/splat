@@ -213,7 +213,7 @@ pub(super) fn values(
     });
     let done = (writable && host == Host::Lookup && !form).then(|| {
         let done = kit::Button::quiet(host.id("world-values-done"), "Done");
-        let close = on_note(cx, host, id, |reader, _| reader.edit_values(false));
+        let close = on_note(cx, host, id, |reader, _| reader.done());
         fact(None, done.compact().flush().on_click(close)).into_any_element()
     });
     let facts = line.into_iter();
@@ -224,7 +224,7 @@ pub(super) fn values(
     if !fields.is_empty() {
         let done = kit::Button::secondary(host.id("world-fields-done"), "Done")
             .density(theme::Density::Read)
-            .on_click(on_note(cx, host, id, |reader, _| reader.save_form(None)));
+            .on_click(on_note(cx, host, id, |reader, _| reader.done()));
         let form = kit::wrapping_row().gap_x(theme::L).gap_y(theme::XS);
         let fields = form.children(fields);
         let done = kit::h_flex().py(theme::S).child(done);

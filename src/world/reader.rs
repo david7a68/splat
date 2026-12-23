@@ -1076,8 +1076,25 @@ impl Reader {
         picker || form || std::mem::take(&mut self.editing)
     }
 
-    pub fn edit_values(&mut self, edit: bool) {
-        self.editing = edit;
+    /// Ctrl+S with the keyboard beside the fields. A picker waits for its own keys.
+    pub fn save_values(&mut self) {
+        self.editing &= self.form || self.picker.is_some();
+        self.save_form(None);
+    }
+
+    /// Done ends the form and the controls. Words that cannot be saved keep their field.
+    pub fn done(&mut self) {
+        self.save_form(None);
+        self.editing = false;
+    }
+
+    pub fn edit_values(&mut self) {
+        self.editing = true;
+    }
+
+    /// Escape ends the controls of the values. An open field has its own answer.
+    pub fn ends_editing(&self) -> bool {
+        self.editing && self.open_fields().next().is_none()
     }
 
     /// The controls that change the values show. An open field keeps them.

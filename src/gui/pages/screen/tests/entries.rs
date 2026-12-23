@@ -366,6 +366,42 @@ fn links_in_a_pin_open_in_lookup_and_ctrl_pins_them() {
     shell.expect_tile_text("look", "Verori", "the distant reader shows the entry");
 }
 
+/// The tile says who a person is before the words of the note. Lookup changes the note.
+#[test]
+fn a_pinned_person_says_who_they_are() {
+    let mut shell = world("screen-entries-people", SIZES[1]);
+    shell.flat_note("Locations/North Gate.md", "splat_type: location", "");
+    let facts = "splat_type: npc\nsplat_occupation: toll keeper\nsplat_status: alive\n\
+                 splat_in: '[[North Gate]]'";
+    shell.flat_note("NPCs/Ives.md", facts, "Counts every cart.\n");
+    shell.flat_note("NPCs/Mira.md", "splat_type: npc", "\n");
+    shell.reload_index(None);
+    let pins = pins_of(&mut shell, &["Ives", "Mira"]);
+    show(&mut shell, &pins, 6, 8);
+    let shown = words_in(&mut shell, "pins");
+    let at = |words: &str| {
+        let at = shown.find(words);
+        at.unwrap_or_else(|| panic!("missing {words:?} in {shown}"))
+    };
+    for words in ["NPC", "toll keeper", "alive", "North Gate"] {
+        assert!(at(words) < at("Counts every cart."), "{words}: {shown}");
+    }
+    assert!(!shown.contains("File and source"), "{shown}");
+    shell.capture("screen-entries-people__01-facts__1200x800");
+    shell.press("1 enter");
+    shell.expect_entry("Ives", "Enter opens the note where it can change");
+    shell.click("tab Mira");
+    shell.expect_tile_text("pins", "Nothing written yet.", "a blank note says so");
+    shell.expect_tile_text("pins", "NPC", "and what it is");
+    shell.capture("screen-entries-people__02-blank__1200x800");
+    shell.click("Write here");
+    shell.expect_entry("Mira", "the note opens");
+    shell.type_text("Sells rope.");
+    shell.press("ctrl-s");
+    let file = shell.campaign().path.join("NPCs/Mira.md");
+    assert!(fs::read_to_string(file).unwrap().contains("Sells rope."));
+}
+
 /// A package creature and a member with the same name and actions share no result.
 #[test]
 fn rolls_in_a_pin_follow_the_file() {

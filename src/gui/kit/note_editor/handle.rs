@@ -280,6 +280,10 @@ impl NoteHandle {
 
 #[cfg(test)]
 impl NoteHandle {
+    pub(crate) fn marked(&self, cx: &App) -> Option<Range<usize>> {
+        self.0.read(cx).passage(cx)
+    }
+
     pub(crate) fn folds(&self, cx: &App) -> splat_content_ui::note_editor::folds::FoldOwner {
         self.0.read(cx).folded.owner()
     }

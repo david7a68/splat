@@ -1253,6 +1253,13 @@ impl Shell {
         self.click(Query::menu(item));
     }
 
+    /// Shows the controls that change the values of the note in Lookup.
+    pub(crate) fn edit_fields(&mut self) {
+        if !self.read_app(|app| app.lookup.reader.edits_values()) {
+            self.choose_menu("id:lookup-world-file-more", "Edit fields");
+        }
+    }
+
     /// Type with the selection that the click leaves.
     pub(crate) fn type_in(&mut self, name: &str, words: &str) {
         self.click(name);

@@ -933,8 +933,8 @@ fn written(root: &mut SplatRoot, at: usize, query: &str, cx: &Context<SplatRoot>
     let view = super::WrittenView::of(&mut root.pages.lookup, &root.app.lookup, note, query);
     if let Some(document) = document.as_ref().filter(|_| jump) {
         let first = view.first.clone();
-        view.excerpt =
-            first.map(|range| kit::markdown::Excerpt::new(document.id(), range, &view.scroll).kept());
+        view.excerpt = first
+            .map(|range| kit::markdown::Excerpt::new(document.id(), range, &view.scroll).kept());
     }
     let owner = gpui::ElementId::Name(format!("lookup-written-{:?}", note.place).into());
     let mut column = kit::v_flex()

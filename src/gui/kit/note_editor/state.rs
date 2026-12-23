@@ -853,7 +853,14 @@ impl Ed<'_, '_> {
         }
         let place = |managed: Option<Managed>| managed.map(|managed| managed as usize);
         if place(before.managed) != place(self.host.managed) {
+            // The words stay, so a passage that shows before the first frame keeps its mark.
+            let kept = self.passage(self.cx).is_some();
             self.program(|model| model.set_managed(given.host.managed));
+            let now = target(&self.model);
+            self.passage = self.passage.take().filter(|_| kept);
+            if let Some((shown, ..)) = &mut self.passage {
+                *shown = now;
+            }
         }
         self.follow(&given.snapshot);
         self.links_given(given.note_links.clone());

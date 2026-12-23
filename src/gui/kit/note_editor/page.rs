@@ -143,8 +143,13 @@ impl NoteState {
             (Some(Reveal::Passage(at)), page) => {
                 if let Some(now) = self.top_of(at, cx) {
                     let below = now - column.top() - offset.y;
-                    let first = page.is_none() && below + Type::Prose.line_px() < column.size.height;
-                    place = if first { px(0.) } else { place + column.top() - now };
+                    let first =
+                        page.is_none() && below + Type::Prose.line_px() < column.size.height;
+                    place = if first {
+                        px(0.)
+                    } else {
+                        place + column.top() - now
+                    };
                 }
             }
             (_, Some(page)) => {
