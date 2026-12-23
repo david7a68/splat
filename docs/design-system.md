@@ -2083,8 +2083,11 @@ opens the menu. Holding an arrow key previews the move and releasing it saves th
 The card menu has **Copy note** (the full Markdown with unsaved edits), **Copy note
 file**, **Copy note link** and **Remove from canvas**. To remove a card removes its arrows and keeps the note.
 Clear the selection and give the keyboard to the board. A second Delete does nothing. Give the card name or
-the number of cards and count the arrows in the result. Undo restores the whole canvas as it was before the last action.
-If the file changed before Undo, keep it and explain the refusal. A refresh that finds a changed file
+the number of cards and count the arrows in the result. Show only the last result for each canvas.
+Ctrl+Z and Ctrl+Shift+Z step through the campaign history, including earlier moves on the same board.
+Undo and Redo exchange the whole canvas file. Check each path for the expected words or absence,
+including both names of a rename. A later write that was undone does not prevent the exchange.
+Keep an outside edit and name the file on refusal. A refresh that finds a changed file
 ends the result without a message. When a card disappears, give the board the keyboard only if that
 card had it. Escape on the title and a click on empty space close the editor, keep the draft and
 clear the selection. Allow up to 2 px of pointer movement for a click. A pan keeps the selection.
@@ -2143,7 +2146,8 @@ Ctrl+plus and Ctrl+minus step the zoom. Ctrl+0 or the percentage button restores
 **Fit** or Shift+1 includes outward curves and shows the whole board up to 100%. Keep card actions available at every zoom.
 As space runs out, show the title and type, then just the title. Keep targets at least 24 px.
 
-An Undo of an added card keeps the note. An Undo of a new note also removes its unchanged card, and refuses when
+An Undo of an added card keeps the note. Redo first checks that its file still exists and a typed note
+still has the same ID. An Undo of a new note also removes its unchanged card, and refuses when
 another canvas uses the note. A rename in World updates the file cards and the text cards on every canvas.
 
 ### Storylines
