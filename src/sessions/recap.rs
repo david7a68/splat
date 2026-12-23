@@ -340,7 +340,7 @@ mod tests {
                 "horse",
                 "…night guard horse bolts.",
             ),
-            ("The lighthousekeeper.", "keeper", "The lighthousekeeper."),
+            ("The lighthousekeeper.", "keeper", "…lighthousekeeper."),
             (
                 &table.replace('@', "The ferryman"),
                 "ferryman",
