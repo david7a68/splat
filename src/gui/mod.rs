@@ -654,7 +654,9 @@ impl SplatRoot {
         {
             return false;
         }
-        if pages::party::escape_spell(self, window, cx) {
+        if pages::encounters::escape_reader(self, window)
+            || pages::party::escape_spell(self, window, cx)
+        {
             cx.notify();
             return true;
         }
