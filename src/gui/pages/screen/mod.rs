@@ -542,7 +542,9 @@ fn lookup_for_link(
     if switched {
         let visit = root.app.lookup.entry_visit();
         root.pages.screen.lookup_return = visit.map(|visit| (from.clone(), visit));
-        root.app.lookup.take_keyboard();
+        if let Some(focus) = super::lookup::shown_focus(root) {
+            window.focus(&focus, cx);
+        }
     }
 }
 

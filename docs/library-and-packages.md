@@ -5,7 +5,8 @@
 1. Open **Library**. The active campaign stays selected.
 2. Choose **Available here**, **All sources**, one package or **Campaign only**.
 3. Search by name, text, path or section. Choose a kind such as **Creatures** to
-   narrow the results. **All kinds** keeps your search words.
+   narrow the results. The best match opens. When another kind also has matches, the list
+   says how many. Choose that line to see them with the same words.
 
 Library and Lookup both search the text of entries. For example, search for
 `ink cloud` to find Giant Octopus. You can type the words in any order.

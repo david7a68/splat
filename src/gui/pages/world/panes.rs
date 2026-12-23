@@ -285,7 +285,7 @@ fn card_view(
     });
     let template = crate::world::template_hint(index, &WorldType::NPC);
     let parts = kit::npc_card::npc_parts(
-        ("world-npc-name".into(), "world-npc-reroll".into()),
+        ("world-npc-name".into(), "world-npc-reroll".into(), false),
         &card.npc,
         &destination,
         on_words(cx, |root, words| {
