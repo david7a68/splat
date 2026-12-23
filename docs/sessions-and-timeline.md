@@ -11,8 +11,8 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   write in the same tiles. Splat keeps
   saved grids and tiles in `DM screen.json` in the campaign folder
   ([Obsidian file layouts](obsidian-file-layouts.md#dm-screen)).
-- Select a player, or press Enter on the party tile, to open the sheet on
-  **Party**. Press Enter on the fight's tile, or select its run icon, to open the
+- Select a player, or press Enter on the party tile, to read the sheet in
+  Lookup. Press Enter on the fight's tile, or select its run icon, to open the
   run.
 - On **Fights and groups**, click a row or press Enter to read the encounter in
   Lookup or edit the group. Use Tab to reach **Start fight**, **Resume** or
@@ -20,8 +20,10 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   and keeps the DM screen open. **Undo** takes the group out again.
 - On a **Party** tile, the cup and bed icons beside a player take a short rest
   or a long rest for that player. **Short rest** and **Long rest** under the rows
-  take one for the whole party. Right-click a player, or press Shift+F10 on
-  them, for the same rests when a small tile has no room for the icons.
+  take one for the whole party. A small
+  tile has both in the **Rest party** menu beside its name. Right-click a player,
+  or press Shift+F10 on them, for the same rests, to open the player in **Party**
+  or to pin the sheet.
   **Rest** at the top of the **Party** page has the party's two rests too.
   Close the fight first. A rest for one player needs a connected sheet. When
   the hint or the menu says **Splat only**, a party rest adds a Timeline event

@@ -298,7 +298,13 @@ pub(crate) fn parts(
             let stat = stat.child(words);
             kit::target(stat, format!("{} {label}", glance.name)).into_any_element()
         });
-    let portrait = || kit::portrait(glance.portrait.as_deref(), &glance.name, portrait_size(scale));
+    let portrait = || {
+        kit::portrait(
+            glance.portrait.as_deref(),
+            &glance.name,
+            portrait_size(scale),
+        )
+    };
     let temp = || {
         let words = kit::hp::temp(glance.temp, step.state_word);
         let words = words.ty_at(Type::Small, scale.condition);

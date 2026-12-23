@@ -245,8 +245,13 @@ fn glances(root: &SplatRoot) -> Arc<Vec<Glance>> {
 }
 
 /// The sizes that the members are drawn in. The bar has the last one.
-pub(crate) const SCALES: [RunScale; 5] =
-    [RUN_LARGE, RUN_REGULAR, RUN_COMPACT, PARTY_SMALL, PARTY_TIGHT];
+pub(crate) const SCALES: [RunScale; 5] = [
+    RUN_LARGE,
+    RUN_REGULAR,
+    RUN_COMPACT,
+    PARTY_SMALL,
+    PARTY_TIGHT,
+];
 
 /// The widths of the members' words in each of [`SCALES`].
 type Widths = [Vec<Measured>; SCALES.len()];

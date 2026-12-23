@@ -109,7 +109,11 @@ impl Layout {
         }
         let rank = |form: &Self| {
             let every = form.height(widths[0].len()) <= height;
-            let size = if every { form.scale.row } else { -f32::from(form.height(1)) };
+            let size = if every {
+                form.scale.row
+            } else {
+                -f32::from(form.height(1))
+            };
             let shown = form.parts.stats;
             (every, form.whole_names, shown.min(2), size as i32, shown)
         };
@@ -160,7 +164,11 @@ impl Layout {
         let full = of(TABLES[0]);
         if let Some(rests) = rests.filter(|rests| fits(&full, line - rests)) {
             let (line, rests) = (line - rests, Some(rests));
-            return Some(Self { line, rests, ..full });
+            return Some(Self {
+                line,
+                rests,
+                ..full
+            });
         }
         TABLES.into_iter().map(of).find(|form| fits(form, line))
     }
@@ -176,7 +184,11 @@ impl Layout {
         Self {
             scale: *scale,
             lines,
-            parts: parts((0..=4).rev().find(shown).unwrap_or(0), false, StateRoom::Words),
+            parts: parts(
+                (0..=4).rev().find(shown).unwrap_or(0),
+                false,
+                StateRoom::Words,
+            ),
             name: 0.0,
             hp: most(rows.iter().map(|row| row.hp)),
             state: 0.0,
@@ -214,7 +226,11 @@ impl Layout {
     fn live(&self, row: &Measured, glance: &Glance, window: &Window) -> Live {
         let table = self.lines == 1;
         let shown = self.parts.stats.min(row.stats.len());
-        let state_room = if table { self.state } else { self.line - self.hp };
+        let state_room = if table {
+            self.state
+        } else {
+            self.line - self.hp
+        };
         let words = self.parts.state == StateRoom::Words && state_width(row, true) <= state_room;
         let live = |stats, words, conditions: &String, beside_hp| Live {
             stats,
@@ -313,7 +329,12 @@ pub(super) fn view(room: &mut Room) -> View {
     let hover_width = layout.rests.map(|rests| {
         let shown = live.iter().filter_map(|live| live.conditions.as_ref());
         let shown = shown.map(|words| {
-            f32::from(bar::width_at(room.window, Type::Small, layout.scale.condition, words))
+            f32::from(bar::width_at(
+                room.window,
+                Type::Small,
+                layout.scale.condition,
+                words,
+            ))
         });
         let used = layout.table_width(layout.stats.len()) + S_F + most(shown);
         px(used.min(layout.line) + rests + S_F * 2.0 + XS_F * 2.0)
@@ -541,7 +562,13 @@ fn item(
     let target = format!("{} row {at}", key.tile.tile);
     let content = match layout.lines {
         1 => table_row(parts, layout, &target, conditions),
-        lines => wrapped(parts, layout, lines == 3, &target, (conditions, live.beside_hp)),
+        lines => wrapped(
+            parts,
+            layout,
+            lines == 3,
+            &target,
+            (conditions, live.beside_hp),
+        ),
     };
     let asides = hover_width.map(|_| {
         let one = Who::One(glance.id.clone());
@@ -587,7 +614,9 @@ fn table_row(
     conditions: Option<AnyElement>,
 ) -> AnyElement {
     let state = kit::h_flex().children(state(&mut parts));
-    let portrait = parts.portrait.map(|part| cell(layout.portrait()).child(part));
+    let portrait = parts
+        .portrait
+        .map(|part| cell(layout.portrait()).child(part));
     let stats = parts.stats.into_iter().zip(&layout.stats).enumerate();
     let stats = stats.map(|(at, (stat, width))| {
         let stat = cell(*width).child(stat);
@@ -615,7 +644,9 @@ fn wrapped(
     (conditions, beside_hp): (Option<AnyElement>, bool),
 ) -> AnyElement {
     let state = state(&mut parts);
-    let hp = kit::h_flex().w_full().child(cell(layout.hp).child(parts.hp));
+    let hp = kit::h_flex()
+        .w_full()
+        .child(cell(layout.hp).child(parts.hp));
     let (by_hp, by_scores) = match beside_hp {
         true => (conditions, None),
         false => (None, conditions),
@@ -630,7 +661,10 @@ fn wrapped(
     let name = kit::h_flex().w_full().min_w_0().children(parts.name);
     let column = kit::v_flex().w_full().gap(XS);
     let column = match third {
-        true => column.child(name).child(hp).children(has_scores.then_some(scores)),
+        true => column
+            .child(name)
+            .child(hp)
+            .children(has_scores.then_some(scores)),
         false => column.child(name.gap(S).child(scores.flex_1())).child(hp),
     };
     column.into_any_element()

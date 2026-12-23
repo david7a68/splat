@@ -42,12 +42,7 @@ pub fn readout(hp: Option<i64>, max: Option<i64>) -> Div {
     readout_in_slot(hp, max, slot, &PARTY_SMALL)
 }
 
-pub fn readout_in_slot(
-    hp: Option<i64>,
-    max: Option<i64>,
-    slot: Pixels,
-    scale: &RunScale,
-) -> Div {
+pub fn readout_in_slot(hp: Option<i64>, max: Option<i64>, slot: Pixels, scale: &RunScale) -> Div {
     let color = current_color(hp_state(hp, max));
     let max_words = super::secondary_text(crate::design::fraction("", known(max)));
     let now = current_type(hp, max);

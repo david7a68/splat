@@ -145,7 +145,10 @@ fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
     );
     shell.press("shift-tab shift-f10");
     shell.capture("screen-rest-one__01-menu__1920x1080");
-    shell.press("enter");
+    let open = shell.expect_unclipped(Query::menu("Open in Party"));
+    let short = format!("Short rest for {name}…");
+    assert!(open.top() < shell.expect_unclipped(Query::menu(&short)).top());
+    shell.click(Query::menu(&short));
     let ask = format!(
         "Take a short rest for {name}? It goes to {name}’s sheet on D&D Beyond, which cannot undo it."
     );

@@ -20,7 +20,7 @@ fn play_shows_the_party_and_the_fight() {
     let rest = shell.expect_unclipped(Query::menu("Rest party"));
     let open = shell.expect_unclipped(Query::menu("Open in Party"));
     assert!(open.top() < rest.top(), "the sheet comes first");
-    shell.expect_no_target(Query::menu("Short rest for Kestrel…"), "the fight stops it");
+    shell.expect_no_target("Short rest for Kestrel…", "the fight stops it");
     shell.capture("screen-play__02-player-menu__1920x1080");
     shell.press("escape");
 
@@ -51,7 +51,11 @@ fn play_shows_the_party_and_the_fight() {
     shell.click(&player);
     assert_eq!(shell.page(), Page::Screen, "the tiles stay");
     let name = shell.read_app(|app| app.party.reader.members[1].name.clone());
-    assert_eq!(shell.lookup_entry_name(), Some(name), "the sheet is in Lookup");
+    assert_eq!(
+        shell.lookup_entry_name(),
+        Some(name),
+        "the sheet is in Lookup"
+    );
     shell.expect_unclipped(&player);
     shell.capture("screen-play__03-player-in-lookup__1920x1080");
     shell.right_click(&player);
@@ -80,7 +84,8 @@ fn one_players_state_changes_one_row() {
         let others = |shell: &mut Shell| {
             let (tile, row) = (tile_box(shell, "party"), shell.expect_unclipped(&row));
             let texts = shell.texts().into_iter();
-            let below = |at: &Bounds<Pixels>| tile.contains(&at.center()) && at.top() > row.bottom();
+            let below =
+                |at: &Bounds<Pixels>| tile.contains(&at.center()) && at.top() > row.bottom();
             let texts = texts.filter(|(_, at)| below(at));
             texts.collect::<Vec<_>>()
         };
@@ -643,6 +648,9 @@ fn starter_grid_layout() {
             let shown = shell.has_target(rest);
             shown.then(|| shell.expect_unclipped(rest)).is_some()
         });
+        if !rests[0] {
+            shell.expect_unclipped("Rest party");
+        }
 
         write_screen(shell, CROWDED);
         shell.press("alt-5");
@@ -650,7 +658,7 @@ fn starter_grid_layout() {
         let party = words_in(shell, "party");
         let source = party.contains(" ago") || shell.has_target("Short rest");
         let all = shell.whole_rows("screen-row-press-table-5:party-view-") == 5;
-        assert!(all || !source, "players first: {party}");
+        assert!(all && !source, "players first: {party}");
         let whole = ["Rolls", "Open threads", "The battle at the eastern gate"].map(|name| {
             let at = shell.unique_text(|text, _| text == name);
             let drawn = at.expect("the name of the tab").1.size.width;
