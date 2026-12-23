@@ -785,7 +785,6 @@ fn until(entry: &Entry) -> Option<&str> {
 
 pub fn ago(date: &str) -> Option<u64> {
     let date = date.trim().to_lowercase();
-    let date = date.strip_prefix("about ").unwrap_or(&date);
     timeline::read_duration(date.strip_suffix(" ago")?.trim())
 }
 
@@ -909,6 +908,8 @@ pub struct WorldDefinition {
     pub prompt: &'static str,
     extra_fields: &'static [&'static str],
     default_status: Option<&'static str>,
+    /// The usual words of its status, the most usual first.
+    pub(crate) statuses: &'static [&'static str],
     sections: &'static str,
 }
 
@@ -937,7 +938,7 @@ impl WorldDefinition {
 
 macro_rules! world_types {
     ($($id:ident: $key:literal, $label:literal, $description:literal, $prompt:literal,
-        $extra:expr, $status:expr, $sections:expr;)+) => {
+        $extra:expr, $status:expr, $statuses:expr, $sections:expr;)+) => {
         impl WorldType {
             $(pub const $id: Self = WorldDefinition::$id.kind();)+
         }
@@ -945,7 +946,8 @@ macro_rules! world_types {
             $(pub const $id: Self = Self {
                 key: $key, label: $label, description: $description,
                 command: concat!("Create ", $label), prompt: $prompt,
-                extra_fields: $extra, default_status: $status, sections: $sections,
+                extra_fields: $extra, default_status: $status, statuses: $statuses,
+                sections: $sections,
             };)+
         }
         pub const BUILTINS: &[WorldDefinition] = &[$(WorldDefinition::$id,)+];
@@ -955,19 +957,19 @@ macro_rules! world_types {
 world_types! {
     NPC: "npc", "NPC", "A person you play", "NPC name",
         &["home", "creature", "occupation", "species", "pronouns", "disposition", "role"],
-        Some("alive"), sections::NPC;
+        Some("alive"), &["alive", "dead", "missing"], sections::NPC;
     LOCATION: "location", "location", "A place", "Location name",
         &["category", "controlled_by", "population", "government", "environment", "connected_locations"],
-        None, sections::LOCATION;
+        None, &["standing", "ruined", "abandoned"], sections::LOCATION;
     ORGANIZATION: "organization", "organization", "A group or guild", "Organization name",
         &["home", "category", "leader", "disposition", "allies", "rivals", "territory"],
-        None, sections::ORGANIZATION;
+        None, &["active", "in hiding", "disbanded"], sections::ORGANIZATION;
     EVENT: "event", "event", "World history", "Event name",
         &["when", "until", "category", "participants", "caused_by", "related_storyline", "outcome"],
-        None, sections::EVENT;
+        None, &["planned", "under way", "over"], sections::EVENT;
     STORYLINE: "storyline", "storyline", "A lead or goal", "Storyline title",
         &["category", "priority", "quest_giver", "involved_parties", "relevant_locations",
-          "parent_storyline", "reward"], Some("lead"), stories::TEMPLATE;
+          "parent_storyline", "reward"], Some("lead"), &stories::STAGES, stories::TEMPLATE;
 }
 
 impl WorldType {
@@ -1244,7 +1246,7 @@ pub fn broken_links(item: &Item, index: &ContentIndex) -> Option<String> {
     if lost("creature") {
         add("Stat block not found".into());
     }
-    let found = index.groups_of(entry);
+    let (kind, found) = (world_type(entry), index.groups_of(entry));
     for (at, value) in link_values(entry, "part_of").iter().enumerate() {
         let target = match found.get(at) {
             Some((name, target)) if *name == link_name(value, "Group") => *target,
@@ -1256,7 +1258,7 @@ pub fn broken_links(item: &Item, index: &ContentIndex) -> Option<String> {
     }
     related::each_relationship(entry, index, |key, _, target| {
         if target.is_none() {
-            add(format!("{} link not found", link_label(key)));
+            add(format!("{} link not found", link_label(key, &kind)));
         }
     });
     let count = problems.len();
@@ -1834,13 +1836,17 @@ fn logged_in_play(key: &str) -> bool {
     matches!(key, "in" | "home" | "part_of" | "status")
 }
 
-fn log_words(index: &ContentIndex, key: &str, before: Option<&Value>, after: &Value) -> String {
-    let label = match key {
-        "in" => "Place",
-        "home" => "Home base",
-        "part_of" => "Part of",
-        _ => "Status",
-    };
+/// Whether notes of this type have members.
+pub(crate) fn is_group(kind: &WorldType) -> bool {
+    matches!(kind.as_str(), "organization" | "faction")
+}
+
+fn log_words(
+    index: &ContentIndex,
+    (key, label): (&str, &str),
+    before: Option<&Value>,
+    after: &Value,
+) -> String {
     let one = |value: &Value| -> String {
         if key == "status" {
             return match value.as_str().map(str::trim) {
@@ -1889,7 +1895,11 @@ fn set_value(
     }
     let mut after = fields::patch(text, key, stored)?;
     if let Some(stamp) = stamp.filter(|_| logged_in_play(key)) {
-        let words = log_words(index, key, before.as_ref(), shown);
+        let label = match key {
+            "status" => "Status",
+            key => link_label(key, &world_type(&entry)),
+        };
+        let words = log_words(index, (key, label), before.as_ref(), shown);
         after = lines::add_log(&after, &format!("{stamp}: {words}"))?;
     }
     Ok((before, Some(after)))

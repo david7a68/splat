@@ -45,6 +45,11 @@ pub trait PickerSource<V>: 'static {
         false
     }
 
+    /// The first match of the second part of the list, and the heading over that part.
+    fn second_part(&self, _: &Self::Matches) -> Option<(usize, &'static str)> {
+        None
+    }
+
     fn allow_create(&self, _: &V, _: &Self::Matches, _: &str) -> bool {
         true
     }
@@ -293,6 +298,7 @@ pub struct Picker<V: 'static, S: PickerSource<V>> {
     search_name: SharedString,
     initial_search: SharedString,
     choices_width: Option<Pixels>,
+    value: Option<(AnyElement, super::Button)>,
 }
 
 impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
@@ -309,7 +315,14 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
             frame: ChoiceFrame::new(id.clone(), name.clone()),
             choices: Choices::new(id, name, source, cx.entity()),
             choices_width: None,
+            value: None,
         }
+    }
+
+    /// The value stands as text, and `change` opens the choices under it.
+    pub fn on_value(mut self, value: impl IntoElement, change: super::Button) -> Self {
+        self.value = Some((value.into_any_element(), change));
+        self
     }
 
     pub fn chosen(mut self, words: impl Into<SharedString>, key: Option<S::Key>) -> Self {
@@ -406,6 +419,8 @@ type Slot = Active<usize>;
 struct Layout {
     lead: usize,
     matches: usize,
+    /// The matches before the heading of the second part.
+    first_part: Option<usize>,
     made: usize,
 }
 
@@ -416,16 +431,35 @@ impl Layout {
         Self {
             lead: usize::from(clear),
             matches,
+            first_part: None,
             made: usize::from(create) + usize::from(create && alternate),
         }
     }
 
+    /// Only a list with both parts has a heading, so it has a choice on each side.
+    fn second_part(mut self, start: Option<usize>) -> Self {
+        self.first_part = start.filter(|&at| at > 0 && at < self.matches);
+        self
+    }
+
+    fn heading(&self) -> Option<usize> {
+        self.first_part.map(|at| self.lead + at)
+    }
+
     fn count(&self) -> usize {
-        self.lead + self.matches + self.made
+        self.lead + self.matches + usize::from(self.first_part.is_some()) + self.made
+    }
+
+    /// The row without the heading before it.
+    fn choice(&self, row: usize) -> usize {
+        row - usize::from(self.heading().is_some_and(|heading| heading < row))
     }
 
     fn slot(&self, row: usize) -> Option<Slot> {
-        let Some(at) = row.checked_sub(self.lead) else {
+        if self.heading() == Some(row) {
+            return None;
+        }
+        let Some(at) = self.choice(row).checked_sub(self.lead) else {
             return Some(Slot::Clear);
         };
         match at.checked_sub(self.matches) {
@@ -441,6 +475,7 @@ impl Layout {
             Slot::Create => self.lead + self.matches,
             Slot::Alternate => self.lead + self.matches + 1,
         };
+        let row = row + usize::from(self.heading().is_some_and(|heading| heading <= row));
         (self.slot(row) == Some(slot)).then_some(row)
     }
 }
@@ -500,7 +535,8 @@ impl<V, S: PickerSource<V>> PickerState<V, S> {
             create,
             choices.alternate.is_some(),
             source.count(&matches),
-        );
+        )
+        .second_part(source.second_part(&matches).map(|part| part.0));
         let suggest = self.list.suggested() || (!same_words && (!opened || start.is_none()));
         let slot = if !suggest {
             let kept = if opened { start } else { self.active.as_ref() };
@@ -549,7 +585,19 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
         if self.frame.words.is_some() && choices.clear.is_some() {
             choices.start.get_or_insert(Active::Clear);
         }
-        let column = self.frame.column(window, cx);
+        let column = match self.value {
+            None => self.frame.column(window, cx),
+            Some((value, change)) => {
+                let id = id.clone();
+                let toggle = move |_: &_, window: &mut Window, cx: &mut App| {
+                    super::menu::toggle(&id, window, cx);
+                };
+                super::h_flex()
+                    .min_w_0()
+                    .child(value)
+                    .child(change.expanded(open).on_click(toggle))
+            }
+        };
         let state = window.use_keyed_state(child(&id, "picker"), cx, |_, _| {
             PickerState::<V, S>::default()
         });
@@ -622,7 +670,16 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
             let changed = state.refresh(choices, view);
             let count = state.layout.count();
             let page = state.list.page(choices.row_height(), PAGE);
+            let before = state.list.active(count);
             let command = state.list.key(keystroke, count, page, from_field);
+            if let Some(heading) = state.layout.heading()
+                && state.list.active(count) == Some(heading)
+            {
+                let up = before.is_some_and(|row| row > heading);
+                state
+                    .list
+                    .select(if up { heading - 1 } else { heading + 1 });
+            }
             if command.is_some_and(|key| key != ListCommand::Open)
                 && let Some(row) = state.list.active(count)
             {
@@ -686,9 +743,10 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         let layout = state.layout;
         let active = state.list.active(layout.count());
         let words = state.words.trim();
-        let bound = |row: usize| row.saturating_sub(layout.lead).min(layout.matches);
+        let bound = |row| (layout.choice(row).saturating_sub(layout.lead)).min(layout.matches);
         let matched = bound(range.start)..bound(range.end);
         let found = state.found.as_ref().filter(|_| !matched.is_empty());
+        let part = found.and_then(|found| choices.source.second_part(&found.matches));
         let mut found = found
             .map(|found| choices.source.rows(view, &found.matches, matched))
             .unwrap_or_default()
@@ -721,6 +779,11 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         };
         range
             .filter_map(|row| {
+                if layout.heading() == Some(row) {
+                    let words = super::secondary_text(part?.1).truncate();
+                    let line = flex_row().h(choices.row_height()).items_center().px(S);
+                    return Some(line.child(words).into_any_element());
+                }
                 let (drawn, icon) = made(row)?;
                 let sides = sides(row).unwrap_or_default();
                 Some(self.row(drawn, sides, icon, active == Some(row)))
@@ -1054,6 +1117,23 @@ mod tests {
                 );
             }
             assert_eq!(layout.slot(layout.count()), None);
+        }
+    }
+
+    /// The heading is a row with no choice, between two choices.
+    #[test]
+    fn a_second_part_has_a_heading() {
+        let layout = Layout::new(true, true, false, 3).second_part(Some(1));
+        let slots: Vec<_> = (0..layout.count()).map(|row| layout.slot(row)).collect();
+        let row = |at| Some(Slot::Row(at));
+        let (clear, create) = (Some(Slot::Clear), Some(Slot::Create));
+        assert_eq!(slots, [clear, row(0), None, row(1), row(2), create]);
+        for (at, slot) in slots.into_iter().enumerate() {
+            assert!(slot.is_none_or(|slot| layout.row(slot) == Some(at)));
+        }
+        for alone in [0, 3] {
+            let layout = Layout::new(false, false, false, 3).second_part(Some(alone));
+            assert_eq!((layout.heading(), layout.count()), (None, 3));
         }
     }
 }

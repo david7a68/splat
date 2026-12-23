@@ -132,8 +132,7 @@ The map properties are legal on every World entry. This gives two layouts, and b
 
 A plain World note cannot be a map. It has no `splat_kind: world`, and the note scan drops a plain note that
 has a `splat_` property (`role_of` in `src/world.rs`). The DM first makes the note a [World entry](world-and-house-rules.md).
-Use **Give this note a type** on a plain note's page, with the buttons **Make NPC**, **Make location** and
-**Make {type}** (`make_entry` in `src/world.rs`). It adds `splat_schema`, `splat_id`, `splat_kind`,
+Use **Give this note a type** on a plain note's page (`make_entry` in `src/world.rs`). It adds `splat_schema`, `splat_id`, `splat_kind`,
 `splat_name` and `splat_type`. Then the DM adds `splat_map_scale`. So the Undercroft note becomes a map in two
 steps, not with one property. This design adds no rule for a plain note that has only `splat_map_scale`: it
 leaves the World note scan, as each plain note with a `splat_` property does today.

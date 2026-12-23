@@ -1,8 +1,8 @@
 //! The form of the DM screen: a grid's name, a section's note and heading, or quick actions.
-use super::{Loaded, acts_on, arrange, tabs, tiles};
+use super::{Loaded, acts_on, arrange, placement, tabs, tiles};
 use crate::gui::theme::{Density, L, Type, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::screen::{DmScreen, Kind, QUICK_MOST, Tab, TabKey, Tile, TileKey};
+use crate::screen::{DmScreen, Kind, New, QUICK_MOST, Tab, TabKey, TileKey};
 use crate::trackers::ActionRef;
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FocusHandle, Window, div};
@@ -587,7 +587,7 @@ pub(super) fn save(
         }
         return;
     }
-    match write(root, &field, &draft, kind) {
+    match write(root, &field, &draft, kind, window, cx) {
         Err(why) => {
             // The form is not drawn while the file cannot be read.
             if root.app.screen.screen().is_err() {
@@ -597,13 +597,10 @@ pub(super) fn save(
                 form.refused = Some(Refused::Words(why));
             }
         }
-        Ok(tab) => {
+        Ok(added) => {
             close(root, cx);
-            match (tab, field) {
-                (Some(tab), Field::AddSection(..)) => {
-                    super::select_tab(root, &tab.tile, Some(tab.tab), window, cx);
-                }
-                (Some(tab), _) => arrange::focus(root, &tab.tile, window, cx),
+            match (added, field) {
+                (Some(tile), _) => arrange::focus(root, &tile, window, cx),
                 (None, Field::Tab(..)) => root.place_lookup(window, cx),
                 _ => {}
             }
@@ -616,11 +613,9 @@ fn write(
     field: &Field,
     draft: &Value,
     kind: Option<Kind>,
-) -> Result<Option<TabKey>, String> {
-    let tile = field.tile();
-    let shown = tile
-        .as_ref()
-        .and_then(|tile| super::current_tab(root, tile));
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> Result<Option<TileKey>, String> {
     let screen = &mut root.app.screen;
     match (field, kind) {
         (Field::Name(grid), _) => {
@@ -629,14 +624,11 @@ fn write(
             }
         }
         (Field::NewSection(_) | Field::NewQuick(_), Some(kind)) => {
-            let tile = arrange::add_to_free_space(root, field.grid(), Some(kind))?;
-            return Ok(Some(tile.with(Tile::FIRST_TAB)));
+            return placement::add(root, field.grid(), Some(kind), window, cx).map(Some);
         }
         (Field::AddSection(..), Some(kind)) => {
-            let shown = shown.map(|tab| tab.tab);
-            return screen
-                .add_tab(&tile.ok_or("No tile.")?, kind, shown)
-                .map(Some);
+            let new = New::tab(&field.tile().ok_or("No tile.")?.tile, kind);
+            tabs::put(root, field.grid(), new, window, cx)?;
         }
         (Field::Tab(..), Some(kind)) => {
             let key = field.tab_key().ok_or("No tab.")?;

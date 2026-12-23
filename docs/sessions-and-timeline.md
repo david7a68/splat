@@ -357,9 +357,10 @@ an event with a length. The button names the day it will start. After a
 one-day journey from Day 1, choose **Start Day 2** to mark the arrival.
 Choose **Start Day 3** to go on to the next day.
 A long rest adds 8 hours and a short rest adds 1 hour by default.
-Use a duration such as `3 days` or `an hour` to set another length. An unreadable
-length shows a warning and leaves the clock in place. A fight leaves the clock
-in place too.
+Type a length such as `3h`, `ninety minutes`, `an hour and a half` or `2 days and 4 hours`.
+Splat shows the time it counts under **How long** and saves your words. It counts
+`overnight` and `all night` as 8 hours. If it cannot read the whole length, it warns
+you and leaves the clock in place. A fight with no length leaves the clock in place too.
 
 - Open an event in **Events** to edit **Title** and **Notes**, or follow
   **Timeline** to edit **How long** and **Where**. A new event there starts closed

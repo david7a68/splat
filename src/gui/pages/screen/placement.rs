@@ -1,20 +1,23 @@
 //! Pin an entry or a section: a map of the places in a grid, and the drop of a note on it.
-use super::{Pinned, tabs};
+use super::Pinned;
+use super::{tabs, viewport::Drawn, viewport::Scene};
 use crate::design::memo::Revision;
 use crate::gui::theme::{self, Density, MIN_TARGET, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::screen::{self, Grid, Kind, Pin, Place, ShownGrid, Span, Tile, resolved::Resolved};
+use crate::screen::{self, Grid, Kind, New, Pin, Place, ShownGrid, Span, Tab, Tile, TileKey};
+use crate::screen::{Section, Spec, new_id, resolved::Resolved};
 use gpui::{
     AnyElement, Context, ElementId, FocusHandle, InteractiveElement, IntoElement, ParentElement,
     Styled, Window, div, prelude::*, px, relative,
 };
+use std::cmp::Reverse;
 
 const SELECT_EXISTING: &str = "Select existing tab";
 const CHANGED: &str = "The grid changed. Refresh the map and choose again.";
 const UNREADABLE: &str = "Fix DM screen.json before pinning.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Side {
+pub(super) enum Side {
     Tab,
     Left,
     Right,
@@ -37,10 +40,10 @@ impl Side {
 }
 
 #[derive(Clone)]
-struct Zone {
+pub(super) struct Zone {
     tile: Option<String>,
-    side: Side,
-    place: Place,
+    pub(super) side: Side,
+    pub(super) place: Place,
     keep: Option<Place>,
 }
 
@@ -50,7 +53,6 @@ impl Zone {
     }
 
     fn existing(&self, root: &SplatRoot, grid: &Grid, kind: &Kind) -> Option<String> {
-        use crate::sessions::HeadingKey;
         let tile = self.tile(grid).filter(|_| self.side == Side::Tab)?;
         let tab = match kind {
             Kind::Entry(pin) => {
@@ -60,25 +62,45 @@ impl Zone {
                 };
                 tile.entry(&index, one)?
             }
-            Kind::Section(section) => {
-                let heading = HeadingKey::of(&section.heading);
-                tile.tabs.iter().find(|tab| match &tab.kind {
-                    Kind::Section(other) => {
-                        other.target == section.target && HeadingKey::of(&other.heading) == heading
-                    }
-                    _ => false,
-                })?
-            }
+            Kind::Section(section) => (tile.tabs.iter())
+                .find(|tab| matches!(&tab.kind, Kind::Section(other) if other.same(section)))?,
             _ => return None,
         };
         Some(tab.id.clone())
     }
+
+    pub(super) fn free(place: Place) -> Self {
+        Self {
+            tile: None,
+            side: Side::Free,
+            place,
+            keep: None,
+        }
+    }
+
+    fn new_tab(&self, kind: Option<Kind>) -> New {
+        match (self.side, &self.tile, kind) {
+            (Side::Tab, Some(tile), Some(kind)) => New::tab(tile, kind),
+            (_, tile, kind) => {
+                let tabs = kind.map(|kind| Tab::new("view", kind));
+                New::Tile {
+                    tile: Tile::new(new_id(), self.place, tabs.into_iter().collect()),
+                    beside: tile.clone().zip(self.keep),
+                }
+            }
+        }
+    }
 }
 
-fn zones(grid: &Grid, kind: &Kind, arranging: bool) -> Vec<Zone> {
+/// `None` is a tile with no tabs. It has the size of an entry, and is no tab of another tile.
+fn spec(kind: Option<&Kind>) -> Spec {
+    kind.map_or(screen::ENTRY, Kind::spec)
+}
+
+pub(super) fn zones(scene: &Scene, kind: Option<&Kind>) -> Vec<Zone> {
+    let grid = scene.grid;
     let mut out = Vec::new();
-    let spec = kind.spec();
-    let (least, default) = (spec.least, spec.default);
+    let Spec { least, default, .. } = spec(kind);
     for tile in grid.reading_order() {
         let Place { col, row, span } = tile.place;
         let Span { cols, rows } = span;
@@ -91,11 +113,8 @@ fn zones(grid: &Grid, kind: &Kind, arranging: bool) -> Vec<Zone> {
                 keep,
             });
         };
-        if tabs::too_small(tile, least).is_none() {
+        if kind.is_some() && tabs::too_small(tile, least).is_none() {
             add(Side::Tab, tile.place, None);
-        }
-        if !arranging {
-            continue;
         }
         let kept = tile.least();
         let part = |x, y, cols, rows| Place {
@@ -120,45 +139,143 @@ fn zones(grid: &Grid, kind: &Kind, arranging: bool) -> Vec<Zone> {
             }
         }
     }
-    let bottom = grid.end_row();
+    // A free place goes up until it is at the top of the view, the end of a tile or the top of the
+    // grid. The view is first, then the places across its top edge, the lowest first: a place hides
+    // the later ones that it overlaps.
+    let view = (0..least.rows).filter_map(|up| scene.first_row().checked_sub(up));
     let mut starts: Vec<_> = grid.tiles.iter().map(|tile| tile.place.end_row()).collect();
     starts.push(0);
     starts.sort_unstable();
     starts.dedup();
-    let mut free: Vec<Place> = Vec::new();
-    for row in starts {
+    let spans = (least.cols..=default.cols)
+        .flat_map(|cols| (least.rows..=default.rows).map(move |rows| Span { cols, rows }));
+    let mut free: Vec<Zone> = Vec::new();
+    for row in view.chain(starts) {
         for col in 0..=screen::COLUMNS - least.cols {
-            let fits = |cols, rows| {
-                let place = Place::new(col, row, Span { cols, rows })?;
-                let inside = row == bottom || place.end_row() <= bottom;
-                let clear = free.iter().all(|other| !other.overlaps(place));
-                (inside && clear && grid.is_free(place, None)).then_some(place)
-            };
-            // Grow from the least size to the usual one while the cells are free.
-            let Some(mut place) = fits(least.cols, least.rows) else {
-                continue;
-            };
-            while place.span.cols < default.cols
-                && let Some(wider) = fits(place.span.cols + 1, place.span.rows)
-            {
-                place = wider;
+            let places = spans.clone().filter_map(|span| Place::new(col, row, span));
+            let places = places.filter(|place| {
+                let clear = free.iter().all(|other| !other.place.overlaps(*place));
+                clear && grid.is_free(*place, None)
+            });
+            let mut places: Vec<_> = places.map(Zone::free).collect();
+            if !places.is_empty() {
+                let at = best(scene, &places, kind);
+                free.push(places.swap_remove(at));
             }
-            while place.span.rows < default.rows
-                && let Some(taller) = fits(place.span.cols, place.span.rows + 1)
-            {
-                place = taller;
-            }
-            free.push(place);
         }
     }
-    let free = free.into_iter().map(|place| Zone {
-        tile: None,
-        side: Side::Free,
-        place,
-        keep: None,
-    });
     out.extend(free);
     out
+}
+
+/// What the DM sees after an act that adds a tab.
+pub(super) struct Outcome {
+    pub(super) after: Drawn,
+    grid: std::sync::Arc<Grid>,
+    /// The tile that shows the new tab.
+    pub(super) tile: String,
+}
+
+/// Make the act on a copy of the grid. A place that the write would refuse has no outcome. A tab in
+/// front of Lookup opens it beside the page, which is not in the result: `Cost` has that place last.
+/// A tile for the Lookup beside the page closes it there, which is not in the result either.
+pub(super) fn outcome(scene: &Scene, zone: &Zone, kind: Option<&Kind>) -> Option<Outcome> {
+    let new = zone.new_tab(kind.cloned());
+    let tile = new.tile().to_owned();
+    let (grid, results) = scene.screen.try_add(&scene.grid.id, new)?;
+    let after = scene.draw(&grid, results, Some(&tile));
+    Some(Outcome { after, grid, tile })
+}
+
+/// How much an act costs the DM. The first difference decides, and less is better.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct Cost {
+    /// The new tab is in front of the party, the live section, the fight, Lookup or the log.
+    covers_watched: bool,
+    /// Titles that were in view and are not, the new one when it is not, and a covered tab. A pin
+    /// may cover a pin.
+    lost: usize,
+    /// The view moves to show the new tile.
+    scrolls: bool,
+    /// One of the tiles that the DM watches gets smaller than its usual size.
+    cramped: bool,
+    /// The height that each row loses.
+    height: i64,
+    covers_pin: bool,
+    /// A tile gives a part.
+    part: bool,
+    /// The new tile is not whole in the view.
+    cut: bool,
+    /// The pixels of the new tile in view: more is better.
+    seen: Reverse<i64>,
+    /// The tile that gives a part moves too.
+    moves: bool,
+}
+
+impl Cost {
+    fn of(scene: &Scene, zone: &Zone, kind: Option<&Kind>) -> Option<Self> {
+        let Outcome {
+            after,
+            grid,
+            tile: new,
+        } = outcome(scene, zone, kind)?;
+        let now = &scene.now;
+        let is_pin =
+            |kind: &Kind| matches!(kind, Kind::Entry(_) | Kind::Section(_)) && !kind.is_log();
+        let is_watched = |kind: &Kind| {
+            use Kind::{CurrentScene, Lookup, Party, Run};
+            matches!(kind, Party | CurrentScene | Run | Lookup)
+        };
+        let tile = zone.tile(scene.grid);
+        let kinds = || tile.iter().flat_map(|tile| &tile.tabs).map(|tab| &tab.kind);
+        let watched = kinds().any(is_watched);
+        let covered = tile.filter(|_| zone.side == Side::Tab);
+        let covered = covered.and_then(|tile| scene.front(tile));
+        let covers_pin = covered.is_some_and(is_pin) && kind.is_some_and(is_pin);
+        let others = scene.grid.tiles.iter().map(|tile| &tile.id);
+        let others = others.filter(|id| now.titled(id) && **id != new);
+        let titles = others.chain([&new]).filter(|id| !after.titled(id)).count();
+        let lost = titles + usize::from(covered.is_some() && !covers_pin);
+        let usual = kinds().map(|kind| kind.spec().default);
+        let usual = usual.fold(Span { cols: 0, rows: 0 }, Span::max);
+        Some(Self {
+            covers_watched: covered.is_some() && (watched || kinds().any(Kind::is_log)),
+            lost,
+            scrolls: after.scroll != now.scroll,
+            cramped: watched && zone.keep.is_some_and(|keep| !keep.holds(usual)),
+            height: (scene.row(scene.grid) - scene.row(&grid)) as i64,
+            covers_pin,
+            part: zone.keep.is_some(),
+            cut: !after.whole(&new),
+            seen: Reverse(after.part(&new)),
+            moves: matches!(zone.side, Side::Left | Side::Top),
+        })
+    }
+}
+
+/// The zone that a new tab takes unless the DM chooses another: the one with the least cost. There
+/// is always a zone: a new row at the foot of the grid.
+pub(super) fn best(scene: &Scene, zones: &[Zone], kind: Option<&Kind>) -> usize {
+    let costs = zones.iter().enumerate();
+    let costs = costs.filter_map(|(at, zone)| Some((Cost::of(scene, zone, kind)?, at)));
+    costs.min().map_or(0, |(_, at)| at)
+}
+
+/// Add a tab or an empty tile in the best zone of a grid.
+pub(super) fn add(
+    root: &mut SplatRoot,
+    grid: &str,
+    kind: Option<Kind>,
+    window: &Window,
+    cx: &gpui::App,
+) -> Result<TileKey, String> {
+    let screen = root.app.screen.screen().map_err(|why| why.headline())?;
+    let held = screen.grid(grid);
+    let held = held.ok_or("This grid is no longer in DM screen.json.")?;
+    let scene = Scene::of(root, held, window, cx);
+    let zones = zones(&scene, kind.as_ref());
+    let new = zones[best(&scene, &zones, kind.as_ref())].new_tab(kind);
+    tabs::put(root, grid, new, window, cx)
 }
 
 #[derive(Default)]
@@ -194,12 +311,11 @@ impl Rows {
 }
 
 pub(super) struct Picker {
-    arranging: bool,
     shown: ShownGrid,
     kind: Kind,
     zones: Vec<Zone>,
     rows: Rows,
-    at: usize,
+    pub(super) at: usize,
     origin: Option<FocusHandle>,
     focus: FocusHandle,
     error: Option<String>,
@@ -208,13 +324,14 @@ pub(super) struct Picker {
 }
 
 impl Picker {
-    fn show(&mut self, root: &SplatRoot, shown: ShownGrid) {
-        self.zones = zones(&shown.grid, &self.kind, self.arranging);
-        self.rows = Rows::new(&shown.grid, &self.zones);
-        let existing = |zone: &Zone| zone.existing(root, &shown.grid, &self.kind).is_some();
-        let free = |zone: &Zone| zone.side == Side::Free;
+    fn show(&mut self, root: &SplatRoot, shown: ShownGrid, window: &Window, cx: &gpui::App) {
+        let (grid, kind) = (&shown.grid, Some(&self.kind));
+        let scene = Scene::of(root, grid, window, cx);
+        self.zones = zones(&scene, kind);
+        self.rows = Rows::new(grid, &self.zones);
+        let existing = |zone: &Zone| zone.existing(root, grid, &self.kind).is_some();
         let at = self.zones.iter().position(existing);
-        let at = at.or_else(|| self.zones.iter().position(free)).unwrap_or(0);
+        let at = at.unwrap_or_else(|| best(&scene, &self.zones, kind));
         self.shown = shown;
         self.scroll = Default::default();
         self.select(at);
@@ -286,7 +403,6 @@ pub(crate) fn open(
         return;
     };
     let mut picker = Picker {
-        arranging: on_screen(root) && root.pages.screen.arranging,
         shown: shown.clone(),
         kind,
         zones: Vec::new(),
@@ -298,7 +414,7 @@ pub(crate) fn open(
         scroll: Default::default(),
         reveal: Default::default(),
     };
-    picker.show(root, shown);
+    picker.show(root, shown, window, cx);
     root.pages.screen.pinned = None;
     root.pages.screen.placement = Some(picker);
     cx.notify();
@@ -413,41 +529,30 @@ fn pin(
     if let Kind::Section(section) = &kind {
         super::tiles::section::check_pin(root, section)?;
     }
-    if zone.keep.is_some() && !(on_screen(root) && root.pages.screen.arranging) {
-        return Err("Open Arrange to split a tile.".to_owned());
+    let side = zone.side;
+    let on = zone.tile.as_deref().map(|id| shown.key(id));
+    if let Some(key) = &on
+        && !tabs::can_leave(root, key, window, cx)
+    {
+        return Ok(());
     }
-    let new = Tile::of(zone.place, Some(kind.clone()));
-    let mut reveal = shown.key(&new.id);
     let mut chose = None;
-    match zone.tile.as_deref().map(|id| shown.key(id)) {
-        None => root.app.screen.add_tile(&shown.grid.id, new)?,
-        Some(key) if !tabs::can_leave(root, &key, window, cx) => return Ok(()),
-        Some(key) => match (zone.keep, zone.existing(root, &shown.grid, &kind)) {
-            (Some(keep), _) => root.app.screen.split_tile(&key, keep, new)?,
-            (None, tab) => {
-                let tab = match tab {
-                    Some(tab) => {
-                        chose = Some(chosen_words(root, &shown, &key.tile, &tab, &kind));
-                        tab
-                    }
-                    None => {
-                        let before = super::current_tab(root, &key).map(|tab| tab.tab);
-                        root.app.screen.add_tab(&key, kind, before)?.tab
-                    }
-                };
-                super::select_tab(root, &key, Some(tab), window, cx);
-                reveal = key;
-            }
-        },
-    }
+    let reveal = match (on, zone.existing(root, &shown.grid, &kind)) {
+        (Some(key), Some(tab)) => {
+            chose = Some(chosen_words(root, &shown, &key.tile, &tab, &kind));
+            super::select_tab(root, &key, Some(tab), window, cx);
+            key
+        }
+        _ => tabs::put(root, &shown.grid.id, zone.new_tab(Some(kind)), window, cx)?,
+    };
     close(root, window, cx);
+    root.pages.screen.grid(&reveal.grid).reveal = Some(reveal.tile.clone());
     if on_screen(root) {
         super::show_grid(root, shown.campaign, &shown.grid.id);
         // A pointer press on a tab keeps the keyboard where it was.
-        if zone.side != Side::Tab || window.last_input_was_keyboard() {
+        if side != Side::Tab || window.last_input_was_keyboard() {
             super::arrange::focus(root, &reveal, window, cx);
         }
-        root.pages.screen.grid(&reveal.grid).reveal = Some(reveal.tile);
     } else {
         let from = (root.app.page, root.app.screen.revision());
         root.pages.screen.pinned = Some(Pinned { from, chose });
@@ -633,7 +738,7 @@ pub(crate) fn dialog(
         let show = cx.listener(move |root, _, window, cx| {
             if let Some(mut picker) = root.pages.screen.placement.take() {
                 if let Some(shown) = root.app.screen.preview(picker.shown.campaign, at) {
-                    picker.show(root, shown);
+                    picker.show(root, shown, window, cx);
                     window.focus(&picker.focus, cx);
                 }
                 root.pages.screen.placement = Some(picker);
@@ -708,7 +813,7 @@ fn dragged(root: &SplatRoot, file: &kit::drag::Entry) -> Option<Kind> {
     Some(match &file.heading {
         Some(heading) if file.folder == crate::lookup::Folder::Campaign => {
             let (target, heading) = (screen::Target::Note(file.path.clone()), heading.clone());
-            Kind::Section(screen::Section { target, heading })
+            Kind::Section(Section { target, heading })
         }
         _ => Kind::Entry(Pin::of(&index, found)),
     })
@@ -719,7 +824,6 @@ pub(super) fn drop_area(
     shown: &ShownGrid,
     content: AnyElement,
     height: f32,
-    _: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let Some(gauge) = root.pages.screen.arrange.gauge else {
@@ -730,14 +834,15 @@ pub(super) fn drop_area(
     let drag = &mut root.pages.screen.drag;
     drag.take_if(|drag| !dragging || drag.grid != grid || drag.revision != revision);
     let moved = cx.listener(
-        move |root, event: &gpui::DragMoveEvent<kit::drag::Entry>, _, cx| {
+        move |root, event: &gpui::DragMoveEvent<kit::drag::Entry>, window, cx| {
             let file = event.drag(cx).clone();
             let (Some(kind), Some(shown)) = (dragged(root, &file), super::shown(root)) else {
                 return;
             };
             let mouse = event.event.position - event.bounds.origin;
             let (x, y) = (f32::from(mouse.x), f32::from(mouse.y));
-            let zone = zones(&shown.grid, &kind, false).into_iter().find(|zone| {
+            let zones = zones(&Scene::of(root, &shown.grid, window, cx), Some(&kind)).into_iter();
+            let zone = zones.filter(|zone| zone.keep.is_none()).find(|zone| {
                 let rect = gauge.rect(zone.place);
                 (rect.x..=rect.x + rect.width).contains(&x)
                     && (rect.y..=rect.y + rect.height).contains(&y)
