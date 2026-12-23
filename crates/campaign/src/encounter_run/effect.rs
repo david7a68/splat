@@ -385,7 +385,10 @@ pub fn passed(state: &super::State, from: Option<i64>, wrapped: bool, to: usize)
         .collect()
 }
 
+/// The counters of the words that the reader shows. A counter says its paragraph there, and the
+/// reader finds it by that number.
 pub fn from_stat_block(body: &str) -> Vec<Condition> {
+    let body = &*splat_content::content::uses::without_comments(body);
     let counter = |name: &str, time, from| {
         let own = Clock {
             by: None,

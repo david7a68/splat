@@ -124,11 +124,13 @@ struct Part {
 
 /// Which match is the current one when the matches are counted: of those in the part from the first
 /// one at this byte or after it, the one with this number. The cells of a row can share one place.
+/// A match in the words that Replace wrote is not the next one: `past` is their end.
 #[derive(Clone)]
 struct Held {
     part: Owner,
     from: usize,
     number: usize,
+    past: usize,
     /// Replace or a search of the selection chose it; it was not drawn yet.
     moved: bool,
 }
@@ -211,6 +213,7 @@ impl State {
             part: Owner::Text,
             from: 0,
             number: 0,
+            past: 0,
             moved: true,
         };
         self.held = self.hold(true).filter(|_| here).or(Some(first));
@@ -239,7 +242,24 @@ impl State {
             part: Owner::Part(part.id.clone()),
             from,
             number: before.take_while(|found| found.start() >= from).count(),
+            past: 0,
             moved,
+        })
+    }
+
+    /// The current match by its number in the whole note. Replace changes no match before it.
+    fn hold_in_note(&self) -> Option<Held> {
+        let (here, at) = self.current_place()?;
+        let part = Owner::of(here);
+        let before = self.shown.iter().take_while(|other| other.id != here.id);
+        let before = before.filter(|other| part.owns(other));
+        let before: usize = before.map(|other| other.found.len()).sum();
+        Some(Held {
+            part,
+            from: 0,
+            number: before + at,
+            past: 0,
+            moved: true,
         })
     }
 
@@ -250,7 +270,14 @@ impl State {
             if held.part.owns(part) {
                 let mut found = part.found.iter();
                 let first = found.position(|found| found.start() >= held.from);
-                let at = first.unwrap_or(total) + number;
+                let mut at = first.unwrap_or(total) + number;
+                let written = |found: &Match| {
+                    let source = found.source.as_ref();
+                    source.is_some_and(|source| source.start < held.past)
+                };
+                while part.found.get(at).is_some_and(written) {
+                    at += 1;
+                }
                 if at < total {
                     return Some(before + at);
                 }
@@ -448,6 +475,7 @@ impl FindHandle {
                 part: Owner::Editor(editor),
                 from: range.start,
                 number: 0,
+                past: 0,
                 moved: true,
             });
         }
@@ -493,7 +521,7 @@ impl FindHandle {
             let state = self.state();
             let current = state.at_current();
             let current = current.map(|(part, found)| (part.clone(), found.clone()));
-            (current, state.hold(true))
+            (current, state.hold_in_note())
         };
         let parts = match (all, &current) {
             (true, _) => self.state().shown.clone(),
@@ -531,20 +559,13 @@ impl FindHandle {
             }
         }
         let mut state = self.state();
-        let here = current.zip(held).filter(|_| !all);
-        state.held = here.map(|((part, found), held)| {
-            let end = caret.or(found.source.map(|source| source.end));
-            let (from, number) = match end {
-                _ if told.changed => (held.from, held.number),
-                Some(end) => (end, 0),
-                None => (held.from, held.number + 1),
-            };
-            Held {
-                part: Owner::of(&part),
-                from,
-                number,
+        state.held = held.filter(|_| !all).map(|held| match caret {
+            _ if told.changed => held,
+            Some(past) => Held { past, ..held },
+            None => Held {
+                number: held.number + 1,
                 ..held
-            }
+            },
         });
         (state.told, state.reveal) = (Some(told), true);
         window.refresh();

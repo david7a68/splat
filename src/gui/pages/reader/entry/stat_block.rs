@@ -40,6 +40,7 @@ enum Step {
 impl Prose {
     pub(super) fn new(body: &str, text: &str) -> Self {
         let all = plain::actions_of(body);
+        let text = &*splat::content::uses::without_comments(text);
         let here = plain::actions_of(text);
         let mut steps = Vec::new();
         let mut spellcasting: Option<String> = None;
@@ -48,9 +49,6 @@ impl Prose {
                 continue;
             }
             if let Some(group) = &mut spellcasting {
-                if spells::aside(paragraph) {
-                    continue;
-                }
                 if splat::content::spell_list::lines(paragraph).is_some() {
                     steps.push(Step::List {
                         words: group.split("\n\n").next().unwrap_or_default().to_owned(),

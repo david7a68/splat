@@ -376,6 +376,11 @@ impl Entry {
         self.fields.stat(key)
     }
 
+    /// The body as a reader shows it. What gives a number to a roll or a counter reads this.
+    pub fn shown_body(&self) -> String {
+        uses::without_comments(&self.body)
+    }
+
     pub fn parse(path: &str, text: &str) -> Result<Self, String> {
         Self::read(path, text).map_err(|failed| failed.message)
     }
