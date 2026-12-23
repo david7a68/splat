@@ -1247,12 +1247,11 @@ page behind it. The hint shows only where the key acts, and its room stays.
 
 In Settings and on the Campaign page, a setting changes when the DM presses its form's Save. The forms are a
 list in [the registry](../src/unsaved/settings.rs): Packages (`Save selections`), Rules and runs (`Save run
-settings`), the session, run, encounter and group folders, a campaign's details (`Save details`), and
-Recording and processing (`Save settings`). Each `SettingsForm` gives its ids, its name, and the page and tab
-that hold it. The close dialog reads the same list.
+settings`), the session, run, encounter and group folders, and Recording and processing (`Save settings`). Each
+`SettingsForm` gives its ids, its name, and the page and tab that hold it. The close dialog reads the same list.
 
-- Packages, Rules and runs, and Recording keep a [local draft](#keeping-a-draft). The folders and the details
-  are short, so they keep none.
+- Packages, Rules and runs, and Recording keep a [local draft](#keeping-a-draft). The folders are short,
+  so they keep none.
 - Two settings apply at once and say so: the touchpad's scrolling speed, which the DM feels while scrolling,
   and the D&D Beyond link, where each change has its own Undo.
 - `Save settings` includes pasted API keys. Keep API keys and sign-in cookies out of local drafts and out of
@@ -2000,16 +1999,15 @@ both columns, and Save replaces them. When the file changed the same rule after 
 
 ### Link and folder
 
-The first column holds the campaign's name and folder with `Edit details`, `Open folder` and `Copy path`, then
+The first column holds the campaign's name and folder with `Rename`, `Open folder` and `Copy path`, then
 D&D Beyond, then Session folder. The second holds the folders for runs, encounters and groups. Technical details
 comes after both. Each block has its heading with its state and one action, its field with help, its save row,
 and its own messages below. So a refusal or a warning never moves the field that it is about.
 
-`Edit details` replaces the campaign block with the details form. It holds only the open campaign. Ctrl+S saves
-the form that has the focus. Only the form that owns the key has a primary Save. An unsaved folder or rule
-leaves the other forms open, but the campaign cannot change until the DM saves or discards it. A fight locks the
-page, with the one act that ends the lock: `Pause the fight` for a live fight, `Close the fight` for setup and
-results.
+`Rename` acts in place, as in [Settings](#campaigns). Ctrl+S saves the form that has the focus. Only the form
+that owns the key has a primary Save. An unsaved folder or rule leaves the other forms open, but the campaign
+cannot change until the DM saves or discards it. A fight locks the page, with the one act that ends the lock:
+`Pause the fight` for a live fight, `Close the fight` for setup and results.
 
 Every folder field has Browse, which fills the field and leaves the change unsaved. A folder inside the campaign
 shows as a relative path. The encounter and group folders must stay inside the campaign and outside Campaign
@@ -4234,8 +4232,11 @@ apply](#how-settings-apply) for saving.
 - **The next steps.** A new campaign says `“X” is ready.` on the page where the DM made it, with `New session`
   (which has the keyboard), `Add the party` and `Build an encounter`. The message shows once: it ends when the DM
   goes to another page or starts an encounter.
-- **Edit details** opens in the row with the save row. Changes stay with their campaign when another form opens,
-  and the row then says how to resume them.
+- **Rename** makes the name a field in its place (`campaign_list::name`). Enter or a press outside saves it,
+  Escape keeps the old name, and the result has Undo. A name that another program gave stays: the field says so,
+  and the next Enter takes its place.
+- **A moved folder.** While the folder is missing, the row, Link and folder and Packages offer `Choose the new
+  folder…`. Splat takes only a folder that holds this campaign, and says why it did not take another one.
 - **Add from D&D Beyond** lists the account's campaigns once connected. A linked one opens its campaign; another
   offers `Add…`, and `Link to <campaign>` while the open campaign has no link.
 - A result says what was done in the footer of the campaigns: an added copy, a removal and a discarded form each
