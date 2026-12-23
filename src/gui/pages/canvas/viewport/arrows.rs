@@ -12,6 +12,7 @@ struct Route {
     edge: usize,
     lane: P,
     width: Pixels,
+    controls: [P; 2],
     points: [P; 17],
     fits: bool,
     bounds: Rect,
@@ -65,6 +66,7 @@ impl Route {
             point(self.lane.x, px(0.))
         } * (4. / 3.);
         let (p, q) = (a + da * reach + push, b + db * reach + push);
+        self.controls = [p, q];
         self.points = std::array::from_fn(|i| {
             let t = i as f32 / 16.;
             let u = 1. - t;
@@ -136,6 +138,7 @@ impl Tree {
                     edge,
                     lane,
                     width,
+                    controls: Default::default(),
                     points: Default::default(),
                     fits: false,
                     bounds: Default::default(),
@@ -252,7 +255,7 @@ pub(super) fn visible(
         if !route.bounds.intersects(&room) {
             return;
         }
-        for p in &mut route.points {
+        for p in route.points.iter_mut().chain(&mut route.controls) {
             *p += layout.shift;
         }
         let active = tab.arrow() == Some(&edge.id);
@@ -289,14 +292,12 @@ pub(super) fn visible(
     Rc::new(lines)
 }
 
-fn stroke(points: &[P], offset: P, tint: gpui::Hsla, window: &mut Window) {
+fn stroke([a, p, q, b]: [P; 4], offset: P, tint: gpui::Hsla, window: &mut Window) {
     let mut path = gpui::PathBuilder::stroke(theme::FOCUS_WIDTH);
-    path.move_to(points[0] + offset);
-    for p in &points[1..] {
-        path.line_to(*p + offset);
-    }
-    let tip = *points.last().unwrap() + offset;
-    let d = tip - offset - points[points.len() - 2];
+    path.move_to(a + offset);
+    let tip = b + offset;
+    path.cubic_bezier_to(tip, p + offset, q + offset);
+    let d = b - q;
     let back = d * (f32::from(S) / (d.magnitude() as f32).max(0.01));
     let wing = point(-back.y, back.x) * 0.6;
     path.move_to(tip - back + wing);
@@ -310,12 +311,24 @@ fn stroke(points: &[P], offset: P, tint: gpui::Hsla, window: &mut Window) {
 pub(super) fn paint(lines: Rc<Vec<Line>>, source: Option<Rect>) -> impl IntoElement {
     kit::on_paint(move |bounds, window, _| {
         for line in lines.iter() {
-            stroke(&line.route.points, bounds.origin, line.tint, window);
+            let [p, q] = line.route.controls;
+            let points = &line.route.points;
+            stroke(
+                [points[0], p, q, points[16]],
+                bounds.origin,
+                line.tint,
+                window,
+            );
         }
         if let Some(source) = source {
             let mouse = window.mouse_position() - bounds.origin;
             let start = end(source, None, Rect::new(mouse, Default::default())).0;
-            stroke(&[start, mouse], bounds.origin, colors().accent, window);
+            stroke(
+                [start, start, start, mouse],
+                bounds.origin,
+                colors().accent,
+                window,
+            );
         }
         let hover = move |mouse| hit(&lines, mouse - bounds.origin);
         let was = hover(window.mouse_position());
