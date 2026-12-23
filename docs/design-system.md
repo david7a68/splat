@@ -3180,8 +3180,8 @@ one session that every tile reads:
 - **Open note**, **Open Session** and the plan go to the note of the session in the bar, in place of what the Session
   page showed. A form with words stays a draft.
 - A fight that starts here before play puts the session of the bar in play first. Splat reads the folder again at the
-  press. The page of the fight says
-  `Play of “…” started.` When play cannot start, the fight does not start, and the result says why.
+  press. The page of the fight says `Play of “…” started.` When play cannot start, the fight does not start, and the
+  result says why.
 - `Resume fight · <name>` is for one paused fight. `Paused fights (N)` opens the choice in Encounters. Resume runs
   the same checks as the plan and says why it refuses.
 - A file that Splat cannot read shows its fault under the bar, in the place of the grid.
