@@ -112,7 +112,7 @@ fn folder(
         (
             save,
             encounters.folder(k).unwrap_or_default().to_owned(),
-            encounters.folder_locked(k),
+            false,
             k == CombatFolder::Runs && encounters.take_run_folder_focus(),
             lines,
         )

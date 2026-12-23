@@ -80,6 +80,16 @@ impl SplatRoot {
                 root.app.page = Page::World;
             }));
         }
+        if file.is_some_and(|file| file.drafts.is_open(key::TRACKER_FORMS)) {
+            let open = |root: &mut SplatRoot| pages::trackers::show(root, None);
+            rows.push(local(
+                key::TRACKER_FORMS,
+                "",
+                "Tracker drafts".into(),
+                "Trackers",
+                open,
+            ));
+        }
         if unticked {
             let open = |root: &mut SplatRoot| pages::trackers::show(root, None);
             let name = "Trackers · Changes left unchecked".to_owned();

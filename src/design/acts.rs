@@ -301,6 +301,13 @@ impl<W: ?Sized> Acts<W> {
         }
     }
 
+    /// Take the button off the result of `object`.
+    pub fn withdraw(&mut self, object: &str, label: &str) {
+        if let Some(act) = self.here.iter_mut().find(|act| act.object == object) {
+            act.offers.retain(|(other, _)| other != label);
+        }
+    }
+
     /// One more button on the result of `object`. The same label again replaces it.
     pub fn offer_on(
         &mut self,

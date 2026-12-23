@@ -223,6 +223,8 @@ pub(crate) fn with_plan<R>(
         arrivals_open,
         arrivals_source: encounters.run().map(|run| run.source),
         blocked,
+        draft_fight: &|id| encounters.draft_fight(id),
+        fight_blocked: &|id, target| encounters.fight_blocked(id, target),
         run_directory,
         open_encounter: app.timeline.open_id().and_then(|_| {
             let source = encounters.run()?.source;
@@ -268,6 +270,35 @@ impl Columns {
     }
 }
 
+enum Content {
+    Folder,
+    Templates,
+    New,
+    Notes,
+}
+
+fn content(sessions: &Sessions) -> Content {
+    if sessions.folder_missing() {
+        Content::Folder
+    } else if sessions.gv_templates_shown() {
+        Content::Templates
+    } else if sessions.gv_form_open() && !sessions.gv_editing_details() {
+        Content::New
+    } else {
+        Content::Notes
+    }
+}
+
+pub(crate) fn beside_draft(sessions: &Sessions) -> (crate::sessions::page::Panel, bool) {
+    let (panel, shown) = sessions.gv_left_panel();
+    (
+        panel,
+        shown
+            && matches!(content(sessions), Content::Notes)
+            && sessions.gv_selected_note().is_some(),
+    )
+}
+
 pub(crate) fn render(
     root: &mut SplatRoot,
     window: &mut Window,
@@ -278,14 +309,12 @@ pub(crate) fn render(
     root.app.sessions.note_had_focus = false;
     let width = root.page_width(window, cx);
     let sessions = &root.app.sessions;
-    let folder_missing = sessions.folder_missing();
-    let templates = sessions.gv_templates_shown();
-    let (body, columns) = if folder_missing {
-        (folder_fault(root, cx), Columns::single(width))
-    } else if templates {
-        (templates::render(root, window, cx), Columns::single(width))
-    } else {
-        notes_view(root, width, window, cx)
+    let content = content(sessions);
+    let folder_missing = matches!(content, Content::Folder);
+    let (body, columns) = match content {
+        Content::Folder => (folder_fault(root, cx), Columns::single(width)),
+        Content::Templates => (templates::render(root, window, cx), Columns::single(width)),
+        Content::New | Content::Notes => notes_view(root, width, window, cx),
     };
     let live = root.app.sessions.recording();
     let header = header::render(root, &columns, width, folder_missing, window, cx);
@@ -360,7 +389,7 @@ fn notes_view(
             .messages(footer);
         return (pane.into_any_element(), Columns::single(width));
     }
-    if sessions.gv_form_open() && !sessions.gv_editing_details() {
+    if matches!(content(sessions), Content::New) {
         let show_list = !sessions.gv_notes().is_empty() && width >= TWO_COLUMNS_FROM;
         let previous = sessions.gv_selected_note().filter(|_| !show_list);
         let previous = previous.map(|note| {

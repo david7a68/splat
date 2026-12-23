@@ -221,7 +221,8 @@ impl SplatRoot {
         cx: &mut Context<Self>,
     ) -> Vec<gpui::Subscription> {
         let lost = cx.on_focus_lost(window, |root, window, cx| {
-            let keeps = pages::lookup::keeps_lost_focus(root, window, cx);
+            let keeps = pages::lookup::keeps_lost_focus(root, window, cx)
+                .or_else(|| pages::canvas::board_focus(root));
             let to = keeps.unwrap_or_else(|| root.focus.clone());
             kit::menu::take_lost_focus(&to, window, cx);
         });
@@ -232,6 +233,7 @@ impl SplatRoot {
             if window.window_handle() != this_window {
                 return;
             }
+            let _ = root.update(cx, |root, _| root.places.pressed());
             let key = &event.keystroke;
             if key.key != "z" || !key.modifiers.secondary(cx) || key.modifiers.alt {
                 let _ = root.update(cx, |root, cx| root.cancel_undo(cx));
@@ -331,11 +333,8 @@ impl SplatRoot {
     }
 
     pub fn show_page(&mut self, page: Page, cx: &mut Context<Self>) {
-        if self.app.page == Page::Run
-            && page == Page::Encounters
-            && let Some(active) = self.app.campaigns.active_campaign()
-        {
-            self.app.encounters.return_to(None, &active);
+        if self.app.page == Page::Run && page == Page::Encounters {
+            self.app.encounters.return_to(None);
         }
         self.app.page = page;
         self.copied = None;
@@ -507,7 +506,7 @@ impl SplatRoot {
         let canvas = (crate::sessions::page::Panel::Canvas, true);
         let limit = pages::encounters::work_limit(self).or_else(|| {
             let beside = app.page == Page::Sessions && self.lookup_beside();
-            (beside && app.sessions.gv_left_panel() != canvas).then_some(
+            (beside && pages::sessions::beside_draft(&app.sessions) != canvas).then_some(
                 (theme::PANEL_DRAG_MAX_WIDTH + theme::READER_MEASURE + M + theme::L) * 2.,
             )
         });
@@ -646,6 +645,10 @@ impl SplatRoot {
         if edits {
             return false;
         }
+        if pages::party::escape_spell(self, window, cx) {
+            cx.notify();
+            return true;
+        }
         let run = self
             .app
             .encounters
@@ -679,6 +682,17 @@ impl SplatRoot {
         {
             app.lookup.close();
         } else {
+            if app.page == Page::Encounters
+                && !edits
+                && !kit::field::typing(window)
+                && app.encounters.editor_open()
+                && app.encounters.open.expanded.is_none()
+                && app.encounters.creature_form().is_none()
+            {
+                app.encounters.back();
+                cx.notify();
+                return true;
+            }
             return app.page == Page::Party && !edits && pages::party::escape(self, window, cx);
         }
         cx.notify();
@@ -863,6 +877,7 @@ impl SplatRoot {
     fn dialogs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let copy = self.app.copy_dialog.is_some();
         let dialogs = [
+            pages::trackers::form::dialog(self, window, cx),
             pages::trackers::history::dialog(self, window, cx),
             pages::screen::placement::dialog(self, window, cx),
             pages::sessions::recording_preview(self, window, cx),
@@ -988,7 +1003,7 @@ impl Render for SplatRoot {
             .flex_row()
             // First, so a touchpad's scroll has its speed before anything sees it.
             .child(touchpad::listener(self.app.touchpad_speed))
-            .child(clock_on_press(self.ctx.clone()))
+            .child(on_press(self.ctx.clone(), cx))
             .child(rail)
             .child(main)
             .children(keys::layer(self, window, cx))
@@ -1018,8 +1033,6 @@ impl SplatRoot {
         let alt = window.modifiers().alt;
         let surface = surface
             .key_context("SplatRoot")
-            .capture_any_mouse_down(cx.listener(|root, _, _, cx| root.cancel_undo(cx)))
-            .on_scroll(cx.listener(|root, _, _, cx| root.cancel_undo(cx)))
             .capture_any_mouse_down(move |event, window, cx| {
                 kit::roll_link::dismiss(&ctx, window);
                 kit::link_card::pressed(window, cx);
@@ -1083,6 +1096,7 @@ impl SplatRoot {
                 pages::lookup::press_step(root, crate::history::Step::Forward, window, cx);
             }));
         places::listeners(keys::listeners(surface, cx), cx)
+            .on_key_down(cx.listener(pages::canvas::zoom_key))
             .on_key_down(cx.listener(pages::screen::key_down))
             .when(self.app.page == Page::Screen, |root| {
                 root.on_modifiers_changed(move |event, window, _| {
@@ -1108,14 +1122,26 @@ impl SplatRoot {
     }
 }
 
-/// A press can come long after the last frame. The frame clock moves to it, so a timed result
-/// that the press starts is not born old.
-fn clock_on_press(ctx: StateContext) -> impl IntoElement {
+/// Each press and scroll in the window, also on a raised element (a canvas card, a menu), where a listener
+/// of the surface gets none. A press can come long after the last frame. The frame clock moves to
+/// it, so a timed result that the press starts is not born old.
+fn on_press(ctx: StateContext, cx: &Context<SplatRoot>) -> impl IntoElement {
+    let pressed = cx.listener(|root, _: &gpui::MouseDownEvent, _, cx| {
+        root.places.pressed();
+        root.cancel_undo(cx);
+    });
+    let scrolled = cx.listener(|root, _: &gpui::ScrollEvent, _, cx| root.cancel_undo(cx));
     let listen = move |_, _, window: &mut Window, _: &mut App| {
         let down = ctx.clone();
-        window.on_mouse_event(move |_: &gpui::MouseDownEvent, phase, _, _| {
+        window.on_mouse_event(move |event: &gpui::MouseDownEvent, phase, window, cx| {
             if phase == gpui::DispatchPhase::Capture {
                 down.tick_clock();
+                pressed(event, window, cx);
+            }
+        });
+        window.on_mouse_event(move |event: &gpui::ScrollEvent, phase, window, cx| {
+            if phase == gpui::DispatchPhase::Capture {
+                scrolled(event, window, cx);
             }
         });
         window.on_mouse_event(move |_: &gpui::MouseUpEvent, phase, _, _| {

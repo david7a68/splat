@@ -129,6 +129,20 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
     assert!(shell.read_app(|app| app.encounters.group_open_in_plan()));
     shell.click_through(&["Back to events", "DM screen"]);
 
+    shell.update_and_notify(|root| {
+        let path = planned_path(root, SHRINE);
+        let campaign = root.app.campaigns.active_campaign().unwrap();
+        let page = &mut root.app.encounters;
+        page.list_act(crate::encounters::ListAction::Edit(path), &campaign);
+        page.set_count("actor_cultist_1", &Ok(3));
+        page.back();
+    });
+    shell.settle();
+    shell.expect_tile_text(
+        TILE,
+        "Draft · 5 party · 4 × Ember Cultist",
+        "the roster Start uses",
+    );
     shell.press("alt-4 down down down tab tab enter");
     let open = shell.read_run(|run| run.name.clone());
     assert_eq!((shell.page(), &*open), (Page::Run, SHRINE), "Start fight");

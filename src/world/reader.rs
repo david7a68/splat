@@ -331,7 +331,6 @@ pub struct Reader {
     facts: Option<((Uuid, u64), Arc<NoteFacts>)>,
     pub asks: Vec<Ask>,
     pub run_owner: Option<RunId>,
-    pub start_blocked: Option<&'static str>,
     pub beside_editor: bool,
     pub sides: Option<Vec<String>>,
     pub in_run: std::collections::BTreeMap<Uuid, (usize, Option<i64>)>,
@@ -1730,9 +1729,7 @@ impl Reader {
             return;
         };
         if self.sides.is_none() {
-            if self.start_blocked.is_none() {
-                self.asks.push(Ask::StartFight(fight));
-            }
+            self.asks.push(Ask::StartFight(fight));
         } else if let Some(add) = fight.addition(item.entry.id) {
             self.asks.push(Ask::AddToFight(add));
         } else {

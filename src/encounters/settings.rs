@@ -468,10 +468,7 @@ impl Encounters {
     }
 
     /// Why the settings cannot be written now.
-    fn settings_wait(&self, draft: bool, save: bool) -> Option<&'static str> {
-        if draft {
-            return Some("Save or discard the open encounter first.");
-        }
+    fn settings_wait(&self, save: bool) -> Option<&'static str> {
         let running = matches!(self.run.as_ref()?.state().phase, Phase::Running);
         Some(match (running, save) {
             (true, true) => "Pause the fight to save run settings.",
@@ -503,7 +500,7 @@ impl Encounters {
         let draft = &self.settings.rules;
         let changed = self.settings_unsaved();
         let repairs = !unread_choices(snapshot, active.id).is_empty();
-        let waits = if let Some(wait) = self.settings_wait(self.draft_dirty(), true) {
+        let waits = if let Some(wait) = self.settings_wait(true) {
             Some(wait)
         } else if draft
             .edits
@@ -606,14 +603,14 @@ impl Encounters {
         }
         let rules = self.settings_unsaved();
         let rules = rules.then_some("Save or discard the changes in Rules and runs first.");
-        self.settings_wait(self.draft_dirty(), false).or(rules)
+        self.settings_wait(false).or(rules)
     }
 
     pub fn make_house_rule_note(&mut self, active: &Campaign) -> Result<(), String> {
         if let Some(reason) = self.make_house_rule_blocked() {
             return Err(reason.to_owned());
         }
-        let made = crate::encounter_settings::make_house_rule_note(active)?;
+        let made = crate::encounter_settings::make_house_rule_note(active, None)?;
         let words = format!("Made {} and put it in play.", made.entry.name);
         let (act, id) = (made.act, made.entry.id);
         let undo = "Undo add house rule note";
@@ -664,10 +661,6 @@ impl Encounters {
         }
     }
 
-    pub fn folder_locked(&self, kind: CombatFolder) -> bool {
-        kind == CombatFolder::Runs && self.draft_dirty()
-    }
-
     fn folder_clash(&self, kind: CombatFolder) -> bool {
         let edit = self.settings.folders.0.get(kind.label());
         let file = self.snapshot.as_ref();
@@ -712,7 +705,7 @@ impl Encounters {
             CombatFolder::Runs => self.runs_left_now(active),
             _ => Ok(None),
         };
-        let waits = if let Some(wait) = self.settings_wait(self.folder_locked(kind), true) {
+        let waits = if let Some(wait) = self.settings_wait(true) {
             Some(wait)
         } else if self.folder_clash(kind) {
             Some(CHOOSE_CONFLICT)
@@ -733,7 +726,7 @@ impl Encounters {
 
     /// `runs`: the DM chose to move the runs, or to leave them.
     fn commit_folder(&mut self, kind: CombatFolder, active: &Campaign, runs: Option<bool>) {
-        let held = self.settings_wait(self.folder_locked(kind), true).is_some();
+        let held = self.settings_wait(true).is_some();
         if held || !self.folder_unsaved(kind) || self.folder_clash(kind) {
             return;
         }
@@ -808,7 +801,7 @@ impl Encounters {
             _ => Ok(None),
         };
         let clash = self.folder_clash(kind);
-        let held = self.has_run() || self.draft_dirty() || clash;
+        let held = self.has_run() || clash;
         let Some(snapshot) = &self.snapshot else {
             return Vec::new();
         };

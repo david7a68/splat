@@ -427,6 +427,14 @@ pub(crate) fn label(words: impl Into<SharedString>) -> Label {
     Label::new(words.clone(), StyledText::new(words), None)
 }
 
+pub(crate) fn parted(
+    words: SharedString,
+    parts: impl IntoIterator<Item = (Range<usize>, gpui::HighlightStyle)>,
+) -> Label {
+    let text = StyledText::new(words.clone()).with_highlights(parts);
+    Label::new(words, text, None)
+}
+
 impl Label {
     pub(super) fn new(
         words: SharedString,

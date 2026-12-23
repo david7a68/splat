@@ -2,16 +2,10 @@
 use serde_yaml_ng::Value;
 use splat::content::{Entry, formats};
 
-/// Refuses an edit that drops a comment of the front matter. A rewritten list holds its values only.
 fn keep_comments(before: &str, after: &str) -> Result<(), String> {
-    let comments = |text| {
-        let front = crate::session_notes::split_note(text).map_or("", |(front, _)| front);
-        formats::comments(front.trim_end().trim_end_matches("---"))
-    };
-    if comments(before) != comments(after) {
-        return Err("This value has a comment in its file. Edit it in Obsidian.".into());
-    }
-    Ok(())
+    formats::keeps_comments(before, after)
+        .then_some(())
+        .ok_or_else(|| "This value has a comment in its file. Edit it in Obsidian.".into())
 }
 
 /// Adds the old name of a renamed note to its aliases.
