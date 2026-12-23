@@ -429,7 +429,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Number (`stepper`) | `Stepper::new(id, name, value, range)`, then `.on_enter_or_leave(f)` or `.review(rejected, f)`; `.of(note).well(px).step(n).change().signed().beside().blocked(Option<reason>).on_escape(f)`; `stepper::well_for(window, digits)`, `stepper::digits(n)` | A change from the page replaces a valid number. The DM has `Decrease <name>`, a well to type in, `Increase <name>`. See [Editable numbers](#editable-numbers) |
 | Checkbox (`checkbox`) | `Checkbox::new(id, label, checked).mixed(bool).name(words).hint(words).blocked(..).focus_handle(&FocusHandle).on_click(f)`, `Switch::new(id, label, on).blocked(..).on_click(f)` | Yes/no settings. `mixed` draws a dash and reports a mixed state. Words that wrap stay inside the press target. A line that cannot be chosen shows its words alone, muted, in `Small`, with no box |
 | Tabs (`tabs`) | `Segmented::new(id, options, chosen).small().width(px).on_select(\|&usize, window, cx\|)`, `.fit(room, window)` for tabs that share one line with another control in a narrow list: the row, or a drop-down when `room` is too small, `tabs::scope(element, row_id)`, `scope_with(element, "Context", row_id)` | Page tabs and small exclusive choices: words with an underline, no pill and no fill. Each segment is as wide as its words in their widest state (`Strong`), and its words start `S` from its left edge, so nothing moves when the choice changes. Tab stops once, on the chosen segment. When the choice changes, the keyboard goes to the segment that is chosen now, also when a narrow header draws the row as a drop-down. There, Left and Right choose the segment before or after and wrap. Ctrl+Tab and Ctrl+Shift+Tab step the row of the innermost tabs scope on the keyboard's path: give the narrowest element that holds the row and its page the scope. If a picker replaces the tabs, use `Segmented::in_menu` or register `tabs::menu_row` by count for a long list. A small exclusive choice gets no scope, because it heads nothing |
-| Menu (`menu`) | `MenuButton::new(id, Button)`, `::icon(id, IconButton)`, `::more(menu_id, trigger_id, subject)`, `::link(id, Link)`, `::status(id, StatusLink)`, then `.heading(words).item(MenuItem).items_when_open(f).match_width().in_field(TextField)`; `MenuItem::new(label)` or `::keyed(id, label)`, then `.icon(..).checked(bool).detail(words).key(words).rule_before().heading_before(words).blocked(Option<reason>).destructive().removal().on_click(f)` | `MenuItem::detail` is one muted `Small` line under the words that says what the choice is, read as part of its name; a blocked reason takes its place. `removal` puts the item last. `items_when_open` makes items from data only while the menu is open. `match_width` makes the menu at least as wide as its button. See [Menus, drop-downs and choices](#menus-drop-downs-and-choices) |
+| Menu (`menu`) | `MenuButton::new(id, Button)`, `::icon(id, IconButton)`, `::more(menu_id, trigger_id, subject)`, `::link(id, Link)`, `::status(id, StatusLink)`, then `.heading(words).item(MenuItem).items_when_open(f).match_width().in_field(TextField)`; `MenuItem::new(label)` or `::keyed(id, label)`, then `.icon(..).checked(bool).detail(words).key(words).rule_before().heading_before(words).blocked(Option<reason>).destructive().removal().on_click(f)` | `MenuItem::detail` is one muted `Small` line under the words that says what the choice is, read as part of its name; a blocked reason takes its place. `removal` puts the item last. `items_when_open` makes items from data only while the menu is open. When items need the app, build them when `is_open(window, cx)` is true. `match_width` makes the menu at least as wide as its button. See [Menus, drop-downs and choices](#menus-drop-downs-and-choices) |
 | Popover (`menu`) | `MenuButton::popover(id, Button, content)`, `MenuButton::details(id, StatusLink, make)` | Content in a raised layer under a button or a status. As it opens, its first Tab stop takes the keyboard. `menu::starts_at(&focus, window, cx)` names another stop. Down and Up move between its Tab stops and wrap; with no other stop, they scroll it by a line. Page Up, Page Down, Home and End scroll it. A text field and a key list keep their own keys. Escape closes it and gives the keyboard back to its button |
 | Drop-down (`menu`) | `Dropdown::new(id, name, words, chosen)` or `Dropdown::keyed(id, name, rows, chosen)`, then `.placeholder(..).blocked(Option<reason>).blocked_choice(key, reason).group_at(n).command(MenuItem).trigger_label(key, label).one_line().small().width(px).density(..).focus(bool).on_select(\|&key, window, cx\|)` | Choose one value from a list that stays small (kinds, sides, a campaign's settings). Use fixed words as keys only for fixed app choices. For data, supply (key, words) pairs: the value, the keyboard and the press follow the key. Give equal package and campaign names distinct folder labels. A list that grows with the campaign uses `Picker`. The design lint counts each `Dropdown` whose choices come from data (`dropdown-from-data`): a new one is a reviewed raise that says what its list grows with. `small()` is for the rail's campaign switcher, which takes two lines, and with `one_line()` for the menus that say what a list shows |
 | Menu that code opens (`menu`) | `menu::open_popup(id, window, cx)`, then draw `LayerMenu::new(id).top(element).item(MenuItem)` or `menu::layer_for(&id, content, window, cx)` while `menu::is_open(&id, window, cx)`; `.at(point)` for a menu at the pointer; `menu::any_open`, `menu::close_open_popup` | A row's right-click menu, or a question after a roll. It has the kit's keys, outside press and Escape. `top` is a line over the choices |
@@ -3352,8 +3352,8 @@ opens comes into view. Ctrl+Home goes to the first line of the note, and Page Up
 **Add strip.** **Fight** and **Group** list what the campaign has, with a new one first. **Scene** opens a field
 below the rows; Enter writes `- [ ] <words>` in the plan section and brings the line into view in the note.
 Unfinished words stay with their session. **Rest** offers a reminder in the plan, an event on the Timeline, or a
-rest in play. **More to add** offers **Start Day N**, Travel or a Major event on the Timeline. The words
-**In play** name where a rest goes: Splat only, or also D&D Beyond.
+rest in play. **More to add** offers **Start Day N**, Travel or a Major event on the Timeline. The heading
+**In play** says where a rest goes (`party_rest_goes`).
 
 **Rows.** A row has an icon, its name, one main action and a menu. Its second line gives the day, then the
 facts, then the state. One row is open at a time.
@@ -3845,20 +3845,26 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   whole status in hover. In a narrow tile this line stands under the title and starts where the title starts.
 - **Rests.** A player's row has a short and a long rest while the pointer or keyboard is on it, and the row's
   menu always has them with the party's. **Short rest** and **Long rest** for the party stand under the
-  last player, and the hint says who rests and `Splat only` when no sheet takes it. In a small tile the players
-  come first: the source goes before a player does, and so do the two buttons. They go too when they cost passive
-  Perception.
+  last player, and the hint says who rests and where the rest goes: `D&D Beyond and Splat` or `Splat only`. In a
+  small tile the players come first: the source goes before a player does, and so do the two buttons. They go too
+  when they cost passive Perception.
+- Party's header and the session's plan offer the party's rests too. The words, the question, the reason and the
+  result come from one place (`src/rests.rs`). A menu says where the rest goes, and each item that is off says
+  why.
 - Without a connection or a linked player, a party rest goes on the Timeline of the session in play at once,
   with Undo. A long rest gives everyone full HP at the start of the next fight. A short rest spends no Hit Dice.
-- A rest that goes to D&D Beyond asks first, in the DM screen's footer: name the rest, count the sheets, name
-  who is skipped and say that D&D Beyond cannot undo it. `Cancel` comes first. When what the rest would do
-  changed under the question, ask again. One player's short rest also offers the choice of Hit Dice in Party.
-  One player's rest goes to that sheet only and adds no event.
+- A rest that goes to D&D Beyond asks first where the DM chose it: in the footer of the DM screen or of Party, and
+  under the **Add** strip in the plan. Name the rest, count the sheets, name who is skipped and say that D&D
+  Beyond cannot undo it. `Cancel` comes first. When what the rest would do changed under the question, ask again.
+  When the rest cannot go any more, its reason takes the place of the question, with `Cancel` only. The reason
+  goes when the rest can go again. One player's short rest also offers the choice of Hit Dice in Party. One
+  player's rest goes to that sheet only and adds no event.
 - Block a rest with its reason during an open fight, while another rest waits for its answer, and when no sheet
   can take it. A party rest also needs players, a session in play and a readable Timeline.
 - The result says what went on the Timeline and what each sheet answered. `Undo add Long rest` removes the event
-  only. A sheet that did not take the rest is a fault line of its own with its reason. The session's plan offers
-  the party's rests by the same rules (`src/rests.rs`).
+  only. A sheet that did not take the rest is a fault line of its own with its reason. Dismissing that line does
+  not change the count of sheets. The DM screen and Party show the last rest until the next one. Its line ends
+  when its event has a newer act.
 
 ### Encounter tile
 
@@ -3924,18 +3930,19 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   edits the sheet's own value.
 - The row menu of a linked member has `Copy sheet details`: what the import made of the sheet, for a report. The
   page shows none of it.
-- The header has the `Combat sync` switch, one button for the next step to the sheets, `New character` and the
-  state. The button is `Connect D&D Beyond`, `Open Link and folder` or `Refresh party`; the last waits with the
-  retry time after a failure. The state gives the connection, `Last read …` and the HP source in a fixed width, so
-  a background read moves no control.
+- The header has the `Combat sync` switch, `Rest`, one button for the next step to the sheets, `New character`
+  and the state. `Rest` opens the party's [short and long rest](#party-tile). It keeps its place and width when a
+  rest is off. The button to the sheets is `Connect D&D Beyond`, `Open Link and folder` or `Refresh party`; the
+  last waits with the retry time after a failure. The state gives the connection, `Last read …` and the HP
+  source in a fixed width, so a background read moves no control.
 - An empty party says `No characters yet` and offers `New character`, then the step to the sheets. Splat opens
   the last character of each campaign again on this computer. A linked character that the saved copy lacks
   keeps its place until the roster comes and says who left.
 - Below 720 px the open sheet, form or inventory takes the list's place, with `Party` as the way back to
   the list, never to another of them. The list then has the keyboard.
-- The page's one footer holds the results and faults of the page: a failed read, a sheet file with the DM's own
-  edits (`Replace with D&D Beyond sheet` keeps that version as a copy, `Show file`), storage warnings, a
-  character note that Splat cannot read, and each result with its Undo.
+- The page's one footer holds the results and faults of the page: a rest's question and result, a failed read, a
+  sheet file with the DM's own edits (`Replace with D&D Beyond sheet` keeps that version as a copy, `Show file`),
+  storage warnings, a character note that Splat cannot read, and each result with its Undo.
 
 ### The sheet
 
