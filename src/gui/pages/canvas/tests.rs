@@ -129,13 +129,14 @@ fn canvas_layout() {
             shell.click("More actions for Low water");
             shell.capture_step("world-canvas__board-menu");
             shell.press("escape");
-            shell.click("Overview");
-            assert_eq!(whole_targets("Show card ", area), 10, "all cards fit");
-            let mara = shell.expect_unclipped("Show card Mara Venn").center();
+            shell.click("Fit");
+            assert_eq!(whole_targets("Canvas card ", area), 10, "all cards fit");
+            let mara = shell.expect_unclipped("Card Mara Venn").center();
             hover(shell, mara);
-            shell.capture_step("world-canvas__overview-links");
+            shell.capture_step("world-canvas__fit-links");
             shell.expect_contains("Goes home?");
-            shell.click("Show card Mara Venn");
+            shell.click("Card Mara Venn");
+            shell.click_starting("Actual size");
             shell.right_click("Card Mara Venn");
             shell.expect_unclipped(Query::menu("Copy note file"));
             shell.expect_unclipped(Query::menu("Remove from canvas"));
@@ -264,10 +265,10 @@ fn obsidian_canvas_layout() {
                 "the imported items and the small file card share the board at their own sizes: {note:?}"
             );
             let count = whole_targets("Canvas item ", area);
-            shell.click("Overview");
-            shell.capture_step("world-canvas-obsidian__overview");
+            shell.click("Fit");
+            shell.capture_step("world-canvas-obsidian__fit");
             if shell.size() == gpui::size(px(960.), px(640.)) {
-                shell.click("Overview");
+                shell.click_starting("Actual size");
                 shell.click("Card Setting");
                 shell.press("shift-f10");
                 shell.capture("world-canvas-obsidian__compact-menu__960x640");
@@ -627,7 +628,7 @@ fn a_double_click_places_a_card() {
     let original = read(&mut shell, BOARD);
     let gap = shell.expect_unclipped("Card Mara Venn").origin + point(px(286.), px(0.));
     shell.drag(gap, gap - point(px(127.), px(81.)));
-    // An added card can pan the board, so find the point from its neighbour each time.
+    // Measure placement from a card that stays in the same place on screen.
     let beside_quay = |shell: &mut Shell| {
         let quay = shell.expect_unclipped("Card Old quay").origin;
         let at = quay - point(S + FOCUS_WIDTH, XS + FOCUS_WIDTH) + point(px(624.), px(0.));
@@ -963,6 +964,7 @@ fn the_pointer_moves_a_card_and_the_view() {
     // The session shows the same canvas, card and Undo.
     new_session_on_page(&mut shell, "The last ferry");
     shell.choose_menu("Left panel view", "Canvas");
+    shell.click("Show selected card · Lighthouse");
     shell.expect_unclipped("Insert link to Lighthouse");
     shell.expect_target("Undo move card", "the last act of this canvas");
     shell.click("World");
@@ -972,13 +974,42 @@ fn the_pointer_moves_a_card_and_the_view() {
     assert!(read(&mut shell, "Notes/Lighthouse.md").contains("The lantern is dark."));
 
     let mut shell = world("world-canvas-pan", 1200., 800.);
+    let quay = shell.expect_unclipped("Card Old quay");
+    let area = shell.expect_unclipped("Canvas area");
+    let from = shell.expect_unclipped("Card Mara Venn").center();
+    // Leave part of the card below the window, then move it past the file origin.
+    for to in [
+        point(from.x, area.bottom() - px(100.)),
+        point(area.left() + px(35.), from.y),
+    ] {
+        shell.drag(from, to);
+        assert_eq!(
+            shell.expect_unclipped("Card Old quay"),
+            quay,
+            "a drop leaves the board still"
+        );
+        let card = shell.expect_bounds("Card Mara Venn", "the title stays under the pointer");
+        assert_eq!(card.center(), to, "a drop keeps the grip point");
+        shell.press("enter escape");
+        assert_eq!(
+            shell.expect_unclipped("Card Old quay"),
+            quay,
+            "editing and Escape keep the view"
+        );
+        shell.click("Undo move card");
+        assert_eq!(
+            shell.expect_unclipped("Card Old quay"),
+            quay,
+            "Undo keeps the view"
+        );
+    }
     let original = read(&mut shell, BOARD);
     shell.click("Card Mara Venn");
     let quay = shell.expect_unclipped("Card Old quay").origin;
     let gap = shell.expect_unclipped("Card Mara Venn").origin + point(px(286.), px(9.));
     let delta = point(px(127.), px(81.));
     shell.drag(gap, gap - delta);
-    shell.click_through(&["Overview", "Overview", "Add note", "Cancel"]);
+    shell.click_through(&["Add note", "Cancel"]);
     let now = shell.expect_unclipped("Card Old quay").origin;
     assert_eq!(now, quay - delta, "the pan stays");
     shell.expect_unclipped("Show selected card · Mara Venn");
@@ -989,6 +1020,108 @@ fn the_pointer_moves_a_card_and_the_view() {
         shell.expect_unclipped("Card Old quay").left(),
         now.x + px(80.)
     );
+}
+
+#[test]
+fn zoom_keeps_the_pointer_and_the_file_coordinates() {
+    let mut shell = world("world-canvas-zoom", 1200., 800.);
+    write(&mut shell, "Setting.md", "A river town.");
+    shell.reload_index(None);
+    let original = read(&mut shell, BOARD);
+    let quay = |shell: &mut Shell| {
+        shell
+            .expect_unclipped("Canvas card Old quay")
+            .dilate(FOCUS_WIDTH)
+    };
+    let original_card = quay(&mut shell);
+    let at = original_card.center();
+    shell.click("Card Old quay");
+    let ctrl = gpui::Modifiers {
+        control: true,
+        ..Default::default()
+    };
+    shell.scroll(at, gpui::ScrollDelta::Pixels(point(px(0.), px(-40.))), ctrl);
+    let smaller = quay(&mut shell);
+    assert!(
+        smaller.size.width < original_card.size.width && (smaller.center() - at).magnitude() <= 1.,
+        "Ctrl+wheel zooms about the pointer: {original_card:?} → {smaller:?}"
+    );
+    shell.in_window(|window, cx| {
+        window.dispatch_event(
+            gpui::PlatformInput::Pinch(gpui::PinchEvent {
+                position: at,
+                delta: 0.15,
+                ..Default::default()
+            }),
+            cx,
+        );
+    });
+    let pinched = quay(&mut shell);
+    assert!(
+        pinched.size.width > smaller.size.width && (pinched.center() - at).magnitude() <= 1.,
+        "pinch holds its centre: {pinched:?}"
+    );
+    shell.press("ctrl-0");
+    assert_eq!(quay(&mut shell).size, original_card.size);
+    shell.press("ctrl--");
+    assert!(quay(&mut shell).size.width < original_card.size.width);
+    shell.press("ctrl-=");
+    assert_eq!(quay(&mut shell).size, original_card.size);
+    shell.press("shift-1");
+    let fit = quay(&mut shell);
+    shell.expect_unclipped("Canvas card Nell");
+    shell.expect_unclipped("Canvas card Bridge toll");
+    shell.capture("world-canvas__zoom__1200x800");
+    shell.click("Add note");
+    shell.press("escape");
+    shell.type_in("New canvas", "Flood");
+    shell.press("enter");
+    shell.expect_unclipped("Actual size · 100%");
+    shell.click("Low water");
+    assert_eq!(
+        quay(&mut shell),
+        fit,
+        "the tab keeps its scale and position"
+    );
+    assert_eq!(
+        read(&mut shell, BOARD),
+        original,
+        "zoom never writes the canvas"
+    );
+    let start = shell.expect_unclipped("Card Old quay").center();
+    let delta = point(px(50.), px(42.));
+    shell.drag(start, start + delta);
+    let saved = board(&mut shell);
+    let card = saved.card("quay").unwrap();
+    let scale = fit.size.width / original_card.size.width;
+    let shift = point(px((card.x - 312) as f32), px((card.y - 312) as f32)) * scale;
+    assert!(
+        (shift - delta).magnitude() <= 1.
+            && (quay(&mut shell).origin - fit.origin - delta).magnitude() <= 1.,
+        "the visible and saved moves agree at Fit: {shift:?}"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(quay(&mut shell), fit);
+    assert_eq!(read(&mut shell, BOARD), original);
+    let at = fit.origin + point(fit.size.width + px(8.), px(0.));
+    shell.click_at_count(at, 2);
+    let picker = shell
+        .expect_unclipped("New card position")
+        .dilate(HAIRLINE_WIDTH);
+    assert!(
+        (picker.origin - at).magnitude() <= 1.,
+        "the picker opens at the double click"
+    );
+    shell.insert_text("Setting");
+    shell.press("enter");
+    let added = shell
+        .expect_unclipped("Canvas card Setting")
+        .dilate(FOCUS_WIDTH);
+    assert!(
+        (added.origin - at).magnitude() <= 1.,
+        "the added card takes the picker's place"
+    );
+    assert_eq!(quay(&mut shell), fit);
 }
 
 #[test]

@@ -1,31 +1,31 @@
-//! Where the cards of a canvas lie on its scrolling plane. The file has signed places: the plane
-//! starts at the first card. An index in cells as large as the largest non-group card finds the cards of a
-//! view, which reach only into the next cell.
+//! Screen positions = file positions × zoom + plane shift + scroll offset.
+//! The grid stays in file coordinates when the DM pans or zooms.
 use super::{CARD_HEIGHT, CARD_WIDTH};
 use crate::canvas::{Board, Card, Content, Edge};
 use crate::design::memo::Revision;
 use crate::gui::theme::{self, S};
-use gpui::{Bounds, Pixels, Point, Size, point, px, size};
+use gpui::{Bounds, Pixels, Point, ScrollHandle, Size, point, px, size};
 use std::collections::{BTreeSet, HashMap};
+use std::rc::Rc;
 
 type Rect = Bounds<Pixels>;
 
+#[derive(Clone)]
 pub(super) struct Layout {
     pub revision: Revision,
-    pub view: View,
     pub extent: Size<Pixels>,
-    scale: f32,
+    pub scale: f32,
+    pub room: Size<Pixels>,
     shift: Point<Pixels>,
+    grid: Rc<Grid>,
+}
+
+struct Grid {
+    spread: Rect,
     cell: Size<Pixels>,
     cards: HashMap<(i32, i32), Vec<usize>>,
     groups: Vec<usize>,
     edges: HashMap<String, Vec<usize>>,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-pub(super) enum View {
-    Reading,
-    Overview(Size<Pixels>),
 }
 
 fn bounds(card: &Card) -> Rect {
@@ -35,13 +35,9 @@ fn bounds(card: &Card) -> Rect {
     )
 }
 
-impl Layout {
-    pub fn new(board: &Board, view: View) -> Self {
-        let first = board
-            .cards()
-            .first()
-            .filter(|_| matches!(view, View::Overview(_)));
-        let mut spread = first.map(bounds).unwrap_or_default();
+impl Grid {
+    fn new(board: &Board) -> Self {
+        let mut spread = board.cards().first().map(bounds).unwrap_or_default();
         let mut cell = size(px(CARD_WIDTH as f32), px(CARD_HEIGHT as f32));
         for card in board.cards() {
             let rect = bounds(card);
@@ -50,21 +46,9 @@ impl Layout {
                 cell = cell.max(&rect.size);
             }
         }
-        let scale = match view {
-            View::Reading => 1.,
-            View::Overview(room) => ((room.width - S * 2.) / spread.size.width)
-                .min((room.height - S * 2.) / spread.size.height)
-                .clamp(0.25, 0.60),
-        };
-        let scaled = |of: Size<Pixels>| size(of.width * scale, of.height * scale);
-        let extent = scaled(spread.size);
         let mut layout = Self {
-            revision: board.revision(),
-            view,
-            scale,
-            extent: size(extent.width + S * 2., extent.height + S * 2.),
-            shift: point(S, S) - spread.origin * scale,
-            cell: scaled(cell),
+            spread,
+            cell,
             cards: HashMap::new(),
             groups: Vec::new(),
             edges: HashMap::new(),
@@ -74,7 +58,7 @@ impl Layout {
                 layout.groups.push(at);
                 continue;
             }
-            let cell = layout.cell_of(layout.rect(card).origin);
+            let cell = layout.cell_of(bounds(card).origin);
             layout.cards.entry(cell).or_default().push(at);
         }
         for (at, edge) in board.edges().iter().enumerate() {
@@ -86,23 +70,108 @@ impl Layout {
     }
 
     fn cell_of(&self, at: Point<Pixels>) -> (i32, i32) {
+        let at = at - self.spread.origin;
         (
             (at.x / self.cell.width) as i32,
             (at.y / self.cell.height) as i32,
         )
     }
+}
+
+impl Layout {
+    pub fn new(
+        board: &Board,
+        previous: Option<&Self>,
+        room: Size<Pixels>,
+        scroll: &ScrollHandle,
+    ) -> Self {
+        let grid = previous
+            .filter(|old| old.revision == board.revision())
+            .map(|old| old.grid.clone())
+            .unwrap_or_else(|| Rc::new(Grid::new(board)));
+        let origin = match previous {
+            Some(old) => old.origin(scroll),
+            None => point(S, S) - board.cards().first().map(bounds).unwrap_or_default().origin,
+        };
+        let scale = previous.map_or(1., |old| old.scale);
+        let mut layout = Self {
+            grid,
+            revision: board.revision(),
+            room,
+            scale,
+            shift: Point::default(),
+            extent: Size::default(),
+        };
+        layout.place(origin, scale, scroll);
+        layout
+    }
+
+    pub fn origin(&self, scroll: &ScrollHandle) -> Point<Pixels> {
+        self.shift + scroll.offset()
+    }
+
+    // Grow the plane around both the document and the current view. A write or a
+    // resize may change the scroll limits, but never the file point at the top left.
+    pub fn place(&mut self, origin: Point<Pixels>, scale: f32, scroll: &ScrollHandle) {
+        self.scale = scale;
+        let margin = point(S, S);
+        let spread = self.grid.spread;
+        self.shift = (margin - spread.origin * scale).max(&origin);
+        let end = spread.bottom_right() * scale + self.shift + margin;
+        let room = Point::from(self.room);
+        self.extent = end.max(&(room + self.shift - origin)).into();
+        scroll.set_offset(origin - self.shift);
+    }
+
+    pub fn zoom(&mut self, act: super::Zoom, anchor: Point<Pixels>, scroll: &ScrollHandle) {
+        use super::Zoom;
+        let spread = self.grid.spread;
+        let room = self.room;
+        let fit = ((room.width - S * 2.) / spread.size.width)
+            .min((room.height - S * 2.) / spread.size.height)
+            .clamp(0.01, 1.);
+        let under = self.world(anchor - scroll.offset());
+        let scale = match act {
+            Zoom::Fit => fit,
+            Zoom::Actual => 1.,
+            Zoom::By(factor) => (self.scale * factor).clamp(0.25_f32.min(fit), 1.),
+        };
+        let origin = match act {
+            Zoom::Fit => point(S, S) - spread.origin * scale,
+            _ => anchor - under * scale,
+        };
+        self.place(origin, scale, scroll);
+    }
 
     pub fn rect(&self, card: &Card) -> Rect {
         let rect = bounds(card);
-        let mut of = size(rect.size.width * self.scale, rect.size.height * self.scale);
-        if matches!(self.view, View::Overview(_)) {
-            of = of.max(&size(theme::MIN_TARGET, theme::MIN_TARGET));
-        }
+        let minimum = theme::MIN_TARGET + theme::FOCUS_WIDTH * 2.;
+        let of = rect.size.map(|v| (v * self.scale).max(minimum));
         Rect::new(rect.origin * self.scale + self.shift, of)
     }
 
+    /// An open editor uses the original card size. At an edge bring the editor
+    /// inside the viewport without moving its card in the document.
+    pub fn editor(&self, card: &Card, view: Rect) -> Rect {
+        let mut rect = self.rect(card);
+        let room = view.inset(S);
+        if rect.intersects(&view)
+            && room.size.width > Pixels::ZERO
+            && room.size.height > Pixels::ZERO
+        {
+            rect.size = bounds(card).size.min(&room.size);
+            let last = room.bottom_right() - rect.size.into();
+            rect.origin = rect.origin.clamp(&room.origin, &last.max(&room.origin));
+        }
+        rect
+    }
+
+    pub fn world(&self, at: Point<Pixels>) -> Point<Pixels> {
+        (at - self.shift) * (1. / self.scale)
+    }
+
     pub fn position(&self, at: Point<Pixels>) -> (i32, i32) {
-        let at = (at - self.shift) * (1. / self.scale);
+        let at = self.world(at);
         (
             f32::from(at.x).round() as i32,
             f32::from(at.y).round() as i32,
@@ -114,7 +183,8 @@ impl Layout {
         let card = size(px(CARD_WIDTH as f32), px(CARD_HEIGHT as f32));
         let size = card.min(&room.size).max(&Size::default());
         let last = room.bottom_right() - size.into();
-        let place = position.map(|(x, y)| point(px(x as f32), px(y as f32)) + self.shift);
+        let place =
+            position.map(|(x, y)| point(px(x as f32), px(y as f32)) * self.scale + self.shift);
         let at = place
             .filter(|at| Rect::new(*at, size).intersects(&view))
             .unwrap_or(point(last.x, room.top()))
@@ -142,17 +212,18 @@ impl Layout {
     }
 
     pub fn candidates(&self, view: Rect) -> Vec<usize> {
-        let (x, y) = self.cell_of(view.origin);
-        let (right, bottom) = self.cell_of(view.bottom_right());
+        let view = view.dilate(theme::MIN_TARGET);
+        let (x, y) = self.grid.cell_of(self.world(view.origin));
+        let (right, bottom) = self.grid.cell_of(self.world(view.bottom_right()));
         let cells = (y - 1..=bottom).flat_map(|row| (x - 1..=right).map(move |col| (col, row)));
-        let mut order = self.groups.clone();
+        let mut order = self.grid.groups.clone();
         order.extend(
             cells
-                .filter_map(|cell| self.cards.get(&cell))
+                .filter_map(|cell| self.grid.cards.get(&cell))
                 .flatten()
                 .copied(),
         );
-        order[self.groups.len()..].sort_unstable();
+        order[self.grid.groups.len()..].sort_unstable();
         order
     }
 
@@ -179,7 +250,7 @@ impl Layout {
             .collect();
         let edges = cards
             .iter()
-            .filter_map(|card| self.edges.get(&card.id))
+            .filter_map(|card| self.grid.edges.get(&card.id))
             .flatten();
         let lines = edges.collect::<BTreeSet<_>>().into_iter().filter_map(|at| {
             let edge = &board.edges()[*at];
@@ -194,6 +265,7 @@ impl Layout {
 
     pub fn outgoing<'a>(&'a self, board: &'a Board, id: &'a str) -> impl Iterator<Item = &'a Edge> {
         let edges = self
+            .grid
             .edges
             .get(id)
             .into_iter()

@@ -131,9 +131,7 @@ impl Tab {
 enum Mode {
     #[default]
     Browse,
-    /// A search or an overview has its own view, so the reading place stays.
-    Search(Placement, Box<viewport::State>),
-    Overview(Box<viewport::State>),
+    Search(Placement),
     Target,
     Destination {
         note: Box<Note>,
@@ -168,16 +166,6 @@ enum Field {
 
 impl State {
     fn viewport(&mut self) -> &mut viewport::State {
-        if !matches!(self.mode, Mode::Search(..) | Mode::Overview(_)) {
-            return self.reading();
-        }
-        match &mut self.mode {
-            Mode::Search(_, view) | Mode::Overview(view) => view,
-            _ => &mut self.blank,
-        }
-    }
-
-    fn reading(&mut self) -> &mut viewport::State {
         let name = self.active.current.as_ref();
         match name.and_then(|name| self.active.open.get_mut(name)) {
             Some(tab) => &mut tab.view,
@@ -186,7 +174,7 @@ impl State {
     }
 
     fn adding(&self) -> bool {
-        matches!(self.mode, Mode::Search(Placement::Add(_), _))
+        matches!(self.mode, Mode::Search(Placement::Add(_)))
     }
 
     fn search(&mut self) -> &mut actions::State {
@@ -248,7 +236,7 @@ impl State {
     }
 
     fn reset(&mut self) {
-        self.reading().cancel_nudge();
+        self.viewport().cancel_nudge();
         self.set_editor(None);
         self.mode = Mode::Browse;
         self.error = None;
@@ -394,13 +382,10 @@ impl State {
     }
 
     fn select(&mut self, next: Option<String>) {
-        self.reset();
-        let Some(tab) = self.tab_mut() else { return };
-        match &next {
-            Some(id) => tab.view.return_to(id),
-            None => tab.view.focus_board(),
+        if let Some(tab) = self.tab_mut() {
+            tab.selection = next.map(Selection::new);
         }
-        tab.selection = next.map(Selection::new);
+        self.resume();
     }
 
     fn remove_board(&mut self) -> Result<(), String> {
@@ -449,7 +434,7 @@ impl State {
                 self.set_names(names);
                 self.active.open.insert(name.clone(), Tab::new(board));
                 self.switch(Some(name));
-                self.reading().focus_board();
+                self.viewport().focus_board();
                 self.wrote();
                 return Ok(note);
             }
@@ -574,7 +559,7 @@ impl Subject {
             let why = "The note changed or shares its ID with another file.";
             error(root, format!("Check {}. {why}", self.file.path()));
         } else {
-            go_to(root, &self.card);
+            choose_card(root, &self.card);
             history(root, false);
             root.app.world_page.reveal(self.campaign, self.file.id());
             root.show_page(crate::Page::World, cx);
@@ -590,15 +575,10 @@ fn error(root: &mut SplatRoot, reason: String) {
 
 fn cancel(root: &mut SplatRoot) {
     let state = &mut root.pages.canvas;
-    let temporary = matches!(state.mode, Mode::Search(..) | Mode::Overview(_));
     if matches!(state.mode, Mode::Search(..)) {
         *state.search() = Default::default();
     }
-    if temporary {
-        state.resume();
-    } else {
-        state.select(state.tab().and_then(Tab::selected).map(str::to_owned));
-    }
+    state.resume();
 }
 
 fn connect_mode(root: &SplatRoot) -> bool {
@@ -612,7 +592,6 @@ fn editing(root: &SplatRoot, id: &str) -> bool {
 fn choose_card(root: &mut SplatRoot, id: &str) {
     let state = &mut root.pages.canvas;
     let target = matches!(state.mode, Mode::Target);
-    let preview = matches!(state.mode, Mode::Search(..));
     let Some(tab) = state.tab_mut().filter(|tab| tab.board.card(id).is_some()) else {
         return;
     };
@@ -631,9 +610,6 @@ fn choose_card(root: &mut SplatRoot, id: &str) {
         None => {
             tab.selection = Some(Selection::new(id.to_owned()));
             state.reset();
-            if preview {
-                state.reading().reveal(id);
-            }
         }
     }
 }
@@ -641,7 +617,7 @@ fn choose_card(root: &mut SplatRoot, id: &str) {
 fn go_to(root: &mut SplatRoot, id: &str) {
     choose_card(root, id);
     if matches!(root.pages.canvas.mode, Mode::Browse) && selected(root) == Some(id) {
-        root.pages.canvas.reading().return_to(id);
+        root.pages.canvas.viewport().return_to(id);
     }
 }
 
@@ -651,7 +627,7 @@ fn card_visit(root: &SplatRoot, tab: &Tab, id: Option<&str>) -> CardVisit {
         board: tab.board.name().to_owned(),
         target: match id {
             Some(id) => CanvasTarget::Card(id.to_owned()),
-            None => CanvasTarget::View(tab.view.scroll.offset()),
+            None => tab.view.place(),
         },
         title: id.map_or_else(|| "Canvas".to_owned(), |id| title(root, id)),
     }
@@ -680,10 +656,10 @@ pub(crate) fn return_to(root: &mut SplatRoot, visit: CardVisit) {
     state.switch(Some(visit.board));
     match visit.target {
         CanvasTarget::Card(id) => go_to(root, &id),
-        CanvasTarget::View(offset) => {
+        CanvasTarget::View(origin, scale) => {
             if let Some(tab) = state.tab_mut() {
                 tab.selection = None;
-                tab.view.scroll.set_offset(offset);
+                tab.view.restore(origin, scale);
                 tab.view.focus_board();
             }
         }
@@ -719,14 +695,13 @@ pub(super) fn add_note(root: &mut SplatRoot) {
 fn search(root: &mut SplatRoot, placement: Placement) {
     let state = &mut root.pages.canvas;
     match &mut state.mode {
-        Mode::Search(old @ Placement::Add(_), _) if matches!(placement, Placement::Add(_)) => {
+        Mode::Search(old @ Placement::Add(_)) if matches!(placement, Placement::Add(_)) => {
             *old = placement;
         }
         _ => {
             state.reset();
             state.reconnect = Default::default();
-            let view = Box::new(state.reading().preview());
-            state.mode = Mode::Search(placement, view);
+            state.mode = Mode::Search(placement);
         }
     }
     state.search().refocus();
@@ -827,15 +802,19 @@ fn from_world(root: &mut SplatRoot, note: &Note) {
 fn place_note(root: &mut SplatRoot, item: &Item, placement: Placement) {
     let entry = &item.entry;
     let typed = (entry.kind == "world").then_some(entry.id);
-    let placed = board(root).and_then(|board| board.placement(&entry.path, entry.id));
-    let id = match placed.filter(|_| matches!(placement, Placement::Add(_))) {
-        Some(card) => Ok(card.id.clone()),
-        None => put(root, &entry.path, typed, placement).map(|(id, _)| id),
-    };
-    match id {
-        Ok(id) => {
+    if matches!(placement, Placement::Add(_))
+        && let Some(card) = board(root).and_then(|board| board.placement(&entry.path, entry.id))
+    {
+        let id = card.id.clone();
+        root.pages.canvas.search().placed();
+        return go_to(root, &id);
+    }
+    match put(root, &entry.path, typed, placement) {
+        Ok((id, _)) => {
             root.pages.canvas.search().placed();
-            go_to(root, &id);
+            choose_card(root, &id);
+            root.pages.canvas.viewport().resume(&id);
+            root.pages.canvas.viewport().added(&id);
         }
         Err(why) => error(root, why),
     }
@@ -974,7 +953,12 @@ pub(super) fn render(
     }
     let panel = panel
         .children(controls::footer(root, &scope, cx))
-        .on_key_down(cx.listener(|root, event: &gpui::KeyDownEvent, _, cx| {
+        .on_key_down(cx.listener(|root, event: &gpui::KeyDownEvent, window, cx| {
+            if viewport::zoom_key(root, event, window, cx) {
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
             let plain = !event.keystroke.modifiers.modified();
             let mode = &root.pages.canvas.mode;
             if event.keystroke.key == "escape"

@@ -69,7 +69,7 @@ impl kit::RowIds for Matches {
 /// Put the note of a row on the canvas, if it still is that note.
 fn pick(root: &mut SplatRoot, matches: &Matches, row: usize) {
     let state = &mut root.pages.canvas;
-    let Mode::Search(placement, _) = &state.mode else {
+    let Mode::Search(placement) = &state.mode else {
         return;
     };
     let placement = placement.clone();
@@ -325,7 +325,7 @@ fn create(
     let Some(name) = creation_title(root) else {
         return Ok(());
     };
-    let Mode::Search(placement @ Placement::Add(_), _) = &root.pages.canvas.mode else {
+    let Mode::Search(placement @ Placement::Add(_)) = &root.pages.canvas.mode else {
         return Ok(());
     };
     let placement = placement.clone();
@@ -340,6 +340,7 @@ fn create(
         Ok((id, card)) => {
             root.pages.canvas.search().placed();
             super::choose_card(root, &id);
+            root.pages.canvas.viewport().added(&id);
             root.pages.canvas.set_editor(Some(super::note::State::New));
             card
         }

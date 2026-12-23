@@ -1859,8 +1859,8 @@ beside the session draft.
 **JSON Canvas.** Draw each item at its saved position and size. If the fields and arrows leave fewer
 than four lines for the editor, or a file card is narrow, show its title and open it in World on Enter.
 Keep all note and arrow actions in the menu at every size, including **Reconnect** for a missing
-note and **Insert link** beside a session draft. Larger cards also show shortcuts. Draw groups behind their contents. Keep text, web links,
-pictures, other files and references to part of a note on the board and in Overview. They have no note
+note and **Insert link** beside a session draft. Larger cards also show shortcuts. Draw groups behind
+their contents. Keep text, web links, pictures, other files and references to part of a note at every zoom. They have no note
 editor, Reconnect or removal action. Pictures and group backgrounds use exact campaign paths. Use the
 colours in the file. Add note leaves space for all these items. Ctrl+Alt+arrows work on every item.
 Tab into long text to use the reading keys.
@@ -1878,7 +1878,7 @@ If the file changed before Undo, keep it and explain the refusal. A refresh that
 ends the result without a message. When a card disappears, give the board the keyboard only if that
 card had it. Escape on the title and a click on empty space close the editor, keep the draft and
 clear the selection. Allow up to 2 px of pointer movement for a click. A pan keeps the selection.
-After a rename, a change of Place or closing Overview, return the keyboard to the visible title or the board.
+After a rename, a change of Place or closing the editor, return the keyboard to the visible title or the board.
 
 A card whose file is gone says `Check the note path` with **Reconnect**. When a moved note has the same ID,
 write its name in that search and wait for the DM to choose. Never find a card by its title alone: two files can
@@ -1890,10 +1890,16 @@ canvas. List a card's arrows at its foot, each with its label, target, **Edit la
 press on one goes to the target. When the label changed in the file, say so and keep the DM's words for the next
 save.
 
-**Move around.** Drag empty space to pan. **Cards** finds a card by name. **Overview** fits the layout to the
-window with readable titles, and a press on a card returns to it at reading size. The search and the overview
-have their own scroll positions, so the reading view stays. When the selected card is off screen, its name
-beside the actions goes back to it. Back and Forward retrace jumps between cards.
+**Move around.** Keep one position and zoom per open board, shared by World and Session. Only a pan, zoom
+or deliberate jump moves the view. **Cards**, a link, Ctrl+Alt+arrows and Back or Forward go to a card.
+When the selected title is out of view, its name beside the actions goes back to it. Show a newly added
+card if it is wholly outside the view. Leave the board still for a drop, an edit, Escape, Undo and a
+change on disk. At the edge, bring the open editor inside the view. Keep the other cards in place.
+
+Drag empty space to pan. Ctrl+wheel and pinch zoom at the pointer or the centre of the gesture.
+Ctrl+plus and Ctrl+minus step the zoom. Ctrl+0 or the percentage button restores 100%.
+**Fit** or Shift+1 shows the whole board up to 100%. Keep card actions available at every zoom.
+As space runs out, show the title and type, then just the title. Keep targets at least 24 px.
 
 An Undo of an added card keeps the note. An Undo of a new note also removes its unchanged card, and refuses when
 another canvas uses the note. A rename in World updates the file cards on every canvas.
