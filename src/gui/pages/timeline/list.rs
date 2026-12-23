@@ -113,6 +113,18 @@ pub(super) fn open_row(root: &mut SplatRoot) -> Option<usize> {
     row_of(root, &open)
 }
 
+pub(super) fn focus_row(
+    root: &mut SplatRoot,
+    id: &str,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    if let Some(row) = row_of(root, id) {
+        keys(root).track_active(root, row);
+        super::focus_list(root, window, cx);
+    }
+}
+
 fn event_id(root: &mut SplatRoot, row: usize) -> Option<String> {
     let at = *view(root).get(row)?;
     Some(root.app.timeline.events().get(at)?.id.clone())
@@ -321,7 +333,9 @@ fn drop_event(root: &mut SplatRoot, drag: &Drag, window: &mut Window, cx: &mut C
         .and_then(|(_, list)| nearest(list, window.mouse_position()));
     if let Some((row, _)) = target {
         let after = row.checked_sub(1).and_then(|n| event_id(root, n));
-        super::place(root, &drag.0, after.as_deref(), Some(revision));
+        if super::place(root, &drag.0, after.as_deref(), Some(revision)) {
+            focus_row(root, &drag.0, window, cx);
+        }
     } else {
         root.app.timeline.acts.refuse("Move cancelled.");
     }
@@ -484,6 +498,7 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
     let (at, book) = (rows[row], &root.app.timeline);
     let (events, event) = (book.events(), &book.events()[at]);
     let open_run = event.run.is_some() && event.run == book.open_id();
+    let order = book.shape_revision();
     let move_one = |up: bool, action, words| {
         let next = if up { at.checked_sub(1) } else { Some(at + 1) };
         let next = next.filter(|next| *next < events.len());
@@ -493,7 +508,7 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
         let after = after.map(|after| events[after].id.clone());
         let id = id.to_owned();
         kit::RowCommand::keyed(action, words, move |root: &mut SplatRoot, _, cx| {
-            super::place(root, &id, after.as_deref(), None);
+            super::place(root, &id, after.as_deref(), Some(order));
             cx.notify();
         })
         .blocked(kit::key_list::move_blocked(up, next.is_none()).or(hidden))

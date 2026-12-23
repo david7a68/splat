@@ -97,7 +97,10 @@ fn events_are_added_edited_moved_and_deleted() {
     shell.capture("timeline__01-empty__1200x800");
     shell.press("ctrl-n");
     assert!(events(&mut shell).is_empty(), "the DM chooses the kind");
-    shell.press("enter");
+    shell.click(Query::menu("Travel"));
+    assert_eq!(kinds(&mut shell), [Kind::Travel]);
+    shell.click("Undo add Travel");
+    shell.press("ctrl-n enter");
     let day = events(&mut shell)[0].id.clone();
     shell.right_click(&row(&day));
     shell.click("Copy link · Splat only");
@@ -350,26 +353,39 @@ fn add_to_keeps_the_live_session() {
     let destination =
         |shell: &mut Shell| shell.update_app(|app| app.sessions.timeline_destination());
     assert_eq!(destination(&mut shell), Some(playing));
+    shell.type_in("Show one session", "Watch");
+    shell.press("enter");
+    let day = ids(&mut shell).remove(0);
+    shell.click(&row(&day));
+    shell.press("delete");
+    assert!(events(&mut shell).is_empty());
+    shell.click_through(&[ADD_TO, "No session", "Start Day 1"]);
+    assert_eq!(events(&mut shell)[0].session, None);
+    shell.click("Undo add Day 1");
+    shell.click_through(&["Use Session 2", "Start Day 1"]);
     shell.type_in(ADD_TO, "harbor");
     shell.press("enter");
     assert_eq!(destination(&mut shell), Some(other));
     assert_eq!(current_session(&mut shell), Some(playing));
     shell.click("Add Travel");
     assert_eq!(events(&mut shell)[1].session, Some(other));
-    shell.type_in("Show one session", "Watch");
-    shell.press("enter");
-    shell.expect_contains("Add to Session 2");
-    shell.click("Add Major event");
-    shell.press("ctrl-s");
-    let path = file(&mut shell);
-    let inserted = selected(&mut shell).unwrap();
-    assert_eq!(on_disk(&path, &inserted).session, Some(playing));
-    assert_eq!(rows(&mut shell), [0, 1]);
     shell.click_through(&["Show one session", "Unassigned", "Add Travel"]);
     assert_eq!(events(&mut shell).last().unwrap().session, None);
     shell.click_through(&["Show one session", "All sessions", "Add Travel"]);
     let restored = selected(&mut shell).unwrap();
     assert_eq!(event(&mut shell, &restored).session, Some(other));
+    shell.click_through(&[ADD_TO, "No session"]);
+    shell.type_in("Show one session", "Harbor");
+    shell.press("enter");
+    shell.expect_contains("Add to Session 1");
+    shell.click("Add Major event");
+    shell.press("ctrl-s");
+    let path = file(&mut shell);
+    let inserted = selected(&mut shell).unwrap();
+    assert_eq!(on_disk(&path, &inserted).session, Some(other));
+    assert_eq!(rows(&mut shell), [1, 2, 3]);
+    shell.click_through(&["Show one session", "All sessions"]);
+    assert_eq!(destination(&mut shell), None);
     assert_eq!(current_session(&mut shell), Some(playing));
     shell.click("Session");
     if !shell.read_app(|app| app.sessions.agenda_open()) {
@@ -567,6 +583,15 @@ fn a_search_reads_days_and_shows_the_line_that_it_found() {
         [0, 4],
         "the new event shows in the filter"
     );
+    shell.click("All");
+    shell.type_in("Search the timeline", "Dockside");
+    shell.click("Add Major event");
+    let new = selected(&mut shell).unwrap();
+    for (title, count) in [("Dock", true), ("Dockside chase", false), ("Chase", true)] {
+        shell.replace_in("Title", title);
+        assert_eq!(shell.shows_text("1 outside filters"), count, "{title}");
+        shell.expect_unclipped(&row(&new));
+    }
 }
 
 #[test]
@@ -898,29 +923,46 @@ fn moving_and_adding_follow_the_event_on_disk() {
         shell.expect_contains("Move cancelled.");
         assert_eq!(ids(&mut shell), original);
     }
-    shell.hold_and_move(from, to);
     let path = file(&mut shell);
     let mut outside = events(&mut shell);
-    outside.swap(3, 4);
-    fs::write(
-        &path,
-        crate::timeline::formats::render(&outside, &Default::default()),
-    )
-    .unwrap();
-    shell.release(to);
-    shell.expect_contains("The timeline changed. Nothing moved.");
-    assert!(events(&mut shell) == outside);
+    for drag in [true, false] {
+        if drag {
+            shell.hold_and_move(from, to);
+            outside.swap(3, 4);
+        } else {
+            shell.right_click(&row(&original[56]));
+            outside.swap(57, 58);
+        }
+        let text = crate::timeline::formats::render(&outside, &Default::default());
+        fs::write(&path, &text).unwrap();
+        if drag {
+            shell.release(to);
+        } else {
+            shell.click("Move down");
+        }
+        shell.expect_contains("The timeline changed. Nothing moved.");
+        assert!(events(&mut shell) == outside);
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
+    }
+    shell.click(&row(&original[52]));
     let (from, to) = endpoints(&mut shell);
     shell.drag(from, to);
     assert_eq!(ids(&mut shell)[55], original[56]);
-    edit(&mut shell, &original[5], |e| e.notes = "Kept.".into());
+    assert_eq!(selected(&mut shell).as_ref(), Some(&original[56]));
+    assert!(list_focused(&mut shell));
+    assert_eq!(
+        shell.read(|root| root.pages.timeline.list.active(60)),
+        Some(55)
+    );
+    shell.expect_unclipped(&row(&original[56]));
+    edit(&mut shell, &original[52], |e| e.notes = "Kept.".into());
     shell.click("Undo move Stop 56");
     assert_eq!(
         ids(&mut shell),
         outside.iter().map(|e| e.id.clone()).collect::<Vec<_>>()
     );
     shell.press("ctrl-s");
-    assert_eq!(on_disk(&path, &original[5]).notes, "Kept.");
+    assert_eq!(on_disk(&path, &original[52]).notes, "Kept.");
 
     let anchor = &original[56];
     for remove in [false, true] {
@@ -941,9 +983,14 @@ fn moving_and_adding_follow_the_event_on_disk() {
             shell.expect_contains("That event is no longer in the timeline.");
             assert_eq!(fs::read_to_string(&path).unwrap(), text);
         } else {
-            assert_eq!(ids(&mut shell)[54], *anchor);
-            assert_eq!(kinds(&mut shell)[55], Kind::Event);
-            assert_eq!(on_disk(&path, anchor).title, "New name");
+            let new = selected(&mut shell).unwrap();
+            assert!(!original.contains(&new));
+            let mut order: Vec<_> = outside.iter().map(|e| e.id.clone()).collect();
+            order.insert(55, new);
+            assert_eq!(ids(&mut shell), order);
+            let saved = crate::timeline::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+            assert_eq!(saved[54].title, "New name");
+            assert_eq!(saved.into_iter().map(|e| e.id).collect::<Vec<_>>(), order);
             assert_eq!(shell.expect_unclipped(&row(&original[53])).top(), top);
         }
     }
@@ -1361,6 +1408,9 @@ fn the_timeline_at_each_window_size() {
             shell.press("escape");
             assert!(selected(shell).is_none(), "the plus leaves the rows alone");
             shell.expect_no_target("id:timeline-insert", "the keyboard does not move the plus");
+            shell.press("down enter");
+            assert_eq!(selected(shell).as_ref(), Some(&events[events.len() - 2]));
+            shell.update(super::close_details);
         }
         let text = shell.expect_unclipped(&row(dock)).center();
         shell.pointer_batch(vec![pointer::hover(text)]);

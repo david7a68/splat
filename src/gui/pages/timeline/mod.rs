@@ -189,7 +189,7 @@ fn follow(root: &mut SplatRoot) {
         Session::Named(id) => sessions.gv_note_of(id).is_none(),
         Session::Unassigned => sessions.gv_notes().is_empty(),
     });
-    if gone {
+    if gone || app.timeline.events().is_empty() {
         page.filters.session = None;
     }
     let open = page.selected.as_deref();
@@ -505,11 +505,11 @@ fn destination_id(root: &mut SplatRoot) -> Option<uuid::Uuid> {
     }
 }
 
-fn ready(root: &mut SplatRoot, drag: Option<Revision>) -> bool {
+fn ready(root: &mut SplatRoot, order: Option<Revision>) -> bool {
     let book = &mut root.app.timeline;
     let why = if !book.read_if_changed() || book.unreadable().is_some() {
         "Check the timeline file first. Nothing changed."
-    } else if drag.is_some_and(|revision| revision != book.shape_revision()) {
+    } else if order.is_some_and(|revision| revision != book.shape_revision()) {
         "The timeline changed. Nothing moved."
     } else {
         return true;
@@ -518,15 +518,17 @@ fn ready(root: &mut SplatRoot, drag: Option<Revision>) -> bool {
     false
 }
 
-fn place(root: &mut SplatRoot, id: &str, after: Option<&str>, drag: Option<Revision>) {
-    if !ready(root, drag) {
-        return;
+fn place(root: &mut SplatRoot, id: &str, after: Option<&str>, order: Option<Revision>) -> bool {
+    if !ready(root, order) {
+        return false;
     }
     let book = &mut root.app.timeline;
-    match book.place(id, after) {
-        Ok(()) => root.app.timeline_page.scroll_to = book.position(id),
-        Err(why) => book.acts.refuse(why),
+    if let Err(why) = book.place(id, after) {
+        book.acts.refuse(why);
+        return false;
     }
+    root.app.timeline_page.reveal(id, book);
+    true
 }
 
 fn insert(root: &mut SplatRoot, entry: Insertion<'_>) {
@@ -557,8 +559,12 @@ fn clock_repair(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<gpui::D
     }
     let link = if let Some(at) = first {
         let id = book.events()[at].id.clone();
-        kit::link("timeline-move-clock", "Move day 1 before the first event")
-            .on_click(kit::clicked(cx, move |root| place(root, &id, None, None)))
+        let order = book.shape_revision();
+        kit::link("timeline-move-clock", "Move day 1 before the first event").on_click(
+            kit::clicked(cx, move |root| {
+                place(root, &id, None, Some(order));
+            }),
+        )
     } else {
         kit::link("timeline-start-clock", "Add day 1 before the first event").on_click(
             kit::clicked(cx, |root| insert(root, Insertion::FirstDay(None))),
@@ -583,6 +589,9 @@ fn choose(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
+    if let Some(id) = &after {
+        list::focus_row(root, id, window, cx);
+    }
     root.pages.timeline.after = after;
     kit::menu::open_popup(menu, window, cx);
     cx.notify();
@@ -795,7 +804,7 @@ fn filters(
     } else {
         S + SESSION_WIDTH
     };
-    let outside = page.outside_filters;
+    let outside = page.outside_filters.len();
     let extra = (outside > 0).then(|| format!("{outside} outside filters"));
     let reserved = reserved
         + extra.as_ref().map_or(px(0.), |words| {

@@ -3,7 +3,7 @@ use super::{Book, Event, FightStatus, Kind, checks, choices};
 use crate::design::{self, Color, Status, colors, icons, memo::Revision};
 use crate::saved_runs::SavedRuns;
 use splat_content::matching::LiteralIndex;
-use std::{path::Path, sync::Arc};
+use std::{collections::HashSet, path::Path, sync::Arc};
 use uuid::Uuid;
 
 pub use super::{SessionLink, choices::Session};
@@ -34,6 +34,10 @@ impl Filters {
         FILTERS[self.kind].1.contains(&event.kind)
             && self.session.is_none_or(|session| event.is_in(session.id()))
     }
+}
+
+fn day_query(phrase: &str) -> Option<u64> {
+    phrase.strip_prefix("day ")?.parse().ok()
 }
 
 #[cfg(test)]
@@ -109,10 +113,10 @@ pub struct TimelinePage {
     pub filters: Filters,
     /// The places of the events that the filters show, and what they were made from. An edit of
     /// words keeps the list, so a row does not go away while the DM types.
-    rows: Option<(Revision, Filters, Arc<Vec<usize>>)>,
+    rows: Option<(Seen, Filters, Arc<Vec<usize>>)>,
     /// The events that the DM added or opened from another page, while these filters stay: the
     /// list shows them too.
-    also: (Filters, std::collections::HashSet<String>),
+    also: (Filters, HashSet<String>),
     words: Option<(Seen, LiteralIndex)>,
     pub selected: Option<String>,
     pub focus_title: bool,
@@ -129,7 +133,7 @@ pub struct TimelinePage {
     pub session_choices_of: Option<u64>,
     pub event_choices: choices::ChoiceList<String>,
     pub event_choices_of: Option<(Seen, u64)>,
-    pub outside_filters: usize,
+    pub outside_filters: HashSet<usize>,
 }
 
 #[derive(Clone)]
@@ -174,7 +178,7 @@ impl TimelinePage {
         self.event_choices_of = Some(((shape, edited.len()), listing));
     }
 
-    fn exceptions(&mut self) -> &mut std::collections::HashSet<String> {
+    fn exceptions(&mut self) -> &mut HashSet<String> {
         if self.also.0 != self.filters {
             self.also = (self.filters.clone(), Default::default());
         }
@@ -183,10 +187,34 @@ impl TimelinePage {
 
     pub fn view(&mut self, book: &Book) -> Arc<Vec<usize>> {
         let shape = book.shape_revision();
-        if let Some((of, filters, rows)) = &self.rows
+        let edited = book.words_edited().len();
+        if let Some(((of, seen), filters, rows)) = &mut self.rows
             && *of == shape
             && *filters == self.filters
         {
+            // A word edit can change the count, but never hides the row under the DM.
+            if *seen == edited || filters.search.trim().is_empty() {
+                return rows.clone();
+            }
+            let phrase = filters.search.trim().to_lowercase();
+            if day_query(&phrase).is_none() {
+                for at in book.edited_since(*seen) {
+                    let event = &book.events()[at];
+                    if rows.binary_search(&at).is_err() || !filters.shows(event) {
+                        continue;
+                    }
+                    let mut hit = false;
+                    searched(event, book.shape().days[at], &mut |s| {
+                        hit |= s.contains(&phrase)
+                    });
+                    if hit {
+                        self.outside_filters.remove(&at);
+                    } else {
+                        self.outside_filters.insert(at);
+                    }
+                }
+            }
+            *seen = edited;
             return rows.clone();
         }
         let (events, days) = (book.events(), book.shape());
@@ -196,7 +224,6 @@ impl TimelinePage {
             let shown = (0..events.len()).filter(|&at| self.filters.shows(&events[at]));
             shown.collect()
         } else {
-            let edited = book.words_edited();
             let words = match self.words.take() {
                 Some(((of, seen), mut words)) if of == shape => {
                     for at in book.edited_since(seen) {
@@ -209,26 +236,26 @@ impl TimelinePage {
                 }
             };
             let found = words.holding_phrase(&phrase).into_iter();
-            self.words = Some(((shape, edited.len()), words));
+            self.words = Some(((shape, edited), words));
             // The index already matched the words. Only a day number needs an exact check.
-            let day = phrase
-                .strip_prefix("day ")
-                .and_then(|n| n.parse::<u64>().ok());
+            let day = day_query(&phrase);
             let shown = |&at: &usize| {
                 self.filters.shows(&events[at]) && day.is_none_or(|n| n > 0 && n == days[at])
             };
             found.filter(shown).collect()
         };
-        let matching = rows.len();
-        let also = self.exceptions();
-        if !also.is_empty() {
-            rows.extend(also.iter().filter_map(|id| book.position(id)));
+        self.outside_filters = self
+            .exceptions()
+            .iter()
+            .filter_map(|id| book.position(id))
+            .filter(|at| rows.binary_search(at).is_err())
+            .collect();
+        if !self.outside_filters.is_empty() {
+            rows.extend(&self.outside_filters);
             rows.sort_unstable();
-            rows.dedup();
         }
-        self.outside_filters = rows.len() - matching;
         let rows = Arc::new(rows);
-        self.rows = Some((shape, self.filters.clone(), rows.clone()));
+        self.rows = Some(((shape, edited), self.filters.clone(), rows.clone()));
         rows
     }
 

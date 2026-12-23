@@ -196,8 +196,8 @@ Enter or Space on a page item keeps focus in the rail. Ctrl+Alt+1 through Ctrl+A
 the page order. Ctrl+, opens Settings and moves the keyboard to the page, as these shortcuts do.
 
 Ctrl+N opens the New form for Session, World, Library, Party and Encounters. In Templates it starts
-a template. In Groups it starts a group. In World it starts a note. On Timeline it moves the
-keyboard to the Add controls so the DM can choose an event. Ctrl+E switches between
+a template. In Groups it starts a group. In World it starts a note. On Timeline it opens the menu
+of event kinds. Ctrl+E switches between
 `Read` and `Source` in the open Library entry. Keep a built-in entry read-only. These page
 shortcuts leave side panels and open menus or dialogs alone.
 
@@ -3069,7 +3069,7 @@ The filter line counts the events it would otherwise hide.
 **Adding.** Each kind has its own add button: day, travel, fight, short rest, long rest and major event.
 **Record fight** only writes the event; fights are planned in Sessions. **Add to** names the session that takes
 new events. A session filter sets this destination until the filter clears. A choice in **Add to** lasts until
-the DM leaves Timeline. Play stays in its own session. Ctrl+N offers the same kinds.
+the DM leaves Timeline. Play stays in its own session.
 
 To insert an event, point at the spine between two rows, use **Add event after…** in the row menu or press
 Ctrl+Enter. Only the spine shows a plus, with a line to the end of the longer row. A drag of 4 px shows the same
