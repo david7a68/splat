@@ -320,11 +320,7 @@ fn ledger_body(
     let reveal = root.app.encounters.reveal_run.take();
     let mut wanted = reveal.map(|path| format!("run:{}", path.display()));
     let page = &mut root.app.encounters;
-    let note = if page.busy() {
-        None
-    } else {
-        page.reveal_note.take()
-    };
+    let note = page.reveal_note.take();
     if let Some(row) = note.and_then(|id| ledger.note(id)) {
         root.app.encounter_section = match row.kind {
             RowKind::Draft { group: true, .. } | RowKind::Group { .. } => Section::Groups,
@@ -522,7 +518,7 @@ fn command(item: &RowItem) -> kit::RowCommand<SplatRoot> {
     } else {
         kit::RowCommand::menu(item.words, act)
     };
-    command.blocked(item.blocked)
+    command.blocked(item.blocked.clone())
 }
 
 pub(super) fn key_words(key: ItemKey) -> String {
@@ -537,7 +533,7 @@ pub(super) fn menu(id: String, row: &ListRow, shown: &[&str], cx: &mut Context<S
     let items = row.items.iter().filter(|item| !shown.contains(&item.words));
     let items = items.enumerate().map(|(at, item)| {
         let menu = kit::MenuItem::new(item.words)
-            .blocked(item.blocked)
+            .blocked(item.blocked.clone())
             .on_click(act(cx, item.action.clone()));
         let menu = match item.key {
             Some(key) => menu.key(key_words(key)),

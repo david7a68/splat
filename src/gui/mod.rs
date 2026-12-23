@@ -323,11 +323,8 @@ impl SplatRoot {
     }
 
     pub fn show_page(&mut self, page: Page, cx: &mut Context<Self>) {
-        if self.app.page == Page::Run
-            && page == Page::Encounters
-            && let Some(active) = self.app.campaigns.active_campaign()
-        {
-            self.app.encounters.return_to(None, &active);
+        if self.app.page == Page::Run && page == Page::Encounters {
+            self.app.encounters.return_to(None);
         }
         self.app.page = page;
         self.copied = None;

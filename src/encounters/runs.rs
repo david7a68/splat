@@ -24,10 +24,16 @@ pub enum RunEntry {
     Return,
 }
 
+enum Fight {
+    Return,
+    Resume(PathBuf),
+    New,
+}
+
 /// The start button of the open encounter, and what stands beside it.
 pub struct Start {
     pub word: &'static str,
-    pub(super) waits: Option<&'static str>,
+    fight: Fight,
     /// The longest word it can show, so that it keeps its width.
     pub reserve: &'static str,
     pub blocked: Option<String>,
@@ -36,6 +42,15 @@ pub struct Start {
     pub another: Option<Option<String>>,
     pub run_state: Option<String>,
     pub help: Option<&'static str>,
+}
+
+impl Start {
+    fn decision(self, another: bool) -> Result<Fight, String> {
+        if another && let Some(blocked) = self.another {
+            return blocked.map_or(Ok(Fight::New), Err);
+        }
+        self.blocked.map_or(Ok(self.fight), Err)
+    }
 }
 
 impl Encounters {
@@ -336,12 +351,6 @@ impl Encounters {
         open.is_some_and(|open| open.covers(row))
     }
 
-    fn start_waits(&self, already_open: bool) -> Option<&'static str> {
-        self.start_blocked()
-            .or(self.new_blocked())
-            .filter(|_| !already_open)
-    }
-
     pub fn start_button(&self) -> Option<Start> {
         self.start_for(&self.open, &self.saved_runs())
     }
@@ -375,7 +384,7 @@ impl Encounters {
                 "Start a fight from this encounter.",
             ),
         };
-        let held = self.start_waits(false);
+        let held = self.plan_blocked();
         let creature = editor
             .creature
             .as_ref()
@@ -398,7 +407,11 @@ impl Encounters {
         let follows = run.is_some_and(|run| run.source == draft.id);
         Some(Start {
             word: if draft.dirty() { saving } else { plain },
-            waits: self.start_waits(open),
+            fight: match paused {
+                Some(_) if open => Fight::Return,
+                Some(run) => Fight::Resume(run.path.clone()),
+                None => Fight::New,
+            },
             reserve: saving,
             blocked,
             hint,
@@ -414,30 +427,30 @@ impl Encounters {
 
     /// Save the open encounter when it has changes, then start its fight or go back to it.
     pub fn start(&mut self, another: bool, active: &Campaign) {
-        if self.creature_dirty() {
-            self.pane = NarrowPane::Add;
-            self.open.saved = Some(Err(BLOCKED_BY_CREATURE.into()));
-            return;
-        }
-        let Some(draft) = &self.open.draft else {
+        let Some(start) = self.start_button() else {
             return;
         };
-        let runs = self.saved_runs();
-        let paused = runs.unfinished_of(draft.id).filter(|_| !another);
-        let open = paused.is_some_and(|row| self.open_run_is(row));
-        if let Some(why) = self.start_waits(open) {
-            self.fail(why);
-            return;
-        }
+        let fight = match start.decision(another) {
+            Ok(fight) => fight,
+            Err(why) => {
+                if self.creature_dirty() {
+                    self.pane = NarrowPane::Add;
+                    self.open.saved = Some(Err(why));
+                } else {
+                    self.fail(why);
+                }
+                return;
+            }
+        };
         if self.encounter_dirty() && !self.save() || self.draft_dirty() {
             return;
         }
-        match paused {
-            Some(_) if open => self.go_to_run = Some(RunEntry::Return),
-            Some(run) => self.open_saved_run(&run.path, active),
-            None => {
+        match fight {
+            Fight::Return => self.go_to_run = Some(RunEntry::Return),
+            Fight::Resume(path) => self.open_saved_run(&path, active),
+            Fight::New => {
                 // A fault of the draft is on screen already.
-                if let Err(error) = self.open_run(active)
+                if let Err(error) = self.open_run(active, None)
                     && self.fault().is_none()
                 {
                     self.fail(error);
@@ -445,7 +458,7 @@ impl Encounters {
             }
         }
         if self.open.from_session.is_some() && self.go_to_run.is_some() {
-            self.show(Open::default());
+            self.leave();
             if self.go_to_run == Some(RunEntry::Open) {
                 self.go_to_run = Some(RunEntry::FromSession);
             }
@@ -454,25 +467,25 @@ impl Encounters {
 
     /// Start the encounter in the file at `path`, as the list and the plan do.
     pub fn run_path(&mut self, path: &str, active: &Campaign) -> Result<(), String> {
-        if let Some(reason) = self.start_blocked() {
-            return Err(reason.into());
-        }
         let draft = Encounter::open(&active.path, path)?;
-        if self.resume_draft(draft.id) {
-            self.start(false, active);
+        if self.has_draft(draft.id) {
+            self.visit(draft.id, open::Destination::Page, None)?;
+            self.start(true, active);
             return Ok(());
         }
-        let was = std::mem::replace(&mut self.open, draft.into());
-        let started = self.open_run(active);
-        self.open = was;
+        let editor = Open::from(draft);
+        self.start_for(&editor, &self.saved_runs())
+            .expect("read an encounter")
+            .decision(true)?;
+        let started = self.open_run(active, editor.draft.as_ref());
         if started.is_ok() {
-            self.show(Open::default());
+            self.leave();
         }
         started
     }
 
-    fn open_run(&mut self, active: &Campaign) -> Result<(), String> {
-        let run = self.start_run(active)?;
+    fn open_run(&mut self, active: &Campaign, file: Option<&Encounter>) -> Result<(), String> {
+        let run = self.start_run(active, file)?;
         if let Err(error) = self.close_ended_run(active) {
             let fault = run.remove_untouched_setup(false);
             return Err(fault.map_or_else(|| error.clone(), |f| format!("{error} {f}")));
@@ -481,16 +494,11 @@ impl Encounters {
         Ok(())
     }
 
-    fn start_run(&mut self, campaign: &Campaign) -> Result<Run, String> {
-        if self.run_holds() {
-            return Err(BLOCKED_BY_RUN.into());
-        }
+    fn start_run(&mut self, campaign: &Campaign, file: Option<&Encounter>) -> Result<Run, String> {
         self.read_now()?;
         let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
-        let draft = self
-            .open
-            .draft
-            .as_ref()
+        let draft = file
+            .or(self.open.draft.as_ref())
             .ok_or("Select a saved encounter first.")?;
         if draft.dirty() {
             return Err("Save the encounter before running it.".into());

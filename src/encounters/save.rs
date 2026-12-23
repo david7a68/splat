@@ -202,7 +202,7 @@ impl Encounters {
             self.asks.push(Ask::CampaignWritten);
             self.open.row_acts.saved();
             if self.open.in_plan {
-                self.show(Open::default());
+                self.leave();
             }
         }
         done
@@ -238,9 +238,11 @@ impl Encounters {
         {
             run.autosave();
         }
-        if std::mem::take(&mut self.open.plan_on_save) {
+        if std::mem::take(&mut self.open.plan_on_save)
+            && let Some(session) = self.open.from_session
+        {
             self.asks
-                .push(Ask::PlanLink(file_link(&draft.path, &draft.name)));
+                .push(Ask::PlanLink(session, file_link(&draft.path, &draft.name)));
         }
         Ok(())
     }
@@ -269,8 +271,13 @@ impl Encounters {
         // Only the next campaign read puts the saved group on the list.
         self.reading.want();
         let (id, name) = (group.id, group.title().to_owned());
-        if new && self.open.in_plan && group.for_any() {
-            self.asks.push(Ask::PlanLink(file_link(&group.path, &name)));
+        if new
+            && self.open.in_plan
+            && group.for_any()
+            && let Some(session) = self.open.from_session
+        {
+            self.asks
+                .push(Ask::PlanLink(session, file_link(&group.path, &name)));
         } else if group.for_any()
             && let Some(old) = was.filter(|old| *old != name)
             && !snapshot.encounter_names.taken(&old, id)
@@ -346,7 +353,13 @@ impl Encounters {
         let again = (!gone)
             .then(|| Doc::open_group(&active.path, &groups[at].path, self.snapshot.as_ref()))
             .transpose()?;
-        let read = again.as_ref().map(|group| group.key);
+        let seen = |group: &Doc<Team>| {
+            (
+                group.path.clone(),
+                crate::file_batch::Print::of(group.source.as_bytes()),
+            )
+        };
+        let read = again.as_ref().map(seen);
         let old = groups.splice(at..=at, again).next();
         let name = old.as_ref().map_or("", |old| &old.name);
         let (words, undo) = discarded(name, gone);
@@ -355,7 +368,7 @@ impl Encounters {
         self.row_done(Table::Roster, &object, words, undo, move |world| {
             let groups = &mut world.open.draft.as_mut()?.groups;
             let now = groups.iter().position(|group| group.id == id);
-            let same = now.map(|at| groups[at].key) == read;
+            let same = now.map(|at| seen(&groups[at])) == read;
             if !same || now.is_some_and(|at| groups[at].dirty()) {
                 return None;
             }

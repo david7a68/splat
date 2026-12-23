@@ -167,7 +167,7 @@ impl CreatureDraft {
         }
     }
 
-    fn id(&self) -> Option<Uuid> {
+    pub(super) fn id(&self) -> Option<Uuid> {
         note_id(&self.source)
     }
 
@@ -317,28 +317,39 @@ impl Encounters {
         form.disk.view(&form.text().unwrap_or_default(), what)
     }
 
-    fn open_creature(&mut self, form: Result<CreatureDraft, String>) {
-        match form {
-            _ if self.creature_dirty() => self.fail(BLOCKED_BY_CREATURE),
-            Ok(form) => {
-                self.open.creature = Some(form);
-                self.pane = NarrowPane::Add;
-            }
-            Err(error) => self.fail(error),
+    fn open_creature(&mut self, form: CreatureDraft) {
+        if self.creature_dirty() {
+            return self.fail(BLOCKED_BY_CREATURE);
         }
+        self.open.creature = Some(form);
+        self.pane = NarrowPane::Add;
     }
 
     pub fn new_creature(&mut self) {
-        self.open_creature(Ok(CreatureDraft::made_up()));
+        self.open_creature(CreatureDraft::made_up());
+    }
+
+    pub(super) fn read_creature(&mut self, id: Uuid, focus: CreatureField) -> Result<(), String> {
+        let active = self.active.as_ref().ok_or(STILL_READING)?;
+        let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
+        let path = &snapshot.catalogue.entries[&id].entry.path;
+        let text = disk::read(&active.path, path)?.ok_or_else(|| format!("{path} is gone."))?;
+        let form = CreatureDraft::of(path, text, focus)?;
+        if form.id() != Some(id) {
+            return Err(format!("{path} holds another creature now."));
+        }
+        self.open_creature(form);
+        Ok(())
     }
 
     /// Open the row's own creature, or a campaign copy of one from a package.
     pub fn make_it_yours(&mut self, key: &str, focus: CreatureField) {
-        let form = self.own_creature(key, focus);
-        self.open_creature(form);
+        if let Err(why) = self.own_creature(key, focus) {
+            self.fail(why);
+        }
     }
 
-    fn own_creature(&self, key: &str, focus: CreatureField) -> Result<CreatureDraft, String> {
+    fn own_creature(&mut self, key: &str, focus: CreatureField) -> Result<(), String> {
         let active = self.active.as_ref().ok_or(STILL_READING)?;
         let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
         let draft = self.open.draft.as_ref().ok_or("No encounter is open.")?;
@@ -350,9 +361,7 @@ impl Encounters {
         let indexed = &snapshot.catalogue.entries[&id];
         let entry = &indexed.entry;
         if indexed.private && indexed.owner == active.id {
-            let text = disk::read(&active.path, &entry.path)?;
-            let text = text.ok_or_else(|| format!("{} is gone.", entry.path))?;
-            return CreatureDraft::of(&entry.path, text, focus);
+            return self.visit(id, open::Destination::Creature(focus), None);
         }
         let name = matching_name(&format!("{} copy", entry.name), |name| {
             snapshot.entry_names.contains(&name.to_lowercase())
@@ -375,7 +384,8 @@ impl Encounters {
             from_name: entry.name.clone(),
             from_text: Some(source.text),
         });
-        Ok(form)
+        self.open_creature(form);
+        Ok(())
     }
 
     pub fn save_creature(&mut self) {

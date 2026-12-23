@@ -399,10 +399,7 @@ impl Splat {
                     self.party.reader.inventory.close();
                     true
                 }
-                Page::Encounters => match self.campaigns.active_campaign() {
-                    Some(active) => self.encounters.return_to(None, &active),
-                    None => true,
-                },
+                Page::Encounters => self.encounters.return_to(None),
                 _ => true,
             },
             Item::World(at) => {
@@ -421,16 +418,9 @@ impl Splat {
                 true
             }
             Item::Tab(tab) => self.open_tab(*tab),
-            Item::Group(id) => self
-                .campaigns
-                .active_campaign()
-                .is_some_and(|active| self.encounters.return_to_group(*id, &active)),
+            Item::Group(id) | Item::Encounter(id) => self.encounters.return_to(Some(*id)),
             Item::Ledger(section) => {
-                if let Some(active) = self.campaigns.active_campaign()
-                    && !self.encounters.return_to(None, &active)
-                {
-                    return false;
-                }
+                self.encounters.return_to(None);
                 self.encounter_search_origin = None;
                 self.encounter_section = *section;
                 true
@@ -444,10 +434,6 @@ impl Splat {
                 self.party_sheet_open = self.party.by_hand.form.is_none();
                 true
             }
-            Item::Encounter(id) => match self.campaigns.active_campaign() {
-                Some(active) => self.encounters.return_to(Some(*id), &active),
-                None => false,
-            },
             Item::Library(at) => self.library.open_place(at),
         }
     }

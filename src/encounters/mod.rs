@@ -416,9 +416,9 @@ impl Encounters {
 
     /// Leave the editor for the list, or for the session that opened it.
     pub fn back(&mut self) {
-        let session = self.open.from_session;
+        let session = self.open.from_session.filter(|_| !self.open.in_plan);
         self.reveal_note = self.open.id();
-        self.show(Open::default());
+        self.leave();
         self.asks.extend(session.map(Ask::BackToSession));
     }
 

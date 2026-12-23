@@ -180,6 +180,9 @@ impl Splat {
         self.campaign_content.recover(drafts);
         self.encounters.recover_settings(drafts);
         self.encounters.recover(drafts);
+        if self.encounters.group_open_in_plan() {
+            self.sessions.group_session = self.encounters.open.from_session;
+        }
         if let Some(run) = self.encounters.run_mut() {
             run.recover(drafts);
         }
@@ -385,11 +388,14 @@ impl Splat {
             };
             let open = move |root: &mut SplatRoot| {
                 let app = &mut root.app;
-                app.encounters.resume_draft(id);
-                if app.encounters.group_open_in_plan() {
+                if app.encounters.open.id() == Some(id)
+                    && app.encounters.group_open_in_plan()
+                    && app.sessions.group_session.is_some()
+                {
                     app.page = Page::Sessions;
                     app.sessions.show_group_plan();
                 } else {
+                    app.encounters.resume_draft(id);
                     app.page = Page::Encounters;
                     app.encounters.refocus_draft();
                 }

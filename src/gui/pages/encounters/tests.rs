@@ -90,6 +90,48 @@ fn two_drafts_survive_a_third_fight_and_quit() {
 
 #[test]
 fn a_draft_resumes_its_fight_and_waits_for_another() {
+    let mut shell = Shell::new("empty-draft-start", Seed::Campaign);
+    ready(&mut shell);
+    let path = shell.note("Encounters/Shrine of Cinders.md");
+    let saved = std::fs::read_to_string(&path).unwrap();
+    open_encounter(&mut shell, "Shrine of Cinders");
+    let rows = shell.roster_lines();
+    shell.update_and_notify(|root| {
+        for row in &rows {
+            root.app.encounters.remove_row(&row.key);
+        }
+    });
+    shell.click("Back to encounters");
+    shell.press("ctrl-enter");
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        saved,
+        "an empty start wrote the roster"
+    );
+    assert!(!shell.read_app(|app| app.encounters.has_run()));
+
+    let mut shell = Shell::new("another-draft-start", Seed::Campaign);
+    ready(&mut shell);
+    let old = shell.read_app(|app| app.encounters.paused_run().unwrap().id.unwrap());
+    open_encounter(&mut shell, "Bridge Ambush");
+    shell.replace_in("Read-aloud and notes", "Raise the drawbridge.");
+    shell.click("Back to encounters");
+    let menu = shell.read_app(|app| {
+        format!(
+            "id:menu:{}",
+            app.encounters.paused_run().unwrap().path.display()
+        )
+    });
+    shell.click_starting(&menu);
+    shell.click("Start another fight");
+    assert_ne!(shell.read_run(|run| run.id()), old);
+    let bridge = shell.note("Encounters/Bridge Ambush.md");
+    assert!(
+        std::fs::read_to_string(bridge)
+            .unwrap()
+            .contains("Raise the drawbridge.")
+    );
+
     let mut shell = Shell::new("encounter-draft-start", Seed::Campaign);
     ready(&mut shell);
     let paused = shell.read_app(|app| app.encounters.paused_run().unwrap().id.unwrap());
@@ -1170,6 +1212,8 @@ fn a_new_group_needs_a_creature() {
     assert_eq!(shell.group_dirty(), Some(false), "Ctrl+S saves");
     shell.click("Back to encounters");
     assert!(!lists(&mut shell, "Grey Pack"));
+    shell.press("enter ctrl-enter");
+    assert!(!shell.encounter_editor_open() && !shell.read_app(|app| app.encounters.has_run()));
     shell.update_and_notify(|root| root.app.encounters.hold_reads = false);
     shell.settle();
     shell.press("enter");

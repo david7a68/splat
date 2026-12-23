@@ -214,7 +214,7 @@ pub enum PlanOpen {
     Failed,
 }
 
-const GONE: &str = "This encounter is no longer in the campaign. Open it from Encounters.";
+use super::open::Destination;
 
 impl Encounters {
     pub fn plan_fights_revision(&mut self) -> Revision {
@@ -292,20 +292,13 @@ impl Encounters {
         self.start_blocked().or(reading)
     }
 
-    pub fn new_group_in_plan(&mut self) -> PlanOpen {
-        let group = self.named_group("");
-        self.show(Open {
-            in_plan: true,
-            ..group.into()
-        });
-        self.focus_name = true;
+    pub fn new_group_in_plan(&mut self, session: Option<Uuid>) -> PlanOpen {
+        self.create(self.named_group("").into(), Destination::Plan(session));
         PlanOpen::Opened
     }
 
     pub fn new_group_from_run(&mut self, name: &str) {
-        let group = self.named_group(name);
-        self.show(group.into());
-        self.focus_name = true;
+        self.create(self.named_group(name).into(), Destination::Page);
     }
 
     pub fn new_group(&mut self) {
@@ -327,18 +320,15 @@ impl Encounters {
         Doc::new_group(&name, None)
     }
 
-    pub fn open_group_in_plan(&mut self, path: &str, active: &Campaign) -> PlanOpen {
-        let aside = if self.open.in_plan {
-            self.aside
-        } else {
-            self.open.id()
-        };
-        if !self.open_group_file(path, active, None) || self.open.group.is_none() {
-            return PlanOpen::Failed;
+    pub fn open_group_in_plan(&mut self, id: Uuid, session: Option<Uuid>) -> PlanOpen {
+        match self.visit(id, Destination::Plan(session), None) {
+            Ok(()) if self.group_open_in_plan() => PlanOpen::Opened,
+            Ok(()) => PlanOpen::Failed,
+            Err(why) => {
+                self.fail(why);
+                PlanOpen::Failed
+            }
         }
-        self.open.in_plan = true;
-        self.aside = aside;
-        PlanOpen::Opened
     }
 
     pub fn group_open_in_plan(&self) -> bool {
@@ -362,34 +352,11 @@ impl Encounters {
     pub fn new_encounter(&mut self) {
         let snapshot = self.snapshot.as_ref();
         let draft = snapshot.map_or_else(Encounter::new, Encounter::for_party);
-        self.show(draft.into());
-        self.focus_name = true;
+        self.create(draft.into(), Destination::Page);
     }
 
-    pub fn edit_from_plan(
-        &mut self,
-        id: Uuid,
-        session: Option<Uuid>,
-        active: &Campaign,
-    ) -> Result<(), String> {
-        if let Some(reason) = self.plan_group_blocked() {
-            return Err(reason.to_owned());
-        }
-        if self.resume_draft(id) {
-            self.open.from_session = session.or(self.open.from_session);
-            return Ok(());
-        }
-        let row = self.snapshot.as_ref();
-        let row = row.and_then(|snapshot| snapshot.templates.first_with_id(id));
-        let path = row.map(|row| row.path.clone());
-        let path = path.filter(|path| active.path.join(path).is_file());
-        let draft = Encounter::open(&active.path, &path.ok_or(GONE)?)?;
-        if draft.id != id {
-            return Err(GONE.to_owned());
-        }
-        self.show(draft.into());
-        self.open.from_session = session;
-        Ok(())
+    pub fn edit_from_plan(&mut self, id: Uuid, session: Option<Uuid>) -> Result<(), String> {
+        self.visit(id, Destination::FromSession(session), None)
     }
 
     pub fn open_group_id(&self) -> Option<Uuid> {
@@ -401,43 +368,6 @@ impl Encounters {
         let open = self.editor(id).and_then(|open| open.group.as_ref());
         open.map(|g| g.name.as_str())
             .or_else(|| Some(&self.snapshot.as_ref()?.groups.by_id(id)?.name))
-    }
-
-    pub fn return_to_group(&mut self, id: Uuid, active: &Campaign) -> bool {
-        if self.resume_draft(id) {
-            return true;
-        }
-        let snapshot = self.snapshot.as_ref();
-        let path = snapshot.and_then(|snapshot| Some(snapshot.groups.by_id(id)?.path.clone()));
-        path.is_some_and(|path| self.open_group_file(&path, active, Some(id)))
-    }
-
-    pub(super) fn open_group_file(
-        &mut self,
-        path: &str,
-        active: &Campaign,
-        expected: Option<Uuid>,
-    ) -> bool {
-        let id = expected.or_else(|| {
-            self.editors()
-                .flat_map(Open::groups)
-                .find(|g| g.path == path)
-                .map(|g| g.id)
-        });
-        if id.is_some_and(|id| self.resume_draft(id)) {
-            self.open.in_plan = false;
-            return true;
-        }
-        let why = match Doc::open_group(&active.path, path, self.snapshot.as_ref()) {
-            Ok(group) if expected.is_none_or(|id| group.id == id) => {
-                self.show(group.into());
-                return true;
-            }
-            Ok(_) => "The group file changed. Open it from Groups.".into(),
-            Err(error) => error,
-        };
-        self.fail(why);
-        false
     }
 
     pub fn open_encounter(&self) -> Option<Uuid> {
@@ -459,18 +389,14 @@ impl Encounters {
         self.snapshot.is_none() || self.encounter_name(id).is_some()
     }
 
-    pub fn return_to(&mut self, id: Option<Uuid>, active: &Campaign) -> bool {
-        let open = self.open.draft.is_some() || self.open.group.is_some();
-        if self.open.group.is_none() && self.open_encounter() == id && (id.is_some() || !open) {
-            return true;
-        }
+    pub fn return_to(&mut self, id: Option<Uuid>) -> bool {
         let Some(id) = id else {
             self.aside = None;
             self.reveal_note = self.open.id();
-            self.show(Open::default());
+            self.leave();
             return true;
         };
-        match self.edit_from_plan(id, None, active) {
+        match self.visit(id, Destination::Page, None) {
             Ok(()) => true,
             Err(reason) => {
                 self.fail(reason);
@@ -480,7 +406,10 @@ impl Encounters {
     }
 
     pub fn end_session_route(&mut self) {
-        self.open.from_session = None;
+        if !self.open.in_plan {
+            self.open.from_session = None;
+            self.open.plan_on_save = false;
+        }
     }
 
     /// The name of an encounter, with its folder when another one has the same name.

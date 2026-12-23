@@ -1069,7 +1069,11 @@ impl Splat {
                     reader.open_log(note, &log.name, &log.words, Some(log.session));
                 }
             }
-            Ask::PlanLink(link) => self.sessions.add_saved_to_plan(link),
+            Ask::PlanLink(session, link) => {
+                if self.sessions.gv_selected() == Some(session) {
+                    self.sessions.add_saved_to_plan(link);
+                }
+            }
             Ask::GroupRenamed(old, new) => self.sessions.rename_links(&old, &new),
             Ask::NpcMade(campaign, made) => {
                 let id = self.world_page.files.record(&campaign, made, None);
@@ -1133,8 +1137,8 @@ impl Splat {
 
     /// `from` is the session whose plan the editor goes back to.
     fn edit_encounter(&mut self, id: Uuid, from: Option<Uuid>) -> Result<(), String> {
-        if let Some(campaign) = self.campaigns.active_campaign() {
-            self.encounters.edit_from_plan(id, from, &campaign)?;
+        if self.campaigns.active_id().is_some() {
+            self.encounters.edit_from_plan(id, from)?;
             self.page = Page::Encounters;
         }
         Ok(())
@@ -1279,10 +1283,10 @@ impl Splat {
                 self.page = Page::Encounters;
             }
             PlanAct::NewGroup => {
-                let _ = self.encounters.new_group_in_plan();
+                let _ = self.encounters.new_group_in_plan(session);
                 self.sessions.group_session = session;
             }
-            PlanAct::EditGroup(path) => self.edit_plan_group(&path),
+            PlanAct::EditGroup(id) => self.edit_plan_group(id),
             PlanAct::EditEncounter(id) => {
                 if let Err(why) = self.edit_encounter(id, session) {
                     self.sessions.acts.refuse(why);
@@ -1300,13 +1304,10 @@ impl Splat {
         }
     }
 
-    fn edit_plan_group(&mut self, path: &str) {
-        let Some(campaign) = self.campaigns.active_campaign() else {
-            return;
-        };
+    fn edit_plan_group(&mut self, id: Uuid) {
         let session = self.sessions.gv_selected();
         self.sessions.group_session = session;
-        match self.encounters.open_group_in_plan(path, &campaign) {
+        match self.encounters.open_group_in_plan(id, session) {
             encounters::PlanOpen::Opened => {}
             encounters::PlanOpen::Failed => self.page = Page::Encounters,
         }

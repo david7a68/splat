@@ -141,7 +141,7 @@ enum Act {
     Start(String),
     Back(&'static str),
     Join(Uuid, Arc<RunGroup>),
-    Group(String),
+    Group(Uuid),
     Session,
 }
 
@@ -155,7 +155,7 @@ impl Act {
             }
             ComingWhat::Group(group, joins) => match run.filter(|_| *joins) {
                 Some((run, _)) => Self::Join(run, group.clone()),
-                None => Self::Group(group.path.clone()),
+                None => Self::Group(group.id),
             },
             ComingWhat::Many(_) => Self::Session,
         }
@@ -188,7 +188,7 @@ impl Act {
                 Some(_) => Ok(()),
                 None => Err("No fight is open.".to_owned()),
             },
-            Self::Group(path) => edit_group(root, &path),
+            Self::Group(id) => edit_group(root, id),
             Self::Session => {
                 read(root, None);
                 Ok(())
@@ -197,19 +197,15 @@ impl Act {
     }
 }
 
-fn edit_group(root: &mut SplatRoot, path: &str) -> Result<(), String> {
+fn edit_group(root: &mut SplatRoot, id: Uuid) -> Result<(), String> {
     use crate::encounters::PlanOpen;
     let blocked = with_plan(root, |_, _, _, plan| plan.group_blocked.map(str::to_owned));
     if let Some(why) = blocked.flatten() {
         return Err(why);
     }
-    let campaign = root
-        .app
-        .campaigns
-        .active_campaign()
-        .ok_or("No campaign is open.")?;
     if root.app.sessions.gv_open_played().is_some() {
-        match root.app.encounters.open_group_in_plan(path, &campaign) {
+        let session = root.app.sessions.gv_selected();
+        match root.app.encounters.open_group_in_plan(id, session) {
             PlanOpen::Opened => root.app.sessions.gv_group_opened(),
             PlanOpen::Failed => {
                 root.app.page = crate::Page::Encounters;
@@ -307,7 +303,7 @@ fn row(
     };
     let menu = match &row.what {
         ComingWhat::Group(group, true) => {
-            let edit = Act::Group(group.path.clone());
+            let edit = Act::Group(group.id);
             vec![Control::new(edit.word(), "", press(edit, None))]
         }
         _ => Vec::new(),

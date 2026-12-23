@@ -45,7 +45,7 @@ pub enum PlanAct {
     WholeRun(PathBuf),
     NewFight,
     NewGroup,
-    EditGroup(String),
+    EditGroup(Uuid),
     EditEncounter(Uuid),
     AddToFight(Uuid),
     BackToRun,

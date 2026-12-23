@@ -2133,10 +2133,13 @@ shows when the file changed or went missing. Resume opens the draft with its unf
 leaves it there. An untouched new form leaves no draft. Each draft stays local through a restart or campaign
 switch. A draft does not block a different encounter, group or fight.
 
-Back selects the note in its tab and gives the list the keys, also after Save or Discard. Duplicate selects
+Find the editor by the note’s ID. A group or creature with edits in an encounter opens with that encounter.
+A plan link belongs to the session that requested it. Leave it out if that session is no longer selected.
+Back selects the note in its tab and gives the list the keys, also after Save or Discard. While the list
+waits for that note, the previous row takes no commands. Duplicate selects
 the copy’s name for typing. Enter resumes a draft. Ctrl+Enter uses the editor’s fight action. Save and
-resume an existing fight or save and start a new one. If a different fight blocks Start, leave the draft
-unsaved. If the draft needs correction, show the editor at the problem. A draft of a group keeps only a
+resume an existing fight or save and start a new one. `Start another fight` always starts a new one.
+Check for participants and a blocking fight before saving for a new fight. If the draft needs correction, show the editor at the problem. A draft of a group keeps only a
 reference to its unedited encounter. If the file is missing, keep the draft until the file returns.
 
 Fights in progress follow the drafts. They show on Ready to run, and on the other two tabs several of

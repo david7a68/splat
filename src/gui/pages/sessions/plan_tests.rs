@@ -248,6 +248,40 @@ fn plan_add_reveals_its_row() {
     fs::rename(&moved, &path).unwrap();
     shell.click("Open Encounters");
     assert_eq!(shell.page(), Page::Encounters);
+
+    shell.show_page(Page::Sessions);
+    flush(&mut shell);
+    let first = session_file(&mut shell);
+    let original = saved(&mut shell);
+    shell.update_and_notify(|root| {
+        root.app.plan_act(crate::sessions::page::PlanAct::NewFight);
+        root.app.encounters.rename("West gate");
+        root.app.encounters.discard();
+    });
+    new_session_on_page(&mut shell, "Next session");
+    let second = note_words(&mut shell);
+    shell.update_and_notify(|root| {
+        root.app.plan_act(crate::sessions::page::PlanAct::NewFight);
+        let page = &mut root.app.encounters;
+        page.rename("East gate");
+        let id = page
+            .acts
+            .newest_first()
+            .find(|act| act.undo.as_deref() == Some("Undo discard of West gate"))
+            .unwrap()
+            .id;
+        crate::design::acts::undo(page, |page| &mut page.acts, id);
+        assert_eq!(page.draft_name().as_deref(), Some("West gate"));
+        assert!(page.save());
+    });
+    shell.settle();
+    flush(&mut shell);
+    assert_eq!(
+        note_words(&mut shell),
+        second,
+        "the second plan did not ask for West gate"
+    );
+    assert_eq!(fs::read_to_string(first).unwrap(), original);
 }
 
 /// `Delete the saved run` deletes the file that the row showed, with Undo, and refuses when a
@@ -1019,6 +1053,22 @@ fn plan_fight_picker_search() {
 /// when it is saved. In a fight, the plan's group goes to the fight.
 #[test]
 fn plan_group_assembly() {
+    let mut shell = Shell::new("plan-group-restart", Seed::Groups);
+    plan_open(&mut shell, "A quiet night");
+    let owner = shell.selected_session();
+    shell.click_through(&["id:plan-add-group-button", "New group"]);
+    shell.type_text("Night watch");
+    let mut shell = shell.reopen("plan-group-restart");
+    shell.show_page(Page::Sessions);
+    shell.update_and_notify(|root| root.app.sessions.show_group_plan());
+    shell.settle();
+    assert_eq!(shell.selected_session(), owner);
+    shell.expect_unclipped("Back to events");
+    assert_eq!(
+        shell.read_app(|app| app.encounters.draft_name()).as_deref(),
+        Some("Night watch")
+    );
+
     let mut shell = Shell::new("session-plan-groups", Seed::Groups);
     let shell = &mut shell;
     let is_open = |shell: &mut Shell| shell.read_app(|app| app.encounters.group_open_in_plan());
@@ -1745,5 +1795,164 @@ fn storylines_from_a_session_task_and_at_the_table() {
         shell.expect_bounds("id:story-record-0", "the other reminder");
         shell.click_through(&["id:play-current", "River"]);
         shell.expect_no_target("id:story-record-0", "River links no Court");
+    }
+}
+
+/// Each way into an editor sees the one copy of the note. Only an explicit save can edit a plan.
+#[test]
+fn every_visit_finds_one_editor() {
+    use crate::{history::Step, places::Places, sessions::page::PlanAct};
+    use splat_encounters_ui::encounters::ListAction;
+
+    let mut shell = Shell::new("editor-visits", Seed::OwnedGroups);
+    new_session_on_page(&mut shell, "First plan");
+    flush(&mut shell);
+    let first = session_file(&mut shell);
+    new_session(&mut shell, "Second plan");
+    flush(&mut shell);
+    let second = session_file(&mut shell);
+    let notes = || [&first, &second].map(|path| fs::read_to_string(path).unwrap());
+    let before = notes();
+    let campaign = shell.campaign();
+    let read = |path: &str| fs::read_to_string(campaign.path.join(path)).unwrap();
+    let id_of = |text: &str| splat_content::content::file_id(text).whole().unwrap();
+    let shrine = "Encounters/Shrine of Cinders.md";
+    let parent = id_of(&read(shrine));
+    for route in [
+        "list", "Groups", "Back", "Forward", "link", "plan", "fight", "Undo", "restart",
+    ] {
+        for state in ["clean", "active", "waiting", "inside", "replaced"] {
+            let case = format!("{route} / {state}");
+            let inside = state == "inside";
+            let group = matches!(route, "Groups" | "plan" | "Back" | "Forward" | "link");
+            let (path, name) = if inside {
+                ("Encounter Groups/Shrine Reserve.md", "Shrine Reserve")
+            } else if group {
+                ("Encounter Groups/Rival Team.md", "Rival Team")
+            } else {
+                (shrine, "Shrine of Cinders")
+            };
+            let text = read(path);
+            let id = id_of(&text);
+            let owner = if inside { parent } else { id };
+            let mut places = Places::default();
+            shell.update_app(|app| {
+                app.encounters = Default::default();
+                app.encounters.refresh_now(&campaign, &[]);
+                app.page = Page::Timeline;
+                places.observe(app);
+                app.page = Page::Encounters;
+                let page = &mut app.encounters;
+                assert!(page.return_to(Some(owner)), "{case}");
+                page.read_owned_groups();
+                if state != "clean" {
+                    if inside {
+                        page.edit_group(id, |g| g.name = "My words".into());
+                    } else {
+                        page.rename("My words");
+                    }
+                }
+                places.observe(app);
+                if matches!(state, "waiting" | "inside" | "replaced") {
+                    app.encounters.back();
+                }
+            });
+            let replaced = state == "replaced";
+            let new = Uuid::new_v4();
+            if replaced {
+                let other = text
+                    .replace(&id.to_string(), &new.to_string())
+                    .replace(name, "Other file");
+                fs::write(campaign.path.join(path), other).unwrap();
+                shell.update_app(|app| app.encounters.refresh_now(&campaign, &[]));
+            }
+            shell.update_app(|app| {
+                match route {
+                    "list" => app
+                        .encounters
+                        .list_act(ListAction::Edit(shrine.into()), &campaign),
+                    "Groups" => app
+                        .encounters
+                        .list_act(ListAction::OpenGroup(path.into()), &campaign),
+                    "Back" | "Forward" => {
+                        let step = if route == "Back" {
+                            app.page = Page::Timeline;
+                            places.observe(app);
+                            Step::Back
+                        } else {
+                            assert!(places.go(Step::Back, None, app), "{case}");
+                            Step::Forward
+                        };
+                        assert!(places.go(step, None, app), "{case}");
+                    }
+                    "link" => crate::gui::links::Host::Encounter(id).open(app, name),
+                    "plan" => {
+                        app.page = Page::Sessions;
+                        app.plan_act(PlanAct::EditGroup(id));
+                    }
+                    "fight" => app.edit_run_encounter(owner),
+                    "Undo" => {
+                        let page = &mut app.encounters;
+                        assert!(page.return_to(Some(owner)), "{case}");
+                        page.discard();
+                        let act = page.acts.newest_first().next().unwrap().id;
+                        crate::design::acts::undo(page, |page| &mut page.acts, act);
+                    }
+                    "restart" => {
+                        let mut drafts = splat_content::recovery::Drafts::new(Some(campaign.id));
+                        app.encounters.recover(&mut drafts);
+                        drafts.restart();
+                        app.encounters = Default::default();
+                        app.encounters.refresh_now(&campaign, &[]);
+                        app.encounters.recover(&mut drafts);
+                        assert!(app.encounters.return_to(Some(owner)), "{case}");
+                    }
+                    _ => unreachable!(),
+                }
+                let page = &mut app.encounters;
+                if app.page == Page::Encounters {
+                    page.on_page();
+                }
+                page.read_owned_groups();
+                let other = replaced && matches!(route, "list" | "Groups");
+                let expected = if other { new } else { owner };
+                assert_eq!(page.open.id(), Some(expected), "{case}");
+                assert_eq!(
+                    page.group_open_in_plan(),
+                    route == "plan" && !inside,
+                    "{case}"
+                );
+                let shown = if inside {
+                    &page.group(id).unwrap().name
+                } else {
+                    &page.open.title().unwrap().1
+                };
+                let words = if other {
+                    "Other file"
+                } else if state == "clean" {
+                    name
+                } else {
+                    "My words"
+                };
+                assert_eq!(shown, words, "{case}");
+                let copies = |id| {
+                    page.editors()
+                        .filter(|e| {
+                            e.id() == Some(id)
+                                || e.draft
+                                    .as_ref()
+                                    .is_some_and(|d| d.groups.iter().any(|g| g.id == id))
+                        })
+                        .count()
+                };
+                assert_eq!(copies(id), 1, "{case}");
+                assert_eq!(copies(expected), 1, "{case}");
+            });
+            if replaced {
+                fs::write(campaign.path.join(path), text).unwrap();
+            }
+            flush(&mut shell);
+            assert_eq!(notes(), before, "{case}");
+        }
     }
 }

@@ -942,7 +942,7 @@ impl Draw<'_> {
             .child(small(format!("Group · {}", group.summary())))
             .children(warnings)
             .children(join_blocked.filter(|_| joins).map(small));
-        let edit = go(cx, PlanAct::EditGroup(group.path.clone()));
+        let edit = go(cx, PlanAct::EditGroup(group.id));
         let mut items = vec![remove.blocked(blocked.clone())];
         let act = if joins {
             let item = kit::MenuItem::new("Edit group").icon(icons::EDIT);

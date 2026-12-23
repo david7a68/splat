@@ -44,7 +44,7 @@ pub struct RowItem {
     pub words: &'static str,
     pub action: ListAction,
     pub key: Option<ItemKey>,
-    pub blocked: Option<&'static str>,
+    pub blocked: Option<String>,
     pub removes: bool,
 }
 
@@ -64,7 +64,7 @@ fn item(words: &'static str, action: ListAction, blocked: Option<&'static str>) 
     RowItem {
         words,
         key,
-        blocked,
+        blocked: blocked.map(str::to_owned),
         removes: matches!(action, ListAction::Delete(_) | ListAction::Remove(_)),
         action,
     }
@@ -263,6 +263,9 @@ impl Encounters {
     }
 
     pub fn list_body(&mut self, story: &Story<'_>) -> Body {
+        if self.reveal_note.is_some() && self.reading.busy() {
+            return Body::Reading;
+        }
         let Some(snapshot) = &self.snapshot else {
             return if self.reading.busy() {
                 Body::Reading
@@ -361,13 +364,8 @@ impl Encounters {
                 }
                 Ok(())
             }
-            ListAction::OpenGroup(path) => {
-                self.open_group_file(&path, active, None);
-                Ok(())
-            }
-            ListAction::Edit(path) => {
-                Encounter::open(&active.path, &path).map(|draft| self.show(draft.into()))
-            }
+            ListAction::OpenGroup(path) => self.edit_file(&path, true, active),
+            ListAction::Edit(path) => self.edit_file(&path, false, active),
             ListAction::Run(path) => self.run_path(&path, active),
             ListAction::Resume(target) => self.go_on(&target, active, Self::open_saved_run),
             ListAction::ContinueFight(target) => {
@@ -476,11 +474,7 @@ impl Encounters {
         let noun = if group { "group" } else { "encounter" };
         let undo = format!("Undo copy {noun} {name}");
         self.read_after_write();
-        if group {
-            self.open_group_file(&path, active, Some(id));
-        } else {
-            self.show(Encounter::open(&active.path, &path)?.into());
-        }
+        self.edit_file(&path, group, active)?;
         self.focus_name = true;
         self.acts
             .done(format!("note:{id}"), words, undo, move |world| {
@@ -493,7 +487,7 @@ impl Encounters {
                 }
                 act.undo()?;
                 if open {
-                    world.show(Open::default());
+                    world.leave();
                 }
                 world.read_after_write();
                 Ok(())
@@ -558,7 +552,9 @@ impl Open {
         };
         let mut items = vec![item("Resume", ListAction::Draft(id), None)];
         if let Some(start) = start {
-            items.push(item(start.word, ListAction::StartDraft(id), start.waits));
+            let mut action = item(start.word, ListAction::StartDraft(id), None);
+            action.blocked = start.blocked;
+            items.push(action);
         }
         ListRow {
             id: format!("draft:{id}"),

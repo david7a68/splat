@@ -36,7 +36,7 @@ pub enum Ask {
     Join(Join),
     SceneLog(SceneLog),
     /// Add a saved encounter or group to the plan that asked for it.
-    PlanLink(Result<String, String>),
+    PlanLink(Uuid, Result<String, String>),
     /// The old name and the new one.
     GroupRenamed(String, String),
     NpcMade(Campaign, MadeNote),

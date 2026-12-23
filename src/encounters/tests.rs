@@ -44,7 +44,7 @@ impl Desk {
         let mut asked = (None, None);
         for ask in std::mem::take(&mut self.page.asks) {
             match ask {
-                Ask::PlanLink(link) => asked.0 = Some(link.unwrap()),
+                Ask::PlanLink(_, link) => asked.0 = Some(link.unwrap()),
                 Ask::GroupRenamed(old, new) => asked.1 = Some((old, new)),
                 _ => {}
             }
@@ -649,6 +649,9 @@ fn a_file_changed_outside_keeps_both_versions_until_the_dm_chooses() {
             assert!(desk.undo("Undo remove Scout").is_some());
             assert_eq!(editor.rows(&mut desk).len(), rows.len());
             assert_eq!(desk.draft().name, "Pit", "only the group is read again");
+            desk.page.back();
+            desk.open(ARENA);
+            assert_eq!(editor.words(&mut desk), "Their words");
         }
         let name = editor.doc(&mut desk, |doc| doc.name.clone(), |doc| doc.name.clone());
         assert_eq!(desk.undo(&format!("Undo discard of {name}")), None);
@@ -1070,9 +1073,12 @@ fn a_fight_with_one_creature_uses_only_the_encounter_that_it_would_write() {
     desk.alone().name = "Keep this".into();
     assert_eq!(start(&mut desk), other);
     assert_eq!(desk.page.new_from_plan(None), PlanOpen::Opened);
-    assert_eq!(desk.page.new_group_in_plan(), PlanOpen::Opened);
     assert_eq!(
-        desk.page.open_group_in_plan("Any.md", &active),
+        desk.page.new_group_in_plan(Some(Uuid::new_v4())),
+        PlanOpen::Opened
+    );
+    assert_eq!(
+        desk.page.open_group_in_plan(Uuid::new_v4(), None),
         PlanOpen::Failed
     );
     assert!(desk.page.resume_draft(group));
@@ -1261,7 +1267,7 @@ fn a_discarded_draft_comes_back_beside_another_edit() {
         desk.page.close_creature();
         if matches!(editor, Editor::Encounter) {
             let child = desk.group().id;
-            assert!(desk.page.return_to_group(child, &desk.active));
+            assert!(desk.page.return_to(Some(child)));
         } else {
             desk.page.new_group();
         }
@@ -1308,13 +1314,38 @@ fn a_waiting_group_keeps_only_its_edits_and_follows_its_file() {
     let id = desk.draft().id;
     let group = desk.group().id;
     desk.page.back();
-    assert!(desk.page.return_to_group(group, &desk.active));
+    assert!(desk.page.return_to(Some(group)));
     assert_eq!(desk.alone().id, group);
+    desk.page.back();
+    assert_eq!(
+        desk.page.open_group_in_plan(group, Some(Uuid::new_v4())),
+        PlanOpen::Opened
+    );
+    desk.alone().name = "Waiting".into();
+    assert!(desk.page.return_to(Some(group)));
+    desk.page.on_page();
+    assert_eq!(desk.alone().name, "Waiting");
+    desk.page.back();
+    let original = desk.text(RIVALS);
+    let new = Uuid::new_v4();
+    desk.write(
+        RIVALS,
+        &original.replace(&group.to_string(), &new.to_string()),
+    );
+    desk.read();
+    desk.page
+        .list_act(ListAction::OpenGroup(RIVALS.into()), &desk.active);
+    assert_eq!(desk.alone().id, new, "the other file has its own editor");
+    desk.write(RIVALS, &original);
+    desk.read();
+    assert!(desk.page.return_to(Some(group)));
+    assert_eq!(desk.alone().name, "Waiting");
+    desk.page.discard();
     desk.page.back();
     desk.open(ARENA);
     desk.group().notes.loaded("Arrive later");
     desk.page.back();
-    assert!(desk.page.return_to_group(group, &desk.active));
+    assert!(desk.page.return_to(Some(group)));
     assert_eq!(desk.draft().id, id, "history follows the group's editor");
     assert_eq!(desk.group().notes.as_str(), "Arrive later");
     desk.page.back();
@@ -1353,10 +1384,7 @@ fn a_waiting_group_keeps_only_its_edits_and_follows_its_file() {
     );
     desk.remove("Moved.md");
     desk.read();
-    assert_eq!(
-        desk.page.open_group_in_plan("Moved.md", &desk.active),
-        PlanOpen::Failed
-    );
+    assert_eq!(desk.page.open_group_in_plan(group, None), PlanOpen::Failed);
     assert_eq!(desk.draft().id, id);
     assert!(desk.group().disk.file_gone());
     assert_eq!(desk.group().notes.as_str(), "Arrive later");
@@ -1437,6 +1465,16 @@ fn drafts_come_back_after_a_restart_with_their_wrong_values() {
     desk.restart(&mut drafts);
     desk.page.read_owned_groups();
     assert_eq!(rolls(&mut desk), ["gems", "coins", "rings"], "still open");
+    desk.page.rename("Gate");
+    desk.page.discard();
+    assert_eq!(desk.undo("Undo discard of Gate"), None);
+    desk.page.read_owned_groups();
+    assert_eq!(
+        rolls(&mut desk),
+        ["gems", "coins", "rings"],
+        "a clean group keeps its roll"
+    );
+    desk.page.rename("Pit");
     desk.page.back();
     desk.page.new_encounter();
     assert_eq!(desk.page.all_typed().map(BTreeMap::len).sum::<usize>(), 0);
@@ -1490,12 +1528,15 @@ fn drafts_come_back_after_a_restart_with_their_wrong_values() {
     assert!(desk.draft().groups.is_empty());
     desk.page.back();
     desk.read();
-    assert!(desk.page.return_to_group(group, &desk.active));
+    assert!(desk.page.return_to(Some(group)));
     let member = desk.alone().rows[0].key.clone();
     assert_eq!(desk.page.typed(&member, ROLL), Some("rings"));
 
     // A group of a session plan goes back to its plan.
-    assert_eq!(desk.page.new_group_in_plan(), PlanOpen::Opened);
+    assert_eq!(
+        desk.page.new_group_in_plan(Some(Uuid::new_v4())),
+        PlanOpen::Opened
+    );
     let id = desk.scout;
     desk.page.add_creature(Roster::Group, id, true);
     assert!(!desk.alone().rows.is_empty());
@@ -1514,9 +1555,8 @@ fn drafts_come_back_after_a_restart_with_their_wrong_values() {
 fn a_group_of_a_session_plan_is_saved_discarded_and_renamed_there() {
     let mut desk = Desk::patrol();
     let path = "Encounter Groups/Patrol.md";
-    let active = desk.active.clone();
     // A group that cannot be saved stays open, and says it once.
-    desk.page.new_group_in_plan();
+    desk.page.new_group_in_plan(Some(Uuid::new_v4()));
     assert!(!desk.page.save() && desk.page.save_error().is_none());
     assert!(desk.page.group_open_in_plan() && desk.plan_asks() == (None, None));
     desk.alone().name = "Ash Pack".into();
@@ -1531,7 +1571,7 @@ fn a_group_of_a_session_plan_is_saved_discarded_and_renamed_there() {
     // The editor that was set aside comes back by its identity, also after a move.
     desk.page.on_page();
     let (own, text) = (desk.alone().id, desk.text(path));
-    desk.page.new_group_in_plan();
+    desk.page.new_group_in_plan(Some(Uuid::new_v4()));
     desk.rename(path, "Moved.md");
     desk.write(
         path,
@@ -1549,7 +1589,7 @@ fn a_group_of_a_session_plan_is_saved_discarded_and_renamed_there() {
     desk.rename("Moved.md", path);
     desk.read();
 
-    let opened = desk.page.open_group_in_plan(path, &active);
+    let opened = desk.page.open_group_in_plan(own, None);
     assert_eq!(opened, PlanOpen::Opened);
     desk.alone().name = "Scouts".into();
     assert!(desk.page.save());
@@ -1568,7 +1608,7 @@ fn a_group_of_a_session_plan_is_saved_discarded_and_renamed_there() {
     let twin = twin.replace(&id, &Uuid::new_v4().to_string());
     desk.write("Twin.md", &twin);
     desk.read();
-    desk.page.open_group_in_plan(path, &active);
+    desk.page.open_group_in_plan(own, None);
     desk.alone().name = "Rangers".into();
     assert!(desk.page.save());
     assert_eq!(desk.plan_asks(), (None, None));
@@ -1580,7 +1620,7 @@ fn a_group_of_a_session_plan_is_saved_discarded_and_renamed_there() {
     assert_eq!(desk.draft().groups.len(), 1);
     desk.saves();
     assert!(desk.draft().groups.is_empty() && !desk.text(RIVALS).contains("splat_encounter:"));
-    desk.page.new_group_in_plan();
+    desk.page.new_group_in_plan(Some(Uuid::new_v4()));
     desk.page.add_creature(Roster::Group, scout, true);
     let id = desk.alone().id;
     desk.page.set_owner(id, Some(arena));
@@ -1671,6 +1711,21 @@ fn a_creature_form_keeps_the_note_and_meets_its_file() {
     desk.write("Scout.md", &text.replace('\n', "\r\n"));
     desk.read();
     let key = desk.keys()[0].clone();
+    desk.page.make_it_yours(&key, CreatureField::Hp);
+    desk.page.creature_mut().unwrap().fields.hp = "17".into();
+    desk.page.new_encounter();
+    desk.page.add_creature(Roster::Encounter, desk.scout, true);
+    let other = desk.draft().id;
+    let second = desk.keys()[0].clone();
+    desk.page.make_it_yours(&second, CreatureField::Hp);
+    assert_eq!(desk.page.creature_form().unwrap().fields.hp, "17");
+    assert_eq!(desk.draft().name, "Arena");
+    assert_eq!(
+        desk.page.editors().filter(|e| e.creature.is_some()).count(),
+        1
+    );
+    assert!(desk.page.waiting.contains_key(&other));
+    desk.page.close_creature();
     let edit = |desk: &mut Desk, hp: &str| {
         desk.page.make_it_yours(&key, CreatureField::Hp);
         desk.page.creature_mut().unwrap().fields.hp = hp.into();
