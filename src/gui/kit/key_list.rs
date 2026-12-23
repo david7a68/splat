@@ -606,6 +606,7 @@ impl KeptIndex {
 type IndexOf<V> = Box<dyn Fn(&mut V) -> Rc<dyn RowIds>>;
 type CommandsOf<V> = Box<dyn Fn(&mut V, &str) -> Vec<RowCommand<V>>>;
 type ShowsMenu = Rc<dyn Fn(&str) -> bool>;
+type Keeps<V> = Rc<dyn Fn(&mut V) -> bool>;
 
 struct Rows<V> {
     index: IndexOf<V>,
@@ -630,6 +631,7 @@ pub struct Keys<V> {
     start: Option<SharedString>,
     follow: Follow<V>,
     tree: Option<Rc<Tree<V>>>,
+    keeps_enter: Option<Keeps<V>>,
 }
 
 impl<V> Clone for Keys<V> {
@@ -649,6 +651,7 @@ impl<V> Clone for Keys<V> {
                 Follow::Pause(allow) => Follow::Pause(*allow),
             },
             tree: self.tree.clone(),
+            keeps_enter: self.keeps_enter.clone(),
         }
     }
 }
@@ -681,7 +684,15 @@ impl<V: 'static> Keys<V> {
             start: None,
             follow: Follow::Press,
             tree: None,
+            keeps_enter: None,
         }
+    }
+
+    /// Enter before the DM chose a row, while the rows for the words are still to come: the page
+    /// answers whether it keeps the key for them. A click and a chosen row still open at once.
+    pub fn keeps_enter(mut self, keeps: impl Fn(&mut V) -> bool + 'static) -> Self {
+        self.keeps_enter = Some(Rc::new(keeps));
+        self
     }
 
     pub fn toggle_on_space(
@@ -1063,7 +1074,13 @@ impl<V: 'static> Keys<V> {
         };
         let list = (self.owner)(view);
         let (active, wrap) = (list.active(count), list.wrap_arrows);
+        let chosen = active.is_some() && !list.suggested();
         if command == ListCommand::Open {
+            if let Some(keeps) = self.keeps_enter.as_ref().filter(|_| !chosen)
+                && keeps(view)
+            {
+                return true;
+            }
             let Some(row) = active else {
                 return false;
             };

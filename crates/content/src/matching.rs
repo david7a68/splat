@@ -1,8 +1,10 @@
+pub mod asked;
 pub mod choices;
 pub mod fts;
 mod index;
 mod names;
 mod postings;
+pub mod shelf;
 #[cfg(any(test, feature = "test-support"))]
 pub use index::DOCUMENTS_TOKENISED;
 pub use index::{LiteralIndex, SearchIndex};
@@ -160,22 +162,6 @@ impl Typed {
         self.name_with_words(name, name_words).map(Rank::creature)
     }
 
-    pub fn creature_as_typed<'a>(
-        &self,
-        name: &str,
-        name_words: impl IntoIterator<Item = &'a str>,
-    ) -> Option<Rank> {
-        if let Some(tier) = name_rank(name, &self.phrase) {
-            return Some(Rank::typed(tier).creature());
-        }
-        self.assign_name(name_words, fit_as_typed)
-            .map(|fit| match fit {
-                Fit::Exact => Rank::typed(4),
-                _ => Rank::typed(5),
-            })
-            .map(Rank::creature)
-    }
-
     pub fn name_with_words<'a>(
         &self,
         name: &str,
@@ -195,7 +181,7 @@ impl Typed {
         if name.is_some_and(|rank| !rank.typo) {
             return name;
         }
-        if !self.phrase.is_empty() && text.contains(&self.phrase) {
+        if !self.phrase.is_empty() && shelf::has_words(text, &self.phrase) {
             return Some(Rank::typed(from));
         }
         match self.in_text(text) {
@@ -208,19 +194,11 @@ impl Typed {
     }
 
     fn in_name<'a>(&self, name: impl IntoIterator<Item = &'a str>) -> Option<Fit> {
-        self.assign_name(name, fit)
-    }
-
-    fn assign_name<'a>(
-        &self,
-        name: impl IntoIterator<Item = &'a str>,
-        matches: fn(&str, &str) -> Option<Fit>,
-    ) -> Option<Fit> {
         if self.words.is_empty() {
             return None;
         }
         if let [typed] = self.words.as_slice() {
-            return name.into_iter().filter_map(|w| matches(w, typed)).min();
+            return name.into_iter().filter_map(|w| fit(w, typed)).min();
         }
         let name: Vec<&str> = name.into_iter().collect();
         if name.len() < self.words.len() {
@@ -229,7 +207,7 @@ impl Typed {
         let fits: Vec<Vec<Option<Fit>>> = self
             .words
             .iter()
-            .map(|typed| name.iter().map(|word| matches(word, typed)).collect())
+            .map(|typed| name.iter().map(|word| fit(word, typed)).collect())
             .collect();
         [Fit::Exact, Fit::Start, Fit::Typo]
             .into_iter()
