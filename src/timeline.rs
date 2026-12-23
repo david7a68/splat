@@ -78,6 +78,15 @@ impl FightStatus<'_> {
     }
 }
 
+/// Where a manual entry goes. A rest for a continued fight uses the chosen session.
+#[derive(Clone, Copy)]
+pub enum Insertion<'a> {
+    Here(Kind, Option<&'a str>),
+    FirstDay(Option<&'a str>),
+    DayHere(Option<&'a str>),
+    FightRest(&'a str),
+}
+
 pub fn kind_icon(kind: Kind) -> &'static str {
     match kind {
         Kind::Day => icons::DAY,
@@ -1254,8 +1263,12 @@ impl Book {
         self.events[at].label(self.made_shape().days[at])
     }
 
+    pub fn needs_first_day(&self) -> bool {
+        !self.events.is_empty() && self.made_shape().now.is_none()
+    }
+
     pub fn start_clock(&mut self, session: Option<Uuid>) -> Option<String> {
-        (!self.events.is_empty() && self.made_shape().now.is_none())
+        self.needs_first_day()
             .then(|| self.add_at(0, Event::new(new_id(), Kind::Day, session)))
     }
 
@@ -1264,10 +1277,50 @@ impl Book {
         self.add_at(self.session_end(session), event)
     }
 
-    pub fn rest_after_fight(&mut self, id: &str, session: Option<Uuid>) -> Option<String> {
-        let at = self.position(id)?;
-        self.events[at].run?;
-        Some(self.add_at(at + 1, Event::new(new_id(), Kind::LongRest, session)))
+    /// A gap is named by the event above it, even if filters hide the next one.
+    fn gap(&self, after: Option<&str>) -> Result<usize, &'static str> {
+        match after {
+            None => Ok(0),
+            Some(id) => self
+                .position(id)
+                .map(|at| at + 1)
+                .ok_or("That event is no longer in the timeline. Nothing changed."),
+        }
+    }
+
+    pub fn insert(
+        &mut self,
+        entry: Insertion<'_>,
+        destination: Option<Uuid>,
+    ) -> Result<String, &'static str> {
+        use Insertion::*;
+        let anchor = match entry {
+            Here(_, id) | FirstDay(id) | DayHere(id) => id,
+            FightRest(id) => Some(id),
+        };
+        let gap = self.gap(anchor)?;
+        let above = gap.checked_sub(1).map(|at| &self.events[at]);
+        let mut session = above.map_or(destination, |e| e.session);
+        let changed = "The timeline changed. Check where Day 1 starts.";
+        let kind = match entry {
+            FirstDay(_) => return self.start_clock(session).ok_or(changed),
+            DayHere(_) if !self.needs_first_day() => return Err(changed),
+            DayHere(_) => Kind::Day,
+            Here(kind, _) => kind,
+            FightRest(_) => {
+                let fight = above
+                    .filter(|e| e.run.is_some())
+                    .ok_or("This event is no longer a linked fight. No rest added.")?;
+                if fight.sessions().nth(1).is_some() {
+                    session = destination;
+                }
+                Kind::LongRest
+            }
+        };
+        if anchor.is_none() {
+            return Ok(self.add(kind, session));
+        }
+        Ok(self.add_at(gap, Event::new(new_id(), kind, session)))
     }
 
     pub fn add_long_rest(&mut self, session: Uuid) -> String {
@@ -1345,17 +1398,11 @@ impl Book {
     }
 
     fn move_to(&mut self, at: usize, after: Option<&str>) -> Result<usize, &'static str> {
-        let to = match after {
-            None => 0,
-            Some(after) if *after == self.events[at].id => {
-                return Err("An event cannot go after itself. Nothing moved.");
-            }
-            Some(after) => {
-                let gone = "That event is no longer in the timeline. Nothing moved.";
-                let before = self.position(after).ok_or(gone)?;
-                if before < at { before + 1 } else { before }
-            }
-        };
+        if after == Some(&self.events[at].id) {
+            return Err("An event cannot go after itself. Nothing moved.");
+        }
+        let gap = self.gap(after)?;
+        let to = gap - usize::from(at < gap);
         let event = self.events.remove(at);
         self.events.insert(to, event);
         self.story.place(at, to);

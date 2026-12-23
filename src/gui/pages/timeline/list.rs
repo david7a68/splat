@@ -2,17 +2,19 @@
 use super::pickers::session_words;
 use crate::design::memo::{Memo, Revision};
 use crate::gui::kit::list_place::Scroller as _;
-use crate::gui::theme::{Density, HAIRLINE_WIDTH, S, Type, XS, colors};
+use crate::gui::theme::{Density, HAIRLINE_WIDTH, MIN_TARGET, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::timeline::page::{matching_passage, row_words, short_session};
 use crate::timeline::{Event, Kind, Moment, kind_icon};
 use crate::trackers::ledger::NoticeRef;
 use gpui::{
-    AnyElement, Context, ElementId, IntoElement, ListState, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, prelude::*, px,
+    AnyElement, Context, ElementId, IntoElement, ListState, ParentElement, Pixels, Point,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 use std::{
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
+    rc::Rc,
     sync::Arc,
 };
 
@@ -159,7 +161,11 @@ fn index(root: &mut SplatRoot) -> std::rc::Rc<kit::RowIndex> {
     index.of(&view, |rows| rows.iter().map(id).collect())
 }
 
-pub(crate) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
+pub(crate) fn render(
+    root: &mut SplatRoot,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let rows = view(root);
     if rows.is_empty() {
         root.pages.timeline.last_list = None;
@@ -181,9 +187,19 @@ pub(crate) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         .into_any_element();
     }
     let scroll = follow_place(root, &rows);
+    let reveal = root
+        .app
+        .timeline_page
+        .focus_title
+        .then(|| open_row(root))
+        .flatten();
+    let gaps = gaps(root, &scroll, window, cx);
     let first = first_whole(&scroll);
     let marks = Marks::of(root);
     let keys = keys(root);
+    if let Some(row) = reveal {
+        keys.track_active(root, row);
+    }
     let row_keys = keys.clone();
     let entity = cx.entity();
     let draw = move |row: usize, _: &mut gpui::Window, app: &mut gpui::App| {
@@ -194,15 +210,197 @@ pub(crate) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
     };
     let list = keys.measured("timeline-list", "Events", root, &scroll, draw, cx);
     let follow = kit::on_prepaint(move |_, window, _| {
+        if let Some(row) = reveal {
+            let viewport = scroll.viewport_bounds();
+            match scroll.bounds_for_item(row) {
+                Some(b) if b.top() >= viewport.top() && b.bottom() <= viewport.bottom() => {}
+                Some(_) => {
+                    scroll.scroll_to_reveal_item(row);
+                    kit::refresh_next_frame(window);
+                }
+                None => {
+                    scroll.show(row.saturating_sub(1), 0., None);
+                    kit::refresh_next_frame(window);
+                }
+            }
+        }
         if first_whole(&scroll) != first {
             kit::refresh_next_frame(window);
         }
     });
     div()
+        .id("timeline-gaps")
+        .relative()
         .size_full()
         .child(list)
         .child(follow)
+        .children(gaps)
+        .children(if root.pages.timeline.after.is_some() {
+            super::choices(root, window, cx)
+        } else {
+            None
+        })
+        .on_mouse_move(|_, window, _| window.refresh())
+        .on_hover(|_, window, _| window.refresh())
+        .on_drop(cx.listener(drop_event))
         .into_any_element()
+}
+
+#[derive(Default)]
+pub(super) struct Gaps {
+    edges: Rc<RefCell<HashMap<usize, Pixels>>>,
+    press: Rc<Cell<Point<Pixels>>>,
+    drag: Option<DragState>,
+}
+
+struct Drag(String);
+enum DragState {
+    Pressed(Revision),
+    Moving(Revision),
+}
+
+pub(super) fn follow_drag(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
+    let state = &mut root.pages.timeline.gaps;
+    let Some(drag) = &state.drag else {
+        return;
+    };
+    let revision = match drag {
+        DragState::Pressed(r) | DragState::Moving(r) => *r,
+    };
+    if revision != root.app.timeline.shape_revision() || !root.pages.timeline.shown {
+        kit::drag::escape(window, cx);
+        root.app
+            .timeline
+            .acts
+            .refuse("The timeline changed. Nothing moved.");
+        state.drag = None;
+    } else if !cx.has_active_drag() {
+        if matches!(drag, DragState::Moving(_)) {
+            root.app.timeline.acts.refuse("Move cancelled.");
+        }
+        state.drag = None;
+    } else if (window.mouse_position() - state.press.get()).magnitude() >= 4. {
+        state.drag = Some(DragState::Moving(revision));
+    }
+}
+
+pub(super) fn below(root: &mut SplatRoot, id: &str) -> Option<Pixels> {
+    let row = row_of(root, id)?;
+    let (_, list) = root.pages.timeline.column.as_ref()?;
+    Some(list.bounds_for_item(row)?.bottom() - list.viewport_bounds().top())
+}
+
+/// The gap before row n, in the filtered view. Only measured rows are candidates.
+fn nearest(list: &ListState, point: Point<Pixels>) -> Option<(usize, Pixels)> {
+    let view = list.viewport_bounds();
+    if !view.contains(&point) {
+        return None;
+    }
+    let first = list.logical_scroll_top().item_ix;
+    for row in first..list.item_count() {
+        let bounds = list.bounds_for_item(row)?;
+        if point.y <= bounds.bottom() {
+            return Some(if point.y < bounds.center().y {
+                (row, bounds.top())
+            } else {
+                (row + 1, bounds.bottom())
+            });
+        }
+    }
+    None
+}
+
+fn drop_event(root: &mut SplatRoot, drag: &Drag, window: &mut Window, cx: &mut Context<SplatRoot>) {
+    let state = &mut root.pages.timeline;
+    let Some(DragState::Moving(revision)) = state.gaps.drag.take() else {
+        return;
+    };
+    let target = state
+        .column
+        .as_ref()
+        .and_then(|(_, list)| nearest(list, window.mouse_position()));
+    if let Some((row, _)) = target {
+        let after = row.checked_sub(1).and_then(|n| event_id(root, n));
+        super::place(root, &drag.0, after.as_deref(), Some(revision));
+    } else {
+        root.app.timeline.acts.refuse("Move cancelled.");
+    }
+    cx.notify();
+}
+
+fn gaps(
+    root: &mut SplatRoot,
+    list: &ListState,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> Option<gpui::Div> {
+    let state = &mut root.pages.timeline.gaps;
+    let edges = std::mem::take(&mut state.edges);
+    let dragging = matches!(state.drag, Some(DragState::Moving(_)));
+    let mouse = window.mouse_position();
+    let view = list.viewport_bounds();
+    if !dragging
+        && (window.last_input_was_keyboard()
+            || mouse.x > view.left() + MIN_TARGET + S * 2.
+            || kit::menu::any_open(window, cx))
+    {
+        return None;
+    }
+    if dragging && view.contains(&mouse) {
+        let top = list.logical_scroll_top();
+        let up =
+            mouse.y < view.top() + MIN_TARGET && (top.item_ix > 0 || top.offset_in_item > px(0.));
+        let down = mouse.y > view.bottom() - MIN_TARGET
+            && list
+                .bounds_for_item(list.item_count() - 1)
+                .is_none_or(|b| b.bottom() > view.bottom());
+        if up || down {
+            list.scroll_by(if up { -XS } else { XS });
+            kit::refresh_next_frame(window);
+        }
+    }
+    let (gap, y) = nearest(list, mouse)?;
+    let y = y - view.top();
+    let edges = edges.borrow();
+    let right = [gap.checked_sub(1), Some(gap)]
+        .into_iter()
+        .flatten()
+        .filter_map(|row| edges.get(&row))
+        .max()?;
+    let line = div()
+        .absolute()
+        .top(y)
+        .left_0()
+        .w(*right - view.left())
+        .h(HAIRLINE_WIDTH)
+        .bg(colors().accent);
+    let overlay = div()
+        .absolute()
+        .inset_0()
+        .child(kit::target(line, "Insertion line"));
+    if dragging {
+        return Some(overlay);
+    }
+    if gap == list.item_count() || y < MIN_TARGET / 2. || y > view.size.height - MIN_TARGET / 2. {
+        return None;
+    }
+    let id = event_id(root, gap.checked_sub(1)?)?;
+    let add = kit::IconButton::new("timeline-insert", icons::ADD, "Add event after…")
+        .in_line()
+        .on_click(cx.listener(move |root, _, window, cx| {
+            super::choose(root, Some(id.clone()), super::KINDS, window, cx);
+        }));
+    Some(
+        overlay.child(
+            div()
+                .absolute()
+                .left_0()
+                .top(y - MIN_TARGET / 2.)
+                .bg(colors().raised)
+                .occlude()
+                .child(add),
+        ),
+    )
 }
 
 fn first_whole(list: &ListState) -> usize {
@@ -243,6 +441,7 @@ fn follow_place(root: &mut SplatRoot, rows: &Arc<Vec<usize>>) -> ListState {
     let order = rows.iter().map(|&at| kit::RowKey::of(&events[at].id));
     root.pages.lists.measured(&key, scroll, changed, order);
     if let Some(target) = root.app.timeline_page.scroll_to.take()
+        && !root.app.timeline_page.focus_title
         && let Ok(row) = rows.binary_search(&target)
     {
         scroll.show(row.saturating_sub(1), 0., None);
@@ -294,16 +493,25 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
         let after = after.map(|after| events[after].id.clone());
         let id = id.to_owned();
         kit::RowCommand::keyed(action, words, move |root: &mut SplatRoot, _, cx| {
-            super::detail::place(root, &id, after.as_deref(), cx);
+            super::place(root, &id, after.as_deref(), None);
+            cx.notify();
         })
         .blocked(kit::key_list::move_blocked(up, next.is_none()).or(hidden))
     };
+    let anchor = id.to_owned();
     let (copied, removed) = (id.to_owned(), id.to_owned());
     vec![
         kit::RowCommand::keyed(
             kit::RowAction::CopyLink,
             super::copy_words(false, event.kind),
             move |root: &mut SplatRoot, window, cx| super::copy_event(root, &copied, window, cx),
+        ),
+        kit::RowCommand::keyed(
+            kit::RowAction::Alternate,
+            "Add event after…",
+            move |root, window, cx| {
+                super::choose(root, Some(anchor.clone()), super::KINDS, window, cx);
+            },
         ),
         move_one(true, kit::RowAction::Earlier, "Move up"),
         move_one(false, kit::RowAction::Later, "Move down"),
@@ -410,7 +618,7 @@ fn row_element(
         if day { c.text } else { c.muted },
     );
     let title = kit::text::one_line(face, color, words.title.clone());
-    let mut first = kit::h_flex().w_full().gap(S).child(title.min_w_0());
+    let mut first = kit::h_flex().max_w_full().gap(S).child(title.min_w_0());
     let mut name = vec![words.title];
     if !day && event.own_title().is_some() {
         name.push(event.kind.word().into());
@@ -454,8 +662,12 @@ fn row_element(
             first.child(kit::text::one_line(Type::Small, c.muted, place.to_owned()).min_w_0())
         };
     }
+    let edges = root.pages.timeline.gaps.edges.clone();
     let body = kit::v_flex()
-        .flex_1()
+        .relative()
+        .child(kit::on_prepaint(move |bounds, _, _| {
+            edges.borrow_mut().insert(row, bounds.right());
+        }))
         .min_w_0()
         .py(XS)
         .items_start()
@@ -479,14 +691,27 @@ fn row_element(
         .bottom_0()
         .w(HAIRLINE_WIDTH)
         .bg(c.rule);
-    div()
+    let press = root.pages.timeline.gaps.press.clone();
+    let element = div()
         .id(hover)
+        .on_mouse_down(gpui::MouseButton::Left, move |event, _, _| {
+            press.set(event.position)
+        })
         .relative()
         .pl(S)
         .child(spine)
         .child(element)
         .when(event.time_not_read(), |row| {
             row.tooltip(kit::tooltip::tip(crate::timeline::TIME_REPAIR.into()))
-        })
-        .into_any_element()
+        });
+    let revision = book.shape_revision();
+    kit::drag::in_place(
+        element,
+        Drag(id.to_owned()),
+        cx.listener(move |root, _, _, cx| {
+            root.pages.timeline.gaps.drag = Some(DragState::Pressed(revision));
+            cx.notify();
+        }),
+    )
+    .into_any_element()
 }

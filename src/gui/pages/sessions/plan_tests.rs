@@ -572,6 +572,8 @@ fn plan_events_move_in_the_timeline() {
     set_note(shell, &before);
 
     shell.click_through(&["id:plan-add-more-button", "Start Day 1"]);
+    shell.expect_unclipped("Before the first event");
+    shell.click("Here");
     shell.click_through(&["Rest", "Add long rest to Timeline"]);
     shell.click_through(&["id:plan-add-more-button", "Major event"]);
     let timed = |shell: &mut Shell| shell.shows_text("Day 1, 08:00");

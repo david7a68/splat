@@ -351,7 +351,9 @@ its final HP, **Log**, **Whole run** and **Timeline** links.
 ## Adjust the timeline
 
 **Timeline** saves events in story order in `Timeline.md` in the session folder.
-Choose **Start Day 1** to start the clock. Each day shows a time only after
+Choose **Start Day 1** to start the clock. If events already exist, choose **Before the first event**
+to count them or **Here** to leave them outside the clock. The link above the list can move Day 1
+back to the beginning. Each day shows a time only after
 an event with a length. The button names the day it will start. After a
 one-day journey from Day 1, choose **Start Day 2** to mark the arrival.
 Choose **Start Day 3** to go on to the next day.
@@ -377,8 +379,11 @@ you and leaves the clock in place. A fight with no length leaves the clock in pl
   in **Notes** or the saved encounter check. Lookup finds these checks too.
   Choose **Unassigned** to find events without a session. Use the arrow
   keys and Enter to open a result.
-- Use **Alt+Up** or **Alt+Down** on an event to move it one place. Use
-  **Place after** to move it farther. You can undo a move from **Events** or
+- Use **Ctrl+N** to choose an event to add. To fill a gap, point at the line beside the events and
+  press **+**, choose **Add event after…** on the row above or press **Ctrl+Enter** on that row.
+  The new event takes that row’s session and goes immediately after it, even with filters on.
+- Use **Alt+Up** or **Alt+Down** on an event to move it one place. Drag it to the gap or use
+  **Place after** to move it farther. Press **Escape** to cancel a drag. You can undo a move from **Events** or
   Timeline while the event and the order are unchanged.
 - For **Travel**, go to **Encounter checks** and select **Table for new rolls**.
   Before the first day, checks show the time since departure, such as **After 8 hours**.
@@ -390,8 +395,9 @@ you and leaves the clock in place. A fight with no length leaves the clock in pl
   If a roll links to an encounter or group, use **Assign session** to choose a
   session for the journey. Then you can plan the encounter without rolling again.
 - Use **Add to** to file manual entries in another session or choose **No session**.
-  This choice lasts until you leave Timeline or go back with the link beside it. Play stays in
-  the same session. A new event shows in the list even when your filters would hide it. Combat
+  A session filter sets **Add to** for as long as the filter is on. Clear it to return to your choice.
+  This choice lasts until you leave Timeline or use the link beside it. Play stays in the same session.
+  Events outside the filters stay in the list until you change a filter. Combat
   adds its own event when it begins. If you edit that event, Undo of the start clears its result
   and keeps your edits and links. **Redo** puts the result back on the same event.
 - Use **Record fight** for a manual record. To plan a fight, use the session plan.

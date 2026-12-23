@@ -3,7 +3,7 @@
     reason = "a test writes its fixtures and outside changes in a temporary folder"
 )]
 use crate::fixtures::Seed;
-use crate::gui::harness::{Query, Shell};
+use crate::gui::harness::{MouseInput, Query, Shell, pointer};
 use crate::gui::pages::library::tests::second_campaign;
 use crate::gui::pages::sessions::tests::{new_session, new_session_on_page, session_file};
 use crate::sessions::page::PlanAct;
@@ -237,6 +237,15 @@ fn a_journey_can_start_the_clock_before_existing_events() {
         !shell.has_text(|text| text.contains("Not counted") || text.contains("Try 3h or 2 days."))
     );
     let (before, after) = ([Kind::Travel, Kind::Day], [Kind::Day, Kind::Travel]);
+    shell.click("Start Day 1");
+    shell.expect_unclipped("Before the first event");
+    shell.capture("timeline-start-clock__choice__1200x800");
+    shell.press("escape");
+    assert_eq!(kinds(&mut shell), before[..1]);
+    shell.click("Start Day 1");
+    shell.press("enter");
+    assert_eq!(kinds(&mut shell), after);
+    shell.click("Undo add Day 1");
     for (action, order, now) in [
         ("Add day 1 before the first event", &after[..], Some(4320)),
         ("Undo add Day 1", &before[..1], None),
@@ -245,6 +254,9 @@ fn a_journey_can_start_the_clock_before_existing_events() {
         ("Undo move Day 1", &before, Some(0)),
     ] {
         shell.click(action);
+        if action == "Start Day 1" {
+            shell.click("Here");
+        }
         assert_eq!(kinds(&mut shell), order, "{action}");
         let clock = shell.read_app(|app| app.timeline.shape().now.map(Moment::minute));
         assert_eq!(clock, now, "{action}");
@@ -290,7 +302,7 @@ fn session_notes_link_to_events() {
     shell.update_app(|app| app.sessions.flush());
     let rest = events(&mut shell)[0].clone();
     assert_eq!(rest.session, Some(session));
-    shell.click_through(&["Timeline", "Start Day 1"]);
+    shell.click_through(&["Timeline", "Start Day 1", "Here"]);
     shell.click_through(&["Session of this event", "No session"]);
     let day = selected(&mut shell).unwrap();
     assert_eq!(event(&mut shell, &day).session, None);
@@ -344,6 +356,21 @@ fn add_to_keeps_the_live_session() {
     assert_eq!(current_session(&mut shell), Some(playing));
     shell.click("Add Travel");
     assert_eq!(events(&mut shell)[1].session, Some(other));
+    shell.type_in("Show one session", "Watch");
+    shell.press("enter");
+    shell.expect_contains("Add to Session 2");
+    shell.click("Add Major event");
+    shell.press("ctrl-s");
+    let path = file(&mut shell);
+    let inserted = selected(&mut shell).unwrap();
+    assert_eq!(on_disk(&path, &inserted).session, Some(playing));
+    assert_eq!(rows(&mut shell), [0, 1]);
+    shell.click_through(&["Show one session", "Unassigned", "Add Travel"]);
+    assert_eq!(events(&mut shell).last().unwrap().session, None);
+    shell.click_through(&["Show one session", "All sessions", "Add Travel"]);
+    let restored = selected(&mut shell).unwrap();
+    assert_eq!(event(&mut shell, &restored).session, Some(other));
+    assert_eq!(current_session(&mut shell), Some(playing));
     shell.click("Session");
     if !shell.read_app(|app| app.sessions.agenda_open()) {
         shell.click("id:draft-events");
@@ -769,6 +796,159 @@ fn long_timeline(name: &str, count: usize) -> (Shell, Vec<String>) {
     (shell, ids)
 }
 
+fn hover_gap(shell: &mut Shell, id: &str) -> gpui::Point<gpui::Pixels> {
+    let above = shell.expect_unclipped(&row(id));
+    let point = gpui::point(above.left() + px(4.), above.bottom());
+    shell.pointer_batch(vec![pointer::hover(point)]);
+    shell.settle();
+    assert!(
+        shell
+            .expect_unclipped("id:timeline-insert")
+            .contains(&point)
+    );
+    point
+}
+
+#[test]
+fn insert_after_the_same_event_by_mouse_menu_or_key() {
+    for way in ["spine", "menu", "key"] {
+        let mut shell = Shell::new(&format!("timeline-insert-{way}"), Seed::Campaign);
+        new_session_on_page(&mut shell, "Harbor");
+        let harbor = shell.selected_session();
+        shell.update_app(|app| {
+            for kind in [
+                Kind::Day,
+                Kind::Encounter,
+                Kind::Travel,
+                Kind::Day,
+                Kind::Encounter,
+            ] {
+                app.timeline.add(kind, harbor);
+            }
+            app.timeline.save();
+        });
+        shell.click_through(&["Timeline", ADD_TO, "No session", "Fights"]);
+        let original = ids(&mut shell);
+        let anchor = &original[1];
+        shell.click(&row(anchor));
+        match way {
+            "spine" => {
+                let at = hover_gap(&mut shell, anchor);
+                shell.click_at(at);
+            }
+            "menu" => {
+                shell.right_click(&row(anchor));
+                shell.expect_contains("Ctrl+Enter");
+                shell.click("Add event after…");
+            }
+            _ => shell.press("ctrl-enter"),
+        }
+        shell.expect_unclipped(Query::menu("Travel"));
+        shell.press("end up enter");
+        let new = selected(&mut shell).unwrap();
+        let order = ids(&mut shell);
+        assert_eq!(
+            (&order[1], &order[2], &order[3]),
+            (anchor, &new, &original[2]),
+            "{way}"
+        );
+        assert_eq!(rows(&mut shell), [1, 2, 5]);
+        shell.expect_contains("1 outside filters");
+        shell.expect_unclipped(&row(&new));
+        if way == "spine" {
+            shell.capture("timeline-insert__filtered__1200x800");
+        }
+        shell.type_text("X");
+        shell.press("enter ctrl-z");
+        shell.expect_contains("This event changed since, so nothing was undone.");
+        shell.press("ctrl-s");
+        let saved = on_disk(&file(&mut shell), &new);
+        assert_eq!(
+            (saved.kind, saved.session, saved.title.as_str()),
+            (Kind::Travel, harbor, "X")
+        );
+        shell.click("Days");
+        assert_eq!(rows(&mut shell), [0, 4]);
+        assert!(!shell.shows_text("1 outside filters"));
+    }
+}
+
+#[test]
+fn moving_and_adding_follow_the_event_on_disk() {
+    let (mut shell, original) = long_timeline("timeline-drag", 60);
+    shell.press("ctrl-s");
+    let endpoints = |shell: &mut Shell| {
+        let from = shell.expect_unclipped(&row(&original[56])).center();
+        let above = shell.expect_unclipped(&row(&original[54]));
+        (from, gpui::point(from.x, above.bottom() - px(1.)))
+    };
+    let (from, to) = endpoints(&mut shell);
+    shell.mouse(MouseInput::Down, from, Default::default());
+    for distance in [3., 4.] {
+        let at = gpui::point(from.x, from.y - px(distance));
+        shell.mouse(MouseInput::Move, at, Default::default());
+        assert_eq!(shell.bounds("Insertion line").is_some(), distance == 4.);
+    }
+    shell.press("escape");
+    shell.release(from);
+    for escape in ["escape", "shift-escape", "ctrl-escape"] {
+        shell.hold_and_move(from, to);
+        shell.press(escape);
+        shell.release(to);
+        shell.expect_contains("Move cancelled.");
+        assert_eq!(ids(&mut shell), original);
+    }
+    shell.hold_and_move(from, to);
+    let path = file(&mut shell);
+    let mut outside = events(&mut shell);
+    outside.swap(3, 4);
+    fs::write(
+        &path,
+        crate::timeline::formats::render(&outside, &Default::default()),
+    )
+    .unwrap();
+    shell.release(to);
+    shell.expect_contains("The timeline changed. Nothing moved.");
+    assert!(events(&mut shell) == outside);
+    let (from, to) = endpoints(&mut shell);
+    shell.drag(from, to);
+    assert_eq!(ids(&mut shell)[55], original[56]);
+    edit(&mut shell, &original[5], |e| e.notes = "Kept.".into());
+    shell.click("Undo move Stop 56");
+    assert_eq!(
+        ids(&mut shell),
+        outside.iter().map(|e| e.id.clone()).collect::<Vec<_>>()
+    );
+    shell.press("ctrl-s");
+    assert_eq!(on_disk(&path, &original[5]).notes, "Kept.");
+
+    let anchor = &original[56];
+    for remove in [false, true] {
+        shell.click(&row(anchor));
+        let top = shell.expect_unclipped(&row(&original[53])).top();
+        shell.press("ctrl-enter");
+        let mut outside = events(&mut shell);
+        let mut event = outside.remove(outside.iter().position(|e| e.id == *anchor).unwrap());
+        if !remove {
+            event.title = "New name".into();
+            outside.insert(54, event);
+        }
+        let text = crate::timeline::formats::render(&outside, &Default::default());
+        fs::write(&path, &text).unwrap();
+        shell.press("end enter");
+        shell.press("ctrl-s");
+        if remove {
+            shell.expect_contains("That event is no longer in the timeline.");
+            assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        } else {
+            assert_eq!(ids(&mut shell)[54], *anchor);
+            assert_eq!(kinds(&mut shell)[55], Kind::Event);
+            assert_eq!(on_disk(&path, anchor).title, "New name");
+            assert_eq!(shell.expect_unclipped(&row(&original[53])).top(), top);
+        }
+    }
+}
+
 #[test]
 fn a_long_timeline_opens_at_its_end_and_keeps_its_place() {
     let (mut shell, ids) = long_timeline("timeline-long", 60);
@@ -1171,6 +1351,21 @@ fn the_timeline_at_each_window_size() {
             "notes below their title: {heading:?} {note:?}"
         );
         let events = ids(shell);
+        let dock = &events[events.len() - 3];
+        hover_gap(shell, dock);
+        shell.capture_step("timeline-story__gap");
+        if shell.size().width == px(960.) && shell.size().height == px(640.) {
+            shell.click("id:timeline-insert");
+            shell.expect_unclipped(Query::menu("Major event"));
+            shell.capture_step("timeline-story__kinds");
+            shell.press("escape");
+            assert!(selected(shell).is_none(), "the plus leaves the rows alone");
+            shell.expect_no_target("id:timeline-insert", "the keyboard does not move the plus");
+        }
+        let text = shell.expect_unclipped(&row(dock)).center();
+        shell.pointer_batch(vec![pointer::hover(text)]);
+        shell.settle();
+        shell.expect_no_target("id:timeline-insert", "only the spine offers the plus");
         let height = |shell: &mut Shell, at: usize| {
             shell
                 .expect_unclipped(&row(&events[events.len() - at]))

@@ -34,21 +34,15 @@ impl Filters {
         FILTERS[self.kind].1.contains(&event.kind)
             && self.session.is_none_or(|session| event.is_in(session.id()))
     }
-
-    fn holds(&self, event: &Event, day: u64) -> bool {
-        let search = self.search.trim().to_lowercase();
-        let number = search.strip_prefix("day ");
-        if let Some(number) = number.and_then(|number| number.parse::<u64>().ok()) {
-            return day > 0 && number == day;
-        }
-        let mut found = false;
-        searched(event, day, &mut |text| found |= text.contains(&search));
-        found
-    }
 }
+
+#[cfg(test)]
+thread_local! { static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) } }
 
 /// The words that the search reads, in lower case.
 fn searched(event: &Event, day: u64, add: &mut dyn FnMut(&str)) {
+    #[cfg(test)]
+    READS.set(READS.get() + 1);
     let mut add = |text: &str| add(&text.to_lowercase());
     add(&event.label(day));
     for text in [&event.place, &event.notes, &event.result] {
@@ -118,7 +112,7 @@ pub struct TimelinePage {
     rows: Option<(Revision, Filters, Arc<Vec<usize>>)>,
     /// The events that the DM added or opened from another page, while these filters stay: the
     /// list shows them too.
-    also: (Filters, Vec<String>),
+    also: (Filters, std::collections::HashSet<String>),
     words: Option<(Seen, LiteralIndex)>,
     pub selected: Option<String>,
     pub focus_title: bool,
@@ -135,7 +129,7 @@ pub struct TimelinePage {
     pub session_choices_of: Option<u64>,
     pub event_choices: choices::ChoiceList<String>,
     pub event_choices_of: Option<(Seen, u64)>,
-    pub place_refused: Option<(String, &'static str)>,
+    pub outside_filters: usize,
 }
 
 #[derive(Clone)]
@@ -180,6 +174,13 @@ impl TimelinePage {
         self.event_choices_of = Some(((shape, edited.len()), listing));
     }
 
+    fn exceptions(&mut self) -> &mut std::collections::HashSet<String> {
+        if self.also.0 != self.filters {
+            self.also = (self.filters.clone(), Default::default());
+        }
+        &mut self.also.1
+    }
+
     pub fn view(&mut self, book: &Book) -> Arc<Vec<usize>> {
         let shape = book.shape_revision();
         if let Some((of, filters, rows)) = &self.rows
@@ -209,19 +210,23 @@ impl TimelinePage {
             };
             let found = words.holding_phrase(&phrase).into_iter();
             self.words = Some(((shape, edited.len()), words));
+            // The index already matched the words. Only a day number needs an exact check.
+            let day = phrase
+                .strip_prefix("day ")
+                .and_then(|n| n.parse::<u64>().ok());
             let shown = |&at: &usize| {
-                self.filters.shows(&events[at]) && self.filters.holds(&events[at], days[at])
+                self.filters.shows(&events[at]) && day.is_none_or(|n| n > 0 && n == days[at])
             };
             found.filter(shown).collect()
         };
-        if self.also.0 != self.filters {
-            self.also = (self.filters.clone(), Vec::new());
+        let matching = rows.len();
+        let also = self.exceptions();
+        if !also.is_empty() {
+            rows.extend(also.iter().filter_map(|id| book.position(id)));
+            rows.sort_unstable();
+            rows.dedup();
         }
-        for at in self.also.1.iter().filter_map(|id| book.position(id)) {
-            if let Err(row) = rows.binary_search(&at) {
-                rows.insert(row, at);
-            }
-        }
+        self.outside_filters = rows.len() - matching;
         let rows = Arc::new(rows);
         self.rows = Some((shape, self.filters.clone(), rows.clone()));
         rows
@@ -243,9 +248,6 @@ impl TimelinePage {
     }
 
     pub fn select(&mut self, selected: Option<String>) {
-        if selected != self.selected {
-            self.place_refused = None;
-        }
         self.selected = selected;
     }
 
@@ -258,13 +260,13 @@ impl TimelinePage {
         self.select(Some(id));
     }
 
-    /// Open an event from another page. The list shows it beside what the filters show.
+    /// Keep new events and events opened from another page visible until the filters change.
     pub fn reveal(&mut self, id: &str, book: &Book) {
         self.scroll_to = book.position(id);
-        if let Some(at) = self.scroll_to
-            && self.view(book).binary_search(&at).is_err()
+        if self.scroll_to.is_some()
+            && !self.filters.all()
+            && self.exceptions().insert(id.to_owned())
         {
-            self.also.1.push(id.to_owned());
             self.rows = None;
         }
         self.select(Some(id.to_owned()));
@@ -477,6 +479,27 @@ mod tests {
             event.record_play(session(2), 1);
         });
         book
+    }
+
+    #[test]
+    fn a_search_reads_only_changed_events_after_indexing() {
+        let mut book = story();
+        let mut page = TimelinePage::default();
+        let mut find = |book: &Book, words: &str, reads: usize, count: usize| {
+            READS.set(0);
+            page.filters.search = words.into();
+            assert_eq!(page.view(book).len(), count, "{words}");
+            assert_eq!(READS.get(), reads, "{words}");
+        };
+        find(&book, "d", 6, 6);
+        for words in ["da", "day", "da"] {
+            find(&book, words, 0, 6);
+        }
+        find(&book, "day 2", 0, 2);
+        let id = book.events()[2].id.clone();
+        book.edit_event(&id, |e| e.notes = "A lost turn".into());
+        find(&book, "lost", 1, 1);
+        find(&story(), "lost turn", 6, 0);
     }
 
     #[test]

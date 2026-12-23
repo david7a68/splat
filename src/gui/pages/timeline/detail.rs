@@ -22,21 +22,6 @@ fn part(id: &str, name: &str) -> ElementId {
     ElementId::Name(format!("timeline-event-{id}-{name}").into())
 }
 
-pub(super) fn place(
-    root: &mut SplatRoot,
-    id: &str,
-    after: Option<&str>,
-    cx: &mut Context<SplatRoot>,
-) {
-    let app = &mut root.app;
-    let refused = app.timeline.place(id, after).err();
-    if refused.is_none() {
-        app.timeline_page.scroll_to = app.timeline.position(id);
-    }
-    app.timeline_page.place_refused = refused.map(|words| (id.to_owned(), words));
-    cx.notify();
-}
-
 pub(crate) fn event_field(
     id: &str,
     name: &'static str,
@@ -241,7 +226,7 @@ fn form(
         }
         form = form.child(line).children(entries);
     }
-    let kind = kind_field(root, &event, cx);
+    let kind = kind_field(&event, cx);
     if event.kind == Kind::Day {
         form = form.child(kind);
     } else {
@@ -267,7 +252,7 @@ fn form(
         };
         form = form.child(kit::reveal::revealed(line, align));
     }
-    form = form.children(clock(root, &event, index, start, cx));
+    form = form.children(clock(&event, start));
     if event.kind == Kind::LongRest {
         let (owner, restores) = (id.to_owned(), event.restores);
         let assigned = event.session.is_some();
@@ -316,7 +301,7 @@ fn form(
     form
 }
 
-fn kind_field(root: &mut SplatRoot, event: &Event, cx: &mut Context<SplatRoot>) -> gpui::Div {
+fn kind_field(event: &Event, cx: &mut Context<SplatRoot>) -> gpui::Div {
     let owner = event.id.clone();
     if event.run.is_none() {
         let kinds = Kind::ALL.iter().map(|kind| (*kind, kind.word()));
@@ -328,17 +313,11 @@ fn kind_field(root: &mut SplatRoot, event: &Event, cx: &mut Context<SplatRoot>) 
         );
         return kit::field("Kind", None, None, choice);
     }
-    let continued = event.sessions().nth(1).is_some();
-    let session = match continued {
-        true => root.app.sessions.timeline_destination(),
-        false => event.session,
-    };
     let rest = kit::Button::quiet(part(&owner, "rest"), "Add long rest after this fight")
         .name("Add long rest after fight")
         .density(Density::Read)
         .on_click(kit::clicked(cx, move |root| {
-            let rest = root.app.timeline.rest_after_fight(&owner, session);
-            super::added(root, rest);
+            super::insert(root, super::Insertion::FightRest(&owner));
         }));
     kit::button::flush_line([rest])
 }
@@ -361,52 +340,19 @@ pub(super) fn live_log(
         }))
 }
 
-/// When the event starts and ends, or how to start the clock before it.
-fn clock(
-    root: &SplatRoot,
-    event: &Event,
-    index: usize,
-    start: Option<Moment>,
-    cx: &mut Context<SplatRoot>,
-) -> Option<gpui::Div> {
-    let (day, id) = (event.kind == Kind::Day, event.id.clone());
-    if let Some(start) = start.filter(|_| !day) {
-        let starts = kit::secondary_text(format!("Starts: {}", start.words()));
-        let minutes = event.minutes();
-        if minutes == 0 {
-            return Some(starts.pb(L));
-        }
-        let end = start.after(minutes).words();
-        let line = kit::flex_row().flex_wrap().gap(S).pb(L);
-        return Some(
-            line.child(starts)
-                .child(kit::secondary_text(format!("Ends: {end}"))),
-        );
+fn clock(event: &Event, start: Option<Moment>) -> Option<gpui::Div> {
+    let start = start.filter(|_| event.kind != Kind::Day)?;
+    let starts = kit::secondary_text(format!("Starts: {}", start.words()));
+    let minutes = event.minutes();
+    if minutes == 0 {
+        return Some(starts.pb(L));
     }
-    if day && (index == 0 || start != Some(Moment::Day(1))) {
-        return None;
-    }
-    let book = &root.app.timeline;
-    let link = if day {
-        let words = "Move day 1 before the first event";
-        Some(
-            kit::link(part(&id, "move-clock"), words)
-                .on_click(cx.listener(move |root, _, _, cx| place(root, &id, None, cx))),
-        )
-    } else if book.shape().now.is_none() && book.unreadable().is_none() {
-        let words = "Add day 1 before the first event";
-        Some(
-            kit::link(part(&id, "start-clock"), words).on_click(kit::clicked(cx, |root| {
-                let session = root.app.sessions.timeline_destination();
-                let day = root.app.timeline.start_clock(session);
-                super::added(root, day);
-            })),
-        )
-    } else {
-        None
-    };
-    let help = kit::help("The clock skips events before the first day.");
-    Some(kit::v_flex().gap(XS).pb(L).child(help).children(link))
+    let end = start.after(minutes).words();
+    let line = kit::flex_row().flex_wrap().gap(S).pb(L);
+    Some(
+        line.child(starts)
+            .child(kit::secondary_text(format!("Ends: {end}"))),
+    )
 }
 
 pub(crate) fn rest_ruling(
@@ -543,9 +489,6 @@ fn after_field(root: &SplatRoot, id: &str, index: usize, cx: &mut Context<SplatR
             row.map_or(String::new(), |row| row.words)
         }
     };
-    let refused = page.place_refused.as_ref();
-    let refused = refused.filter(|(of, _)| of == id);
-    let refused = refused.map(|(_, words)| (*words).into());
     let owner = id.to_owned();
     let source = pickers::place_after(id.to_owned());
     let key = part(id, "place-after");
@@ -559,9 +502,10 @@ fn after_field(root: &SplatRoot, id: &str, index: usize, cx: &mut Context<SplatR
                 kit::Pick::Clear | kit::Pick::Create(_) => None,
             };
             if after != before {
-                place(root, &owner, after.as_deref(), cx);
+                super::place(root, &owner, after.as_deref(), None);
+                cx.notify();
             }
             kit::Answer::Took
         });
-    kit::field("Place after", None, refused, picker)
+    kit::field("Place after", None, None, picker)
 }
