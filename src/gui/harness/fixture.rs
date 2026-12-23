@@ -63,10 +63,29 @@ fn new_home(slot: usize) -> TempDir {
     FOLDERS.with(|(dir, _)| {
         let path = dir.join(slot.to_string());
         if path.exists() {
+            restore_folder_access(&path).expect("restore access to interrupted test folders");
             std::fs::remove_dir_all(&path).expect("clear the interrupted test's files");
         }
         home_at(&path)
     })
+}
+
+/// A failed save test can leave a read-only directory. Only directories need
+/// write access for removal. Never change the target of a fixture's symlink.
+#[cfg(target_os = "linux")]
+fn restore_folder_access(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let info = path.symlink_metadata()?;
+    if info.is_dir() {
+        let mut permissions = info.permissions();
+        permissions.set_mode(permissions.mode() | 0o700);
+        std::fs::set_permissions(path, permissions)?;
+        for entry in std::fs::read_dir(path)? {
+            restore_folder_access(&entry?.path())?;
+        }
+    }
+    Ok(())
 }
 
 fn home_at(path: &Path) -> TempDir {
@@ -153,7 +172,14 @@ fn read_folder(folder: &Path, entries: &mut Vec<Entry>) {
 #[cfg(target_os = "linux")]
 #[test]
 fn fixture_paths_repeat_across_runs_and_live_windows_stay_separate() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let outside = tempfile::tempdir().unwrap();
+    let read_only = std::fs::Permissions::from_mode(0o555);
+    std::fs::set_permissions(outside.path(), read_only.clone()).unwrap();
     let run = |interrupt| {
+        let target = outside.path().to_owned();
+        let permissions = read_only.clone();
         std::thread::Builder::new()
             .name("fixture-paths".into())
             .spawn(move || {
@@ -169,7 +195,18 @@ fn fixture_paths_repeat_across_runs_and_live_windows_stay_separate() {
                 assert_eq!(restored.path(), path);
                 assert!(second.path().join("repeat").is_dir());
                 if interrupt {
-                    std::fs::create_dir(restored.keep().join("stale")).unwrap();
+                    let stale = restored.keep().join("stale");
+                    std::fs::create_dir(&stale).unwrap();
+                    tempfile::NamedTempFile::new_in(&stale)
+                        .unwrap()
+                        .keep()
+                        .unwrap();
+                    #[expect(
+                        clippy::disallowed_methods,
+                        reason = "test that fixture cleanup leaves a linked temporary directory alone"
+                    )]
+                    symlink(target, stale.join("link")).unwrap();
+                    std::fs::set_permissions(stale, permissions).unwrap();
                 }
                 (path, held)
             })
@@ -180,6 +217,7 @@ fn fixture_paths_repeat_across_runs_and_live_windows_stay_separate() {
     let (first, locked) = run(true);
     let (second, relocked) = run(false);
     assert_eq!(first, second, "a fresh run must show the same folder");
+    assert!(outside.path().metadata().unwrap().permissions().readonly());
     assert!(
         locked && relocked,
         "concurrent runs must wait for the folder"
