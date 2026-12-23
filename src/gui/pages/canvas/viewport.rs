@@ -67,6 +67,7 @@ enum Focus {
     Board,
     Card(String),
     Arrow(String),
+    ArrowMenu(String, Option<Point<Pixels>>),
     Restored(String),
 }
 
@@ -152,7 +153,7 @@ impl State {
         }
     }
 
-    pub(super) fn zoom(&mut self, act: Zoom, at: Option<Point<Pixels>>) {
+    fn zoom(&mut self, act: Zoom, at: Option<Point<Pixels>>, board: &Board, window: &Window) {
         let Some(layout) = &mut self.layout else {
             return;
         };
@@ -163,7 +164,11 @@ impl State {
                 Zoom::Actual => bounds.origin + point(S, S),
                 _ => bounds.center(),
             });
-        Rc::make_mut(layout).zoom(act, at - bounds.origin, &self.scroll);
+        let layout = Rc::make_mut(layout);
+        layout.zoom(act, at - bounds.origin, &self.scroll);
+        if matches!(act, Zoom::Fit) {
+            layout.fit_arrows(board, window, &self.scroll);
+        }
         self.cancel_nudge();
     }
 
@@ -366,6 +371,12 @@ pub(crate) fn key_section() -> key_table::Section {
     )
 }
 
+pub(super) fn zoom(root: &mut SplatRoot, act: Zoom, at: Option<Point<Pixels>>, window: &Window) {
+    if let Some(tab) = root.pages.canvas.tab_mut() {
+        tab.view.zoom(act, at, &tab.board, window);
+    }
+}
+
 pub(crate) fn zoom_key(
     root: &mut SplatRoot,
     event: &gpui::KeyDownEvent,
@@ -392,10 +403,7 @@ pub(crate) fn zoom_key(
         "-" => Zoom::By(0.8),
         _ => return,
     };
-    root.pages
-        .canvas
-        .viewport()
-        .zoom(act, Some(window.mouse_position()));
+    zoom(root, act, Some(window.mouse_position()), window);
     cx.stop_propagation();
     cx.notify();
 }
@@ -1141,22 +1149,33 @@ fn background(
         if !matches!(root.pages.canvas.mode, Mode::Browse) {
             return None;
         }
-        arrows::hit(&lines, root.pages.canvas.viewport().point(at))
+        arrows::hit(&lines, root.pages.canvas.viewport().point(at)).map(|i| lines[i].index())
     };
     let right = on_line.clone();
     let context = cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
         if let Some(index) = right(root, event.position) {
-            arrows::act(root, revision, index, arrows::Action::Menu, window, cx);
+            arrows::act(
+                root,
+                revision,
+                index,
+                arrows::Action::Menu(Some(event.position)),
+                window,
+                cx,
+            );
         }
     });
-    let hit = on_line.clone();
+    let press_line = on_line.clone();
     let start = hand.clone();
-    let press = cx.listener(move |root, event: &gpui::MouseDownEvent, _, cx| {
-        if super::connect_mode(root) {
-            return;
-        }
-        if hit(root, event.position).is_some() {
-            return;
+    let press = cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
+        if let Some(index) = press_line(root, event.position) {
+            return arrows::act(
+                root,
+                revision,
+                index,
+                arrows::Action::press(event),
+                window,
+                cx,
+            );
         }
         start.set(Some(
             if event.modifiers.shift && matches!(root.pages.canvas.mode, Mode::Browse) {
@@ -1171,18 +1190,18 @@ fn background(
         }
     });
     let add = cx.listener(move |root, event: &gpui::ClickEvent, window, cx| {
+        if matches!(event, gpui::ClickEvent::Mouse(click) if (click.up.position - click.down.position).magnitude() > DRAG_THRESHOLD) {
+            return;
+        }
         if super::connect_mode(root) {
             super::cancel(root);
             cx.notify();
             return;
         }
-        if let Some(index) = on_line(root, event.position()) {
-            let action = if event.click_count() > 1 {
-                arrows::Action::Edit
-            } else {
-                arrows::Action::Select
-            };
-            return arrows::act(root, revision, index, action, window, cx);
+        // The press already chose the arrow. A line without a label still
+        // has this background under the release.
+        if on_line(root, event.position()).is_some() {
+            return;
         }
         let current = super::at_revision(root, layout.revision);
         let state = &mut root.pages.canvas;
@@ -1191,9 +1210,7 @@ fn background(
         if event.click_count() == 2 && free && current {
             super::search(root, Placement::Add { at:layout.position(point), pan:None });
             cx.notify();
-        } else if matches!(state.mode, Mode::Browse)
-            && matches!(event, gpui::ClickEvent::Mouse(click) if (click.up.position - click.down.position).magnitude() <= DRAG_THRESHOLD)
-        {
+        } else if matches!(state.mode, Mode::Browse) {
             state.select(None);
             cx.notify();
         }
@@ -1338,6 +1355,7 @@ pub(super) fn render(
         &layout,
         view,
         slide,
+        &cards,
         tab.view.point(window.mouse_position()),
         window,
     );
@@ -1353,7 +1371,7 @@ pub(super) fn render(
             let from = line.edge(super::board(root).unwrap()).from.clone();
             let (stop, label) = arrows::target(root, line, window, cx);
             targets.entry(from).or_default().push(stop);
-            labels.push(label);
+            labels.extend(label);
         }
     }
     let board = super::board(root).unwrap();
@@ -1438,7 +1456,7 @@ pub(super) fn render(
     root.pages.canvas.board_focus = Some(focus.clone());
     let state = root.pages.canvas.viewport();
     match state.keyboard.take() {
-        Some(Focus::Board | Focus::Arrow(_)) => window.focus(&focus, cx),
+        Some(Focus::Board | Focus::Arrow(_) | Focus::ArrowMenu(..)) => window.focus(&focus, cx),
         Some(Focus::Restored(id)) => {
             // The result may have gone. Judge visibility after this layout.
             let scroll = state.scroll.clone();
@@ -1462,10 +1480,7 @@ pub(super) fn render(
                 && root.pages.canvas.viewport().scroll.bounds().contains(&at)
             {
                 if !cx.has_active_drag() {
-                    root.pages
-                        .canvas
-                        .viewport()
-                        .zoom(Zoom::By(factor), Some(at));
+                    zoom(root, Zoom::By(factor), Some(at), window);
                     cx.notify();
                 }
                 cx.stop_propagation();

@@ -1959,7 +1959,9 @@ parallel arrows. Centre the label on the curve in Small at every zoom, including
 is shorter than the label and arrowhead together, show the label only on hover or selection.
 Every arrow has a 24 px target, even without a label. Click the line or press Space to select it.
 Double-click or Enter edits the label. The bar and menu also offer **Go to target** and **Remove arrow**.
-Delete removes the selected arrow. Escape closes the field, then clears the selection.
+Delete removes the selected arrow. Escape closes the field. Keep unfinished words with the arrow for
+this session. **Resume label** opens the last unfinished label on this canvas, even if the arrow has gone.
+**Cancel** discards those words. Escape without a field clears the selection.
 
 **Move around.** Keep one position and zoom per open board, shared by World and Session. Only a pan, zoom
 or deliberate jump moves the view. **Cards**, a link, Ctrl+Alt+arrows and Back or Forward go to a card.
@@ -1972,7 +1974,7 @@ Drag empty space to pan. Ctrl+wheel and pinch zoom at the pointer or the centre 
 Zoom keys work anywhere while the board is visible, except in a text field, menu or dialog.
 When a control disappears, the board takes its keyboard. A restored card takes it if its title is visible.
 Ctrl+plus and Ctrl+minus step the zoom. Ctrl+0 or the percentage button restores 100%.
-**Fit** or Shift+1 shows the whole board up to 100%. Keep card actions available at every zoom.
+**Fit** or Shift+1 includes outward curves and shows the whole board up to 100%. Keep card actions available at every zoom.
 As space runs out, show the title and type, then just the title. Keep targets at least 24 px.
 
 An Undo of an added card keeps the note. An Undo of a new note also removes its unchanged card, and refuses when

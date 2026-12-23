@@ -138,7 +138,14 @@ impl Layout {
         let spread = self.grid.spread;
         self.shift = (margin - spread.origin * scale).max(&origin);
         let targets = self.grid.last * scale + point(minimum(), minimum());
-        let end = (spread.bottom_right() * scale).max(&targets) + self.shift + margin;
+        let mut end = (spread.bottom_right() * scale).max(&targets);
+        if let Some(tree) = self.routes.get()
+            && !self.grid.edges.is_empty()
+        {
+            self.shift = self.shift.max(&(margin - tree.bounds.origin));
+            end = end.max(&tree.bounds.bottom_right());
+        }
+        let end = end + self.shift + margin;
         self.extent = end.into();
         scroll.set_offset(origin - self.shift);
     }
@@ -166,6 +173,32 @@ impl Layout {
             _ => anchor - under * scale,
         };
         self.place(origin, scale, scroll);
+    }
+
+    pub fn fit_arrows(&mut self, board: &Board, window: &gpui::Window, scroll: &ScrollHandle) {
+        if board.edges().is_empty() {
+            return;
+        }
+        // Card sizes scale, but the label, arrowhead and separation do not.
+        // Measure the actual routes again if the outermost one needs more room.
+        let room = self.room.map(|v| (v - S * 2.).max(minimum()));
+        let spread = self.grid.spread;
+        for attempt in 0..3 {
+            let routes = self
+                .routes
+                .get_or_init(|| super::arrows::Tree::new(board, self, window));
+            let cards = Rect::new(
+                spread.origin * self.scale,
+                spread.size.map(|v| v * self.scale),
+            );
+            let all = cards.union(&routes.bounds);
+            let shrink = (room.width / all.size.width).min(room.height / all.size.height);
+            if shrink >= 1. || attempt == 2 {
+                self.place(point(S, S) - all.origin, self.scale, scroll);
+                return;
+            }
+            self.place(point(S, S), self.scale * shrink * 0.98, scroll);
+        }
     }
 
     pub fn rect(&self, card: &Card) -> Rect {

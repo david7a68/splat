@@ -82,23 +82,33 @@ impl Route {
             .iter()
             .fold((first, first), |(lo, hi), p| (lo.min(p), hi.max(p)));
         self.bounds = Rect::from_corners(lo, hi).dilate(theme::MIN_TARGET / 2.);
+        if self.fits {
+            let half = point(self.width, theme::MIN_TARGET) * 0.5;
+            self.bounds = self.bounds.union(&Rect::from_corners(
+                self.points[8] - half,
+                self.points[8] + half,
+            ));
+        }
     }
 
-    fn hit(&self, at: P) -> bool {
-        self.points.windows(2).any(|p| {
-            let d = p[1] - p[0];
-            let r = at - p[0];
-            let dot =
-                |a: P, b: P| f32::from(a.x) * f32::from(b.x) + f32::from(a.y) * f32::from(b.y);
-            let t = (dot(r, d) / dot(d, d).max(0.01)).clamp(0., 1.);
-            (d * t - r).magnitude() <= 6.
-        })
+    fn distance(&self, at: P) -> f64 {
+        self.points
+            .windows(2)
+            .map(|p| {
+                let d = p[1] - p[0];
+                let r = at - p[0];
+                let dot =
+                    |a: P, b: P| f32::from(a.x) * f32::from(b.x) + f32::from(a.y) * f32::from(b.y);
+                let t = (dot(r, d) / dot(d, d).max(0.01)).clamp(0., 1.);
+                (d * t - r).magnitude()
+            })
+            .fold(f64::INFINITY, f64::min)
     }
 }
 
 // Partition the boxes once. An arrow may cross the view with both cards off screen.
 pub(super) struct Tree {
-    bounds: Rect,
+    pub(super) bounds: Rect,
     children: Children,
 }
 
@@ -108,7 +118,7 @@ enum Children {
 }
 
 impl Tree {
-    fn new(board: &Board, layout: &geometry::Layout, window: &Window) -> Self {
+    pub(super) fn new(board: &Board, layout: &geometry::Layout, window: &Window) -> Self {
         let mut pairs = HashMap::<_, Vec<_>>::new();
         for (i, e) in board.edges().iter().enumerate() {
             let mut key = [&e.from, &e.to];
@@ -183,11 +193,23 @@ pub(super) struct Line {
 }
 
 impl Line {
+    pub(super) fn index(&self) -> usize {
+        self.route.edge
+    }
     pub(super) fn edge<'a>(&self, board: &'a Board) -> &'a Edge {
         &board.edges()[self.route.edge]
     }
-    fn hit(&self, at: P) -> bool {
-        self.label.contains(&at) || self.route.hit(at)
+    fn label_box(&self, view: Rect) -> Rect {
+        let width = if self.show {
+            self.route.width.min(view.size.width - S * 2.)
+        } else {
+            px(0.)
+        }
+        .max(theme::MIN_TARGET);
+        Rect::new(
+            self.route.points[8] - point(width, theme::MIN_TARGET) * 0.5,
+            size(width, theme::MIN_TARGET),
+        )
     }
 }
 
@@ -196,6 +218,7 @@ pub(super) fn visible(
     layout: &geometry::Layout,
     view: Rect,
     slide: Option<Slide>,
+    cards: &[Card],
     mouse: P,
     window: &Window,
 ) -> Rc<Vec<Line>> {
@@ -232,40 +255,37 @@ pub(super) fn visible(
         for p in &mut route.points {
             *p += layout.shift;
         }
-        let center = route.points[8];
         let active = tab.arrow() == Some(&edge.id);
-        let over = mouse - center;
-        let width = if route.fits || active {
-            route.width.max(theme::MIN_TARGET)
+        let tint = if active || page::chosen(root, &edge.from) || page::chosen(root, &edge.to) {
+            colors().accent
         } else {
-            theme::MIN_TARGET
+            edge.color().map(theme::color).unwrap_or(colors().muted)
         };
-        let hover = view.contains(&mouse)
-            && (route.hit(mouse)
-                || (over.x.abs() <= width / 2. && over.y.abs() <= theme::MIN_TARGET / 2.));
-        let show = !edge.label.is_empty() && (active || hover || route.fits);
-        let width = if show {
-            route.width.min(view.size.width - S * 2.)
-        } else {
-            px(0.)
-        }
-        .max(theme::MIN_TARGET);
-        let size = size(width, theme::MIN_TARGET);
-        let label = Rect::new(center - point(width, theme::MIN_TARGET) * 0.5, size);
-        let tint =
-            if active || hover || page::chosen(root, &edge.from) || page::chosen(root, &edge.to) {
-                colors().accent
-            } else {
-                edge.color().map(theme::color).unwrap_or(colors().muted)
-            };
-        lines.push(Line {
+        let show = !edge.label.is_empty() && (active || route.fits);
+        let mut line = Line {
             route,
-            label,
+            label: Rect::default(),
             show,
             tint,
-        });
+        };
+        line.label = line.label_box(view);
+        lines.push(line);
     });
     lines.sort_unstable_by_key(|l| l.route.edge);
+    if view.contains(&mouse)
+        && let Some(i) = hit(&lines, mouse)
+    {
+        let line = &mut lines[i];
+        if (line.show && line.label.contains(&mouse))
+            || !cards.iter().any(|c| {
+                !matches!(c.content, Content::Group { .. }) && layout.rect(c).contains(&mouse)
+            })
+        {
+            line.tint = colors().accent;
+            line.show = !line.edge(board).label.is_empty();
+            line.label = line.label_box(view);
+        }
+    }
     Rc::new(lines)
 }
 
@@ -297,7 +317,7 @@ pub(super) fn paint(lines: Rc<Vec<Line>>, source: Option<Rect>) -> impl IntoElem
             let start = end(source, None, Rect::new(mouse, Default::default())).0;
             stroke(&[start, mouse], bounds.origin, colors().accent, window);
         }
-        let hover = move |mouse| lines.iter().rposition(|l| l.hit(mouse - bounds.origin));
+        let hover = move |mouse| hit(&lines, mouse - bounds.origin);
         let was = hover(window.mouse_position());
         window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, window, _| {
             if phase.capture() && (source.is_some() || hover(event.position) != was) {
@@ -313,7 +333,17 @@ pub(super) enum Action {
     Edit,
     Follow,
     Remove,
-    Menu,
+    Menu(Option<P>),
+}
+
+impl Action {
+    pub(super) fn press(event: &gpui::MouseDownEvent) -> Self {
+        if event.click_count > 1 {
+            Self::Edit
+        } else {
+            Self::Select
+        }
+    }
 }
 
 const ACTIONS: [(&str, &str, Action); 3] = [
@@ -357,7 +387,7 @@ pub(super) fn act(
     revision: Revision,
     index: usize,
     action: Action,
-    window: &mut Window,
+    _window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
     let Some(board) = page::board(root).filter(|board| board.revision() == revision) else {
@@ -368,15 +398,18 @@ pub(super) fn act(
     let edge = board.edges()[index].clone();
     let id = &edge.id;
     let state = &mut root.pages.canvas;
-    state.reset();
-    state.tab_mut().unwrap().selection = Some(page::Selection {
-        id: id.clone(),
-        mode: page::Selected::Arrow,
-    });
-
+    if !matches!(action, Action::Remove | Action::Follow) {
+        state.tab_mut().unwrap().selection = Some(page::Selection {
+            id: id.clone(),
+            mode: page::Selected::Arrow,
+        });
+    }
     match action {
-        Action::Select => state.viewport().focus_arrow(id.clone()),
-        Action::Menu => kit::menu::open_popup(menu(id, revision), window, cx),
+        Action::Select => state.resume(),
+        Action::Menu(at) => {
+            state.reset();
+            state.viewport().keyboard = Some(Focus::ArrowMenu(id.clone(), at));
+        }
         Action::Follow => page::jump(root, Some(&edge.from), &edge.to),
         Action::Remove => {
             state.select(None);
@@ -396,7 +429,18 @@ pub(super) fn act(
 }
 
 pub(super) fn hit(lines: &[Line], at: P) -> Option<usize> {
-    Some(lines.iter().rev().find(|l| l.hit(at))?.route.edge)
+    if let Some(i) = lines.iter().rposition(|l| l.show && l.label.contains(&at)) {
+        return Some(i);
+    }
+    lines
+        .iter()
+        .enumerate()
+        .filter_map(|(i, line)| {
+            let distance = line.route.distance(at);
+            (distance <= 6. || line.label.contains(&at)).then_some((i, distance))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| i)
 }
 
 pub(super) fn target(
@@ -404,7 +448,7 @@ pub(super) fn target(
     line: &Line,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> (AnyElement, AnyElement) {
+) -> (AnyElement, Option<AnyElement>) {
     let board = page::board(root).unwrap();
     let revision = board.revision();
     let edge = line.edge(board);
@@ -421,36 +465,57 @@ pub(super) fn target(
     let key = named("arrow", id);
     let focus = kit::focus::own_stop(&key, window, cx);
     let selected = root.pages.canvas.tab().unwrap().arrow() == Some(id);
-    let menu = menu(id, revision);
+    let words = edge.label.clone();
+    let id = id.clone();
+    let menu = menu(&id, revision);
+    let state = root.pages.canvas.viewport();
+    let asked = state
+        .keyboard
+        .take_if(|f| matches!(f, Focus::Arrow(at) | Focus::ArrowMenu(at, _) if *at == id));
+    if let Some(request) = asked {
+        window.focus(&focus, cx);
+        if let Focus::ArrowMenu(_, at) = request {
+            state.menu_at = at
+                .map(|p| state.point(p) - line.label.origin)
+                .unwrap_or(point(px(0.), theme::MIN_TARGET));
+            kit::menu::open_popup(menu.clone(), window, cx);
+        }
+    }
+    let at = state.menu_at;
     let open = kit::menu::is_open(&menu, window, cx).then(|| {
         let mut list = kit::LayerMenu::new(menu);
         for item in items(revision, index, None, cx) {
             list = list.item(item);
         }
-        list.at(point(px(0.), theme::MIN_TARGET))
+        list.at(at)
     });
-    let click = || {
-        cx.listener(move |root, event: &gpui::ClickEvent, window, cx| {
-            let enter = matches!(event, gpui::ClickEvent::Keyboard(key)
-                if matches!(key.button, gpui::KeyboardButton::Enter));
-            let action = if enter || event.click_count() > 1 {
-                Action::Edit
-            } else {
-                Action::Select
-            };
-            act(root, revision, index, action, window, cx);
-        })
-    };
+    let click = cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
+        act(root, revision, index, Action::press(event), window, cx);
+    });
     let press = cx.listener(move |root, event: &gpui::KeyDownEvent, window, cx| {
         let action = match card_key(event, cx) {
-            Some(CardKey::Menu) => Action::Menu,
+            Some(CardKey::Menu) => Action::Menu(None),
+            _ if !event.keystroke.modifiers.modified() && event.keystroke.key == "enter" => {
+                Action::Edit
+            }
+            _ if !event.keystroke.modifiers.modified() && event.keystroke.key == "space" => {
+                Action::Select
+            }
             Some(CardKey::Remove) if selected && !event.is_held => Action::Remove,
             _ => return,
         };
         act(root, revision, index, action, window, cx);
     });
-    let right = cx
-        .listener(move |root, _, window, cx| act(root, revision, index, Action::Menu, window, cx));
+    let right = cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
+        act(
+            root,
+            revision,
+            index,
+            Action::Menu(Some(event.position)),
+            window,
+            cx,
+        );
+    });
     let rect = line.label;
     // Keep the Tab stop at the source. Draw the label after all the cards so
     // a short gap at Fit cannot hide half the words under the next card.
@@ -463,40 +528,28 @@ pub(super) fn target(
             .h(rect.size.height)
             .rounded(theme::RADIUS_CONTROL)
     };
-    let target = at()
-        .id(key)
-        .on_click(click())
-        .on_key_down(press)
-        .children(open);
+    let target = at().id(key).on_key_down(press).children(open);
     let mut label = at()
-        .id(named("edge-label", id))
+        .id(named("edge-label", &id))
         .occlude()
         .justify_center()
         .cursor_pointer()
         .on_mouse_down(MouseButton::Right, right)
-        .on_click(click());
+        .on_mouse_down(MouseButton::Left, click);
     if line.show {
         label = label.child(
-            kit::text::one_line(Type::Small, line.tint, edge.label.clone())
+            kit::text::one_line(Type::Small, line.tint, words)
                 .bg(colors().well)
                 .px(XS)
                 .rounded(theme::RADIUS_CONTROL),
         );
     }
     let target = kit::named_target(target, gpui::Role::Button, name);
-    let id = id.clone();
-    if root
-        .pages
-        .canvas
-        .viewport()
-        .keyboard
-        .take_if(|f| matches!(f, Focus::Arrow(at) if *at == id))
-        .is_some()
-    {
-        window.focus(&focus, cx);
-    }
     let stop = kit::focus::tab_stop(target, &focus, kit::focus::Ring::Border, window, cx);
-    (stop.into_any_element(), label.into_any_element())
+    (
+        stop.into_any_element(),
+        line.show.then(|| label.into_any_element()),
+    )
 }
 
 pub(super) fn bar(

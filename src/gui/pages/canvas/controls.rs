@@ -101,8 +101,9 @@ fn cancel(id: &'static str, cx: &Context<SplatRoot>) -> kit::Button {
 fn zoom(scale: f32, cx: &Context<SplatRoot>) -> impl IntoElement {
     use super::viewport::Zoom;
     let click = |act| {
-        kit::clicked(cx, move |root: &mut SplatRoot| {
-            root.pages.canvas.viewport().zoom(act, None)
+        cx.listener(move |root, _, window, cx| {
+            super::viewport::zoom(root, act, None, window);
+            cx.notify();
         })
     };
     let less = kit::IconButton::new("canvas-less", icons::SUBTRACT, "Zoom out")
@@ -185,7 +186,7 @@ fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
             }
         }))
         .on_enter(kit::on_act(cx, submit))
-        .on_escape(kit::on_act(cx, super::cancel));
+        .on_escape(kit::on_act(cx, super::escape));
     let back = cancel("canvas-cancel", cx);
     let ok = kit::Button::primary("canvas-submit", commit).compact();
     let ok = ok.on_click(kit::clicked(cx, submit));
@@ -602,6 +603,23 @@ pub(super) fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<A
     let warning = warning.map(|words| (kit::Tone::Warning, words.to_owned()));
     let line = |(tone, words)| kit::Message::new(tone, words).small().into_any_element();
     let mut lines: Vec<_> = faults.chain(warning).map(line).collect();
+    if matches!(state.mode, Mode::Browse) && state.tab().is_some_and(|tab| !tab.labels.is_empty()) {
+        let resume = kit::Button::quiet("resume-label", "Resume label")
+            .compact()
+            .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
+                let state = &mut root.pages.canvas;
+                if let Some(i) = state.tab().and_then(|tab| tab.labels.len().checked_sub(1)) {
+                    state.resume_label(i);
+                }
+            }));
+        lines.push(
+            kit::wrapping_row()
+                .gap(XS)
+                .child(kit::secondary_text("Label kept on this canvas."))
+                .child(resume)
+                .into_any_element(),
+        );
+    }
     let acts = state.active.acts.shown(state.shown_owners());
     lines.extend(kit::acts(
         "canvas-acts",

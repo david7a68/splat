@@ -98,6 +98,7 @@ struct Tab {
     /// The layout that its last act left. The result ends when the layout changes again.
     acted: Option<Revision>,
     selection: Option<Selection>,
+    labels: Vec<Form>,
     unreadable: bool,
     view: viewport::State,
     search: actions::State,
@@ -110,6 +111,7 @@ impl Tab {
             board,
             acted: None,
             selection: None,
+            labels: Vec::new(),
             unreadable: false,
             view: Default::default(),
             search: Default::default(),
@@ -222,16 +224,18 @@ enum Field {
 }
 
 impl Field {
+    fn arrow(&self) -> Option<(&str, &str, Option<&str>)> {
+        match self {
+            Self::Arrow { from, to, edge } => Some((from, to, edge.as_deref())),
+            _ => None,
+        }
+    }
+
     fn label<'a>(&self, board: &'a Board) -> Result<Option<&'a str>, String> {
-        let Self::Arrow {
-            from,
-            to,
-            edge: Some(id),
-        } = self
-        else {
+        let Some((from, to, Some(id))) = self.arrow() else {
             return Ok(None);
         };
-        let edge = board.edge(id).filter(|e| e.from == *from && e.to == *to);
+        let edge = board.edge(id).filter(|e| e.from == from && e.to == to);
         Ok(Some(
             &edge.ok_or("The arrow is no longer on this canvas.")?.label,
         ))
@@ -274,6 +278,16 @@ impl State {
     }
 
     fn open_form(&mut self, field: Field, was: String) {
+        if let Some(key) = field.arrow()
+            && let Some(tab) = self.tab_mut()
+            && let Some(i) = tab
+                .labels
+                .iter()
+                .position(|form| form.field.arrow() == Some(key))
+        {
+            self.resume_label(i);
+            return;
+        }
         self.reset();
         let words = was.clone();
         self.mode = Mode::Form(Form {
@@ -282,6 +296,25 @@ impl State {
             was,
             focus: true,
         });
+    }
+
+    fn resume_label(&mut self, i: usize) {
+        self.reset();
+        let tab = self.tab_mut().unwrap();
+        let form = tab.labels.remove(i);
+        let error = form.field.label(&tab.board).err();
+        if let Some((from, _, id)) = form.field.arrow() {
+            tab.selection = match id {
+                Some(id) if error.is_none() => Some(Selection {
+                    id: id.to_owned(),
+                    mode: Selected::Arrow,
+                }),
+                None if tab.board.card(from).is_some() => Some(Selection::new(from.to_owned())),
+                _ => None,
+            };
+        }
+        self.error = error;
+        self.mode = Mode::Form(form);
     }
 
     pub(crate) fn property_reader(&mut self) -> Option<&mut crate::world::Reader> {
@@ -754,6 +787,30 @@ fn cancel(root: &mut SplatRoot) {
     state.resume();
 }
 
+fn escape(root: &mut SplatRoot) {
+    let state = &mut root.pages.canvas;
+    if let Mode::Form(form) = &state.mode
+        && form.field.arrow().is_some()
+        && form.words != form.was
+        && let Mode::Form(mut form) = std::mem::take(&mut state.mode)
+    {
+        form.focus = true;
+        state.tab_mut().unwrap().labels.push(form);
+    }
+    cancel(root);
+}
+
+pub(crate) fn takes_escape(root: &SplatRoot, window: &Window, cx: &gpui::App) -> bool {
+    matches!(
+        root.pages.canvas.mode,
+        Mode::Target
+            | Mode::Form(Form {
+                field: Field::Arrow { .. },
+                ..
+            })
+    ) && board_focus(root).is_some_and(|f| f.contains_focused(window, cx))
+}
+
 fn connect_mode(root: &SplatRoot) -> bool {
     matches!(root.pages.canvas.mode, Mode::Target)
 }
@@ -1155,7 +1212,10 @@ pub(super) fn render(
     let panel = panel
         .children(controls::footer(root, cx))
         .on_key_down(cx.listener(|root, event: &gpui::KeyDownEvent, _, cx| {
-            if event.keystroke.key == "escape" && !cx.has_active_drag() {
+            if event.keystroke.key == "escape"
+                && !cx.has_active_drag()
+                && !matches!(&root.pages.canvas.mode, Mode::Form(f) if f.field.arrow().is_none())
+            {
                 if root.pages.canvas.viewport().cancel_box() {
                     cx.stop_propagation();
                     cx.notify();
@@ -1172,7 +1232,7 @@ pub(super) fn render(
                     }
                     root.pages.canvas.select(None);
                 } else {
-                    cancel(root);
+                    escape(root);
                 }
                 cx.stop_propagation();
                 cx.notify();

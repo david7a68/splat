@@ -250,6 +250,11 @@ fn arrows_on_the_board() {
             if shell.size().width == px(1200.) {
                 let original = read(shell, BOARD);
                 shell.click_at(blank.center());
+                shell.expect_target("Remove arrow", "the blank arrow is selected");
+                assert!(
+                    probe::focused().is_some_and(|(at, _)| at == blank),
+                    "the blank arrow has the keyboard"
+                );
                 shell.press("shift-f10");
                 shell.expect_unclipped(Query::menu("Edit label"));
                 shell.press("escape delete delete");
@@ -270,8 +275,12 @@ fn arrows_on_the_board() {
                 shell.expect_unclipped("Save label");
                 shell.press("ctrl-escape shift-escape");
                 shell.expect_no_target("Canvas actions", "Escape clears the arrow selection");
+                shell.click(BACK);
                 shell.right_click(OUT);
-                shell.click(Query::menu("Edit label"));
+                shell.press("escape");
+                assert!(probe::focused().is_some_and(|(at, _)| Some(at) == probe::find(OUT)));
+                shell.press("enter ctrl-a ctrl-c");
+                shell.expect_clipboard("Owes money to", "the arrow whose menu closed owns Enter");
                 shell.press("escape tab");
                 assert!(!shell.shows_text("Lost the key to the customs house here"));
                 shell.press("space");
@@ -281,6 +290,22 @@ fn arrows_on_the_board() {
                 shell.press("escape escape");
                 assert_eq!(read(shell, BOARD), original);
                 let mut file: serde_json::Value = serde_json::from_str(&original).unwrap();
+                let card = shell.expect_unclipped("Canvas card Mara Venn");
+                for (choose, keep) in [("out", "back"), ("back", "out")] {
+                    // Just after the split both lines are in range. Hit the upper stroke.
+                    let at = point(card.right() + px(14.), card.center().y - px(2.));
+                    shell.click_at(at);
+                    shell.press("delete delete");
+                    let after = board(shell);
+                    assert!(
+                        after.edge(choose).is_none() && after.edge(keep).is_some(),
+                        "{choose}"
+                    );
+                    shell.press("ctrl-z");
+                    file["edges"].as_array_mut().unwrap().swap(0, 1);
+                    write(shell, BOARD, &file.to_string());
+                    shell.focus_window_again();
+                }
                 for i in 0..300 {
                     let id = format!("far{i}");
                     let far = json!({"id":id,"type":"text","text":"Far","x":3000+500*i,
@@ -304,6 +329,41 @@ fn arrows_on_the_board() {
                     board(shell).edges().len() == 308 && (1..32).contains(&checked),
                     "{checked} arrows examined"
                 );
+                file["edges"] = json!([{"id":"across","fromNode":"mara","toNode":"vote"}]);
+                write(shell, BOARD, &file.to_string());
+                shell.focus_window_again();
+                let middle = shell.expect_unclipped("Canvas card Fallow Reach").center();
+                shell.click_at(middle);
+                assert_eq!(
+                    selected(shell).as_deref(),
+                    Some("reach"),
+                    "the middle card is in front"
+                );
+                shell.press("escape");
+                file["nodes"].as_array_mut().unwrap().truncate(2);
+                file["edges"] = json!([{"id":"up","fromNode":"mara","toNode":"reach","fromSide":"top","toSide":"top","label":"Travels"}]);
+                write(shell, BOARD, &file.to_string());
+                shell.focus_window_again();
+                shell.click("Fit");
+                let top = shell.expect_unclipped("Canvas card Mara Venn").top();
+                let label = shell.expect_unclipped("Mara Venn → Fallow Reach, Travels");
+                assert!(label.bottom() < top, "Fit includes the saved outward sides");
+                shell.capture_step("world-canvas-arrows__outward");
+                file["nodes"].as_array_mut().unwrap().push(json!({"id":"more","type":"text","text":"Below","x":0,"y":900,"width":100,"height":100}));
+                write(shell, BOARD, &file.to_string());
+                shell.focus_window_again();
+                let gap = shell.expect_unclipped("Canvas area").center();
+                shell.drag(gap, gap - point(px(0.), px(60.)));
+                let moved = shell.expect_unclipped("Canvas card Mara Venn");
+                assert!(
+                    moved.top() < top - px(50.),
+                    "the path midpoint is above the board"
+                );
+                let at = point(moved.center().x + px(2.), moved.top() - px(32.));
+                shell.button_at(at, gpui::MouseButton::Right, Default::default());
+                shell.expect_target("Remove arrow", "the right press chose the visible stroke");
+                shell.expect_unclipped(Query::menu("Edit label"));
+                shell.press("escape");
             }
             count
         },
@@ -1182,10 +1242,30 @@ fn cards_and_arrows_by_key_and_menu() {
     assert_eq!(read(&mut shell, BOARD), original, "Delete edits the text");
     shell.press("ctrl-z escape");
     shell.click_through(&["Fallow Reach → Mara Venn, Lives here?", "Remove arrow"]);
-    assert_eq!(board(&mut shell).edges().len(), 1);
+    let remaining = board(&mut shell);
+    assert_eq!(remaining.edges().len(), 1);
+    assert_eq!(remaining.edges()[0].id, "trip");
     shell.click("Undo remove arrow");
     assert_eq!(read(&mut shell, BOARD), original);
+    shell.press("ctrl-k");
+    shell.click_through(&["Card Mara Venn", "Draw arrow"]);
+    assert!(probe::focused().is_some_and(|(at, _)| Some(at) == probe::find("Card Mara Venn")));
+    shell.press("escape");
+    shell.expect_unclipped("Draw arrow");
+    assert!(
+        shell.read_app(|app| app.lookup.drawn()),
+        "Escape leaves Lookup open"
+    );
+    shell.press("escape");
     shell.click_through(&["Card Iron Factors", "Draw arrow"]);
+    let origin = shell.expect_unclipped("Card Iron Factors").origin;
+    let gap = origin + point(px(284.), px(46.));
+    shell.drag(gap, gap - point(px(0.), px(40.)));
+    assert_eq!(
+        shell.expect_unclipped("Card Iron Factors").top(),
+        origin.y - px(40.)
+    );
+    shell.expect_unclipped("Choose target");
     shell.press("shift-escape");
     shell.expect_unclipped("Draw arrow");
     shell.click("Draw arrow");
@@ -1976,6 +2056,17 @@ fn an_arrow_label_is_never_written_over_an_outside_change() {
         shell.expect_no_target("Save label", "the form ends");
         assert_eq!(read(&mut shell, BOARD), original);
     }
+    for key in ["escape", "tab tab escape", "shift-escape"] {
+        shell.click_through(&[edit, "Edit label"]);
+        shell.replace_in("Arrow label (optional)", "In the morning");
+        shell.press(key);
+        shell.expect_unclipped("Resume label");
+        shell.click_through(&[edit, "Edit label"]);
+        shell.press("ctrl-a ctrl-c");
+        shell.expect_clipboard("In the morning", key);
+        shell.click("Cancel");
+        assert_eq!(read(&mut shell, BOARD), original);
+    }
     // The label changes outside while the DM types: Save shows it and keeps the DM's words.
     shell.click_through(&[edit, "Edit label"]);
     shell.replace_in("Arrow label (optional)", "Went home");
@@ -2001,6 +2092,10 @@ fn an_arrow_label_is_never_written_over_an_outside_change() {
     shell.expect_contains("The arrow is no longer on this canvas.");
     shell.press("ctrl-a ctrl-c");
     shell.expect_clipboard("Late", "the label survives a refresh");
+    shell.press("escape");
+    shell.click("Resume label");
+    shell.press("ctrl-a ctrl-c");
+    shell.expect_clipboard("Late", "the missing arrow keeps its words");
     shell.press("enter");
     shell.expect_contains("The arrow is no longer on this canvas.");
     shell.expect_target("Save label", "the DM's words stay in the form");
