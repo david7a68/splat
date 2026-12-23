@@ -3371,7 +3371,7 @@ row says whether the plan has it, its difficulty and its creatures. An encounter
 and gives the facts of the draft, as its row in the plan does. Two files with one name show the end of their folders
 first. In **Fight** a new name has **Create encounter**: it makes an encounter with only the party and adds its row,
 and the DM stays in the plan. Its first Undo takes out the row, and the next one the file. Redo puts them back in
-turn. **Scene** opens a field below the rows; Enter writes `- [ ] <words>` in the plan section and brings the line into view in the note.
+turn, and refuses with the name of the file when another one has the encounter's ID by then. **Scene** opens a field below the rows; Enter writes `- [ ] <words>` in the plan section and brings the line into view in the note.
 Unfinished words stay with their session. **Rest** asks when the rest is: **Later** adds a task to the plan,
 **Already taken** adds an event to the Timeline, and **Now** rests the party in play. The heading of **Now** says
 where that rest goes (`party_rest_goes`). **More to add** offers **Start Day N**, Travel or a Major event on the
