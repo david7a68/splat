@@ -324,6 +324,8 @@ pub struct ContentIndex {
     pub(crate) session_names: Arc<HashMap<String, String>>,
     words: matching::SearchIndex,
     link_words: std::sync::OnceLock<matching::LiteralIndex>,
+    /// The name and the aliases of each item, each on a line that starts with a line break.
+    name_words: matching::LiteralIndex,
     bodies: Arc<crate::body_search::Bodies>,
     world_words: matching::LiteralIndex,
     world_facets: imbl::Vector<creature_filter::Facets>,
@@ -414,18 +416,26 @@ impl Item {
             })
     }
 
-    /// How well the name or an alias fits the words, and the alias that fits best.
-    fn literal_name(&self, words: &str) -> Option<(u8, Option<&str>)> {
-        let title = matching::name_rank(&self.lower, words).map(|tier| (tier, None));
+    fn aliases(&self) -> Vec<&str> {
         let aliases = self.in_world().then(|| world::aliases(&self.entry));
-        let aliases = aliases.into_iter().flatten().filter_map(|alias| {
-            let tier = matching::name_rank(&alias.to_lowercase(), words)?;
-            Some((tier, Some(alias)))
-        });
-        title
-            .into_iter()
-            .chain(aliases)
-            .min_by_key(|(tier, _)| *tier)
+        aliases.unwrap_or_default()
+    }
+
+    /// How well the name or an alias fits, and the alias that fits best.
+    fn best_name<T: Ord>(&self, fit: impl Fn(&str) -> Option<T>) -> Option<(T, Option<&str>)> {
+        let title = fit(&self.lower).map(|best| (best, None));
+        let aliases = self.aliases().into_iter();
+        let aliases = aliases.filter_map(|alias| Some((fit(&alias.to_lowercase())?, Some(alias))));
+        let names = title.into_iter().chain(aliases);
+        names.min_by(|(a, _), (b, _)| a.cmp(b))
+    }
+
+    fn literal_name(&self, words: &str) -> Option<(u8, Option<&str>)> {
+        self.best_name(|name| matching::name_rank(name, words))
+    }
+
+    pub fn name_fit(&self, words: &str) -> Option<((u8, usize), Option<&str>)> {
+        self.best_name(|name| matching::name_fit(name, words))
     }
 
     pub fn name_match(&self, words: &str) -> Option<(u8, bool)> {
@@ -448,7 +458,7 @@ impl Item {
             None => typed.name_with_words(&self.lower, words),
         }
     }
-    fn in_world(&self) -> bool {
+    pub fn in_world(&self) -> bool {
         self.is_world_note() || self.entry.kind == "world"
     }
 
@@ -562,6 +572,19 @@ fn file_keys(path: &str) -> [String; 2] {
     let path = splat::content::links::fold(path.trim_end_matches(".md"));
     let stem = path.rsplit('/').next().unwrap_or(&path).to_owned();
     [stem, path]
+}
+
+/// The shortest end of a path that only it has among `all`.
+pub fn own_end<'a>(path: &'a str, all: &[&str]) -> Option<&'a str> {
+    let only = |end: &&str| {
+        let ends = |other: &&&str| {
+            let rest = other.strip_suffix(end);
+            rest.is_some_and(|rest| rest.is_empty() || rest.ends_with('/'))
+        };
+        !end.is_empty() && all.iter().filter(ends).count() == 1
+    };
+    let starts = path.rmatch_indices('/').map(|(slash, _)| slash + 1);
+    starts.chain([0]).map(|start| &path[start..]).find(only)
 }
 
 /// Content that Lookup has and that a copy can take: no owner’s manifest and no source archive.
@@ -736,6 +759,17 @@ fn search_words(item: &Item, add: &mut dyn FnMut(&str)) {
     }
     for (heading, _) in item.headings() {
         add(&heading.to_lowercase());
+    }
+}
+
+/// The names that a link can use. A transcript has none.
+fn name_words(item: &Item, add: &mut dyn FnMut(&str)) {
+    if item.note_role() == Some(Role::Transcript) {
+        return;
+    }
+    add(&format!("\n{}", item.lower));
+    for alias in item.aliases() {
+        add(&alias.to_lowercase());
     }
 }
 
@@ -1193,17 +1227,7 @@ impl ContentIndex {
         if !own(&at) || folders.len() < 2 {
             return None;
         }
-        let only = |end: &&str| {
-            let ends = |other: &&&str| {
-                let rest = other.strip_suffix(end);
-                rest.is_some_and(|rest| rest.is_empty() || rest.ends_with('/'))
-            };
-            !end.is_empty() && folders.iter().filter(ends).count() == 1
-        };
-        let here = folder(at);
-        let starts = here.rmatch_indices('/').map(|(slash, _)| slash + 1);
-        let mut ends = starts.chain([0]).map(|start| &here[start..]);
-        Some(ends.find(only).unwrap_or(path(at)))
+        Some(own_end(folder(at), &folders).unwrap_or(path(at)))
     }
     pub(crate) fn plain_properties(&self, path: &str) -> Option<&Arc<world::properties::Cached>> {
         let item = &self.items[self.position(world::note_id(path))?];

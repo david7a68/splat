@@ -3,6 +3,7 @@ use super::commands::{Command, previews, table_command};
 use super::links::{Open, Stage};
 use super::state::NoteState;
 use crate::gui::kit::{self, Button, Message, TextField, Tone, npc_card};
+use crate::gui::links::offers::BEST;
 use crate::gui::theme::{self, S, Type, XS, colors};
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, Entity, Pixels, Window, div, prelude::*, px,
@@ -192,7 +193,6 @@ fn hints(open: &Open, cx: &mut App) -> Vec<AnyElement> {
         _ => None,
     };
     let view = open.view.read(cx);
-    let (shown, found) = view.found.get();
     if !rows {
         let words = match (&open.stage, table) {
             (_, Some(Command::Table(Err(hint)))) => hint.to_owned(),
@@ -205,17 +205,14 @@ fn hints(open: &Open, cx: &mut App) -> Vec<AnyElement> {
         return vec![note(words).into_any_element()];
     }
     let mut hints = Vec::new();
-    if !matches!(open.stage, Stage::Command(_)) && !empty && !list.has_active(cx) {
-        hints.push(note("Use the arrow keys to choose a row.").into_any_element());
-    }
     if let Some(Command::Table(Ok(size))) = table
         && !empty
         && previews(size)
     {
         hints.push(grid(size).into_any_element());
     }
-    if found > shown && shown > 0 {
-        let words = format!("The best {shown} of {found}. Type more words to narrow them.");
+    if view.more.get() {
+        let words = format!("The best {BEST} show. Type more words to narrow them.");
         hints.push(note(words).into_any_element());
     }
     hints

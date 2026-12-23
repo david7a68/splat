@@ -223,7 +223,7 @@ impl Facts {
         Facts {
             kind,
             facts,
-            line: first_line(item),
+            line: shorten(&first_words(item)),
             ..Self::default()
         }
     }
@@ -281,7 +281,7 @@ pub(super) fn result_line(item: &Item) -> String {
     words.extend(facts.map(|(label, value)| format!("{label} {value}")));
     words.retain(|words| !words.is_empty());
     match words.is_empty() {
-        true => first_line(item),
+        true => shorten(&first_words(item)),
         false => words.join(" · "),
     }
 }
@@ -306,7 +306,7 @@ pub(super) fn line_under(item: &Item, heading: usize) -> Option<String> {
 }
 
 /// The first words of a session note or an event that the line of its facts does not say.
-pub(super) fn first_words(note: &super::Written) -> String {
+pub(super) fn written_line(note: &super::Written) -> String {
     let lines = lines(&note.text, &note.title, &Default::default());
     let mut lines = lines.iter().filter(|line| line.kind != Kind::Heading);
     lines
@@ -320,22 +320,21 @@ fn spell_line(description: &str) -> String {
     shorten(words.trim().lines().next().unwrap_or_default())
 }
 
-fn first_line(item: &Item) -> String {
+/// The first words of an entry that a reader sees.
+pub fn first_words(item: &Item) -> String {
     let summary = item.summary();
+    if !summary.is_empty() {
+        return summary.lines().next().unwrap_or_default().to_owned();
+    }
     let body = crate::body_search::visible_body(&item.entry);
-    let line = if summary.is_empty() {
-        body.lines()
-            .map(|line| line.trim().trim_end_matches('\\').trim())
-            .find(|line| {
-                !line.is_empty()
-                    && !line.starts_with(['#', '|', '>', '!', '<', '-', '*', '%', '`'])
-                    && !presentation::hidden_provenance_line(line)
-            })
-            .unwrap_or_default()
-    } else {
-        summary.lines().next().unwrap_or_default()
-    };
-    shorten(line)
+    let lines = body.lines();
+    let mut lines = lines.map(|line| line.trim().trim_end_matches('\\').trim());
+    let words = lines.find(|line| {
+        !line.is_empty()
+            && !line.starts_with(['#', '|', '>', '!', '<', '-', '*', '%', '`'])
+            && !presentation::hidden_provenance_line(line)
+    });
+    words.unwrap_or_default().to_owned()
 }
 
 fn shorten(line: &str) -> String {

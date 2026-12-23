@@ -3019,7 +3019,7 @@ fn the_note_makes_and_links_world_entries() {
     assert_eq!(note_words(&mut shell), "Met [[Cinder Wolf]]");
     // Two notes with one name: the link names the one that the DM chose.
     shell.type_text(" [[bran");
-    shell.click_starting("Bran · World note · Places/Bran.md");
+    shell.click_starting("Bran · Places");
     shell.press("ctrl-s");
     let saved = review_saved_body(&mut shell);
     assert_eq!(saved, "Met [[Cinder Wolf]] [[Places/Bran|Bran]]");

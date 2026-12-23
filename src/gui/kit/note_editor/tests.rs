@@ -1930,7 +1930,14 @@ fn the_link_picker() {
     for (before, typed, keys, after) in [
         ("Met ‸", "[[cinder wolf", "enter", "Met [[Cinder Wolf]]‸"),
         ("Met ‸", "[[dust", "enter", "Met [[Dust]]‸"),
-        ("Met ‸", "[[bran", "enter", "Met [[bran‸"),
+        ("Met ‸", "[[bran", "enter", "Met [[Folk/Bran|Bran]]‸"),
+        // The first row is active before a letter is typed: the link nearest before the caret.
+        (
+            "By [[Dust]] and [[Verori]] ‸, not [[Dust Hollow]]",
+            "[[",
+            "enter",
+            "By [[Dust]] and [[Verori]] [[Verori]]‸, not [[Dust Hollow]]",
+        ),
         (
             "Met ‸",
             "[[dust#road|the trail",
@@ -1974,23 +1981,19 @@ fn the_link_picker() {
             bench.expect(&typed);
         }
     }
+    bench.set("By [[Dust]] and [[Verori]] ‸, not [[Dust Hollow]]");
+    bench.type_text("[[");
+    bench.capture("note-editor__16-notes-of-tonight__1200x800");
     // Two notes of one name say their folders, and the arrows choose.
     bench.set("Met ‸");
     bench.type_text("[[bran");
     bench.capture("note-editor__05-link-picker__1200x800");
     let names = kit::probe::names();
-    for folder in ["Folk/Bran.md", "Places/Bran.md"] {
-        assert!(
-            names.iter().any(|name| name.ends_with(folder)),
-            "{folder} in {names:?}"
-        );
+    for row in ["Bran · Folk", "Bran · Places"] {
+        assert!(names.iter().any(|name| name == row), "{row} in {names:?}");
     }
-    bench.press("down down enter");
-    let words = bench.words();
-    assert!(
-        ["Met [[Folk/Bran|Bran]]", "Met [[Places/Bran|Bran]]"].contains(&&*words),
-        "{words}"
-    );
+    bench.press("down enter");
+    bench.expect("Met [[Places/Bran|Bran]]‸");
     // Ctrl+K, or `[[` typed over words: the selected words are the link's label. Over a link,
     // Ctrl+K changes the target only.
     for (before, search, after) in [
