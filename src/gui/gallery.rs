@@ -344,6 +344,10 @@ fn controls<V: Host>(
         kit::Button::primary("g-blocked", "Connect")
             .blocked(Some("Paste your sign-in cookie first."))
             .on_click(press(cx, "Connect")),
+        kit::Button::secondary("g-effect", "Enter room")
+            .suffix(Some("+10"))
+            .hint("Elapsed race time +10")
+            .on_click(press(cx, "Enter room")),
     ]);
     let field = |label: &'static str, width, control: AnyElement| {
         div()

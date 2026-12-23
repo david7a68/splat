@@ -430,9 +430,6 @@ impl Sessions {
         });
         let mut items = Vec::new();
         let mut show = |range, content| items.push(NotePreview { range, content });
-        if start > 0 && start < body.len() {
-            show(0..start, PreviewContent::Header);
-        }
         let previous = self.previews.embeds.as_ref();
         let previous = previous.filter(|(seen, _)| *seen == embed_key);
         let mut embeds = HashMap::new();
@@ -680,7 +677,6 @@ mod tests {
                 let words = match &preview.content {
                     PreviewContent::Warning(words) => format!("{words}\n"),
                     PreviewContent::Embed { label, words, .. } => format!("{label}\n{words}\n"),
-                    _ => String::new(),
                 };
                 shown.replace_range(preview.range.clone(), &words);
             }

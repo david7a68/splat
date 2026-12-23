@@ -421,7 +421,7 @@ pub(crate) fn open(
 pub(crate) const PIN: &str = "Pin…";
 pub(crate) const PIN_NAME: &str = "Pin to DM screen";
 
-fn pin_control(element: impl Into<ElementId>) -> kit::Button {
+pub(crate) fn pin_control(element: impl Into<ElementId>) -> kit::Button {
     kit::Button::quiet(element, PIN)
         .icon(icons::PIN)
         .density(Density::Read)
@@ -440,7 +440,7 @@ pub(crate) fn section_pins(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) ->
         root,
         root.app.lookup.current_id()?,
         None,
-        "lookup-world-pin",
+        pin_control("lookup-world-pin").flush(),
         cx,
     )?;
     let hint = format!("Pin “{}” to the DM screen", section.heading);
@@ -487,7 +487,7 @@ pub(crate) fn pin_button(
     root: &SplatRoot,
     id: uuid::Uuid,
     waits: Option<gpui::SharedString>,
-    element: impl Into<ElementId>,
+    button: kit::Button,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let (file, blocked) = pins(root, id)?;
@@ -496,7 +496,7 @@ pub(crate) fn pin_button(
     let name = index.items[index.position(id)?].entry.name.clone();
     let target = file.clone();
     let free = blocked.is_none();
-    let button = pin_control(element)
+    let button = button
         .blocked(blocked)
         .on_click(cx.listener(move |root, _, window, cx| pin_file(root, &target, window, cx)));
     let button = div().id(("drag-pin", id.as_u128() as u64)).child(button);

@@ -261,6 +261,7 @@ pub fn layer(shown: Shown, over: Option<Bounds<Pixels>>, editable: bool) -> AnyE
 fn card_box(shown: Shown, widest: Pixels, tallest: Pixels, editable: bool) -> gpui::Div {
     let c = colors();
     let small = |words: String| super::text(Type::Small, c.text, words);
+    // The way to repair a link that opens nothing.
     let edit = editable.then(|| super::secondary_text("Right-click for Edit label"));
     let base = super::v_flex()
         .relative()
@@ -306,8 +307,7 @@ fn card_box(shown: Shown, widest: Pixels, tallest: Pixels, editable: bool) -> gp
                 spell,
                 Some(above.into_any_element()),
                 false,
-            ))
-            .children(edit);
+            ));
         let content = super::scroll_column("spell-card-scroll", content).fit();
         let card = short
             .max_w(widest)
@@ -337,5 +337,4 @@ fn card_box(shown: Shown, widest: Pixels, tallest: Pixels, editable: bool) -> gp
         .child(kind)
         .children(lines.map(small))
         .children((!facts.line.is_empty()).then_some(last))
-        .children(edit)
 }

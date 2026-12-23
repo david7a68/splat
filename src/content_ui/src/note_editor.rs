@@ -490,6 +490,8 @@ pub struct NoteModel {
     split: Split,
     open: Option<Open>,
     part: Option<Part>,
+    /// The end of the title lines that the page shows in its own head. Only Source has them.
+    header: usize,
     revision: Revision,
     last_change: Option<Change>,
     since: Since,
@@ -516,6 +518,18 @@ impl NoteModel {
         });
         self.find_part();
         self
+    }
+
+    pub fn header(&self) -> usize {
+        self.header
+    }
+
+    /// The formatted note starts below the header, at a line of its own. With no line there, the
+    /// header shows.
+    fn header_end(&self) -> usize {
+        let below = self.source[..self.header].ends_with('\n');
+        let hidden = below && !self.source_view && self.part.is_none();
+        if hidden { self.header } else { 0 }
     }
 
     fn find_part(&mut self) {
@@ -643,10 +657,47 @@ impl NoteModel {
     pub fn at_mark(&self) -> bool {
         let caret = self.selection().filter(|now| now.range().is_empty());
         !self.source_view
+            && self.fresh_line().is_none()
             && caret.is_some_and(|caret| {
                 let mark = self.owner(caret.head.0).mark.as_ref();
-                mark.is_some_and(|mark| mark.end == caret.head.0)
+                mark.is_some_and(|mark| self.one_place(mark.end, caret.head.0))
             })
+    }
+
+    /// The caret is at the first letter of a heading, a quote or an item whose mark is hidden:
+    /// Backspace takes the mark. The heading that makes the part keeps its mark.
+    pub fn takes_mark(&self) -> bool {
+        let Some(now) = self.selection() else {
+            return false;
+        };
+        let at = now.head.0;
+        let block = self.owner(at);
+        let part = self.part.as_ref().filter(|part| {
+            let start = part.range.start;
+            matches!(part.rule, PartRule::ToTheEnd(_)) && start > 0 && start == block.text.start
+        });
+        let makes_part = part.is_some() && matches!(block.kind, BlockKind::Heading(_));
+        let formatted = !self.source_view && self.active_cell().is_none();
+        let line = &self.source[line_start(&self.source, at)..at];
+        // A letter that shows before the caret is no mark, but the kind of a callout is one.
+        let hidden = self.one_place(floor_boundary(&self.source, at.saturating_sub(1)), at);
+        let first = hidden || line.contains("[!");
+        self.at_mark()
+            || (formatted
+                && first
+                && now.range().is_empty()
+                && self.fresh_line().is_none()
+                && !makes_part
+                && markdown_keys::mark_ends(&self.source, at)
+                    .into_iter()
+                    .any(|end| self.one_place(end, at)))
+    }
+
+    /// Only hidden marks stand between the two bytes: the caret has one place on the page for both.
+    fn one_place(&self, a: usize, b: usize) -> bool {
+        let place = |seat: Seat, at| self.shown(seat.clip(Selection::caret(at)).head);
+        let seat = self.seat();
+        a == b || seat.is_some_and(|seat| place(seat, a) == place(seat, b))
     }
 
     /// The empty line that the last edit put the caret on: the next words go there.
@@ -715,6 +766,20 @@ impl NoteModel {
         self.stop_waiting();
         self.projection.take();
         self.split = split(&self.source, self.managed);
+        self.header = floor_boundary(&self.source, self.header);
+        let segments = &mut self.split.segments;
+        let on = owner(segments, self.header);
+        let blank = segments[on].kind == BlockKind::Blank && self.part.is_none();
+        // The empty lines below the header are a block of their own.
+        if blank && segments[on].text.start < self.header {
+            let below = Segment {
+                text: self.header..segments[on].text.end,
+                style_start: self.header,
+                ..segments[on].clone()
+            };
+            segments[on].text.end = self.header - 1;
+            segments.insert(on + 1, below);
+        }
         self.find_part();
         self.revision += 1;
         self.last_change = None;
@@ -845,7 +910,7 @@ impl NoteModel {
     }
 
     fn in_words(&self, at: usize) -> usize {
-        let at = floor_boundary(&self.source, at);
+        let at = floor_boundary(&self.source, at).max(self.header_end());
         at.min(self.owner(at).text.end)
     }
 
@@ -906,7 +971,7 @@ impl NoteModel {
 
     fn resettle(&mut self) {
         if let Some(selection) = self.selection() {
-            self.go(selection);
+            self.go(selection.map(|at| self.in_words(at)));
         }
     }
 
@@ -949,7 +1014,7 @@ impl NoteModel {
     }
 
     pub fn window(&self) -> Window {
-        let mut shown = 0..self.source.len();
+        let mut shown = self.header_end()..self.source.len();
         if let Some(part) = &self.part {
             shown = part.range.clone();
             let bounded = matches!(part.rule, PartRule::Bounded(_));
@@ -1015,9 +1080,9 @@ impl NoteModel {
     }
 
     /// Take the draft's words. A note at rest opens only for a selection that a change states.
-    pub fn follow(&mut self, words: &str, changes: &[(Change, Option<Placement>)]) {
+    pub fn follow(&mut self, words: &str, header: usize, changes: &[(Change, Option<Placement>)]) {
         let words = normalise_line_endings(words);
-        let same = words == self.source;
+        let same = words == self.source && header == self.header;
         let cells = self.uses_cells();
         let mut own = self.selection();
         let mut after = own;
@@ -1034,6 +1099,7 @@ impl NoteModel {
             self.last_change = None;
         } else {
             self.source = words.into_owned();
+            self.header = header;
             self.resplit();
             self.last_change = match changes {
                 [(only, _)] => Some(*only),
@@ -1139,7 +1205,7 @@ impl NoteModel {
     pub fn markdown_key(&mut self, key: markdown_keys::MarkdownKey) -> Option<Option<Edit>> {
         use markdown_keys::MarkdownKey::{Emphasis, Nest, Strong, Unlist, Unmark, Unnest};
         let mut proposal = self.markdown_proposal(key);
-        if key == Unmark && proposal.is_none() {
+        if key == Unmark && proposal.is_none() && self.at_mark() {
             proposal = self.markdown_proposal(Unlist);
         }
         let caret = self.selection()?.range().is_empty();

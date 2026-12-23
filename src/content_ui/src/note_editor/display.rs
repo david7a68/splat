@@ -536,16 +536,16 @@ impl NoteModel {
 
     /// The first words `added` at the end `at` of an empty line under a list, a quote or a table: a
     /// blank line parts them, so that they are the paragraph that the DM sees. A line that can
-    /// still become a mark waits. An indented line goes on with the block.
+    /// still become a mark waits. An indented line goes on with an item.
     fn parted(&self, at: usize, added: &str, caret: usize) -> Option<Edit> {
         let (start, end) = (line_start(&self.source, at), line_end(&self.source, at));
         let had = &self.source[start..at];
         let line = format!("{had}{added}");
         if self.source_view
             || self.since == Since::LineBreak
-            || at < end
+            || !self.source[at..end].trim().is_empty()
             || start == 0
-            || line.starts_with([' ', '\t', '\n'])
+            || line.starts_with('\n')
             || !opens_mark(had)
             || opens_mark(&line)
         {
@@ -555,10 +555,12 @@ impl NoteModel {
         words.insert_str(at, added);
         let parts = segments_with(&words, self.managed);
         let own = &parts[owner(&parts, start)];
-        let inside = own.kind == BlockKind::Item
-            || (own.kind == BlockKind::Table && !line.starts_with('|'))
-            || own.style_start < own.text.start
-            || words[own.text.clone()].trim_start().starts_with('>');
+        let item = own.kind == BlockKind::Item || own.style_start < own.text.start;
+        let first = line.trim_start_matches([' ', '\t']);
+        let quote = words[own.text.clone()].trim_start().starts_with('>');
+        let inside = (item && first == line)
+            || (own.kind == BlockKind::Table && !first.starts_with('|'))
+            || (quote && !first.starts_with('>'));
         if !inside || own.text.start >= start {
             return None;
         }

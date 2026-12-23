@@ -11,9 +11,8 @@ use crate::gui::theme::{
 };
 use gpui::{
     AnyElement, App, Bounds, ContentMask, Display, Div, Element, ElementId, EntityId,
-    FlexDirection, GlobalElementId, InspectorElementId, IntoElement, LayoutId, MouseButton,
-    ParentElement, Pixels, SharedString, Style, Styled, StyledText, TextRun, Window, div, point,
-    prelude::*, px,
+    FlexDirection, GlobalElementId, InspectorElementId, IntoElement, LayoutId, ParentElement,
+    Pixels, SharedString, Style, Styled, StyledText, TextRun, Window, div, point, prelude::*, px,
 };
 use splat_content_ui::note_editor::table::{Cell, Delete, Insert, Table as Grid};
 use std::cell::RefCell;
@@ -38,11 +37,6 @@ pub(crate) struct Editor {
     pub act: Act,
 }
 
-pub(crate) fn menu_id(owner: Owner, cell: Cell) -> ElementId {
-    let Cell { table, row, column } = cell;
-    SharedString::from(format!("table-{owner:?}-{table}-{row}-{column}")).into()
-}
-
 const INSERTIONS: [(Insert, &str, &str); 4] = [
     (Insert::Above, "up", "Insert row above"),
     (Insert::Below, "down", "Insert row below"),
@@ -61,7 +55,6 @@ pub(crate) fn cell_menu(
     editor: &Editor,
     rectangular: bool,
     columns: usize,
-    separate: bool,
 ) -> menu::LayerMenu {
     let item = |label: &'static str, action: fn(Insert, Delete) -> Action, how, delete| {
         let act = editor.act.clone();
@@ -72,7 +65,7 @@ pub(crate) fn cell_menu(
         let item = item(label, |how, _| Action::Insert(how), how, Delete::Row)
             .key(kit::Chord::CtrlAlt(key).words())
             .blocked(how.blocked(cell, rectangular));
-        layer = layer.item(match separate && how == Insert::Above {
+        layer = layer.item(match how == Insert::Above {
             true => item.rule_before().heading_before("Table"),
             false => item,
         });
@@ -168,6 +161,8 @@ pub(super) struct Laid {
     heights: Vec<Pixels>,
     pub scrolls: bool,
     slot: Pixels,
+    /// The table has no headings, so its first row is the one after them.
+    headless: bool,
 }
 
 fn role(row: usize) -> Type {
@@ -253,8 +248,9 @@ pub(super) fn lay_out(
     } else {
         let share = ((room - floors) / (total - floors).max(px(1.0))).max(0.0);
         let shrunk = natural.iter().zip(&floor);
+        // The layout draws whole pixels. A width between two of them can cut a line that fits here.
         shrunk
-            .map(|(natural, floor)| *floor + (*natural - *floor) * share)
+            .map(|(natural, floor)| (*floor + (*natural - *floor) * share).floor())
             .collect()
     };
     let mut slot = px(0.0);
@@ -277,6 +273,9 @@ pub(super) fn lay_out(
     };
     let heights = (0..table.rows.len()).map(height).collect();
     let width = sum(&widths) + gaps;
+    let headless = !edit
+        && table.rolls.is_none()
+        && (0..count).all(|column| table.text(0, column).trim().is_empty());
     Laid {
         grid,
         width,
@@ -284,6 +283,7 @@ pub(super) fn lay_out(
         heights,
         scrolls: width > available,
         slot,
+        headless,
     }
 }
 
@@ -326,11 +326,6 @@ pub(super) fn draw(
             && let Some(bytes) = grid.words(grid.cell(row, position))
         {
             let cell = grid.cell(row, position);
-            let id = menu_id(editor.owner, cell);
-            let popup = menu::is_open(&id, window, cx).then(|| {
-                let layer = menu::LayerMenu::new(id.clone());
-                cell_menu(layer, cell, editor, rectangular, grid.columns(), false)
-            });
             let ruled = position > 0 && !(position == 1 && laid.scrolls);
             let rule = div().absolute().top_0().bottom_0().left(-TABLE_GAP / 2.0);
             let root = flex_row()
@@ -343,11 +338,6 @@ pub(super) fn draw(
                 .items_center()
                 .ty(role(row))
                 .text_color(c.text)
-                .on_mouse_down(MouseButton::Right, move |_, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    menu::open_popup(id.clone(), window, cx);
-                })
                 .when(ruled, |root| {
                     root.child(rule.w(HAIRLINE_WIDTH).bg(c.hairline))
                 });
@@ -387,8 +377,7 @@ pub(super) fn draw(
                 .when(position == 0, |root| root.child(insert(Insert::Below)))
                 .when(row == 0 && rectangular, |root| {
                     root.child(insert(Insert::Right))
-                })
-                .children(popup.map(|popup| div().absolute().bottom_0().w_full().child(popup)));
+                });
         }
         let index = row * table.columns + position;
         let label = select::Label::new(words.clone(), styled, Some((at, index)));
@@ -457,15 +446,18 @@ pub(super) fn draw(
             .border_color(c.hairline)
             .children(matched(row).then(|| draw.grounds.under(c.selected, Pixels::ZERO)))
     };
-    let rows = 0..table.rows.len();
+    let rows = usize::from(laid.headless)..table.rows.len();
     // The scroll bar has its own room below the last row.
     let when = |on: bool, size: Pixels| if on { size } else { px(0.0) };
     let bar = when(laid.scrolls, SCROLL_BAR_WIDTH + XS);
     let body = if laid.scrolls {
         let room = bar + when(editing.is_some(), MIN_TARGET);
         let mut half = |columns: Range<usize>| {
-            let header = row(0, columns.clone()).into_any_element();
-            let rows = rows.clone().skip(1).map(|at| row(at, columns.clone()));
+            let header = match laid.headless {
+                true => div().into_any_element(),
+                false => row(0, columns.clone()).into_any_element(),
+            };
+            let rows = (1..rows.end).map(|at| row(at, columns.clone()));
             let rows = v_flex()
                 .children(rows.collect::<Vec<_>>())
                 .into_any_element();

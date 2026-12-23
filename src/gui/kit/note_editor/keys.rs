@@ -61,8 +61,7 @@ pub(super) enum Key {
     Tab(bool),
 }
 
-pub(super) const KEEPS_MARK: &str =
-    "This list mark must stay. Other lines would change without it.";
+pub(super) const KEEPS_MARK: &str = "This mark must stay. Other lines would change without it.";
 pub(super) const KEEPS_LEVEL: &str =
     "This item must stay at its level. Other lines would change with it.";
 
@@ -75,7 +74,7 @@ impl Ed<'_, '_> {
         self.last_click = None;
         self.hint = None;
         let escaped = std::mem::take(&mut self.escape_armed);
-        let goal = self.goal.take();
+        let (goal, turned) = (self.goal.take(), self.turned.take());
         let key = match key {
             Key::Markdown(MarkdownKey::Enter) if self.composing() => Key::Native,
             Key::Markdown(_) if self.composing() => return true,
@@ -96,15 +95,7 @@ impl Ed<'_, '_> {
             return true;
         }
         match key {
-            Key::Menu => {
-                if self.context_menu(None) {
-                    return true;
-                }
-                let Some(cell) = cell else { return false };
-                let owner = (self.cx.entity_id(), self.model.revision());
-                menu::open_popup(table::menu_id(owner, cell), self.window, self.cx);
-                true
-            }
+            Key::Menu => self.context_menu(None),
             Key::Table(how) => {
                 let Some(cell) = cell else { return false };
                 self.table_action(Some(cell), table::Action::Insert(how));
@@ -124,7 +115,7 @@ impl Ed<'_, '_> {
             }
             Key::Edge(toward, reach, over) => self.dm(|model| edge(model, toward, reach, over)),
             Key::Backspace(reach) => {
-                if self.dm(|model| model.at_mark()) {
+                if self.dm(|model| model.takes_mark()) {
                     // The letters of a hidden mark never go one by one.
                     self.markdown_key(MarkdownKey::Unmark);
                     return true;
@@ -167,12 +158,24 @@ impl Ed<'_, '_> {
                 true
             }
             Key::Page(toward) => {
-                let line = Type::Prose.line_px();
-                let step = (self.scroll.bounds().size.height - line).max(line);
+                let (line, column) = (Type::Prose.line_px(), self.scroll.bounds());
+                let step = (column.size.height - line).max(line);
                 let (at, lowest) = (self.scroll.offset(), -self.scroll.max_offset().y);
                 let step = if toward == Toward::Start { step } else { -step };
                 let y = (at.y + step).clamp(lowest, px(0.));
                 self.scroll.set_offset(point(at.x, y));
+                let caret = self.visible_caret(self.cx).map(|caret| caret.center());
+                let from = turned.and_then(|at| self.model.read(&at).copied());
+                let from = from.or(caret).unwrap_or(column.center());
+                let now = self.model.stamp(self.model.selection());
+                let goal = goal.filter(|goal| goal.at == now);
+                // At an end of the note the caret goes the part of the way that the page cannot.
+                let to = from.y + (y - at.y) - step;
+                let to = to
+                    .min(column.bottom() - line / 2.)
+                    .max(column.top() + line / 2.);
+                let to = point(goal.map_or(from.x, |goal| goal.x), to);
+                self.turned = Some(self.model.stamp(to));
                 self.cx.notify();
                 true
             }
@@ -211,15 +214,13 @@ impl Ed<'_, '_> {
                 true
             }
             Key::Markdown(MarkdownKey::Enter) if cell.is_some() => {
-                let took = self.dm(|model| model.move_cell(Move::Enter));
-                if took && self.model.active_cell() == cell {
-                    self.say_at_caret("Ctrl+Alt+Down adds a row.");
-                }
-                took
+                self.next_cell(Move::Enter);
+                true
             }
             Key::Markdown(key) => self.markdown_key(key) || key != MarkdownKey::Enter,
             Key::Tab(_) if escaped || self.picker.open.is_some() => false,
-            Key::Tab(back) if cell.is_some() => self.dm(|model| model.move_cell(Move::Tab(back))),
+            Key::Tab(true) if cell.is_some() => self.dm(|model| model.move_cell(Move::Tab(true))),
+            Key::Tab(_) if cell.is_some() => self.next_cell(Move::Tab(false)),
             Key::Tab(back) => {
                 let item = self.dm(|model| model.in_list_item());
                 if item && back {
@@ -291,6 +292,16 @@ impl Ed<'_, '_> {
         self.table_action(self.now_cell(cell).filter(|_| same), action);
     }
 
+    /// Tab or Enter in a cell. `false`: the table cannot get a row.
+    fn next_cell(&mut self, how: Move) -> bool {
+        if self.dm(|model| model.move_cell(how)) {
+            return true;
+        }
+        let edit = self.dm(|model| model.end_row(how));
+        self.cx.notify();
+        self.edited(edit)
+    }
+
     fn table_action(&mut self, cell: Option<Cell>, action: table::Action) {
         use table::Action::{Delete, Fallback, Insert, Source};
         let mut blocked = None;
@@ -358,13 +369,18 @@ impl Ed<'_, '_> {
         }
     }
 
-    pub(super) fn edit_match(&mut self, drawn: &Stamped<()>, at: usize) -> bool {
+    pub(super) fn edit_match(&mut self, drawn: &Stamped<()>, found: Range<usize>) -> bool {
         let moved = self.dm(|model| {
-            let found = model.read(drawn).is_some() && model.window().holds(at);
-            if found {
-                model.jump_to(at);
+            let holds = model.read(drawn).is_some() && model.window().holds(found.start);
+            if holds {
+                model.jump_to(found.start);
+                let cell = model.active_cell();
+                model.set_selection(model.select(found, false));
+                if cell.is_some() {
+                    model.resume_cell();
+                }
             }
-            found
+            holds
         });
         if moved {
             self.keyboard_to_note();

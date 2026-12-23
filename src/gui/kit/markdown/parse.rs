@@ -341,6 +341,8 @@ pub(crate) struct Inputs<'a> {
     pub index: Option<&'a crate::lookup::ContentIndex>,
     pub from: Option<&'a crate::lookup::NoteFile>,
     pub source: Source,
+    /// The words before it do not show.
+    pub start: usize,
     pub art: Option<Art<'a>>,
     pub managed: Option<Managed>,
     /// Draw each `##` heading as a section's. `true`: the first one stands at the page's top.
@@ -461,7 +463,7 @@ pub(super) fn prepare(note: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     let Blocks { blocks, sources } = match inputs.source {
         Source::Literal => literal::blocks(out, note, lines, inputs.managed),
         Source::Visual => {
-            let filled = fill_source_lines(out, note, lines, inputs.managed);
+            let filled = fill_source_lines(out, note, lines, inputs);
             let mut out = with_previews(filled, note, inputs.previews);
             page::space(&mut out.blocks, &out.sources, inputs.writing);
             out
@@ -1348,14 +1350,11 @@ impl Reader<'_> {
     }
 }
 
-/// Give every source line a block, by the note editor's segments.
-fn fill_source_lines(
-    prepared: Blocks,
-    note: &str,
-    lines: &Lines,
-    managed: Option<Managed>,
-) -> Blocks {
-    let segments = segments_with(note, managed);
+/// Give every source line a block, by the note editor's segments. The empty lines from the first line
+/// that shows are a block of their own, as in the editor.
+fn fill_source_lines(prepared: Blocks, note: &str, lines: &Lines, inputs: &Inputs) -> Blocks {
+    let segments = segments_with(note, inputs.managed);
+    let top = lines.line(inputs.start);
     let mut segment_of = Vec::with_capacity(lines.len());
     for segment in &segments {
         segment_of.resize(lines.line(segment.text.end) + 1, segment);
@@ -1366,7 +1365,10 @@ fn fill_source_lines(
         while *covered < end {
             let first = *covered;
             let segment = segment_of[first];
-            let same = |line: &usize| segment_of[*line].text.start == segment.text.start;
+            let same = |line: &usize| {
+                let own = segment_of[*line].text.start == segment.text.start;
+                own && (*line == first || *line != top)
+            };
             *covered += (first..end).take_while(same).count();
             let block = match segment.kind {
                 BlockKind::Blank => Block::Blank(Type::Prose.line_px() * (*covered - first) as f32),
