@@ -2471,7 +2471,8 @@ heading. Then
 - **Remove from fight.** The row goes with its effects, and Undo brings all of it back. The Log keeps its lines,
   and an effect that it gave to another row stays. Refuse it only for a thing that would be lost: a number,
   words or a sheet change that waits for the row (`Run::still_waits`). The reason names the thing and what ends
-  it: `Apply or clear 7 damage for Wolf 3 first.`
+  it: `Apply or clear 7 damage for Wolf 3 first.` The turn goes only to a row that can take one, so the fight also
+  keeps the last one that can. The keyboard goes to the next row.
 
 **Setup.** Each row has the name, `Roll` for an NPC, the initiative field, the two arrows for a tie, the place,
 `Here` and the menu on one line. The second line gives the tag, side, HP, AC, PP and states, and `Shared roll`
