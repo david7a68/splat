@@ -215,6 +215,24 @@ fn body(words: &str) -> impl FnOnce(&mut NoteBody) -> Option<()> {
 }
 
 #[test]
+fn a_side_key_takes_precedence_over_another_sides_label() {
+    let mut desk = Desk::arena();
+    let key = desk.keys()[0].clone();
+    desk.page.set_hostility(Table::Roster, "Watch", true);
+    desk.page.set_hostility(Table::Roster, "watch", false);
+    desk.page.set_side(&key, "watch");
+    desk.saves();
+    desk.read();
+    desk.open(ARENA);
+    let row = desk.page.row(&key).unwrap();
+    assert_eq!(
+        row.side, "watch",
+        "the exact key survives a save and a read"
+    );
+    assert_eq!(desk.page.hostility(Table::Roster, &row.side), Some(false));
+}
+
+#[test]
 fn a_save_keeps_every_word_that_splat_does_not_own() {
     let path = "Encounter Groups/Patrol.md";
     let mut desk = Desk::patrol();
@@ -340,6 +358,8 @@ fn a_save_keeps_every_word_that_splat_does_not_own() {
     let first = desk.keys()[0].clone();
     desk.draft().name = "Pit".into();
     desk.page.set_count(&first, &Ok(3));
+    desk.page.set_side(&first, "Watch");
+    desk.page.set_hostility(Table::Roster, "Watch", false);
     desk.saves();
     let saved = desk.text(ARENA);
     assert!(saved.contains(TAGGED) && saved.contains("Kept by hand."));
@@ -352,6 +372,8 @@ fn a_save_keeps_every_word_that_splat_does_not_own() {
     assert_eq!((desk.draft().id, desk.draft().name.as_str()), (id, "Pit"));
     assert_eq!(***desk.draft(), form, "what was saved reads back the same");
     assert_eq!(desk.keys()[0], first);
+    assert_eq!(desk.page.row(&first).unwrap().side, "Watch");
+    assert_eq!(desk.page.hostility(Table::Roster, "Watch"), Some(false));
 
     // New notes replace the old ones and nothing else.
     let key = desk.draft().key;
@@ -398,7 +420,11 @@ fn a_save_keeps_every_word_that_splat_does_not_own() {
     desk.page.disk_choice(id, true);
     let draft = desk.draft();
     assert_eq!(
-        (draft.rows[0].number(), draft.loot.as_slice(), draft.dirty()),
+        (
+            draft.rows[0].number(),
+            draft.loot.as_slice(),
+            draft.dirty(None)
+        ),
         (4, ["A ruby".to_owned()].as_slice(), false),
         "the editor keeps the outside count and loot"
     );
@@ -407,6 +433,66 @@ fn a_save_keeps_every_word_that_splat_does_not_own() {
             && draft.more.limits["rounds"].as_u64() == Some(12)
             && desk.text(ARENA).contains("splat_rounds: 12"),
         "Keep in Ready keeps the outside round limit"
+    );
+
+    // A linked player's unfinished HP goes dormant when sync comes back on.
+    // Saving notes must leave even a handwritten label in the roster alone.
+    let mut desk = Desk::arena();
+    desk.active.dndbeyond_campaign_id = Some("42".into());
+    let link = map("{provider: dndbeyond, campaign_id: '42', character_id: '17'}");
+    let sheet = content::formats::patch_model(
+        &desk.text("Scout.md"),
+        &[("splat_external", Some(link.into()))],
+    )
+    .unwrap();
+    desk.write("Scout.md", &sheet);
+    desk.page.change_campaign(Some(desk.active.clone()));
+    desk.read();
+    desk.open(ARENA);
+    let scout = desk.keys()[0].clone();
+    desk.page.set_side(&scout, "party");
+    desk.page.set_starting(&scout, "hp", Some(&Ok(9)));
+    desk.draft().notes.loaded("Old words.");
+    desk.saves();
+    let labeled = desk
+        .text(ARENA)
+        .replace("Guard]]", "The king's spy]]")
+        .replace(r"[[Scout\|Scout]]", "[[Scout]]");
+    assert!(labeled.contains("The king's spy") && labeled.contains("[[Scout]]"));
+    desk.write(ARENA, &labeled);
+    desk.read();
+    desk.open(ARENA);
+    assert!(desk.page.starting(&scout).is_none());
+    desk.page.type_in(&scout, ROLL, Some("coins".into()));
+    desk.page.keep_rolls(None);
+    desk.draft().more.combat_sync = false;
+    assert_eq!(desk.page.starting(&scout).unwrap()[0].value, Some(9));
+    desk.page
+        .set_starting(&scout, "hp", Some(&Err("9-".into())));
+    desk.draft().more.combat_sync = true;
+    desk.page.take_rolls();
+    desk.draft().notes.loaded("New words.");
+    desk.saves();
+    assert_eq!(
+        desk.text(ARENA),
+        labeled.replace("Old words.", "New words.")
+    );
+    assert_eq!(desk.page.typed(&scout, ROLL), Some("coins"));
+
+    // Changing the player's value rewrites the table, but the Guard's line is still the DM's.
+    desk.draft().more.combat_sync = false;
+    desk.page.set_starting(&scout, "hp", Some(&Ok(8)));
+    desk.page
+        .set_starting(&scout, "hp", Some(&Err("8-".into())));
+    desk.draft().more.combat_sync = true;
+    desk.saves();
+    let saved = desk.text(ARENA);
+    let scout = saved.lines().find(|line| line.contains("[[Scout")).unwrap();
+    assert!(scout.contains(r"[[Scout\|Scout]]") && scout.contains("Start HP 8"));
+    let guard = |line: &&str| line.contains("[[Guard");
+    assert_eq!(
+        saved.lines().find(guard).unwrap(),
+        labeled.lines().find(guard).unwrap()
     );
 }
 
@@ -641,7 +727,7 @@ fn the_file_and_draft_supply_the_parts_the_dm_chose() {
                     edit(&mut expected, here, true);
                 }
             } else {
-                if desk.draft().dirty() {
+                if desk.draft().dirty(None) {
                     expected = desk.draft().doc.clone();
                 }
                 desk.read();
@@ -1303,6 +1389,23 @@ fn undo_puts_back_only_what_its_act_left() {
     desk.page.set_count(&copy, &Err("3d".into()));
     assert!(desk.undo("Undo add Guard").is_some());
     assert_eq!(desk.page.typed(&copy, "count"), Some("3d"));
+
+    // A slot can contain the separator between a row key and its field.
+    let mut desk = Desk::arena();
+    desk.draft().rows[0].key = "guard".into();
+    desk.draft().rows[1].key = "guard:captain".into();
+    desk.page
+        .type_in("guard:captain", "effect", Some("A silver mark".into()));
+    desk.page.remove_row("guard");
+    assert_eq!(
+        desk.page.typed("guard:captain", "effect"),
+        Some("A silver mark")
+    );
+    assert_eq!(desk.undo("Undo remove Scout"), None);
+    assert_eq!(
+        desk.page.typed("guard:captain", "effect"),
+        Some("A silver mark")
+    );
 
     // Undo of a discard brings back a removal. A roll made in between stays off the other row.
     let mut desk = Desk::arena();
@@ -2310,6 +2413,14 @@ fn a_saved_fight_opens_beside_the_draft_and_history_writes_nothing() {
     let runs = desk.runs();
     assert_eq!(runs.len(), 2, "{runs:?}");
     assert!(runs[1].contains("Duplicate identity:"), "{runs:?}");
+    for (row, file) in runs.iter().zip([&path, &copy]) {
+        let short = file.strip_prefix(&active.path).unwrap().display();
+        assert!(
+            row.contains(&format!("Duplicate identity: {short} · ")),
+            "{row}"
+        );
+        assert_eq!(row.matches(".json").count(), 1, "{row}");
+    }
     let run = desk.page.run_mut().unwrap();
     run.apply(Command::End("Won".into())).unwrap();
     // The end is not on disk yet: another fight does not take its place.
