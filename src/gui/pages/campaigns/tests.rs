@@ -699,17 +699,13 @@ fn packages_review_and_apply() {
     shell.press("ctrl-s");
     shell.expect_campaign_content();
     recheck(&mut shell);
-    let earlier = shell.update_app(|app| {
-        let event = app.timeline.add(crate::timeline::Kind::Day, None);
-        app.timeline
-            .record_added(&event, None, &app.encounters.saved_runs());
-        event
-    });
+    let earlier = shell.add_day_to_undo();
     shell.click("Apply 1 change");
     checked(&mut shell);
     std::fs::write(active.path.join(OLD), "Outside edit").unwrap();
-    shell.press("ctrl-z");
+    shell.undo_hidden_write(&earlier, "Campaign → Packages");
     checked(&mut shell);
+    shell.expect_campaign_content();
     shell.expect_contains("Undo did not work");
     shell.press("ctrl-z ctrl-z");
     assert!(

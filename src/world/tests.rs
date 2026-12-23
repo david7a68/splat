@@ -140,6 +140,11 @@ impl Desk {
             .map_or(Ok(()), |act| Err(act.refused.clone().unwrap()))
     }
 
+    fn key(&mut self, redo: bool) -> Option<String> {
+        let id = self.reader.acts.next(redo).unwrap().id;
+        design::acts::undo(&mut self.reader, |reader| &mut reader.acts, id)
+    }
+
     fn undo_file(&mut self) -> Result<(), String> {
         let act = self
             .files
@@ -294,10 +299,7 @@ fn every_write_keeps_the_words_of_others_and_undo_gives_back_the_exact_bytes() {
         let later = desk.read(HOB) + added;
         desk.put(HOB, &later);
         for (redo, expected) in [(false, back + added), (true, later)] {
-            let ticket = desk.reader.acts.next(redo).unwrap().0;
-            let why =
-                design::acts::travel(&mut desk.reader, |reader| &mut reader.acts, ticket, true);
-            assert_eq!(why, None, "{name}");
+            assert_eq!(desk.key(redo), None, "{name}");
             assert_eq!(desk.read(HOB), expected, "{name}");
         }
 
@@ -343,14 +345,7 @@ fn a_change_belongs_to_its_campaign_and_the_last_one_has_the_undo_button() {
     // A sync changes the same property that an older step would replace.
     let changed = first.replace("missing", "wounded");
     desk.put(HOB, &changed);
-    let travel = |desk: &mut Desk| {
-        let id = desk.reader.acts.next(false).unwrap().0;
-        design::acts::travel(&mut desk.reader, |reader| &mut reader.acts, id, true)
-    };
-    // Undo the button press, then take back the place change again.
-    travel(&mut desk);
-    travel(&mut desk);
-    assert!(travel(&mut desk).unwrap().contains(HOB));
+    assert!(desk.key(false).unwrap().contains(HOB));
     assert_eq!(desk.read(HOB), changed);
 
     WRITES[1].1(&mut desk);
@@ -361,6 +356,121 @@ fn a_change_belongs_to_its_campaign_and_the_last_one_has_the_undo_button() {
     (desk.reader).follow_index(Some(&other), Some(&index), false);
     assert_eq!(desk.undo().unwrap_err(), "No Undo.");
     assert_eq!((copy.read(HOB), desk.read(HOB)), (written.clone(), written));
+}
+
+#[test]
+fn later_words_meet_a_note_step_in_either_direction() {
+    use InlineField::{Occupation, Status};
+    use Later::*;
+    #[derive(Clone, Copy, Debug)]
+    enum Later {
+        Typing,
+        Lookup(InlineField),
+        Outside,
+        Overlap,
+        Move,
+        Duplicate,
+        Replace,
+        Delete,
+    }
+    const OTHER: &str = "NPCs/Old Hob.md";
+    for later in [
+        Typing,
+        Lookup(Occupation),
+        Outside,
+        Overlap,
+        Move,
+        Duplicate,
+        Replace,
+        Delete,
+        Lookup(Status),
+    ] {
+        for redo in [false, true] {
+            let mut desk = Desk::hob(&[]);
+            WRITES[0].1(&mut desk);
+            let written = desk.read(HOB);
+            assert!(written.contains("missing"));
+            if redo {
+                assert_eq!(desk.key(false), None);
+            }
+            let (now, back) = if redo {
+                (hob(), written)
+            } else {
+                (written, hob())
+            };
+            desk.load();
+            let mut lookup = desk.lookup();
+            let path = desk.dir.path().join(HOB);
+            let expected = match later {
+                Typing => {
+                    let body = edit::editor_body(&desk.item(HOB).entry.body, "Hob");
+                    desk.type_text(HOB, &format!("{body}At the gate.\n"));
+                    Some(back + "At the gate.\n")
+                }
+                Lookup(field) => {
+                    lookup.press_change(field.key());
+                    lookup.set_field_text(field, "wounded");
+                    desk.reader.texts().set_drafts(lookup.draft_uses());
+                    (field != Status).then_some(back)
+                }
+                Outside => {
+                    desk.put(HOB, &now.replace("calm", "angry"));
+                    Some(back.replace("calm", "angry"))
+                }
+                Overlap => {
+                    desk.put(
+                        HOB,
+                        &now.replace(if redo { "alive" } else { "missing" }, "wounded"),
+                    );
+                    None
+                }
+                Move | Duplicate | Delete => {
+                    if !matches!(later, Delete) {
+                        desk.put(OTHER, &now);
+                    }
+                    if !matches!(later, Duplicate) {
+                        fs::remove_file(&path).unwrap();
+                    }
+                    desk.load();
+                    None
+                }
+                Replace => {
+                    desk.put(
+                        HOB,
+                        &now.replace(
+                            &Uuid::from_u128(1).to_string(),
+                            &Uuid::from_u128(2).to_string(),
+                        ),
+                    );
+                    None
+                }
+            };
+            let disk = || fs::read_to_string(&path).ok();
+            let before = disk();
+            let why = desk.key(redo);
+            match expected {
+                Some(words) => {
+                    assert_eq!(why, None, "{later:?}, redo {redo}");
+                    assert_eq!(desk.read(HOB), words);
+                }
+                None => {
+                    assert!(
+                        why.is_some_and(|why| why.contains(HOB)),
+                        "{later:?}, redo {redo}"
+                    );
+                    assert_eq!(disk(), before);
+                }
+            }
+            if matches!(later, Move | Duplicate) {
+                assert_eq!(desk.read(OTHER), now);
+            }
+            if let Lookup(field) = later {
+                assert_eq!(lookup.field_words(field), Some("wounded"));
+                lookup.save_field(field);
+                assert!(desk.read(HOB).contains("wounded"));
+            }
+        }
+    }
 }
 
 #[test]
@@ -398,28 +508,6 @@ fn a_field_and_a_file_that_disagree_wait_for_the_dm() {
         desk.hold();
         desk.undo().unwrap();
         assert_eq!(desk.read(HOB), with("asleep"));
-    }
-
-    // A pending edit in Lookup protects that property, even after an unrelated paragraph.
-    for field in [status, InlineField::Occupation] {
-        let mut desk = Desk::hob(&[]);
-        WRITES[0].1(&mut desk);
-        let written = desk.read(HOB) + "At the gates.\n";
-        desk.put(HOB, &written);
-        desk.load();
-        let mut lookup = desk.lookup();
-        lookup.press_change(field.key());
-        lookup.set_field_text(field, "wounded");
-        desk.reader.texts().set_drafts(lookup.draft_uses());
-        if field == status {
-            assert!(desk.undo().unwrap_err().contains("Status"));
-            assert_eq!(desk.read(HOB), written);
-        } else {
-            desk.undo().unwrap();
-            assert_eq!(desk.read(HOB), hob() + "At the gates.\n");
-        }
-        lookup.save_field(field);
-        assert!(desk.read(HOB).contains("wounded"));
     }
 
     // An open field with no words of the DM takes the value of the file, also after an Undo.

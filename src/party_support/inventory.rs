@@ -577,6 +577,9 @@ impl Inventory {
         let undo = format!("Undo set {}", item.name);
         self.acts
             .swap_at(id, item.id, change.done(), undo, move |inv| {
+                if inv.error.is_some() {
+                    return Err(REFRESH.into());
+                }
                 let (from, to) = if inv.acts.wait(id) {
                     (left, item.quantity)
                 } else {
@@ -674,13 +677,26 @@ impl Reader {
             };
             self.inventory.accept(reply);
         }
-        let blocked = self.inventory_blocked().is_some();
+        let blocked = self.counts_blocked();
         let inventory = &mut self.inventory;
-        let counts = &mut inventory.counts;
-        counts.retain(|_, count| count.left != count.from.quantity);
+        inventory
+            .counts
+            .retain(|_, count| count.left != count.from.quantity);
+        // A refresh can fail while a count waits to go, even after leaving Party.
+        if let Some(why) = blocked {
+            for (_, count) in std::mem::take(&mut inventory.counts) {
+                inventory.refuse(
+                    &Change::Leave(count.from, count.left),
+                    count.ticket,
+                    why.into(),
+                );
+            }
+        }
         // The presses of one moment are one change.
-        let mut counts = counts.values();
-        let ready = counts.find(|count| !blocked && count.at.elapsed().as_millis() >= 500);
+        let ready = inventory
+            .counts
+            .values()
+            .find(|count| count.at.elapsed().as_millis() >= 500);
         if let Some(count) = ready {
             let change = Change::Leave(count.from.clone(), count.left);
             let ticket = count.ticket;
@@ -824,6 +840,13 @@ mod fixture {
     }
 
     impl Inventory {
+        pub fn hold_refresh(&mut self) -> impl FnOnce() + use<> {
+            let (tx, rx) = mpsc::channel();
+            assert!(self.pending.is_none());
+            self.pending = Some((Request::Refresh, rx));
+            move || tx.send(Err("Lost connection.".into())).unwrap()
+        }
+
         pub fn simulate_containers(&mut self, names: &[&str], loose_scrolls: usize) {
             let mut shop = Shop::new(names);
             let mut bag = shop.catalog[0].clone();
@@ -1027,7 +1050,7 @@ mod tests {
         let refused = reader.inventory.acts.of(rope.id).unwrap();
         assert!(refused.id == ticket && refused.refused.is_some());
         assert_eq!(held(&reader), [4, 9]);
-        assert_ne!(reader.inventory.acts.next(false).unwrap().0, ticket);
+        assert_ne!(reader.inventory.acts.next(false).unwrap().id, ticket);
     }
 
     #[test]

@@ -62,7 +62,7 @@ pub fn guarded<'a, W: ?Sized + 'static>(
         };
         let mut message = Message::new(tone, words);
         if let Some(label) = &act.undo {
-            let (verb, label) = if act.redoing() {
+            let (verb, label) = if !act.applied() {
                 ("Redo", label.replacen("Undo", "Redo", 1))
             } else {
                 ("Undo", label.clone())
@@ -77,7 +77,7 @@ pub fn guarded<'a, W: ?Sized + 'static>(
                 }
             });
             let button = super::undo_button(button, press)
-                .when(act.redoing(), |button| button.icon(icons::REDO));
+                .when(!act.applied(), |button| button.icon(icons::REDO));
             message = message.action(button.blocked(blocked));
         }
         for (label, run) in act.offers.clone() {

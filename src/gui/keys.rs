@@ -22,7 +22,7 @@ kit::key_table::actions! {
     pub(crate) AppKey, APP_KEYS {
         Keys [Chord::Plain("f1")] => "Show or hide these keys",
         Lookup [Chord::Ctrl("k")] =>
-            "Open or focus Lookup. Press again to close the panel. The Lookup tile stays open. \
+            "Search in Lookup, from every place. Escape closes the panel. \
              In a note, link selected words or change a link",
         Notes [Chord::Ctrl("j")] =>
             "Open or close Notes. On Session, go to What happened in the current session. Alt+Left goes back",

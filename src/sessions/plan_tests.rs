@@ -249,8 +249,8 @@ fn undo_follows_a_moved_note_and_not_a_copy() {
         page.it.follow_left();
         if copy {
             let saved = fs::read(&moved).unwrap();
-            let ticket = page.it.acts.next(false).unwrap().0;
-            let why = acts::travel(&mut page.it, |it| &mut it.acts, ticket, true);
+            let ticket = page.it.acts.next(false).unwrap().id;
+            let why = acts::undo(&mut page.it, |it| &mut it.acts, ticket);
             assert!(why.unwrap().contains("Two files"));
             assert_eq!(fs::read(&moved).unwrap(), saved);
             assert_eq!(fs::read(page.dir.path().join("S.md")).unwrap(), saved);

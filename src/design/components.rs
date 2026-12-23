@@ -182,19 +182,6 @@ impl ResultOrder {
     pub fn latest() -> Self {
         LATEST.get()
     }
-
-    /// Undo takes the newest applied step. Redo takes the oldest step taken back.
-    pub fn pick<T>(
-        steps: impl Iterator<Item = T>,
-        redo: bool,
-        id: impl Fn(&T) -> Self,
-    ) -> Option<T> {
-        if redo {
-            steps.min_by_key(id)
-        } else {
-            steps.max_by_key(id)
-        }
-    }
 }
 
 pub const RELOAD_DRAFT: &str = "Use disk version";

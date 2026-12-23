@@ -14,6 +14,31 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 impl Shell {
+    pub(crate) fn add_day_to_undo(&mut self) -> String {
+        self.update_app(|app| {
+            let event = app.timeline.add(crate::timeline::Kind::Day, None);
+            app.timeline
+                .record_added(&event, None, &app.encounters.saved_runs());
+            event
+        })
+    }
+
+    #[track_caller]
+    pub(crate) fn undo_hidden_write(&mut self, event: &str, page: &str) {
+        let back = self.page();
+        self.click("id:nav-Timeline");
+        self.press("ctrl-z");
+        self.expect_contains(&format!("{page} · "));
+        self.expect_contains("Press again to undo.");
+        assert_eq!(self.page(), Page::Timeline);
+        assert!(self.read_app(
+            |app| !app.campaign_content.applying() && !app.party.reader.inventory.writing()
+        ));
+        self.press("ctrl-z");
+        assert_eq!(self.page(), back);
+        assert!(self.read_app(|app| app.timeline.position(event).is_some()));
+    }
+
     pub(crate) fn expect_primary(&mut self, label: &str) {
         self.settle();
         let primaries: Vec<_> = kit::probe::names()
@@ -482,8 +507,11 @@ fn the_global_keys_open_and_close_panels() {
     let form = |shell: &mut Shell| shell.read_app(|app| app.library.form);
     shell.press("ctrl-k ctrl-n");
     assert!(form(&mut shell) == crate::library::Form::Closed);
-    shell.press("ctrl-k ctrl-n");
+    shell.press("escape ctrl-n");
     assert!(form(&mut shell) == crate::library::Form::Entry);
+    shell.press("ctrl-k escape");
+    let kept = form(&mut shell) == crate::library::Form::Entry;
+    assert!(kept && !shell.lookup_open(), "Escape beside a form");
     shell.click("Session");
     shell.press("ctrl-n");
     shell.expect_unclipped("Session title");

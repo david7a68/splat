@@ -1290,7 +1290,7 @@ fn world_writing_survives_detours() {
     for (keys, words) in [
         ("alt-right alt-left", " One."),
         ("ctrl-k escape", " Two."),
-        ("ctrl-k ctrl-k", " Three."),
+        ("ctrl-k ctrl-k escape", " Three."),
         ("ctrl-n escape", " Four."),
         ("ctrl-alt-4 ctrl-alt-5", " Five."),
     ] {
@@ -2504,7 +2504,7 @@ fn world_status_survives_a_crash_while_the_body_saves() {
     assert!(watching.contains("Watching"));
     shell.click("Undo change to Status");
     assert_eq!(read_note(&file), saved);
-    shell.press("ctrl-z");
+    shell.press("ctrl-shift-z");
     assert_eq!(read_note(&file), watching);
     shell.press("ctrl-z");
     assert_eq!(read_note(&file), saved);

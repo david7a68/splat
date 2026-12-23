@@ -1,6 +1,9 @@
 use super::Button;
 use crate::Page::{self, *};
-use crate::design::{Acts, ResultOrder, acts::travel};
+use crate::design::{
+    Acts, ResultOrder,
+    acts::{Choice, undo},
+};
 use crate::gui::{SplatRoot, keys, pages};
 use crate::sessions::page::{RewardRow, event_key, road_key};
 use crate::{CampaignTab, SettingsTab};
@@ -15,6 +18,7 @@ pub fn undo_button(button: Button, press: impl Fn(&mut Window, &mut App) + 'stat
 #[derive(Clone, Copy)]
 enum Site {
     On(Page),
+    Inventory,
     Lookup,
     Trackers,
     History,
@@ -32,12 +36,6 @@ enum Site {
     CampaignList,
 }
 use Site::*;
-
-struct Choice {
-    id: ResultOrder,
-    label: String,
-    owner: String,
-}
 
 impl Site {
     fn location(self, root: &mut SplatRoot, step: &Choice) -> (&'static str, bool) {
@@ -124,6 +122,7 @@ impl Site {
                 Settings.name(),
                 app.page == Settings && app.settings_tab == SettingsTab::Recording,
             ),
+            Inventory => (Party.name(), app.page == Party),
             On(page) => (page.name(), app.page == page),
             Lookup => ("Lookup", app.lookup.drawn() && !app.lookup.on_trackers()),
             WorldNote => (
@@ -187,6 +186,9 @@ impl Site {
                     && app.encounters.made_rule().is_some_and(|act| act.id == id);
                 (Campaign.name(), campaign(tab) || made)
             }
+            InCampaign(CampaignTab::Packages) => {
+                ("Campaign → Packages", campaign(CampaignTab::Packages))
+            }
             InCampaign(tab) => (Campaign.name(), campaign(tab)),
             DraftReview => ("Discarded drafts", false),
         }
@@ -201,26 +203,14 @@ enum Command {
 impl Command {
     fn visit<W: ?Sized>(&mut self, owner: &mut W, store: fn(&mut W) -> &mut Acts<W>) {
         match self {
-            Self::Find(redo, found) => {
-                *found = store(owner).next(*redo).map(|(id, label, owner)| Choice {
-                    id,
-                    label: label.into(),
-                    owner: owner.into(),
-                });
-            }
-            Self::Take(id, why) => *why = travel(owner, store, *id, true),
+            Self::Find(redo, found) => *found = store(owner).next(*redo),
+            Self::Take(id, why) => *why = undo(owner, store, *id),
         }
     }
 
     fn fight(&mut self, run: &mut crate::encounter_run::Run) {
         match self {
-            Self::Find(redo, found) => {
-                *found = run.next_action(*redo).map(|(id, label)| Choice {
-                    id,
-                    label: label.into(),
-                    owner: String::new(),
-                });
-            }
+            Self::Find(redo, found) => *found = run.next_action(*redo),
             Self::Take(id, why) => *why = run.take_action(*id),
         }
     }
@@ -260,7 +250,7 @@ stores! { |r, q|
     },
     On(Party) => q.visit(&mut r.app.party, |s| &mut s.acts),
     On(Party) => q.visit(&mut r.app.party.by_hand, |s| &mut s.acts),
-    On(Party) => q.visit(&mut r.app.party.reader.inventory, |s| &mut s.acts),
+    Inventory => q.visit(&mut r.app.party.reader.inventory, |s| &mut s.acts),
     On(Library) => q.visit(&mut r.app as &mut crate::library::World, |s| &mut s.library().0.acts),
     On(Library) => q.visit(r, |s| &mut s.pages.library.added),
     CampaignList => q.visit(&mut r.app.campaigns, |s| &mut s.acts),
@@ -307,11 +297,16 @@ impl SplatRoot {
         }
         super::menu::close_open_popup(window, cx);
         let prior = self.undo.armed.take();
-        self.undo.notice = self.step(redo, prior);
+        self.undo.notice = self.step(redo, prior, cx);
         cx.notify();
     }
 
-    fn step(&mut self, redo: bool, prior: Option<(ResultOrder, bool)>) -> Option<String> {
+    fn step(
+        &mut self,
+        redo: bool,
+        prior: Option<(ResultOrder, bool)>,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
         let fight = self.app.page == Run
             && self
                 .app
@@ -334,18 +329,23 @@ impl SplatRoot {
             };
             Some((step, *site, *visit))
         });
-        let next = ResultOrder::pick(entries, redo, |e| e.0.id);
+        let next = entries.max_by_key(|e| e.0.order);
         let verb = if redo { "redo" } else { "undo" };
         let Some((step, site, visit)) = next else {
             return Some(format!("Nothing more to {verb}."));
         };
         let (where_, here) = site.location(self, &step);
-        let Choice { id, label, .. } = step;
+        let id = step.id;
         if !here && prior != Some((id, redo)) {
             self.undo.armed = Some((id, redo));
-            return Some(format!("{where_} · {label} Press again to {verb}."));
+            return Some(format!("{where_} · {} Press again to {verb}.", step.label));
         }
         match site {
+            // A delayed write shows its answer beside the action.
+            Inventory if !here => self.show_page(Party, cx),
+            InCampaign(CampaignTab::Packages) if !here && step.owner == "apply" => {
+                self.app.open_campaign(CampaignTab::Packages)
+            }
             CampaignList => {
                 if let Some(reason) = pages::settings::campaign_list::list_lock(self) {
                     return Some(reason.into());
@@ -368,6 +368,6 @@ impl SplatRoot {
             unreachable!()
         };
         // A visible owner already shows the reason beside its retry button.
-        why.filter(|_| !here)
+        why.filter(|_| !site.location(self, &step).1)
     }
 }

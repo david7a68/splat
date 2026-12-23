@@ -745,8 +745,8 @@ impl Splat {
         });
     }
 
-    fn toggle_lookup(&mut self) {
-        self.in_lookup(lookup::Lookup::toggle);
+    fn search_lookup(&mut self) {
+        self.in_lookup(lookup::Lookup::take_keyboard);
     }
 
     fn in_lookup<T>(&mut self, show: impl FnOnce(&mut lookup::Lookup) -> T) {

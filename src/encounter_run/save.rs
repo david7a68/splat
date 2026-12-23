@@ -127,8 +127,8 @@ impl Run {
     fn saved(&mut self) {
         (self.unsaved, self.copy_failure) = (false, None);
         // A file refusal blocks the key only until the fight can write again.
-        for step in self.steps.iter_mut().chain(&mut self.undone) {
-            step.refused = false;
+        for step in &mut self.steps {
+            step.refused = None;
         }
     }
 
@@ -156,8 +156,11 @@ impl Run {
     /// What the file does not hold, with the newest acts, for a question that can lose them.
     pub fn unsaved_acts(&self) -> String {
         let logged = self.storage.as_ref().map_or(0, |file| file.logged);
-        let lost = self.steps.iter().filter(|step| step.log.0 >= logged);
-        let lost: Vec<_> = lost.rev().map(|step| step.label.as_str()).collect();
+        let lost = self
+            .steps
+            .iter()
+            .filter(|step| step.applied() && step.log.0 >= logged);
+        let lost: Vec<_> = lost.rev().map(|step| step.words.as_str()).collect();
         let more = lost.len().saturating_sub(3);
         let more = (more > 0).then(|| format!("{more} more"));
         let named = lost.iter().take(3).map(|label| (*label).to_owned());
@@ -188,7 +191,7 @@ impl Run {
 
     pub fn changed(&mut self) {
         self.unsaved = true;
-        for step in self.steps.iter_mut().chain(&mut self.undone) {
+        for step in &mut self.steps {
             step.file = None;
         }
     }
@@ -295,12 +298,19 @@ impl Run {
         file.bytes().cloned()
     }
 
-    pub(super) fn push_step(&mut self, step: Step) {
+    pub(super) fn push_step(&mut self, label: String, step: Step) {
+        self.steps.retain(RunStep::applied);
         if self.steps.len() == UNDO_LIMIT {
             self.steps.remove(0);
         }
+        let undo = format!("Undo: {label}");
+        self.steps
+            .push(RunStep::new(ResultOrder::step(), label, Some(undo), step));
+        self.count_change();
+    }
+
+    fn count_change(&mut self) {
         self.added.clear();
-        self.steps.push(step);
         self.dm_steps += 1;
         self.count_step();
     }
@@ -312,76 +322,59 @@ impl Run {
         });
     }
 
-    pub fn strip_undo(&self) -> Option<ResultOrder> {
-        let step = self.steps.last()?;
-        (self.state.phase == Phase::Running && step.label == NEXT_STEP).then_some(step.id)
+    pub(super) fn next_step(&self, redo: bool) -> Option<&RunStep> {
+        RunStep::next(self.steps.iter(), redo)
     }
 
-    pub fn next_action(&self, redo: bool) -> Option<(ResultOrder, &str)> {
-        let steps = [self.steps.last(), self.undone.last()];
-        let keys = steps
-            .into_iter()
-            .flatten()
-            .filter(|s| !s.refused)
-            .filter_map(|step| Some((step.position.key(step.id, redo)?, step.label.as_str())));
-        ResultOrder::pick(keys, redo, |s| s.0)
+    pub fn strip_undo(&self) -> Option<ResultOrder> {
+        let step = self.next_step(false)?;
+        (self.state.phase == Phase::Running && step.words == NEXT_STEP).then_some(step.id)
+    }
+
+    pub fn next_action(&self, redo: bool) -> Option<crate::design::acts::Choice> {
+        // Older fight deltas depend on this one. Its button can retry a refused write.
+        self.next_step(redo)
+            .filter(|s| s.refused.is_none())
+            .map(|s| s.choice(""))
     }
 
     pub fn take_action(&mut self, id: ResultOrder) -> Option<String> {
-        let forward = self
-            .undone
-            .last()
-            .is_some_and(|s| s.id == id || s.position.owns(id));
-        self.error = self.travel(forward, Some(id)).err();
+        self.error = self.travel(id).err();
         self.error.clone()
     }
 
     pub fn undo(&mut self) {
-        if let Some(step) = self.steps.last() {
-            self.error = self.travel(false, Some(step.id)).err();
-        }
-    }
-
-    pub fn undo_button(&mut self) {
-        if let Some(step) = self.steps.last() {
-            let newest = step.id == ResultOrder::latest();
-            self.error = self.travel(false, newest.then_some(step.id)).err();
+        if let Some(step) = self.next_step(false) {
+            self.take_action(step.id);
         }
     }
 
     pub fn redo(&mut self) {
-        if let Some(step) = self.undone.last().filter(|s| s.position.live()) {
-            let key = step.position.key(step.id, false).unwrap_or(step.id);
-            self.error = self.travel(true, Some(key)).err();
+        if let Some(step) = self.next_step(true) {
+            self.take_action(step.id);
         }
     }
 
-    fn history(&mut self, forward: bool) -> &mut Vec<Step> {
-        if forward {
-            &mut self.undone
-        } else {
-            &mut self.steps
-        }
-    }
-
-    pub(super) fn travel(&mut self, forward: bool, key: Option<ResultOrder>) -> Result<(), String> {
-        self.undone.retain(|step| step.position.live());
-        let mut step = self
-            .history(forward)
-            .pop()
+    pub(super) fn travel(&mut self, id: ResultOrder) -> Result<(), String> {
+        let at = self
+            .steps
+            .iter()
+            .position(|s| s.id == id)
             .ok_or("That fight step is no longer available.")?;
+        let mut step = self.steps.remove(at);
+        let forward = !step.applied();
         let mut state = self.state.clone();
         step.travel(&mut state, forward);
         let file = self.file_now();
         let act = if forward { "redone" } else { "undone" };
         if let Err(why) = self.write_state(&state, step.file.clone()) {
-            let why = format!("“{}” was not {act}. {why}", step.label);
-            step.refused = true;
-            self.history(forward).push(step);
+            let why = format!("“{}” was not {act}. {why}", step.words);
+            step.refused = Some(why.clone());
+            self.steps.insert(at, step);
             return Err(why);
         }
-        step.refused = false;
-        step.position.moved(key);
+        step.moved();
+        step.file = file;
         self.unsaved = self.storage.is_none();
         // A number stays with its row: the row can go, and Setup can choose another one.
         if state.phase != Phase::Running || state.participants.len() < self.rows().len() {
@@ -389,34 +382,28 @@ impl Run {
         }
         let was = self.install(state);
         let started = was != Phase::Running && self.state.phase == Phase::Running;
-        let turn = step.label == NEXT_STEP;
-        let there = Step { file, ..step };
+        let turn = step.words == NEXT_STEP;
         self.notice = None;
         self.dock.offer = None;
         self.waiting = None;
-        self.travel_numbers(&there, forward);
+        self.travel_numbers(&step, forward);
+        self.count_change();
         if forward {
-            let cast = there.cast.as_ref().map(|cast| cast.number);
-            self.push_step(there);
-            if let Some(applied) = cast {
-                self.end_cast(applied);
+            if let Some(cast) = &step.cast {
+                self.end_cast(cast.number);
             }
         } else {
-            self.dm_steps += 1;
-            self.count_step();
-            self.added.clear();
-            let cast = there.cast.clone();
-            if there.label == END_STEP {
-                self.undone.clear();
-            } else {
-                self.undone.push(there);
-            }
             if started {
                 self.page.show(Panel::Reference);
             }
-            if let Some(cast) = cast {
+            if let Some(cast) = step.cast.clone() {
                 self.resume_cast(cast);
             }
+        }
+        if !forward && step.words == END_STEP {
+            self.steps.retain(RunStep::applied);
+        } else {
+            self.steps.insert(at, step);
         }
         self.forget_removed_participants();
         let untouched = self.page.follows_turn
@@ -464,23 +451,22 @@ impl Run {
     }
 
     pub fn step_count(&self) -> usize {
-        self.steps.len()
+        self.steps.iter().filter(|step| step.applied()).count()
     }
 
     pub fn last_step(&self) -> Option<&str> {
-        self.steps.last().map(|step| step.label.as_str())
+        self.next_step(false).map(|step| step.words.as_str())
     }
 
     pub fn undo_label(&self) -> String {
-        match self.last_step() {
-            Some(label) => format!("Undo: {label}"),
-            None => "Undo".to_owned(),
-        }
+        self.next_step(false)
+            .and_then(|step| step.undo.clone())
+            .unwrap_or_else(|| "Undo".into())
     }
 
     pub fn redo_label(&self) -> Option<String> {
-        let step = self.undone.last().filter(|s| s.position.live())?;
-        Some(format!("Redo: {}", step.label))
+        self.next_step(true)
+            .map(|step| format!("Redo: {}", step.words))
     }
 
     pub fn undo_continues(&self) -> bool {

@@ -197,11 +197,6 @@ impl Shell {
     }
 
     #[track_caller]
-    fn expect_entry(&mut self, name: &str, why: &str) {
-        assert_eq!(self.lookup_entry_name().as_deref(), Some(name), "{why}");
-    }
-
-    #[track_caller]
     fn expect_lookup(&mut self, place: crate::lookup::Place, why: &str) {
         assert_eq!(self.read_app(|app| app.lookup.place()), place, "{why}");
     }

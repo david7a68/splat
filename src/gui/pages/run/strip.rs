@@ -101,7 +101,7 @@ pub(crate) fn render_strip(
             .hint(label);
         let press = super::on_run_plain(cx, move |run| {
             if run.strip_undo() == Some(id) {
-                run.undo_button();
+                run.undo();
             }
         });
         kit::undo_button(button, press)

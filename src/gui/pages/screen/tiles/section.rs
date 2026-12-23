@@ -573,15 +573,9 @@ fn tick_scene(
     let edit = Edit::task(act.at(), !act.done());
     let answer = NoteDraft::Session(session).edited(root, now.revision, edit, cx)?;
     if answer.now.revision != now.revision {
-        let line = now
-            .words
-            .get(..act.at())?
-            .bytes()
-            .filter(|&c| c == b'\n')
-            .count();
-        let before = now.words.lines().nth(line)?;
-        let after = answer.now.words.lines().nth(line)?;
-        root.app.sessions.ticked_scene(session, line, before, after);
+        root.app
+            .sessions
+            .ticked_scene(session, act.at(), &now, &answer.now);
     }
     Some(())
 }

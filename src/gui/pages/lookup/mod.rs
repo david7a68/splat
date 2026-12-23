@@ -1,5 +1,4 @@
-//! Lookup, the search panel beside any page. Ctrl+K opens it, gives it the keyboard, and closes
-//! it from inside.
+//! Lookup, the search panel beside any page. Ctrl+K goes to its search, and Escape closes it.
 mod entry;
 pub(crate) mod panel;
 #[cfg(test)]
@@ -9,7 +8,7 @@ use crate::design::memo::Revision;
 use crate::gui::{SplatRoot, kit};
 use crate::history::Step;
 use crate::lookup::panel_view::{Results, Showing};
-use crate::lookup::{Lookup, Written, WrittenIn};
+use crate::lookup::{Lookup, SearchFocus, Written, WrittenIn};
 use gpui::{
     AnyElement, Context, FocusHandle, InteractiveElement, IntoElement, MouseButton,
     NavigationDirection, ParentElement, Styled, Window, actions, div,
@@ -23,6 +22,8 @@ pub struct State {
     pub(crate) keep_open: bool,
     pub(crate) jump: crate::gui::pages::world::reader::Jump,
     pub(crate) panel_focus: Option<FocusHandle>,
+    /// The keyboard was in Lookup when it drew.
+    had_keyboard: bool,
     pub(super) result_keys: kit::KeyList,
     result_index: Option<Results>,
     pub(super) recent_keys: kit::KeyList,
@@ -126,6 +127,52 @@ pub(crate) fn press_step(
     }
 }
 
+/// The control with the keyboard left the window. When it was Lookup's, what Lookup shows in its
+/// place takes the keyboard, so no key falls through to the page behind.
+pub(crate) fn keeps_lost_focus(
+    root: &mut SplatRoot,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> Option<FocusHandle> {
+    if kit::menu::any_open(window, cx)
+        || !std::mem::take(&mut root.pages.lookup.had_keyboard)
+        || !root.app.lookup.drawn()
+    {
+        return None;
+    }
+    cx.notify();
+    if root.app.lookup.on_trackers() {
+        root.pages.trackers.resume.set(true);
+        return root.pages.lookup.panel_focus.clone();
+    }
+    shown_focus(root)
+}
+
+/// The keyboard for what Lookup shows, which takes it when it draws.
+pub(crate) fn shown_focus(root: &mut SplatRoot) -> Option<FocusHandle> {
+    root.app.lookup.focus_search = SearchFocus::Reader;
+    root.pages.lookup.panel_focus.clone()
+}
+
+/// The keyboard goes to what Lookup shows. The answer is what the search or the card does next.
+fn focus_shown(
+    root: &mut SplatRoot,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> SearchFocus {
+    let lookup = &root.app.lookup;
+    if lookup.results_shown() && lookup.match_count() > 0 {
+        root.pages.lookup.result_keys.focus(window, cx);
+        return SearchFocus::Keep;
+    }
+    match lookup.showing() {
+        Showing::Entry(_) | Showing::Written(_) => focus_reader(root, window, cx),
+        Showing::Generated => return SearchFocus::Reader,
+        Showing::Choice | Showing::Nothing => return SearchFocus::Selected,
+    }
+    SearchFocus::Keep
+}
+
 fn focus_reader(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     if !root.app.lookup.on_trackers()
         && matches!(
@@ -170,6 +217,7 @@ pub(crate) fn render_panel(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    note_keyboard(root, window, cx);
     let body = if root.app.lookup.on_trackers() {
         super::trackers::render_view(root, None, window, cx)
     } else {
@@ -189,11 +237,16 @@ pub(crate) fn in_tile(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    note_keyboard(root, window, cx);
     let body = match host {
         None => super::trackers::render_view(root, Some(width), window, cx),
         Some(host) => panel::view(root, host, width, window, cx),
     };
     frame(root, body, true, cx)
+}
+
+fn note_keyboard(root: &mut SplatRoot, window: &Window, cx: &gpui::App) {
+    root.pages.lookup.had_keyboard = has_keyboard(root, window, cx);
 }
 
 pub(crate) fn takes_input(
