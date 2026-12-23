@@ -882,3 +882,89 @@ fn an_npc_joins_after_a_refused_save() {
     assert_eq!(joined(&mut shell, "Bridge Warden"), [Some(19)]);
     assert_eq!(std::fs::read_to_string(&note).unwrap(), linked);
 }
+
+pub(crate) fn read(shell: &mut Shell, name: &str) {
+    let id = shell.read_app(|app| {
+        let index = app.lookup.index().unwrap();
+        let mut items = index.items.iter();
+        let item = items.find(|item| item.entry.name == name).expect(name);
+        item.entry.id
+    });
+    shell.update_app(|app| {
+        app.lookup.open_id(id);
+        app.lookup.focus_search = crate::lookup::SearchFocus::Reader;
+    });
+    shell.settle();
+    assert_eq!(shell.lookup_entry_name().as_deref(), Some(name));
+}
+
+/// A reader prints the whole rule of each action, with the numbers as rolls. A party member is
+/// the sheet with its present HP, never the words of the copy.
+#[test]
+fn whole_rules_and_party_member_layout() {
+    // Words that only one rule of the dragon has.
+    const RULES: [&str; 5] = [
+        "reach 10 ft.",
+        "60-foot-long",
+        "within 120 feet",
+        "uses Spellcasting to cast Fear",
+        "half its Speed",
+    ];
+    // A rule or a row is whole when its last line is above the foot of the panel.
+    let whole = |shell: &mut Shell, at: Option<gpui::Bounds<gpui::Pixels>>| {
+        let end = shell.size().height - gpui::px(16.0);
+        at.is_some_and(|at| at.bottom() <= end)
+    };
+    let views = crate::gui::harness::layouts("lookup-rules", Seed::Campaign, |shell| {
+        shell.wait_until("the party's sheets", |root| {
+            root.app.party.sheet("9100005").is_some() && root.app.party.sheet("9100003").is_some()
+        });
+        shell.show_page(Page::Sessions);
+        shell.press("ctrl-k");
+        shell.expect_index();
+        read(shell, "Adult Black Dragon");
+        shell.capture_step("lookup-rules__01-many-actions");
+        let rules = RULES.iter().filter(|words| {
+            let rule = shell.unique_text(|text, _| text.contains(*words));
+            whole(shell, rule.map(|(_, at)| at))
+        });
+        let rules = rules.count();
+        read(shell, "Archmage");
+        shell.capture_step("lookup-rules__02-spellcaster");
+        read(shell, "Aboleth");
+        shell.press("ctrl-f");
+        shell.type_text("grappled");
+        assert!(
+            shell.has_text(|text| text.contains("the Grappled condition (escape DC 14)")),
+            "Find shows the attack that has the word"
+        );
+        shell.capture_step("lookup-rules__03-find-in-an-action");
+        shell.press("escape");
+
+        read(shell, "Kestrel Dunmoor");
+        shell.expect_words("HP from the sheet · Sheet last read 3 h ago");
+        shell.expect_words("Sheet: Poisoned");
+        assert!(
+            !shell.has_text(|text| text.starts_with("HP:") || text == "HIT POINTS"),
+            "the copy's words stay out"
+        );
+        shell.capture_step("lookup-rules__04-hero");
+        let skills = (0..18).filter(|at| {
+            let row = shell.bounds(&format!("lookup-skill-row-{at}"));
+            whole(shell, row)
+        });
+        (rules, skills.count())
+    });
+    for (which, small, large) in [
+        ("height at 960", &views.minimum, &views.narrow),
+        ("height at 1920", &views.desktop, &views.tall),
+        ("width at 1080", &views.narrow, &views.desktop),
+        ("width at 2160", &views.tall, &views.full_4k),
+    ] {
+        let more = small.0 <= large.0 && small.1 <= large.1;
+        assert!(more, "{which}: {small:?} then {large:?}");
+    }
+    assert!(views.desktop.0 < views.tall.0, "height shows more rules");
+    assert!(views.narrow.1 < views.desktop.1, "width shows more skills");
+    assert_eq!((views.tall, views.full_4k), ((5, 18), (5, 18)));
+}

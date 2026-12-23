@@ -132,10 +132,10 @@ fn creature_stat_block_and_its_dice() {
         (&action, crate::rolls::link_label(&action).to_owned()),
         (&skill, "Perception +11".to_owned()),
     ] {
-        let bounds = scroll_to(&mut shell, &scroll, &name);
         shell.right_click(&name);
         shell.expect_unclipped("Roll with advantage");
         shell.press("escape");
+        let bounds = scroll_to(&mut shell, &scroll, &name);
         shell.click_at(point(bounds.left() + px(8.0), bounds.center().y));
         assert!(rolled(&mut shell, &dragon_rolls, link).is_some(), "{name}");
         assert!(rolled(&mut shell, &aboleth_rolls, link).is_none(), "{name}");
@@ -152,6 +152,15 @@ fn creature_stat_block_and_its_dice() {
             rolled(&mut shell, &dragon_rolls, link).is_some(),
             "Enter rolls {name} again"
         );
+    }
+    // The name has its recharge or its uses beside it.
+    scroll.set_offset(point(px(0.0), px(0.0)));
+    shell.settle();
+    for (name, ready) in [("Acid Breath", "Recharge 5–6"), ("Dominate Mind", "2/Day")] {
+        let row = scroll_to(&mut shell, &scroll, name);
+        let beside =
+            |words: &str, at: gpui::Bounds<_>| words == ready && row.contains(&at.center());
+        assert!(shell.unique_text(beside).is_some(), "{name}: {ready}");
     }
     tab_to(&mut shell, &scroll, "Rend");
     shell.press("shift-f10");
@@ -409,8 +418,20 @@ fn the_reader_hides_storage_and_machine_lines() {
     }
 }
 
-/// A printed die rolls itself: each damage link of a card holds the dice and the type that its
-/// words print.
+/// The words of a rule without its roll links.
+fn printed(words: &str) -> String {
+    let mut parts = words.split("](<splat-roll:");
+    let mut plain = parts.next().unwrap().to_owned();
+    for part in parts {
+        let shown = plain.rfind('[').unwrap();
+        plain.remove(shown);
+        plain.push_str(part.split_once(">)").unwrap().1);
+    }
+    plain.replace('\u{a0}', " ")
+}
+
+/// Every reader prints the whole rule after an action's name. A printed die rolls itself: each
+/// damage link holds the dice and the type that its words print.
 #[test]
 fn combat_saves_distinguish_targets_from_independent_rolls() {
     use crate::rolls::{link_label, plain};
@@ -419,16 +440,28 @@ fn combat_saves_distinguish_targets_from_independent_rolls() {
     let text = |source: &str| {
         let chips = plain::actions_of(source);
         let chip = &chips[0].1;
-        super::combat::action_text(&ctx, chip, link_label(&chip.link))
+        super::stat_block::action_text(&ctx, chip, link_label(&chip.link))
     };
     let breath = text("Fire Breath. Dexterity Saving Throw: DC 12. Failure: 17 (5d6) Fire damage.");
     assert!(breath.contains("Saving Throw: DC 12."), "{breath}");
     assert!(breath.contains("[17\u{a0}(5d6)]"), "{breath}");
-    let claw = text(
-        "Claw. Melee Attack Roll: +4, reach 5 ft. Hit: 4 (1d4 + 2) Slashing damage. Constitution Saving Throw: DC 10. Failure: The target is Paralyzed.",
+    let save = plain::actions_of(
+        "Fire Breath. Dexterity Saving Throw: DC 12. Failure: 17 (5d6) Fire damage.",
     );
-    assert!(claw.contains("[+4]"), "{claw}");
-    assert!(claw.contains("DC 10 ([Choose a target]"), "{claw}");
+    let hint = plain::roll_tiles(&ctx, &[(None, save[0].1.clone())])[0]
+        .tip
+        .join(" ");
+    assert_eq!(
+        hint, "Roll 5d6 fire: Fire Breath damage.",
+        "no target saves here"
+    );
+    let claw = "Claw. Melee Attack Roll: +4, reach 5 ft. Hit: 4 (1d4 + 2) Slashing damage. Constitution Saving Throw: DC 10. Failure: The target is Paralyzed.";
+    let read = text(claw);
+    assert!(read.contains("[+4]") && !read.contains("target]"), "{read}");
+    crate::rolls::set_run_row(&ctx, Some(Default::default()));
+    let fight = text(claw);
+    assert!(fight.contains("DC 10 ([Choose a target]"), "{fight}");
+    crate::rolls::set_run_row(&ctx, None);
     let two = "Bite. Melee Attack Roll: +5, reach 5 ft. Hit: 7 (2d6) Piercing damage. A wet target takes 3 (1d6) Cold damage plus 2 (1d4) Acid damage.".to_owned();
     let index = crate::lookup::ContentIndex::load(&[], None).unwrap();
     let creatures = index.items.iter().map(|item| &item.entry);
@@ -436,7 +469,10 @@ fn combat_saves_distinguish_targets_from_independent_rolls() {
     let mut damage = 0;
     for body in creatures.map(|entry| entry.body.to_string()).chain([two]) {
         for (_, chip) in plain::actions_of(&body).iter() {
-            let words = super::combat::action_text(&ctx, chip, link_label(&chip.link));
+            let words = super::stat_block::action_text(&ctx, chip, link_label(&chip.link));
+            let title = crate::design::reader::run_in_title(&chip.text).unwrap();
+            let whole = format!("{title}. {}", printed(&words));
+            assert_eq!(whole, chip.text.replace('\u{a0}', " "));
             for (at, _) in words.match_indices("](<splat-roll:") {
                 let shown = &words[words[..at].rfind('[').unwrap() + 1..at];
                 let (link, after) = words[at + 3..].split_once(">)").unwrap();

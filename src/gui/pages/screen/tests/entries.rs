@@ -404,4 +404,20 @@ fn rolls_in_a_pin_follow_the_file() {
         2,
         "the pin and Lookup show one result of one file"
     );
+    // A pinned member has the numbers of the party, also while the DM arranges the grid.
+    let iselle = pin_of(&mut shell, "Iselle Marrowind");
+    show(&mut shell, &[iselle], 6, 12);
+    let from = "HP from the open fight · Sheet last read 3 h ago";
+    shell.expect_tile_text("pins", from, "the source of the numbers");
+    let row = shell.expect_bounds("pin-ability-strength", "the checks of the member");
+    assert!(row.size.height < px(40.0), "the name has room: {row:?}");
+    shell.capture("screen-preview__01-pinned-member__1920x1080");
+    shell.click("Arrange");
+    shell.expect_tile_text("pins", " · from the open fight", "the arranged tile");
+    shell.capture("screen-preview__02-arranged-member__1920x1080");
+    shell.press("escape");
+    shell.click("Open in Party");
+    assert_eq!(shell.page(), crate::Page::Party);
+    let shown = shell.read_app(|app| app.party.selected_sheet().map(str::to_owned));
+    assert_eq!(shown.as_deref(), Some("9100002"));
 }

@@ -225,6 +225,17 @@ impl Party {
         linked.chain(by_hand).collect()
     }
 
+    /// The member whose note this is.
+    pub fn member_of(&self, note: Uuid) -> Option<String> {
+        let mut linked = self.reader.members.iter().map(|member| &member.id);
+        let own = |id: &&String| {
+            self.sheet(id)
+                .is_some_and(|r| r.definition.splat_id == note)
+        };
+        let by_hand = || Some(self.by_hand.member(note)?.id.to_string());
+        linked.find(own).cloned().or_else(by_hand)
+    }
+
     pub fn has_members(&self) -> bool {
         !self.reader.members.is_empty() || !self.by_hand.members().is_empty()
     }

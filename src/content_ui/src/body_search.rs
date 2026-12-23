@@ -16,6 +16,9 @@ use std::{
 
 pub(crate) const INLINE_LIMIT: usize = 4096;
 
+/// Goes up when `prose` gives other words for the same note, so that a kept row is made again.
+const PROSE: u8 = 3;
+
 pub(crate) fn prose(entry: &Entry) -> String {
     if entry.kind == "world" {
         return format!("{} {}", crate::world::aliases(entry).join(" "), entry.body);
@@ -77,7 +80,7 @@ fn digest(entry: &Entry) -> [u8; 32] {
         format!("{:?}", vitals.collect::<Vec<_>>())
     };
     let (kind, name, body) = (&entry.kind, &entry.name, &*entry.body);
-    Sha256::digest(format!("{kind}\0{shown}\0{name}\0{body}")).into()
+    Sha256::digest(format!("{PROSE}\0{kind}\0{shown}\0{name}\0{body}")).into()
 }
 
 /// A folder, and whether these are its World notes. Lookup searches them in its own index, so its

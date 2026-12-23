@@ -373,8 +373,10 @@ impl Item {
         terms: &[String],
     ) -> Option<String> {
         let line_in = |markdown: &str| {
-            let shown = |line: &&str| !presentation::hidden_provenance_line(line);
-            let visible: Vec<&str> = markdown.lines().filter(shown).collect();
+            let visible: Vec<&str> = markdown
+                .lines()
+                .filter_map(presentation::shown_line)
+                .collect();
             let prose = splat::content::uses::without_comments(&visible.join("\n"));
             let lines = world::lines::lines(&prose, &entry.name, &HashMap::new());
             matching::match_line(lines.iter().map(Line::words), terms)

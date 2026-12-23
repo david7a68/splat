@@ -184,7 +184,7 @@ pub fn tile(id: ElementId, roll: Roll<'_>, find: Option<&kit::FindHandle>) -> Ti
 }
 
 pub enum SpellHost<'a> {
-    Sheet(bool),
+    Sheet(bool, Option<&'a kit::FindHandle>),
     Reader(Option<&'a kit::FindHandle>),
 }
 
@@ -197,9 +197,9 @@ pub fn spell<'a>(
     mut track: impl FnMut(Tile, &str) -> Tile,
 ) -> gpui::Div {
     let c = colors();
-    let (open, reader) = match host {
-        SpellHost::Sheet(open) => (open, false),
-        SpellHost::Reader(_) => (false, true),
+    let (open, reader, find) = match host {
+        SpellHost::Sheet(open, find) => (open, false, find),
+        SpellHost::Reader(find) => (false, true, find),
     };
     if open {
         view = view.without_spell_card();
@@ -245,10 +245,6 @@ pub fn spell<'a>(
         effects.push((roll.tile(roll_id, line), name));
     }
     let fill = if open || armed { c.selected } else { c.raised };
-    let find = match host {
-        SpellHost::Reader(find) => find,
-        SpellHost::Sheet(_) => None,
-    };
     let ty = if armed { Type::Strong } else { Type::Body };
     let heading = kit::text::lines(ty, c.text, view.name.clone(), 2);
     let read = kit::v_flex()

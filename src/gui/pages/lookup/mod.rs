@@ -32,6 +32,8 @@ pub struct State {
     written_read: Option<crate::sessions::page::WrittenRead>,
     written_scrolls: Vec<((WrittenIn, u64), gpui::ScrollHandle)>,
     undo_scope: Option<kit::UndoScope>,
+    /// The width of the panel or the tile in this frame.
+    pub(crate) room: gpui::Pixels,
 }
 
 impl State {

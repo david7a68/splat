@@ -1315,3 +1315,12 @@ fn the_index_finds_what_a_read_of_every_note_finds() {
     }
     assert!(lines.contains("Ability Modifier · Rule · D20 Tests › Ability Checks"));
 }
+
+#[test]
+fn only_the_old_hp_of_a_sheet_leaves_a_line() {
+    let sheet = "Level 6 Elf · Wizard. HP: 27; temporary HP: 0.";
+    let shown = presentation::shown_line;
+    assert_eq!(shown(sheet), Some("Level 6 Elf · Wizard"));
+    let own = format!("{sheet} Iselle owes the smith.");
+    assert_eq!(shown(&own), Some(&*own), "the DM's words stay");
+}

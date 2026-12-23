@@ -94,6 +94,9 @@ pub struct EntryData {
     pub inventory_containers: Vec<String>,
     #[serde(default)]
     pub flags: Vec<layout::Flag>,
+    /// Splat wrote this note from a sheet, and the DM changed nothing above their own notes.
+    #[serde(skip)]
+    pub copy: bool,
 }
 
 impl From<EntryData> for Entry {
@@ -435,12 +438,14 @@ impl Entry {
         if kind == "creature" && !fields.contains_key("splat_character") {
             stat_blocks::complete_challenge_fields(&mut fields);
         }
+        let copy = fields.contains_key("splat_external") && generated::parts(&text).intact;
         let entry = Self::from(EntryData {
             path: path.into(),
             id,
             key,
             name,
             kind,
+            copy,
             fields: fields.into(),
             body_line: text[..text.len() - body.len()]
                 .bytes()

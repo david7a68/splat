@@ -12,12 +12,10 @@ use gpui::{
     AnyElement, App, InteractiveElement, IntoElement, ParentElement, Pixels, ScrollHandle,
     SharedString, Styled, Window, div, prelude::*, px,
 };
-use kit::WithTooltip;
 use kit::reveal::Align;
 use splat::content::Entry;
 use splat::content::dice_text::{self, D20, DamagePart, RollLink};
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::Rc;
 use theme::{Density, S, Type, XS, colors};
 
@@ -31,7 +29,6 @@ pub(crate) struct Reading {
 
 #[derive(Default)]
 struct Position {
-    prose: HashMap<String, SharedString>,
     anchors: Vec<(&'static str, Pixels)>,
     open: Option<String>,
     reveal: Option<String>,
@@ -58,9 +55,7 @@ impl Reading {
             self.row = row;
             self.state = Rc::default();
         }
-        if self.revision.replace(revision) != Some(revision) {
-            self.state.borrow_mut().prose.clear();
-        }
+        self.revision = Some(revision);
     }
 
     pub(crate) fn has_actions(
@@ -311,103 +306,6 @@ pub(super) fn paragraph(out: &mut Out<'_>, prose: &SharedString) -> bool {
     false
 }
 
-pub(super) fn actions(out: &mut Out<'_>, tiles: &stat_block::Actions) {
-    let Some(ctx) = out.ctx.clone() else { return };
-    let c = colors();
-    for ((_, chip), view) in tiles.iter().zip(plain::roll_tiles(&ctx, tiles)) {
-        let id = out.next_id("action");
-        let name = view.name;
-        paragraph(out, &chip.text.clone().into());
-        let source = &out.text.rolls;
-        let ask = rolls::Ask::action(Some(&ctx), source, chip.link.clone(), chip.spell_occurrence);
-        let row = kit::h_flex()
-            .id(id.clone())
-            .w_full()
-            .min_h(Density::Read.control())
-            .flex_wrap()
-            .gap_x(S)
-            .cursor_pointer()
-            .hover(|s| s.bg(c.hover))
-            .when(view.armed, kit::selected_look)
-            .child(kit::icon(view.icon, Type::Body, c.accent))
-            .child(kit::action_tile::title(view.armed, name.clone()))
-            .children(view.keys.map(kit::secondary_text))
-            .with_tooltip(format!("{}\n{}", chip.text, view.tip.join("\n")));
-        let row = kit::roll_link::bind(row, id.clone(), ask, None, rolls::inspired(&ctx));
-        let row = out.keyboard(&id.to_string()).on(row, &name);
-        out.push(kit::named_target(row, gpui::Role::Button, name.clone()));
-        let Some(card) = &out.view.combat else { return };
-        let text = card
-            .state
-            .borrow_mut()
-            .prose
-            .entry(chip.text.clone())
-            .or_insert_with(|| action_text(&ctx, chip, &name))
-            .clone();
-        let id = out.next_id("action-text");
-        let words = out.document_of(kit::Markdown::new(id, text).compact());
-        out.items.push(words);
-    }
-}
-
-fn damage_link(name: &str, part: &DamagePart) -> RollLink {
-    let mut part = part.clone();
-    part.when = None;
-    part.dice = part.dice.replace('−', "-");
-    RollLink::Damage {
-        label: name.to_owned(),
-        parts: vec![part],
-    }
-}
-
-pub(super) fn action_text(
-    ctx: &crate::state_context::StateContext,
-    chip: &Chip,
-    name: &str,
-) -> SharedString {
-    let mut prose = String::new();
-    let mut end = 0;
-    for span in dice_text::find(&chip.text, name) {
-        if span.range.start < end {
-            continue;
-        }
-        prose.push_str(&chip.text[end..span.range.start]);
-        let shown = &chip.text[span.range.clone()];
-        end = span.range.end;
-        if matches!(span.link, RollLink::SaveDc { .. }) {
-            prose.push_str(shown);
-            if span.link != chip.link {
-                let choose = span.link.markdown("Choose a target");
-                prose.push_str(&format!(" ({choose})"));
-            }
-            continue;
-        }
-        let (link, words) = match plain::adjusted(ctx, &span.link) {
-            RollLink::D20 { bonus, .. } => (RollLink::d20(D20::Attack, bonus, name), signed(bonus)),
-            RollLink::Damage { parts, .. } => {
-                let part = &parts[span.part];
-                let printed = matches!(&span.link, RollLink::Damage { parts, .. }
-                    if parts[span.part] == *part);
-                let words = if printed {
-                    shown.to_owned()
-                } else {
-                    part.dice.replace('−', "-")
-                };
-                (damage_link(name, part), words)
-            }
-            _ => (span.link, shown.to_owned()),
-        };
-        prose.push_str(&link.markdown(&words.replace(' ', "\u{a0}")));
-    }
-    prose.push_str(&chip.text[end..]);
-    let named = format!("{name}. ");
-    prose
-        .strip_prefix(&named)
-        .unwrap_or(&prose)
-        .to_owned()
-        .into()
-}
-
 pub(super) fn spells(out: &mut Out<'_>, line: &SpellLine) {
     let Some(state) = out.view.combat.as_ref().map(|card| card.state.clone()) else {
         return;
@@ -605,7 +503,7 @@ fn spell_rolls(
     let name = &spell.name;
     let mut rolls = kit::h_flex().gap(XS).flex_wrap();
     let mut dice = Vec::new();
-    let of_part = |part: &DamagePart| (part.dice.clone(), damage_link(name, part));
+    let of_part = |part: &DamagePart| (part.dice.clone(), stat_block::damage_link(name, part));
     if let Some((chip, ctx)) = chip.zip(out.ctx.clone()) {
         let adjusted = plain::adjusted(&ctx, &chip.link);
         let (entry, link, occurrence) =

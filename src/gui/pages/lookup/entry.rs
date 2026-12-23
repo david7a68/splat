@@ -29,11 +29,8 @@ pub(super) fn render(
     let scope = root.pages.lookup.undo_scope();
     let deleted = super::super::trackers::history::results(root, id, &scope, cx);
     let footer = results(root, Some(id), deleted, cx);
-    let lock = root
-        .app
-        .lookup
-        .open_reason()
-        .map(|reason| kit::secondary_text(reason).pb(S));
+    let lock = super::panel::opens(&root.app).and_then(|(_, blocked)| blocked);
+    let lock = lock.map(|reason| kit::secondary_text(reason).pb(S));
     let body = render_reader(root, Host::Lookup, position, &index, &campaign, window, cx);
     let pane = pane(root, id).children(lock).child(body).messages(footer);
     session_header(pane, root, Host::Lookup, item, cx).into_any_element()
@@ -75,7 +72,7 @@ fn without_campaign(
             id_of("lookup-body"),
             Some(file),
         ))
-        .child(entry::lookup_head(&item, &item.entry.name, cx))
+        .child(entry::lookup_head(&item, &item.entry.name, None, cx))
         .child(reader)
         .child(kit::markdown::select::end());
     pane(root, id).child(body).into_any_element()

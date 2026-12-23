@@ -17,6 +17,8 @@ pub struct EntryText {
     pub(super) skills: Option<SharedString>,
     pub(super) stat_head: bool,
     pub(super) parts: Vec<Part>,
+    /// What the DM wrote below the copy of a sheet. None for a note with other words.
+    pub(super) own: Option<Vec<Part>>,
     pub(super) source_text: Option<SharedString>,
     pub(super) technical: Vec<(SharedString, SharedString)>,
 }
@@ -36,6 +38,11 @@ impl EntryText {
     ) -> Self {
         #[cfg(test)]
         crate::library::view::entry_work(crate::library::view::EntryWork::Text);
+        let own = entry.filter(|entry| entry.copy).map(|entry| {
+            let notes = splat::content::generated::parts(body).notes;
+            let sections = presentation::entry_sections(Some(entry), notes, name);
+            details::creature_parts(entry, &sections)
+        });
         let body = presentation::reading_body(entry, body);
         let sections = presentation::entry_sections(entry, &body, name);
         let stats = entry.filter(|entry| reading.is_none() && creature::has_stats(entry));
@@ -79,6 +86,7 @@ impl EntryText {
                 .map(SharedString::from),
             stat_head: stats.is_some(),
             parts,
+            own,
             source_text,
             technical,
         }

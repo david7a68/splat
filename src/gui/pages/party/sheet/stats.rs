@@ -10,7 +10,7 @@ const BONUS: Pixels = px(32.);
 
 pub(super) struct Stats<'a> {
     pub record: &'a EntitySnapshot,
-    pub key: &'static str,
+    pub host: &'a Host,
     pub roller: Option<usize>,
     pub live: Option<&'a LiveValues>,
     pub conditions: Vec<String>,
@@ -60,11 +60,11 @@ impl Stats<'_> {
             .child(left)
             .child(right)
             .child(kit::markdown::select::end());
-        kit::target(columns, format!("{}-stats", self.key)).into_any_element()
+        kit::target(columns, format!("{}-stats", self.host.key())).into_any_element()
     }
 
     fn id(&self, part: impl std::fmt::Display) -> ElementId {
-        id(format!("{}-{part}", self.key))
+        id(format!("{}-{part}", self.host.key()))
     }
 
     fn roll(&self, part: String, stat: &str, what: D20, name: &str) -> Option<kit::RollNumber> {
@@ -104,7 +104,10 @@ impl Stats<'_> {
             let score = cell(SCORE, kit::body_text(score));
             let label = kit::h_flex()
                 .child(kit::text(size, colors().text, name).flex_1().min_w_0())
-                .child(kit::target(score, format!("{}-score-{ability}", self.key)));
+                .child(kit::target(
+                    score,
+                    format!("{}-score-{ability}", self.host.key()),
+                ));
             let modifier = format!("{ability}_modifier");
             let check = self.roll(format!("check-{ability}"), &modifier, D20::Check, ability);
             let save = format!("{ability}_save");
@@ -118,7 +121,8 @@ impl Stats<'_> {
                 .min_h(pitch)
                 .child(div().flex_1().min_w_0().child(check))
                 .child(cell(SAVE, save));
-            kit::target(row, format!("{}-ability-{ability}", self.key))
+            let row = self.found(&crate::design::reader::human_label(ability), row);
+            kit::target(row, format!("{}-ability-{ability}", self.host.key()))
         });
         kit::v_flex().child(header).children(rows)
     }
@@ -152,10 +156,43 @@ impl Stats<'_> {
                 .children(show_ability.then(|| kit::secondary_text(skill_ability(&skill.name))));
             let roll = self.roll(format!("skill-{at}"), &skill.stat, D20::Skill, &skill.name);
             let row = Self::row(roll, label, words.join(" · "), BONUS);
-            let row = kit::h_flex().min_h(pitch).child(row);
-            kit::target(row, format!("{}-skill-row-{at}", self.key))
+            let row = self.found(&skill.name, kit::h_flex().min_h(pitch).child(row));
+            kit::target(row, format!("{}-skill-row-{at}", self.host.key()))
         });
         kit::v_flex().child(header).children(rows)
+    }
+
+    /// Lets Find mark a row or a line. Each words are once in the panel.
+    fn found(&self, words: &str, line: gpui::Div) -> gpui::Div {
+        self.host
+            .found(self.id(format!("found-{words}")), words, line)
+    }
+
+    fn metric(&self, label: &str, value: impl Into<String>) -> gpui::Div {
+        let value = value.into();
+        let words = format!("{label}: {value}");
+        let value = kit::text(Type::Strong, colors().text, value).flex_none();
+        let line = kit::fact::score_line(&format!("{label}:"), value, px(320.));
+        self.found(&words, line)
+    }
+
+    fn fact(&self, label: &str, value: &str) -> gpui::Div {
+        let line = kit::fact::fact_line(label, [value]);
+        self.found(&kit::fact::words(label, [value]), line)
+    }
+
+    fn resource(&self, name: &str, left: Option<i64>, max: i64) -> gpui::Div {
+        let marks = left.filter(|n| (1..=6).contains(&max) && (0..=max).contains(n));
+        let marks = marks.map(|n| stat_block::pips(n, max, colors().accent));
+        let words = crate::design::fraction(splat_party::party_bar::known(left), max);
+        let words = kit::text(Type::Strong, colors().text, words);
+        let left = kit::h_flex()
+            .flex_none()
+            .gap(XS)
+            .children(marks)
+            .child(words);
+        let line = kit::fact::score_line(&format!("{name}:"), left, px(320.));
+        self.found(name, line)
     }
 
     fn facts(&self) -> gpui::Div {
@@ -178,8 +215,8 @@ impl Stats<'_> {
             let title = kit::text(Type::Group, colors().stat_heading, title);
             title.mt(gap).pb(XS)
         };
-        let initiative = metric("Initiative", signed(record, "initiative"));
-        let proficiency = metric("Proficiency", signed(record, "proficiency_bonus"));
+        let initiative = self.metric("Initiative", signed(record, "initiative"));
+        let proficiency = self.metric("Proficiency", signed(record, "proficiency_bonus"));
         let saves = overview_death_saves(record, self.live);
         let saves = saves.map(|saves| kit::fact::words("Death saves", [saves]));
         let condition =
@@ -193,10 +230,7 @@ impl Stats<'_> {
                 let mode = key
                     .strip_prefix("speed_")
                     .filter(|mode| *mode != "walking")?;
-                Some(metric(
-                    &crate::design::reader::human_label(mode),
-                    feet(&stat.value),
-                ))
+                Some(self.metric(&crate::design::reader::human_label(mode), feet(&stat.value)))
             });
         let defenses = [
             ("Resistance", &character.resistances),
@@ -208,14 +242,14 @@ impl Stats<'_> {
             .filter(|(_, values)| !values.is_empty());
         let defenses = defenses.map(|(label, values)| {
             let names: Vec<_> = values.iter().map(|value| text(&value["name"])).collect();
-            kit::fact::fact_line(label, [names.join(", ")])
+            self.fact(label, &names.join(", "))
         });
         let senses = character.senses.iter().map(|sense| {
             let distance = text(&sense["distance"]);
             let feet = distance
                 .strip_suffix(" ft.")
                 .map(|feet| format!("{feet} ft"));
-            metric(
+            self.metric(
                 text(&sense["name"]),
                 feet.unwrap_or_else(|| distance.to_owned()),
             )
@@ -227,12 +261,12 @@ impl Stats<'_> {
             .fold(level, |left, used| left.saturating_sub(*used));
         let count = |n: u64| i64::try_from(n).unwrap_or(i64::MAX);
         let dice = (level > 0 && !spent.is_empty())
-            .then(|| resource("Hit Dice", Some(count(left)), count(level)));
+            .then(|| self.resource("Hit Dice", Some(count(left)), count(level)));
         let pools = record.definition.splat_resources.iter();
         let pools = pools
             .filter(|(_, pool)| !stat_block::is_slot(pool))
             .map(|(key, pool)| {
-                resource(
+                self.resource(
                     &pool.name,
                     record.initial.resources.get(key).copied(),
                     pool.max,
@@ -241,7 +275,7 @@ impl Stats<'_> {
         let resources: Vec<_> = dice.into_iter().chain(pools).collect();
         let proficiencies = character.proficiencies.iter().filter_map(|group| {
             let values = text(&group["values"]);
-            (!values.is_empty()).then(|| kit::fact::fact_line(text(&group["group"]), [values]))
+            (!values.is_empty()).then(|| self.fact(text(&group["group"]), values))
         });
         let proficiencies: Vec<_> = proficiencies.collect();
         kit::v_flex()
@@ -249,13 +283,13 @@ impl Stats<'_> {
             .border_t(HAIRLINE_WIDTH)
             .border_color(colors().rule)
             .pt(XS)
-            .child(two(initiative, metric("Speed", speed)))
-            .child(two(proficiency, metric("Inspiration", inspired)))
+            .child(two(initiative, self.metric("Speed", speed)))
+            .child(two(proficiency, self.metric("Inspiration", inspired)))
             .children(saves.map(kit::secondary_text))
             .children(self.note.clone().map(kit::secondary_text))
             .children(self.conditions.iter().map(condition))
             .child(group("Defenses & senses"))
-            .child(metric("Passive Investigation", investigation))
+            .child(self.metric("Passive Investigation", investigation))
             .children(speeds)
             .children(defenses)
             .children(senses)
@@ -275,22 +309,4 @@ fn skill_ability(skill: &str) -> &'static str {
         "Deception" | "Intimidation" | "Performance" | "Persuasion" => "Cha",
         _ => "",
     }
-}
-
-fn metric(label: &str, words: impl Into<SharedString>) -> gpui::Div {
-    let words = kit::text(Type::Strong, colors().text, words).flex_none();
-    kit::fact::score_line(&format!("{label}:"), words, px(320.))
-}
-
-fn resource(name: &str, left: Option<i64>, max: i64) -> gpui::Div {
-    let marks = left.filter(|n| (1..=6).contains(&max) && (0..=max).contains(n));
-    let marks = marks.map(|n| stat_block::pips(n, max, colors().accent));
-    let words = crate::design::fraction(splat_party::party_bar::known(left), max);
-    let words = kit::text(Type::Strong, colors().text, words);
-    let left = kit::h_flex()
-        .flex_none()
-        .gap(XS)
-        .children(marks)
-        .child(words);
-    kit::fact::score_line(&format!("{name}:"), left, px(320.))
 }

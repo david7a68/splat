@@ -279,11 +279,10 @@ fn first_line(item: &Item) -> String {
         item.entry
             .body
             .lines()
+            .filter_map(presentation::shown_line)
             .map(|line| line.trim().trim_end_matches('\\').trim())
             .find(|line| {
-                !line.is_empty()
-                    && !line.starts_with(['#', '|', '>', '!', '<', '-', '*', '%', '`'])
-                    && !presentation::hidden_provenance_line(line)
+                !line.is_empty() && !line.starts_with(['#', '|', '>', '!', '<', '-', '*', '%', '`'])
             })
             .unwrap_or_default()
     } else {
