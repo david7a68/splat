@@ -1098,6 +1098,19 @@ fn copy_cut_and_paste() {
         note.paste_from_page(cx.read_from_clipboard(), window, cx);
     });
     bench.expect_words("Ash elm\n");
+    // Words pasted into an item that Tab moved in keep their own numbers.
+    bench.set("1. History\n2. ‸");
+    bench.press("tab");
+    bench.clip(ClipboardItem::new_string(
+        "The gates opened\n1998. That was the year.".into(),
+    ));
+    bench.press("ctrl-v");
+    let pasted = "1. History\n   1. The gates opened\n   1998. That was the year.‸";
+    bench.expect(pasted);
+    bench.press("ctrl-z");
+    bench.expect_words("1. History\n2. ");
+    bench.press("ctrl-shift-z");
+    bench.expect(pasted);
 }
 
 #[test]

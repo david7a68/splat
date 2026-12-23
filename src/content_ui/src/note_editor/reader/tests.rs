@@ -60,7 +60,20 @@ fn keys_change_only_what_they_say() {
         (Enter, "<!-- - one‸ -->", None),
         (Enter, "- Watch‸\n\n    Bring a torch.", None),
         (Enter, "- Map‸\n  [map]: camp\n\nSee [map]", None),
+        (Enter, "1. a\n1. b‸\n1. c", Some("1. a\n1. b\n3. ‸\n1. c")),
         (Nest, "- ash\n- bi‸rch", Some("- ash\n  - bi‸rch")),
+        (Nest, "1. ash\n2. birch‸", Some("1. ash\n   1. birch‸")),
+        (
+            Nest,
+            "5. a\n\n7. b‸\n\n9. c",
+            Some("5. a\n\n   7. b‸\n\n9. c"),
+        ),
+        // Right under words, only a list that starts at 1 is a list.
+        (
+            Nest,
+            "1. a\n7. b‸\n3. c\n9. d",
+            Some("1. a\n   1. b‸\n2. c\n9. d"),
+        ),
         (
             Nest,
             "1. ash\n2. birch‸\n3. fir\n\n3. oak",
@@ -116,6 +129,7 @@ fn keys_change_only_what_they_say() {
             "- ash\n  - ‸elm\n    - fir",
             Some("- ash\n- ‸elm\n  - fir"),
         ),
+        (Unlist, "5. ‸a\n7. b\n9. c", Some("‸a\n\n7. b\n9. c")),
         (
             Unlist,
             "> 3. ‸ash\n>    - elm\n> 4. fir",

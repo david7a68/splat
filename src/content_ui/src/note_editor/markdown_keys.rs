@@ -232,9 +232,10 @@ struct Node {
     parent: Option<usize>,
 }
 
-/// The number of an item: its place, the one in the file and the one that the note shows.
+/// The number of an item: its place, its list, the one in the file and the one that the note shows.
 struct Number {
     digits: Range<usize>,
+    list: Option<usize>,
     number: u64,
     shown: u64,
 }
@@ -394,6 +395,7 @@ impl<'a> Reading<'a> {
             *next = next.saturating_add(1);
             Some(Number {
                 digits,
+                list: node.parent,
                 number,
                 shown,
             })
@@ -673,28 +675,36 @@ fn unquote(reading: &Reading, i: usize) -> Option<(Rewrite, Declared)> {
     Some((made, Declared::QuoteGone { inside, mark }))
 }
 
-/// The edit with the numbers that the note shows: an item whose number was right in the file has the
-/// right one again. Another number is the DM's own.
+/// The edit with the numbers that the note shows. Only a number that the DM wrote in another way
+/// stays, also when its item moves. Right under words, Markdown takes only a list that starts at 1.
 pub(super) fn numbered(words: &str, edit: Edit) -> Edit {
     let after = applied(words, &edit);
     let from = edit.range.start;
+    let (old, new) = (Reading::of(words).numbers(), Reading::of(&after).numbers());
+    let (mut lists, mut wrong) = (HashMap::new(), Vec::new());
     // A key makes or takes only the first item from there on: the others keep their order.
-    let items = |words: &str| {
-        let mut items = Reading::of(words).numbers();
-        items.retain(|item| item.digits.start >= from);
-        items.into_iter().rev()
-    };
-    let wrong: Vec<_> = items(words)
-        .zip(items(&after))
-        .filter(|(old, new)| old.number == old.shown && new.number != new.shown)
-        .map(|(_, new)| (new.digits, new.shown.to_string()))
-        .collect();
-    let Some((last, _)) = wrong.first() else {
+    for (left, item) in (0..new.len()).rev().zip(new) {
+        let was = old.iter().rev().nth(left);
+        let was = was.filter(|was| was.digits.start >= from);
+        let next: Option<u64> = lists.get(&item.list).copied();
+        let above = line_start(&after, item.digits.start).saturating_sub(1);
+        let own = was.filter(|was| was.number != was.shown);
+        let own = own.filter(|_| next.is_some() || bare_line(&after, above));
+        let number = match own.map(|own| own.number).or(next) {
+            Some(number) if item.digits.start >= from => number,
+            _ => item.number,
+        };
+        lists.insert(item.list, next.unwrap_or(number).saturating_add(1));
+        if number != item.number {
+            wrong.push((item.digits, number.to_string()));
+        }
+    }
+    let Some((last, _)) = wrong.last() else {
         return edit;
     };
     let tail = after.len() - last.end.max(from + edit.text.len());
     let (mut whole, mut selection) = (after.clone(), edit.after);
-    for (digits, number) in wrong {
+    for (digits, number) in wrong.into_iter().rev() {
         whole.replace_range(digits.clone(), &number);
         selection = selection.map(|at| match at < digits.end {
             true => at,
@@ -702,7 +712,12 @@ pub(super) fn numbered(words: &str, edit: Edit) -> Edit {
         });
     }
     // A wider number can put the lines under an item outside it.
-    if !same(&read(&after), &read(&whole), None) {
+    let place = |words: &str| {
+        let mut shown = read(words);
+        shown.iter_mut().for_each(|shown| shown.number = None);
+        shown
+    };
+    if !same(&place(&after), &place(&whole), None) {
         return edit;
     }
     Edit {
