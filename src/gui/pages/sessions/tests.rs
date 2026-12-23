@@ -3605,10 +3605,20 @@ fn resume_play_respects_the_fight_and_the_recording() {
     let destination = shell.read_app(|app| app.sessions.run_destination());
     assert_eq!(destination, ferry, "the fight keeps its session");
     assert_eq!(shell.explicit_play(), None);
-    shell.click_through(&["End fight…", "id:run-end-confirm"]);
-    let mut events = timeline_events(&mut shell).into_iter();
-    let event = events.find(|event| event.run == Some(run)).unwrap();
-    assert!(event.is_in(ferry) && !event.is_in(station));
+    // It keeps it too when the DM takes its end back, and the way back to its play stays.
+    for undo in [true, false] {
+        shell.click_through(&["End fight…", "id:run-end-confirm"]);
+        if undo {
+            shell.click("Undo: end fight");
+            let destination = shell.read_app(|app| app.sessions.run_destination());
+            assert_eq!(destination, ferry, "the end is taken back");
+        }
+        let mut events = timeline_events(&mut shell).into_iter();
+        let event = events.find(|event| event.run == Some(run)).unwrap();
+        assert!(event.is_in(ferry) && !event.is_in(station));
+        let offer = shell.read_app(|app| app.sessions.resume_offer().map(|place| place.session));
+        assert_eq!(offer, ferry);
+    }
 
     // A fight that started before any note exists takes the first note.
     let name = "resume-first-note";

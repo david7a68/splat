@@ -401,8 +401,8 @@ impl Splat {
             && open.campaign == active.id
         {
             self.encounters.restore_run(&open.path, active);
-            if let Some(run) = self.encounters.run() {
-                self.sessions.restore_run(run.id(), open.owner);
+            if let Some(run) = self.running_fight() {
+                self.sessions.restore_run(run, open.owner);
             }
         }
         saved
@@ -1400,9 +1400,7 @@ impl Splat {
         ctx.put(requests::LINK_INDEX, index);
         self.encounters.poll(ctx, &self.campaigns);
         self.lookup.library_draft = self.library.dirty();
-        let running = self.encounters.run();
-        let running = running.filter(|run| run.state().phase == encounter_run::Phase::Running);
-        let running = running.map(encounter_run::Run::id);
+        let running = self.running_fight();
         // The sessions' poll can let go of a closing fight's session before it is written.
         let closing = self.sessions.running.is_some() && running.is_none();
         let closing = closing.then(|| self.sessions.run_destination());
@@ -1432,6 +1430,11 @@ impl Splat {
         self.follow_fight(closing);
         self.encounters.follow_continue_rule(&self.timeline);
         self.update_carry();
+    }
+
+    fn running_fight(&self) -> Option<Uuid> {
+        let run = self.encounters.run()?;
+        (run.state().phase == encounter_run::Phase::Running).then(|| run.id())
     }
 
     fn follow_fight(&mut self, closing: Option<Option<Uuid>>) {
