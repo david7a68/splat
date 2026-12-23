@@ -137,7 +137,7 @@ fn suggested_place(
         "world-new-place",
         kit::world_type::Place::Suggested(place),
         index,
-        super::reader::place_choices(Uuid::nil()),
+        super::reader::new_place_choices(Uuid::nil()),
         cx,
         move |root, place| {
             let index = root.app.lookup.index();

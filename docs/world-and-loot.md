@@ -73,7 +73,9 @@
   itself opens the note.
 - Select **Add field** at the end of the line for a value that the entry does
   not have yet: a place, a group, a status, a stat block or a home base.
-  Choosing a result saves that field. **Create location** or **Create organization**
+  Choosing a result saves that field. A place can be a location or a note of
+  your own type, such as `region`. If a note has the name but cannot be the
+  value, Splat tells you its type. **Create location** or **Create organization**
   saves the link and creates the note at the path shown. **Create by type…**
   keeps the name so you can choose another type, check the template and set
   a place. **Create and link** saves both changes. **Undo** reverses them together.
@@ -211,7 +213,7 @@ In **Directory**, choose a place and **Only here** to add several notes to
 the same place. For example, open Bellhaven and create Beacon Hall, then
 Fog Market. Both belong to Bellhaven. Outside a place in Directory, Splat
 suggests the current location or the place of the open note. Choose another
-place or select **Clear place** to remove it.
+place, or select **Clear place** at the end of the list to remove it.
 In Lookup and **Add note** on a canvas, choose a place for a typed note
 after you enter its name. A new search clears that choice. A generated NPC
 keeps its place when you leave the card.

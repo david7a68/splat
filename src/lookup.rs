@@ -1888,12 +1888,20 @@ pub struct WorldLists {
     pub(crate) templates: imbl::OrdMap<String, String>,
     pub notes: Arc<ChoiceList<Uuid>>,
     pub members: Arc<ChoiceList<Uuid>>,
-    pub places: Arc<ChoiceList<Uuid>>,
+    /// Locations, then the notes of the campaign's own types.
+    pub places: Parted,
     /// Organizations, then the other notes.
-    pub groups: Arc<ChoiceList<Uuid>>,
-    pub group_count: usize,
+    pub groups: Parted,
     pub parents: Arc<ChoiceList<Uuid>>,
     pub creatures: Arc<ChoiceList<Uuid>>,
+}
+
+/// The choices of a value: the notes of the type that it asks for, then the others.
+#[derive(Clone, Default)]
+pub struct Parted {
+    pub notes: Arc<ChoiceList<Uuid>>,
+    /// The count of notes before the others.
+    pub first: usize,
 }
 
 fn list_after<K: Clone + Eq + std::hash::Hash>(
@@ -1913,11 +1921,19 @@ impl WorldLists {
         let mut notes: Vec<usize> = index.world_pages().iter().copied().collect();
         notes.retain(|&at| index.items[at].is_private() && index.items[at].entry.kind == "world");
         index.sort_positions(&mut notes);
-        let mut places = notes.clone();
-        places.sort_by_key(|&at| kind(at) != WorldType::LOCATION);
-        let mut groups = notes.clone();
-        groups.sort_by_key(|&at| !world::is_group(&kind(at)));
-        let group_count = groups.partition_point(|&at| world::is_group(&kind(at)));
+        let first = |asked: &dyn Fn(&WorldType) -> bool| {
+            let mut notes = notes.clone();
+            notes.sort_by_key(|&at| !asked(&kind(at)));
+            let first = notes.partition_point(|&at| asked(&kind(at)));
+            (notes, first)
+        };
+        let (places, locations) = first(&|kind| *kind == WorldType::LOCATION);
+        let (groups, organizations) = first(&world::is_group);
+        let own = |kind: &WorldType| {
+            !kind.is_none() && kind.definition().is_none() && !world::is_group(kind)
+        };
+        let own = places[locations..].iter().filter(|&&at| own(&kind(at)));
+        let mut held = places[..locations].iter().chain(own).copied();
         let list = |before: Option<&Arc<ChoiceList<Uuid>>>,
                     rows: &mut dyn Iterator<Item = usize>| {
             let rows = rows.map(|at| {
@@ -1986,9 +2002,14 @@ impl WorldLists {
                 before.map(|b| &b.parents),
                 &mut notes.iter().copied().filter(parent),
             ),
-            places: list(before.map(|b| &b.places), &mut places.iter().copied()),
-            groups: list(before.map(|b| &b.groups), &mut groups.iter().copied()),
-            group_count,
+            places: Parted {
+                notes: list(before.map(|b| &b.places.notes), &mut held),
+                first: locations,
+            },
+            groups: Parted {
+                notes: list(before.map(|b| &b.groups.notes), &mut groups.iter().copied()),
+                first: organizations,
+            },
             creatures: list(
                 before.map(|b| &b.creatures),
                 &mut index.tables.creatures.iter().copied(),

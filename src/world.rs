@@ -1514,11 +1514,24 @@ pub fn npc_destination(index: Option<&ContentIndex>, name: &str) -> Result<Strin
         return Err(EMPTY_ENTRY_NAME.to_owned());
     }
     let index = index.ok_or_else(|| "The campaign’s notes are still loading.".to_owned())?;
-    let relative = new_entry_path(Some(index), name, &WorldType::NPC);
-    match entry_path_problem(index, &relative) {
-        Some(reason) => Err(reason),
-        None => Ok(relative),
-    }
+    destination(index, name, &WorldType::NPC)
+}
+
+/// The file of a new note, or why there can be none.
+pub fn destination(index: &ContentIndex, name: &str, kind: &WorldType) -> Result<String, String> {
+    let relative = new_entry_path(Some(index), name, kind);
+    entry_path_problem(index, &relative).map_or(Ok(relative), Err)
+}
+
+/// The file of a new note that a value names, or why there can be no such file or no link to it.
+pub fn linked_destination(
+    index: &ContentIndex,
+    name: &str,
+    kind: &WorldType,
+) -> Result<String, String> {
+    let relative = destination(index, name, kind)?;
+    new_note_link(index, name, &relative)?;
+    Ok(relative)
 }
 
 pub fn planned_entry(
@@ -1785,7 +1798,12 @@ fn new_note_link(index: &ContentIndex, name: &str, relative: &str) -> Result<Str
     let path = relative.trim_end_matches(".md");
     if path.contains(['#', '|', '[', ']', '^']) {
         return Err(format!(
-            "A link cannot name {relative}, because its path has #, |, [, ] or ^. Nothing was made."
+            "A link cannot name {relative}, because its path has #, |, [, ] or ^."
+        ));
+    }
+    if index.has_file_named(path) {
+        return Err(format!(
+            "A link cannot tell {relative} from another file of that name. Change the name, then try again."
         ));
     }
     let shown: String = name

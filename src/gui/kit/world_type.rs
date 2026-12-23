@@ -29,6 +29,7 @@ pub fn place(
         Place::Suggested(Some(place)) => (place.name.clone(), place.id(index)),
         Place::Id(Some(id)) => (name(id), Some(id)),
     };
+    let set = !matches!(current, Place::Suggested(None) | Place::Id(None));
     let picker = Picker::new(id, "Place for new note", source, cx);
     let picker = match current {
         Place::Suggested(Some(_)) if chosen.is_none() => {
@@ -38,7 +39,7 @@ pub fn place(
     };
     picker
         .search_name("Find a location")
-        .clear("Clear place")
+        .removal(set.then_some("Clear place"))
         .on_pick(move |root, choice, _, cx| {
             let index = root.app.lookup.index();
             let place = match choice {

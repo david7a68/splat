@@ -116,8 +116,7 @@ fn shown_value(value: ValueShown, index: &ContentIndex) -> (String, Option<Uuid>
 
 fn place_picker(
     owner: Subject,
-    words: String,
-    chosen: Option<Uuid>,
+    (words, chosen, unset): (String, Option<Uuid>, bool),
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let id = owner.file.id();
@@ -131,15 +130,8 @@ fn place_picker(
         .density(Density::Read)
         .chosen(words, chosen)
         .search_name("Find a location")
-        .clear("Clear value")
+        .removal((!unset).then_some("Clear value"))
         .on_pick(move |root, pick, _, cx| {
-            if let kit::Pick::Row(to) = &pick
-                && let Some(index) = root.app.lookup.index()
-                && let Some(at) = index.position(*to)
-                && index.items[at].entry.kind != "world"
-            {
-                return kit::Answer::Refused(reader::NEEDS_TYPE.into());
-            }
             cx.notify();
             choose(root, &owner, |index| match pick {
                 kit::Pick::Row(to) => index.position(to).map(PickAct::Match),
@@ -192,7 +184,7 @@ pub(super) fn render(
                 words = "Choose a place".to_owned();
             }
             let owner = Subject::new(root, card, &campaign, item);
-            place_picker(owner, words, chosen, cx)
+            place_picker(owner, (words, chosen, unset), cx)
         } else {
             kit::text::one_line(Type::Small, colors().text, words.clone())
                 .id(ElementId::Name(format!("canvas-{card}-{}", row.key).into()))

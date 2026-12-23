@@ -282,6 +282,7 @@ Read the part's doc comment and its callers. See
 | Group controls | [`group_heading`](../src/gui/kit/text.rs) keeps the title in sentence case and sets its count in muted text | Title, count and position |
 | Group a character’s stats | [`text::stat_heading`](../src/gui/kit/text.rs) draws a gold serif heading | Section title and any actions beside it |
 | Show supporting facts | [`fact::secondary_line`](../src/gui/kit/fact.rs) wraps a muted fact like a regular fact | Supply a label and values. Use `secondary_summary` for a compact row of labelled facts |
+| Put controls in one line of facts | [`fact::dotted_line`](../src/gui/kit/fact.rs) wraps the facts and draws `·` only between two facts of one line | Supply the facts. Each one ends with `XS` of room |
 | Show HP | [`hp::readout`](../src/gui/kit/hp.rs) draws lost HP with more weight. `hp::current_type` is the type to measure with | Current and maximum HP |
 | Edit a short preview | [`markdown::card`](../src/gui/kit/markdown/card.rs) fits complete lines and maps a press to the Markdown byte | Supply room after the title, properties and actions and open the editor there |
 | Show prose in a DM screen tile | [`TileProse`](../src/gui/kit/markdown/tile.rs) sets the measure, the headings and the tables of a tile | Supply the note and its actions |
@@ -298,7 +299,7 @@ Read the part's doc comment and its callers. See
 | Send typing to a field from another control | [`TextField::focus_typed`](../src/gui/kit/field.rs) gives the field focus and lets it undo the edit | Which keys to send and the new value |
 | Browse for a folder | [`TextField::with_browse`](../src/gui/kit/field.rs) keeps a quiet Browse beside the field | When to block Browse and how to use the path |
 | Filter a search in place | [`TextField::search_for`](../src/gui/kit/field.rs) keeps Clear, focus and Undo. [`FilterBar::search_actions`](../src/gui/kit/creature_filter.rs) adds search commands to the Filter menu and counts the typed filters | Which words to insert or remove |
-| Choose a safe action for Enter | [`PickerSource::preselect`](../src/gui/kit/picker.rs) can select a match, select Create or wait for a choice. Use `ranked` to refresh the suggestion after a sync. Use `Answer::Deferred` while the host handles a choice. Use `allow_create` and `create_detail` to control the creation row | Which names are safe to accept, whether creation is available and where it writes |
+| Choose a safe action for Enter | [`PickerSource::preselect`](../src/gui/kit/picker.rs) can select a match, select Create or wait for a choice. Use `ranked` to refresh the suggestion after a sync. Use `Answer::Deferred` while the host handles a choice. Use `allow_create` and `create_detail` to control the creation row. Use `unusable` to say why a typed name is no choice | Which names are safe to accept, whether creation is available, where it writes, and what has a taken name |
 | Put the usual choices before the others | [`PickerSource::second_part`](../src/gui/kit/picker.rs) draws a heading over the second part when both parts have a match. The arrow keys pass over it | Where the second part starts and what its heading says |
 | Show a file and template under a creation action | [`Hosted::stacked`](../src/gui/kit/picker.rs) puts the detail below the name | The path and template |
 | Complete a search value | [`Hosted`](../src/gui/kit/picker.rs) keeps typing in the field while the list handles navigation and selection | Which values to suggest and how to insert them |
@@ -408,7 +409,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Drop-down (`menu`) | `Dropdown::new(id, name, words, chosen)` or `Dropdown::keyed(id, name, rows, chosen)`, then `.placeholder(..).blocked(Option<reason>).blocked_choice(key, reason).group_at(n).command(MenuItem).trigger_label(key, label).one_line().small().width(px).density(..).focus(bool).on_select(\|&key, window, cx\|)` | Choose one value from a list that stays small (kinds, sides, a campaign's settings). Use fixed words as keys only for fixed app choices. For data, supply (key, words) pairs: the value, the keyboard and the press follow the key. Give equal package and campaign names distinct folder labels. A list that grows with the campaign uses `Picker`. The design lint counts each `Dropdown` whose choices come from data (`dropdown-from-data`): a new one is a reviewed raise that says what its list grows with. `small()` is only for the rail's campaign switcher |
 | Menu that code opens (`menu`) | `menu::open_popup(id, window, cx)`, then draw `LayerMenu::new(id).top(element).item(MenuItem)` or `menu::layer_for(&id, content, window, cx)` while `menu::is_open(&id, window, cx)`; `.at(point)` for a menu at the pointer; `menu::any_open`, `menu::close_open_popup` | A row's right-click menu, or a question after a roll. It has the kit's keys, outside press and Escape. `top` is a line over the choices |
 | Raised layer (`menu`, `layer`) | `raised()`; `layer::attach(container, &id, match_width, \|widest, tallest\| element)`, `layer::in_window(menu)`, `layer::column_menu(menu, columns)`, `layer::room_start(px)` / `room_end()` | `raised` is the surface of every layer over the page: the fill, the hairline, the corners and the large shadow. A layer stays between the sides of its pane; `in_window` lets it use the window. A part that owns a room other than `Pane` and `EdgeColumn` puts `room_start` and `room_end` around its children |
-| Picker (`picker`) | `Picker::new(id, name, source, cx).chosen(words, Option<key>).title().on_value(shown, button).search_name(..).initial_search(words).clear(words).create(verb).create_alternate(label, action).density(..).width(px).blocked(..).on_pick(\|root, Pick<key>, window, cx\| Answer)`; `on_search_pick` also gives the typed words; the source is a `PickerSource<V>` or a `picker::Indexed`; `picker::open(id, window, cx)` opens it from a menu item | Choose one object from a list that can grow with the campaign. See [Pickers](#pickers) |
+| Picker (`picker`) | `Picker::new(id, name, source, cx).chosen(words, Option<key>).title().on_value(shown, button).search_name(..).initial_search(words).clear(words).removal(Option<words>).create(verb).create_alternate(label, action).density(..).width(px).blocked(..).on_pick(\|root, Pick<key>, window, cx\| Answer)`; `on_search_pick` also gives the typed words; the source is a `PickerSource<V>` or a `picker::Indexed`; `picker::open(id, window, cx)` opens it from a menu item | Choose one object from a list that can grow with the campaign. See [Pickers](#pickers) |
 | Choices beside a field (`picker`) | `Hosted::new(id, name, (source, view), create, on_pick, cx)`, then `.stacked()`, `.compact()`, `.wrap_arrows(cx)`, `.create_alternate(..)`, `.set_words(words, cx)`, `.field(name, focus, cx)`, `.list(cx)` | The list of a picker without its frame |
 | World type and place (`world_type`) | `world_type::menu_for(id, Action::{Field, Choose, Change, Create}, window, cx, pick)`, `world_type::place(id, Place, index, source, cx, pick)` | The same descriptions in World, Lookup and canvas. `Another type` searches the campaign types and takes a new one. Creation shows the folder and any campaign template. Keep an unavailable parent visible by name until the DM clears or replaces it |
 | Entry filter (`creature_filter`) | `FilterBar::new(id, &Filter, \|\| choices, window, cx).entries("spells").facts(..).beside(element).below(element).search_actions(element, count).counts_help(words).on_change(\|&Filter, window, cx\|)`, `FilterBar::menu_id(&id)` | The Filter menu (a submenu for each fact, one row of challenge ratings), a chip for each chosen value, and Clear filters. `choices` runs only while the menu is open and gives an `Arc` the caller keeps. `search_actions` puts a page's search choices in the same menu, and the button counts them with the chosen facts. The caller keeps the filter |
@@ -556,11 +557,16 @@ layer. `Hosted` is the same list beside a field that the page owns.
   together, or `None` when there is no index. The picker searches once for each change of the words or
   the revision and reads only the rows in view. `excluding` leaves out one key, `icon` and `row_at` give
   live details, and `preview` shows where a choice leads.
-- As it opens, the search has the keyboard and the chosen row is active. **Clear** shows first, only
-  while no words are typed. Then come the matches, then **Create “words”** and any second way to create.
-  With no match, say `No choices match. Try fewer words.`
+- As it opens, the search has the keyboard and the chosen row is active. A choice for none, such as
+  `No session` (`clear`), shows first. The matches follow, then **Create “words”** and any second way to create.
+  The words that take a value away, such as **Clear value** (`removal`), are the last row. That row stays in view
+  under the list, and it shows only while there is a value. Both show only while no words are typed.
+- With no match, say `No choices match. Try fewer words.` When a note has exactly the typed name and is no choice,
+  say what it is: `“Emberfall” is not a location. Its type is Organization.` Offer no **Create** for a name that a
+  note has. When no note can have the name, the reason takes the place of **Create**.
 - Typing makes the first match active. `preselect` can make Create active, or wait for a choice when a
-  typed name alone is not safe. Enter picks the active row, and the layer closes.
+  typed name alone is not safe. Then Enter goes to the first match, and the next Enter picks it. Enter picks the
+  active row, and the layer closes.
 - The page answers a pick with an `Answer`. `Took` clears the search. `Deferred` keeps it while the
   page finishes the choice. `Refused(reason)` keeps the search and shows the reason.
 - Two objects with one name show what tells them apart: their folder, or a number from `place_label`.
@@ -2024,10 +2030,11 @@ narrow pane has to wrap the open field:
   that value's button is blocked. The other values stay editable.
 - An empty optional link is an unset one and gives no warning.
 
-**Change a link.** The button opens a `kit::Picker` under the value with the notes that can be chosen: locations
-first for Place and Home base, creatures for Stat block. A value that takes a group has the organizations first,
-also in a search, then the rest under **Other notes**. Enter takes no group while another note has a better name.
-An exact match that cannot be assigned, such as a plain note, shows as unavailable. **Clear value** comes first.
+**Change a link.** The button opens a `kit::Picker` under the value with the notes that can be chosen: creatures
+for Stat block, and locations for Place, Home base and the other places. The campaign's own types, such as `region`,
+come after the locations under **Your own types**. A value that takes a group has the organizations first, then the
+rest under **Other notes**. A search keeps the two parts. Enter takes no note of the first part while another
+note has a better name. **Clear value** comes last while there is a value.
 With words in the search, offer **Create** with the field's type, and **Create by type…** for another one. That
 form shows the path, the template and the place, and only **Create and link** writes. The button of a list opens
 a menu with **Add another…** and `Remove <name>` for each link. An open menu keeps each row with its link when

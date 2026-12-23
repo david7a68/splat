@@ -1,6 +1,6 @@
 //! The form that makes the note that a value names, and the picker of a new member.
 use super::choices::ValueChoices;
-use super::{Host, SplatRoot, kit, on_note, place_choices, theme};
+use super::{Host, SplatRoot, kit, new_place_choices, on_note, theme};
 use crate::lookup::ContentIndex;
 use crate::world::{self, reader::FieldCreation, reader::PickAct};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window};
@@ -63,15 +63,14 @@ pub(super) fn preview(
             kit::Answer::Took
         },
     );
-    let path = world::new_entry_path(Some(index), &creation.name, &creation.kind);
-    let destination = world::entry_path_problem(index, &path).map_or(Ok(path), Err);
+    let destination = world::linked_destination(index, &creation.name, &creation.kind);
     let words = format!("{} · {}", creation.name, world::type_label(&creation.kind));
     let exclude = if key == "in" { id } else { Uuid::nil() };
     let place = kit::world_type::place(
         host.id("world-link-place"),
         kit::world_type::Place::Id(creation.place),
         index,
-        place_choices(exclude),
+        new_place_choices(exclude),
         cx,
         move |root, place| change(root, host, key, |creation| creation.place = place),
     );

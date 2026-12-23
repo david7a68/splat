@@ -334,7 +334,11 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
     let next = kit::Link::object("g-value-link", "Bridge Ambush", None);
     let next = kit::Picker::new("g-value-picker", "Next fight", Fights, cx)
         .on_value(next.on_click(press(cx, "Bridge Ambush")), change)
-        .on_pick(|_, _, _, _| kit::Answer::Took);
+        .removal(Some("Clear value"))
+        .on_pick(|root, pick, _, _| {
+            root.gallery_mut().picked = Some(pick);
+            kit::Answer::Took
+        });
     let value = kit::Button::value("g-value", "watch captain").name("Change occupation");
     let values = row()
         .child(value.on_click(press(cx, "Change occupation")))

@@ -1,6 +1,6 @@
 //! The values of a note: what they say, their fields and pickers, and the form that adds the
 //! note to a fight.
-use super::choices::{NEEDS_TYPE, ValueChoices};
+use super::choices::ValueChoices;
 use super::{Host, Item, SplatRoot, go, on_note, relationships};
 use crate::gui::pages::world::{on_key, on_words, world};
 use crate::gui::{icons, kit, theme};
@@ -203,14 +203,9 @@ pub(super) fn values(
         }
         line.push(fact(None, menu));
     }
-    let last = line.len().saturating_sub(1);
-    let line = line.into_iter().enumerate().map(|(at, fact)| {
-        let dot = (at < last).then(|| kit::secondary_text("·").flex_none().pr(theme::XS));
-        fact.children(dot)
-    });
     let mut column = kit::v_flex()
         .max_w(theme::LIST_MEASURE)
-        .child(kit::wrapping_row().children(line));
+        .child(kit::fact::dotted_line(line));
     if !fields.is_empty() {
         let done = kit::Button::secondary(host.id("world-fields-done"), "Done")
             .density(theme::Density::Read)
@@ -472,9 +467,8 @@ fn picker_of(
         let entry = &index.items[at].entry;
         part = part.chosen(entry.name.clone(), Some(entry.id));
     }
-    if !is_link_list(key) && crate::world::linked_value(item, index, key) != ValueShown::NotSet {
-        part = part.clear("Clear value");
-    }
+    let set = crate::world::linked_value(item, index, key) != ValueShown::NotSet;
+    part = part.removal((set && !is_link_list(key)).then_some("Clear value"));
     if let Some(definition) = crate::world::field_creation(key) {
         let by_type = move |root: &mut SplatRoot,
                             words: &str,
@@ -495,9 +489,6 @@ fn picker_of(
         };
         let act = match pick {
             kit::Pick::Row(to) => match index.position(to) {
-                Some(to) if key != "creature" && index.items[to].entry.kind != "world" => {
-                    return kit::Answer::Refused(NEEDS_TYPE.into());
-                }
                 Some(to) => PickAct::Match(to),
                 None => return kit::Answer::Took,
             },
