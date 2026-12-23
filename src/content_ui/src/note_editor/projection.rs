@@ -559,8 +559,9 @@ fn keep_outside(ranges: &mut Vec<Range<usize>>, mut protected: Vec<Range<usize>>
 
 /// The marks of the `quotes` on their lines: each `>` before the words of a line, with the blank after
 /// it. The parser says where the words start. It gives each part of `over_lines` (code, a comment, a
-/// link) as one, so it reads them once more as letters: each line of them is a text of its own then. A
-/// line with words that it gives no start has no marks: a mark can show, but no letter goes.
+/// link and its target) as one, so it reads them once more as letters: each line of them is a text of
+/// its own then. A line with words that it gives no start has no marks: a mark can show, but no letter
+/// goes. No line has more marks than the quotes around it.
 fn quote_marks(
     words: &str,
     quotes: Vec<Range<usize>>,
@@ -577,9 +578,12 @@ fn quote_marks(
     }
     // By the start of a line: where its words start, and the end of its last mark.
     let (mut starts, mut ends) = (HashMap::new(), HashMap::new());
+    let (mut opened, mut closed) = (Vec::new(), Vec::new());
     for (event, range) in parse(&plain) {
         match event {
             Event::Start(Tag::BlockQuote(_)) => {
+                opened.push(range.start);
+                closed.push(range.end);
                 let mark = range.end - plain[range].trim_start().len();
                 let blank = plain[mark + 1..].starts_with(BLANK);
                 ends.insert(line_start(words, mark), mark + 1 + usize::from(blank));
@@ -595,6 +599,7 @@ fn quote_marks(
             }
         }
     }
+    closed.sort_unstable();
     let mut marks = Vec::new();
     for quote in quotes {
         let mut line = line_start(words, quote.start);
@@ -605,8 +610,10 @@ fn quote_marks(
                 false => ends.get(&line).copied().unwrap_or(line),
             };
             let start = starts.get(&line).copied().unwrap_or(end);
+            let around = opened.partition_point(|at| *at < line + text.len())
+                - closed.partition_point(|at| *at <= line);
             let mut from = line;
-            for (at, _) in words[line..start].match_indices('>') {
+            for (at, _) in words[line..start].match_indices('>').take(around) {
                 let at = line + at;
                 // The mark of an item can stand between the marks of two quotes.
                 let blank = words[from..at].trim_start_matches(BLANK).is_empty();
@@ -639,6 +646,9 @@ impl Marks {
         let mut texts = Vec::new();
         let mut table = false;
         let events = parse(words);
+        let targets = events.reference_definitions().iter();
+        let targets = targets.map(|(_, target)| target.span.clone());
+        over_lines.extend(targets.filter(|target| words[target.clone()].contains('\n')));
         if seat.is_none() {
             marks.unlabelled.extend(
                 events
@@ -872,7 +882,19 @@ mod tests {
                 "> [gate]: gate.md \"Roll\n>     >= 15\"",
                 "Roll\n",
                 "Roll",
-                "> [gate]: gate.md \"Roll>     >= 15\"",
+                "> [gate]: gate.md \"Roll    >= 15\"",
+            ),
+            (
+                "> [lock]: lock.md \"Turn\n>     >>>\n> then push\"",
+                "Turn\n",
+                "Turn",
+                "> [lock]: lock.md \"Turn    >>>\n> then push\"",
+            ),
+            (
+                "[Gate]\n\n> [Gate]:\n> gate.md",
+                ":\n",
+                ":",
+                "[Gate]\n\n> [Gate]:gate.md",
             ),
             ("one\n## **two**", "\n", " ", "one **two**"),
             ("> a\n> ## %%no%%[b](c)", "\n", " ", "> a %%no%%[b](c)"),

@@ -100,27 +100,42 @@ fn hunks(old: &str, new: &str, filler: fn(char) -> bool) -> Vec<[Range<usize>; 2
 
 /// The changed words of the changed lines.
 pub fn changes_between(old: &str, new: &str) -> Vec<Change> {
-    let lines = hunks(old, new, |c| c == '\n').into_iter();
-    lines
-        .flat_map(|[was, now]| changed_words(now.start, &old[was], &new[now]))
-        .collect()
+    changed_words(old, new, hunks(old, new, |c| c == '\n'))
 }
 
-/// The changed words of a text at `at`, and the changed marks between them. A key that changes marks
-/// or the numbers of a list keeps the words in their order, so each word finds itself, also when the
-/// same word stands in many lines.
-pub fn changed_words(at: usize, old: &str, new: &str) -> Vec<Change> {
-    let words = hunks(old, new, |c| !c.is_alphabetic()).into_iter();
-    words
-        .map(|[was, now]| {
-            let (prefix, suffix) = common(&old[was.clone()], &new[now.clone()]);
-            Change {
-                at: at + now.start + prefix,
+/// The same for a key. When it keeps the number of lines, each line is compared with itself, so a word
+/// that stands in many lines finds itself.
+pub fn changes_of_key(old: &str, new: &str) -> Vec<Change> {
+    let [was, now] = [old, new].map(|text| {
+        let mut start = 0;
+        let lines = text.split_inclusive('\n').map(|line| {
+            let from = start;
+            start += line.len();
+            from..start
+        });
+        lines.collect::<Vec<_>>()
+    });
+    if was.len() != now.len() {
+        return changes_between(old, new);
+    }
+    let lines = was.into_iter().zip(now).map(|(was, now)| [was, now]);
+    changed_words(old, new, lines.collect())
+}
+
+fn changed_words(old: &str, new: &str, lines: Vec<[Range<usize>; 2]>) -> Vec<Change> {
+    let mut changes = Vec::new();
+    for [was, now] in lines {
+        let (old, new) = (&old[was], &new[now.clone()]);
+        for [was, to] in hunks(old, new, |c| !c.is_alphanumeric()) {
+            let (prefix, suffix) = common(&old[was.clone()], &new[to.clone()]);
+            changes.push(Change {
+                at: now.start + to.start + prefix,
                 old: was.len() - prefix - suffix,
-                new: now.len() - prefix - suffix,
-            }
-        })
-        .collect()
+                new: to.len() - prefix - suffix,
+            });
+        }
+    }
+    changes
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

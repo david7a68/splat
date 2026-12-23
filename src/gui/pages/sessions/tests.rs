@@ -2466,6 +2466,8 @@ fn two_editors_share_one_draft() {
     for (words, rest, from, key, after) in [
         (quote, "lm\n", "> ", "backspace", "Ash\n\nElm\n\nFir"),
         (echo, "cho\n", "> ", "backspace", "Echo\n\n> Echo"),
+        ("> 14\n> 11", "4\n", "> ", "backspace", "14\n11"),
+        ("> 🐉🐺\n> 🐺", "🐺\n", "> ", "backspace", "🐉🐺\n🐺"),
     ] {
         set_note(&mut shell, words);
         let at = words.find(rest).unwrap();
