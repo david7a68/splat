@@ -126,6 +126,9 @@ fn canvas_layout() {
         |shell| {
             let area = shell.expect_unclipped("Canvas area");
             let titles = whole_targets("Card ", area);
+            let reach = shell.expect_unclipped("Card Fallow Reach");
+            hover(shell, reach.center());
+            shell.capture_step("world-canvas-29__title");
             shell.click("More actions for Low water");
             shell.capture_step("world-canvas__board-menu");
             shell.press("escape");
@@ -143,6 +146,7 @@ fn canvas_layout() {
             shell.capture_step("world-canvas__card-menu");
             shell.press("escape");
             shell.click("Cards");
+            shell.capture_step("world-canvas-30__find");
             shell.insert_text("faction");
             let field = shell.expect_unclipped("Find by name, type or file");
             assert!(field.right() < area.right() - SCROLL_BAR_WIDTH);
@@ -186,10 +190,33 @@ fn canvas_layout() {
             let picker = shell.expect_unclipped("Canvas note picker");
             let picker = picker.dilate(HAIRLINE_WIDTH);
             let beside = whole_targets_where("Card ", area, |title| !picker.intersects(&title));
-            (titles, beside)
+            shell.click("Cancel");
+            shell.type_in("New canvas", "Low water");
+            let name = shell.expect_unclipped("Canvas name");
+            shell.capture_step("world-canvas-26__name");
+            shell.press("enter");
+            shell.expect_contains("already exists");
+            shell.capture_step("world-canvas-25__duplicate");
+            shell.click("Cancel");
+            shell.choose_menu("More actions for Low water", "Remove canvas");
+            shell.capture_step("world-canvas-27__first");
+            shell.type_in("New canvas", "The crossing");
+            shell.press("enter");
+            shell.expect_unclipped("Add note");
+            shell.capture_step("world-canvas-27__empty");
+            for title in ["Docks", "Boats", "Guilds", "Harbour", "Tides", "Rumours"] {
+                Board::create(&shell.campaign().path, title).unwrap();
+            }
+            shell.choose_menu("More actions for The crossing", "Reload canvases");
+            let switch = shell.expect_unclipped("Choose canvas");
+            shell.expect_unclipped("New canvas");
+            shell.capture_step("world-canvas-28__switch");
+            (titles, beside, name.size.width, switch.size.width)
         },
     );
     let titles = [&views.minimum, &views.narrow, &views.desktop].map(|view| view.0);
+    assert!(views.full_4k.2 <= px(240.), "canvas name spans the page");
+    assert!(views.full_4k.3 <= px(280.), "canvas picker spans the page");
     assert!(titles.is_sorted_by(|a, b| a < b), "more titles: {views:?}");
     assert!(
         views.tall.0 > views.desktop.0 && views.full_4k.0 > views.tall.0,
