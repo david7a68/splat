@@ -3,6 +3,7 @@ use super::facts::{Fact, Sort};
 use super::{Loaded, Note, Owner, Scope, Section};
 use crate::design::memo::{Revised, Revision};
 use crate::lookup::Origin;
+use crate::lookup::filters::Kind;
 use crate::matching::asked::Asked;
 use crate::matching::shelf::{Answer, Shelf};
 use crate::matching::{Postings, Rank, SearchIndex};
@@ -535,8 +536,10 @@ impl LibraryIndex {
     }
 
     fn find_in(&self, (scope, section): Place, query: &str, filter: &Filter, text: bool) -> Found {
-        let asked = Asked::read(query);
-        let (words, by_name) = (asked.has_words(), asked.facts.names_facts());
+        let (query, kinds) = Kind::taken(query);
+        let asked = Asked::read(&query);
+        let words = asked.has_words();
+        let by_name = asked.facts.names_facts() || !kinds.is_empty();
         let list = self.place((scope, section));
         if !words && !by_name && filter.is_empty() {
             let len = list.len();
@@ -545,7 +548,10 @@ impl LibraryIndex {
         let facts = asked.facts.clone();
         let accepts = |list: &[u32], at: usize| {
             let row = self.row_in(list, at)?;
-            let passes = self.passes(at, filter) && facts.accepts_facts(self.facets[at].as_ref());
+            let kind = Kind::Entry(self.sections[at]);
+            let passes = kinds.iter().all(|asked| *asked == kind)
+                && self.passes(at, filter)
+                && facts.accepts_facts(self.facets[at].as_ref());
             passes.then_some(number(row))
         };
         let answer = words.then(|| match text {

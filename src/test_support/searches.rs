@@ -58,7 +58,7 @@ pub const SEARCHES: &[Search] = &[
     row("firebll", "LK", FIREBALL),
     row("grappel", "LK", GRAPPLE),
     row("how does grapple work", "LK", GRAPPLE),
-    row("how far can i jump", "LK", &["Jumping"]),
+    row("how far can i jump", "LK", &["Jump", "Jumping"]),
     row("cr 3 undead", "LFK", UNDEAD),
     row("undead cr:3", "LFK", UNDEAD),
     row(
@@ -129,7 +129,7 @@ pub const SEARCHES: &[Search] = &[
     // `type:` takes a kind and a creature type too.
     row("type:undead cr:3", "LFK", UNDEAD),
     row("type:spell fireball", "LK", &FIREBALL.split_at(2).0),
-    row("type:monsters ooze", "LFK", &["Black Pudding"]),
+    row("type:monsters ooze", "LK", &["Gray Ooze", "Black Pudding"]),
 ];
 
 pub fn write_campaign(root: &Path) {

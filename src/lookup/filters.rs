@@ -87,6 +87,17 @@ impl Kind {
         }
         format!("{words} {}", search.trim_start())
     }
+
+    /// The search without each `type:` that names a kind, and those kinds.
+    pub fn taken(search: &str) -> (String, Vec<Self>) {
+        let named = |clause: &Clause| {
+            Self::named(&clause.value).filter(|_| clause.op == Op::Type && clause.complete())
+        };
+        let mut filters = Query::parse(search).filters;
+        filters.retain(|clause| named(clause).is_some());
+        let kinds = filters.iter().filter_map(named).collect();
+        (omit(search, &filters), kinds)
+    }
 }
 
 #[derive(Debug)]
