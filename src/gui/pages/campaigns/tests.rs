@@ -282,19 +282,99 @@ fn packages_choose_and_discard() {
         "{saved}"
     );
 
-    // An unchecked package still has its Only line.
-    shell.click("Clear whole package");
-    shell.press("ctrl-s");
-    assert!(!shell.read_app(|app| app.campaign_content.dirty()));
-    relabel_entry(&mut shell, &path, "[The spy]", "[The guide]");
-    shell.click("Undo clear Ashen Marches");
-    shell.press("ctrl-s");
-    let restored = std::fs::read_to_string(path).unwrap();
-    assert!(
-        restored.contains("- [x] Ashen Marches")
-            && restored.contains("[The guide](splat:ashen_marches:creatures/cinder_wolf)"),
-        "{restored}"
-    );
+    check_package_undo(&mut shell, &path, &saved, "Ashen Marches");
+}
+
+fn check_package_undo(shell: &mut Shell, path: &std::path::Path, original: &str, name: &str) {
+    use std::fs;
+    let clear = name == "Ashen Marches";
+    let task = original
+        .lines()
+        .find(|line| line.starts_with(&format!("- [x] {name} ^")))
+        .unwrap();
+    let only = original.split_once(task).unwrap().1.lines().nth(1).unwrap();
+    let links = only.strip_prefix("  - Only: ").unwrap();
+    let (first, rest) = links.split_once(", ").unwrap();
+    assert!(links.contains("[The spy]"));
+    let reload = |shell: &mut Shell, file: &str| {
+        fs::write(path, file).unwrap();
+        shell.focus_window_again();
+        shell.expect_campaign_content();
+    };
+    for case in [
+        "label",
+        "namesake",
+        "added",
+        "removed",
+        "retargeted",
+        "reordered",
+        "whole",
+    ] {
+        let before = match case {
+            "retargeted" => original.replace(
+                first,
+                &format!(
+                    "{first} %% splat id={} %%",
+                    crate::fixtures::module_entry_id("cinder_wolf")
+                ),
+            ),
+            "whole" => original.replace(&format!("{only}\n"), ""),
+            "namesake" => original.replace(
+                task,
+                &format!(
+                    "- [ ] {name}\n{}\n{task}",
+                    only.replace("[The spy]", "[Another]")
+                ),
+            ),
+            _ => original.to_owned(),
+        };
+        reload(shell, &before);
+        if clear {
+            if !shell.has_target("Clear whole package") {
+                shell.click_starting("Ashen Marches · ");
+            }
+            shell.click("Clear whole package");
+            shell.press("ctrl-s");
+        } else {
+            shell.click("Remove from this campaign");
+            shell.expect_campaign_content();
+        }
+        assert!(!shell.read_app(|app| app.campaign_content.dirty()));
+        let off = task.replacen("[x]", "[ ]", 1);
+        let saved = fs::read_to_string(path).unwrap();
+        assert_eq!(saved, before.replace(task, &off), "{case}");
+        let outside = match case {
+            "label" => saved.replace("[The spy]", "[The guide]"),
+            "added" => saved.replace(
+                only,
+                &format!("{only}, [The scout](splat:lost:creatures/scout)"),
+            ),
+            "removed" => saved.replace(only, &format!("  - Only: {rest}")),
+            "retargeted" => saved.replace(first, "[The scout](splat:lost:creatures/scout)"),
+            "reordered" => saved.replace(only, &format!("  - Only: {rest}, {first}")),
+            _ => saved,
+        };
+        reload(shell, &outside);
+        shell.click(if clear {
+            "Undo clear Ashen Marches"
+        } else {
+            "Undo remove Missing"
+        });
+        shell.expect_campaign_content();
+        let refused = matches!(case, "added" | "removed" | "retargeted");
+        if refused {
+            shell.expect_contains(&format!("The choice for “{name}” changed in Campaign.md."));
+        }
+        if clear {
+            shell.press("ctrl-s");
+        }
+        let expected = if refused {
+            outside
+        } else {
+            outside.replace(&off, task)
+        };
+        assert_eq!(fs::read_to_string(path).unwrap(), expected, "{case}");
+    }
 }
 
 fn run_settings_read(shell: &mut Shell) {
@@ -1039,21 +1119,9 @@ fn list_formats_campaign() {
         .unwrap();
     let named = restored.replace(
         missing,
-        &format!("{missing}\n  - Only: [The doorman](splat:lost:creatures/warden)"),
+        &format!("{missing}\n  - Only: [The spy](splat:lost:creatures/warden), [Guard](splat:lost:creatures/guard)"),
     );
-    fs::write(&path, named).unwrap();
-    shell.focus_window_again();
-    shell.expect_campaign_content();
-    shell.click("Remove from this campaign");
-    shell.expect_campaign_content();
-    relabel_entry(shell, &path, "[The doorman]", "[The guide]");
-    shell.click("Undo remove Missing");
-    shell.expect_campaign_content();
-    let saved = fs::read_to_string(&path).unwrap();
-    assert!(
-        saved.contains(missing) && saved.contains("[The guide](splat:lost:creatures/warden)"),
-        "{saved}"
-    );
+    check_package_undo(shell, &path, &named, "Missing");
     fs::write(&path, &after).unwrap();
     shell.focus_window_again();
     shell.expect_campaign_content();
