@@ -1,15 +1,44 @@
-//! The event destination during play and the choice left for a later visit.
+//! The session in play: where its events go, and the place that a restart leaves for the DM.
 //! A saved place never starts play. Only the DM can accept it.
-use super::{EventTarget, FolderFault, Sessions};
+use super::{Book, EventTarget, FolderFault, Sessions};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionPlace {
-    AddTo(Option<Uuid>),
     Resume(Resume),
 }
+
+/// Where a session stands, for its title and its row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    Planned,
+    InPlay,
+    Played,
+}
+
+impl Stage {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Planned => "Planned",
+            Self::InPlay => "In play",
+            Self::Played => "Played",
+        }
+    }
+}
+
+/// What `Play session` asks before play starts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PlayQuestion {
+    /// The play of another session has not ended.
+    Waits(Resume),
+    /// It was played, and its date is past.
+    PlayedOn(String),
+}
+
+/// The result of End play. It ends when play starts again.
+const PLAY: &str = "play";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Resume {
@@ -29,27 +58,21 @@ impl Sessions {
         self.places.get(&self.campaign.as_ref()?.id)
     }
 
-    pub(super) fn after_play(&self) -> EventTarget {
-        match self.place() {
-            Some(SessionPlace::AddTo(session)) => EventTarget::Chosen(*session),
-            _ => EventTarget::Latest,
-        }
-    }
-
-    pub(super) fn choose(&mut self, choice: Option<SessionPlace>) {
+    pub(super) fn choose(&mut self, choice: Option<Resume>) {
         let target = match &choice {
             None => EventTarget::Latest,
-            Some(SessionPlace::AddTo(session)) => EventTarget::Chosen(*session),
-            Some(SessionPlace::Resume(place)) => EventTarget::Playing(place.session),
+            Some(place) => EventTarget::Playing(place.session),
         };
         self.remember(choice);
         self.target(target);
     }
 
-    fn remember(&mut self, choice: Option<SessionPlace>) {
+    fn remember(&mut self, choice: Option<Resume>) {
         if let Some(campaign) = &self.campaign {
             if let Some(choice) = choice {
-                self.places.insert(campaign.id, choice);
+                self.acts.changed(PLAY);
+                self.places
+                    .insert(campaign.id, SessionPlace::Resume(choice));
             } else {
                 self.places.remove(&campaign.id);
             }
@@ -78,11 +101,11 @@ impl Sessions {
             .resume_offer()
             .filter(|place| place.session == session)
             .and_then(|place| place.section.clone());
-        self.choose(Some(SessionPlace::Resume(Resume {
+        self.choose(Some(Resume {
             session,
             label,
             section,
-        })));
+        }));
     }
 
     pub(super) fn follow_fight(&mut self, book: &super::Book) {
@@ -92,7 +115,7 @@ impl Sessions {
                 self.events_to,
                 EventTarget::Interrupted(_) | EventTarget::Unassigned
             ) {
-                self.target(self.after_play());
+                self.target(EventTarget::Latest);
             }
             return;
         }
@@ -105,14 +128,14 @@ impl Sessions {
                 && self.resume_offer().is_none_or(|place| place.session != id)
             {
                 let label = self.label_of(id).unwrap_or_else(|| "Session".into());
-                self.remember(Some(SessionPlace::Resume(Resume {
+                self.remember(Some(Resume {
                     session: id,
                     label,
                     section: None,
-                })));
+                }));
             }
             self.target(EventTarget::Interrupted(owner));
-        } else if matches!(self.events_to, EventTarget::Latest | EventTarget::Chosen(_)) {
+        } else if self.events_to == EventTarget::Latest {
             if let Some(id) = self.current()
                 && let Some(label) = self.label_of(id)
             {
@@ -145,11 +168,11 @@ impl Sessions {
         let Some(label) = self.label_of(session) else {
             return false;
         };
-        self.choose(Some(SessionPlace::Resume(Resume {
+        self.choose(Some(Resume {
             session,
             label,
             section,
-        })));
+        }));
         true
     }
 
@@ -178,18 +201,36 @@ impl Sessions {
         }
     }
 
-    pub fn dismiss_resume(&mut self, offer: &Resume) {
-        if self.resume_offer() != Some(offer) {
-            return;
+    /// `None`: Splat has no record of its play, and it is not one of the sessions to come.
+    pub fn stage(&self, id: Uuid, book: &Book) -> Option<Stage> {
+        if matches!(self.place(), Some(SessionPlace::Resume(place)) if place.session == id) {
+            return Some(Stage::InPlay);
         }
-        let next = self
-            .latest_destination()
-            .is_none()
-            .then_some(SessionPlace::AddTo(None));
-        self.remember(next);
-        if self.events_to == EventTarget::Latest {
-            self.target(self.after_play());
+        let shape = book.shape();
+        let mut events = shape.of_session(Some(id)).iter();
+        let fought = events.any(|at| book.events()[*at].run.is_some());
+        let written = self.folder_read.was_played(id);
+        if fought || self.ended.contains(&id) || written == Some(true) {
+            return Some(Stage::Played);
         }
+        let at = self.place_of(id).filter(|_| written.is_some())?;
+        let to_come = crate::hermetic::today() <= self.notes[at].date;
+        (at == 0 || to_come).then_some(Stage::Planned)
+    }
+
+    /// The date of a session that was played, when it is not in play and the date is past.
+    pub fn played_on(&self, id: Uuid, book: &Book) -> Option<&str> {
+        let date = &self.notes[self.place_of(id)?].date;
+        let past = *date < crate::hermetic::today();
+        (past && self.stage(id, book) == Some(Stage::Played)).then_some(date)
+    }
+
+    pub fn play_question(&self, id: Uuid, book: &Book) -> Option<PlayQuestion> {
+        if let Some(offer) = self.resume_offer().filter(|offer| offer.session != id) {
+            return Some(PlayQuestion::Waits(offer.clone()));
+        }
+        let date = self.played_on(id, book)?;
+        Some(PlayQuestion::PlayedOn(date.to_owned()))
     }
 
     pub fn resume_blocked(&mut self, session: Uuid) -> Option<&'static str> {
@@ -221,28 +262,49 @@ impl Sessions {
         } else {
             self.scan_folder();
         }
-        if self.resume_blocked(id).is_some() {
-            return false;
-        }
+        self.resume_blocked(id).is_none() && self.play_at(offer)
+    }
+
+    fn play_at(&mut self, place: &Resume) -> bool {
+        let id = place.session;
         self.select(Some(id));
         self.selected == Some(id)
             && self
                 .draft
                 .as_mut()
                 .is_some_and(|draft| draft.check_for_act(id).is_ok())
-            && self.begin_play(id, offer.section.clone())
+            && self.begin_play(id, place.section.clone())
     }
 
     pub fn gv_start_play(&mut self, id: Uuid) -> bool {
         self.begin_play(id, None)
     }
 
+    /// Play ends, also play that waits for the DM after a restart. The session opens, with an
+    /// Undo that plays it again from the same place.
     pub fn gv_end_play(&mut self) -> bool {
-        let free = self.play_lock().is_none();
-        if free {
-            self.choose(None);
+        if self.play_lock().is_some() {
+            return false;
         }
-        free
+        let place = self.place().cloned();
+        self.choose(None);
+        if let Some(SessionPlace::Resume(place)) = place
+            && let Some(label) = self.label_of(place.session)
+        {
+            let id = place.session;
+            self.ended.insert(id);
+            self.open(id);
+            let words = format!("Play of “{label}” ended.");
+            self.acts.done(PLAY, words, "Resume play", move |sessions| {
+                match sessions.resume_blocked(id) {
+                    Some(reason) => Err(reason.to_owned()),
+                    None if sessions.play_at(&place) => Ok(()),
+                    None => Err("Splat could not open this session.".to_owned()),
+                }
+            });
+            self.acts.owned_by(id);
+        }
+        true
     }
 
     pub fn gv_explicit_play(&mut self) -> Option<Uuid> {

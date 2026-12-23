@@ -357,7 +357,7 @@ fn notes_view(
             )
             .into_any_element()
         } else {
-            list::render(root, width, false, cx)
+            list::render(root, false, cx)
         };
         let scope = kit::UndoScope::new("session-empty");
         let footer = acts(root, "session-empty-acts", &scope, cx);
@@ -385,7 +385,7 @@ fn notes_view(
             return (form.into_any_element(), Columns::single(width));
         }
         let left = session::left_column(width, width);
-        let list = list::render(root, left.width(width, cx) - theme::S, false, cx);
+        let list = list::render(root, false, cx);
         let list = div().size_full().pr(theme::S).child(list);
         let body = kit::flex_row()
             .size_full()

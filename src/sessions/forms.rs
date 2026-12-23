@@ -1,6 +1,7 @@
 //! The forms for a session's details, one for each session and one for a new session. The words
 //! stay when the DM leaves a form, and come back after a close.
 use super::*;
+use crate::design::colors;
 use splat_content_ui::note_draft::{Backup, FileDraft};
 use splat_content_ui::note_template::Date;
 
@@ -317,7 +318,7 @@ impl Sessions {
             && self.running.is_some()
             && self.run_destination().is_none()
             && self.resume_offer().is_none()
-            && note.date == self.today()
+            && note.date == crate::hermetic::today()
         {
             self.play_for_activity(note.id, note.label());
         } else if self.resume_offer().is_none()

@@ -126,8 +126,6 @@ pub struct TimelinePage {
     pub opened: bool,
     pub narrow: bool,
     campaign: Option<Uuid>,
-    /// Why new events go to a session that is not today's.
-    pub dated: Option<String>,
     place_help: Option<(u64, String, PlaceHelp)>,
     pub tables: Option<Arc<splat_campaign::loot::Sources>>,
     pub plan_names: PlanNames,

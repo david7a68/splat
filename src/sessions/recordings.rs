@@ -447,7 +447,7 @@ impl Sessions {
                 }
             }
             None => match dated {
-                Some(dated) => format!("Record “{label}”. {dated}"),
+                Some(date) => format!("Record “{label}” again? Its date is {date}."),
                 None => format!("Record “{label}”."),
             },
         };

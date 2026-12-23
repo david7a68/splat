@@ -6,7 +6,7 @@ use super::{
     list_templates, parts_of, plain_links, recording_title, said_of_plan, update_details,
     without_own_heading,
 };
-use crate::design::{self, SaveWord, Status, colors, icons, memo::Changed};
+use crate::design::{self, SaveWord, Status, memo::Changed};
 use crate::processing::settings::{ProcessingSettings, SettingsLink};
 use crate::processing::{self, Job, Request};
 use crate::recording::{Health, Recorder};
@@ -75,8 +75,9 @@ pub use plan::{
     fight_words, in_party_order, scene_logs,
 };
 pub use plan_order::{Item, RowId};
+pub(in crate::sessions) use recap::written_prose;
 pub use recap::{Comparison, LastTimeView};
-use recap::{excerpt_source, recorded_events, words_to_read, written_prose};
+use recap::{excerpt_source, recorded_events, words_to_read};
 pub use recordings::{
     Live, Notice, ProcessBlock, Reading, RecordRequest, clock, processing_llm,
     recording_destination,
@@ -152,7 +153,6 @@ enum EventTarget {
     Latest,
     Interrupted(Option<Uuid>),
     Unassigned,
-    Chosen(Option<Uuid>),
     Playing(Uuid),
 }
 
@@ -227,12 +227,13 @@ pub struct Sessions {
     pub new_template: Option<String>,
     pub templates_list_only: bool,
 
-    today: Option<String>,
     today_note: Option<Uuid>,
     pub running: Option<Uuid>,
     next_event: Option<Option<Uuid>>,
     events_to: EventTarget,
     pub places: BTreeMap<Uuid, play::SessionPlace>,
+    /// The sessions whose play ended while Splat was open.
+    ended: std::collections::HashSet<Uuid>,
     reopened_run: Option<play::ReopenedRun>,
     pub party_bar: Option<bool>,
     pub party_hidden: bool,
@@ -271,14 +272,6 @@ pub struct Sessions {
     wants_move_run: Option<(Uuid, Uuid)>,
     pub asks: Vec<Ask>,
     pub wants_index_refresh: bool,
-}
-
-pub fn old_session() -> Status<'static> {
-    Status {
-        icon: icons::WARN,
-        word: "Old session",
-        color: colors().result.warning,
-    }
 }
 
 fn two_names(open: &Note, other: &Note) -> (String, String) {
@@ -423,10 +416,12 @@ impl Sessions {
             }
         }
         self.refresh();
-        self.today();
-        self.target(self.after_play());
+        self.target(EventTarget::Latest);
         self.notices.clear();
-        self.select(self.current().or(self.notes.first().map(|note| note.id)));
+        let waits = self.resume_offer().map(|place| place.session);
+        let waits = waits.filter(|id| self.place_of(*id).is_some());
+        let first = self.notes.first().map(|note| note.id);
+        self.select(waits.or(self.current()).or(first));
     }
 
     pub fn refresh(&mut self) {
@@ -465,7 +460,7 @@ impl Sessions {
     fn take_folder_read(&mut self) {
         self.timeline_links = None;
         let notes = self.folder_read.notes().to_vec();
-        let today = self.today();
+        let today = crate::hermetic::today();
         self.today_note = notes
             .iter()
             .find(|note| note.date == today)
@@ -671,7 +666,6 @@ impl Sessions {
         match self.events_to {
             EventTarget::Interrupted(_) | EventTarget::Unassigned => Some(None),
             EventTarget::Playing(id) => Some(Some(id)),
-            EventTarget::Chosen(session) => Some(session),
             EventTarget::Latest => None,
         }
     }
@@ -705,27 +699,9 @@ impl Sessions {
         }
     }
 
-    fn today(&mut self) -> String {
-        self.today
-            .get_or_insert_with(crate::hermetic::today)
-            .clone()
-    }
-
     pub fn party_bar_shows(&mut self) -> bool {
         self.party_bar
             .unwrap_or_else(|| self.played_session() != Played::No)
-    }
-
-    pub fn dated_before_today(&mut self, id: Uuid) -> Option<String> {
-        let today = self.today();
-        if self.explicit_play() == Some(id) {
-            return None;
-        }
-        let note = self.gv_note_of(id).filter(|note| note.date < today)?;
-        let date = &note.date;
-        Some(format!(
-            "This session is dated {date}. Play it tonight, or start a new one."
-        ))
     }
 
     pub fn set_on_page(&mut self, on_page: bool) {
@@ -735,33 +711,10 @@ impl Sessions {
         self.on_page = on_page;
     }
 
-    pub fn current_dated(&mut self) -> Option<String> {
-        let id = self.gv_list_playing()?;
-        self.dated_before_today(id)
-    }
-
-    pub fn play_current(&mut self) {
-        let current = self.current();
-        if current != self.selected {
-            self.select(current);
-        }
-        if current == self.selected {
-            self.gv_play_this_one();
-        }
-    }
-
     pub fn gv_start_new_session(&mut self) {
         self.view = View::Notes;
         self.gv_open_form();
         self.asks.push(Ask::SessionsPage);
-    }
-
-    pub fn gv_play_this_one(&mut self) {
-        if let Some(id) = self.selected
-            && self.gv_list_playing() == Some(id)
-        {
-            self.gv_start_play(id);
-        }
     }
 
     pub fn events_session(&mut self, group_open: bool) -> Option<Uuid> {
@@ -1077,6 +1030,72 @@ mod tests {
     pub(super) fn says(sessions: &Sessions, words: &str) -> bool {
         let mut acts = sessions.acts.newest_first();
         acts.any(|act| act.words.contains(words))
+    }
+
+    /// `Played` needs a record of play. A past date alone is none, and only the newest session and
+    /// those to come are planned.
+    #[test]
+    fn a_session_says_where_it_stands() {
+        use play::Stage::{InPlay, Planned, Played};
+        let (_dirs, [campaign, _]) = two_campaigns();
+        let (mut sessions, mut book) = opened(&campaign);
+        let folder = sessions.folder.clone().unwrap();
+        let mut number = 1;
+        let mut note = |date: &str, happened: &str| {
+            number += 1;
+            let new = NewNote {
+                number,
+                title: "",
+                date,
+                campaign: "Test",
+                template: &format!("## What happened\n\n{happened}\n"),
+            };
+            create_note(&folder, &new).unwrap().id
+        };
+        let linked = note("2025-10-01", "- [[Timeline#^t-1|River]]");
+        let written = note("2025-10-02", "They crossed.");
+        let recorded = note("2025-10-03", "");
+        let fought = note("2025-10-04", "");
+        let broken = note("2026-01-01", "They crossed.");
+        let [today, later, newest] =
+            ["2026-01-01", "2026-02-01", "2025-10-09"].map(|date| note(date, ""));
+        fs::create_dir_all(crate::sessions::clip::recordings_folder(&folder, recorded)).unwrap();
+        let event = book.add(Kind::Event, Some(fought));
+        book.edit_event(&event, |event| event.run = Some(Uuid::nil()));
+        sessions.refresh();
+        let path = sessions.gv_note_of(broken).unwrap().path.clone();
+        fs::write(&path, [0xff]).unwrap();
+        sessions.refresh();
+        for (session, expected) in [
+            (linked, None),
+            (written, Some(Played)),
+            (recorded, Some(Played)),
+            (fought, Some(Played)),
+            (broken, None),
+            (today, Some(Planned)),
+            (later, Some(Planned)),
+            (newest, Some(Planned)),
+        ] {
+            let note = sessions.gv_note_of(session).unwrap().label();
+            assert_eq!(sessions.stage(session, &book), expected, "{note}");
+            let asks = expected == Some(Played);
+            let question = sessions.play_question(session, &book);
+            assert_eq!(question.is_some(), asks, "{note}");
+        }
+        sessions.select(Some(newest));
+        assert!(sessions.gv_start_play(newest));
+        assert_eq!(sessions.stage(newest, &book), Some(InPlay));
+        assert!(sessions.gv_end_play());
+        assert_eq!(
+            sessions.stage(newest, &book),
+            Some(Played),
+            "it was in play"
+        );
+        // Its Undo says why it cannot play the session again.
+        fs::remove_file(sessions.gv_note_of(newest).unwrap().path.clone()).unwrap();
+        sessions.refresh();
+        let why = undo(&mut sessions, "Resume play");
+        assert_eq!(why.as_deref(), Some("Splat cannot find this note."));
     }
 
     #[test]
@@ -1568,7 +1587,6 @@ mod tests {
                 also: Vec::new(),
             });
             let mut sessions = Sessions {
-                today: Some("2026-05-10".to_owned()),
                 notes: crate::design::memo::Revised::new(note.into_iter().collect()),
                 running: fight.then(Uuid::new_v4),
                 folder: Some(dir.path().to_owned()),

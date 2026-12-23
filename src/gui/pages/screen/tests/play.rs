@@ -91,10 +91,35 @@ fn the_page_with_no_session_in_play() {
     let before = fs::read(&path).unwrap();
     let id = shell.selected_session();
     let played = |shell: &mut Shell| shell.update_app(|app| app.sessions.gv_explicit_play());
-    shell.click_through(&["DM screen", "Play Session 1: Harbor raid"]);
+    shell.expect_words("Planned");
+    let play = "Play Session 1: Harbor raid";
+    shell.click_through(&["DM screen", play]);
     assert_eq!((shell.page(), played(&mut shell)), (Page::Screen, id));
+    shell.click("Prep");
+    shell.expect_words("In play");
+    shell.expect_unclipped("Return to play");
+    shell.capture("play-state__in-play__960x1080");
     shell.click("End play");
     assert_eq!((shell.page(), played(&mut shell)), (Page::Sessions, None));
+    shell.expect_words("Played");
+    shell.expect_words("Play of “Session 1: Harbor raid” ended.");
+    shell.capture("play-state__ended__960x1080");
+    shell.click("Resume play");
+    assert_eq!((shell.page(), played(&mut shell)), (Page::Sessions, id));
+    shell.expect_no_target("Resume play", "it is in play again");
+    shell.click_through(&["Return to play", "End play"]);
+    assert_eq!((shell.page(), played(&mut shell)), (Page::Sessions, None));
+
+    // It was played, and its date is past: both Play buttons ask.
+    shell.click_through(&["DM screen", play]);
+    shell.expect_contains("Its date is 2025-12-24.");
+    shell.capture("play-state__asks__960x1080");
+    assert_eq!((shell.page(), played(&mut shell)), (Page::Sessions, None));
+    shell.click("id:play-question-new");
+    shell.expect_unclipped("Session title");
+    shell.click_through(&["Cancel", "Play session", "Play again"]);
+    assert_eq!((shell.page(), played(&mut shell)), (Page::Screen, id));
+    shell.click("End play");
     shell.update_app(|app| app.sessions.flush());
     assert_eq!(
         fs::read(&path).unwrap(),

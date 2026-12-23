@@ -162,11 +162,7 @@ pub(super) fn render(
         return kit::page_header("Templates", context, actions).into_any_element();
     }
     if let Some(id) = id.filter(|_| can_play) {
-        actions.push(
-            planner::play_button(root, id, compact, cx)
-                .when(compact, |button| button.compact())
-                .into(),
-        );
+        actions.extend(planner::play_controls(root, id, compact, window, cx));
     }
     actions.extend(record);
     let editable = id.filter(|_| browsing);
@@ -175,6 +171,7 @@ pub(super) fn render(
         actions.push(kit::layer::column_menu(menu, columns.menu_columns(page)).into());
     }
 
+    let stage = editable.and_then(|id| root.app.sessions.stage(id, &root.app.timeline));
     let title = if editing {
         super::form::fields(root, cx)
     } else if browsing {
@@ -198,6 +195,7 @@ pub(super) fn render(
                 .when(editing, |slot| slot.flex_1())
                 .child(title),
         )
+        .children(stage.map(|stage| kit::secondary_text(stage.word()).flex_none()))
         .children(editable.filter(|_| !editing).map(|_| {
             kit::IconButton::new("session-rename", icons::EDIT, "Rename session")
                 .hint("Edit title and number")

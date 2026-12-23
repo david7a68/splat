@@ -178,7 +178,7 @@ impl Sessions {
         }
         let Some(id) = self.current() else {
             let words = match self.resume_offer() {
-                Some(_) => "Resume or dismiss the interrupted session before taking notes.",
+                Some(_) => "Resume the last session or end its play before taking notes.",
                 None => "Choose a session to play before taking notes.",
             };
             return words.into();

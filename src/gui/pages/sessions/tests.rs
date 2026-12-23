@@ -770,10 +770,14 @@ fn notebook_layout() {
                     assert!(story.right() < split.left() && pin.right() < split.left());
                 }
             }
-            let cue = "Takes new events";
-            let needs = shell.read_window(|window, _| measure::width(window, Type::Small, cue));
-            let shown = shell.text_bounds(|line| line == cue).unwrap().size.width;
-            assert!(shown + px(1.) >= needs, "the date leaves room for the cue");
+            let stage = "Planned";
+            let needs = shell.read_window(|window, _| measure::width(window, Type::Small, stage));
+            let row = format!("id:session-row-{}", shell.selected_session().unwrap());
+            let row = shell.expect_unclipped(&*row);
+            let mut texts = shell.texts().into_iter();
+            let shown = texts.find(|(line, at)| line == stage && row.contains(&at.center()));
+            let shown = shown.expect("the row says where it stands").1.size.width;
+            assert!(shown + px(1.) >= needs, "the date leaves room for the word");
             shell.click("Events");
             capture(shell, "events");
             let row = shell.expect_unclipped("Add a scene").center().y;
@@ -2633,8 +2637,21 @@ fn resume_play_waits_for_the_dm() {
     shell.click("Prep");
     new_session(&mut shell, "The landing");
     let saved = fs::read_to_string(&path).unwrap();
+    let landing = shell.selected_session();
     let mut shell = shell.restart(name, crate::gui::harness::Exit::Crash);
+    // The session in play opens. Another session says which one it takes play from.
+    shell.click("id:nav-Session");
+    assert_eq!(shell.selected_session(), harbor);
+    shell.expect_words("In play");
+    shell.expect_unclipped(resume);
+    shell.capture("resume-play__02-session-page__1200x800");
+    shell.open_session(landing);
+    shell.click("Play session");
+    shell.expect_contains("Harbor” is still in play. Play this session instead?");
+    shell.capture("resume-play__03-another-session__1200x800");
+    shell.press("escape");
     shell.click("DM screen");
+    assert_eq!(shell.explicit_play(), None);
     assert_ne!(shell.read_app(|app| app.sessions.current()), harbor);
     assert!(!has_words(&mut shell, "The boat."));
     shell.capture("resume-play__01-offer__1200x800");
@@ -2669,9 +2686,9 @@ fn resume_play_waits_for_the_dm() {
     shell.expect_contains("Two files claim this session");
     shell.click(resume);
     assert_eq!(shell.explicit_play(), None);
-    shell.click("Dismiss");
+    shell.click("End play");
     let mut shell = shell.reopen(name);
-    shell.expect_no_target(resume, "Dismiss forgets the offer");
+    shell.expect_no_target(resume, "End play ends the offer");
 }
 
 /// The offer to resume belongs to its campaign. A fight and a live recording keep their session.

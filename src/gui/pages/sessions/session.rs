@@ -129,7 +129,7 @@ pub(super) fn render(
             Panel::Outline => super::planner::outline(root, cx),
             Panel::Canvas => crate::gui::pages::canvas::render(root, content_width, window, cx),
             Panel::Recordings => super::recordings::render(root, content_width, window, cx),
-            Panel::List => super::list::render(root, content_width, temporary_list, cx),
+            Panel::List => super::list::render(root, temporary_list, cx),
         };
         if stacked {
             upper = Some(div().flex_1().min_h_0().child(content));
@@ -183,7 +183,7 @@ pub(super) fn render(
         .note_column();
     let body = body.child(draft);
     let scope = kit::UndoScope::new("session");
-    let footer = messages(root, &scope, window, cx);
+    let footer = messages(root, &scope, cx);
     let pane = kit::Pane::editor("session", &scope, top.pb(S), body).messages(footer);
     (pane.into_any_element(), columns)
 }
@@ -210,13 +210,6 @@ fn left_editor(
     column.child(note).children(tools).into_any_element()
 }
 
-fn play_this_one(id: &'static str, cx: &Context<SplatRoot>) -> kit::Button {
-    let play = |root: &mut SplatRoot| root.app.sessions.gv_play_this_one();
-    kit::Button::secondary(id, "Play this one")
-        .density(Density::Read)
-        .on_click(kit::clicked(cx, play))
-}
-
 fn source_word(editor: &kit::NoteHandle, cx: &gpui::App) -> &'static str {
     match editor.is_source(cx) {
         true => "Formatted",
@@ -227,18 +220,10 @@ fn source_word(editor: &kit::NoteHandle, cx: &gpui::App) -> &'static str {
 fn messages(
     root: &mut SplatRoot,
     scope: &kit::UndoScope,
-    window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
     let group_open = root.app.encounters.group_open_in_plan();
     let sessions = &mut root.app.sessions;
-    let recording = kit::menu::is_open(&RECORD_POPUP.into(), window, cx);
-    let here = !recording && sessions.gv_list_playing() == sessions.gv_selected();
-    let dated = here.then(|| sessions.current_dated()).flatten();
-    let dated = dated.map(|words| {
-        let play = play_this_one("session-play-this-one", cx);
-        kit::Message::new(kit::Tone::Warning, words).action(play)
-    });
     let elsewhere = sessions.events_go_elsewhere(group_open).map(|words| {
         let message = kit::Message::new(kit::Tone::Info, words);
         let target = sessions.events_session(group_open);
@@ -257,8 +242,7 @@ fn messages(
     if !plan || sessions.gv_editing_group_here(group_open) {
         rows = super::acts(root, "session-acts", scope, cx);
     }
-    let standing = dated.into_iter().chain(elsewhere);
-    rows.extend(standing.map(IntoElement::into_any_element));
+    rows.extend(elsewhere.map(IntoElement::into_any_element));
     let act = root.app.sessions.event_act.filter(|_| !plan);
     rows.extend(timeline::acts(
         "session-timeline-acts",
@@ -428,15 +412,12 @@ fn record_question(
     let settings = &root.app.processing;
     let sessions = &mut root.app.sessions;
     let request = sessions.record_request(settings)?;
-    let dated = sessions.dated_before_today(request.session);
-    let words = sessions.record_question(&request, dated.as_deref(), settings)?;
+    let dated = sessions.played_on(request.session, &root.app.timeline);
+    let words = sessions.record_question(&request, dated, settings)?;
     let tone = match request.switch_from.is_some() || dated.is_some() {
         true => kit::Tone::Warning,
         false => kit::Tone::Info,
     };
-    let play = dated.is_some()
-        && request.switch_from.is_none()
-        && sessions.gv_list_playing() == Some(request.session);
     let folder = root.app.sessions.recordings_folder()?;
     let folder = kit::text::path_line(Type::Small, colors().muted, folder);
     let mut message = kit::Message::new(tone, words).detail(folder).action(
@@ -458,9 +439,6 @@ fn record_question(
                 cx.notify();
             },
         )));
-    }
-    if play {
-        message = message.action(play_this_one("record-play-this-one", cx));
     }
     if let Some(owner) = request.switch_from {
         let gone = root.app.sessions.gv_note_of(owner).is_none();

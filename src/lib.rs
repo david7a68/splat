@@ -116,8 +116,6 @@ struct Splat {
     /// Where Close fight goes.
     run_origin: Page,
     carry_key: Option<CarryKey>,
-    /// New events and runs go to a session dated before today.
-    old_session: bool,
     art: art::Loader,
     ui_store: ui_state::Store,
     recovery: recovery::Recovery,
@@ -182,7 +180,6 @@ impl Default for Splat {
             processing: Default::default(),
             run_origin: Page::Encounters,
             carry_key: None,
-            old_session: false,
             art: Default::default(),
             ui_store: ui_state::Store::user(),
             recovery: Default::default(),
@@ -1436,7 +1433,6 @@ impl Splat {
         self.tracker_events
             .campaign(open.as_ref().map(|open| open.id));
         trackers::poll(trackers, index, open.as_ref(), played, &self.timeline);
-        self.old_session = self.sessions.current_dated().is_some();
         self.follow_fight(closing);
         self.encounters.follow_continue_rule(&self.timeline);
         self.update_carry();

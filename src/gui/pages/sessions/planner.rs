@@ -9,7 +9,7 @@ use crate::gui::{
 };
 use crate::sessions::{
     self, HeadingKey, SharedHeadings,
-    page::play::{Resume, Section},
+    page::play::{PlayQuestion, Resume, Section},
 };
 use gpui::{AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div};
 use splat_content_ui::note_editor::history::{self, BodyRevision, Snapshot};
@@ -35,6 +35,8 @@ pub(crate) struct State {
     outline: kit::KeyList,
     model: Option<Rc<Outline>>,
     pub(crate) notes_origin: Option<gpui::FocusHandle>,
+    /// The session whose `Play session` on the DM screen has a question. Its page opens it.
+    asks_to_play: Option<Uuid>,
     error: Option<String>,
 }
 
@@ -324,7 +326,11 @@ pub(crate) fn play_prepared(root: &mut SplatRoot, id: Uuid, cx: &mut Context<Spl
         return;
     }
     root.app.sessions.select(Some(id));
-    go(root, id, true, cx);
+    let asks = root.app.sessions.play_question(id, &root.app.timeline);
+    root.pages.sessions.planner.asks_to_play = asks.as_ref().map(|_| id);
+    if asks.is_none() {
+        go(root, id, true, cx);
+    }
     if root.app.sessions.gv_explicit_play() != Some(id) {
         root.show_page(crate::Page::Sessions, cx);
     }
@@ -352,36 +358,103 @@ pub(super) fn enter_screen(root: &mut SplatRoot, id: Uuid, cx: &mut Context<Spla
     root.show_page(crate::Page::Screen, cx);
 }
 
-pub(super) fn play_action(returning: bool, words_only: bool) -> kit::Button {
-    let button = match (returning, words_only) {
-        (true, true) => action("session-play", "Return")
-            .name("Return to play")
-            .hint("Return to play"),
-        (true, false) => action("session-play", "Return to play"),
-        (false, _) => action("session-play", "Play session").hint("Start play on the DM screen"),
-    };
-    match words_only {
-        true => button,
-        false => button.icon(icons::RUN),
-    }
-}
+const PLAY_POPUP: &str = "play-question";
+const RESUME: &str = "Resume session";
 
-pub(super) fn play_button(
+/// Play of the open session: start it, return to it or resume it. `End play` stands where the
+/// session in play is open.
+pub(super) fn play_controls(
     root: &mut SplatRoot,
     id: Uuid,
     words_only: bool,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> kit::Button {
-    let sessions = &mut root.app.sessions;
-    let returning = sessions.gv_explicit_play().is_some();
-    let blocked = match returning {
-        _ if sessions.gv_locked() => Some("Choose what to keep before playing."),
-        true => None,
-        false => sessions.play_blocked(Some(id)),
+) -> Vec<kit::title::Action> {
+    let icon = |button: kit::Button| match words_only {
+        true => button.compact(),
+        false => button.icon(icons::RUN),
     };
-    play_action(returning, words_only)
-        .blocked(blocked)
-        .on_click(cx.listener(move |root, _, _, cx| go(root, id, false, cx)))
+    let sessions = &mut root.app.sessions;
+    let playing = sessions.gv_explicit_play();
+    if let Some(offer) = sessions.resume_offer().filter(|offer| offer.session == id) {
+        let offer = offer.clone();
+        let blocked = sessions.resume_blocked(id);
+        let resume = action("session-play", RESUME).blocked(blocked);
+        let resume = resume_button(resume, offer, true, cx);
+        return vec![
+            end_button("session-end-play", root, cx).into(),
+            icon(resume).into(),
+        ];
+    }
+    let locked = sessions.gv_locked();
+    let locked = locked.then_some("Choose what to keep before playing.");
+    let press = cx.listener(move |root, _: &gpui::ClickEvent, _, cx| go(root, id, false, cx));
+    if playing.is_some() {
+        let back = match words_only {
+            true => action("session-play", "Return")
+                .name("Return to play")
+                .hint("Return to play"),
+            false => action("session-play", "Return to play"),
+        };
+        let back = icon(back).blocked(locked).on_click(press).into();
+        let end = playing == Some(id);
+        let end = end.then(|| end_button("session-end-play", root, cx).into());
+        return end.into_iter().chain([back]).collect();
+    }
+    let blocked = locked.or_else(|| sessions.play_blocked(Some(id)));
+    let play = action("session-play", "Play session").hint("Start play on the DM screen");
+    let play = icon(play).blocked(blocked);
+    let asks = root.app.sessions.play_question(id, &root.app.timeline);
+    let opens = root.pages.sessions.planner.asks_to_play.take() == Some(id);
+    let Some(asks) = asks else {
+        return vec![play.on_click(press).into()];
+    };
+    if opens && blocked.is_none() {
+        kit::menu::open_popup(PLAY_POPUP, window, cx);
+    }
+    let question = question(root, id, asks, cx);
+    vec![kit::MenuButton::popover(PLAY_POPUP, play, question).into()]
+}
+
+/// `Play session` starts at once, but for a session that was played and while the play of
+/// another session waits.
+fn question(
+    root: &mut SplatRoot,
+    id: Uuid,
+    asks: PlayQuestion,
+    cx: &mut Context<SplatRoot>,
+) -> gpui::Div {
+    let close = |act: fn(&mut SplatRoot, Uuid, &mut Context<SplatRoot>)| {
+        cx.listener(
+            move |root: &mut SplatRoot, _: &gpui::ClickEvent, window, cx| {
+                kit::menu::close_open_popup(window, cx);
+                act(root, id, cx);
+                cx.notify();
+            },
+        )
+    };
+    let (words, other, play) = match asks {
+        PlayQuestion::Waits(offer) => {
+            let (_, label) = last_played(root, &offer);
+            let words = format!("“{label}” is still in play. Play this session instead?");
+            let blocked = root.app.sessions.resume_blocked(offer.session);
+            let other = kit::Button::secondary("play-question-resume", RESUME).blocked(blocked);
+            let other = resume_button(other, offer, true, cx);
+            (words, other, "Play this session")
+        }
+        PlayQuestion::PlayedOn(date) => {
+            let words = format!("This session was played. Its date is {date}.");
+            let new = kit::Button::secondary("play-question-new", "New session").opens_form();
+            let new = new.on_click(close(|root, _, _| root.app.sessions.gv_start_new_session()));
+            (words, new, "Play again")
+        }
+    };
+    let play = kit::Button::primary("play-question-play", play).density(Density::Read);
+    let play = play.on_click(close(|root, id, cx| go(root, id, false, cx)));
+    let message = kit::Message::new(kit::Tone::Info, words)
+        .action(other.density(Density::Read))
+        .action(play);
+    div().w(theme::FORM_WIDTH).max_w_full().p(S).child(message)
 }
 
 /// The number of sections, New section, and the arrows of the section at the cursor.
@@ -665,41 +738,75 @@ fn resume(root: &mut SplatRoot, offer: &Resume, cx: &mut Context<SplatRoot>) {
     root.app.lookup.close();
 }
 
-/// The last played session is an offer, including when a fight reopened.
-fn resume_prompt(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
-    let sessions = &mut root.app.sessions;
-    let offer = sessions.resume_offer()?.clone();
-    let campaign = root.app.campaigns.active_id();
-    let note = sessions.gv_note_of(offer.session);
+/// The words of an offer to resume, and the name of its session as it is now.
+fn last_played(root: &mut SplatRoot, offer: &Resume) -> (String, String) {
+    let note = root.app.sessions.gv_note_of(offer.session);
     let label = note.map_or_else(|| offer.label.clone(), sessions::Note::label);
-    let words = match &offer.section {
-        Some(section) => format!("Last played “{label}” at “{}”.", section.words),
-        None => format!("Last played “{label}”."),
-    };
-    let blocked = sessions.resume_blocked(offer.session);
-    let press = |act: fn(&mut SplatRoot, &Resume, &mut Context<SplatRoot>)| {
-        let offer = offer.clone();
-        cx.listener(move |root, _: &gpui::ClickEvent, _, cx| {
-            if root.app.campaigns.active_id() == campaign {
-                act(root, &offer, cx);
+    // The title of the note is its first section.
+    let section = offer
+        .section
+        .as_ref()
+        .filter(|section| section.words != label);
+    let at = section.map(|section| format!(" at “{}”", section.words));
+    let words = format!("Last played “{label}”{}.", at.unwrap_or_default());
+    (words, label)
+}
+
+/// `opens` shows the DM screen, as `Play session` does. On the DM screen and in the Notes panel
+/// the page stays.
+fn resume_button(
+    button: kit::Button,
+    offer: Resume,
+    opens: bool,
+    cx: &Context<SplatRoot>,
+) -> kit::Button {
+    button.on_click(cx.listener(move |root, _, window, cx| {
+        kit::menu::close_open_popup(window, cx);
+        resume(root, &offer, cx);
+        if opens && root.app.sessions.gv_explicit_play() == Some(offer.session) {
+            enter_screen(root, offer.session, cx);
+        }
+    }))
+}
+
+fn end_button(id: &'static str, root: &SplatRoot, cx: &Context<SplatRoot>) -> kit::Button {
+    action(id, "End play")
+        .hint("End play of the session and open its note")
+        .blocked(root.app.sessions.play_lock())
+        .on_click(cx.listener(|root, _, _, cx| {
+            if root.app.sessions.gv_end_play() {
+                root.show_page(crate::Page::Sessions, cx);
             }
-        })
-    };
-    let accept = kit::Button::secondary("resume-session", "Resume session")
-        .density(Density::Read)
-        .blocked(blocked)
-        .on_click(press(resume));
-    let dismiss = action("dismiss-resume", "Dismiss")
-        .hint("Forget this place without changing the session note")
-        .on_click(press(|root, offer, cx| {
-            root.app.sessions.dismiss_resume(offer);
-            cx.notify();
-        }));
+        }))
+}
+
+/// The offer to go on with the session that was in play: its words, the reason that it must
+/// wait, and its buttons. `main`: it is the main act of the page.
+pub(crate) fn resume_offer(
+    root: &mut SplatRoot,
+    main: bool,
+    cx: &mut Context<SplatRoot>,
+) -> Option<(String, Option<&'static str>, [kit::Button; 2])> {
+    let offer = root.app.sessions.resume_offer()?.clone();
+    let blocked = root.app.sessions.resume_blocked(offer.session);
+    let (words, _) = last_played(root, &offer);
+    let resume = kit::Button::primary_when(main, "resume-session", RESUME).blocked(blocked);
+    let resume = resume_button(resume, offer, false, cx);
+    let density = if main { Density::Scan } else { Density::Read };
+    let buttons = [resume, end_button("play-end", root, cx)];
+    Some((
+        words,
+        blocked,
+        buttons.map(|button| button.density(density)),
+    ))
+}
+
+fn resume_prompt(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
+    let (words, blocked, buttons) = resume_offer(root, false, cx)?;
     let prompt = kit::h_flex()
         .gap(S)
         .child(kit::text::one_line(Type::Body, colors().text, words).min_w_0())
-        .child(accept)
-        .child(dismiss);
+        .children(buttons);
     Some(play_line(prompt, blocked))
 }
 
@@ -880,14 +987,7 @@ pub(crate) fn play_bar(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Opt
             }))
     });
     // End play stays with the other live controls when a long section warning wraps.
-    let end = action("play-end", "End play")
-        .hint("Return to prep and clear the session in play")
-        .blocked(root.app.sessions.play_lock())
-        .on_click(cx.listener(|root, _, _, cx| {
-            if root.app.sessions.gv_end_play() {
-                root.show_page(crate::Page::Sessions, cx);
-            }
-        }));
+    let end = end_button("play-end", root, cx);
     let actions = [Some(notes), resume, stop, Some(end)];
     let actions = kit::button::inline_line(actions.into_iter().flatten())
         .ml_auto()
