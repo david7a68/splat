@@ -523,18 +523,12 @@ impl NoteModel {
         self.header
     }
 
-    /// The formatted note starts at the block at `end`. A caret or a selection before it goes
-    /// there.
-    pub fn hide_header(&mut self, end: usize) {
-        self.header = end;
-        self.resettle();
-    }
-
+    /// The formatted note starts below the header, at a line of its own. With no line there, the
+    /// header shows.
     fn header_end(&self) -> usize {
-        if self.source_view || self.part.is_some() {
-            return 0;
-        }
-        self.owner(self.header).text.start
+        let below = self.source[..self.header].ends_with('\n');
+        let hidden = below && !self.source_view && self.part.is_none();
+        if hidden { self.header } else { 0 }
     }
 
     fn find_part(&mut self) {
@@ -728,6 +722,20 @@ impl NoteModel {
         self.stop_waiting();
         self.projection.take();
         self.split = split(&self.source, self.managed);
+        self.header = floor_boundary(&self.source, self.header);
+        let segments = &mut self.split.segments;
+        let on = owner(segments, self.header);
+        let blank = segments[on].kind == BlockKind::Blank && self.part.is_none();
+        // The empty lines below the header are a block of their own.
+        if blank && segments[on].text.start < self.header {
+            let below = Segment {
+                text: self.header..segments[on].text.end,
+                style_start: self.header,
+                ..segments[on].clone()
+            };
+            segments[on].text.end = self.header - 1;
+            segments.insert(on + 1, below);
+        }
         self.find_part();
         self.revision += 1;
         self.last_change = None;
@@ -1028,9 +1036,9 @@ impl NoteModel {
     }
 
     /// Take the draft's words. A note at rest opens only for a selection that a change states.
-    pub fn follow(&mut self, words: &str, changes: &[(Change, Option<Placement>)]) {
+    pub fn follow(&mut self, words: &str, header: usize, changes: &[(Change, Option<Placement>)]) {
         let words = normalise_line_endings(words);
-        let same = words == self.source;
+        let same = words == self.source && header == self.header;
         let cells = self.uses_cells();
         let mut own = self.selection();
         let mut after = own;
@@ -1047,6 +1055,7 @@ impl NoteModel {
             self.last_change = None;
         } else {
             self.source = words.into_owned();
+            self.header = header;
             self.resplit();
             self.last_change = match changes {
                 [(only, _)] => Some(*only),

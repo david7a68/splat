@@ -60,7 +60,8 @@ impl Doc {
     pub fn follow(&mut self) {
         let snapshot = self.words.snapshot();
         let changes = path(&snapshot, self.at, Some(snapshot.revision)).unwrap();
-        self.model.follow(&snapshot.words, &changes);
+        self.model
+            .follow(&snapshot.words, snapshot.header, &changes);
         self.at = snapshot.revision;
     }
 
@@ -960,7 +961,7 @@ fn the_caret_stays_below_a_hidden_title() {
     let body = "# Session 8: Dusk\n\n2026-01-02\n\nThe bell.\n\nDawn.";
     let (start, len) = (body.find("The").unwrap(), body.len());
     let mut model = NoteModel::new(body);
-    model.hide_header(start);
+    model.follow(body, start, &[]);
     let selected = |model: &NoteModel| model.selection().unwrap().range();
     model.set_selection(Selection::caret(3));
     assert_eq!(selected(&model), start..start);
@@ -973,9 +974,9 @@ fn the_caret_stays_below_a_hidden_title() {
     model.toggle_source();
     assert_eq!(selected(&model), start..start);
     // With no line below it, the title shows: a letter never goes into words that are out of view.
-    for (body, first) in [("# Dusk", 0), ("# Dusk\n", 7), ("# Dusk\n\n", 7)] {
+    for (body, first) in [("# Dusk", 0), ("# Dusk\n", 7), ("# Dusk\n\n", 8)] {
         let mut model = NoteModel::new(body);
-        model.hide_header(body.len());
+        model.follow(body, body.len(), &[]);
         assert_eq!(model.window().start().get(), first, "{body:?}");
         model.move_to_edge(Toward::End);
         assert_eq!(selected(&model), body.len()..body.len());

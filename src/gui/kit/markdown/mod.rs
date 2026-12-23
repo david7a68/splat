@@ -233,12 +233,12 @@ impl SourceProbe {
         Some((cell, at))
     }
 
-    pub(crate) fn cell_beside(
+    pub(crate) fn in_cell(
         &self,
         position: gpui::Point<Pixels>,
         open: Option<gpui::Bounds<Pixels>>,
-    ) -> Option<(Cell, usize)> {
-        self.ask(|presses| presses.cell_beside(position, open))
+    ) -> Option<gpui::Point<Pixels>> {
+        self.ask(|presses| presses.in_cell(position, open))
     }
 
     pub(crate) fn cell_caret(

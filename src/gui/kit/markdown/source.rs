@@ -1,5 +1,5 @@
 //! Where the drawn words come from in the source, and where the last frame drew them.
-use super::found::{Match, Place, exact_source};
+use super::found::{Match, Place};
 use super::placed::{Heights, Layout};
 use super::rows::{self, Row};
 use super::{Block, DrawnRow, words::Line};
@@ -72,11 +72,18 @@ impl Map {
         })
     }
 
-    /// Where the words from shown byte `at` start in the source. A name that the note does not hold,
-    /// such as the label of a link to a session, starts where its link starts.
-    pub fn start(&self, at: usize) -> Option<usize> {
-        let (stretch, offset) = self.stretch(at, false)?;
-        Some(stretch.source.start + if stretch.exact { offset } else { 0 })
+    /// The source of drawn words, with the marks between them. A name that the note does not hold,
+    /// such as the label of a link to a session, counts as its whole link.
+    pub fn under(&self, shown: Range<usize>) -> Option<Range<usize>> {
+        let (first, from) = self.stretch(shown.start, false)?;
+        let (last, to) = self.stretch(shown.end, true)?;
+        let start = first.source.start + if first.exact { from } else { 0 };
+        let end = if last.exact {
+            last.source.start + to
+        } else {
+            last.source.end
+        };
+        Some(start..end.max(start))
     }
 
     fn stretch(&self, at: usize, left: bool) -> Option<(&Stretch, usize)> {
@@ -273,16 +280,6 @@ pub(super) struct Editable {
     pub map: Rc<Map>,
 }
 
-impl Editable {
-    fn at(&self, position: Point<Pixels>) -> (Cell, usize, Point<Pixels>) {
-        let (shown, left) = Line::closest(&self.layout, &self.words, position);
-        let at = self.map.at(shown, left).unwrap_or(self.start);
-        let caret = self.layout.position_for_index(shown);
-        let caret = caret.unwrap_or(self.layout.bounds().origin);
-        (self.cell, at, caret)
-    }
-}
-
 /// A block, a row and a column.
 type CellPlace = (usize, usize, usize);
 
@@ -406,32 +403,31 @@ impl Presses {
     pub fn cell_at(&self, position: Point<Pixels>) -> Option<(Cell, usize, Point<Pixels>)> {
         let cells = self.editable.borrow();
         let hit = cells.iter().find(|hit| hit.visible.contains(&position))?;
-        Some(hit.at(position))
+        let (shown, left) = Line::closest(&hit.layout, &hit.words, position);
+        let at = hit.map.at(shown, left).unwrap_or(hit.start);
+        let caret = hit.layout.position_for_index(shown);
+        Some((hit.cell, at, caret.unwrap_or(hit.layout.bounds().origin)))
     }
 
-    /// The nearest cell of the table row at this height. `None`: `open` is nearer.
-    pub fn cell_beside(
+    /// The place in the nearest cell of the table row at this height. `open` is the open cell of the
+    /// row.
+    pub fn in_cell(
         &self,
         position: Point<Pixels>,
         open: Option<Bounds<Pixels>>,
-    ) -> Option<(Cell, usize)> {
+    ) -> Option<Point<Pixels>> {
         let line = self.source_at_point(position)?;
         let away = |bounds: &Bounds<Pixels>| {
             let (left, right) = (bounds.left() - position.x, position.x - bounds.right());
             f32::from(left.max(right).max(px(0.0)))
         };
         let cells = self.editable.borrow();
-        let row = cells
-            .iter()
-            .filter(|hit| hit.line == line && !hit.visible.is_empty());
-        let near = row.min_by(|a, b| away(&a.visible).total_cmp(&away(&b.visible)))?;
-        if open.is_some_and(|open| away(&open) < away(&near.visible)) {
-            return None;
-        }
-        let Bounds { origin, .. } = near.visible;
-        let last = near.visible.bottom_right() - point(px(0.5), px(0.5));
-        let (cell, at, _) = near.at(position.max(&origin).min(&last));
-        Some((cell, at))
+        let row = cells.iter().filter(|hit| hit.line == line);
+        let row = row.map(|hit| hit.visible).chain(open);
+        let row = row.filter(|bounds| !bounds.is_empty());
+        let near = row.min_by(|a, b| away(a).total_cmp(&away(b)))?;
+        let last = near.bottom_right() - point(px(0.5), px(0.5));
+        Some(position.max(&near.origin).min(&last))
     }
 
     pub fn excerpt_top(&self, at: usize) -> Option<Pixels> {
@@ -751,6 +747,11 @@ impl Presses {
             misspelled(layout, text, hit.visible, skip, window, cx, draw);
         }
     }
+}
+
+fn exact_source(map: &Map, words: &str, shown: Range<usize>, source: &str) -> Option<Range<usize>> {
+    let bytes = map.at(shown.start, false)?..map.at(shown.end, true)?;
+    (source.get(bytes.clone())? == words.get(shown)?).then_some(bytes)
 }
 
 pub(super) fn misspelled(

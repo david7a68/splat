@@ -797,7 +797,8 @@ impl Ed<'_, '_> {
     }
 
     pub(super) fn follow(&mut self, now: &Snapshot) {
-        if self.cache == Some(now.revision) && self.edits.is_empty() {
+        let same = self.cache == Some(now.revision) && self.model.header() == now.header;
+        if same && self.edits.is_empty() {
             return;
         }
         self.take(false);
@@ -824,7 +825,7 @@ impl Ed<'_, '_> {
             if let Some(selection) = model.selection().filter(|_| !known) {
                 model.set_selection(model.caret(selection.head.get()));
             }
-            model.follow(&now.words, &path);
+            model.follow(&now.words, now.header, &path);
         });
         if let Some(view) = view {
             self.reveal = view;
@@ -855,11 +856,6 @@ impl Ed<'_, '_> {
             self.program(|model| model.set_managed(given.host.managed));
         }
         self.follow(&given.snapshot);
-        let previews = given.visual.previews.as_ref();
-        let header = previews.map_or(0, |items| items.body_start);
-        if self.model.header() != header {
-            self.program(|model| model.hide_header(header));
-        }
         self.links_given(given.note_links.clone());
         given.note_links.resume_name(&given.snapshot, &mut |place| {
             self.resume_name(&given.snapshot.words, place)

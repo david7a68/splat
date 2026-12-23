@@ -2461,6 +2461,26 @@ fn two_editors_share_one_draft() {
     shell.capture("session-two-editors__1920x1080");
     shell.click_through(&["Hide left panel", "Show left panel"]);
     assert_eq!(shell.inspect(|cx| left.caret(cx)), edited.len());
+    // With all its words gone, the note still starts below the title.
+    shell.click("Note text");
+    for (body, keys, after) in [
+        ("Ash", "ctrl-a delete ctrl-home", "Q"),
+        ("Ash", "ctrl-a delete backspace ctrl-home", "Q"),
+        ("Ash\n\nElm", "ctrl-home shift-end delete", "Q\n\nElm"),
+    ] {
+        set_note(&mut shell, &format!("{title}{body}"));
+        shell.press(keys);
+        shell.type_text("Q");
+        shell.expect_note(&format!("{title}{after}"), keys);
+    }
+    // Other words come in with the end of their own title.
+    let dated = format!("{title}{}\n\nAsh and elm.", note.date);
+    for words in [format!("{title}Ash and elm."), dated] {
+        set_note(&mut shell, &words);
+        shell.press("ctrl-home");
+        let at = shell.inspect(|cx| page.caret(cx));
+        assert_eq!(at, words.len() - "Ash and elm.".len());
+    }
 }
 
 fn tab_to(shell: &mut Shell, target: &str) {

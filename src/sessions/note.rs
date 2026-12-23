@@ -14,7 +14,6 @@ pub struct NotePreview {
 
 #[derive(Clone, Debug)]
 pub enum PreviewContent {
-    Header,
     Warning(String),
     Embed {
         from: EmbedFrom,
@@ -152,7 +151,11 @@ impl Sessions {
     }
 
     pub fn gv_note_snapshot(&self) -> Option<Snapshot> {
-        Some(self.draft.as_ref()?.body.snapshot())
+        let mut now = self.draft.as_ref()?.body.snapshot();
+        now.header = self.gv_selected_note().map_or(0, |note| {
+            crate::sessions::editor_body_start(&now.words, note, self.campaign_name())
+        });
+        Some(now)
     }
 
     pub fn scene_task(&self, session: Uuid) -> Option<&design::acts::Act<Self>> {

@@ -236,12 +236,12 @@ impl State {
 
     fn hold(&self, moved: bool) -> Option<Held> {
         let (part, at) = self.current_place()?;
-        let from = part.found[at].start;
+        let from = part.found[at].bytes.start;
         let before = part.found[..at].iter().rev().filter(|_| moved);
         Some(Held {
             part: Owner::Part(part.id.clone()),
             from,
-            number: before.take_while(|found| found.start >= from).count(),
+            number: before.take_while(|found| found.bytes.start >= from).count(),
             moved,
         })
     }
@@ -252,7 +252,7 @@ impl State {
             let total = part.found.len();
             if held.part.owns(part) {
                 let mut found = part.found.iter();
-                let first = found.position(|found| found.start >= held.from);
+                let first = found.position(|found| found.bytes.start >= held.from);
                 let at = first.unwrap_or(total) + number;
                 if at < total {
                     return Some(before + at);
@@ -476,11 +476,7 @@ impl FindHandle {
     fn edit_target(&self) -> Option<(EditAt, Range<usize>)> {
         let state = self.state();
         let (part, found) = state.at_current()?;
-        let exact = !matches!(found.place, Place::Whole | Place::Cell { .. });
-        let edit = part.replace.as_ref()?.edit.clone();
-        let start = found.start;
-        let place = found.source.clone().or(exact.then_some(start..start));
-        Some((edit, place?))
+        Some((part.replace.as_ref()?.edit.clone(), found.bytes.clone()))
     }
 
     /// Selects the current match in the note and closes the bar. `false`: no match can be edited.
@@ -536,7 +532,7 @@ impl FindHandle {
                 continue;
             };
             told.asked += part.found.len();
-            let ranges = part.found.iter().filter_map(|found| found.source.clone());
+            let ranges = part.found.iter().filter_map(Match::source);
             match notes.last_mut() {
                 Some((last, all)) if last.editor == replace.editor => all.extend(ranges),
                 _ => notes.push((replace, ranges.collect())),
@@ -598,14 +594,14 @@ impl FindHandle {
             words: state.words.clone(),
             options: state.options,
             occurrence: state.current?,
-            source: found.source.clone(),
+            source: found.source(),
         })
     }
 
     pub(crate) fn current_source(&self) -> Option<usize> {
         let state = self.state();
         let (_, found) = state.at_current()?;
-        Some(found.start)
+        Some(found.bytes.start)
     }
 
     pub fn go(&self, forward: bool, window: &mut Window) {
@@ -654,11 +650,11 @@ impl FindHandle {
         let found = kept.filter(|(seen, _)| *seen == revision);
         let found = found
             .map(|(_, found)| found)
-            .unwrap_or_else(|| found_in(query.matches(text, 0..text.len()), Some));
+            .unwrap_or_else(|| found_in(query.matches(text, 0..text.len()), true));
         self.state().source = Some((revision, found.clone()));
         let marks = self.report(id, found, None, window, cx);
         let current = marks.current.filter(|_| marks.reveal);
-        if let Some(range) = current.and_then(|at| marks.found[at].source.clone()) {
+        if let Some(range) = current.and_then(|at| marks.found[at].source()) {
             editor.select(range, cx);
             self.revealed();
         }
@@ -709,7 +705,7 @@ impl FindHandle {
             let state = &mut *self.state();
             let kept = state.lines.remove(&words).map(|(found, _)| (found, 0));
             let now = state.drawn_lines.entry(words.clone());
-            let search = || (found_in(in_words(&words, &[], &query), |_| None), 0);
+            let search = || (found_in(in_words(&words, &[], &query), false), 0);
             let line = now.or_insert_with(|| kept.unwrap_or_else(search));
             line.1 += 1;
             line.clone()
@@ -759,14 +755,9 @@ impl FindHandle {
     }
 }
 
-fn found_in(
-    ranges: Vec<Range<usize>>,
-    source: impl Fn(Range<usize>) -> Option<Range<usize>>,
-) -> Found {
-    let found = ranges.into_iter().map(|range| {
-        let start = range.start;
-        Match::new(0, Place::Words(range.clone()), start, source(range))
-    });
+fn found_in(ranges: Vec<Range<usize>>, exact: bool) -> Found {
+    let ranges = ranges.into_iter();
+    let found = ranges.map(|range| Match::new(0, Place::Words(range.clone()), range, exact));
     Rc::new(Revised::new(found.collect()))
 }
 
@@ -833,7 +824,7 @@ impl InLine {
                 current = Some(found.len());
             }
             let part = part.start - self.at.start..part.end - self.at.start;
-            found.push(Match::new(self.block, Place::Words(part), 0, None));
+            found.push(Match::new(self.block, Place::Words(part), 0..0, false));
         }
         Some(Marks {
             found: Rc::new(Revised::new(found)),

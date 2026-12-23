@@ -127,6 +127,8 @@ pub(crate) struct Logged {
 #[derive(Clone, Debug)]
 pub struct Snapshot {
     pub words: Arc<str>,
+    /// The words before it are in the page's own header.
+    pub header: usize,
     pub revision: BodyRevision,
     pub load: BodyRevision,
     pub folds: FoldOwner,

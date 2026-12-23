@@ -1244,7 +1244,7 @@ fn the_caret_stays_in_view() {
     assert!(bench.selection().end < from.start);
     bench.press("pagedown");
     assert_eq!((offset(&mut bench), bench.selection()), (before, from));
-    // At the ends of the note, the caret goes on alone to the first and the last line.
+    // At the ends of the note, the caret goes on alone to the first and the last line, in its column.
     for (key, line) in [("pageup", 0), ("pagedown", long.rfind("Line").unwrap())] {
         for _ in 0..60 {
             bench.press(key);
@@ -1253,6 +1253,12 @@ fn the_caret_stays_in_view() {
         assert!((line..line + 24).contains(&now), "{key}: {now} for {line}");
         assert!(in_view(&mut bench));
     }
+    let mut short = Bench::new("note-pages-short");
+    short.set("Ash one.\n\nAsh‸ two.\n\nAsh three.");
+    short.press("pagedown");
+    short.expect("Ash one.\n\nAsh two.\n\nAsh‸ three.");
+    short.press("pageup");
+    short.expect("Ash‸ one.\n\nAsh two.\n\nAsh three.");
     // The app's write, words from the file, and an Undo by the app leave what is in view.
     let writes: [fn(&mut Draft, &str); 3] = [
         |draft, words| assert!(draft.own_words(words, None)),
@@ -1746,20 +1752,42 @@ fn find_and_replace_in_the_note() {
     let end = bench.of("The end");
     let end = bench.at(end);
     bench.release(end);
-    // Escape closes the bar on the match: the next letter goes in there.
-    for (words, find, after) in [
+    // Escape closes the bar on the match: the next letter goes in there, and Undo takes it back. A
+    // match over a hidden mark is selected with the mark.
+    let row = "| Post | Bell |\n| --- | --- |\n| Gate |";
+    for (words, find, after, typed) in [
         (
-            "Elm. The ferry.\n\n- One oar‸",
+            "‸Elm. The ferry.",
             "ferry",
-            "Elm. The «ferry».\n\n- One oar",
+            "Elm. The «ferry».",
+            "Elm. The Q.",
         ),
         (
-            "Elm‸\n\n| Post | Bell |\n| --- | --- |\n| Gate | **Old** oak |",
+            &*format!("Elm‸\n\n{row} **Old** oak |"),
             "oak",
-            "Elm\n\n| Post | Bell |\n| --- | --- |\n| Gate | **Old** «oak» |",
+            &*format!("Elm\n\n{row} **Old** «oak» |"),
+            &*format!("Elm\n\n{row} **Old** Q |"),
         ),
-        ("Elm‸ and oak", "ash", "Elm‸ and oak"),
-        ("Elm‸ and oak", "", "Elm‸ and oak"),
+        (
+            &*format!("«Elm»\n\n{row} **Old** oak |"),
+            "old oak",
+            &*format!("Elm\n\n{row} **«Old** oak» |"),
+            &*format!("Elm\n\n{row} Q |"),
+        ),
+        (
+            "«Elm» and the **old** oak.",
+            "old oak",
+            "Elm and the **«old** oak».",
+            "Elm and the Q.",
+        ),
+        (
+            "«Elm» and the old<!-- 7 --> oak.",
+            "old oak",
+            "Elm and the «old<!-- 7 --> oak».",
+            "Elm and the <!-- 7 -->Q.",
+        ),
+        ("Elm‸ and oak", "ash", "Elm‸ and oak", "ElmQ and oak"),
+        ("Elm‸ and oak", "", "Elm‸ and oak", "ElmQ and oak"),
     ] {
         for close in ["escape", "ctrl-enter"] {
             bench.set(words);
@@ -1770,9 +1798,9 @@ fn find_and_replace_in_the_note() {
                 bench.expect(after);
                 assert!(bench.focused(), "{close} from {find:?}");
                 bench.type_text("Q");
-                let (before, rest) = after.split_once(['«', '‸']).unwrap();
-                let rest = rest.split_once('»').map_or(rest, |(_, rest)| rest);
-                bench.expect_words(&format!("{before}Q{rest}"));
+                bench.expect_words(typed);
+                bench.press("ctrl-z");
+                bench.expect_words(&words.replace(['«', '»', '‸'], ""));
             } else {
                 bench.press("escape");
             }
@@ -2501,6 +2529,29 @@ fn tables_by_the_mouse() {
             assert_eq!(bench.cell(), Some(cell), "{row}");
         }
     }
+    // A drag from there selects what a drag from the cell selects.
+    bench.select(0..0, false);
+    let bell = bench.cell_at("Bell");
+    let margin = bench.expect_bounds("Note editor", "the frame").right() - px(3.);
+    let dragged = [bell, point(margin, bell.y)].map(|from| {
+        bench.select(0..0, false);
+        bench.click_at(gate);
+        bench.drag(from, dawn);
+        bench.selection()
+    });
+    bench.select(0..0, false);
+    assert!(
+        !dragged[0].is_empty() && dragged[0] == dragged[1],
+        "{dragged:?}"
+    );
+    // The open cell counts only on its own row.
+    let mut short = linked("note-table-short-row", 960., 800.);
+    short.load("| Watch | Post |\n| --- | --- |\n| First |\n| Second | East |");
+    let (east, y) = (short.cell_at("East"), short.cell_at("First").y);
+    short.click_at(east);
+    short.click_at(point(margin, y));
+    let end = short.of(" |\n| Second");
+    assert_eq!((short.cell(), short.selection()), (Some((1, 0)), end..end));
     // The menu of a cell: each act is one step.
     for (action, gone, stays) in [
         ("Delete row", "First", "Second"),
