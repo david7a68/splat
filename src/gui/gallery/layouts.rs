@@ -85,7 +85,14 @@ pub(super) fn editor<V: Host>(root: &mut V, cx: &mut Context<V>) -> AnyElement {
                 )
                 .bind(&row_keys, at, cx.weak_entity())
                 .selected(samples.selected == index)
-                .child(kit::body_text(title).truncate()),
+                .child(kit::body_text(title).flex_none())
+                .children((index == 0).then(|| {
+                    let help =
+                        kit::markdown("g-session-link", "[Markdown help](https://commonmark.org/)")
+                            .in_row()
+                            .fields();
+                    div().flex_1().child(help)
+                })),
             )
         });
         keys.fill("g-sessions", "Sample sessions", root, rows, cx)
