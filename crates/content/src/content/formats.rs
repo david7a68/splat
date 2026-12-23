@@ -237,7 +237,7 @@ pub(crate) fn quoted_short(value: &str) -> Option<String> {
     Some(format!("“{}…{}”", start.trim_end(), end.trim_start()))
 }
 
-/// Each comment of some YAML, to the end of its line: without it, the YAML reads as the same value.
+/// Each comment of some YAML, to the end of its line: one letter more after its `#` changes no value.
 pub fn comments(yaml: &str) -> Vec<&str> {
     let read = |yaml: &str| serde_yaml_ng::from_str::<Value>(yaml).ok();
     let mut found = Vec::new();
@@ -246,9 +246,9 @@ pub fn comments(yaml: &str) -> Vec<&str> {
         if at < after {
             continue;
         }
-        let end = yaml[at..].find('\n').map_or(yaml.len(), |len| at + len);
         let value = value.get_or_insert_with(|| read(yaml));
-        if value.is_some() && read(&format!("{}{}", &yaml[..at], &yaml[end..])) == *value {
+        if value.is_some() && read(&format!("{}#x{}", &yaml[..at], &yaml[at + 1..])) == *value {
+            let end = yaml[at..].find('\n').map_or(yaml.len(), |len| at + len);
             found.push(&yaml[at..end]);
             after = end;
         }

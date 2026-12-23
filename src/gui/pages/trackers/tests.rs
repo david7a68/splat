@@ -350,6 +350,16 @@ fn change_a_tracker() {
         shell.expect_contains("Finish or discard the tracker draft first.");
         shell.expect_unclipped("Open note");
         assert_eq!(fs::read_to_string(&note).unwrap(), original);
+        fs::remove_file(&note).unwrap();
+        shell.reload_index(None);
+        shell.click(undo);
+        let offers = |app: &crate::Splat| {
+            let mut acts = app.tracker_forms.acts.newest_first();
+            acts.any(|act| !act.offers.is_empty())
+        };
+        assert!(!shell.read_app(offers), "the note went away outside");
+        fs::write(&note, &original).unwrap();
+        shell.reload_index(None);
         shell.click("Draft · Patrols");
         shell.click("Discard draft");
         if name == "Suspicion" {
@@ -391,11 +401,11 @@ fn change_a_tracker() {
     shell.click("New tracker");
     shell.expect_contains("House rules.md has comments");
     shell.type_text("Rations");
+    let blocked = |shell: &mut Shell| shell.read_app(|app| app.tracker_forms.blocked().is_some());
+    assert!(blocked(&mut shell), "Save tracker says why it waits");
     shell.press("enter");
     shell.expect_contains("House rules.md has comments");
     assert_eq!(read(), commented);
-    let blocked = |shell: &mut Shell| shell.read_app(|app| app.tracker_forms.blocked().is_some());
-    assert!(blocked(&mut shell), "Save tracker says why it waits");
     fs::write(&note, &original).unwrap();
     shell.reload_index(None);
     assert!(!blocked(&mut shell), "the comment is gone");

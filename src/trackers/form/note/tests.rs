@@ -199,6 +199,11 @@ fn comments_leave_the_whole_block_to_the_note() {
     for note in comments.chain([
         original.replace("name: Rations", "name: \"Rations\"# Eat at camp"),
         original.replace("Torches}", "Torches}# Burn at night"),
+        // This text keeps its last line breaks, also the one that a removed comment leaves.
+        original.replace(
+            "goal: 10",
+            "say: |+\n>       Eat.\n>\n>     # In camp\n>\n>     goal: 10",
+        ),
     ]) {
         for (key, replacement) in [
             (food, None),

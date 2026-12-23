@@ -566,9 +566,12 @@ impl Splat {
 
     fn offer_tracker_note(&mut self, result: String, note: Uuid) {
         let index = self.lookup.index();
+        let acts = &mut self.tracker_forms.acts;
+        acts.withdraw(&result, "Open note");
         if index.is_some_and(|index| index.note(note).is_some()) {
-            let open = move |app: &mut Self| app.lookup.open_id(note);
-            self.tracker_forms.acts.offer_on(result, "Open note", open);
+            acts.offer_on(result, "Open note", move |app: &mut Self| {
+                app.lookup.open_id(note)
+            });
         }
     }
 
