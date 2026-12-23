@@ -908,7 +908,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                 .gap(XS)
                 .child(title.min_w_0())
                 .child(
-                    super::text::one_line(Type::Body, c.text, end.clone())
+                    super::text::path_line(Type::Body, c.text, end.clone())
                         .flex_none()
                         .max_w(gpui::relative(0.75)),
                 );
