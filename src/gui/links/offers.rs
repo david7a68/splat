@@ -1,7 +1,7 @@
 //! The rows of a link picker. Every list that offers notes to link takes its rows from here.
-use super::{NoteKey, event_row, note_key, note_row};
+use super::{NoteKey, SPLAT_ONLY, event_row, note_key, note_row};
 use crate::gui::SplatRoot;
-use crate::gui::kit::PickerRow;
+use crate::gui::kit::{PickerRow, picker::Detail};
 use crate::lookup::{ContentIndex, NoteFile, card::Destination, panel_view::Shown};
 use crate::timeline::EventNames;
 use crate::world::{Role, visible_links};
@@ -105,14 +105,16 @@ impl Offers {
             if books.len() > BEST {
                 break;
             }
-            let row = match at {
+            match at {
                 At::Note(_, at) => {
                     notes.push(*at);
-                    named_row(index, *at, words)
+                    offers.add(index, *at, named_row(index, *at, words));
                 }
-                At::Event(Reverse(at)) => events.and_then(|events| event_row(events, *at)),
-            };
-            offers.add(row, *book);
+                At::Event(Reverse(at)) => {
+                    let row = events.and_then(|events| event_row(events, *at));
+                    offers.rows.extend(row);
+                }
+            }
             books.resize(offers.rows.len(), *book);
         }
         offers.named = books.len();
@@ -123,11 +125,12 @@ impl Offers {
                     break;
                 }
                 let book = !index.items[at].is_private();
-                offers.add(note_row(index, at), book);
+                offers.add(index, at, note_row(index, at));
                 books.resize(offers.rows.len(), book);
             }
         }
         offers.more = books.len() > BEST;
+        offers.tell_apart(events);
         offers.rows.truncate(BEST);
         books.truncate(BEST);
         // The first part ends with the campaign's own names, else with the names of the books.
@@ -143,14 +146,38 @@ impl Offers {
         offers
     }
 
-    /// A rule that a book repeats is one row. Each of the campaign's notes and events has its own.
-    fn add(&mut self, row: Option<PickerRow<NoteKey>>, book: bool) {
-        let same = |row: &PickerRow<NoteKey>, other: &PickerRow<NoteKey>| {
-            (&row.words, &row.detail) == (&other.words, &other.detail)
-        };
-        let new = |row: &_| !book || !self.rows.iter().any(|other| same(row, other));
-        let row = row.filter(new);
+    /// The text of a rule that a book repeats is one row. Everything else has a row of its own.
+    fn add(&mut self, index: &ContentIndex, at: usize, row: Option<PickerRow<NoteKey>>) {
+        let item = &index.items[at];
+        let rule = !item.is_private() && item.entry.kind == "rule";
+        let again = |row: &_| rule && self.rows.iter().any(|other| alike(row, other));
+        let row = row.filter(|row| !again(row));
         self.rows.extend(row);
+    }
+
+    /// Rows that look the same show their file, or the number that the Timeline gives the event.
+    fn tell_apart(&mut self, events: Option<&EventNames>) {
+        let rows = self.rows.iter().enumerate();
+        let twin = |row| self.rows.iter().filter(|other| alike(row, other)).count() > 1;
+        let twins: Vec<_> = rows
+            .filter(|(_, row)| twin(row))
+            .map(|(at, _)| at)
+            .collect();
+        for at in twins {
+            let row = &mut self.rows[at];
+            let own = match &row.key {
+                NoteKey::File { path, .. } => Some(path.to_string()),
+                NoteKey::Event { id } => {
+                    let place = events.and_then(|events| events.place(id));
+                    place.map(|place| format!("Event {}", place + 1))
+                }
+            };
+            if let (Some(own), Some(Detail::Words(detail))) = (own, &mut row.detail) {
+                let rest = detail.strip_prefix(SPLAT_ONLY);
+                let only = if rest.is_some() { SPLAT_ONLY } else { "" };
+                *detail = format!("{only}{own} · {}", rest.unwrap_or(detail)).into();
+            }
+        }
     }
 
     /// The row that Enter takes: the first one. When no name holds the words, it is Create, which
@@ -161,6 +188,10 @@ impl Offers {
             false => 0,
         }
     }
+}
+
+fn alike(row: &PickerRow<NoteKey>, other: &PickerRow<NoteKey>) -> bool {
+    (&row.words, &row.detail) == (&other.words, &other.detail)
 }
 
 fn named_row(index: &ContentIndex, at: usize, words: &str) -> Option<PickerRow<NoteKey>> {
@@ -233,6 +264,7 @@ mod tests {
     use super::*;
     use crate::fixtures::Seed;
     use crate::gui::harness::Shell;
+    use crate::gui::pages::library::tests::package_folder;
     use crate::gui::pages::sessions::tests::{new_session_on_page, set_note};
 
     /// The table of the rule: the words, the rows in their order, and the row that Enter takes.
@@ -266,6 +298,16 @@ mod tests {
             let path = dir.join(path);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, words).unwrap();
+        }
+        let book = package_folder(&mut shell);
+        let guards = [(1, "Guard.md"), (2, "Night Guard.md")];
+        let guards = guards.map(|(id, file)| (uuid::Uuid::from_u128(id), file));
+        for (id, file) in guards {
+            let fields = format!(
+                "splat_id: {id}\nsplat_kind: creature\nsplat_name: Bell Guard\nsplat_creature: {{cr_text: '1 (XP 200; PB +2)'}}\n"
+            );
+            let words = splat::content::formats::fixture(file, &fields, "").unwrap();
+            std::fs::write(book.join(file), words).unwrap();
         }
         shell.reload_index(None);
         let index = shell.read(|root| root.app.lookup.index().expect("the index"));
@@ -372,6 +414,17 @@ mod tests {
         for (found, expected) in found.into_iter().zip(expected) {
             assert_eq!(found, expected);
         }
+        // Two creatures of a book with one name are two rows, each with its file.
+        let rows = Offers::new(&index, None, &[], "bell guard").rows;
+        let rows = rows.into_iter().map(|row| match (row.key, row.detail) {
+            (NoteKey::File { id, .. }, Some(Detail::Words(detail))) => (id, detail.to_string()),
+            (key, _) => panic!("{key:?}"),
+        });
+        let expected = guards.map(|(id, file)| {
+            let detail = format!("Splat only · {file} · Creature · CR 1 · Ashen Marches");
+            (id, detail)
+        });
+        assert_eq!(rows.collect::<Vec<_>>(), expected);
         // Two notes with one name: the note of tonight comes first.
         for near in ["Places/Bran", "Folk/Bran"].map(key) {
             let rows = Offers::new(&index, None, std::slice::from_ref(&near), "bran").rows;

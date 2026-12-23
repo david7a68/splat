@@ -1428,6 +1428,9 @@ mod tests {
             let link = links.link(&row("short rest", id).key, None, LinkContext::Prose);
             let link = link.expect("an event has a link");
             assert_eq!(crate::timeline::referenced_ids(link.text()), [id]);
+            let place = links.events.upgrade().unwrap().place(id).unwrap() + 1;
+            let detail = format!("Event {place} · Timeline · Day 1").into();
+            assert_eq!(row("short rest", id).detail, Some(Detail::Words(detail)));
         }
         let day = links.link(&eve.key, None, LinkContext::Prose);
         assert!(splat_only(&eve) && matches!(day, Ok(NoteLink::SplatOnly(_))));
