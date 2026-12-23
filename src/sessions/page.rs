@@ -117,9 +117,25 @@ pub struct Plan<'a> {
     pub draft_fight: &'a dyn Fn(Uuid) -> Option<crate::encounters::DraftFight>,
     pub fight_blocked: &'a dyn Fn(Uuid, Option<&crate::encounter_run::RunTarget>) -> Option<String>,
     pub run_directory: Option<PathBuf>,
-    pub open_encounter: Option<Uuid>,
+    pub open_fight: Option<OpenFight>,
     pub party: &'a [Uuid],
     pub tables: &'a [crate::roll_table::Table],
+}
+
+/// The fight that is open now, by the encounter that it came from.
+pub struct OpenFight {
+    pub encounter: Uuid,
+    /// `Round 2`.
+    pub words: String,
+    /// The act that goes to it.
+    pub back: &'static str,
+}
+
+impl Plan<'_> {
+    pub fn open_run(&self, encounter: Uuid) -> Option<&OpenFight> {
+        let open = self.open_fight.as_ref();
+        open.filter(|open| open.encounter == encounter)
+    }
 }
 
 #[cfg(test)]
@@ -143,7 +159,7 @@ impl Plan<'_> {
             draft_fight: &|_| None,
             fight_blocked: &|_, _| None,
             run_directory: None,
-            open_encounter: None,
+            open_fight: None,
             party: &[],
             tables: &[],
         }

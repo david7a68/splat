@@ -165,12 +165,12 @@ restores the earlier values.
 
 Open **Rest** in **Events**. Each part has a short and a long rest.
 
-- **Reminder in the plan** adds a task line to the session note. Tick it there.
-- **Timeline only** adds an event to the selected session. You can also record a rest
+- **Later** adds a task line to the session note. Tick it there.
+- **Already taken** adds an event to the selected session. You can also record a rest
   on **Timeline**. To count a long rest, assign a session, open the event and
   choose **Count for starting HP**. **Ignore for starting HP** keeps the
   event without that effect. This never changes sheets.
-- **In play** applies the rest to the session in play and adds its event. The heading says whether
+- **Now** applies the rest to the session in play and adds its event. The heading says whether
   it also goes to D&D Beyond. A long rest starts the next fight at full HP. A short rest spends no
   Hit Dice. The DM screen offers the same actions. Before sending, Splat names the
   characters whose sheets can take the rest. **Undo add Long rest** removes
@@ -470,7 +470,7 @@ folder before creating more files.
 ## Record and process a session
 
 1. Tell the table before you record.
-2. Select **Record** on the session. Check the microphone and folder. Choose
+2. Select **Record** on the session. Check the microphone. Choose
    **Start recording**. If a different session is in play, choose **Record
    active session** or **Switch and record**. During combat, choose **Pause
    fight** before switching. Press **Ctrl+Shift+R** on any page or select
@@ -480,8 +480,9 @@ folder before creating more files.
    needs. Select **Save settings** (Ctrl+S). Confirm any key replacements.
 4. Choose **Recordings** from the left panel menu. On the recording’s row, check which service will receive the
    audio and text before you select **Process**. You can keep working.
-5. Review the generated text and suggested events. Use **Add** beside a
-   suggestion to put it on the Timeline. You can still use **Undo add** on
+5. Select **Summary** or **Transcript** on the row to read the result. **Working files**
+   holds the raw transcript and the steps between. Review the generated text and
+   suggested events. Use **Add** beside a suggestion to put it on the Timeline. You can still use **Undo add** on
    Timeline after you leave **Recordings**, until the event changes.
 
 Splat sends audio for processing when you select **Process**. It uses

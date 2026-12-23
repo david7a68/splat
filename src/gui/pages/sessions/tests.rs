@@ -2502,7 +2502,7 @@ fn recorder_health(shell: &mut Shell, health: Health) {
     shell.update_and_notify(|root| root.app.sessions.simulate_recorder_health(health));
 }
 
-/// Record asks first, on the keyboard too, and names the input and the folder.
+/// Record asks first, on the keyboard too, and names the input.
 #[test]
 fn record_asks_first_and_stop_is_always_in_reach() {
     let mut shell = Shell::new("record-consent", Seed::Campaign);
@@ -2607,18 +2607,15 @@ fn a_live_recording_survives_outside_changes() {
         let outside = outside.then(|| external_sessions(&mut shell));
         new_session_on_page(&mut shell, "Night watch");
         shell.update_app(|app| app.processing.simulate_input("table.mic"));
-        shell.click("Record");
-        if let Some(outside) = &outside {
-            let storage = outside.path().join(crate::sessions::RECORDINGS);
-            shell.expect_contains(&storage.to_string_lossy());
-        }
-        shell.click("Start recording");
+        shell.click_through(&["Record", "Start recording"]);
         shell.choose_menu("Left panel view", "Recordings");
         let file = session_file(&mut shell);
         let session = shell.selected_session().unwrap();
         let folder = file.parent().unwrap();
         let wav = crate::sessions::list_recordings(folder, session).remove(0);
         let wav = wav.path;
+        let place = outside.as_ref().map(tempfile::TempDir::path);
+        assert!(place.is_none_or(|outside| wav.starts_with(outside)));
         (shell, file, wav, outside)
     };
     let (mut shell, path, _, _outside) = live("recording-conflict", true);
@@ -3836,12 +3833,35 @@ fn the_page_uses_the_window() {
         let process = shell.target_starting("Process:");
         shell.expect_unclipped(&process);
         shell.capture_layout("session-recordings");
+        // An invitation takes no more room than the other views. A canvas takes half.
+        let view = shell.expect_unclipped("Resize sessions column");
+        shell.choose_menu("Left panel view", "Canvas");
+        assert_eq!(shell.expect_unclipped("Resize sessions column"), view);
+        shell.capture_layout("session-canvas-none");
+        shell.type_in("New canvas", "Low water");
+        shell.press("enter");
+        let canvas = shell.expect_unclipped("Canvas area").size.width;
+        let note = shell.expect_unclipped("Note text").size.width;
+        shell.capture_layout("session-canvas");
+        let wide = shell.size().width >= px(1200.);
+        assert!(
+            !wide || (canvas - note).abs() < px(48.),
+            "{canvas:?} beside {note:?}"
+        );
+        shell.choose_menu("Left panel view", "Recordings");
         shell.click(&process);
         let (recording, _) = first_recording(shell);
         shell.click(&format!("id:marker-at-{}-0", recording.display()));
         shell.expect_unclipped("Add to Timeline: Wolves at the bridge (0)");
         shell.capture_layout("session-marker");
-        shell.click_through(&["Back to recordings", "Final transcript"]);
+        shell.click("Back to recordings");
+        let files = shell.target_starting("Working files of ");
+        shell.expect_unclipped(&files);
+        shell.capture_layout("session-recording-made");
+        shell.click(&files);
+        shell.expect_unclipped(Query::menu("Raw transcript"));
+        shell.press("escape");
+        shell.click("Transcript");
         shell.expect_unclipped("Recording text");
         shell.capture_layout("session-transcript");
         let rows = shell

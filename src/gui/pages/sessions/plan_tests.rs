@@ -246,6 +246,15 @@ fn the_plan_and_the_note_are_one_page() {
         shell.expect_unclipped("More actions for Day 1");
         shell.press("enter");
         shell.expect_unclipped("New encounter");
+        // So does the empty tile of the DM screen, with the page far down in the note.
+        shell.press("escape");
+        shell.press("ctrl-shift-e");
+        assert!(shell.page_scroll() < px(0.), "{size}: down in the note");
+        shell.click("DM screen");
+        let tile = "screen-tile-table-fights-and-groups-box";
+        shell.click(Query::under(tile, "Open Session"));
+        assert_eq!(shell.page_scroll(), px(0.), "{size}: from the DM screen");
+        shell.expect_unclipped("More actions for Day 1");
     }
 }
 
@@ -692,6 +701,24 @@ fn plan_rows_change_their_order() {
         }
         shell.expect_focus(["Events", "Add a fight"][usize::from(by_key)]);
     }
+    // The name of a row that the DM drags is beside the pointer, wherever the press was.
+    let row = shell.expect_unclipped(&*format!("id:plan-row-{}", bridge.key(1)));
+    let from = gpui::point(row.right() - px(8.), row.center().y);
+    let to = from + gpui::point(px(0.), px(24.));
+    shell.hold_and_move(from, to);
+    let labels = shell.texts().into_iter();
+    let labels = labels.filter(|(words, _)| words == "Rival Team");
+    let from_pointer = labels.map(|(_, at)| at.origin - to).collect::<Vec<_>>();
+    let near = px(0.)..px(48.);
+    let beside = |at: &gpui::Point<gpui::Pixels>| near.contains(&at.x) && near.contains(&at.y);
+    assert!(from_pointer.iter().any(beside), "{from_pointer:?}");
+    shell.mouse(
+        crate::gui::harness::MouseInput::Move,
+        from,
+        Default::default(),
+    );
+    shell.release(from);
+    assert_eq!(read(), start);
     let handle = focus_row(shell, &dusk, 0);
     shell.press("alt-up");
     assert_eq!(read(), order([GOBLINS, DAWN, DUSK, BRIDGE]));
@@ -1888,6 +1915,21 @@ fn prep_to_table() {
     shell.click_through(&["Add a fight", "Shrine of Cinders"]);
     shell.click("Start fight: Shrine of Cinders");
     assert_eq!(shell.page(), Page::Run);
+    // The row in the plan says how far the open fight is, and goes back to it.
+    let state_beside = |shell: &mut Shell, button: &str| {
+        use crate::gui::theme::{S, Type};
+        let button = shell.expect_unclipped(button);
+        let under = button.center().y + S..button.bottom() + Type::Small.line_px();
+        let mut words = shell.texts();
+        words.retain(|(_, at)| under.contains(&at.center().y));
+        let words = words.into_iter().map(|(words, _)| words);
+        words.collect::<Vec<_>>().join(" ")
+    };
+    shell.click("Session");
+    let back = "Back to setup: Shrine of Cinders";
+    assert_eq!(state_beside(shell, back), "Fight · Setup");
+    shell.click(back);
+    assert_eq!(shell.page(), Page::Run);
     shell.capture("prep-to-table__01-run-setup__1200x800");
     shell.click_through(&["More actions for Brannoch Vale", "Correct"]);
     let clears = ["Current HP", "Maximum HP", "Initiative bonus"];
@@ -1940,6 +1982,12 @@ fn prep_to_table() {
     assert_eq!(phase, crate::encounter_run::Phase::Running);
     shell.expect_unclipped("Connect D&D Beyond");
     shell.capture("prep-to-table__09-first-turn__1200x800");
+    shell.click("Session");
+    let back = "Back to fight: Shrine of Cinders";
+    assert_eq!(state_beside(shell, back), "Fight · Round 1");
+    shell.capture("prep-to-table__10-open-fight__1200x800");
+    shell.click(back);
+    assert_eq!(shell.page(), Page::Run);
 }
 
 /// A saved layout with no tile for the current section, and room for one below the plan.

@@ -921,6 +921,22 @@ mod tests {
             })
         };
 
+        // Splat reads the notes before it reads the fights. The offer waits for them, and the press
+        // then takes what the line says.
+        let book = played(last.id);
+        let mut page = open_page();
+        let reading = Plan {
+            group_blocked: Some("Still reading."),
+            ..Plan::empty(crate::design::memo::Revised::new(()).revision())
+        };
+        let waits = page.gv_last_time(&book, &reading).unwrap().carry;
+        assert_eq!(waits, Some(Err("Still reading.".to_owned())));
+        assert!(offers(&mut page, &book));
+        carry_over(&mut page, &book);
+        assert!(!says(&page, "The last session changed."));
+        assert_eq!(undo(&mut page, label), None);
+        assert_eq!(read(), before);
+
         // A played fight of tonight ends the offer; a planned Travel or rest does not. A press
         // from a line that is one frame old writes nothing.
         let mut book = played(last.id);

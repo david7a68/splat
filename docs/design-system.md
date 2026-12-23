@@ -1051,8 +1051,8 @@ an input is not a key.
 
 - **Drag** (`kit::drag`) is always a second way: every drop calls the same function as a key path or a
   menu item. A thing that cannot go shows no grab cursor and starts no drag, and its hover or name says
-  why. During a transfer, a `drag::Ghost` shows its icon and name. When the object itself moves,
-  `drag::in_place` leaves the pointer clear. While a drag that can land is held over a target, a `Mark`
+  why. During a transfer, a `drag::Ghost` shows its icon and name beside the pointer. When the
+  object itself moves, `drag::in_place` leaves the pointer clear. While a drag that can land is held over a target, a `Mark`
   shows where: an outline, or an accent line above or below. A mark takes no room, so no row moves. Any
   other release does nothing, unless the target gives a reason. Escape ends the drag.
 - An entry of a list (a Library row, a Lookup result) drags as itself (`drag::Entry`): its folder, its
@@ -3037,8 +3037,9 @@ there is room.
 - **Editor** is a second editor of the same draft, with its own caret, scroll position, folds, find and
   **Source**. Where two columns do not fit, the editors stack.
 - **Outline** shows the headings with the links under each one. See below.
-- **Canvas** places World notes beside the draft ([Canvases](#canvases)). It has its own splitter width, two
-  thirds of the page at first. **Insert link** on a card puts the link in the session draft.
+- **Canvas** places World notes beside the draft ([Canvases](#canvases)). It has its own splitter width, half of
+  the page at first. Without a canvas it has the width of the other views. **Insert link** on a card puts the link
+  in the session draft.
 - **Recordings** holds the audio, the transcripts and the processing ([Recording and
   processing](#recording-and-processing)). The count of recordings beside **Events** opens it too.
 - **All sessions** is the searchable list, with **New…** over it. Ctrl+\\ opens it with the open session in view
@@ -3120,10 +3121,10 @@ first written line. **Carry over** adds to the open note what is not there yet:
 - the plan lines without a tick, each with its nested lines.
 - the open threads.
 
-Where there is room, the parts are named beside the button. It is offered for the current session until a fight
-is played, a run is open or a recording is live. All parts go in, or none: a code block that is not closed in
-the last note stops the act, with the reason. The note's `carried_from` and `carried_parts` properties record
-it. The result has an Undo.
+Where there is room, the parts are named beside the button. Until Splat has read the fights of the campaign, the
+button waits and says so. It is offered for the current session until a fight is played, a run is open or a
+recording is live. All parts go in, or none: a code block that is not closed in the last note stops the act, with
+the reason. The note's `carried_from` and `carried_parts` properties record it. The result has an Undo.
 
 **Delete session.** The act is in the session's menu and in its row's menu. One file goes to the Trash at once,
 and the result says what stays (its fights and recordings) with an Undo. Splat asks first when several files
@@ -3305,16 +3306,18 @@ opens comes into view. Ctrl+Home goes to the first line of the note, and Page Up
 
 **Add strip.** **Fight** and **Group** list what the campaign has, with a new one first. **Scene** opens a field
 below the rows; Enter writes `- [ ] <words>` in the plan section and brings the line into view in the note.
-Unfinished words stay with their session. **Rest** offers a reminder in the plan, an event on the Timeline, or a
-rest in play. **More to add** offers **Start Day N**, Travel or a Major event on the Timeline. The words
-**In play** name where a rest goes: Splat only, or also D&D Beyond.
+Unfinished words stay with their session. **Rest** asks when the rest is: **Later** adds a task to the plan,
+**Already taken** adds an event to the Timeline, and **Now** rests the party in play. The heading of **Now** says
+where that rest goes: Splat only, or also D&D Beyond. **More to add** offers **Start Day N**, Travel or a Major
+event on the Timeline.
 
 **Rows.** A row has an icon, its name, one main action and a menu. Its second line gives the day, then the
 facts, then the state. One row is open at a time.
 
 - **Fight.** The row shows the roster and the [difficulty](#the-encounter-ledger-and-editor). **Start fight** is primary on the first
   planned fight. A saved run offers **Resume fight**; **Start another fight** and **Delete the saved run** are
-  in the menu. An open run is a link back to it. An open row lists the members.
+  in the menu. An open run shows its round and offers **Back to fight**, in the plan and on the row of its event.
+  An open row lists the members.
 - **Played fight.** The row shows the outcome and the last round, then on opening the party's HP, the log, where
   it was, and links to the whole run and the Timeline.
 - **Group.** **Add to fight…** and **Edit**. The group editor opens in place.
@@ -4054,8 +4057,10 @@ the banner, the rail and the session list draw their icon and words from it.
   button puts one on the Timeline of the recorded session, with Undo; the row then says `On the Timeline` and
   where. Its time opens the text at that place. When the Timeline or the text changed since, say so and add
   nothing.
+- **Results.** The row links the summary and the best transcript so far. `Working files` holds the others: what the
+  check changed, the first pass and the raw transcript.
 - **Reading.** A result opens in place of the list, with `All recordings` as the way back. One control changes
-  between the summary, the final transcript, what the check changed, the first pass and the raw transcript, and
+  between the summary, the transcript, what the check changed, the first pass and the raw transcript, and
   keeps the time of the part. Earlier and Later step through the parts. Find (Ctrl+F) searches all parts. The
   summary offers `Add to notes`. Say that the text was written automatically and needs a check against the DM's
   memory.

@@ -157,13 +157,15 @@ fn coming(rows: &Rows, book: &Book, plan: &Plan<'_>, index: Option<&ContentIndex
         let (kind, what) = match &row.what {
             What::Fight(at, day) => {
                 let fight = &plan.fights[*at];
-                let running = plan.open_encounter == Some(fight.id);
-                let shown = fight_words(plan, fight, name, day.as_deref(), running);
+                let shown = fight_words(plan, fight, name, day.as_deref());
                 name = shown.name;
-                let start = (!running).then(|| match &fight.saved {
-                    Some(saved) => Act::Resume(saved.target()),
-                    None => Act::Start(fight.path.clone()),
-                });
+                let start = plan
+                    .open_run(fight.id)
+                    .is_none()
+                    .then(|| match &fight.saved {
+                        Some(saved) => Act::Resume(saved.target()),
+                        None => Act::Start(fight.path.clone()),
+                    });
                 (
                     "fight",
                     ComingWhat::Fight(fight.id, shown.words, shown.strong, start),

@@ -492,7 +492,7 @@ impl State {
         self.names = names;
     }
 
-    fn empty_page(&self) -> bool {
+    pub(super) fn empty_page(&self) -> bool {
         self.names.is_empty() && self.read_error.is_none() && matches!(self.mode, Mode::Browse)
     }
 

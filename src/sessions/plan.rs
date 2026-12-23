@@ -424,7 +424,6 @@ pub fn fight_words<'a>(
     fight: &'a PlanFight,
     name: String,
     day: Option<&str>,
-    running: bool,
 ) -> FightWords<'a> {
     use std::borrow::Cow;
     let draft = (plan.draft_fight)(fight.id);
@@ -434,7 +433,9 @@ pub fn fight_words<'a>(
         String::new()
     };
     let mut strong = Vec::new();
-    if let Some(saved) = fight.saved.as_ref().filter(|_| !running) {
+    if let Some(open) = plan.open_run(fight.id) {
+        words = format!("{} · {}", timeline::Kind::Encounter.word(), open.words);
+    } else if let Some(saved) = &fight.saved {
         words.push_str(&saved.state_words(true));
     } else {
         let (summary, difficulty) = match &draft {
@@ -648,6 +649,8 @@ pub struct Scenes {
     /// The open event or item link, identified by RowId::key.
     pub open: Option<String>,
     pub reveal: Option<Reveal>,
+    /// Events opens: the page starts at its first row.
+    pub opens: bool,
 }
 
 impl Sessions {

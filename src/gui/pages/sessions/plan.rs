@@ -30,8 +30,6 @@ pub(super) fn menu_lane() -> Pixels {
 #[derive(Default)]
 pub(crate) struct State {
     pub(super) scroll: ScrollHandle,
-    /// Events opens: the page starts at its first row.
-    pub(super) opens: bool,
 }
 
 /// The plan as the page places it: beside the note, or above it with the rows on the note's page.
@@ -113,7 +111,7 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Drawn {
-    let opening = std::mem::take(&mut root.pages.sessions.plan.opens);
+    let opening = std::mem::take(&mut root.app.sessions.plan_view().opens);
     let group_open = root.app.encounters.group_open_in_plan();
     if root.app.sessions.gv_editing_group_here(group_open) {
         let editor = crate::gui::pages::encounters::render_group_in_plan(root, window, cx);
@@ -262,17 +260,21 @@ fn add_strip(
     let sends = root.app.rest_on_sheets(&Who::Party);
     let session = root.app.sessions.gv_selected();
     let play = match sends {
-        true => "In play · D&D Beyond",
-        false => "In play · Splat only",
+        true => "Now · D&D Beyond",
+        false => "Now · Splat only",
     };
     let icon = crate::timeline::kind_icon(Kind::LongRest);
     let mut rests = kit::MenuButton::new(
         "plan-add-rest",
         button("plan-add-rest-button", "Rest", icon),
     );
-    for (part, heading) in ["Reminder in the plan", "Timeline only", play]
-        .into_iter()
-        .enumerate()
+    for (part, heading) in [
+        "Later · a task in the plan",
+        "Already taken · Timeline",
+        play,
+    ]
+    .into_iter()
+    .enumerate()
     {
         for rest in Rest::BOTH {
             let labels = [
@@ -638,8 +640,9 @@ impl Draw<'_> {
         to: PlanAct,
         cx: &Context<SplatRoot>,
     ) -> kit::Button {
-        let words = match to {
-            PlanAct::Resume(_) => crate::encounters::RESUME_FIGHT,
+        let words = match (&to, &self.plan.open_fight) {
+            (PlanAct::Resume(_), _) => crate::encounters::RESUME_FIGHT,
+            (PlanAct::BackToRun, Some(open)) => open.back,
             _ => "Start fight",
         };
         let first = std::mem::take(&mut self.primary);
@@ -708,11 +711,7 @@ impl Draw<'_> {
             Some(_) => status.summary(self.rows.continues == Some(at)),
             None => event.result.trim().to_owned(),
         };
-        if running {
-            let back = kit::Button::quiet(id(format!("plan-back-{key}")), summary)
-                .on_click(go(cx, PlanAct::BackToRun));
-            second.push(back.into_any_element());
-        } else if !summary.is_empty() {
+        if !summary.is_empty() {
             second.push(small(summary));
         }
         if event.kind == Kind::LongRest && saved.is_none() && !running {
@@ -722,7 +721,10 @@ impl Draw<'_> {
 
         let mut items = Vec::new();
         let mut actions = Vec::new();
-        if let Some(saved) = saved {
+        if running {
+            let back = self.fight_button(&key, &label, PlanAct::BackToRun, cx);
+            actions.push(back.into_any_element());
+        } else if let Some(saved) = saved {
             let fight = event.run.and_then(|run| self.plan.fight_of_run.get(&run));
             let path = fight.map(|&at| self.plan.fights[at].path.as_str());
             items.extend(self.saved_items(saved, path, cx));
@@ -851,8 +853,8 @@ impl Draw<'_> {
     ) -> Line {
         let plan = self.plan;
         let fight = &plan.fights[at];
-        let running = plan.open_encounter == Some(fight.id);
-        let shown = fight_words(plan, fight, line.name, day, running);
+        let running = plan.open_run(fight.id).is_some();
+        let shown = fight_words(plan, fight, line.name, day);
         let line = Line {
             name: shown.name,
             ..line
@@ -870,15 +872,15 @@ impl Draw<'_> {
         let edit = kit::MenuItem::new("Edit encounter").icon(icons::EDIT);
         items.push(edit.on_click(go(cx, PlanAct::EditEncounter(fight.id))));
         items.push(remove);
-        let start = (!running).then(|| {
-            let target = saved.map(SavedRunInfo::target);
-            let why = (plan.fight_blocked)(fight.id, target.as_ref());
-            let start = || PlanAct::StartFight(path.to_owned());
-            let to = target.map_or_else(start, PlanAct::Resume);
-            self.fight_button(&line.key, &line.name, to, cx)
-                .blocked(why)
-                .into_any_element()
-        });
+        let target = saved.map(SavedRunInfo::target);
+        let why = (plan.fight_blocked)(fight.id, target.as_ref());
+        let to = match target {
+            _ if running => PlanAct::BackToRun,
+            Some(target) => PlanAct::Resume(target),
+            None => PlanAct::StartFight(path.to_owned()),
+        };
+        let button = self.fight_button(&line.key, &line.name, to, cx);
+        let button = button.blocked(why.filter(|_| !running));
         let details = line.open.then(|| {
             let members = shown.members.iter();
             let to =
@@ -894,7 +896,7 @@ impl Draw<'_> {
         });
         Line {
             second: vec![second],
-            actions: start.into_iter().collect(),
+            actions: vec![button.into_any_element()],
             items,
             details,
             ..line
