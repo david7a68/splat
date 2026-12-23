@@ -420,7 +420,7 @@ pub(crate) fn open(
     cx.notify();
 }
 
-fn pin_control(element: impl Into<ElementId>) -> kit::Button {
+pub(crate) fn pin_control(element: impl Into<ElementId>) -> kit::Button {
     kit::Button::quiet(element, "Pin…")
         .icon(icons::PIN)
         .density(Density::Read)
@@ -438,7 +438,8 @@ pub(crate) fn pin_button(
     element: impl Into<ElementId>,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
-    Some(pin_controls(root, id, element, cx)?.0)
+    let button = pin_control(element).flush();
+    Some(pin_controls(root, id, button, cx)?.0)
 }
 
 pub(crate) fn section_pins(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<gpui::Div> {
@@ -464,7 +465,7 @@ pub(crate) fn section_pins(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) ->
 pub(crate) fn pin_controls(
     root: &SplatRoot,
     id: uuid::Uuid,
-    element: impl Into<ElementId>,
+    button: kit::Button,
     cx: &mut Context<SplatRoot>,
 ) -> Option<(AnyElement, kit::MenuItem)> {
     root.app.campaigns.active_id()?;
@@ -485,9 +486,7 @@ pub(crate) fn pin_controls(
             open(root, kind, window, cx);
         }
     };
-    let button = pin_control(element)
-        .blocked(blocked)
-        .on_click(cx.listener(press.clone()));
+    let button = button.blocked(blocked).on_click(cx.listener(press.clone()));
     let button = div().id(("drag-pin", id.as_u128() as u64)).child(button);
     let ghost = kit::drag::Ghost::new(icons::PIN, index.items[at].entry.name.clone());
     let source = kit::drag::source(button, blocked.is_none().then_some((file, ghost)));

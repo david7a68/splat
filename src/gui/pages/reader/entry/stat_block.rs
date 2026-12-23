@@ -4,7 +4,7 @@ use super::parts::{self, detail_row, heavy_rule, identity, item, stat_detail};
 use super::{Out, combat};
 use crate::design::signed;
 use crate::gui::kit;
-use crate::gui::kit::{WithTooltip as _, action_tile};
+use crate::gui::kit::action_tile;
 use crate::gui::theme::{Density, L, S, Type, TypeExt, XL, XS, colors};
 use crate::library::creature::{self, ABILITIES, ABILITY_CELLS, DETAILS, SAVE_CELL, stat, value};
 use crate::library::spells::{self, Resolved, SpellLine, SpellTile};
@@ -216,8 +216,8 @@ fn action(out: &mut Out<'_>, paragraph: &str, action: &Action) {
         let row = row
             .cursor_pointer()
             .hover(|s| s.bg(c.hover))
-            .when(view.armed, kit::selected_look)
-            .with_tooltip(view.tip.join("\n"));
+            .when(view.armed, kit::selected_look);
+        let row = kit::tooltip::above(row, view.tip.join("\n"));
         let row = kit::roll_link::bind(row, id.clone(), ask, None, rolls::inspired(&ctx));
         let row = out.keyboard(&id.to_string()).on(row, &name);
         kit::named_target(row, gpui::Role::Button, name.clone())
@@ -512,7 +512,7 @@ fn cell(width: f32, text: &str, role: Type, color: gpui::Hsla) -> AnyElement {
 fn link_cell(out: &Out<'_>, width: f32, text: &str, link: &RollLink) -> AnyElement {
     let id = format!("dice-{}", link.destination());
     let keyboard = out.keyboard(&id);
-    let name = format!("{} {text}", rolls::link_label(link));
+    let name = rolls::number_name(link, text);
     let number = kit::RollNumber::new(
         out.child(id),
         text.to_owned(),

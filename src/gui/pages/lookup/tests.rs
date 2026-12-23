@@ -928,6 +928,54 @@ pub(crate) fn read(shell: &mut Shell, name: &str) {
     assert_eq!(shell.lookup_entry_name().as_deref(), Some(name));
 }
 
+/// Each kind of entry prints its facts as the book does, and each result has two lines.
+fn entry_looks(shell: &mut Shell) {
+    use crate::gui::pages::reader::tests::rest_pointer;
+    for (point, name, facts) in [
+        (
+            "LOOKUP-03-armor",
+            "Breastplate",
+            &["Medium Armor", "14 + Dex (max 2)", "20 lb", "400 GP"][..],
+        ),
+        ("LOOKUP-03-weapon", "Longsword", &["Slashing", "Sap"]),
+        (
+            "LOOKUP-08-EYE-15-spell",
+            "Charm Person",
+            &["Level 1 Enchantment", "30 feet", "1 hour"],
+        ),
+        ("LOOKUP-25-class-table", "Wizard", &["Core Wizard Traits"]),
+    ] {
+        read(shell, name);
+        shell.capture_step(&format!("lookup-looks__{point}"));
+        for fact in facts {
+            assert!(shell.has_text(|text| text.contains(fact)), "{name}: {fact}");
+        }
+        assert!(!shell.has_text(|text| text == "Stackable"), "{name}");
+    }
+    // The hint of an action leaves its name and its rule in view.
+    read(shell, "Adult Black Dragon");
+    let pointer = shell.scroll_into_view("Rend");
+    let tile = shell.expect_bounds("Rend", "an action");
+    rest_pointer(shell, pointer);
+    shell.wait(std::time::Duration::from_millis(600));
+    shell.capture_step("lookup-looks__LOOKUP-26-hint");
+    let hint = shell.text_bounds(|text| text.contains("Right-click for advantage."));
+    assert!(hint.expect("the hint").bottom() <= tile.top());
+    shell.press("ctrl-k");
+    shell.type_text("shield");
+    shell.capture_step("lookup-looks__LOOKUP-16-24-30-results");
+    assert!(!shell.has_text(|text| text.contains("stealth_disadvantage")));
+    let texts = shell.texts();
+    for row in 0..5 {
+        let at = shell.expect_bounds(&format!("id:lookup-result-{row}"), "a result");
+        let second = |(words, text): &(String, gpui::Bounds<_>)| {
+            at.contains(&text.center()) && text.top() >= at.center().y && !words.is_empty()
+        };
+        assert!(texts.iter().any(second), "row {row} has its second line");
+    }
+    shell.press("escape");
+}
+
 /// An action prints the paragraph of its note: the links in it open what they name, and a numbered
 /// action keeps its number.
 #[test]
@@ -1038,6 +1086,8 @@ fn whole_rules_and_party_member_layout() {
             "the copy's words stay out"
         );
         shell.capture_step("lookup-rules__04-hero");
+        entry_looks(shell);
+        read(shell, "Kestrel Dunmoor");
         let skills = (0..18).filter(|at| {
             let row = shell.bounds(&format!("lookup-skill-row-{at}"));
             whole(shell, row)

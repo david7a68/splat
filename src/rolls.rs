@@ -234,6 +234,17 @@ pub fn link_label(link: &RollLink) -> &str {
     }
 }
 
+/// The name of a control that rolls the number in `words`. A check and a save can have one number.
+pub fn number_name(link: &RollLink, words: &str) -> String {
+    let save = match link {
+        RollLink::D20 {
+            what: D20::Save, ..
+        } => "save ",
+        _ => "",
+    };
+    format!("{} {save}{words}", link_label(link))
+}
+
 pub fn hint(link: &RollLink) -> String {
     with_mode_hint(link, inline_hint(link))
 }

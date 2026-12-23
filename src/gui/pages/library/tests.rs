@@ -364,12 +364,9 @@ fn library_spell_layout() {
         },
         |shell| {
             let room = shell.read(|root| root.pages.library.scroll.bounds());
-            let facts = shell
-                .visible_words()
-                .filter(|words| words == "School: Transmutation")
-                .count();
-            assert_eq!(facts, 1);
-            assert!(!shell.has_text(|s| s.contains("Transmutation Cantrip")));
+            let words = shell.visible_words();
+            let kind = words.filter(|words| words.contains("Transmutation Cantrip"));
+            assert_eq!(kind.count(), 1, "the printed line does not come again");
             let end = shell.text_bounds(|s| s.starts_with("Minor Creation."));
             (room, end)
         },
@@ -3509,7 +3506,7 @@ fn package_to_table() {
         "the reader lays out the spell's words in view: {:?}",
         shell.visible_words().collect::<Vec<_>>()
     );
-    shell.expect_words("Range: 60 feet");
+    shell.expect_words("60 feet");
     assert!(!shell.shows_text("Spell · Level 1 Evocation"));
     shell.click("id:nav-Encounters");
     shell.replace_in("Encounter name", "Copper Coast patrol");
@@ -3600,7 +3597,7 @@ fn builtin_reader_text() {
             .collect::<Vec<_>>()
             .join("\n");
         assert_eq!(text.matches("65 (10d8 + 20)").count(), 1, "{text}");
-        for expected in ["ARMOR CLASS", "STR", "Save +5", "Vampiric Connection."] {
+        for expected in ["ARMOR CLASS", "STR", "SAVE", "Vampiric Connection."] {
             assert!(text.contains(expected), "{expected}: {text}");
         }
         let tile = shell.expect_bounds("Umbral Dagger", "the Umbral Dagger tile");

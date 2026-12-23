@@ -196,9 +196,8 @@ impl Facts {
         let entry = &item.entry;
         let creature = entry.fields.get("splat_creature");
         if let Some(spell) = entry.spell() {
-            let words = crate::note_editor::comments::without_comments(spell.description);
             return Self {
-                line: shorten(words.trim().lines().next().unwrap_or_default()),
+                line: spell_line(spell.description),
                 ..Self::for_spell(
                     String::new(),
                     crate::library::reader::SpellDisplay::new(&spell, item.is_builtin()),
@@ -270,6 +269,38 @@ fn item_facts(item: &Value) -> Vec<(String, String)> {
         .into_iter()
         .filter_map(|(label, value)| Some((label.to_owned(), presentation::book_case(&value?))))
         .collect()
+}
+
+/// The second line of a result that has no match in its text: an item's or a creature's facts, else
+/// the first line of the words. A sheet's own HP is not in its note, so a sheet gives its words.
+pub(super) fn result_line(item: &Item) -> String {
+    let entry = &item.entry;
+    if let Some(spell) = entry.spell() {
+        return spell_line(spell.description);
+    }
+    let creature = entry.fields.get("splat_creature");
+    let creature = creature.filter(|_| entry.fields.get("splat_external").is_none());
+    let mut words = Vec::new();
+    let facts = if let Some(item) = crate::library::reader::item_summary(entry) {
+        words.push(item.identity);
+        item.facts
+    } else if let Some(creature) = creature.filter(|_| entry.kind == "creature") {
+        creature_facts(entry, creature)
+    } else {
+        Vec::new()
+    };
+    let facts = facts.into_iter().filter(|(label, _)| label != "CR");
+    words.extend(facts.map(|(label, value)| format!("{label} {value}")));
+    words.retain(|words| !words.is_empty());
+    match words.is_empty() {
+        true => first_line(item),
+        false => words.join(" · "),
+    }
+}
+
+fn spell_line(description: &str) -> String {
+    let words = crate::note_editor::comments::without_comments(description);
+    shorten(words.trim().lines().next().unwrap_or_default())
 }
 
 fn first_line(item: &Item) -> String {

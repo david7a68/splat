@@ -244,8 +244,9 @@ pub(super) fn lay_out(
     } else {
         let share = ((room - floors) / (total - floors).max(px(1.0))).max(0.0);
         let shrunk = natural.iter().zip(&floor);
+        // The layout draws whole pixels. A width between two of them can cut a line that fits here.
         shrunk
-            .map(|(natural, floor)| *floor + (*natural - *floor) * share)
+            .map(|(natural, floor)| (*floor + (*natural - *floor) * share).floor())
             .collect()
     };
     let mut slot = px(0.0);

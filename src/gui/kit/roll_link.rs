@@ -272,7 +272,7 @@ impl RollNumber {
         let on_sheet = self.entry.sheet_id().is_some() && self.roller.is_none();
         let answer = result(ctx.filter(|_| !on_sheet), keyboard);
         let mut hint = rolls::hint(&self.link);
-        let name = format!("{} {}", rolls::link_label(&self.link), self.words);
+        let name = rolls::number_name(&self.link, &self.words);
         let ask = rolls::Ask {
             intent: rolls::Intent::Number,
             roller: self.roller,

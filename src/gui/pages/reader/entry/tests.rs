@@ -10,7 +10,7 @@ use crate::gui::kit::link_card::WAIT;
 use crate::gui::kit::markdown::FOCUSED;
 use crate::gui::pages::reader::Preview;
 use crate::gui::pages::reader::tests::rest_pointer;
-use crate::gui::theme::{L, MIN_TARGET, Type, TypeFace, colors};
+use crate::gui::theme::{L, MIN_TARGET, colors};
 use crate::library::view::{Links, NoLinks};
 use gpui::{IntoElement, ParentElement, ScrollHandle, Styled, div, point, px};
 use splat::content::Entry;
@@ -375,11 +375,15 @@ fn the_reader_hides_storage_and_machine_lines() {
             "spell",
             "splat_spell: {level: 1, casting_time: Action, range_text: Self, components: [verbal], duration: '1 minute'}",
             &[
-                "Level: 1",
-                "Casting time: Action",
-                "Range: Self",
-                "Components: V",
-                "Duration: 1 minute",
+                "Level 1",
+                "Casting Time",
+                "Action",
+                "Range",
+                "Self",
+                "Components",
+                "V",
+                "Duration",
+                "1 minute",
             ],
         ),
     ] {
@@ -411,10 +415,21 @@ fn the_reader_hides_storage_and_machine_lines() {
             assert_eq!(once(hidden), 0, "{hidden}: {text:?}");
         }
         assert!(!text.iter().any(|t| t.contains("%% splat")), "{text:?}");
-        for fact in facts.iter().filter(|_| kind == "spell") {
-            let height = shell.text_bounds(|s| s == *fact).unwrap().size.height;
-            assert_eq!(height, Type::Small.line_px(), "{fact}");
+        // Each value starts at one edge beside its label.
+        let mut edges = Vec::new();
+        let labelled = facts.get(1..).unwrap_or_default();
+        for fact in labelled.chunks(2) {
+            let [label, value] = fact else { continue };
+            let [label, value] = [label, value].map(|part| shell.text_bounds(|s| s == *part));
+            let (label, value) = (label.unwrap(), value.unwrap());
+            assert!(
+                (label.center().y - value.center().y).abs() < px(2.),
+                "{fact:?}"
+            );
+            edges.push(value.left());
         }
+        edges.dedup();
+        assert_eq!(edges.len(), usize::from(!labelled.is_empty()), "{edges:?}");
     }
 }
 

@@ -747,7 +747,7 @@ impl Draw {
             let shown = card.as_ref().and_then(|(_, shown)| shown.clone());
             let layer = shown
                 .zip(whole)
-                .map(|(shown, whole)| link_card::layer(shown, Some(whole)));
+                .map(|(shown, whole)| link_card::layer(shown, Some(whole), editable.is_some()));
             let place = |(line, bounds): (usize, &Bounds<Pixels>)| {
                 let height = bounds.size.height.max(MIN_TARGET);
                 let id = draw.part(format!("link-{control}-{line}-{}", draw.version));

@@ -215,7 +215,7 @@ pub fn with_card(
     cx: &mut App,
 ) -> Stateful<gpui::Div> {
     let shown = prepare(id, &to, keyboard, window, cx);
-    hook(element, id.clone(), id.clone(), to).children(shown.map(|shown| layer(shown, None)))
+    hook(element, id.clone(), id.clone(), to).children(shown.map(|shown| layer(shown, None, false)))
 }
 
 fn spell_body() -> ElementId {
@@ -243,7 +243,7 @@ pub fn hook(
     })
 }
 
-pub fn layer(shown: Shown, over: Option<Bounds<Pixels>>) -> AnyElement {
+pub fn layer(shown: Shown, over: Option<Bounds<Pixels>>, editable: bool) -> AnyElement {
     let base = div().absolute();
     let base = match over {
         Some(bounds) => base
@@ -253,14 +253,16 @@ pub fn layer(shown: Shown, over: Option<Bounds<Pixels>>) -> AnyElement {
             .h(bounds.size.height),
         None => base.inset_0(),
     };
-    let card = move |widest, tallest| card_box(shown, widest, tallest).into_any_element();
+    let card = move |widest, tallest| card_box(shown, widest, tallest, editable).into_any_element();
     base.child(layer::passive(&"link-card".into(), card))
         .into_any_element()
 }
 
-fn card_box(shown: Shown, widest: Pixels, tallest: Pixels) -> gpui::Div {
+fn card_box(shown: Shown, widest: Pixels, tallest: Pixels, editable: bool) -> gpui::Div {
     let c = colors();
     let small = |words: String| super::text(Type::Small, c.text, words);
+    // The way to repair a link that opens nothing.
+    let edit = editable.then(|| super::secondary_text("Right-click for Edit label"));
     let base = super::v_flex()
         .relative()
         .whitespace_normal()
@@ -276,8 +278,8 @@ fn card_box(shown: Shown, widest: Pixels, tallest: Pixels) -> gpui::Div {
     let base = super::target(base, "Link card");
     let short = base.max_w(TOOLTIP_WIDTH.min(widest));
     let facts = match &shown.card {
-        Card::Many => return short.child(small(LINK_MANY.into())),
-        Card::Missing => return short.child(small(LINK_MISSING.into())),
+        Card::Many => return short.child(small(LINK_MANY.into())).children(edit),
+        Card::Missing => return short.child(small(LINK_MISSING.into())).children(edit),
         Card::Object(facts) => facts,
     };
     let name = super::text(Type::Strong, c.text, facts.name.clone());

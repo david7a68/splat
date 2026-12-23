@@ -1,4 +1,4 @@
-use crate::gui::kit::{self, WithTooltip};
+use crate::gui::kit;
 use crate::gui::theme::{
     HAIRLINE_WIDTH, LINE_GAP, M, MIN_TARGET, RADIUS_CONTROL, READER_MEASURE, S, Type, TypeExt,
     TypeFace, XS, colors,
@@ -88,7 +88,7 @@ impl Tile {
         }
         Self {
             id,
-            element: kit::tooltip::below(element, tip.join("\n\n")),
+            element: kit::tooltip::above(element, tip.join("\n\n")),
             focus: None,
             take_keyboard: false,
             card: None,

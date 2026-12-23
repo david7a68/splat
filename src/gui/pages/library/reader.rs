@@ -324,7 +324,8 @@ fn toolbar(
             cx,
         ));
     }
-    let pin = id.and_then(|id| placement::pin_controls(root, id, "library-pin", cx));
+    let pin = placement::pin_control("library-pin");
+    let pin = id.and_then(|id| placement::pin_controls(root, id, pin, cx));
     tools.extend(pin.map(|(button, item)| Tool {
         button,
         width: placement::pin_width(window) + S,

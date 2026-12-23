@@ -1053,7 +1053,11 @@ fn title_line(
     let item = &index.items[at];
     let id = item.entry.id;
     let read = theme::Density::Read;
-    let quiet = |key, label| kit::Button::quiet(host.id(key), label).density(read);
+    let quiet = |key, label| {
+        // Lookup has no gutter: the words of each row start at the text edge.
+        let button = kit::Button::quiet(host.id(key), label);
+        button.density(read).flush()
+    };
     let pinned = host == Host::World || root.app.lookup.reading_section().is_none();
     let pin = host.id("world-pin");
     let pin = pinned.then(|| crate::gui::pages::screen::placement::pin_button(root, id, pin, cx));
@@ -1126,11 +1130,14 @@ fn title_line(
         Host::World => theme::LIST_MEASURE,
     };
     // The menu of the file stays beside the actions that wrap.
-    let row = kit::wrapping_row().gap(theme::XS).min_w_0();
+    let row = kit::wrapping_row()
+        .gap_x(theme::S)
+        .gap_y(theme::XS)
+        .min_w_0();
     let row = kit::flex_row()
         .items_start()
         .gap(theme::XS)
-        .child(kit::button::flush_row(row.children(actions)))
+        .child(row.children(actions))
         .children(menu.map(|menu| div().flex_none().child(menu)));
     let title = entry::title_width(&facts.title, &item.entry, window, cx);
     let head = div().flex_grow(1.0).flex_basis(title).min_w_0();
