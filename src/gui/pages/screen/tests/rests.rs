@@ -180,10 +180,28 @@ fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
         [before.replace("- [ ] Long", "- [x] Long"), unread]
     );
     shell.click("Party");
-    shell.expect_words("From the sheet, which says 58/62 HP. A long rest in Splat fills only HP.");
+    let old = "From the sheet, which says 58/62 HP. A long rest in Splat fills only HP.";
+    shell.expect_words(old);
     shell.capture("screen-rest-one__02-party__1920x1080");
     shell.click("DM screen");
+    // Lookup has the values of the Party page after the rest and after its Undo.
+    shell.press("ctrl-k");
+    shell.expect_index();
+    crate::gui::pages::lookup::tests::read(&mut shell, &name);
+    let hp = |shell: &mut Shell, words: &str| {
+        let line = shell.expect_bounds("Sheet comparisons", "the member's numbers");
+        let inside = |text: &str, at: gpui::Bounds<_>| text == words && line.contains(&at.center());
+        assert!(shell.unique_text(inside).is_some(), "HP {words}");
+    };
+    hp(&mut shell, "62");
+    shell.expect_contains("HP after the long rest");
+    shell.expect_words(old);
+    shell.capture("screen-rest-one__03-lookup__1920x1080");
     shell.click("Undo add Long rest");
+    hp(&mut shell, "58");
+    shell.expect_contains("HP from the sheet");
+    assert!(!shell.shows_text(old));
+    shell.press("ctrl-k escape");
     shell.click("Party");
     assert!(!shell.has_text(|words| words.contains("A long rest in Splat")));
     shell.click("DM screen");

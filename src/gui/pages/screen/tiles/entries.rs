@@ -1,7 +1,7 @@
 //! A pinned entry in its reader, and the search that pins one.
 use super::super::tile::{self, Body, Room, View};
 use super::super::{acts_on, lookup_for_link, on_grid, tabs};
-use crate::gui::pages::reader::entry;
+use crate::gui::pages::{party, reader::entry};
 use crate::gui::theme::{Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::lookup::{ContentIndex, card::Destination};
@@ -168,21 +168,34 @@ fn id(key: &TileKey, part: &str) -> ElementId {
     ElementId::Name(format!("screen-{}-{}-entries-{part}", key.grid, key.tile).into())
 }
 
-pub(crate) fn open_in_lookup(
+/// Where a pin opens: a party member on Party, any other entry in Lookup.
+pub(crate) fn open_out(
     root: &SplatRoot,
     key: &TabKey,
     pin: &Pin,
     cx: &Context<SplatRoot>,
-) -> Option<impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static> {
+) -> Option<(
+    &'static str,
+    impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+)> {
     let Resolved::One(one) = pin.entry.resolve(&*root.app.lookup.index()?) else {
         return None;
     };
     let (entry, from) = (one.id(), key.clone());
-    Some(tile::on(key, cx, move |root, _, window, cx| {
-        lookup_for_link(root, &from, window, cx, |root| {
+    let member = root.app.party.member_of(entry);
+    let words = match member {
+        Some(_) => "Open in Party",
+        None => "Open in Lookup",
+    };
+    let open = tile::on(key, cx, move |root, _, window, cx| match &member {
+        Some((_, member)) => {
+            party::open_member(root, member.clone(), cx);
+        }
+        None => lookup_for_link(root, &from, window, cx, |root| {
             root.app.lookup.open_id(entry)
-        });
-    }))
+        }),
+    });
+    Some((words, open))
 }
 
 pub(super) fn view(room: &mut Room, pin: &Pin) -> View {
@@ -198,11 +211,11 @@ pub(super) fn view(room: &mut Room, pin: &Pin) -> View {
             return View::body(Body::Content(preview(&index, one.at(), room)));
         }
         Resolved::One(one) => {
-            let open = open_in_lookup(room.root, key, pin, room.cx);
+            let open = open_out(room.root, key, pin, room.cx);
             let open = open.filter(|_| !room.compact_entry);
-            let open = open.map(|open| {
+            let open = open.map(|(words, open)| {
                 let id = id(&key.tile, "edit");
-                let button = kit::IconButton::new(id, icons::OPEN_OUT, "Open in Lookup");
+                let button = kit::IconButton::new(id, icons::OPEN_OUT, words);
                 button.on_click(open).into_any_element()
             });
             return View {
@@ -246,8 +259,13 @@ pub(super) fn preview(index: &ContentIndex, at: usize, room: &Room) -> AnyElemen
     if let Some(crate::lookup::card::Card::Object(card)) = index.card(&index.object_at(at, None)) {
         let name = kit::text::one_line(Type::Strong, colors().text, card.name.clone());
         column = column.child(name);
+        if let Some(facts) = party::member_preview(room.root, item.entry.id) {
+            return column
+                .children(facts.into_iter().map(kit::secondary_text))
+                .into_any_element();
+        }
         if let Some(spell) = &card.spell {
-            let facts = kit::spell::facts(spell, |_| None);
+            let facts = kit::spell::facts(spell);
             let words = room.preview(&spell.description);
             return column.child(facts).child(words).into_any_element();
         }
@@ -494,14 +512,22 @@ fn reader(room: &mut Room, index: &Arc<ContentIndex>, at: usize) -> AnyElement {
     });
     let name = key.element_name();
     let state = room.state();
-    let scroll = state.body.clone();
-    let from = (&scroll, &state.find);
-    let (note, bold) = (Rc::new(note), Rc::new(bold));
-    let view = entry::pinned(&name, index.clone(), at, from, note, bold);
+    let (scroll, find) = (state.body.clone(), state.find.clone());
+    let from = (&scroll, &find);
+    let (note, bold): (entry::OnNote, entry::OnNamed) = (Rc::new(note), Rc::new(bold));
+    let place = party::sheet::Host::Reader {
+        key: format!("pin-{name}").into(),
+        find: find.clone(),
+        open: note.clone(),
+    };
+    let (id, width) = (index.items[at].entry.id, room.content_width() - S);
+    let member = party::shown_member(room.root, id, &place, width, room.cx);
     let title = room.compact_entry.then(|| {
         let name = index.items[at].entry.name.clone();
-        kit::text(Type::Name, colors().text, name).mb(XS)
+        let title = kit::text(Type::Name, colors().text, name).mb(XS);
+        kit::find::searched(member.as_ref().map(|_| &find), title)
     });
+    let view = entry::pinned(&name, index.clone(), at, from, note, bold, member);
     let id = ElementId::Name(format!("screen-{name}-reader").into());
     let words = div().pr(S).children(title).child(view);
     div()

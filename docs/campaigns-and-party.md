@@ -114,6 +114,9 @@ first. In the Session party bar, select a name to open that character. If the ba
    edit it, and which changes need review. When you are signed out or combat sync is off, it
    shows the values from the last read. The tab and its open sections stay open when you
    select another character.
+   In Lookup and on the DM screen, a party member has the same numbers as on **Party**. The line
+   under them says whether the HP is from the open fight or from the sheet, and when Splat last
+   read the sheet. **Open in Party** goes to the character.
 3. Select **Refresh party** for the latest sheets. If you are signed out, the same place
    offers **Connect D&D Beyond**.
 

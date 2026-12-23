@@ -17,7 +17,7 @@ use crate::lookup::{Item, NoteFile};
 use crate::persistence::Campaign;
 use crate::places::{CanvasTarget, CardVisit};
 use crate::sessions::page::Panel;
-use crate::world::files::Note;
+use crate::world::{files::Note, texts::DraftUse};
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, Window,
 };
@@ -276,6 +276,20 @@ impl Field {
 }
 
 impl State {
+    /// The unsaved labels of arrows, each with the file of its canvas.
+    pub(crate) fn label_uses(&self) -> impl Iterator<Item = DraftUse> {
+        self.active.open.iter().flat_map(|(name, tab)| {
+            let labels = tab.labels.iter().filter(|form| form.unfinished());
+            labels.map(move |form| DraftUse {
+                field: None,
+                note: None,
+                path: format!("Canvases/{name}.canvas"),
+                // With the saved words: an emptied label is an edit too.
+                words: format!("{}\n{}", form.was, form.words),
+            })
+        })
+    }
+
     fn viewport(&mut self) -> &mut viewport::State {
         let name = self.active.current.as_ref();
         match name.and_then(|name| self.active.open.get_mut(name)) {

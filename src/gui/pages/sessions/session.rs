@@ -31,6 +31,23 @@ pub(super) fn left_column(width: Pixels, limit: Pixels) -> kit::EdgeColumn {
     column(least_left(), page.min(width - least_left()), limit)
 }
 
+fn is_narrow(width: Pixels) -> bool {
+    width < theme::PANEL_MIN_WIDTH * 2. + S + L
+}
+
+/// In a narrow window Events takes the place of the list of sessions.
+fn toggle_events(root: &mut SplatRoot, width: Pixels) {
+    let sessions = &mut root.app.sessions;
+    if !sessions.agenda_open()
+        && super::beside_draft(sessions) == (Panel::List, true)
+        && is_narrow(width)
+    {
+        sessions.gv_hide_panel();
+    }
+    sessions.toggle_agenda();
+    root.pages.sessions.plan.opens = root.app.sessions.agenda_open();
+}
+
 pub(super) fn render(
     root: &mut SplatRoot,
     width: Pixels,
@@ -50,7 +67,7 @@ pub(super) fn render(
         .gv_init_panel(triple || width >= reader * 2. + theme::PANEL_MIN_WIDTH / 2.);
     let (panel, shown) = super::beside_draft(&root.app.sessions);
     let expanded = root.app.sessions.agenda_open();
-    let narrow = width < theme::PANEL_MIN_WIDTH * 2. + S + L;
+    let narrow = is_narrow(width);
     let temporary_list = shown && panel == Panel::List && narrow;
     let paired = shown && panel == Panel::Editor;
     let canvas = shown && panel == Panel::Canvas;
@@ -88,10 +105,7 @@ pub(super) fn render(
         kit::FoldHeading::new("draft-events", "Events", expanded)
             .child(kit::text::group_label("Events", count))
             .on_toggle(cx.listener(move |root, _, _, cx| {
-                if temporary_list && !expanded {
-                    root.app.sessions.gv_hide_panel();
-                }
-                root.app.sessions.toggle_agenda();
+                toggle_events(root, width);
                 cx.notify();
             }))
             .into_any_element()
@@ -153,37 +167,34 @@ pub(super) fn render(
                 body.child(left.render(width, div().size_full().pr(S).child(content), window, cx));
         }
     }
-    let placement = if beside {
-        super::plan::Placement::Beside
-    } else {
-        super::plan::Placement::Above
-    };
-    let mut events = expanded
-        .then(|| super::plan::render(root, carry, placement, plan_width, window, cx).flex_none());
-    if beside {
+    let mut plan = expanded.then(|| super::plan::render(root, carry, plan_width, window, cx));
+    if let Some(plan) = plan.take_if(|_| beside) {
         body = body.child(
-            kit::v_flex()
+            div()
                 .w(READER_MEASURE)
                 .flex_none()
                 .h_full()
                 .relative()
-                .child(placement.available(&root.pages.sessions.plan))
                 .child(kit::layer::room_start(super::plan::menu_lane()))
-                .children(events.take())
+                .child(plan.beside(&root.pages.sessions.plan.scroll))
                 .child(kit::layer::room_end()),
         );
     }
-    let note = super::note::render(root, NoteView::Page, window, cx).0;
+    // The rows and the note are one page under the Add strip. An open group has no rows: it scrolls
+    // by itself, and leaves the note the rest of the height.
+    let (head, rows) = plan.map_or((None, None), |plan| (Some(plan.head), plan.rows));
+    let head = head.map(|head| head.when(rows.is_none(), |head| head.max_h(gpui::relative(0.62))));
+    let above = rows.map_or_else(div, |rows| rows.pb(theme::M));
+    let note = super::note::render(root, NoteView::Page, Some(above), window, cx).0;
     let writing = kit::v_flex()
         .flex_1()
         .min_h_0()
         .relative()
         .gap(XS)
-        .children((expanded && !beside).then(|| placement.available(&root.pages.sessions.plan)))
-        .child(kit::layer::room_start(super::plan::menu_lane()))
-        .children(events)
-        .child(kit::layer::room_end())
         .children(upper)
+        .child(kit::layer::room_start(super::plan::menu_lane()))
+        .children(head)
+        .child(kit::layer::room_end())
         .child(div().flex_1().min_h_0().child(note));
     let draft = kit::v_flex()
         .size_full()
@@ -220,7 +231,7 @@ fn left_editor(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let note = super::note::render(root, NoteView::Left, window, cx).0;
+    let note = super::note::render(root, NoteView::Left, None, window, cx).0;
     let tools = super::note::handle(root, NoteView::Left).map(|left| {
         let label = source_word(&left, cx);
         kit::button::line([kit::Button::quiet("session-left-source", label)
@@ -263,7 +274,11 @@ fn messages(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement
     let plan = sessions.agenda_open();
     let elsewhere = elsewhere.map(IntoElement::into_any_element);
     let mut rows = Vec::from_iter(elsewhere);
-    let act = root.app.sessions.event_act.filter(|_| !plan);
+    if plan {
+        rows.extend(super::plan::results(root, cx));
+        return rows;
+    }
+    let act = root.app.sessions.event_act;
     rows.extend(timeline::acts(
         "session-timeline-acts",
         act.and_then(|id| root.app.timeline.act(id)),
@@ -533,6 +548,19 @@ pub(crate) fn navigate(
     }
     match action {
         SessionKey::Draft => kit::picker::open(super::header::PICKER, window, cx),
+        SessionKey::Events => {
+            toggle_events(root, root.page_width(window, cx));
+            if root.app.sessions.agenda_open() {
+                let group = root.app.encounters.group_open_in_plan();
+                root.app.encounters.focus_name |= root.app.sessions.gv_editing_group_here(group);
+                kit::pane_step::request("plan-add-fight-button".into(), window, cx);
+            } else {
+                root.app.sessions.gv_focus_words();
+                if let Some(note) = super::note::handle(root, NoteView::Page) {
+                    note.show_caret(window, cx);
+                }
+            }
+        }
         SessionKey::Compare | SessionKey::Older | SessionKey::Newer
             if comparison::available(root) =>
         {
@@ -641,7 +669,7 @@ fn gone(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         .children(status)
         .children(missing)
         .children(super::planner::resume_message(root, cx));
-    let editor = has_draft.then(|| super::note::render(root, NoteView::Page, window, cx).0);
+    let editor = has_draft.then(|| super::note::render(root, NoteView::Page, None, window, cx).0);
     let header = kit::h_flex().min_h(Density::Scan.control()).child(title);
     let body = div().size_full().children(editor);
     kit::Pane::editor("session-gone", header, body).into_any_element()

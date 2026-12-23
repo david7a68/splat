@@ -1,29 +1,37 @@
 //! A creature's stat block: identity, vitals, the ability table with its dice cells, the detail
-//! rows, then the rules prose with its actions and its spells as tiles.
+//! rows, then the rules prose with its actions, and its spells as tiles.
 use super::parts::{self, detail_row, heavy_rule, identity, item, stat_detail};
 use super::{Out, combat};
 use crate::design::signed;
 use crate::gui::kit;
-use crate::gui::kit::action_tile;
-use crate::gui::theme::{L, S, Type, TypeExt, XL, XS, colors};
+use crate::gui::kit::{WithTooltip as _, action_tile};
+use crate::gui::theme::{Density, L, S, Type, TypeExt, XL, XS, colors};
 use crate::library::creature::{self, ABILITIES, ABILITY_CELLS, DETAILS, SAVE_CELL, stat, value};
 use crate::library::spells::{self, Resolved, SpellLine, SpellTile};
 use crate::rolls::{self, Chip, plain};
+use crate::state_context::StateContext;
 use gpui::{AnyElement, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px};
+use pulldown_cmark::{Event, Tag};
 use splat::content::Entry;
-use splat::content::dice_text::{self, D20, RollLink};
+use splat::content::dice_text::{self, D20, DamagePart, RollLink};
+use std::ops::Range;
 use std::sync::Arc;
 
 const ABILITY_ROW: gpui::Pixels = px(24.0);
 
-pub(super) type Actions = Vec<(Option<usize>, Chip)>;
+/// An action and its place among the numbered ones.
+type Action = (Option<usize>, Chip);
 
 pub(super) struct Prose(Vec<Step>);
 
 enum Step {
-    Tiles(Actions),
+    /// The paragraph of the note, and the roll in it.
+    Action(String, Action),
     Paragraph(SharedString),
-    List { words: String, paragraph: String },
+    List {
+        words: String,
+        paragraph: String,
+    },
     Casts(String),
     Reuse(String),
     Rest(String),
@@ -32,6 +40,7 @@ enum Step {
 impl Prose {
     pub(super) fn new(body: &str, text: &str) -> Self {
         let all = plain::actions_of(body);
+        let text = &*splat::content::uses::without_comments(text);
         let here = plain::actions_of(text);
         let mut steps = Vec::new();
         let mut spellcasting: Option<String> = None;
@@ -40,9 +49,6 @@ impl Prose {
                 continue;
             }
             if let Some(group) = &mut spellcasting {
-                if spells::aside(paragraph) {
-                    continue;
-                }
                 if splat::content::spell_list::lines(paragraph).is_some() {
                     steps.push(Step::List {
                         words: group.split("\n\n").next().unwrap_or_default().to_owned(),
@@ -54,11 +60,8 @@ impl Prose {
                 steps.extend(spellcasting.take().map(Step::Rest));
             }
             if let Some((_, chip)) = here.iter().find(|(place, _)| *place == at) {
-                let tile = (plain::place_of(&all, chip), chip.clone());
-                match steps.last_mut() {
-                    Some(Step::Tiles(tiles)) => tiles.push(tile),
-                    _ => steps.push(Step::Tiles(vec![tile])),
-                }
+                let action = (plain::place_of(&all, chip), chip.clone());
+                steps.push(Step::Action(paragraph.to_owned(), action));
                 continue;
             }
             steps.push(Step::Paragraph(super::prose_text(paragraph)));
@@ -108,8 +111,7 @@ pub(super) fn draw_prose(out: &mut Out<'_>, prose: &Prose, spells: &mut Spells) 
     let combat = out.view.combat.is_some();
     for step in &prose.0 {
         match step {
-            Step::Tiles(tiles) if combat => combat::actions(out, tiles),
-            Step::Tiles(tiles) => draw_tiles(out, tiles),
+            Step::Action(paragraph, step) => action(out, paragraph, step),
             Step::Paragraph(prose) => {
                 if !combat || !combat::paragraph(out, prose) {
                     out.prose(prose);
@@ -174,49 +176,195 @@ pub(super) fn draw_prose(out: &mut Out<'_>, prose: &Prose, spells: &mut Spells) 
     }
 }
 
-fn draw_tiles(out: &mut Out<'_>, tiles: &Actions) {
-    let id = out.next_id("tiles");
-    let views = out.ctx.as_ref().map(|ctx| plain::roll_tiles(ctx, tiles));
-    let mut row = kit::flex_row().flex_wrap().gap(S);
-    for (at, (view, (_, chip))) in views.into_iter().flatten().zip(tiles).enumerate() {
-        let keys = out.keyboard(&format!("{id}-tile-{at}"));
-        let name = view.name.clone();
-        let roll = action_tile::Roll {
-            view,
-            link: chip.link.clone(),
-            occurrence: chip.spell_occurrence,
-            ctx: out.ctx.as_ref(),
-            source: &out.text.rolls,
-        };
-        let tile_id = parts::child(&id, format!("tile-{at}"));
-        let tile = action_tile::tile(tile_id, roll, out.view.find.as_ref());
-        row = row.child(tile.tracked(keys.focus.clone(), |tile| keys.on(tile, &name)));
+/// One action as the book prints it: its name and when it is ready, then its whole rule. Every
+/// reader draws it here, also the one in a fight.
+fn action(out: &mut Out<'_>, paragraph: &str, action: &Action) {
+    let Some(ctx) = out.ctx.clone() else { return };
+    let Some(view) = plain::roll_tiles(&ctx, std::slice::from_ref(action)).pop() else {
+        return;
+    };
+    let c = colors();
+    let (chip, name) = (&action.1, view.name);
+    let (number, source) = plain::numbered(paragraph);
+    let fight = out.view.combat.is_some();
+    if fight {
+        combat::paragraph(out, &chip.text.clone().into());
     }
-    let chips: Vec<&Chip> = tiles.iter().map(|(_, chip)| chip).collect();
-    push_with_result(out, row, &id, &chips);
+    let title = title_of(chip);
+    let ready = title.strip_prefix(&*name).unwrap_or_default().trim();
+    let ready = ready.trim_matches(['(', ')']).to_owned();
+    let id = out.next_id("action");
+    let row = kit::h_flex()
+        .id(id.clone())
+        .flex_grow(1.)
+        .min_h(Density::Read.control())
+        .flex_wrap()
+        .gap_x(S)
+        .child(kit::icon(view.icon, Type::Body, c.accent))
+        .child(kit::text::one_line(
+            Type::Strong,
+            c.text,
+            format!("{number}{name}"),
+        ))
+        .children((!ready.is_empty()).then(|| kit::secondary_text(ready)))
+        .children(view.keys.map(kit::secondary_text));
+    let row = if rolls::roller(&ctx).is_some() || chip.can_preview() {
+        let (source, link) = (&out.text.rolls, chip.link.clone());
+        let ask = rolls::Ask::action(Some(&ctx), source, link, chip.spell_occurrence);
+        let row = row
+            .cursor_pointer()
+            .hover(|s| s.bg(c.hover))
+            .when(view.armed, kit::selected_look)
+            .with_tooltip(view.tip.join("\n"));
+        let row = kit::roll_link::bind(row, id.clone(), ask, None, rolls::inspired(&ctx));
+        let row = out.keyboard(&id.to_string()).on(row, &name);
+        kit::named_target(row, gpui::Role::Button, name.clone())
+    } else {
+        kit::target(row, name.clone())
+    };
+    let result = (!fight).then(|| result(out, &id, &[chip])).flatten();
+    let line = kit::h_flex().w_full().flex_wrap().gap_x(S);
+    out.push(line.child(row).children(result));
+    let text = out
+        .actions
+        .borrow_mut()
+        .entry(source.to_owned())
+        .or_insert_with(|| action_text(&ctx, source, chip, &name))
+        .clone();
+    out.prose(&text);
 }
 
-fn push_with_result(out: &mut Out<'_>, row: gpui::Div, id: &gpui::ElementId, chips: &[&Chip]) {
-    let mut block = kit::v_flex().pt(XS).pb(S).gap(XS).child(row);
-    if let Some(ctx) = &out.ctx {
-        let links: Vec<&RollLink> = chips.iter().map(|chip| &chip.link).collect();
-        if let Some(view) = plain::armed_under(ctx, chips) {
-            block = block.child(kit::roll_link::armed_line(
-                &view,
-                |at| parts::child(id, format!("armed-{at}")),
-                |button, action| {
-                    let ctx = ctx.clone();
-                    button.on_click(move |_, window, _| {
-                        plain::send_armed_action(&ctx, action);
-                        window.refresh();
-                    })
-                },
-            ));
-        } else if let Some(parts) = plain::preview_parts(ctx, &out.text.rolls, &links) {
-            block = block.child(preview_line(parts));
+fn title_of(chip: &Chip) -> &str {
+    crate::design::reader::run_in_title(&chip.text).unwrap_or_default()
+}
+
+pub(super) fn damage_link(name: &str, part: &DamagePart) -> RollLink {
+    let mut part = part.clone();
+    part.when = None;
+    part.dice = part.dice.replace('−', "-");
+    RollLink::Damage {
+        label: name.to_owned(),
+        parts: vec![part],
+    }
+}
+
+/// The words of the note after the title, with each printed number as a roll of its own. In a
+/// fight, a save after a hit also asks for its target.
+pub(super) fn action_text(
+    ctx: &StateContext,
+    source: &str,
+    chip: &Chip,
+    name: &str,
+) -> SharedString {
+    let Some(plain::Reading {
+        plain,
+        places,
+        title,
+        rolls: read,
+    }) = plain::Reading::of(source)
+    else {
+        return source.to_owned().into();
+    };
+    let title = places.get(title).map_or(source.len(), |dot| dot + 1);
+    let rest = source[title..].trim_start_matches(plain::STYLE);
+    let start = source.len() - rest.trim_start().len();
+    let (mut styles, mut closed) = (Vec::new(), Vec::new());
+    for (event, range) in splat::content::note_events(source) {
+        match event {
+            Event::Start(Tag::Strong) => styles.push((range, 2)),
+            Event::Start(Tag::Emphasis) => styles.push((range, 1)),
+            Event::Start(Tag::Link { .. } | Tag::Image { .. }) | Event::Code(_) => {
+                closed.push(range);
+            }
+            _ => {}
         }
     }
-    out.push(block);
+    let spans = read.into_iter().map(|span| {
+        let range = places[span.range.start]..places[span.range.end - 1] + 1;
+        (span, range)
+    });
+    let held = |at: usize| closed.iter().any(|closed| closed.contains(&at));
+    let spans = spans.filter(|(_, range)| range.start >= start && !held(range.start));
+    let spans: Vec<_> = spans.collect();
+    let is_save = |link: &RollLink| matches!(link, RollLink::SaveDc { .. });
+    // A roll is one link in one style: a style that has an end in it does not draw.
+    let (styles, cut): (Vec<_>, Vec<_>) = styles.into_iter().partition(|(style, mark)| {
+        let words = style.start + mark..style.end - mark;
+        let rolls = spans.iter().filter(|(span, _)| !is_save(&span.link));
+        let mut met = rolls.filter(|(_, roll)| roll.start < words.end && words.start < roll.end);
+        met.all(|(_, roll)| words.start <= roll.start && roll.end <= words.end)
+    });
+    let cut = cut.into_iter();
+    let cut = cut
+        .flat_map(|(style, mark)| [style.start..style.start + mark, style.end - mark..style.end]);
+    let cut: Vec<_> = cut.collect();
+    let write = |range: Range<usize>, prose: &mut String| {
+        let letters = source[range.clone()].char_indices();
+        let kept =
+            letters.filter(|(at, _)| !cut.iter().any(|cut| cut.contains(&(range.start + at))));
+        prose.extend(kept.map(|(_, letter)| letter));
+    };
+    // A style that starts in the title and goes on after it.
+    let goes_on = styles
+        .iter()
+        .filter(|(style, _)| style.start < title && style.end > start);
+    let mut prose: String = goes_on.map(|(_, mark)| &"**"[..*mark]).collect();
+    let mut end = start;
+    for (span, range) in spans {
+        // `Attack Roll: +17 to hit` names one number in two ways.
+        if range.start < end {
+            continue;
+        }
+        write(end..range.start, &mut prose);
+        end = range.end;
+        if is_save(&span.link) {
+            write(range, &mut prose);
+            if span.link != chip.link && rolls::roller(ctx).is_some() {
+                let choose = span.link.markdown("Choose a target");
+                prose.push_str(&format!(" ({choose})"));
+            }
+            continue;
+        }
+        let shown = &plain[span.range.clone()];
+        let (link, words) = match plain::adjusted(ctx, &span.link) {
+            RollLink::D20 { bonus, .. } => (RollLink::d20(D20::Attack, bonus, name), signed(bonus)),
+            RollLink::Damage { parts, .. } => {
+                let part = &parts[span.part];
+                let printed = matches!(&span.link, RollLink::Damage { parts, .. }
+                    if parts[span.part] == *part);
+                let words = if printed {
+                    shown.to_owned()
+                } else {
+                    part.dice.replace('−', "-")
+                };
+                (damage_link(name, part), words)
+            }
+            _ => (span.link, shown.to_owned()),
+        };
+        prose.push_str(&link.markdown(&words.replace(' ', "\u{a0}")));
+    }
+    write(end..source.len(), &mut prose);
+    prose.into()
+}
+
+/// What an armed action waits for, or what the last press rolled.
+fn result(out: &Out<'_>, id: &gpui::ElementId, chips: &[&Chip]) -> Option<gpui::Div> {
+    let ctx = out.ctx.as_ref()?;
+    if let Some(view) = plain::armed_under(ctx, chips) {
+        return Some(kit::roll_link::armed_line(
+            &view,
+            |at| parts::child(id, format!("armed-{at}")),
+            |button, action| {
+                let ctx = ctx.clone();
+                button.on_click(move |_, window, _| {
+                    plain::send_armed_action(&ctx, action);
+                    window.refresh();
+                })
+            },
+        ));
+    }
+    let links: Vec<&RollLink> = chips.iter().map(|chip| &chip.link).collect();
+    plain::preview_parts(ctx, &out.text.rolls, &links).map(preview_line)
 }
 
 fn preview_line(parts: Vec<plain::PreviewPart>) -> gpui::Div {
@@ -294,7 +442,7 @@ fn spell_tiles(out: &mut Out<'_>, tiles: &[SpellTile]) {
         row = row.child(action_tile::spell(
             parts::child(&id, format!("spell-{at}")),
             view,
-            action_tile::SpellHost::Reader(out.view.find.as_ref()),
+            action_tile::SpellHost::Reader,
             move |_, window, cx| open(window, cx),
             effects,
             |tile, name| {
@@ -304,7 +452,15 @@ fn spell_tiles(out: &mut Out<'_>, tiles: &[SpellTile]) {
             },
         ));
     }
-    push_with_result(out, row, &id, &chips);
+    let result = result(out, &id, &chips);
+    out.push(
+        kit::v_flex()
+            .pt(XS)
+            .pb(S)
+            .gap(XS)
+            .child(row)
+            .children(result),
+    );
     if out.ctx.as_ref().and_then(rolls::roller).is_some() {
         let casts: Vec<_> = tiles.iter().filter(|spell| spell.cast_on_run()).collect();
         let casts: Vec<_> = casts
@@ -375,7 +531,6 @@ fn ability_row(out: &Out<'_>, entry: &Entry, ability: &str) -> AnyElement {
     let name = dice_text::ability(ability).unwrap_or(ability);
     let short = ability[..3].to_uppercase();
     let printed = value(entry, ability);
-    let mut words = format!("{short} {printed}");
     let mut row = kit::flex_row()
         .gap(XS)
         .child(cell(label, &short, Type::StatLabel, c.text))
@@ -383,7 +538,6 @@ fn ability_row(out: &Out<'_>, entry: &Entry, ability: &str) -> AnyElement {
     if let Some(score) = stat(entry, ability) {
         let bonus = (score - 10).div_euclid(2);
         let link = RollLink::d20(D20::Check, bonus, name);
-        words.push_str(&format!(" {}", signed(bonus)));
         row = row.child(link_cell(out, modifier_cell, &signed(bonus), &link));
     } else {
         row = row.child(cell(modifier_cell, "—", Type::Stat, c.muted));
@@ -391,12 +545,9 @@ fn ability_row(out: &Out<'_>, entry: &Entry, ability: &str) -> AnyElement {
     if let Some(bonus) = stat(entry, &format!("save_{ability}")) {
         let save = format!("Save {}", signed(bonus));
         let link = RollLink::d20(D20::Save, bonus, name);
-        words.push_str(&format!(" {save}"));
         row = row.child(link_cell(out, SAVE_CELL, &save, &link));
     }
-    let id = out.child(format!("ability-{ability}"));
-    let mark = kit::find::row_mark(out.view.find.as_ref(), &id, || words);
-    row.relative().children(mark).into_any_element()
+    kit::find::line(row)
 }
 
 fn vitals(out: &mut Out<'_>, entry: &Entry) {
@@ -430,7 +581,6 @@ fn vitals(out: &mut Out<'_>, entry: &Entry) {
             "HIT POINTS" => stat(entry, "max_hp"),
             _ => stat(entry, "initiative"),
         };
-        let mark = out.fact_mark(|| format!("{label} {shown}"));
         let value = match printed.filter(|_| number.is_none()) {
             Some(_) => kit::text(
                 Type::Prose,
@@ -441,15 +591,12 @@ fn vitals(out: &mut Out<'_>, entry: &Entry) {
         };
         let note = printed.filter(|_| live.is_some_and(|live| live != number));
         let note = note.map(|words| format!("printed {}", creature::unbroken_dice(words)));
-        line = line.child(
-            kit::v_flex()
-                .relative()
-                .pr(S)
-                .child(kit::text(Type::Label, c.muted, label))
-                .child(value)
-                .children(note.map(kit::secondary_text))
-                .children(mark),
-        );
+        let fact = kit::v_flex()
+            .pr(S)
+            .child(kit::text(Type::Label, c.muted, label))
+            .child(value)
+            .children(note.map(kit::secondary_text));
+        line = line.child(kit::find::line(fact));
     }
     out.push(item(line));
 }
@@ -468,12 +615,14 @@ pub(super) fn stat_head(out: &mut Out<'_>, entry: &Entry) {
         return combat::head(out, entry);
     }
     out.push(kit::gap(S));
-    let words = creature::stat_identity(entry);
-    let mark = out.fact_mark(|| words.clone());
-    out.push(identity(words).relative().children(mark));
-    out.push(heavy_rule());
-    out.push(kit::gap(S));
-    vitals(out, entry);
+    if let Some(member) = out.view.member.take() {
+        out.push(member.numbers);
+    } else {
+        out.push(identity(creature::stat_identity(entry)));
+        out.push(heavy_rule());
+        out.push(kit::gap(S));
+        vitals(out, entry);
+    }
     out.push(kit::gap(S));
     if let Some(table) = abilities(out, entry) {
         out.push(parts::rule());
@@ -511,7 +660,6 @@ pub(super) fn detail_rows(out: &mut Out<'_>, entry: &Entry, speed: bool) -> Vec<
                 continue;
             }
         }
-        let mark = out.fact_mark(|| format!("{label} {text}"));
         let row = match out.text.skills.clone().filter(|_| label == "Skills") {
             Some(words) => {
                 let id = out.next_id("skills");
@@ -523,7 +671,7 @@ pub(super) fn detail_rows(out: &mut Out<'_>, entry: &Entry, speed: bool) -> Vec<
             }
             None => stat_detail(label, text, color, out.window),
         };
-        rows.push(row.relative().children(mark).into_any_element());
+        rows.push(row);
     }
     rows
 }

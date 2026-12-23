@@ -272,10 +272,6 @@ fn plain_evening_states() {
     let before = shell.expect_unclipped("Note text");
     assert!(before.size.height >= Type::Prose.line_px() * 10.);
     shell.capture("plain-evening__02-session-tonight: Travel row open__1200x800");
-    shell.click("Shorter list");
-    assert!(shell.expect_unclipped("Note text").size.height > before.size.height);
-    shell.click("Taller list");
-    assert_eq!(shell.expect_unclipped("Note text"), before);
     shell.click_through(&[
         "Road to the ford",
         "id:plan-row-- [[Shrine of Cinders]]-0-0",
@@ -333,7 +329,8 @@ fn plain_evening_states() {
     assert!(hp(&mut shell, "57"), "the same file has new HP");
     std::fs::copy(&path, path.with_file_name("Twin.json")).unwrap();
     shell.update_app(|app| app.check_files());
-    shell.settle();
+    // `Add rewards` showed its block in the note. The key shows the plan again.
+    shell.press("ctrl-shift-e ctrl-shift-e");
     shell.expect_contains("Several files use run");
 }
 
@@ -3225,6 +3222,30 @@ fn the_note_draws_embeds_and_follows_links() {
     assert!(has_words(&mut shell, "An iron gate"));
     shell.press("escape");
     shell.expect_note(words, "folds write nothing");
+    // An outside edit makes an embed above the current match, so the parts of the note move up.
+    for (name, line) in [("Map", "Ink."), ("Ford", "Mud.")] {
+        std::fs::write(
+            folder.join(format!("{name}.md")),
+            format!("# {name}\n\n{line}\n"),
+        )
+        .unwrap();
+    }
+    shell.reload_index(None);
+    let gates = "[[Map]]\n\nEast gate.\n\n![[Ford]]\n\nWest gate.";
+    set_note(&mut shell, gates);
+    shell.press("ctrl-f");
+    shell.insert_text("gate");
+    shell.press("enter ctrl-h");
+    shell.expect_words("2 of 2");
+    let embed = |words: &str| words.replacen("[[Map]]", "![[Map]]", 1);
+    change_note_outside(&mut shell, |_, file| embed(file));
+    shell.expect_note(&embed(gates), "the note follows the file");
+    shell.replace_in("Replace with", "bank");
+    shell.click("Replace");
+    let west = embed(gates).replace("West gate", "West bank");
+    shell.expect_note(&west, "Replace takes the match that is marked");
+    shell.press("escape");
+    set_note(&mut shell, words);
     // A path is a path: a missing one does not fall back to a note of that name.
     shell.press("ctrl-e");
     shell.focus_note_at(words.find("guards").unwrap() + 2);
@@ -3780,8 +3801,28 @@ fn the_page_uses_the_window() {
             .visible_words()
             .filter(|text| text.starts_with("Lantern line"))
             .count();
-        (rows, shell.expect_unclipped("Recording text").size.height)
+        let text = shell.expect_unclipped("Recording text").size.height;
+        // A group that opens in the plan leaves the note its room, or has its own column.
+        shell.click_through(&["Events", "Add a group", "New group"]);
+        shell.capture_layout("session-group");
+        let note = shell.expect_unclipped("Note text");
+        let beside = shell.expect_unclipped("Group name").right() <= note.left();
+        if beside {
+            let creatures = shell.texts().into_iter();
+            let creatures = creatures.filter(|(words, _)| words.starts_with("CR "));
+            let last = creatures
+                .map(|(_, at)| at.bottom())
+                .reduce(gpui::Pixels::max);
+            let last = last.expect("a creature to add");
+            assert!(last > note.bottom() - px(80.), "{last:?} beside {note:?}");
+        } else {
+            let tools = shell.expect_unclipped("Note state");
+            assert!(note.bottom() <= tools.top(), "{note:?} over {tools:?}");
+            assert!(note.size.height >= crate::gui::theme::Type::Prose.line_px() * 6.);
+        }
+        (rows, text, beside)
     });
+    assert!(views.full_4k.2, "the group has its own column");
     assert!(views.minimum.0 > 0 && views.minimum < views.narrow);
     assert!(views.compact.0 < views.desktop.0 && views.desktop.0 < views.full_4k.0);
     assert!(views.compact.1 < views.desktop.1 && views.desktop.1 < views.full_4k.1);

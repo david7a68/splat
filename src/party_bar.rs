@@ -131,6 +131,16 @@ impl Glance {
         words.join(" · ")
     }
 
+    /// What supplies the HP. A character made by hand has the maximum until a fight or a rest.
+    pub fn hp_source(&self) -> Option<String> {
+        Some(match (&self.hp_from, self.hp_from.words()) {
+            (HpFrom::Fight, Some(fight)) => format!("from {fight}"),
+            (_, Some(source)) => format!("after {source}"),
+            _ if self.by_hand => return None,
+            _ => "from the sheet".into(),
+        })
+    }
+
     pub fn facts(&self) -> Vec<String> {
         let mut hp = vec![format!(
             "HP {}",
@@ -138,11 +148,7 @@ impl Glance {
         )];
         hp.extend(design::hp_word(self.hp, self.max_hp).map(|(_, word, _)| word.to_owned()));
         hp.extend((self.temp > 0).then(|| format!("Temp HP {}", self.temp)));
-        hp.extend(match (&self.hp_from, self.hp_from.words()) {
-            (HpFrom::Fight, Some(fight)) => Some(format!("from {fight}")),
-            (_, Some(source)) => Some(format!("after {source}")),
-            _ => (!self.by_hand).then(|| "from the sheet".into()),
-        });
+        hp.extend(self.hp_source());
         let dc = self.spell_dc.map(|dc| format!(" · Spell save DC {dc}"));
         let conditions: Vec<_> = self.conditions.iter().map(Condition::words).collect();
         vec![

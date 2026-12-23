@@ -3,6 +3,7 @@ pub(crate) mod bar;
 mod by_hand;
 mod inventory;
 mod list;
+mod member;
 mod pending;
 mod rest;
 pub(crate) mod sheet;
@@ -28,6 +29,9 @@ use uuid::Uuid;
 
 pub(crate) use by_hand::save_key;
 pub(crate) use inventory::escape;
+pub(crate) use member::{
+    Member, line as member_line, preview as member_preview, shown as shown_member,
+};
 pub(crate) use rest::lines as rest_lines;
 
 #[derive(Default)]
@@ -207,6 +211,11 @@ pub(crate) fn open_fight(app: &crate::Splat) -> FightParty {
         .unwrap_or_default()
 }
 
+/// Before each draw, so that every page and reader has the same HP and conditions of a member.
+pub(crate) fn begin_draw(root: &mut SplatRoot) {
+    root.pages.party.fight.set(open_fight(&root.app));
+}
+
 type Stamp = (Revision, Revision, Revision, Revision);
 
 fn stamp(root: &SplatRoot) -> Stamp {
@@ -235,7 +244,6 @@ type Members = (Arc<Vec<Glance>>, Arc<Vec<Measured>>);
 
 /// The members and the widths of their words, for the bar and the tile.
 pub(crate) fn measured(root: &mut SplatRoot, window: &Window) -> Members {
-    root.pages.party.fight.set(open_fight(&root.app));
     let (stamp, glances) = (stamp(root), glances(root));
     let widths = || Vec::from_iter(glances.iter().map(|g| bar::measure(window, g))).into();
     let widths = root.pages.party.measured.get_or(stamp, widths).clone();
@@ -357,7 +365,6 @@ pub(crate) fn render(
 ) -> AnyElement {
     let c = colors();
     root.pages.party.reading.take();
-    root.pages.party.fight.set(open_fight(&root.app));
     let reviewing = root.pages.party.reviewing;
     let (_, session) = root.app.settings.campaign_session();
     let connected = session.is_some();
