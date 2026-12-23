@@ -415,25 +415,27 @@ fn visible_links_win_and_ambiguous_links_fail() {
         goblin.id.to_string()
     );
 
+    // Package choices carry the key alone. An old draft must not put a former
+    // label back when the DM has changed it outside Splat.
+    let text = fixture("campaign").replace(
+        "## Packages",
+        "## Packages\n\n- [x] Book\n  - Only: [The spy](splat:dnd2024:creatures/goblin_warrior)",
+    );
+    let campaign = parse(&text);
+    let item = &campaign.fields["splat_packages"][0]["selection"]["entries"][0];
+    assert_eq!(item["key"], "dnd2024:creatures/goblin_warrior");
+    assert!(item.get("link").is_none(), "{item:?}");
+
     // Two rows can link to the same creature under different names.
     let sample = "[goblin warrior](splat:dnd2024:creatures/goblin_warrior)";
     let key = "book:creatures/warden";
     for (kind, field) in [
         ("encounter", "splat_encounter"),
         ("encounter_group", "splat_encounter_group"),
-        ("campaign", "splat_packages"),
     ] {
-        let campaign = kind == "campaign";
-        let bar = if campaign { "|" } else { "\\|" };
+        let bar = "\\|";
         let note = |first: Option<&str>, last: &str| {
             let text = fixture(kind);
-            if campaign {
-                let items = first.map_or_else(|| last.to_owned(), |s| format!("{s}, {last}"));
-                return text.replace(
-                    "## Packages",
-                    &format!("## Packages\n\n- [x] Book\n  - Only: {items}"),
-                );
-            }
             let line = text.lines().find(|line| line.contains(sample)).unwrap();
             let mut rows = line.replace(sample, last);
             if let Some(first) = first {
@@ -448,8 +450,7 @@ fn visible_links_win_and_ambiguous_links_fail() {
             edit(text, field, |value| {
                 let rows = match kind {
                     "encounter" => &mut value["roster"],
-                    "encounter_group" => &mut value["members"],
-                    _ => &mut value[0]["selection"]["entries"],
+                    _ => &mut value["members"],
                 };
                 rows.as_sequence_mut().unwrap().remove(0);
             })
@@ -465,7 +466,6 @@ fn visible_links_win_and_ambiguous_links_fail() {
         warden.name = "Frost Warden".into();
         warden.key = Some(key.into());
         let wiki = note(None, &format!("[[Frost Warden{bar}The doorman]]"));
-        let backup = if campaign { "" } else { &id };
         let alias = note(None, &format!("[[Frost Warden{bar}warden]]"));
         let lower = note(None, &format!("[frost warden](splat:{key})"));
         assert_eq!(
@@ -473,14 +473,14 @@ fn visible_links_win_and_ambiguous_links_fail() {
             note(None, &format!("[Frost Warden](splat:{key})"))
         );
         let saved = list_formats::write_references(&alias, [&warden]).unwrap();
-        assert_eq!(saved, note(None, &format!("[warden](splat:{key}){backup}")));
+        assert_eq!(saved, note(None, &format!("[warden](splat:{key}){id}")));
         assert_eq!(
             list_formats::write_references(&saved, [&warden]).unwrap(),
             saved
         );
         assert_eq!(
             list_formats::write_references(&wiki, [&warden]).unwrap(),
-            note(None, &format!("{named}{backup}"))
+            note(None, &format!("{named}{id}"))
         );
         // The group editor resolves the link before it edits the member.
         if kind == "encounter_group" {
