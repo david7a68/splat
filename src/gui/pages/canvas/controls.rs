@@ -213,21 +213,35 @@ pub(super) fn arrow_form(
     Some((form(root, cx)?, from, to))
 }
 
+fn removal(root: &SplatRoot, id: &str) -> Option<String> {
+    let chosen = super::selection(root).filter(|s| s.contains(id))?;
+    match &chosen.mode {
+        super::Selected::Cards(ids) if !ids.is_empty() => {
+            Some(format!("Remove {} cards", ids.len() + 1))
+        }
+        _ => None,
+    }
+}
+
 pub(super) fn remove(root: &mut SplatRoot, id: &str, revision: Revision) {
     if !super::at_revision(root, revision) {
         return;
     }
-    let name = title(root, id);
+    let ids = super::group(root, id);
+    let name = match ids.len() {
+        1 => format!("“{}”", title(root, id)),
+        n => format!("{n} cards"),
+    };
     let state = &mut root.pages.canvas;
     let removed = state.change(|board| {
-        let count = board.remove_card(id)?;
+        let count = board.remove_cards(&ids)?;
         if let Some(wrote) = &mut board.wrote {
             wrote.words = match count {
-                0 => format!("Removed “{name}”."),
-                1 => format!("Removed “{name}” and 1 arrow."),
-                n => format!("Removed “{name}” and {n} arrows."),
+                0 => format!("Removed {name}."),
+                1 => format!("Removed {name} and 1 arrow."),
+                n => format!("Removed {name} and {n} arrows."),
             };
-            wrote.undo = format!("Undo remove “{name}”");
+            wrote.undo = format!("Undo remove {name}");
         }
         Ok(())
     });
@@ -306,10 +320,15 @@ pub(super) fn card_menu(
     for action in actions {
         layer = layer.item(action);
     }
+    let label = removal(root, id).unwrap_or_else(|| REMOVE.to_owned());
     let id = id.to_owned();
     let click = kit::clicked(cx, move |root| remove(root, &id, revision));
-    let remove = kit::MenuItem::new(REMOVE).removal().rule_before();
-    layer.item(remove.on_click(click))
+    layer.item(
+        kit::MenuItem::new(label)
+            .removal()
+            .rule_before()
+            .on_click(click),
+    )
 }
 
 pub(super) fn draw_arrow(
@@ -402,6 +421,14 @@ fn card_controls(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRoot
         return row.into_any_element();
     };
     let name = title(root, &id);
+    if let Some(label) = removal(root, &id) {
+        let revision = tab.board.revision();
+        let click = kit::clicked(cx, move |root| remove(root, &id, revision));
+        let button = kit::Button::quiet("canvas-remove", label)
+            .compact()
+            .hint("Keep the notes. Remove the selected cards and their arrows.");
+        return row.child(button.on_click(click)).into_any_element();
+    }
     let hidden = |card| !tab.view.title_visible(card);
     if tab.board.card(&id).is_some_and(hidden) {
         let shown = id.clone();

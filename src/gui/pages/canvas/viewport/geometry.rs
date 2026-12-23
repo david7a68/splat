@@ -5,7 +5,7 @@ use crate::canvas::{Board, Card, Content, Edge};
 use crate::design::memo::Revision;
 use crate::gui::theme::{self, S};
 use gpui::{Bounds, Pixels, Point, ScrollHandle, Size, point, px, size};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
 type Rect = Bounds<Pixels>;
@@ -188,6 +188,74 @@ impl Layout {
         )
     }
 
+    /// Search screen space, with a full-size picker and the actual card sharing
+    /// their top left. A gap narrower than the picker cannot hold the form.
+    pub fn vacancy(&self, board: &Board, selected: Option<&str>, view: Rect) -> (i32, i32) {
+        let room = view.inset(S);
+        if board.cards().is_empty() {
+            return self.position(room.origin);
+        }
+        let size = self.picker(view, None).0.size;
+        let occupied: Vec<_> = board
+            .cards()
+            .iter()
+            .map(|card| self.rect(card).dilate(S))
+            .collect();
+        let last = room.bottom_right() - size.into();
+        let free = |at| {
+            let rect = Rect::new(at, size);
+            at.x >= room.left()
+                && at.y >= room.top()
+                && at.x <= last.x
+                && at.y <= last.y
+                && !occupied.iter().any(|other| rect.intersects(other))
+        };
+        if let Some(card) = selected.and_then(|id| board.card(id)) {
+            let rect = self.rect(card);
+            let gap = px(super::GAP as f32) * self.scale;
+            for at in [
+                point(rect.right() + gap.max(S * 2.), rect.top()),
+                point(rect.left(), rect.bottom() + gap.max(S * 2.)),
+            ] {
+                if free(at) {
+                    return self.position(at);
+                }
+            }
+        }
+        let centre = (room.origin + last) * 0.5;
+        let mut best = None;
+        // Each scan line is bounded by the window height, independent of card count.
+        let mut by_x = occupied;
+        by_x.sort_by_key(|rect| rect.left());
+        let mut y = room.top();
+        loop {
+            let mut x = room.left();
+            let mut consider = |x: Pixels| {
+                let at = point(x, y);
+                let distance = (x > last.x, (at - centre).magnitude());
+                if best.is_none_or(|(d, _)| distance < d) {
+                    best = Some((distance, at));
+                }
+            };
+            for other in &by_x {
+                if other.bottom() <= y || other.top() >= y + size.height {
+                    continue;
+                }
+                let end = other.left() - size.width;
+                if x <= end {
+                    consider(centre.x.clamp(x, end));
+                }
+                x = x.max(other.right());
+            }
+            consider(centre.x.min(last.x).max(x));
+            if y >= last.y {
+                break;
+            }
+            y = (y + S).min(last.y);
+        }
+        self.position(best.unwrap().1)
+    }
+
     pub fn picker(&self, view: Rect, position: Option<(i32, i32)>) -> (Rect, bool) {
         let room = view.inset(S);
         let card = size(px(CARD_WIDTH as f32), px(CARD_HEIGHT as f32));
@@ -248,18 +316,28 @@ impl Layout {
         board: &Board,
         view: Rect,
         front: Option<&str>,
-        moving: Option<&Card>,
+        positions: &BTreeMap<String, (i32, i32)>,
     ) -> (Vec<Card>, Vec<(Rect, Rect)>) {
         let order = self.candidates(view);
-        let front = moving.map(|card| card.id.as_str()).or(front);
-        let card_at = |id: &str| {
-            moving
-                .filter(|card| card.id == id)
-                .or_else(|| board.card(id))
-        };
+        let moving: BTreeMap<_, _> = positions
+            .iter()
+            .filter_map(|(id, &(x, y))| {
+                Some((
+                    id.as_str(),
+                    Card {
+                        x,
+                        y,
+                        ..board.card(id)?.clone()
+                    },
+                ))
+            })
+            .collect();
+        let card_at = |id: &str| moving.get(id).or_else(|| board.card(id));
         let cards: Vec<_> = order
             .into_iter()
             .map(|at| &board.cards()[at])
+            .filter(|card| !moving.contains_key(card.id.as_str()))
+            .chain(moving.values())
             .filter(|card| front != Some(&card.id) && self.rect(card).intersects(&view))
             .chain(front.and_then(card_at))
             .cloned()
