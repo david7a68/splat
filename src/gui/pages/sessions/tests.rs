@@ -451,7 +451,9 @@ fn combat_starts_play_but_setup_and_reading_history_do_not() {
         ),
     );
     shell.click_through(&["DM screen", "End play"]);
-    shell.expect_bounds("Add 1 new note", "only Venn Grey");
+    shell.click("Add 1 new note");
+    let people = "- [[Hobb|the scout]]\n- [[Venn Grey]]";
+    assert_eq!(section(&mut shell, "People and places"), people);
     set_note(&mut shell, &words);
     shell.click("Write what happened");
     shell.type_text("Rain all night.");

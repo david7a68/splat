@@ -880,6 +880,12 @@ mod tests {
                 "Rain all night.\n\n## Log\n\n- A\n\n## People\n\n- Bram\n",
             ),
             (
+                "Rain.\n\n## Log\n\n- A\n",
+                "Rain.",
+                "Rain.\n\n## Rest\n",
+                "Rain.\n\n## Log\n\n- A\n\n## Rest\n",
+            ),
+            (
                 "## Plan\n- A\n\n## Loot\nGold\n",
                 "## Plan\n- A\n- B\n\n## Loot\nGold\n\n## Log\n\n- C\n",
                 "## Plan\n- A\n- B\n\n## Loot\nGold\nSilver\n\n## Log\n\n- C\n\n## Rest\n",

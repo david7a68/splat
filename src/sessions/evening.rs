@@ -133,9 +133,9 @@ impl Sessions {
         let root = self.campaign_root()?;
         let draft = self.session_draft(evening.session)?;
         let written = |heading| section_text(draft.body.as_str(), heading).unwrap_or_default();
-        let asked = events(book, evening.session);
-        let asked = asked.filter(|event| evening.events.contains(&event.id));
-        let events = unwritten(&written(WHAT_HAPPENED), asked);
+        // A line of the note stands for one of all the events, also when only some are asked for.
+        let mut events = unwritten(&written(WHAT_HAPPENED), events(book, evening.session));
+        events.retain(|event| evening.events.contains(&event.id));
         let events = events.iter().map(|event| (event.id.clone(), line(event)));
         let mut left = Left {
             events: events.collect(),
@@ -261,10 +261,10 @@ impl Sessions {
 
 #[test]
 fn each_line_stands_for_one_event() {
-    let event = |id: &str, title: &str, result: &str| Event {
-        title: title.into(),
-        result: result.into(),
-        ..Event::new(id.into(), Kind::Event, None)
+    let event = |id: &str, title: &str, result: &str| {
+        let mut event = Event::new(id.into(), Kind::Event, None);
+        (event.title, event.result) = (title.into(), result.into());
+        event
     };
     let events = [
         event("t-1", "Rest", ""),

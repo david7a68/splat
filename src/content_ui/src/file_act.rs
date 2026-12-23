@@ -341,7 +341,8 @@ fn take_sections<'a>(
         if current[i].blocks != section.blocks {
             return Err(format!("The section “{}” changed.", section.name()));
         }
-        if current[i - 1].chain == left[above].chain {
+        // The section below keeps its distance.
+        if i + 1 == current.len() && current[i - 1].chain == left[above].chain {
             settle_gap(&mut current[i - 1], &left[above], &old[above]);
         }
         current.remove(i);
@@ -374,7 +375,13 @@ fn give_sections<'a>(
         ));
     };
     settle_gap(&mut current[i], &left[above], &old[above]);
-    let new = new.iter().cloned();
+    let mut new = new.to_vec();
+    if i + 1 < current.len()
+        && let Some(last) = new.last_mut().and_then(|section| section.blocks.last_mut())
+        && last.gap.is_empty()
+    {
+        last.gap = "\n";
+    }
     current.splice(i + 1..i + 1, new);
     Ok(())
 }
