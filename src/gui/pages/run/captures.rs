@@ -180,6 +180,11 @@ fn a_save_hits_each_target_by_its_own_result() {
     let chosen = shell.expect_unclipped(OTHER).center();
     shell.hint_at(chosen, "Click to take it out of the targets.");
     let before = [WOLF, OTHER].map(|name| hp(&mut shell, name));
+    enter_is_on(&mut shell, "Roll damage");
+    // The Log hides the action's controls, and Enter still shows what it does.
+    shell.click_through(&["Log", "Amount"]);
+    enter_is_on(&mut shell, "Roll damage");
+    shell.capture("run-rolls__07d-save-beside-the-log__1200x800");
     shell.press("enter");
     let other = index(&mut shell, OTHER);
     let held = aim(&mut shell);

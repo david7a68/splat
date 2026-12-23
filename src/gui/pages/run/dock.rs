@@ -68,6 +68,8 @@ pub(super) fn render(
         Some(Enter::Pass) => ("Go on", "The attack deals nothing.", true),
         Some(Enter::Target(_)) if saves || player => ("Target", "Make this row a target.", true),
         Some(Enter::Target(_)) => ("Attack", "Roll against this row.", true),
+        // `Roll damage` shows the key itself where the action's controls stand.
+        Some(Enter::RollDamage) if elsewhere => ("Roll damage", "One roll for all targets.", true),
         _ => (
             if saves { "Apply" } else { "Damage" },
             "Apply damage. Temporary HP absorbs it first.",

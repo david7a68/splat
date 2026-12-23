@@ -2429,12 +2429,14 @@ another action or roll, Undo, Escape, `Stop`, `Pause fight`, `End fight…`), it
 (`Run::leave_amount`). The row shows `Apply 8 damage`, and the footer says
 `Not applied: 8 damage for Ember Cultist.` with `Apply` and `Drop`. The row's menu has both.
 
-- A new number adds a second hit, and the next turn does not wait for it. A defence, a reroll and Redo end only
-  the number that they name, in Amount or on its rows. Undo of `Apply` puts the number back on its row.
-- `Run::numbers` is the only owner. Amount, an action and a badge hold the id. `Resume` puts the number back in
-  Amount when each share still waits as it left. When the DM settled a part, the rest stays on its rows.
-- Enter, the row, its menu and the footer apply a number through one function (`Run::apply_numbers`). The number
-  of a spell attack carries the spell, so its concentration starts when the damage applies.
+- An attack or a save has one number, and the number names it. A digit, a defence, a new roll or a ruling changes
+  how much it is and adds no second one. A number that the DM types while the action's own waits on its row is a
+  number of its own, and it adds a second hit. The next turn waits for none of them.
+- `Run::numbers` is the only owner. `Resume` puts the number back in Amount when each share still waits as it left.
+  When the DM settled a part, the action is over and the rest stays on its rows.
+- Enter, the row, its menu and the footer apply a number through one function (`Run::spend`). It ends the attack or
+  the save that the number names, and starts its spell if no step that stands cast it. Undo gives back the number and
+  the action. After Redo that number waits nowhere, also when the DM changed it.
 - A number that has no target goes to no row. The footer names it first,
   `Not applied: 9 damage with no target.`, and `Put 9 damage in Amount` gives it to the creature that the panel
   names.
@@ -2445,8 +2447,9 @@ another action or roll, Undo, Escape, `Stop`, `Pause fight`, `End fight…`), it
 
 **Letters and digits.** The DM looks at the table. A digit or a sign goes to Amount from every place of the
 fight that takes no words: the roster, a button, Conditions, an empty Effect field, and Lookup or Notes outside
-their fields. A letter alone opens a part of the page or changes the number in Amount. It never changes the fight,
-so the turn has Ctrl+Enter, and Alt+letter changes a row. Amount takes no letter.
+their fields. A letter alone opens a part of the page, changes the number in Amount or rules on the attack (`I`,
+`M`). It never deals damage and never moves the turn, so the turn has Ctrl+Enter, and Alt+letter changes a row.
+Amount takes no letter.
 
 - Amount: Enter deals damage, Shift+Enter heals and Alt+T gives temporary HP. `+5` heals, `−7` deals damage, `=20`
   sets HP and `3+4` adds. A button that says another verb than the sign refuses. Refused words stay in the
@@ -2531,9 +2534,11 @@ verdict, put the damage in Amount. `Make it a miss` (`M`) and `Make it a hit` (`
 press changes the verdict and takes the damage away or gives it back.
 
 **One key goes on.** Enter does the next step: it rolls against the keyboard's row, rolls a save's damage,
-applies the damage, and ends a miss. The button that does the same shows `Enter`. When the attack is applied or
-missed, its action is no longer armed, so a click only shows a creature and no key deals the damage twice.
-`Bite again` arms it for the next attack of a Multiattack, and the keyboard starts at the same target.
+applies the damage, and ends a miss. The button that does the same shows `Enter`. Where the action's controls do not
+show (the Log, Prep, Conditions, Correct), that is the main button beside Amount, and it says `Roll damage` for a
+save. When the attack is applied or missed, its action is no longer armed, so a click only shows a creature and no
+key deals the damage twice. `Bite again` arms it for the next attack of a Multiattack, and the keyboard starts at the
+same target.
 
 **After the damage.** The row and the panel show the change (`−10`) beside the new HP until the next step or
 Undo. No roll and no save result stays beside a number that it did not make.

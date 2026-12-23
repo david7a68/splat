@@ -25,10 +25,8 @@ pub struct Strike {
     /// What the verdict comes from. None: the player rolls.
     pub total: Option<String>,
     pub detail: String,
-    pub(super) damage: Option<i64>,
-    pub(super) kinds: Vec<(i64, Option<String>)>,
-    /// The number that it deals, in Amount or waiting on its row.
-    pub(super) number: Option<u64>,
+    /// What it deals when it hits, and whether the DM typed it.
+    pub(super) damage: Option<(String, bool)>,
 }
 
 impl Strike {
@@ -91,10 +89,7 @@ impl Run {
             .is_some_and(|armed| armed.aims() && armed.can_target(row))
     }
 
-    /// The attack goes to `row`. What an earlier roll of it gave the row goes.
     pub(super) fn show_attack(&mut self, row: usize, outcome: &Outcome) {
-        let old = self.strike().filter(|strike| strike.row == row);
-        self.end_number(old.and_then(|strike| strike.number));
         self.aim(row);
         let armor = self.rows()[row].armor_class;
         let first = outcome.first.as_ref();
@@ -112,29 +107,26 @@ impl Run {
         let parts = rolls::plain::outcome_parts(outcome).into_iter();
         let hovers = parts.filter_map(|part| Some(format!("{}: {}", part.words, part.hover?)));
         let damage = outcome.damage.as_ref();
-        let dealt = damage.map(|damage| damage.total.max(0));
+        let dealt = damage.map(|damage| (damage.total.max(0).to_string(), false));
         self.set_stage(Stage::Rolled(Strike {
             row,
             hit,
             total,
             detail: hovers.collect::<Vec<_>>().join("\n"),
-            damage: dealt,
-            kinds: damage.map_or_else(Vec::new, |damage| damage.by_kind.clone()),
+            damage: dealt.clone(),
             ..Strike::default()
         }));
-        if hit != Some(false) {
-            self.deal(dealt);
+        self.keep_kinds(outcome);
+        if let Some((damage, typed)) = dealt.filter(|_| hit != Some(false)) {
+            self.deal(damage, typed);
         }
     }
 
-    /// The attack deals this number, and no more the one before.
-    pub(super) fn deal(&mut self, damage: Option<i64>) {
-        self.end_number(self.strike().and_then(|strike| strike.number));
-        let number = damage.map(|damage| self.begin_number(damage.to_string(), false));
+    /// The armed action deals this number, in place of the one before.
+    pub(super) fn deal(&mut self, damage: String, typed: bool) {
+        self.end_own_number();
+        self.begin_number(damage, typed);
         self.dock.refused = None;
-        if let Some(strike) = self.strike_mut() {
-            strike.number = number;
-        }
     }
 
     pub fn make_it(&mut self, hit: bool) {
@@ -143,37 +135,33 @@ impl Run {
         }
     }
 
-    /// The DM says if the attack on `row` hits. Its damage comes or goes with the verdict, and
-    /// its spell starts.
+    /// The DM says if the attack on `row` hits. Its number goes with a miss and comes back with a
+    /// hit, and its spell starts.
     pub(super) fn rule_attack(&mut self, row: usize, hit: bool) {
         if self.strike().is_none() {
             if self.page.selected != row {
                 self.aim(row);
             }
-            let number = self.held().map(|number| number.id);
             self.set_stage(Stage::Rolled(Strike {
                 row,
-                number,
                 ..Strike::default()
             }));
         }
         self.cast_armed_spell();
+        let number = self.own_number().map(|it| (it.whole.clone(), it.typed));
         let Some(strike) = self.strike_mut().filter(|strike| strike.hit != Some(hit)) else {
             return;
         };
         strike.hit = Some(hit);
-        let (number, damage) = (strike.number, strike.damage);
-        if !(hit && self.stands(number)) {
-            self.deal(damage.filter(|_| hit));
+        if !hit {
+            strike.damage = number.or(strike.damage.take());
+            self.end_own_number();
+        } else if number.is_none()
+            && let Some((damage, typed)) = strike.damage.clone()
+        {
+            self.deal(damage, typed);
         }
         self.page.focus = Some(FocusTarget::Amount);
-    }
-
-    /// The DM typed `new` in place of `old` in Amount. The attack's number is still the attack's.
-    pub(super) fn retype(&mut self, old: Option<u64>, new: Option<u64>) {
-        if let Some(strike) = self.strike_mut().filter(|strike| strike.number == old) {
-            strike.number = new;
-        }
     }
 
     pub fn enter_does(&self) -> Option<Enter> {
@@ -185,7 +173,7 @@ impl Run {
             return (!strike.typed()).then_some(Enter::Pass);
         }
         if armed.saves() && !self.targets().is_empty() {
-            let rolls = !damage_of(&armed.link).is_empty() && !self.rolled_damage();
+            let rolls = !damage_of(&armed.link).is_empty() && self.own_number().is_none();
             return rolls.then_some(Enter::RollDamage);
         }
         let row = self.key_row();

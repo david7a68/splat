@@ -44,7 +44,7 @@ kit::key_table::actions! {
 
 pub(crate) fn sections() -> Vec<kit::key_table::Section> {
     vec![kit::key_table::Section::new("In a fight", KEYS).note(
-        "A letter alone never changes the fight. A digit goes to Amount, also from Conditions and Lookup. When Notes is open, words that you type in the page go to Notes.",
+        "A letter alone never deals damage and never moves the turn. A digit goes to Amount, also from Conditions and Lookup. When Notes is open, words that you type in the page go to Notes.",
     )]
 }
 

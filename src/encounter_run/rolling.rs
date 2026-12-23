@@ -1,6 +1,6 @@
 //! Rolls in a fight: arm an action, choose its targets, roll, and apply the damage.
 use super::attack::{Stage, Strike};
-use super::dock::{Act, Amount, Number, OpenSave};
+use super::dock::{Amount, Number, OpenSave};
 use super::effect::Move;
 use super::{Command, Condition, FocusTarget, Panel, Participant, Phase, Run};
 use crate::rolls::{
@@ -14,17 +14,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug)]
 pub struct Armed {
+    /// One attack or one save. Its number has the same id, and the step that cast its spell
+    /// names it.
+    pub(super) id: u64,
     pub actor: usize,
     pub link: RollLink,
     pub mode: Mode,
     pub inspired: bool,
-    /// The number of its last damage roll for its targets: in Amount, or waiting on them.
-    roll: Option<u64>,
+    /// The damage that it rolled, by kind.
     kinds: Vec<(i64, Option<String>)>,
     pub(super) occurrence: Option<SpellOccurrence>,
     concentrates: bool,
-    /// The step that started its spell.
-    cast: Option<u64>,
     pub(super) stage: Stage,
 }
 
@@ -168,11 +168,15 @@ impl Dock {
 
 #[derive(Clone, Debug)]
 pub struct Cast {
-    dock: Dock,
-    /// The number that it had in Amount, or that its step dealt.
-    pub(super) number: Option<u64>,
+    pub(super) dock: Dock,
     selected: usize,
     also: BTreeSet<usize>,
+}
+
+impl Cast {
+    pub(super) fn is_of(&self, id: u64) -> bool {
+        self.dock.armed.as_ref().is_some_and(|armed| armed.id == id)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -395,18 +399,51 @@ impl Run {
         self.dock.badges.insert(row, badge.into());
     }
 
-    /// The armed save, while Amount has the damage that it rolled.
-    fn rolled_save(&self) -> Option<&Armed> {
-        let held = self.held()?.id;
-        self.armed().filter(|armed| armed.roll == Some(held))
+    /// The number of the armed action: in Amount, or waiting on its rows.
+    pub(super) fn own_number(&self) -> Option<&Number> {
+        self.number_of(self.armed()?.id)
     }
 
-    /// Its damage stays with the targets that it leaves.
-    pub(super) fn leave_save(&mut self) {
+    pub(super) fn end_own_number(&mut self) {
+        if let Some(id) = self.armed().map(|armed| armed.id) {
+            self.end_number(id);
+        }
+    }
+
+    /// The armed action, while Amount has the damage that it rolled.
+    fn rolled(&self) -> Option<&Armed> {
+        let held = self.held().filter(|number| !number.typed)?;
+        self.armed().filter(|armed| armed.id == held.id)
+    }
+
+    pub(super) fn keep_kinds(&mut self, outcome: &Outcome) {
+        if let (Some(armed), Some(damage)) = (&mut self.dock.armed, &outcome.damage) {
+            armed.kinds.clone_from(&damage.by_kind);
+        }
+    }
+
+    /// The DM chose another row. The action goes on without the targets and the number that it had.
+    pub(super) fn leave_targets(&mut self) {
+        self.leave_amount();
         self.dock.forget_save_reroll();
-        if let Some(armed) = &mut self.dock.armed {
-            armed.roll = None;
-            self.dock.saves.clear();
+        self.dock.saves.clear();
+        if self.strike().is_none() {
+            self.begin_again();
+        }
+    }
+
+    /// The armed action is another attack or save from here. The number that it gave stays where
+    /// it waits, and its spell does not start again.
+    fn begin_again(&mut self) {
+        let id = self.next_id();
+        let Some(armed) = &mut self.dock.armed else {
+            return;
+        };
+        let old = std::mem::replace(&mut armed.id, id);
+        for step in self.steps.iter_mut().chain(&mut self.undone) {
+            if step.spells.contains(&old) {
+                step.spells.push(id);
+            }
         }
     }
 
@@ -465,11 +502,14 @@ impl Run {
             .then(|| Command::Concentrate(caster, spell.to_owned()))
     }
 
-    /// The armed action whose spell did not start. Undo of the step that started it counts.
+    /// A step that stands cast the spell of this attack or save.
+    pub(super) fn is_cast(&self, id: u64) -> bool {
+        self.steps.iter().any(|step| step.spells.contains(&id))
+    }
+
     fn uncast(&self) -> Option<&Armed> {
-        let started = |armed: &&Armed| self.steps.iter().any(|step| Some(step.id) == armed.cast);
         self.armed()
-            .filter(|armed| armed.concentrates && !started(armed))
+            .filter(|armed| armed.concentrates && !self.is_cast(armed.id))
     }
 
     fn uncast_attack(&self, row: usize) -> Option<&Armed> {
@@ -481,24 +521,20 @@ impl Run {
         let Some(armed) = self.uncast() else {
             return;
         };
+        let id = armed.id;
         let command = self.concentration_command(armed.actor, rolls::link_label(&armed.link));
-        if command.is_none_or(|command| self.try_command(command)) {
-            self.mark_cast();
+        if command.is_none_or(|command| self.try_command(command))
+            && let Some(step) = self.steps.last_mut()
+        {
+            step.spells.push(id);
         }
     }
 
-    pub(super) fn mark_cast(&mut self) {
-        if let Some(armed) = &mut self.dock.armed {
-            armed.cast = self.steps.last().map(|step| step.id);
-        }
-    }
-
-    /// The armed spell that starts when its attack hits (the row), and its caster's key.
-    pub(super) fn pending_spell(&self, row: Option<usize>) -> Option<(String, String)> {
-        let armed = row.map_or_else(|| self.armed(), |row| self.uncast_attack(row))?;
-        let caster = self.rows().get(armed.actor)?;
-        let spell = rolls::link_label(&armed.link).to_owned();
-        Some((caster.key.clone(), spell))
+    /// The spell of the action, if it needs concentration: its caster's key and its name.
+    pub(super) fn spell_of(&self, armed: &Armed) -> Option<(String, String)> {
+        let caster = self.rows().get(armed.actor)?.key.clone();
+        let spell = || (caster, rolls::link_label(&armed.link).to_owned());
+        armed.concentrates.then(spell)
     }
 
     pub fn arm(
@@ -529,15 +565,14 @@ impl Run {
         });
         self.dock = Dock {
             armed: Some(Armed {
+                id: self.next_id(),
                 actor,
                 link,
                 mode,
                 inspired,
-                roll: None,
                 kinds: Vec::new(),
                 occurrence,
                 concentrates,
-                cast: None,
                 stage: Stage::Aim,
             }),
             ..Dock::default()
@@ -548,10 +583,7 @@ impl Run {
     }
 
     pub fn disarm(&mut self) {
-        if self.save_caster().is_some() {
-            self.end_cast(false);
-        }
-        (self.dock.armed, self.dock.asking) = (None, None);
+        self.end_cast(false);
     }
 
     pub fn roll_alone(
@@ -677,9 +709,9 @@ impl Run {
             if self.save_caster().is_some() {
                 self.show_save_damage(&outcome);
             } else {
-                // The DM's ruling stands while the d20 does.
+                // The DM's ruling is about the d20.
                 let ruled = self.strike().and_then(|strike| strike.hit);
-                let ruled = ruled.filter(|_| outcome.first == kept.outcome.first);
+                let ruled = ruled.filter(|_| die.damage);
                 self.show_attack(targets[0], &outcome);
                 ruled.into_iter().for_each(|hit| self.make_it(hit));
             }
@@ -782,7 +814,7 @@ impl Run {
                 if saves {
                     self.set_share(row, Share::Defended(damage));
                 } else {
-                    self.deal(Some(damage));
+                    self.deal(damage.to_string(), false);
                 }
                 self.page.focus = Some(FocusTarget::Amount);
                 return;
@@ -1029,7 +1061,13 @@ impl Run {
         self.roll_attack(armed.actor, asking.row, &link, asking.mode, asking.inspired)
     }
 
+    /// The armed attack goes to `row`. A new roll on the same row takes the place of its number.
     pub(super) fn aim(&mut self, row: usize) {
+        if self.strike().is_some_and(|strike| strike.row == row) {
+            self.end_own_number();
+        } else {
+            self.begin_again();
+        }
         self.leave_amount();
         self.dock.shares.clear();
         self.dock.refused = None;
@@ -1114,8 +1152,9 @@ impl Run {
         self.dock.forget_save_reroll();
         let conditional =
             |armed: &&Armed| !dice_text::conditions(damage_of(&armed.link)).is_empty();
-        if let Some(armed) = self.rolled_save().filter(conditional) {
-            self.end_number(armed.roll);
+        let save = self.rolled().filter(|armed| armed.saves());
+        if save.filter(conditional).is_some() {
+            self.end_own_number();
             self.dock.forget_defended();
             for row in self.targets() {
                 self.dock.badges.remove(&row);
@@ -1247,7 +1286,7 @@ impl Run {
             RollLink::SaveDc { damage, .. } => {
                 let targets = self.targets();
                 if !targets.is_empty() && !damage.is_empty() {
-                    let roll = if self.rolled_damage() {
+                    let roll = if self.own_number().is_some_and(|number| !number.typed) {
                         "Reroll damage"
                     } else {
                         "Roll damage"
@@ -1301,11 +1340,6 @@ impl Run {
         Some(armed.actor)
     }
 
-    /// The damage of the armed save is rolled and not applied.
-    pub(super) fn rolled_damage(&self) -> bool {
-        self.stands(self.armed().and_then(|armed| armed.roll))
-    }
-
     pub(super) fn has_save_amount(&self) -> bool {
         self.save_caster().is_some() && self.held().is_some()
     }
@@ -1342,7 +1376,9 @@ impl Run {
 
     fn roll_save_damage(&mut self, armed: &Armed, parts: &[DamagePart]) -> Result<(), String> {
         if parts.is_empty() {
-            self.end_number(armed.roll);
+            if self.rolled().is_some() {
+                self.end_own_number();
+            }
             self.leave_amount();
             self.dock.reroll = None;
             for row in self.targets() {
@@ -1370,11 +1406,8 @@ impl Run {
         for row in self.targets() {
             self.dock.badges.remove(&row);
         }
-        self.end_number(self.armed().and_then(|armed| armed.roll));
-        let number = self.begin_number(rolled.total.max(0).to_string(), false);
-        if let Some(armed) = &mut self.dock.armed {
-            (armed.roll, armed.kinds) = (Some(number), rolled.by_kind.clone());
-        }
+        self.deal(rolled.total.max(0).to_string(), false);
+        self.keep_kinds(outcome);
         self.page.focus = Some(FocusTarget::Amount);
     }
 
@@ -1402,13 +1435,11 @@ impl Run {
     pub(super) fn cast_now(&self) -> Cast {
         Cast {
             dock: Dock {
-                held: None,
                 asking: None,
                 reroll: None,
                 refused: None,
                 ..self.dock.clone()
             },
-            number: self.held().map(|number| number.id),
             selected: self.page.selected,
             also: self.page.also.clone(),
         }
@@ -1421,23 +1452,11 @@ impl Run {
             if *caster == armed.actor
                 && armed.concentrates
                 && rolls::link_label(&armed.link) != spell);
-        replaced.then(|| Cast {
-            number: None,
-            ..self.cast_now()
+        replaced.then(|| {
+            let mut cast = self.cast_now();
+            cast.dock.held = None;
+            cast
         })
-    }
-
-    /// The number is the damage of the armed action. So is one that the DM types for its target.
-    pub(super) fn is_own(&self, number: &Number, press: Option<Act>) -> bool {
-        let act = Amount::read(&number.words).and_then(|amount| amount.act(press));
-        let Some(armed) = self.armed().filter(|_| matches!(act, Ok((Act::Damage, _)))) else {
-            return false;
-        };
-        let id = Some(number.id);
-        match &armed.stage {
-            Stage::Rolled(strike) => strike.number == id,
-            _ => armed.roll == id || self.dock.held == id && armed.can_target(self.page.selected),
-        }
     }
 
     /// The armed action has dealt its damage, or it ends before. Another number in Amount waits
@@ -1468,7 +1487,6 @@ impl Run {
         self.leave_amount();
         self.page.keyboard_row = None;
         self.dock = cast.dock;
-        self.dock.held = cast.number;
         self.page.restore_targets(cast.selected, cast.also);
     }
 
@@ -1526,12 +1544,11 @@ impl Run {
 
     fn defence(&self, row: usize) -> Option<Defended> {
         let p = self.rows().get(row)?;
-        let Some(armed) = self.rolled_save().filter(|_| self.is_target(row)) else {
-            let strike = self.strike().filter(|strike| strike.row == row)?;
-            let rolled = |held: &&Number| strike.number == Some(held.id) && !self.amount_typed();
-            self.held().filter(rolled)?;
-            return defended(&p.definition, &strike.kinds);
-        };
+        let armed = self.rolled().filter(|_| self.is_target(row))?;
+        if !armed.saves() {
+            let strike = self.strike().filter(|strike| strike.row == row);
+            return strike.and_then(|_| defended(&p.definition, &armed.kinds));
+        }
         let share = self.dock.shares.get(&row);
         if !matches!(share, Some(Share::Full | Share::Half)) {
             return None;
@@ -1603,14 +1620,9 @@ impl Run {
 
     pub fn resume_action(&mut self) {
         if let Some(mut cast) = self.waiting.take() {
-            let number = cast.number.take();
+            let number = cast.dock.held.take();
             self.resume_cast(cast);
-            self.take_back(number);
-            // The DM applied or dropped its damage while it was aside.
-            let own = self.strike().and_then(|strike| strike.number);
-            if own.is_some() && !self.stands(own) {
-                self.end_cast(true);
-            }
+            number.into_iter().for_each(|id| self.take_back(id));
             self.page.show(Panel::Reference);
             self.page.scroll = true;
         }
@@ -1654,8 +1666,8 @@ impl Run {
 
 #[cfg(test)]
 mod tests {
-    use super::super::Joins;
     use super::super::tests::{guard_group, linked, started, stored, with_field};
+    use super::super::{Joins, dock};
     use super::*;
     use crate::combat_sync::{CombatSync, SyncState};
     use crate::encounter_run::attack::Enter;
@@ -1898,7 +1910,11 @@ mod tests {
         assert!(!run.has_inspiration(ACTOR) && !run.rerolls(ACTOR));
 
         // A die of a player's attack. The DM's ruling stays with the d20 that it is about.
-        for (die, amount) in [("1 on 1d6 fire", "15"), ("11 on the d20", "")] {
+        for (die, face, amount) in [
+            ("1 on 1d6 fire", 6, "15"),
+            ("11 on the d20", 6, ""),
+            ("11 on the d20", 11, ""),
+        ] {
             let mut run = inspired(Inspiration::Reroll);
             run.fixture_row(1).armor_class = Some(30);
             let mut link = spear();
@@ -1910,14 +1926,15 @@ mod tests {
             let status = run.armed_view().unwrap().status;
             assert!(status.ends_with("Type the player’s damage."), "{status}");
             assert_eq!(run.enter_does(), None, "Enter waits for the damage");
-            run.faces([11, 13, 4, 5, 1, 6]);
+            run.faces([11, 13, 4, 5, 1, face]);
             run.armed_action(ArmedAction::RollForThem);
             assert_eq!((run.logged("2d20kl1"), run.amount()), (1, ""));
             run.make_it(true);
             assert_eq!(run.amount(), "10");
             let lines = run.log_len();
             run.choose(1, die);
-            assert_eq!((run.amount(), run.log_len()), (amount, lines + 2), "{die}");
+            let logged = lines + 1 + usize::from(face == 6);
+            assert_eq!((run.amount(), run.log_len()), (amount, logged), "{die}");
             assert_eq!(run.unapplied(1), None, "one number");
         }
 
@@ -2040,12 +2057,12 @@ mod tests {
         assert_eq!(run.amount(), "15");
         run.damage(&[1, 1, 1, 1]);
         assert_eq!(run.amount(), "4", "a new roll replaces a typed amount");
-        // The arrow keys leave the save's targets. The typed amount and the roll wait there.
+        // The arrow keys leave the save's targets, and its one number waits there.
         run.select(1);
         assert_eq!(run.amount(), "");
         assert_eq!(
             [1, 2].map(|row| run.unapplied(row).unwrap()),
-            ["15 damage and 4 damage", "7 damage and 2 damage"]
+            ["4 damage", "2 damage"]
         );
     }
 
@@ -2623,12 +2640,12 @@ mod tests {
             "Saved · 7 damage (half)",
             "a typed amount ends the defence"
         );
-        // Redo takes back only its own number: the changed one waits, with each row's share.
+        // Redo spends the number of the save, also when the DM changed it.
         run.redo();
         let waits = [1, 2].map(|row| run.unapplied(row).unwrap_or_default());
         assert_eq!(
             (run.hps(), waits),
-            (applied, ["7 damage", "14 damage"].map(String::from))
+            (applied, [String::new(), String::new()])
         );
         // A sheet update that dropped the step also drops its cast.
         run.end_steps([2].into());
@@ -2858,5 +2875,317 @@ mod tests {
                 "Undo of {case}"
             );
         }
+    }
+
+    /// One press of an action: an attack, or a save with the targets that it has now.
+    type Press = Option<usize>;
+
+    /// What a step did, as the DM read it before the key: the press, the row and the damage.
+    #[derive(Clone, Default)]
+    struct Stood {
+        deals: Vec<(Press, usize, i64)>,
+        /// The spell of each row after it.
+        spells: Vec<Option<String>>,
+        log: String,
+        /// The press that it ended, and that its Undo gives back. Next turn gives none back.
+        ended: Press,
+    }
+
+    /// The fight as somebody at the table remembers it, beside the run.
+    struct Walk {
+        run: Run,
+        seed: u64,
+        press: Press,
+        presses: usize,
+        /// The press of each number. None: the DM typed it, and it is no action's.
+        of: BTreeMap<u64, Press>,
+        /// The presses of a spell: the caster, its name, and how many steps stood then.
+        spells: BTreeMap<usize, (usize, String, usize)>,
+        steps: Vec<Stood>,
+        undone: Vec<Stood>,
+    }
+
+    const FULL: i64 = 10_000;
+
+    /// An act that stands here twice comes twice as often.
+    #[rustfmt::skip]
+    const ACTS: [&str; 32] = [
+        "a creature's attack", "a player's attack", "a spell attack", "a spell attack", "a save",
+        "a click", "a click", "Ctrl+click", "I", "I", "M", "M", "a number", "a number", "clear",
+        "Escape", "Stop", "Enter", "Enter", "Enter", "Apply on a row", "Apply on a row", "a menu",
+        "Undo", "Undo", "Redo", "Redo", "Next turn", "another spell", "Put in Amount",
+        "aside and back", "an arrow key",
+    ];
+
+    impl Walk {
+        fn new(seed: u64) -> Self {
+            let mut run = started();
+            run.inspiration = Some(Inspiration::Reroll);
+            run.fixture_row(ACTOR).side = "party".into();
+            run.note_sheet_inspiration(ACTOR, true);
+            for row in 0..3 {
+                let p = run.fixture_row(row);
+                (p.temporary_hp, p.armor_class) = (0, (row != 2).then_some(14));
+                p.set_health(Some(FULL), Some(2 * FULL)).unwrap();
+            }
+            run.fixture_state().random = Random::seeded(seed);
+            run.steps.clear();
+            Self {
+                run,
+                seed,
+                press: None,
+                presses: 0,
+                of: BTreeMap::new(),
+                spells: BTreeMap::new(),
+                steps: Vec::new(),
+                undone: Vec::new(),
+            }
+        }
+
+        fn any(&mut self, count: usize) -> usize {
+            let seed = self.seed.wrapping_mul(6_364_136_223_846_793_005);
+            self.seed = seed.wrapping_add(1_442_695_040_888_963_407);
+            (self.seed >> 33) as usize % count
+        }
+
+        /// The action is another one from here: a new press, or the same one on another row.
+        fn begins(&mut self) {
+            self.presses += 1;
+            let old = self.press.replace(self.presses);
+            let spell = old.and_then(|old| self.spells.get(&old).cloned());
+            self.spells.extend(spell.map(|spell| (self.presses, spell)));
+        }
+
+        fn arm(&mut self, link: RollLink, actor: usize, spell: bool) {
+            let name = rolls::link_label(&link).to_owned();
+            self.run.start(link, actor, Mode::Normal, false);
+            self.run.dock.armed.as_mut().unwrap().concentrates = spell;
+            self.press = None;
+            self.begins();
+            let cast = (actor, name, self.steps.len());
+            self.spells.extend(spell.then_some((self.presses, cast)));
+        }
+
+        /// The press, the row and the damage of a number. Healing is no press's damage.
+        fn deal(&self, number: &Number) -> Option<(Press, usize, i64)> {
+            let row = self.run.row_of(number.row.as_ref()?)?;
+            let (act, amount) = Amount::read(&number.words).unwrap().act(None).unwrap();
+            Some(match act {
+                dock::Act::Damage => (self.of[&number.id], row, amount),
+                _ => (None, row, -amount),
+            })
+        }
+
+        /// The press that a number of the DM belongs to when it begins and `old` goes.
+        fn begins_by_hand(&self, old: Option<u64>) -> Press {
+            let armed = self.run.armed();
+            let own = armed.is_some_and(|armed| armed.can_target(self.run.page.selected));
+            let mut beside = self.run.numbers.iter().filter(|it| Some(it.id) != old);
+            let taken = beside.any(|number| self.of[&number.id] == self.press);
+            self.press.filter(|_| own && !taken)
+        }
+
+        fn act(&mut self) -> &'static str {
+            let what = ACTS[self.any(ACTS.len())];
+            let (row, yes) = (self.any(3), self.any(2) == 0);
+            let run = &self.run;
+            let held = run.held().map(|number| number.id);
+            let shares = run.amount_shares(None);
+            let shown: Vec<_> = shares.iter().filter_map(|it| self.deal(it)).collect();
+            let waits = run.waits_for(Some(&run.row(row).key)).into_iter();
+            let waits: Vec<_> = waits.filter_map(|number| self.deal(number)).collect();
+            let was = (run.armed().is_some(), run.strike().map(|strike| strike.row));
+            let (mut typed, mut deals) = (None, Vec::new());
+            match what {
+                "a creature's attack" => self.arm(spear(), 1, false),
+                "a player's attack" => self.arm(spear(), ACTOR, false),
+                "a spell attack" => {
+                    let mut touch = spear();
+                    if let RollLink::D20 { label, .. } = &mut touch {
+                        *label = "Vampiric Touch".into();
+                    }
+                    self.arm(touch, if row == 2 { 1 } else { ACTOR }, true);
+                }
+                "a save" => {
+                    self.arm(breath(), ACTOR, yes);
+                    for target in 0..=row {
+                        let made = self.any(2) == 0;
+                        self.run.row_choice(target, RowChoice::Save(made));
+                    }
+                }
+                "a click" => self.run.row_click(row, None),
+                "Ctrl+click" => self.run.row_click(row, Some(Mode::Disadvantage)),
+                "I" => self.run.make_it(true),
+                "M" => self.run.make_it(false),
+                "a number" => {
+                    let new = self.begins_by_hand(None);
+                    typed = Some(held.map_or(new, |held| self.of[&held]));
+                    let sign = if self.any(8) == 0 { "+" } else { "" };
+                    let words = format!("{sign}{}", 1 + self.any(99));
+                    self.run.edit_amount(words);
+                }
+                "clear" => self.run.edit_amount(String::new()),
+                "Escape" => self.run.leave_amount(),
+                "Stop" => self.run.disarm(),
+                "Enter" => {
+                    self.run.set_key_row(row);
+                    if self.run.enter_does() == Some(Enter::Apply) {
+                        deals = shown;
+                    }
+                    self.run.enter();
+                }
+                "Apply on a row" if self.run.unruled(row).is_none() => {
+                    deals = waits;
+                    self.run.settle_unapplied(Some(row), true);
+                }
+                "a menu" => {
+                    let choices = self.run.row_menu(row).into_iter().flat_map(|(_, all)| all);
+                    let choices = choices.filter(|(_, choice)| match choice {
+                        RowChoice::Reroll(_) => true,
+                        RowChoice::Hit(_) | RowChoice::Roll(..) => yes,
+                        _ => false,
+                    });
+                    let choices: Vec<_> = choices.collect();
+                    if !choices.is_empty() {
+                        let at = self.any(choices.len());
+                        self.run.row_choice(row, choices[at].1.clone());
+                    }
+                    self.run.spent_inspiration.clear();
+                }
+                "Undo" => self.run.undo(),
+                "Redo" => self.run.redo(),
+                "Next turn" => self.run.next_turn(),
+                "another spell" => self.run.concentrate_on(ACTOR, "Hold Person"),
+                "Put in Amount" => {
+                    let old = self.run.untargeted().map(|number| number.id);
+                    typed = Some(self.begins_by_hand(old));
+                    self.run.take_untargeted();
+                }
+                "aside and back" => {
+                    self.run.put_action_aside();
+                    self.run.resume_action();
+                }
+                "an arrow key" => {
+                    let old = self.run.targets();
+                    self.run.step_selection(if yes { -1 } else { 1 });
+                    let stays = old == [self.run.page.selected] && self.run.save_caster().is_none();
+                    let aims = self.run.armed().is_some() && self.run.strike().is_none();
+                    if aims && !stays {
+                        self.begins();
+                    }
+                }
+                _ => {}
+            }
+            self.follow(what, was, typed, deals);
+            what
+        }
+
+        /// Brings what the table remembers up to date.
+        fn follow(
+            &mut self,
+            what: &str,
+            (armed, strike): (bool, Option<usize>),
+            typed: Option<Press>,
+            deals: Vec<(Press, usize, i64)>,
+        ) {
+            let count = self.run.step_count();
+            match what {
+                "Undo" if count < self.steps.len() => {
+                    let step = self.steps.pop().unwrap();
+                    self.press = step.ended.or(self.press);
+                    self.undone.push(step);
+                    for (.., since) in self.spells.values_mut() {
+                        *since = count.min(*since);
+                    }
+                }
+                "Redo" if count > self.steps.len() => self.steps.extend(self.undone.pop()),
+                _ => {
+                    let now = self.run.strike().map(|strike| strike.row);
+                    if now.is_some() && now != strike {
+                        self.begins();
+                    }
+                    let spells = self.run.rows().iter();
+                    let spells = spells.map(|p| p.conc_spell().map(str::to_owned));
+                    let ended = armed && self.run.armed().is_none() && what != "Next turn";
+                    let log = self.run.steps.last().map(|step| step.log.1.join(" "));
+                    let step = Stood {
+                        spells: spells.collect(),
+                        log: log.unwrap_or_default(),
+                        ended: self.press.filter(|_| ended),
+                        ..Stood::default()
+                    };
+                    let new = count > self.steps.len();
+                    self.steps.resize(count, step);
+                    if let Some(last) = self.steps.last_mut().filter(|_| new) {
+                        last.deals = deals;
+                    }
+                }
+            }
+            if self.run.undone.is_empty() {
+                self.undone.clear();
+            }
+            for number in &self.run.numbers {
+                let press = typed.unwrap_or(self.press);
+                self.of.entry(number.id).or_insert(press);
+            }
+        }
+
+        fn check(&self) -> Result<(), String> {
+            let deals = self.steps.iter().flat_map(|step| &step.deals);
+            let mut hp = [FULL; 3];
+            for (_, row, amount) in deals.clone() {
+                hp[*row] -= amount;
+            }
+            let now = [0, 1, 2].map(|row| self.run.row(row).hp().unwrap());
+            if now != hp {
+                return Err(format!("HP is {now:?}, and the damage gives {hp:?}"));
+            }
+            let shares = self.run.amount_shares(None);
+            let waits = self.run.waits().chain(&shares);
+            let waits: Vec<_> = waits.filter_map(|number| self.deal(number)).collect();
+            let uses = deals.chain(&waits).map(|(press, row, _)| (*press, *row));
+            let mut uses: Vec<_> = uses.collect();
+            uses.retain(|(press, _)| press.is_some());
+            uses.sort_unstable();
+            if let Some(twice) = uses.windows(2).find(|two| two[0] == two[1]) {
+                return Err(format!("press and row {:?} have two numbers", twice[0]));
+            }
+            for (at, step) in self.steps.iter().enumerate() {
+                let casts = step.deals.iter();
+                for (caster, name, since) in casts.filter_map(|deal| self.spells.get(&deal.0?)) {
+                    // One step can cast two spells of one caster. The Log has both.
+                    let line = format!("on {name} for {}", self.run.row(*caster).shown_name());
+                    let mut stood = self.steps[since.saturating_sub(1)..=at].iter();
+                    if !stood.any(|step| {
+                        step.spells[*caster].as_ref() == Some(name) || step.log.contains(&line)
+                    }) {
+                        return Err(format!("step {at} deals the damage of {name}, not cast"));
+                    }
+                }
+            }
+            Ok(())
+        }
+    }
+
+    /// Whatever the DM does, in any order: each number is dealt once, Undo and Redo give and take
+    /// exactly it, and a spell stands while its damage does.
+    #[test]
+    fn no_order_of_acts_deals_a_number_twice_or_without_its_spell() {
+        let mut dealt = 0;
+        for seed in 0..200 {
+            let (mut walk, mut acts) = (Walk::new(seed), Vec::new());
+            for _ in 0..100 {
+                acts.push(walk.act());
+                if let Err(fault) = walk.check() {
+                    panic!("{fault}, walk {seed}, after: {}", acts.join(", "));
+                }
+            }
+            dealt += walk
+                .steps
+                .iter()
+                .filter(|step| !step.deals.is_empty())
+                .count();
+        }
+        assert!(dealt > 200, "the walks deal damage: {dealt}");
     }
 }

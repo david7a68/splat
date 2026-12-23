@@ -381,9 +381,8 @@ impl Run {
     pub fn select(&mut self, index: usize) {
         self.page.reveal_card();
         if self.targets() != [index] || self.save_caster().is_some() {
-            self.leave_amount();
+            self.leave_targets();
         }
-        self.leave_save();
         self.clear_targets();
         if self.page.selected != index {
             self.page.scroll = true;

@@ -340,17 +340,14 @@ impl Run {
         self.notice = None;
         self.waiting = None;
         if forward {
-            self.numbers.retain(|it| !there.numbers.contains(it));
+            let (cast, dealt) = (there.cast.clone(), !there.numbers.is_empty());
+            let whole = cast.as_ref().and_then(|cast| cast.dock.held);
+            self.spend_again(&there.numbers, whole);
             self.undone.pop();
-            let (cast, spent) = (there.cast.clone(), there.numbers.clone());
             self.push_step(there);
             if let Some(cast) = cast {
-                let number = cast.number;
                 self.resume_cast(cast);
-                if spent.iter().any(|own| Some(own.id) == number) {
-                    self.end_number(number);
-                }
-                self.end_cast(!spent.is_empty());
+                self.end_cast(dealt);
             }
         } else {
             self.numbers.extend(there.numbers.iter().cloned());
@@ -369,6 +366,11 @@ impl Run {
             }
             if let Some(cast) = cast {
                 self.resume_cast(cast);
+                if let Some(id) = self.own_number().map(|number| number.id)
+                    && self.amount().is_empty()
+                {
+                    self.take_back(id);
+                }
             }
         }
         self.forget_removed_participants();

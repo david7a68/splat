@@ -181,7 +181,7 @@ in the panel that still waits to be sent is spent with it.
    such as `Saved · 1 damage (half)` or `Failed · 3 damage`. Click a mark or
    press H to change it. For one target, Amount shows the exact share. For
    several, Amount gives the full damage before halving. The DM can type a
-   replacement. A damage reroll replaces Amount and keeps the marks.
+   replacement. A damage reroll replaces Amount, also a typed one, and keeps the marks.
    If damage depended on a condition, changing the targets clears that roll.
    Selecting another row outside the action also clears the roll.
 4. Apply or Enter finishes the save. The tile disarms, and the rows show their
@@ -214,13 +214,16 @@ the tiles, and nothing is saved.
   lines and never repeats the dice.
 - The run keeps the armed action (`Armed`), each save (`saves`) and the words of a
   row's own roll (`badges`). An attack has three stages (`Stage`): it aims, it is
-  rolled (`Strike`: its row, verdict, total and damage), or it is done. A strike and
-  an armed save keep the id of the number that they made, and the number has one
-  place (`Run::numbers`). The change of a row's HP comes from the last step.
+  rolled (`Strike`: its row, verdict, total and damage), or it is done. An attack or a
+  save has an id (`Armed::id`), and its number (`Run::numbers`) has the same one, so
+  neither can name an old one. On another row the action is another attack, with
+  another id. The change of a row's HP comes from the last step.
 - Next turn, Escape or `Stop` disarms. The step that applies the damage of an armed
   action keeps the action as it stood (`Cast`), so Undo gives it back and Redo ends it
-  again. A spell that needs concentration keeps the id of the step that started it, so
-  after Undo of that step it starts again.
+  again. The step that casts a spell names the attack or the save (`Step::spells`), so
+  after Undo of that step the damage starts the spell again.
+- `no_order_of_acts_deals_a_number_twice_or_without_its_spell` plays 20,000 acts in
+  random order and compares the run with what a person at the table would remember.
 - Results are kept by the row's place in the roster. Rows join only at its end,
   and only Undo of their arrival takes them away, so a place is one participant
   for as long as it shows a result. A move changes the turn order, not the
@@ -252,13 +255,13 @@ The tests are in `src/encounter_run/rolling.rs`.
 | Click or press Space on a save's target | Stays armed | Shows its share when Amount has damage | Its save until removed | The row joins or leaves the targets. The last target stays |
 | `Roll damage` (save) | Stays armed | Each target: what Enter gives it | Stay | Amount has the damage |
 | Enter, attack | Done; `Bite again` arms it | The change of HP, until the next step | — | Cleared; one Undo step, or none for a miss. The target stays |
-| Undo of an attack's damage | Rolled, as it was | Its damage again | — | The target and Amount as they were |
+| Undo of an attack's damage | Rolled, as it was | Its damage again | — | The target as it was, and the damage in Amount, also when it was applied from the row |
 | Apply or Enter, save | Disarms | The change of HP, until the next step | AC returns | Cleared. The caster is selected. One Undo step |
 | Undo of a save's damage | The save again | What Enter gives each target again | Back | Targets, halves and Amount as they were (beside Lookup or Notes, Amount stays empty, as after every step) |
 | Undo of another step | Unchanged | Unchanged (rolls are history) | Unchanged | — |
 | Another row, by click or key | An attack that is rolled or done ends | The damage of a hit waits on its row | — | The new row |
 | The next action | That action | The last action's go | Go | The actor is selected |
-| `Stop` or Escape | Disarms | Go | Go with the action | A save clears its targets and Amount and selects the caster |
+| `Stop` or Escape | Disarms | The damage of a hit or a save waits on its rows | Go with the action | Cleared. The actor is selected |
 | Next turn | Disarms | Go | Go | Cleared |
 | Undo of Next turn | Stays disarmed | Stay away | — | — |
 | A row moved (tie order, an arrival moved before) | Unchanged | Stay with their participant | Stay | Unchanged |

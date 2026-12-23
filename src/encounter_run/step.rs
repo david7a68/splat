@@ -9,6 +9,8 @@ pub(super) struct Step {
     /// The row whose setup total this step typed.
     pub typed: Option<usize>,
     pub cast: Option<rolling::Cast>,
+    /// The attacks and saves whose spell is cast while this step stands.
+    pub spells: Vec<u64>,
     /// The numbers that this step applied. Undo gives them back.
     pub numbers: Vec<dock::Number>,
     pub file: Option<Arc<[u8]>>,
