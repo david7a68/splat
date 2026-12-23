@@ -855,24 +855,28 @@ impl Splat {
         };
     }
 
+    /// Each way to the copy dialog: an entry, and a copy that waits.
+    pub(crate) fn show_copy_dialog(&mut self, dialog: Option<copy_dialog::CopyDialog>) {
+        self.library.copy_opened();
+        self.copy_dialog = dialog;
+    }
+
     pub(crate) fn follow_copy_dialog(&mut self, open: bool) {
         let Some(dialog) = &mut self.copy_dialog else {
             return;
         };
-        if let Some(entry) = dialog.edit_copy.take() {
-            self.library.edit_copy(entry.id);
+        if let Some(copied) = dialog.copied.take() {
+            let root = copied.root.clone();
+            self.library.copy_made(copied);
             self.page = Page::Library;
-        }
-        if let Some((made, name, destination)) = dialog.made.take() {
-            self.library.copy_made(made, name, destination);
-        }
-        let refresh = dialog.refresh.take();
-        if !open {
+            self.copy_dialog = None;
+            self.folder_changed(&root);
+        } else if !open {
+            if dialog.changed() {
+                self.library.copy_kept(&dialog.source.entry.name);
+            }
             self.copy_drafts.pause(dialog);
             self.copy_dialog = None;
-        }
-        if let Some(root) = refresh {
-            self.folder_changed(&root);
         }
     }
 
@@ -1032,7 +1036,7 @@ impl Splat {
             }
             Ask::Copy(source) => {
                 let dialog = self.copy_drafts.open(source, &self.campaigns, ctx);
-                self.copy_dialog = Some(dialog);
+                self.show_copy_dialog(Some(dialog));
             }
             Ask::Manifest(root) => {
                 self.campaign_content.refresh_destination(&root);

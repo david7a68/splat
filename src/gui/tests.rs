@@ -878,7 +878,7 @@ fn the_kit_parts_work() {
     for keys in ["tab", "shift-tab"] {
         shell.press(keys);
         assert!(focused(&mut shell) != start);
-        shell.press(&format!("{keys} {keys}"));
+        shell.press(&format!("{keys} {keys} {keys}"));
         assert!(focused(&mut shell) == start, "{keys} goes round");
     }
     shell.click("Start fight");
@@ -1253,6 +1253,9 @@ fn dialogs() {
     shell.press("escape");
     assert!(destination(&mut shell).is_none());
     open_copy(&mut shell);
+    let places =
+        |shell: &mut Shell| ["Cancel", "Copy"].map(|name| shell.expect_unclipped(name).left());
+    let unchanged = places(&mut shell);
     shell.click("Copy name");
     shell.press("ctrl-f ctrl-a");
     shell.type_text("Watch Aboleth");
@@ -1260,15 +1263,20 @@ fn dialogs() {
         let dialog = root.app.copy_dialog.as_ref().unwrap();
         dialog.name == "Watch Aboleth" && dialog.plan().is_some()
     });
+    let clear = shell.expect_unclipped("Clear changes");
+    assert!(places(&mut shell) == unchanged && clear.right() < unchanged[0]);
     shell.capture("dialogs__03-copy-renamed__1200x800");
     let before = shell.read_app(|app| app.library.total());
     shell.press("enter");
     super::pages::library::tests::loaded(&mut shell);
     assert_eq!(shell.read_app(|app| app.library.total()), before + 1);
-    shell.click("Edit the copy");
-    shell.wait_until("the copy opens", |root| {
-        root.app.copy_dialog.is_none() && !root.app.library.loading()
-    });
+    assert!(shell.read_app(|app| app.copy_dialog.is_none()));
+    assert_eq!(
+        shell
+            .read_app(|app| app.library.open_name().map(str::to_owned))
+            .as_deref(),
+        Some("Watch Aboleth")
+    );
 
     draft_ash_rule(&mut shell, " Draft ruling.");
     let file = shell.read_app(|app| app.library.open_file().unwrap());

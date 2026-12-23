@@ -264,19 +264,24 @@ impl Library {
     }
 
     pub fn set_source(&mut self, source: bool) {
-        let Some(note) = self.open_note().filter(|note| note.fault.is_none()) else {
-            return;
-        };
-        if self.source == source {
+        if self.source == source || self.open_note().is_none_or(|note| note.fault.is_some()) {
             return;
         }
-        let broken = note.error.is_some();
         self.use_reader();
         self.dismiss_links();
         self.acts.changed("scope");
-        self.source = source;
+        match source {
+            true => self.show_source(),
+            false => (self.source, self.focus) = (false, None),
+        }
+    }
+
+    /// Show the entry as Markdown. The editor has the keyboard, at the line to repair if there is one.
+    pub(super) fn show_source(&mut self) {
+        let broken = self.open_note().is_some_and(|note| note.error.is_some());
         let line = self.problem_line().filter(|_| broken);
-        self.focus = source.then(|| line.map_or(Focus::Kept, Focus::Line));
+        self.source = true;
+        self.focus = Some(line.map_or(Focus::Kept, Focus::Line));
     }
 
     /// Go on with the draft that waits.

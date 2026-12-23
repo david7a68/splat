@@ -161,11 +161,11 @@ impl Library {
 
     pub fn open_new_entry(&mut self) {
         self.use_reader();
+        if self.form != Form::Entry && !self.new_entry.changed() {
+            self.new_entry.set_kind(self.view.section.new_kind());
+        }
         self.form = Form::Entry;
         self.focus_new_name = true;
-        if self.new_entry.kind.is_empty() {
-            self.new_entry.set_kind("creature");
-        }
     }
 
     /// Put the form away. A changed form stays as a draft.
@@ -248,13 +248,37 @@ impl Library {
         let Some(owner) = self.new_owner(campaigns) else {
             return Some("Choose a destination first.".into());
         };
-        if self.new_entry.name.trim().is_empty() {
+        let name = self.new_entry.name.trim();
+        if name.is_empty() {
             return Some(NO_NAME.into());
+        }
+        if name.contains(['/', '\\', '\n', '\r']) || name == "." || name == ".." {
+            return Some("Use a name without path separators or line breaks.".into());
+        }
+        if self.taken(campaigns).is_some() {
+            return Some(format!("{} is already there.", self.new_entry.path()));
         }
         let loaded = self.loaded.as_ref()?;
         let used = !self.new_entry.not_used;
         let blocked = loaded.whole.blocked(owner.key(), used, campaigns);
         blocked.map(str::to_owned)
+    }
+
+    /// The entry that has the file of the new one.
+    fn taken(&self, campaigns: &Campaigns) -> Option<usize> {
+        let owner = self.new_owner(campaigns)?;
+        self.file_at(owner.key(), &self.new_entry.path())
+    }
+
+    pub fn name_taken(&self, campaigns: &Campaigns) -> bool {
+        self.taken(campaigns).is_some()
+    }
+
+    /// Open the entry that is there. The form stays as a draft.
+    pub fn open_taken(&mut self, campaigns: &Campaigns) {
+        if let Some(at) = self.taken(campaigns) {
+            self.open_beside_search(at);
+        }
     }
 
     /// Close the form. The words of a changed form stay behind an Undo.
@@ -297,11 +321,7 @@ impl Library {
         let Some(root) = owner.root().map(Path::to_owned) else {
             return Ok(());
         };
-        let name = self.new_entry.name.trim();
-        if name.contains(['/', '\\', '\n', '\r']) || name == "." || name == ".." {
-            return Err("Use a name without path separators or line breaks.".into());
-        }
-        let text = note_text(name, &self.new_entry.kind, None);
+        let text = note_text(self.new_entry.name.trim(), &self.new_entry.kind, None);
         let path = self.new_entry.path();
         let used = !self.new_entry.not_used;
         #[allow(clippy::disallowed_methods, reason = "create an entry in a free file")]
@@ -327,7 +347,7 @@ impl Library {
             _ => {}
         }
         let (file, label) = (root.join(&path), format!("Undo create {}", entry.name));
-        self.made(entry::file_object(&file), made, words, label);
+        self.made(entry::file_object(&file), made, (words, label), None);
         self.wrote(root);
         let creature = self.new_entry.kind == "creature";
         self.new_entry = NewEntry::default();
@@ -340,19 +360,10 @@ impl Library {
             chosen.insert(entry.id);
         }
         let at = loaded.push(Note::from_entry(entry, text, owner));
-        if !loaded.in_scope(at, self.view.scope) {
-            self.view.scope = Scope::All;
+        self.open_to_edit(at);
+        if creature {
+            self.focus = Some(Focus::ArmorClass);
         }
-        self.view.search.clear();
-        self.view.section = Section::All;
-        self.show(at, OpenedBy::Link);
-        self.reveal = Some(Reveal::Row);
-        self.source = true;
-        self.focus = Some(if creature {
-            Focus::ArmorClass
-        } else {
-            Focus::Body
-        });
         Ok(())
     }
 

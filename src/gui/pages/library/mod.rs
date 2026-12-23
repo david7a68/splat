@@ -21,8 +21,8 @@ pub(crate) use reader::dismiss_more;
 use std::{path::PathBuf, sync::Arc};
 use uuid::Uuid;
 
-/// The place whose folders a form offers: the field, the folder and the kind of entry.
-type FolderKey = (&'static str, PathBuf, Option<String>);
+/// The place whose folders a form offers: the field, the root and the usual folder of the entry.
+type FolderKey = (&'static str, PathBuf, &'static str);
 
 #[derive(Default)]
 pub struct State {

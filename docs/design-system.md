@@ -389,7 +389,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Headings (`text`) | `group_heading(title, count, first)`, `text::group_label(words, count)`, `label(words, count)`, `heading(Type, title, first)`, `ruled_heading(title, first)`, `text::stat_heading(title)` | Use `group_heading` for a group, `group_label` on an existing line and `label` for compact captions and column headings in tracked capitals. `heading` takes the rank: `Section`, `Heading` for a panel or `Display` for an object’s name |
 | Measure (`measure`) | `measure::width(window, Type, words)`, `exact_width(window, Type, words)`, `icon_width(window, Type, glyph)`, `digit_width(window, Type)` | The widest line before wrapping |
 | Button (`button`) | `Button::{primary, secondary, quiet, destructive}(id, label)`, `Button::value(id, words)`, `Button::row_add(id)`, `Button::primary_when(bool, id, label)`, `Button::history(id, step, name)`, then `.icon(glyph)`, `.icon_after(glyph)`, `.name(words)`, `.hint(words)`, `.blocked(Option<reason>)`, `.selected(bool)`, `.copied(bool)`, `.key(words)`, `.key_when(words, shown)`, `.reserve_label(words)`, `.fit()`, `.compact()`, `.small()`, `.in_line()`, `.full_width()`, `.density(Density)`, `.focus_handle(&FocusHandle)`, `.on_click(f)` | One enabled primary per window. A dialog reserves it for its commit. Otherwise it is the first primary that the page draws. Other candidates use a secondary border. A primary's key matches the colour of its words. With `focus_handle` a button shows its focus ring whenever it has the keyboard, even when a click opened its dialog. A test finds it by its words, its `.name`, or `id:<id>` (`button::element_name`) |
-| Action rows (`button`) | `button::line(buttons)`, `flush_line(buttons)`, `inline_line(buttons)`, `toolbar(first)`, `inset_toolbar(first)`, `form_actions(cancel, commit)`, `inline_form_actions(cancel, commit)`, `form_with_hint(cancel, hint, commit)`, `create_actions(cancel, create, path)` | The row aligns each target and makes room for its neighbours. Give it the controls themselves. `create_actions` shows the new file's path or the reason that blocks Create. See [Buttons and actions](#buttons-and-actions) |
+| Action rows (`button`) | `button::line(buttons)`, `flush_line(buttons)`, `inline_line(buttons)`, `toolbar(first)`, `inset_toolbar(first)`, `form_actions(cancel, commit)`, `inline_form_actions(cancel, commit)`, `form_with_hint(cancel, hint, commit)`, `create_actions(cancel, create, path)`, `create_or(cancel, create, path, instead)` | The row aligns each target and makes room for its neighbours. Give it the controls themselves. `create_actions` shows the new file's path or the reason that blocks Create. See [Buttons and actions](#buttons-and-actions) |
 | Icon button | `IconButton::new(id, glyph, name)`, `IconButton::overflow(id, name)`, `IconButton::more(id, subject)`, then the methods of `Button` | `×`, a view toggle, `⋯`; never an action that needs words. A blocked icon shows its reason on hover and keyboard focus, as a text button does. Use `more` for a row’s `⋯` and `overflow` for a named group. Reserve `IconButton::SIZE` |
 | Clipboard (`copied`) | `Copied::write(owner, text, window, cx)`, `Copied::file(owner, path, window, cx)` | Keep the receipt with the object. Show confirmation while `owner()` matches. Keep the file receipt alive after confirmation so other apps can paste the file. Report a failed copy |
 | File link (`file`) | `OpenFile::Show(path)` or `OpenFile::Edit(path)`, then `.link(id)`, `.footer_link(id, shown)` or `.menu_item()` | Open a file in its usual app or in Obsidian. The window checks the file when the DM presses the link |
@@ -415,7 +415,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Section (`section`) | `Section::new(id, title, open).blocked(..).warning().focus(bool).on_toggle(\|&bool, window, cx\|).children_when_open(\|window, cx\| ..).child(..)` | A `Strong` title after a caret. With `on_toggle` the caller keeps whether it is open; without it the section keeps that under its id, starting at `open`. `children_when_open` makes a costly body only while it is open. See [Sections](#sections) |
 | Quiet section (`section`) | `QuietSection::new(id, title)`, a `Section` | A caret and muted `Small` words, closed at first, that open what most readers skip (Technical details), at a page's end |
 | Fold heading (`fold`) | `FoldHeading::new(id, name, open).small().blocked(..).on_toggle(\|&bool, window, cx\|).child(..)` | The heading of a part that a page folds itself. Every fold heading has one height. Left closes it and Right opens it |
-| Dialog (`dialog`) | `Dialog::new(id, title).child(..).action(button).wide(px).review_height(px).initial_focus(&handle).on_save(f).on_escape(f).present(window, cx)` | Use for modal tasks only. The safe choice comes first and takes keyboard focus. Put the commit next. The kit leaves `L` before a destructive action, last. The title and actions stay visible while long content scrolls. Keep platform dialogs native. Tab and Shift+Tab stay inside it. A menu opened in it draws above it |
+| Dialog (`dialog`) | `Dialog::new(id, title).child(..).action(button).lead(button).wide(px).review_height(px).initial_focus(&handle).on_save(f).on_escape(f).present(window, cx)` | Use for modal tasks only. The safe choice comes first and takes keyboard focus. Put the commit next. The kit leaves `L` before a destructive action, last. `lead` is a quiet action at the start of the line that can come and go: the others keep their places. The title and actions stay visible while long content scrolls. Keep platform dialogs native. Tab and Shift+Tab stay inside it. A menu opened in it draws above it |
 | Message (`message`) | `Message::new(Tone::{Info, Success, Warning, Error}, words).small().whole(id, words).detail(element).action(control).after(element).dismiss(control)`; for a changed file `.copy_draft(id, draft).draft_choices(keep, discard, DraftRisk, choose)` | `whole`: the words are a fitted form; the whole words are its name and hover. The kit aligns the first quiet action with the text when it wraps and keeps `L` after the words when it fits. `after` is for the reason an action is blocked. See [Messages and results](#messages-and-results) |
 | Status (`status`) | `Status::new(glyph, word, color).icon_color(c)`, `status(&Status)`, `searching()`, `status_link(id, Status).hint(..).on_click(f)` | Icon, word and colour; a status link's word is underlined. See [Status, HP and facts](#status-hp-and-facts) |
 | HP (`hp`) | `hp::readout(hp, max)`, `hp::readout_in_slot(hp, max, slot)`, `hp::bar(hp, max, temp, width)`, `hp::word(hp, max)`, `hp::temp(temp)`, `hp::hp_color(HpState)`, `hp::current_color(HpState)`, `hp::current_type(hp, max)`, `hp::emphasize(HpState)` | `readout_in_slot` takes the measured width of the maximum. The run uses the same `emphasize` rule at its own scale. Colour is never the only sign |
@@ -729,7 +729,8 @@ A title line holds a title, its context and its actions.
 For a new session, template, World note or Library entry, put the fields first.
 End with `kit::button::create_actions`. Give it the file path or the reason to wait. It shows
 `Will create …` or the reason above the actions, and blocks Create for the same reason. It cuts a long
-path at its start and shows the whole path on hover.
+path at its start and shows the whole path on hover. When the DM can do something else about the reason (`Open
+it`, `Return to editor`), use `create_or`: the button follows the reason.
 Put quiet `Cancel` or `Discard` before `Create <thing>`. In a focused creation form,
 Ctrl+S follows the same checks as Create. A single-line name also takes Enter.
 Do not submit a form from a different pane or save an entry behind a form.
@@ -1462,11 +1463,19 @@ kind keeps its order until Splat closes. A new order shows the start of the list
 active one. An entry that the DM opened stays open, and one that the list opened gives way to the new first
 entry. A search has its own order, the best match first, and no headings.
 
-A link, `Open in Library` or `Edit the copy` selects the entry's section, clears Search and widens the scope
-when the scope hides the entry (`The list now has everything on this computer, to show <name>.`). An entry
-that the filters hide is named above the matches (`“<name>” is outside these results.`) and is not in their
-count. Back and Forward put back the file, the scope, the section with its order, the filters, the search and
-the place in the list.
+**An entry that the list did not open.** A link, `Open in Library`, `Create entry`, a copy, `Show the original`
+and `Open it` follow one rule. A new entry and a copy open in Markdown with the keyboard in the editor. The
+others open to read.
+
+| The page | The entry |
+| --- | --- |
+| No search and no filter | Opens, and the list goes to its section |
+| A scope that hides it | The same. The list widens: `The list now has everything on this computer, to show <name>.` |
+| A search or a filter | Opens. The list stays, and says `“<name>” is outside these results.` when it does not hold it |
+| An unsaved draft | The draft stays in the editor. A link opens in Lookup, a copy is only made, and Create waits |
+
+Back and Forward put back the file, the scope, the section with its order, the filters, the search and the
+place in the list.
 
 **Files to fix.** The header's `<N> files need fixing` opens a menu with a link to each problem, five on a
 page with `Page <N>`, no wider than `READER_MEASURE`. A file counts once, however many faults it has, and a
@@ -1514,12 +1523,14 @@ my draft again` and red `Close entry and lose draft`. The result of the second n
 the deleted note and offers `Undo close <name>`.
 
 **New entry.** The form has Entry name, Kind, Destination and Folder, then `Will create <path>` or why it
-cannot. It opens with the keyboard in Entry name. The folder starts as the kind's own, and another kind
+cannot. It opens with the keyboard in Entry name. The kind starts as the section's (`Item` in Items), and as
+Creature in a section with no kind of its own. The folder starts as the kind's own, and another kind
 changes only that default. Suggest the folders before the DM types. `Choose for this campaign` starts on for
 a package, and its help says what it saves. When the campaign takes the whole package, say so in its place.
-When a draft blocks the form, name its entry and offer `Return to editor`. Discard names the new entry and
-leaves an Undo. Show `Created “<name>”.` with `Undo create <name>` in the entry's reader, and widen only a
-filter that hides the entry. A new creature starts in its empty Armor Class cell.
+Create waits while the name is wrong or its file is there: `<path> is already there.` with `Open it`, which
+keeps the form as a draft. When a draft blocks the form, name its entry and offer `Return to editor`.
+Discard names the new entry and leaves an Undo. Show `Created “<name>”.` with `Undo create <name>` in the
+entry's reader. A new creature starts in its empty Armor Class cell.
 
 **Manage packages.** `Add folder` registers a folder. A folder with the id of a registered package is a
 copy: say so, ask for a new name, and offer `Register as a new package`. Its result offers `Use the copy in
@@ -1655,20 +1666,22 @@ raised. When it takes more than its own entry, ask first: name each change and i
 and `Delete together`. The result names what went with it and has an Undo.
 
 **Copies.** `Copy to…` opens a dialog with Destination, Copy name (selected) and Folder, and says what it
-will write. It checks what the entry needs. A copy to a package takes the campaign's own entries along that
+will write. The folder starts as the kind's own, as for a new entry, and holds each entry that the copy takes
+along. It checks what the entry needs. A copy to a package takes the campaign's own entries along that
 it links to (`Also copies <entry>, because <source> links to it.`) and points the links at the copies. `Review files and
 fields` shows each file. The button says `Copy`, or `Copy <N> entries`. When another entry has the name, say
 what a name link will do. A destination that changed since the review is refused, and a failed check offers
 `Try again`.
 
-Escape or `Keep draft` keeps the fields on this computer, and the drafts menu lists each kept copy by its
-source and destination. `Discard draft` offers `Undo discard`. To open one again checks it again and never
-submits it.
+`Cancel` and `Copy` stand at the right end and never move. Once a field differs, `Clear changes` is at the left
+end and has `Undo clear`. Escape or `Cancel` keeps changed fields on this computer and says so (`Your copy of
+“<name>” is not made yet.`). The drafts menu lists each kept copy by its source and destination. To open one
+again checks it again and never submits it.
 
-The result names the copies and the folder. It offers `Edit the copy`, `Copy again to…` and, for a creature
-while an encounter or group is open, `Add to <name>` as the primary button. A copy in another campaign names
-the campaign to open. When the campaign's choice could not be saved, the copy stays and the result says
-where to choose it. Undo waits while a roster uses the creature.
+A copy closes the dialog and opens in the editor. The page has the one result: it names the copies and the
+folder, with Undo and `Show the original`. For a copy in another campaign the original stays open, and the
+result names the campaign to open. When the campaign's choice could not be saved, the copy stays and the
+result says where to choose it. Undo opens the original again. It waits while a roster uses the creature.
 
 A package entry with a link that only this campaign can follow says so, and offers `Copy <name> to
 <package>`: one press copies that entry and links it. The Undo removes the copy and puts the link back.

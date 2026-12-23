@@ -28,6 +28,7 @@ pub use presentation::Section;
 pub use recovery::WaitingSource;
 use splat::content::{self, Entry, Reference, SharedText};
 use splat_content::recovery::Editor;
+use splat_content_ui::copy_dialog::Copied;
 use splat_content_ui::library::facts::Sort;
 pub use splat_content_ui::library::*;
 use std::{
@@ -41,6 +42,7 @@ use uuid::Uuid;
 
 pub const EDITOR_MAX_WIDTH: f32 = 720.0;
 use design::CHANGED_ON_DISK as CHANGED_FILE_FIRST;
+const COPY_KEPT: &str = "copy draft";
 const UNDO_WAITS: &str = "Save or discard this draft to undo.";
 
 /// What an act of the Library can reach.
@@ -223,10 +225,17 @@ impl Library {
         self.content_changed.lookup = Changed::Everything;
     }
 
-    /// Keep the result of new notes. Their Undo deletes them again, unless a roster uses one.
-    fn made(&mut self, object: String, made: Made, words: String, label: String) {
+    /// Keep the result of new notes. Their Undo deletes them again, unless a roster uses one, and
+    /// opens the `original` of a copy that is open.
+    fn made(
+        &mut self,
+        object: String,
+        made: Made,
+        (words, label): (String, String),
+        original: Option<FileId>,
+    ) {
         self.leave(&object);
-        self.acts.done(object, words, label, move |desk: &mut World| {
+        self.acts.done(object.clone(), words, label, move |desk: &mut World| {
             let files = made.act().files();
             let changing: Vec<_> = files.iter().map(|file| file.path.as_path()).collect();
             let new = files.iter().filter(|file| file.before.is_none());
@@ -247,18 +256,46 @@ impl Library {
             }
             made.undo(campaigns)?;
             made.folders().for_each(|folder| library.wrote(folder));
+            let open = library.open_file().map(|file| entry::file_object(&file));
+            if let Some((owner, path)) = original.as_ref().filter(|_| open.as_ref() == Some(&object))
+                && let Some(at) = library.file_at(*owner, path)
+            {
+                library.open_beside_search(at);
+            }
             Ok(())
         });
     }
 
-    pub fn copy_made(&mut self, made: Made, name: String, destination: String) {
-        let object = made.file().map_or_else(|| name.clone(), entry::file_object);
-        self.made(
-            object,
-            made,
-            format!("Copied “{name}” to {destination}."),
-            format!("Undo copy {name} to {destination}"),
-        );
+    /// Keep the result of a copy. The copy goes to the editor, with the original one press away. The
+    /// editor stays as it is for a copy in another campaign and beside an unsaved draft.
+    pub fn copy_made(&mut self, copied: Copied) {
+        let object = copied.made.file();
+        let object = object.map_or_else(|| copied.name.clone(), entry::file_object);
+        let label = format!("Undo copy {} to {}", copied.name, copied.place);
+        let original = copied.original.clone();
+        self.made(object, copied.made, (copied.words, label), original);
+        let Some(original) = copied.original.filter(|_| !self.dirty()) else {
+            return;
+        };
+        self.acts
+            .offer("Show the original", move |desk: &mut World| {
+                let (library, _) = desk.library();
+                match library.file_at(original.0, &original.1) {
+                    Some(at) => library.open_beside_search(at),
+                    None => library.acts.refuse("Library cannot find the original."),
+                }
+            });
+        self.edit_copy(copied.id);
+    }
+
+    pub fn copy_opened(&mut self) {
+        self.acts.changed(COPY_KEPT);
+    }
+
+    /// The copy dialog closed: its changed fields wait for the next copy of the entry.
+    pub fn copy_kept(&mut self, name: &str) {
+        let words = format!("Your copy of “{name}” is not made yet. Copy to… goes on with it.");
+        self.acts.say(COPY_KEPT, words);
     }
 
     pub fn report_error(&mut self, error: String) {
@@ -557,6 +594,26 @@ impl Library {
         self.reveal = Some(Reveal::Row);
     }
 
+    /// Open an entry from elsewhere. The words and the filter of a search stay, and so does a draft.
+    fn open_beside_search(&mut self, at: usize) {
+        let searched = self.view.searching() || !self.view.filter().is_empty();
+        if self.dirty() {
+            self.peek_at(at);
+        } else if searched && self.note(at).is_some_and(|note| !note.is_manifest()) {
+            self.form = Form::Closed;
+            self.show(at, OpenedBy::Link);
+            self.reveal = Some(Reveal::Row);
+        } else {
+            self.open_entry(at);
+        }
+    }
+
+    /// Open an entry that Splat just made, from New entry or from Copy, to write in it.
+    fn open_to_edit(&mut self, at: usize) {
+        self.open_beside_search(at);
+        self.show_source();
+    }
+
     fn follow_section(&mut self, at: usize) {
         let Some(note) = self.note(at) else { return };
         self.view.section = match note.is_manifest() {
@@ -646,23 +703,13 @@ impl Library {
                 self.lookup_match = find
                     .filter(|(body, _)| same(body))
                     .map(|(_, found)| (note.file(), found));
-                let searched = self.view.searching() || !self.view.filter().is_empty();
-                if searched && !note.is_manifest() {
-                    self.form = Form::Closed;
-                    self.show(at, OpenedBy::Link);
-                    self.reveal = Some(Reveal::Row);
-                } else {
-                    self.open_entry(at);
-                }
+                self.open_beside_search(at);
             }
             Some(Wanted::Edit(_)) if dirty => self
                 .acts
                 .refuse("Save or discard your changes before editing the note."),
             Some(Wanted::Edit(id)) => match loaded.only_entry(id) {
-                Some(at) => {
-                    self.open_entry(at);
-                    self.set_source(true);
-                }
+                Some(at) => self.open_to_edit(at),
                 None => self
                     .acts
                     .refuse("Library cannot find the note. Reload and check its file."),

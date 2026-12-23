@@ -545,6 +545,118 @@ fn a_link_or_the_history_opens_beside_a_draft() {
 }
 
 #[test]
+fn an_entry_that_the_list_did_not_open_follows_one_rule() {
+    fn new_cedar(b: &mut Bench) {
+        b.library.open_new_entry();
+        b.library.edit_new_entry(|form| {
+            form.set_kind("rule");
+            form.name = "Cedar".into();
+        });
+    }
+    // The act, and whether it opens the text to edit.
+    let ways: [(&str, fn(&mut Bench), bool); 3] = [
+        (
+            "Create entry",
+            |b| {
+                new_cedar(b);
+                b.library.create_entry(&b.campaigns);
+            },
+            true,
+        ),
+        (
+            "Copy",
+            |b| {
+                let id = b.library.note_file(b.at("Rules/Cedar.md")).unwrap().id;
+                b.library.edit_copy(id);
+            },
+            true,
+        ),
+        (
+            "Open it",
+            |b| {
+                new_cedar(b);
+                b.library.create_entry(&b.campaigns);
+                assert!(b.library.name_taken(&b.campaigns));
+                b.library.open_taken(&b.campaigns);
+                assert!(b.library.entry_draft(), "the form waits as a draft");
+            },
+            false,
+        ),
+    ];
+    let mut third = Filter::default();
+    third.toggle(Facet::SpellLevel, "3");
+    let words = "The list now has everything on this computer, to show Cedar.";
+    for (way, act, edits) in ways {
+        for state in [
+            "another kind",
+            "a search",
+            "a filter",
+            "another source",
+            "a draft",
+        ] {
+            let case = format!("{way}, {state}");
+            let mut bench = Bench::new(&["Ash"]);
+            let file = bench.campaign.path.join("Rules/Cedar.md");
+            if way != "Create entry" {
+                fs::create_dir(file.parent().unwrap()).unwrap();
+                fs::write(&file, rule("Cedar")).unwrap();
+                bench.library.reload(&bench.ctx, &bench.campaigns);
+                bench.frame();
+            }
+            let before = bench.files();
+            bench.library.choose_section(Section::Items);
+            match state {
+                "a search" => bench.library.set_search("ash"),
+                "a filter" => {
+                    bench.library.choose_section(Section::Spells);
+                    bench.library.set_filter(third.clone());
+                }
+                "another source" => bench.library.choose_scope(Scope::Builtin),
+                "a draft" => drop(bench.draft("Ash.md", "My words.")),
+                _ => {}
+            }
+            bench.frame();
+            let (view, draft) = (
+                bench.library.view.clone(),
+                bench.library.draft_text().to_owned(),
+            );
+            act(&mut bench);
+            bench.frame();
+            if state == "a draft" {
+                assert_eq!(bench.library.draft_text(), draft, "{case}");
+                assert_eq!(bench.files(), before, "{case}");
+                let peek = bench.library.peek_id().is_some();
+                assert!(
+                    peek || bench.refusal().is_some(),
+                    "{case}: Lookup or a reason"
+                );
+                continue;
+            }
+            assert_eq!(bench.library.open_file(), Some(file), "{case}");
+            assert_eq!(bench.library.source, edits, "{case}");
+            assert_eq!(bench.library.focus.is_some(), edits, "{case}: the keyboard");
+            let now = &bench.library.view;
+            match state {
+                "a search" | "a filter" => {
+                    assert_eq!(*now, view, "{case}");
+                    assert_eq!(bench.library.outside(), Some("Cedar"), "{case}");
+                }
+                _ => {
+                    assert_eq!(now.section, Section::Rules, "{case}");
+                    assert!(bench.library.selected_row().is_some(), "{case}");
+                }
+            }
+            let widened = bench
+                .library
+                .acts
+                .newest_first()
+                .any(|act| act.words == words);
+            assert_eq!(widened, state == "another source", "{case}");
+        }
+    }
+}
+
+#[test]
 fn a_campaign_file_and_a_package_file_with_one_path_and_id_stay_apart() {
     let mut bench = Bench::new(&["Watch", "Ash"]);
     let package = bench.read("Watch.md");
