@@ -419,9 +419,7 @@ impl CombatSync {
 
     fn keep_rest(&mut self, drafts: &mut recovery::Drafts, kind: String) {
         let (draft, saved) = drafts.claim(&self.draft_editor, kind);
-        // The saved rest comes up to a second after the read. A form can already be open then.
-        let new = |form: &SheetAction| form.is_new_rest();
-        if saved.is_some() && self.form.as_ref().is_none_or(new) {
+        if self.form.is_none() {
             self.form = saved;
         }
         draft.changes(drafts, self.preparing_rest(), || &self.form);

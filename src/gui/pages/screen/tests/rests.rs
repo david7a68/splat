@@ -299,6 +299,8 @@ fn chosen_hit_dice_open_after_the_first_read_of_the_sheet() {
     ask(&mut shell, 3);
     shell.click("Choose Hit Dice…");
     read(&mut shell, 3);
+    // Before the next second's checkpoint.
+    shell.click("Reset the maximum HP modifier to 0");
     drafts(&mut shell);
     shell.expect_words("Enter 0 to 4.");
     let blocker = shell.read_app(|app| app.party.combat().unwrap().form_blocker());

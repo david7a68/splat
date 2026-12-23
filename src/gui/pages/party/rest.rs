@@ -130,7 +130,7 @@ pub(super) fn open_dice(root: &mut SplatRoot) {
         return;
     }
     root.pages.party.dice_for = None;
-    if here && let Some(sync) = root.app.party.editor_mut(owner) {
-        sync.open_rest(false);
+    if here {
+        super::sync_editor::Host::Party(owner).open_form(root, |sync| sync.open_rest(false));
     }
 }
