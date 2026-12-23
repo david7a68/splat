@@ -47,8 +47,6 @@ pub(super) fn render(
     let fight = matches!(panel, Panel::Log | Panel::Encounter | Panel::Groups);
     let index = match panel {
         Panel::Reference => run.panel_row(),
-        Panel::Conditions => run.key_row(),
-        Panel::Record => run.page.record.unwrap_or(run.page.selected),
         _ => run.page.selected,
     };
     let Some(p) = run.rows().get(index) else {
@@ -84,15 +82,7 @@ pub(super) fn render(
             }
             top = top.child(action_status(run, actions, cx));
         }
-        let other = index != run.page.selected;
         top = match panel {
-            Panel::Record if other => {
-                top.child(heading(panel, format!("Correct {}", p.shown_name()), cx))
-            }
-            Panel::Conditions if other => {
-                let words = format!("Conditions for {}", p.shown_name());
-                top.child(kit::text(Type::Heading, colors().text, words))
-            }
             Panel::Reference | Panel::Conditions => top,
             _ => top.child(heading(panel, fight_title(panel).to_owned(), cx)),
         };

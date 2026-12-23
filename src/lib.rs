@@ -776,8 +776,8 @@ impl Splat {
         }
     }
 
-    fn toggle_lookup(&mut self) {
-        self.in_lookup(lookup::Lookup::toggle);
+    fn search_lookup(&mut self) {
+        self.in_lookup(lookup::Lookup::take_keyboard);
     }
 
     fn in_lookup<T>(&mut self, show: impl FnOnce(&mut lookup::Lookup) -> T) {
@@ -1071,7 +1071,7 @@ impl Splat {
                 if let Some(campaign) = active {
                     let note = (campaign.id, log.entry);
                     let reader = &mut self.lookup.reader;
-                    reader.open_log(note, &log.name, &log.words, log.session);
+                    reader.open_log(note, &log.name, &log.words, Some(log.session));
                 }
             }
             Ask::PlanLink(link) => self.sessions.add_saved_to_plan(link),

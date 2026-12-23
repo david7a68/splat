@@ -435,6 +435,9 @@ impl<M: Kind> Doc<M> {
     pub(super) fn unfinished(&self, snapshot: &Snapshot) -> Option<Fault> {
         let (key, field) = self.half_typed()?.rsplit_once(':')?;
         let what: Cow<str> = match field {
+            line if line.starts_with("loot line ") => {
+                "Finish or remove the loot line first.".into()
+            }
             "loot" | "quantity" => "Finish or clear the pending loot first.".into(),
             "effect" => "Add or clear the pending effect first.".into(),
             "side" | "changed side" => "Finish or clear the side name first.".into(),

@@ -32,7 +32,7 @@ pub struct State {
     find: String,
     /// The control that had the keyboard last. Ctrl+T resumes there, else in Search.
     last: RefCell<Option<ElementId>>,
-    resume: Cell<bool>,
+    pub(crate) resume: Cell<bool>,
     hold: Rc<Hold>,
     history: history::State,
     focus_name: bool,

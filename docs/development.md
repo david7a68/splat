@@ -109,8 +109,8 @@ devenv shell -- cargo run --locked -p splat-content-ui --bin dump-creatures -- a
 
 ### Red runs
 
-A red run proves a changed assertion can detect its fault. Commit the working source.
-Make the fault on a scratch edit, save it with `git diff > mutant.diff`, then undo that
+A PR needs no red runs. Use one when you want to know if a test catches one certain fault.
+Commit the working source. Make the fault on a scratch edit, save it with `git diff > mutant.diff`, then undo that
 edit. Run one Rust test under the usual build lease. With offload use
 `offload.sh slot -- scripts/red_run.py …` so the command can use this checkout's Git data.
 
@@ -269,7 +269,7 @@ page's sides. `rail_width` and `side_width` are the shell's columns in this fram
 the rail or panel tokens: the DM can drag both. The touchpad speed (Settings → Campaigns and account →
 Touchpad) scales every touchpad scroll in the window (`gui::touchpad`), so a page does nothing for it.
 
-On Session, `PanelState` tracks the left panel and `Agenda` tracks **Plan**
+On Session, `PanelState` tracks the left panel and `Agenda` tracks **Events**
 in the draft. The list and title picker both use `choose_draft` so changing notes keeps
 the list open. Every view uses the same left column and splitter. The two full
 editors use separate handles (`NoteView::Left` and `NoteView::Page`) for the same

@@ -22,7 +22,7 @@ kit::key_table::actions! {
     pub(crate) AppKey, APP_KEYS {
         Keys [Chord::Plain("f1")] => "Show or hide these keys",
         Lookup [Chord::Ctrl("k")] =>
-            "Open or focus Lookup. Press again to close the panel. The Lookup tile stays open. \
+            "Search in Lookup, from every place. Escape closes the panel. \
              In a note, link selected words or change a link",
         Notes [Chord::Ctrl("j")] =>
             "Open or close Notes. On Session, go to What happened in the current session. Alt+Left goes back",
@@ -402,7 +402,7 @@ mod tests {
             Page::Screen => &["On the DM screen", "In a tile", "In Arrange"],
             Page::Library => &["In the Library list", "In the Library"],
             Page::Timeline => &["On Timeline", "In event details", "In the event list"],
-            Page::Sessions => &["On the Session page", "On a row of the plan", "In a list"],
+            Page::Sessions => &["On the Session page", "On a row of Events", "In a list"],
             Page::Encounters => &["On Encounters", "In a roster or group", "In a list"],
             Page::World => &["On World", "In a list"],
             Page::Party => &["On Party", "In a list"],

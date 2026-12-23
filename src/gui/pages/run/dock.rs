@@ -30,10 +30,15 @@ pub(super) fn render(
     .placeholder("Amount")
     .name("Amount")
     .tight()
-    .focus(run.page.focus == Some(FocusTarget::Amount))
     .on_change(on_value(cx, |run, words: &str| {
         run.edit_amount(words.to_owned());
     }));
+    // The DM's own number goes on. A roll is one thing: a digit takes its place.
+    let wanted = run.page.focus == Some(FocusTarget::Amount);
+    let field = match run.amount_typed() {
+        true => field.focus(wanted),
+        false => field.focus_selected(wanted),
+    };
     let amount = div()
         .id("run-amount-hint")
         .with_tooltip("12 damages with Enter, +5 heals, =20 sets HP (A)")
@@ -77,7 +82,7 @@ pub(super) fn render(
     let temp = button(
         "run-temp-hp",
         "Temp HP",
-        "Replace temporary HP with this amount (T)",
+        "Replace temporary HP with this amount (Alt+T)",
         Some(Act::TempHp),
         cx,
     )
@@ -108,9 +113,8 @@ pub(super) fn render(
         .child(kit::gap(px(0.0)).w(theme::XS))
         .child(heal)
         .child(temp);
-    let key = &run.rows()[run.key_row()].key;
-    let second = if run.page.effect_open.as_ref() == Some(key) {
-        effect_line(run, cx).into_any_element()
+    let second = if run.page.effect_open.as_ref() == Some(&p.key) {
+        effect_line(run, index, cx).into_any_element()
     } else {
         selected_line(run, narrow, cx).into_any_element()
     };
@@ -275,7 +279,7 @@ fn selected_line(run: &Run, narrow: bool, cx: &mut Context<SplatRoot>) -> impl I
     let index = run.page.selected;
     let p = &run.rows()[index];
     let keys = !narrow && !run.page.lookup_open && run.key_row() == index;
-    let open = run.page.panel == Panel::Conditions && run.key_row() == index;
+    let open = run.page.panel == Panel::Conditions;
     let conditions = kit::Button::quiet("run-dock-conditions", "Conditions")
         .icon(icons::OUTLINE)
         .density(Density::Read)
@@ -301,7 +305,7 @@ fn selected_line(run: &Run, narrow: bool, cx: &mut Context<SplatRoot>) -> impl I
     .density(Density::Read)
     .selected(on)
     .hint(format!(
-        "{action} concentration (Shift+C). It records your ruling only."
+        "{action} concentration (Alt+C). It records your ruling only."
     ))
     .on_click(on_run(cx, move |run| run.toggle_concentration(index)));
     let effect = kit::Button::quiet("run-dock-effect", "Effect")
@@ -314,14 +318,10 @@ fn selected_line(run: &Run, narrow: bool, cx: &mut Context<SplatRoot>) -> impl I
     kit::button::line([conditions, concentration, effect]).pl(theme::ICON_SLOT)
 }
 
-fn effect_line(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
-    let index = run.key_row();
-    let p = &run.rows()[index];
-    let hint = format!("Effect on {}, such as Bless 10 rounds", p.shown_name());
+fn effect_line(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> impl IntoElement {
+    let name = run.rows()[index].shown_name();
+    let hint = format!("Effect on {name}, such as Bless 10 rounds");
     kit::v_flex()
-        .when(index != run.page.selected, |column| {
-            column.child(kit::secondary_text(format!("Effect on {}", p.shown_name())))
-        })
         .min_h(Density::Read.control())
         .children(effect_field(run, index, ("run-effect", &hint, true), cx))
 }
@@ -337,6 +337,7 @@ pub(super) fn effect_field(
         .typed(&key, Field::Effect)
         .unwrap_or_default()
         .to_owned();
+    let empty = words.is_empty();
     let refused = run.effect_refused.as_ref();
     let refused = refused.filter(|(typed, _)| typed == words.trim());
     let refused = refused.map(|(_, why)| why.clone());
@@ -357,12 +358,18 @@ pub(super) fn effect_field(
             let key = key.clone();
             move |run| run.submit_effect(&key)
         }))
+        .on_blur(on_run_plain(cx, {
+            let key = key.clone();
+            move |run| run.leave_effect(&key)
+        }))
         .on_escape(on_run_plain(cx, move |run| {
             run.take_typed(&key, Field::Effect);
             run.page.effect_open = None;
             run.page.focus = super::is_running(run).then_some(FocusTarget::Amount);
         }));
-    let mut parts = vec![run_field(field).flex_1().into_any_element()];
+    let field = run_field(field).flex_1();
+    let field = field.when(empty, |field| field.key_context("RunEffectEmpty"));
+    let mut parts = vec![field.into_any_element()];
     if let Some(words) = refused {
         parts.push(kit::text(Type::Small, colors().result.warning, words).into_any_element());
     }

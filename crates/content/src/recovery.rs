@@ -58,7 +58,7 @@ pub mod key {
     pub(super) fn known(key: &str) -> bool {
         let mut parts = key.rsplit('/');
         let (last, group) = (parts.next().unwrap_or_default(), parts.next());
-        let field = matches!(last, "note" | "effect" | "arrival" | "outcome");
+        let field = matches!(last, "amount" | "note" | "effect" | "arrival" | "outcome");
         let slot = last.parse::<u64>().is_ok();
         ALL.contains(&key)
             || field && key.starts_with("run/")
