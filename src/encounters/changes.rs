@@ -308,10 +308,6 @@ impl Snapshot {
             let stats = stat_facts(entry, creature.member.is_some(), stats, initial);
             facts.extend(stats.iter().map(|words| fact(words)));
         }
-        let initiative = row.initiative_group().trim();
-        if !open && !initiative.is_empty() {
-            facts.push(fact(&format!("Initiative {initiative}")));
-        }
         let name = row.name(self);
         if let Some(entry) = entry {
             let source = creature.and_then(|creature| creature.source.as_deref());

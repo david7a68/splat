@@ -107,9 +107,9 @@ impl SavedRuns {
         self.by_id.get(&id).is_some_and(|files| files.len() > 1)
     }
 
-    pub fn duplicate_label(&self, id: Uuid, path: &Path) -> Option<String> {
+    pub fn duplicate_prefix(&self, id: Uuid, path: &Path) -> Option<String> {
         self.duplicate_on_disk(id)
-            .then(|| format!("Duplicate identity: {}", self.display_path(path)))
+            .then(|| format!("Duplicate identity: {} · ", self.display_path(path)))
     }
 
     pub fn relabel(&mut self, path: &Path, edit: impl FnOnce(&mut String)) {

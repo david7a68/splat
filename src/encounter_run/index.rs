@@ -184,7 +184,7 @@ impl Files {
     fn mark(&mut self) {
         let copied: BTreeSet<Uuid> = self.rows.values().filter_map(|row| row.original).collect();
         for (path, row) in &mut self.rows {
-            let twin = self.listing.runs.duplicate_label(row.id, path);
+            let twin = self.listing.runs.duplicate_prefix(row.id, path);
             let copied = copied.contains(&row.id);
             if !row.marked && twin.is_none() && !copied {
                 continue;
@@ -195,7 +195,7 @@ impl Files {
                     label.insert_str(0, "Changed on disk · ");
                 }
                 if let Some(file) = twin {
-                    label.insert_str(0, &format!("{file} · "));
+                    label.insert_str(0, &file);
                 }
             });
         }

@@ -671,8 +671,8 @@ impl Snapshot {
             if run.standing == Standing::Unfinished {
                 run.label.clear();
             }
-            if let Some(file) = run.id.and_then(|id| runs.duplicate_label(id, &run.path)) {
-                run.label.insert_str(0, &format!("{file} · "));
+            if let Some(file) = run.id.and_then(|id| runs.duplicate_prefix(id, &run.path)) {
+                run.label.insert_str(0, &file);
             }
         }
         let open = live.as_ref();

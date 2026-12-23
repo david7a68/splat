@@ -62,7 +62,7 @@ pub(super) fn lines(root: &SplatRoot, table: Table) -> Vec<RowLine> {
     }
 }
 
-fn toggle(root: &mut SplatRoot, key: &str) {
+fn toggle(root: &mut SplatRoot, key: &str, field: &'static str) {
     let page = &mut root.app.encounters;
     page.toggle_row(key);
     let state = &mut root.pages.encounters;
@@ -72,7 +72,7 @@ fn toggle(root: &mut SplatRoot, key: &str) {
         return;
     }
     if page.open.expanded.is_some() {
-        state.focus = Some((key.to_owned(), "name"));
+        state.focus = Some((key.to_owned(), field));
     }
     state.reveal = Some(key.to_owned());
 }
@@ -81,7 +81,7 @@ fn toggle(root: &mut SplatRoot, key: &str) {
 pub(super) fn open(root: &mut SplatRoot, key: &str) {
     root.app.encounters.pane = NarrowPane::Roster;
     root.app.encounters.open.expanded = None;
-    toggle(root, key);
+    toggle(root, key, "review");
 }
 
 fn facts(parts: &[Fact], more: bool) -> Div {
@@ -120,7 +120,7 @@ pub(super) fn row(
     let id = |part: &str| name_id(format!("roster-{part}:{key}"));
     let press = |cx: &mut Context<SplatRoot>| {
         let key = key.clone();
-        super::press(cx, move |root| toggle(root, &key))
+        super::press(cx, move |root| toggle(root, &key, "name"))
     };
     let open = root.app.encounters.open.expanded.as_deref() == Some(key.as_str());
     let needs_cr = line.needs_cr && table == Table::Roster;
@@ -364,7 +364,15 @@ fn form(
     let mut column = kit::v_flex().gap(XS).pb(S);
     let mut common = kit::wrapping_row().gap(S).items_start();
     let mut more = kit::v_flex().gap(XS);
-    if table == Table::Roster {
+    let values = match &now.values {
+        Ok(values) => values,
+        Err(error) => {
+            let repair = "Repair it in Library → Campaign only.";
+            return column.child(wrong(format!("{error} {repair}")));
+        }
+    };
+    let changed = values.side.as_deref();
+    if table == Table::Roster && changed.is_none() {
         let side = side_choice(
             root,
             (format!("roster-side:{key}"), key, "side", "Side"),
@@ -372,14 +380,6 @@ fn form(
             |page, key, side| page.set_side(key, side),
             cx,
         );
-        let group = row.initiative_group();
-        let group = kit::TextField::new(name_id(format!("roster-group:{key}")), group.to_owned())
-            .name("Initiative group (optional)")
-            .placeholder("Optional")
-            .width(LABEL_WIDTH)
-            .on_change(on_row(key, cx, |page, key, words| {
-                page.set_initiative_group(key, words);
-            }));
         common = common.child(
             kit::v_flex()
                 .child(inline("Side", side))
@@ -391,19 +391,7 @@ fn form(
                     cx,
                 )),
         );
-        more = more.child(labelled("Initiative group", group));
-    }
-    let values = match &now.values {
-        Ok(values) => values,
-        Err(error) => {
-            let repair = "Repair it in Library → Campaign only.";
-            return column
-                .child(common)
-                .child(wrong(format!("{error} {repair}")));
-        }
-    };
-    let changed = values.side.as_deref();
-    if changed.is_some() || table != Table::Roster {
+    } else {
         let side = changed.unwrap_or(&now.base.side);
         let ids = format!("changes-side:{key}");
         let choice = side_choice(
@@ -433,6 +421,18 @@ fn form(
                 .children(hostile),
         );
     }
+    if table == Table::Roster {
+        let group = row.extra.get("initiative_group");
+        let group = group.and_then(|group| group.as_str()).unwrap_or_default();
+        let group = kit::TextField::new(name_id(format!("roster-group:{key}")), group.to_owned())
+            .name("Initiative group (optional)")
+            .placeholder("Optional")
+            .width(LABEL_WIDTH)
+            .on_change(on_row(key, cx, |page, key, words| {
+                page.set_initiative_group(key, words);
+            }));
+        more = more.child(labelled("Initiative group", group));
+    }
     let typed = page.typed(key, "name").map(str::to_owned);
     let name = typed
         .clone()
@@ -446,7 +446,7 @@ fn form(
             "Display name",
             name,
             hint,
-            focus == Some("name"),
+            matches!(focus, Some("name" | "review")),
             rename,
         ))
         .children(typed.map(|_| {
@@ -483,29 +483,25 @@ fn form(
         let note = (!words.trim().is_empty()).then(|| words.to_owned());
         page.change(key, |values| values.note = note);
     });
-    more = more.child(text_row(
-        id("Note"),
-        "Note",
-        note,
-        hint.into(),
-        false,
-        write,
-    ));
+    let note_id = id("Note");
+    more = more.child(text_row(note_id, "Note", note, hint.into(), false, write));
     let unfinished = page.row_unfinished(key) || line.fault.is_some();
-    let loot = loot::list(root, key, &line.name, false, window, cx);
-    let loot = div().max_w(FORM_WIDTH + px(160.0)).pt(S).child(loot);
     // Show the row can target the same form after the DM folded an unfinished value.
     let shown = window.use_keyed_state(id("show-more"), cx, move |_, _| unfinished);
-    if focus.is_some() && unfinished {
+    if matches!(focus, Some("review" | "effect")) {
         shown.update(cx, |open, _| *open = true);
     }
-    let extra = kit::Section::new(id("more"), "More changes", *shown.read(cx)).on_toggle(
-        move |to, window, cx| {
+    let expanded = *shown.read(cx);
+    if expanded {
+        let loot = loot::list(root, key, &line.name, false, window, cx);
+        more = more.child(div().max_w(FORM_WIDTH + px(160.0)).pt(S).child(loot));
+    }
+    let extra =
+        kit::Section::new(id("more"), "More changes", expanded).on_toggle(move |to, window, cx| {
             shown.update(cx, |open, _| *open = *to);
             window.refresh();
-        },
-    );
-    column.child(common).child(extra.child(more.child(loot)))
+        });
+    column.child(common).child(extra.child(more))
 }
 
 fn text_row(
@@ -570,10 +566,10 @@ fn stat_row(
         .width(px(86.0))
         .density(Density::Read)
         .on_select(choose);
-    let mut line = if stat.key == "max_hp" {
-        inline(stat.label, menu)
+    let (mut line, indent) = if stat.key == "max_hp" {
+        (inline(stat.label, menu), px(0.))
     } else {
-        labelled(stat.label, menu)
+        (labelled(stat.label, menu), LABEL_WIDTH + S)
     };
     if how == How::Same {
         let same = read(&Overrides::default());
@@ -605,11 +601,6 @@ fn stat_row(
     let below = match fault {
         Some(words) => Some(wrong(words).into_any_element()),
         None => preview.map(|words| kit::secondary_text(words).into_any_element()),
-    };
-    let indent = if stat.key == "max_hp" {
-        px(0.)
-    } else {
-        LABEL_WIDTH + S
     };
     let below = below.map(|words| div().pl(indent).child(words));
     let block = kit::v_flex().gap(XS).child(line).children(below);

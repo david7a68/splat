@@ -2208,9 +2208,10 @@ refuses when the file changed, when a saved fight uses the copy, or when the ID 
 **The details.** An encounter or a group shows its actions, its roster by side with CR, HP and AC, its text and
 its loot. Leave `XXL` (32 px) with a thin rule between tables that stand side by side. Reserve the
 edit button’s place beside Resume even when the note is gone. For two saves with one fight ID, each
-row names its own file relative to the campaign folder. A creature opens in Lookup. A group names each member that cannot join, and says `Cannot join` only
-when none can. An ended fight shows its final state, read-only. Its log and rewards open below. `Continue fight`
-or its reason shows before the log, so the DM can tell it from `Start another fight`.
+row names its own file relative to the campaign folder. A creature opens in Lookup. A group names each
+member that cannot join, and says `Cannot join` only when none can. An ended fight shows its final state,
+read-only. Its log and rewards open below. `Continue fight` or its reason shows before the log, so the DM
+can tell it from `Start another fight`.
 
 **Difficulty.** Show the rating as plain words at the end of a line that exists:
 `XP 1,050 · Moderate (up to 1,125)`. It has no icon and no colour, because a colour would be a verdict. The
@@ -2234,8 +2235,12 @@ A creature's side is one of the campaign's sides or a name that the DM types (`O
 offers `All members of Night watch are hostile to the party`. The choice holds for the whole side. A neutral
 creature keeps its row and its turn but adds no XP.
 
-**A row** shows its count, its name, then side and stats, and last its fault or its `Changed` link. Edit and the
-menu stand at the right edge. Drag a row, use the menu or press Alt+Up and Alt+Down to move it. The menu also
+**A row** shows its count, name, side and stats, then its fault or `Changed` link. Omit the usual `Enemies`
+label in the encounter roster. Edit and the menu stand at the right edge. Edit shows the display name,
+side and maximum HP below the row. Typing a name leaves the fields in place. `More changes` holds the other
+values, starting conditions, note and loot. `Show the row` opens the fold for unfinished values.
+
+Drag a row, use the menu or press Alt+Up and Alt+Down to move it. The menu also
 has Open in Lookup, Duplicate, `Make it yours` (a package creature) or `Edit creature` (the campaign's own), and
 Remove. A character with a sheet counts once and has no Duplicate. Other creatures keep their count on every
 side, including Party.
@@ -2256,10 +2261,6 @@ the same place.
 files with one ID. The last one offers to make either file a separate creature, with Undo. A creature of a
 package that the campaign does not use offers `Choose for this campaign`. Add stays a separate step. An NPC
 joins with the stat block of its creature.
-
-A roster row omits the usual Enemies label. Edit opens the count, display name, side and maximum HP
-together. `More changes` opens the other values, starting conditions, note and loot. Open the fold for
-unfinished values. Keep the form still when a name changes.
 
 A roster row keeps the last known name of a creature that is gone, and offers `Replace…`. The search there
 replaces one row or, by default, all rows with that creature, and keeps their names and starting values. A

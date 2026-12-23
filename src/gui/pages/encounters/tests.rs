@@ -158,6 +158,8 @@ fn a_draft_resumes_its_fight_and_waits_for_another() {
     other.id = uuid::Uuid::from_u128(18);
     std::fs::write(&copy, serde_json::to_vec(&other).unwrap()).unwrap();
     reload(&mut shell);
+    shell.expect_unclipped(&format!("id:edit:{}", run.display()));
+    shell.expect_no_target(&format!("id:edit:{}", copy.display()), "no note to edit");
     let [with, without] = [&run, &copy].map(|path| {
         shell
             .expect_unclipped(&format!("id:resume:{}", path.display()))
@@ -637,6 +639,40 @@ fn history_opens_a_run_in_place() {
     narrow.click("Undo change to Ready status for Goblin Crossing");
     reads_done(&mut narrow);
     assert_eq!(std::fs::read(&note).unwrap(), edited,);
+
+    let run = narrow.read_app(|app| {
+        let runs = app.encounters.saved_runs();
+        runs.iter()
+            .find(|run| run.encounter == "Goblin Crossing")
+            .unwrap()
+            .target()
+    });
+    let id = run.id.unwrap();
+    let copies = ["", " (sync conflict)"]
+        .map(|suffix| run.path.with_file_name(format!("{id}{suffix}.json")));
+    std::fs::rename(run.path, &copies[0]).unwrap();
+    std::fs::copy(&copies[0], &copies[1]).unwrap();
+    reload(&mut narrow);
+    narrow.type_in(
+        "Search encounters, groups and fights by name",
+        "Goblin Crossing",
+    );
+    narrow.click_starting("History ");
+    narrow.capture("encounter-history__06-two-saves__960x640");
+    for file in copies {
+        let short = file
+            .strip_prefix(&narrow.campaign().path)
+            .unwrap()
+            .display()
+            .to_string();
+        let line = narrow
+            .text_bounds(|words| words.contains(&short))
+            .expect("the whole file name");
+        assert!(
+            line.size.height > px(20.),
+            "the file name must wrap: {line:?}"
+        );
+    }
 }
 
 fn shown(shell: &mut Shell, words: &str) -> bool {
@@ -1516,7 +1552,6 @@ fn a_rows_changes_are_edited_in_its_form() {
     let side = shell.read_app(|app| app.encounters.row(&key).unwrap().side.clone());
     assert_eq!(side, "night watch");
     shell.click("More changes");
-    shell.type_in("Initiative group (optional)", "A");
     shell.click_starting("id:changes-how:AC:");
     shell.click(Query::menu("Add"));
     assert_eq!(
@@ -1569,7 +1604,6 @@ fn a_rows_changes_are_edited_in_its_form() {
     assert!(shell.read(|root| root.app.encounters.encounter_dirty()));
     shell.click("Done with changes");
     shell.expect_no_target("Done with changes", "Done closes the form");
-    assert!(shell.shows_text("Initiative\u{a0}A"));
     shell.click(&change);
     shell.type_text("Captain Rook");
     assert!(shell.shows_text("Changes for Captain Rook"));
@@ -1627,10 +1661,37 @@ fn a_members_changes_and_its_replacement() {
         Some(false),
         "the group and member share one side"
     );
+    shell.click(&format!("id:changes-side:{key}"));
+    shell.click(Query::menu("Enemies"));
     shell.click("Done with changes");
     assert!(!shell.has_target("Maximum HP: how it changes"));
     shell.click("Save group");
     shell.click("id:group-back");
+    shell.type_in("New encounter", "Night shift");
+    shell.click_through(&["id:participant-groups", "Add Rival Team"]);
+    let captain = shell
+        .roster_lines()
+        .into_iter()
+        .find(|line| line.name == "Rival Captain")
+        .unwrap();
+    shell.click(&format!("id:roster-edit:{}", captain.key));
+    shell.expect_no_target(
+        &format!("id:roster-side:{}", captain.key),
+        "an override owns the side",
+    );
+    shell.click(&format!("id:changes-side:{}", captain.key));
+    shell.click(Query::menu("Party"));
+    shell.click("id:encounter-start");
+    shell.read_run(|run| {
+        let member = run
+            .state()
+            .participants
+            .iter()
+            .find(|p| p.row_key() == captain.key)
+            .unwrap();
+        assert_eq!(member.side, "party");
+    });
+    ready(&mut shell);
     open_group(&mut shell, "Lost");
     assert!(shell.has_text(|words| words.contains("Maximum HP would become")));
     shell.target_starting("id:roster-change:");
@@ -2793,7 +2854,7 @@ fn editor_layout(name: &str, roster: Roster) {
             shell.expect_unclipped(search);
             shell.expect_no_target("Clear creature search", "Lookup left creature search empty");
             assert_eq!(shell.whole_rows("add:"), plain.adds);
-            shell.replace_in("Encounter name", "Grey Keep siege");
+            assert!(!shell.encounter_dirty(), "start with a clean note");
         }
         let key = match roster {
             Roster::Encounter => "actor_cultist_1".to_owned(),
@@ -2817,6 +2878,28 @@ fn editor_layout(name: &str, roster: Roster) {
             before,
             "typing moved the field"
         );
+        let next = match roster {
+            Roster::Encounter => "actor_cultist_2".to_owned(),
+            Roster::Group => shell.member_key(1),
+        };
+        shell.expect_unclipped(&format!("id:roster-edit:{next}"));
+        if roster == Roster::Encounter {
+            shell.replace_in("Encounter name", "Grey Keep siege");
+            shell.click("Display name");
+            shell.settle();
+            if shell.size().width == px(960.) && shell.size().height == px(640.) {
+                let title = shell.expect_unclipped("Encounter name");
+                let shot = shell.screenshot();
+                let scale = shot.width() as f32 / f32::from(shell.size().width);
+                let pixel = |v| (f32::from(v) * scale) as u32;
+                let y = pixel(title.bottom() - px(4.));
+                let mut line = pixel(title.left() + px(8.))..pixel(title.right() - px(8.));
+                assert!(
+                    line.any(|x| shot.get_pixel(x, y)[0] > 160),
+                    "the tails of g, p and y are cut off"
+                );
+            }
+        }
         shell.capture_layout(&format!("{name}-row"));
         shell.click("More changes");
         shell.expect_bounds("Other effect", "the fold reveals the other fields");
@@ -3009,6 +3092,15 @@ fn unfinished_roster_numbers_wait_for_correction() {
     shell.press("ctrl-a ctrl-c");
     shell.expect_clipboard("7-", "reopen keeps starting HP");
     shell.type_text("7");
+    shell.click("More changes");
+    shell.click_starting("id:changes-how:Maximum HP:");
+    shell.click(Query::menu("Set to"));
+    shell.replace_in("Maximum HP: value", "5");
+    shell.expect_contains("starting HP 7 is above the changed maximum of 5");
+    shell.click("Show the row");
+    shell.expect_unclipped(hp);
+    shell.click_starting("id:changes-how:Maximum HP:");
+    shell.click(Query::menu("Same"));
     shell.click("id:roster-value:temporary_hp:actor_cultist_2");
     shell.replace_in(temp, "3-");
     shell.click_through(&["More changes", "Show the row"]);
