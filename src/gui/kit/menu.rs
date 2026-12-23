@@ -43,6 +43,7 @@ pub(super) struct OpenPopup {
     drawn: bool,
     first_stop: bool,
     stand_in: Option<super::layer::Anchor>,
+    writing: Option<(FocusHandle, super::OnAct)>,
 }
 
 fn state<'a>(window: &Window, cx: &'a mut App) -> &'a mut OpenPopup {
@@ -66,11 +67,21 @@ pub fn begin_frame(window: &mut Window, cx: &mut App) {
     popup.drawn = false;
     popup.outside.clear();
     popup.triggers.clear();
+    popup.writing = None;
     if std::mem::take(&mut popup.first_stop)
         && let Some(frame) = popup.frame_focus.clone()
         && frame.is_focused(window)
     {
         step_in(&frame, true, window, cx);
+    }
+}
+
+/// The field of the open layer that has the keyboard. A press outside closes the layer before the
+/// field can say that the DM left it, so the layer says it.
+pub(super) fn writes_in(field: &FocusHandle, left: super::OnAct, window: &Window, cx: &mut App) {
+    let popup = state(window, cx);
+    if popup.open.is_some() {
+        popup.writing = Some((field.clone(), left));
     }
 }
 
@@ -109,8 +120,13 @@ pub fn press_outside(
     let switch = button == gpui::MouseButton::Left
         && popup.open.is_some()
         && popup.triggers.iter().any(|hit| hit.is_hovered(window));
+    let writing = state(window, cx).writing.take();
+    let writing = writing.filter(|(field, _)| field.is_focused(window));
     for (_, dismiss) in std::mem::take(&mut state(window, cx).outside) {
         dismiss(window, cx);
+    }
+    if let Some((_, left)) = writing {
+        window.defer(cx, move |window, cx| left(window, cx));
     }
     window.refresh();
     !switch

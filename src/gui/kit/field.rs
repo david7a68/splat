@@ -308,6 +308,7 @@ impl RenderOnce for TextField {
             .clone()
             .unwrap_or_else(|| self.state(window, cx));
         let (value, set) = (self.value, self.set);
+        let left = set.on_blur.clone();
         state.update(cx, |state, cx| {
             state.on_blur = set.on_blur;
             state.on_change = set.on_change;
@@ -328,6 +329,9 @@ impl RenderOnce for TextField {
         }
         let keyboard = keyboard(&self.id, &input, window, cx);
         let focused = keyboard.is_focused(window);
+        if let Some(left) = left.filter(|_| focused) {
+            super::menu::writes_in(&keyboard, left, window, cx);
+        }
         #[cfg(test)]
         if focused {
             FOCUSED_INPUT.with(|kept| *kept.borrow_mut() = Some(input.clone()));

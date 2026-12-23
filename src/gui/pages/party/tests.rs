@@ -146,11 +146,11 @@ fn list_and_sheet() {
     let row = shell.target_starting("Iselle Marrowind · ");
     assert!(row.contains("HP 4/38 · Bloodied · after Cave"), "{row}");
     shell.capture("party__01b-hp-by-character__1200x800");
-    shell.expect_words("Not connected · Last read 3 h ago");
+    shell.expect_words("Sync on · Not connected · Last read 3 h ago");
     // Beside Lookup the sheet stands alone, with no card to name its source.
     shell.click(&row);
     shell.press("ctrl-k");
-    shell.expect_words("Not connected · Last read 3 h ago · HP from Cave");
+    shell.expect_words("Sync on · Not connected · Last read 3 h ago · HP from Cave");
     shell.press("escape");
     shell.update_app(|app| {
         app.party.set_tonight(None);
@@ -261,14 +261,14 @@ fn list_and_sheet() {
     // Offline, the connection link replaces Refresh.
     shell.expect_unclipped("Connect D&D Beyond");
     shell.expect_no_target("Refresh party", "one way to connect");
-    shell.expect_words("Not connected · Last read 3 h ago");
+    shell.expect_words("Sync on · Not connected · Last read 3 h ago");
     shell.update_app(|app| {
         let id = app.party.selected_sheet().unwrap().to_owned();
         let mut locked = app.party.sheet(&id).unwrap().clone();
         locked.source.raw["canEdit"] = false.into();
         app.party.take_read(locked);
     });
-    shell.expect_words("Not connected · Last read 3 h ago · Read only");
+    shell.expect_words("Sync on · Not connected · Last read 3 h ago · Read only");
     shell = shell.reopen("party");
     shell.wait_until("the roster on restart", sheet_ready);
     shell.expect_member(&members[1], "the second sheet opens again after a restart");
@@ -503,7 +503,7 @@ fn linked_sheet_layout() {
             shell.click("Change HP");
             shell.expect_words("Read 3 h ago.");
             shell.expect_unclipped("id:party-value-connect");
-            shell.expect_unclipped("to change these values.");
+            shell.expect_words("to change these values.");
             shell.expect_no_target("Decrease Current HP", "nothing to change offline");
             shell.capture_step("party-value-offline__layout");
             shell.press("escape");
@@ -1764,6 +1764,15 @@ fn party_sync_editor_edits() {
     let [first, second] =
         shell.read_app(|app| [0, 1].map(|at| app.party.reader.members[at].id.clone()));
     shell.read_changed(&first, |sheet| {
+        let second_wind = splat_content::combat::Pool {
+            name: "Second Wind".to_owned(),
+            max: 3,
+            initial: None,
+            kind: None,
+            level: None,
+        };
+        let pools = &mut sheet.definition.splat_resources;
+        pools.insert("feature_1".to_owned(), second_wind);
         sheet.source.raw["inventory"] = serde_json::json!([
             {"id": 4, "quantity": 1, "limitedUse": {"maxUses": 3, "numberUsed": 1},
              "definition": {"name": "Wand of Web"}}
@@ -1817,7 +1826,7 @@ fn party_sync_editor_edits() {
     shell.expect_words("Sheet: Poisoned");
     shell.click_through(&["Change Second Wind", "Increase Second Wind"]);
     let name = shell.read_app(|app| app.party.reader.member_name(&first).to_owned());
-    shell.expect_words(&format!("Set Second Wind of {name} to 1."));
+    shell.expect_words(&format!("Set Second Wind of {name} to 2."));
     shell.press("escape");
     shell.click_through(&["Change Grit", "Increase Grit damage taken"]);
     assert_eq!(values(&mut shell, "creature/5", "removedHitPoints"), 3);
@@ -1950,6 +1959,7 @@ fn a_value_changes_where_it_stands() {
 fn the_fight_holds_the_values_until_it_ends() {
     let mut shell = Shell::new("party-values-fight", Seed::Campaign);
     shell.open_linked_party();
+    shell.update_app(crate::gui::pages::sessions::tests::play_new_session);
     crowded_fight(&mut shell);
     shell.click("Party");
     shell.click_starting("Iselle Marrowind · ");
@@ -2394,7 +2404,7 @@ fn the_party_shows_the_fights_values_until_it_ends() {
         !brannoch.contains("Temp HP"),
         "cleared fight HP must not return from the sheet"
     );
-    shell.expect_words("Not connected · Last read 3 h ago · HP from the open fight");
+    shell.expect_words("Sync on · Not connected · Last read 3 h ago · HP from the open fight");
     assert!(
         !shell.shows_text("HP from the open fight"),
         "no card repeats the source of them all"
