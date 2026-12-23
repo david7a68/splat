@@ -1861,7 +1861,10 @@ Keys act on the title: arrows move the card, Shift+arrows move it five steps, Ct
 card, A draws an arrow, Delete removes the card and Shift+F10 opens its menu. A held arrow key previews the move
 and its release saves it. The card menu has **Copy note** (the full Markdown with unsaved edits), **Copy note
 file**, **Copy note link** and **Remove from canvas**. To remove a card removes its arrows and keeps the note.
-Focus then goes to the nearest card or **Add note**.
+Clear the selection and give the keyboard to the board. A second Delete does nothing. Name the card and
+count its arrows in the result. Each removal has its own Undo. Escape on the title and a click on empty
+space also clear the selection. After a rename, a change of Place or closing Overview, return the keyboard
+to the visible title or to the board.
 
 A card whose file is gone says `Check the note path` with **Reconnect**. When a moved note has the same ID,
 write its name in that search and wait for the DM to choose. Never find a card by its title alone: two files can

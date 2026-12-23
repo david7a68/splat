@@ -2,7 +2,7 @@
 use crate::canvas::Board;
 use crate::fixtures::Seed;
 use crate::gui::harness::{MouseInput, Shell, layout, pointer};
-use crate::gui::kit::probe::{Query, whole_targets, whole_targets_where};
+use crate::gui::kit::probe::{self, Query, whole_targets, whole_targets_where};
 use crate::gui::pages::sessions::tests::{
     new_session, new_session_on_page, note_words, session_file,
 };
@@ -492,10 +492,45 @@ fn cards_and_arrows_by_key_and_menu() {
         shell.press(keys);
         let removed = board(&mut shell);
         assert!(removed.card("mara").is_none() && removed.edges().is_empty());
-        assert_eq!(selected(&mut shell).as_deref(), Some("reach"));
+        shell.press("delete");
+        assert!(
+            selected(&mut shell).is_none()
+                && board(&mut shell).card("reach").is_some()
+                && probe::focused().is_some_and(|(at, _)| Some(at) == probe::find("Canvas area")),
+            "a second Delete leaves the board unselected and the next card safe"
+        );
         assert_eq!(read(&mut shell, MARA), note);
+        if keys == "delete" {
+            shell.capture("world-canvas__removed__1200x800");
+        }
+        shell.click("Card Fallow Reach");
+        shell.press("delete ctrl-z");
+        assert!(
+            board(&mut shell).card("reach").is_some() && board(&mut shell).card("mara").is_none(),
+            "the first Undo brings back only the second card"
+        );
         shell.press("ctrl-z");
-        assert_eq!(read(&mut shell, BOARD), original);
+        assert_eq!(
+            read(&mut shell, BOARD),
+            original,
+            "both cards and labelled arrows return"
+        );
+        if keys == "delete" {
+            shell.capture("world-canvas__restored__1200x800");
+        }
+    }
+    for blank in [true, false] {
+        shell.click("Card Mara Venn");
+        if blank {
+            let gap = shell.expect_unclipped("Card Mara Venn").origin + point(px(286.), px(0.));
+            shell.click_at(gap);
+        } else {
+            shell.press("escape");
+        }
+        assert!(
+            selected(&mut shell).is_none(),
+            "clear the selection, blank click = {blank}"
+        );
     }
     shell.click("Card Mara Venn");
     for (link, id) in [

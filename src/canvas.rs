@@ -263,6 +263,20 @@ impl Layout {
     }
 }
 
+/// Only the objects removed, with their places in the stacking order.
+pub struct Removed {
+    node: (usize, Value),
+    arrows: Vec<(usize, Value)>,
+    /// Only the first edit of a file with different formatting needs its source.
+    original: Option<Vec<u8>>,
+}
+
+impl Removed {
+    pub fn arrow_count(&self) -> usize {
+        self.arrows.len()
+    }
+}
+
 pub struct Wrote {
     pub act: Arc<FileAct>,
     pub words: String,
@@ -447,17 +461,38 @@ impl Board {
         verb: (&str, &str),
         object: &str,
     ) -> Result<(), String> {
-        let bytes = layout.document.text()?.into_bytes();
+        let act = self.install(before, layout, None)?;
+        self.record(act, verb, object);
+        Ok(())
+    }
+
+    fn install(
+        &mut self,
+        before: Option<Vec<u8>>,
+        layout: Layout,
+        original: Option<&[u8]>,
+    ) -> Result<FileAct, String> {
+        let mut bytes = layout.document.text()?.into_bytes();
+        if let Some(original) = original
+            && Layout::read(&self.name, original)?
+                .document
+                .text()?
+                .as_bytes()
+                == bytes
+        {
+            bytes = original.to_vec();
+        }
         let after = Some(bytes.clone());
         let act = FileAct::write(vec![Change {
             path: self.path.clone(),
             before,
             after,
         }])?;
-        self.record(act, verb, object);
+        self.receipt = Receipt::watch(&self.path);
+        self.wrote = None;
         self.layout = Revised::new(layout);
         self.bytes = bytes;
-        Ok(())
+        Ok(act)
     }
 
     fn change(
@@ -515,14 +550,59 @@ impl Board {
         })
     }
 
-    pub fn remove_card(&mut self, id: &str) -> Result<(), String> {
+    pub fn remove_card(&mut self, id: &str) -> Result<Removed, String> {
         self.require(id)?;
-        self.change(("Removed", "remove"), "card", |document| {
-            document.nodes.retain(|node| node["id"] != id);
-            document
-                .edges
-                .retain(|edge| edge["fromNode"] != id && edge["toNode"] != id);
+        let mut document = self.layout.document.clone();
+        let at = document
+            .nodes
+            .iter()
+            .position(|node| node["id"] == id)
+            .expect("a drawn card");
+        let node = (at, document.nodes.remove(at));
+        let mut arrows = Vec::new();
+        document.edges = document
+            .edges
+            .into_iter()
+            .enumerate()
+            .filter_map(|(at, edge)| {
+                if edge["fromNode"] == id || edge["toNode"] == id {
+                    arrows.push((at, edge));
+                    None
+                } else {
+                    Some(edge)
+                }
+            })
+            .collect();
+        let original =
+            (self.layout.document.text()?.as_bytes() != self.bytes).then(|| self.bytes.clone());
+        self.install(Some(self.bytes.clone()), Layout::of(document)?, None)?;
+        Ok(Removed {
+            node,
+            arrows,
+            original,
         })
+    }
+
+    pub fn restore(&mut self, removed: &Removed) -> Result<(), String> {
+        let mut document = self.layout.document.clone();
+        let (at, node) = &removed.node;
+        document
+            .nodes
+            .insert((*at).min(document.nodes.len()), node.clone());
+        let mut kept = document.edges.into_iter();
+        let mut edges = Vec::new();
+        for (at, edge) in &removed.arrows {
+            edges.extend(kept.by_ref().take(at.saturating_sub(edges.len())));
+            edges.push(edge.clone());
+        }
+        edges.extend(kept);
+        document.edges = edges;
+        self.install(
+            Some(self.bytes.clone()),
+            Layout::of(document)?,
+            removed.original.as_deref(),
+        )?;
+        Ok(())
     }
 
     pub fn connect(&mut self, from: &str, to: &str, label: &str) -> Result<(), String> {
