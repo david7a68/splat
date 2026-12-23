@@ -20,10 +20,11 @@ pub(super) struct Press(pub AppKey);
 
 kit::key_table::actions! {
     pub(crate) AppKey, APP_KEYS {
-        Keys [Chord::Plain("f1")] => "Show or hide these keys",
+        Keys [Chord::Plain("f1"), Chord::Ctrl("/")] => "Show or hide these keys",
         Lookup [Chord::Ctrl("k")] =>
             "Search in Lookup, from every place. Escape closes the panel. \
              In a note, link selected words or change a link",
+        QuickOpen [Chord::Ctrl("p"), Chord::Ctrl("o")] => "Search in Lookup, also from a note",
         Notes [Chord::Ctrl("j")] =>
             "Open or close Notes. On Session, go to What happened in the current session. Alt+Left goes back",
         StopRecording [Chord::CtrlShift("r")] => "Stop recording without leaving this page",
@@ -39,10 +40,12 @@ kit::key_table::actions! {
             "Move to the next pane and restore focus",
         PreviousPane [Chord::Shift("f6")] => "Move to the previous pane and restore focus",
         NextTab [Chord::Ctrl("tab")] =>
-            "Go to the next tab in this pane",
+            "Go to the next tab in this pane, or on the page",
         PreviousTab [Chord::CtrlShift("tab")] => "Go to the previous tab",
         Escape [Chord::Plain("escape")] =>
             "Close the menu or dialog. Leave the active edit before closing a side panel",
+        ClosePanel [Chord::Ctrl("w")] => "Close the open side panel",
+        Reload [Chord::Plain("f5")] => "Read the files from disk again",
         Undo [Chord::Ctrl("z")] => "Undo typing, a fight step or the last action",
         Redo [Chord::CtrlShift("z")] => "Redo the last step taken back",
         Settings [Chord::Ctrl(",")] => "Open Settings",
@@ -53,7 +56,7 @@ kit::key_table::actions! {
 }
 
 const NEW: KeyRow<()> = KeyRow::new((), &[kit::new_key::CHORD], "Press New");
-const SOURCE: KeyRow<()> = KeyRow::new((), &[Chord::Ctrl("e")], "Switch between Read and Source");
+const SOURCE: KeyRow<()> = KeyRow::new((), &[Chord::Ctrl("e")], "Switch between Read and Markdown");
 
 /// The pages in the rail's order. Ctrl+digit and Alt+digit are the DM screen's and the run's.
 pub(crate) const PAGE_KEYS: &[KeyRow<Page>] = &[
@@ -257,6 +260,19 @@ pub(super) fn step_tab(forward: bool, window: &mut Window, cx: &mut App) {
     }
 }
 
+/// With the keyboard on the page and off its tabs, the key steps the first row of tabs of the page.
+fn step_page_tab(root: &SplatRoot, forward: bool, window: &mut Window, cx: &mut App) {
+    let on_page = root.app.page != Page::Screen && root.focus.contains_focused(window, cx);
+    if !on_page || kit::layer::raised_drawn(window, cx) {
+        return step_tab(forward, window, cx);
+    }
+    if !kit::tabs::step(forward, window, cx)
+        && !kit::tabs::step_first(&root.focus, forward, window, cx)
+    {
+        cx.propagate();
+    }
+}
+
 pub(super) fn step_pane(forward: bool, home: &FocusHandle, window: &mut Window, cx: &mut App) {
     kit::pane_step::step(forward, home, window, cx);
     window.refresh();
@@ -266,6 +282,12 @@ fn press(root: &mut SplatRoot, key: AppKey, window: &mut Window, cx: &mut Contex
     match key {
         AppKey::Keys => toggle(root, window, cx),
         AppKey::Notes => root.notes_key(window, cx),
+        AppKey::QuickOpen => root.lookup_key(window, cx),
+        AppKey::ClosePanel => root.close_panel_key(window, cx),
+        AppKey::Reload if !root.modal_open(window, cx) => {
+            pages::settings::reload_key(root);
+            cx.notify();
+        }
         AppKey::Rolls => live_rolls::toggle(root, false, window, cx),
         AppKey::Trackers => root.trackers_key(window, cx),
         AppKey::StopRecording if root.app.sessions.recording() => {
@@ -274,8 +296,8 @@ fn press(root: &mut SplatRoot, key: AppKey, window: &mut Window, cx: &mut Contex
         }
         AppKey::NextPane => step_pane(true, &root.focus, window, cx),
         AppKey::PreviousPane => step_pane(false, &root.focus, window, cx),
-        AppKey::NextTab => step_tab(true, window, cx),
-        AppKey::PreviousTab => step_tab(false, window, cx),
+        AppKey::NextTab => step_page_tab(root, true, window, cx),
+        AppKey::PreviousTab => step_page_tab(root, false, window, cx),
         AppKey::FullScreen => window.toggle_fullscreen(),
         AppKey::Quit
             if root.app.close_state == CloseState::Open && root.should_close(window, cx) =>

@@ -4141,7 +4141,7 @@ fn find_reads_the_title_and_the_values_of_a_note() {
         for words in [
             "Captain Pell",
             "NPC",
-            "alive",
+            "Alive",
             "watch captain",
             "Emberfall Watch",
         ] {

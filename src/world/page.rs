@@ -1504,7 +1504,7 @@ fn list_row(index: &ContentIndex, position: usize) -> ListRow {
     let file = entry.path.rsplit('/').next().unwrap_or(&entry.path);
     let duplicate = index.duplicate_world.contains_key(&entry.path);
     let name = if duplicate { file } else { &entry.name }.to_owned();
-    let status = world::status(entry);
+    let status = &*world::status_words(entry);
     if let Some(fault) = index.note_faults().of_note(position) {
         let words = format!("{} {fault}", icons::WARN);
         return ListRow {

@@ -704,7 +704,7 @@ fn notebook_layout() {
             let events = shell.expect_unclipped("Events").center().y;
             let last = shell.expect_unclipped("id:last-time-link").center().y;
             assert_eq!(last, events, "Last time shares the line of Events");
-            let toggle = shell.expect_unclipped("Source");
+            let toggle = shell.expect_unclipped("Markdown");
             shell.click("id:session-source");
             assert_eq!(shell.expect_unclipped("Formatted"), toggle);
             shell.click("id:session-source");

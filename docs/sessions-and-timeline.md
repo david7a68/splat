@@ -198,14 +198,14 @@ that has the keyboard. Press **Ctrl+E** again to return to formatted text.
 In the Notes panel or a section tile, this changes only the part of the note
 that the editor shows. You keep your place, selection and Undo history.
 Folded sections stay folded. Other editors keep their own view.
-On the Session page you can also select **Source** or **Formatted** below the draft.
+On the Session page you can also select **Markdown** or **Formatted** below the draft.
 
 **Ctrl+C** copies the selected words. Splat can also paste their formatting
 when the clipboard keeps it. **Ctrl+Shift+V** pastes plain text. **Ctrl+X**
 cuts the Markdown so you can move a sentence with its links. To keep a
 link or a style, select the whole link label or all the styled words.
 Hidden comments stay in the note. To copy the Markdown as text, switch to
-**Source** first.
+**Markdown** first.
 
 Drag an image or a Library or Lookup entry into the note. The caret shows
 where to drop it. A drop keeps selected words. A paste replaces them.
@@ -246,7 +246,7 @@ takes you back to **Find**. One **Ctrl+Z** in the note undoes the replacement.
 Deleting a whole bold or italic phrase also removes its formatting marks.
 Splat skips a replacement that would split a table cell or break a link.
 In Formatted, Replace leaves link destinations alone, even if you select
-the whole note. To change a destination, switch to **Source**.
+the whole note. To change a destination, switch to **Markdown**.
 
 Click a task box to tick it. Click a table cell to edit it in place.
 
@@ -273,7 +273,7 @@ look under **In a note** for these shortcuts.
 
 Press **Ctrl+B** or **Ctrl+I** again to remove that style. With no selection
 in formatted text, press the key and type. All words have the style until
-you press the key again, press **Enter** or move the caret. In **Source**,
+you press the key again, press **Enter** or move the caret. In **Markdown**,
 the keys insert the Markdown marks immediately.
 
 Type `*`, `_`, `` ` ``, `~`, `(`, `[` or `"` over selected words to put the

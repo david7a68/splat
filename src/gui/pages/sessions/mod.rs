@@ -449,6 +449,7 @@ fn notes_view(
         let content = if sessions.gv_none_yet() {
             let button = kit::Button::primary("session-empty-new", "New session")
                 .opens_form()
+                .hint(kit::new_key::hint("New session"))
                 .on_click(kit::clicked(cx, new_item));
             super::page_empty(
                 crate::Page::Sessions,

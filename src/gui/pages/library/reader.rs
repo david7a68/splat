@@ -136,11 +136,7 @@ fn tool(
 }
 
 fn modes(library: &Library, cx: &mut Context<SplatRoot>) -> (kit::Segmented, [&'static str; 2]) {
-    let source = match library.editable() {
-        true => "Edit Markdown",
-        false => "Source",
-    };
-    let labels = ["Read", source];
+    let labels = ["Read", "Markdown"];
     let mode = kit::Segmented::new("library-mode", labels, usize::from(library.source)).on_select(
         kit::on_edit(cx, |root, at: &usize| {
             root.app.library.set_source(*at == 1);
@@ -163,7 +159,7 @@ fn toolbar(
         let target = acts::target(note);
         for offer in acts::offers(root, at) {
             let act = offer.act;
-            // `Read` and `Edit Markdown` stand before the tools.
+            // `Read` and `Markdown` stand before the tools.
             if act == Act::Edit {
                 continue;
             }
@@ -472,7 +468,7 @@ fn head(
         && library.parsed().is_some_and(|parsed| parsed.empty_actions);
     let actions = actions.then_some(match library.source {
         true => "No actions yet. Add attacks under Actions.",
-        false => "No actions yet. Choose Edit Markdown and add attacks under Actions.",
+        false => "No actions yet. Choose Markdown and add attacks under Actions.",
     });
     kit::v_flex()
         .w_full()

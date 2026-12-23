@@ -214,6 +214,12 @@ pub(crate) fn render_account(
         .into_any_element()
 }
 
+/// The drafts on the pages go to their file first: they can hold the campaign.
+pub(crate) fn reload_key(root: &mut SplatRoot) {
+    root.can_leave_campaign();
+    reload(root);
+}
+
 fn reload(root: &mut SplatRoot) {
     let list_held = root.app.reload_from_disk();
     archives::rescan(root);
@@ -250,11 +256,8 @@ fn this_computer(root: &SplatRoot, cx: &Context<SplatRoot>) -> Div {
     let reload = kit::Button::secondary("settings-reload", "Reload from disk")
         .density(Density::Read)
         .icon(crate::gui::icons::REFRESH)
-        .on_click(kit::clicked(cx, |root| {
-            // The drafts on the pages go to their file first: they can hold the campaign.
-            root.can_leave_campaign();
-            reload(root);
-        }));
+        .hint("Reload from disk (F5)")
+        .on_click(kit::clicked(cx, reload_key));
     let words = reload_words(root);
     let status = kit::help(words.clone()).id("settings-reload-status");
     kit::v_flex()

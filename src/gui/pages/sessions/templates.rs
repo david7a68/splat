@@ -223,10 +223,10 @@ fn template_editor(
     let source = if handle.is_source(cx) {
         "Formatted"
     } else {
-        "Source"
+        "Markdown"
     };
     let source = kit::Button::quiet("template-source", source)
-        .hint("Switch between Source and Formatted (Ctrl+E)")
+        .hint("Switch between Markdown and Formatted (Ctrl+E)")
         .on_click(move |_, window, cx| {
             toggle.focus(window, cx);
             toggle.toggle_source(window, cx);

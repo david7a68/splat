@@ -2071,6 +2071,7 @@ impl Reader {
                 Some(field) => {
                     let words = match field {
                         InlineField::Status if stories::is_story(item) => stories::group(item).1,
+                        InlineField::Status => super::status_words(entry),
                         _ => field.read(entry),
                     };
                     match words.trim().is_empty() {
