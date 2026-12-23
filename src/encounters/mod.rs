@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_yaml_ng::{Mapping, Value};
 use splat::content::{
     self, Entry,
-    creature_filter::{Facets, Filter, Query},
+    creature_filter::{Facets, Filter},
     links,
     list_formats::Column,
     overrides::{self, Overrides, Resolved},
