@@ -115,7 +115,7 @@ fn a_section_is_a_window_on_its_note() {
     shell.type_text("Rain at dusk.");
     let now = session_words(&mut shell);
     assert!(
-        now.contains("cut.\n\n## Later\n\nRain at dusk.\n## Open threads"),
+        now.contains("cut.\n\n## Later\n\nRain at dusk.\n\n## Open threads"),
         "{now:?}"
     );
     assert!(shows(&mut shell, "happened").contains("Rain at dusk."));
@@ -179,13 +179,13 @@ fn notes_on_the_screen_go_to_its_log_and_back() {
         shell.press("alt-1 ctrl-j");
         assert!(shell.notes_open(), "{why}");
         let waits = "The What happened tile takes words only in play, so Notes opened.";
-        assert_eq!(footer_words(shell).contains(waits), says, "{why}");
+        assert_eq!(shell.has_text(|text| text == waits), says, "{why}");
         if says {
             shell.capture("screen-notes-key__02-before-play__1920x1080");
         }
         shell.press("ctrl-j");
         assert!(!shell.notes_open(), "{why}");
-        assert!(!footer_words(shell).contains(waits), "{why}");
+        assert!(!shell.has_text(|text| text == waits), "{why}");
         shell.expect_tile_focus("party", why);
     };
     shell.click_through(&["End play", "DM screen"]);
