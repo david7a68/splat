@@ -1,20 +1,102 @@
 //! The list of events: one row each, drawn only while it is on screen.
 use super::pickers::session_words;
+use crate::design::memo::{Memo, Revision};
 use crate::gui::kit::list_place::Scroller as _;
-use crate::gui::theme::{HAIRLINE_WIDTH, PANEL_MIN_WIDTH, S, Type, TypeExt, TypeFace, colors};
+use crate::gui::theme::{Density, HAIRLINE_WIDTH, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::timeline::page::{matching_passage, row_words, short_session};
 use crate::timeline::{Event, Kind, Moment, kind_icon};
+use crate::trackers::ledger::NoticeRef;
 use gpui::{
-    AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, ScrollStrategy,
-    SharedString, StatefulInteractiveElement, Styled, StyledText, TextRun, div, prelude::*, px,
+    AnyElement, Context, ElementId, IntoElement, ListState, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
-use std::{ops::Range, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
-const ROW: Pixels = px(44.0);
-const ROW_GAP: Pixels = px(6.0);
-/// The room a row needs to show its notes beside its facts.
-const NOTES_FROM: Pixels = px(600.);
+#[derive(Default)]
+pub(super) struct Marks {
+    due: HashMap<usize, Vec<usize>>,
+    next: Option<(u64, usize)>,
+}
+
+impl Marks {
+    fn of(root: &mut SplatRoot) -> Arc<Self> {
+        let (book, trackers) = (&root.app.timeline, &root.app.trackers);
+        let key = (book.shape_revision(), trackers.revision());
+        root.pages
+            .timeline
+            .marks
+            .get_or(key, || {
+                let mut marks = Self::default();
+                if trackers.fault().is_some() {
+                    return Arc::new(marks);
+                }
+                let mut due = HashSet::new();
+                for (index, row) in trackers.due_rows.iter().enumerate() {
+                    if let NoticeRef::Day { day, .. } = &row.notice.id
+                        && let Some(at) = book.shape().day_mark_row(*day)
+                    {
+                        marks.due.entry(at).or_default().push(index);
+                        due.insert(&row.notice.key);
+                    }
+                }
+                marks.next = trackers
+                    .rules
+                    .day_marks
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, mark)| {
+                        !due.contains(&mark.key)
+                            && !trackers.state.finished_days.contains_key(&mark.key)
+                    })
+                    .filter_map(|(i, mark)| Some((trackers.next_day(mark)?, i)))
+                    .min();
+                Arc::new(marks)
+            })
+            .clone()
+    }
+
+    fn links(&self, root: &SplatRoot, at: usize, cx: &Context<SplatRoot>) -> Vec<kit::Link> {
+        let trackers = &root.app.trackers;
+        let mut links = Vec::new();
+        for &index in self.due.get(&at).into_iter().flatten() {
+            let row = &trackers.due_rows[index];
+            let notice = row.notice.id.clone();
+            let key = ElementId::Name(format!("timeline-mark-{index}").into());
+            links.push(
+                kit::link(key, format!("Due: {}", row.short))
+                    .small()
+                    .wrap()
+                    .on_click(kit::clicked(cx, move |root| {
+                        super::super::trackers::show(root, Some(notice.clone()))
+                    })),
+            );
+        }
+        if at + 1 == root.app.timeline.events().len()
+            && let Some((day, index)) = self.next
+            && let Ok(mark) = &trackers.rules.day_marks[index].def
+        {
+            let name = mark.title().to_owned();
+            links.push(
+                kit::link(
+                    "timeline-next-mark",
+                    format!("Coming up: {name}, Day {day}"),
+                )
+                .small()
+                .wrap()
+                .on_click(kit::clicked(cx, move |root| {
+                    super::super::trackers::show_upcoming(root, &name)
+                })),
+            );
+        }
+        links
+    }
+}
+
+pub(super) type KeptMarks = Memo<(Revision, Revision), Arc<Marks>>;
 
 fn view(root: &mut SplatRoot) -> Arc<Vec<usize>> {
     root.app.timeline_page.view(&root.app.timeline)
@@ -37,9 +119,22 @@ fn event_id(root: &mut SplatRoot, row: usize) -> Option<String> {
 
 pub(super) fn keys(root: &mut SplatRoot) -> kit::Keys<SplatRoot> {
     let count = view(root).len();
-    let list = &root.pages.timeline.list;
-    let page = list.page(ROW + ROW_GAP, 10);
-    let first = list.scroll().top(Some(count)).map_or(0, |(row, _)| row);
+    let (first, page) = root
+        .pages
+        .timeline
+        .column
+        .as_ref()
+        .map_or((0, 10), |(_, list)| {
+            let first = first_whole(list);
+            let bottom = list.viewport_bounds().bottom();
+            let shown = (first..count)
+                .take_while(|&row| {
+                    list.bounds_for_item(row)
+                        .is_some_and(|b| b.bottom() <= bottom)
+                })
+                .count();
+            (first, shown.max(1))
+        });
     let open = open_row(root).filter(|row| (first..first + page).contains(row));
     let start = event_id(root, open.unwrap_or(first));
     kit::Keys::new(
@@ -65,11 +160,7 @@ fn index(root: &mut SplatRoot) -> std::rc::Rc<kit::RowIndex> {
     index.of(&view, |rows| rows.iter().map(id).collect())
 }
 
-pub(crate) fn render(
-    root: &mut SplatRoot,
-    width: Pixels,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+pub(crate) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let rows = view(root);
     if rows.is_empty() {
         root.pages.timeline.last_list = None;
@@ -90,30 +181,39 @@ pub(crate) fn render(
         )
         .into_any_element();
     }
-    follow_place(root, &rows);
-    let clock = width >= PANEL_MIN_WIDTH;
+    let scroll = follow_place(root, &rows);
+    let first = first_whole(&scroll);
+    let marks = Marks::of(root);
     let keys = keys(root);
     let row_keys = keys.clone();
-    let draw = move |root: &mut SplatRoot, range: Range<usize>, _: &mut _, cx: &mut Context<_>| {
-        let rows = view(root);
-        let row = |row| {
-            Some(row_element(
-                root,
-                *rows.get(row)?,
-                (&row_keys, row),
-                clock,
-                width,
-                cx,
-            ))
-        };
-        range.filter_map(row).collect::<Vec<_>>()
+    let entity = cx.entity();
+    let draw = move |row: usize, _: &mut gpui::Window, app: &mut gpui::App| {
+        entity.update(app, |root, cx| {
+            let previous = (row != first && row > 0).then(|| rows[row - 1]);
+            row_element(root, rows[row], previous, (&row_keys, row), &marks, cx)
+        })
     };
-    let list = keys.fill("timeline-list", "Events", root, cx.processor(draw), cx);
-    div().size_full().child(list).into_any_element()
+    let list = keys.measured("timeline-list", "Events", root, &scroll, draw, cx);
+    // The first layout may have filled the viewport back from the end.
+    let follow = kit::on_prepaint(move |_, window, _| {
+        if first_whole(&scroll) != first {
+            kit::refresh_next_frame(window);
+        }
+    });
+    div()
+        .size_full()
+        .child(list)
+        .child(follow)
+        .into_any_element()
+}
+
+fn first_whole(list: &ListState) -> usize {
+    let top = list.logical_scroll_top();
+    (top.item_ix + usize::from(top.offset_in_item > XS)).min(list.item_count().saturating_sub(1))
 }
 
 /// Keep the reader's place when the events or the filters change.
-fn follow_place(root: &mut SplatRoot, rows: &[usize]) {
+fn follow_place(root: &mut SplatRoot, rows: &Arc<Vec<usize>>) -> ListState {
     let filters = root.app.timeline_page.filters.clone();
     let campaign = root.app.campaigns.active_id();
     let key = kit::PlaceKey::new("timeline-list", campaign).view(&filters);
@@ -128,18 +228,28 @@ fn follow_place(root: &mut SplatRoot, rows: &[usize]) {
         }
     }
     let events = root.app.timeline.events();
-    let scroll = root.pages.timeline.list.scroll();
+    let column = &mut root.pages.timeline.column;
+    column.take_if(|(kept, _)| !Arc::ptr_eq(kept, rows));
+    let (_, scroll) = column.get_or_insert_with(|| {
+        root.pages.lists.rebuilt(&key);
+        (
+            rows.clone(),
+            ListState::new(rows.len(), gpui::ListAlignment::Top, px(0.))
+                .with_uniform_item_height(Density::Read.row()),
+        )
+    });
     root.pages.lists.keep(&key, scroll, rows.len(), |row| {
         Some(kit::RowKey::of(&events.get(*rows.get(row)?)?.id))
     });
     if let Some(target) = root.app.timeline_page.scroll_to.take()
         && let Ok(row) = rows.binary_search(&target)
     {
-        scroll.scroll_to_item_with_offset(row, ScrollStrategy::Top, 1);
+        scroll.show(row.saturating_sub(1), 0., None);
     }
     let top = scroll.top(Some(rows.len())).map_or(0, |(row, _)| row);
     let top = rows[top.min(rows.len() - 1)];
     root.pages.timeline.last_list = Some((filters, top));
+    scroll.clone()
 }
 
 pub(super) fn delete_event(
@@ -208,7 +318,9 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
 /// The first session of an event, and the last one of a fight that went on in another.
 fn session_label(root: &SplatRoot, event: &Event) -> Option<String> {
     let name = |id| Some(short_session(&session_words(root, id)?).to_owned());
-    let first = event.session.and_then(name);
+    let first = event
+        .session
+        .map(|id| name(id).unwrap_or_else(|| "Missing session".into()));
     let Some(last) = event.sessions().skip(1).flatten().last() else {
         return first;
     };
@@ -219,119 +331,140 @@ fn session_label(root: &SplatRoot, event: &Event) -> Option<String> {
     ))
 }
 
-/// The line of the notes to show: the one that the search found, else the first if there is
-/// room.
-fn preview(root: &SplatRoot, event: &Event, wide: bool) -> Option<String> {
+/// A search hit takes precedence over the opening line of an event.
+fn preview(root: &SplatRoot, event: &Event) -> Option<AnyElement> {
     let search = root.app.timeline_page.filters.search.trim();
     let hit = matching_passage(event, &search.to_lowercase()).map(|(_, line)| line);
-    let first = || event.notes.lines().next().map(str::to_owned);
-    let line = hit.or_else(|| first().filter(|_| wide))?;
+    let first = || {
+        event
+            .notes
+            .lines()
+            .next()
+            .filter(|_| matches!(event.kind, Kind::Event | Kind::Encounter | Kind::Day))
+            .map(str::to_owned)
+    };
+    let line = hit.or_else(first)?;
     let marks = |c: char| matches!(c, '-' | '*' | '+' | '#') || c.is_whitespace();
-    let line = crate::sessions::plain_links(line.trim_start_matches(marks));
-    (!line.is_empty()).then_some(line)
+    let line = line.trim_start_matches(marks);
+    if line.is_empty() {
+        return None;
+    }
+    if line.contains("[[") {
+        let key = ElementId::Name(format!("timeline-note-{}", event.id).into());
+        let text = line.chars().take(180).collect::<String>();
+        return Some(kit::markdown(key, text).row_words(false).into_any_element());
+    }
+    Some(kit::text::one_line(Type::Body, colors().text, line.to_owned()).into_any_element())
 }
 
 fn row_element(
     root: &SplatRoot,
     at: usize,
+    previous: Option<usize>,
     (keys, row): (&kit::Keys<SplatRoot>, usize),
-    clock: bool,
-    width: Pixels,
+    marks: &Marks,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
     let (book, page) = (&root.app.timeline, &root.app.timeline_page);
     let event = &book.events()[at];
     let (id, day) = (event.id.as_str(), event.kind == Kind::Day);
-    let session = session_label(root, event);
-    let words = row_words(book, &page.plan_names.saved_runs, at, session);
+    let context = day
+        || previous.is_none_or(|before| {
+            book.shape().days[before] != book.shape().days[at]
+                || book.events()[before].session != event.session
+        });
+    let session = session_label(root, event).or_else(|| {
+        previous
+            .filter(|&i| book.events()[i].session.is_some())
+            .map(|_| "No session".to_owned())
+    });
+    let words = row_words(book, &page.plan_names.saved_runs, at, session, context);
     let selected = page.selected.as_deref() == Some(id);
-    let time = book.shape().times[at]
-        .filter(|_| clock)
-        .and_then(Moment::time);
-    let spine = |line: gpui::Div| line.w(HAIRLINE_WIDTH).when(!day, |line| line.bg(c.rule));
-    let icon_color = if day { c.text } else { c.muted };
-    let icon = kit::v_flex()
-        .items_center()
-        .w(px(16.0))
-        .h_full()
-        .flex_none()
-        .child(spine(div().flex_1()))
-        .child(kit::icon(kind_icon(event.kind), Type::Name, icon_color))
-        .child(spine(div().flex_1()));
-    let title = if day {
-        kit::label(words.title.clone(), 0)
-    } else {
-        let face = if selected { Type::Strong } else { Type::Body };
-        div().child(kit::text::one_line(face, c.text, words.title.clone()))
+    let (face, color, height) = match event.kind {
+        Kind::Day => (Type::Section, c.text, Density::Read.row() + S),
+        Kind::Encounter | Kind::Event => (Type::Strong, c.text, Density::Read.row()),
+        _ => (Type::Body, c.muted, Density::Read.control()),
     };
-    let mut first = kit::h_flex().gap(S).min_w_0().child(title.min_w_0());
+    let icon = kit::icon(
+        kind_icon(event.kind),
+        Type::Name,
+        if day { c.text } else { c.muted },
+    );
+    let title = kit::text::one_line(face, color, words.title.clone());
+    let mut first = kit::h_flex().w_full().gap(S).child(title.min_w_0());
+    let mut name = vec![words.title];
+    if !day && event.own_title().is_some() {
+        name.push(event.kind.word().into());
+    }
     if super::copied(root, id) {
         first = first.child(kit::secondary_text(super::copy_words(true, event.kind)).flex_none());
     }
-    let mut second = kit::h_flex()
-        .gap(S)
-        .min_w_0()
-        .ty(Type::Small)
-        .whitespace_nowrap()
-        .overflow_hidden();
-    let mut name = vec![words.title];
+    if let Some(time) = book.shape().times[at].and_then(Moment::time) {
+        name.push(time.clone());
+        first = first.child(kit::secondary_text(time).flex_none());
+    }
     if let Some(open) = words.open {
         name.push(open.clone());
         let key = ElementId::Name(format!("timeline-run-{id}").into());
-        let link = kit::status_link(key, kit::Status::new(icons::RUN, open, c.text));
-        second = second.child(link.on_click(kit::clicked(cx, |root| {
-            root.app.page = crate::Page::Run;
-        })));
+        first = first.children(super::detail::log_link(root, event, key, open, cx));
     }
-    let mut runs = Vec::new();
-    for (at, (part, color)) in words.detail.iter().enumerate() {
-        let last = at + 1 == words.detail.len();
-        runs.push(TextRun {
-            len: part.len() + if last { 0 } else { " · ".len() },
-            font: Type::Small.font(),
-            color: crate::gui::theme::color(*color),
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        });
-    }
-    let detail: Vec<_> = words.detail.into_iter().map(|(part, _)| part).collect();
-    let detail = detail.join(" · ").replace(['\n', '\r'], " ");
-    if !detail.is_empty() {
-        name.push(detail.clone());
-        let text = StyledText::new(detail).with_runs(runs);
-        second = second.child(
-            div()
-                .min_w_0()
-                .overflow_hidden()
-                .text_ellipsis()
-                .child(text),
+    for (part, color) in words.detail {
+        name.push(part.clone());
+        first = first.child(
+            kit::text::one_line(Type::Small, crate::gui::theme::color(color), part).min_w_0(),
         );
     }
-    name.extend(time.clone());
-    let time = time.map(|time| {
-        kit::secondary_text(time)
-            .number_align()
-            .flex_none()
-            .w(S * 5.0)
-    });
+    let place = event.place.trim();
+    if !place.is_empty() {
+        name.push(place.to_owned());
+        let found = root
+            .app
+            .lookup
+            .index()
+            .and_then(|index| index.place_named(&place.to_lowercase()).map(|e| e.id));
+        first = if let Some(to) = found {
+            let key = ElementId::Name(format!("timeline-place-{id}").into());
+            first.child(
+                super::detail::place_link(key, place.to_owned(), to, cx)
+                    .small()
+                    .cut(),
+            )
+        } else {
+            first.child(kit::text::one_line(Type::Small, c.muted, place.to_owned()).min_w_0())
+        };
+    }
+    let body = kit::v_flex()
+        .flex_1()
+        .min_w_0()
+        .py(XS)
+        .items_start()
+        .child(first)
+        .children(preview(root, event))
+        .children(marks.links(root, at, cx));
     let key = ElementId::Name(format!("timeline-row-{id}").into());
     let element = kit::Row::new(key, name.join(" · "))
         .bind(keys, row, cx.weak_entity())
-        .height(ROW)
+        .height(height)
+        .grows()
         .selected(selected)
         .unsaved(book.event_unsaved(id))
         .child(icon)
-        .children(time)
-        .child(kit::v_flex().flex_1().min_w_0().child(first).child(second))
-        .children(preview(root, event, width >= NOTES_FROM).map(|line| {
-            let line = kit::text::one_line(Type::Small, c.muted, line);
-            div().flex_1().min_w_0().child(line)
-        }));
+        .child(body);
     let hover = ElementId::Name(format!("timeline-row-hover-{id}").into());
-    let element = div().id(hover).h(ROW + ROW_GAP).pb(ROW_GAP).child(element);
-    element
+    let spine = div()
+        .absolute()
+        .left_0()
+        .top_0()
+        .bottom_0()
+        .w(HAIRLINE_WIDTH)
+        .bg(c.rule);
+    div()
+        .id(hover)
+        .relative()
+        .pl(S)
+        .child(spine)
+        .child(element)
         .when(event.time_not_read(), |row| {
             row.tooltip(kit::tooltip::tip(crate::timeline::TIME_REPAIR.into()))
         })

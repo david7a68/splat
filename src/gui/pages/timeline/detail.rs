@@ -4,8 +4,8 @@ use crate::gui::theme::{
     Density, FORM_WIDTH, L, M, S, SCROLL_BAR_WIDTH, Type, TypeFace, XS, colors,
 };
 use crate::gui::{SplatRoot, icons, kit};
-use crate::timeline::page::{DetailReveal, PlaceHelp, Session, saving, short_session};
-use crate::timeline::{Event, Kind, Moment, TIME_REPAIR, time_warning};
+use crate::timeline::page::{DetailReveal, PlaceHelp, Session, saving};
+use crate::timeline::{Event, FightStatus, Kind, Moment, TIME_REPAIR, time_warning};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, Window, div,
     prelude::*, px,
@@ -181,6 +181,19 @@ fn form(
         .w_full()
         .max_w(FORM_WIDTH)
         .child(kit::field("Title", numbered, None, title));
+    let runs = &root.app.timeline_page.plan_names.saved_runs;
+    let result = root.app.timeline.fight_status(&event, runs).summary(false);
+    if !result.is_empty() {
+        let link = log_link(root, &event, part(id, "log"), "Open the log".into(), cx);
+        let result = kit::body_text(format!("Result: {result}"));
+        let line = kit::h_flex()
+            .flex_wrap()
+            .gap(S)
+            .pb(M)
+            .child(result)
+            .children(link);
+        form = form.child(line);
+    }
     let kind = kind_field(root, &event, cx);
     if event.kind == Kind::Day {
         form = form.child(kind);
@@ -201,7 +214,11 @@ fn form(
         let help = Some("4 hours, 1 day or half a day".into());
         let length = kit::field("How long", help, None, length);
         let align = focus.then_some(kit::reveal::Align::Top);
-        let line = pair(kind.pb(XS), length.pb(XS));
+        let line = if event.run.is_some() {
+            kit::v_flex().child(kind.pb(M)).child(length.pb(XS))
+        } else {
+            pair(kind.pb(XS), length.pb(XS))
+        };
         form = form.child(kit::reveal::revealed(line, align));
     }
     form = form.children(clock(root, &event, index, start, cx));
@@ -222,12 +239,6 @@ fn form(
         true => form.child(session).child(after),
         false => form.child(pair(session, after)),
     };
-    let runs = &root.app.timeline_page.plan_names.saved_runs;
-    let result = root.app.timeline.fight_status(&event, runs).summary(false);
-    if !result.is_empty() {
-        let result = kit::body_text(result);
-        form = form.child(kit::field("From the run", None, None, result));
-    }
     let tables = root.app.timeline_page.tables.as_ref();
     let offered = |tables: &std::sync::Arc<splat_campaign::loot::Sources>| {
         crate::timeline::checks::offered(&event, &tables.tables)
@@ -276,21 +287,59 @@ fn kind_field(root: &mut SplatRoot, event: &Event, cx: &mut Context<SplatRoot>) 
         true => root.app.sessions.timeline_destination(),
         false => event.session,
     };
-    let name = session.and_then(|id| pickers::session_words(root, id));
-    let to = match &name {
-        Some(name) => short_session(name),
-        None if session.is_some() => "Missing session",
-        None => "No session",
-    };
-    let rest = kit::Button::quiet(part(&owner, "rest"), "Add long rest")
+    let rest = kit::Button::quiet(part(&owner, "rest"), "Add long rest after this fight")
         .name("Add long rest after fight")
         .density(Density::Read)
         .on_click(kit::clicked(cx, move |root| {
             let rest = root.app.timeline.rest_after_fight(&owner, session);
             super::added(root, rest);
         }));
-    let help = Some(format!("Rest · {to}").into());
-    kit::field("Linked fight", help, None, kit::button::flush_line([rest]))
+    kit::button::flush_line([rest])
+}
+
+pub(super) fn log_link(
+    root: &SplatRoot,
+    event: &Event,
+    key: ElementId,
+    words: String,
+    cx: &Context<SplatRoot>,
+) -> Option<AnyElement> {
+    let id = event.run?;
+    let runs = &root.app.timeline_page.plan_names.saved_runs;
+    let link = kit::link(key, words).small().wrap();
+    match root.app.timeline.fight_status(event, runs) {
+        FightStatus::Live(_) => Some(
+            link.on_click(kit::clicked(cx, move |root| {
+                if let Some(run) = root.app.encounters.run_mut().filter(|run| run.id() == id) {
+                    run.page.show(crate::encounter_run::Panel::Log);
+                    run.page.make_room();
+                    root.app.page = crate::Page::Run;
+                }
+            }))
+            .into_any_element(),
+        ),
+        FightStatus::Saved(saved) if saved.standing == crate::encounter_run::Standing::Ended => {
+            if root.app.encounters.editor_open() {
+                return Some(
+                    kit::secondary_text("Close the encounter editor to read the log.")
+                        .into_any_element(),
+                );
+            }
+            Some(
+                link.on_click(kit::clicked(cx, move |root| {
+                    let runs = root.app.encounters.saved_runs();
+                    if let Some(saved) = runs.unique(id) {
+                        root.app
+                            .act_on_fight(crate::encounters::ListAction::ReadHistory(
+                                saved.path.clone(),
+                            ));
+                    }
+                }))
+                .into_any_element(),
+            )
+        }
+        _ => None,
+    }
 }
 
 /// When the event starts and ends, or how to start the clock before it.
@@ -420,6 +469,18 @@ fn session_field(root: &SplatRoot, event: &Event, cx: &mut Context<SplatRoot>) -
     field
 }
 
+pub(super) fn place_link(
+    key: ElementId,
+    words: String,
+    place: uuid::Uuid,
+    cx: &Context<SplatRoot>,
+) -> kit::Link {
+    let to = kit::markdown::link_index_of(cx).and_then(|index| index.destination_of(place));
+    kit::Link::object(key, words, to).on_click(kit::clicked(cx, move |root| {
+        root.app.open_in_lookup(place);
+    }))
+}
+
 fn place_field(
     root: &mut SplatRoot,
     id: &str,
@@ -434,12 +495,7 @@ fn place_field(
         PlaceHelp::None => (Vec::new(), None),
         PlaceHelp::Close(names) => (names, None),
         PlaceHelp::Exact(place, name) => {
-            let to = kit::markdown::link_index_of(cx).and_then(|index| index.destination_of(place));
-            let link = kit::Link::object(part(id, "read-place"), format!("Read {name}"), to)
-                .wrap()
-                .on_click(kit::clicked(cx, move |root| {
-                    root.app.open_in_lookup(place);
-                }));
+            let link = place_link(part(id, "read-place"), format!("Read {name}"), place, cx).wrap();
             (Vec::new(), Some(link.into_any_element()))
         }
     };

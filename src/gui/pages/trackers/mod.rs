@@ -178,6 +178,11 @@ pub(crate) fn show(root: &mut SplatRoot, notice: Option<NoticeRef>) {
     }
 }
 
+pub(crate) fn show_upcoming(root: &mut SplatRoot, name: &str) {
+    show(root, None);
+    name.clone_into(&mut root.pages.trackers.find);
+}
+
 pub(crate) fn toggle(root: &mut SplatRoot) {
     if reveal(root, None) {
         root.app.lookup.toggle_trackers();

@@ -2907,8 +2907,16 @@ The Timeline is one file, `Timeline.md`, with all events in story order. The pag
 spine. A press on an event opens its form beside the list; in a narrow window the form takes the place of the
 list and **Events** goes back.
 
+**Reading the story.** A day heads its events with its number, title and session. Repeat the day and session
+when they change or the heading is out of view. A major event or fight shows the opening line of its notes
+under its title. A search shows the line it found. Links in the notes and places with a World note open
+in Lookup. Travel and rests take one quiet line. A long rest shows **Full starting HP** only when it counts.
+Show due day marks under their day or the journey or rest that crossed it. Show the next mark at the end.
+Both open Trackers.
+
 **Header and filters.** The header gives the count and the campaign's clock (`Now: Day 2, 14:00`). Below stand a
-filter by kind, a search and a filter by session. The search reads titles, places, notes, results and checks;
+filter by kind, a search that fills the space and a filter that shows the short session name.
+The search reads titles, places, notes, results and checks;
 `day 3` finds one day. When an event outside the filters is added or opened from another page, the list shows it
 too.
 
@@ -2922,8 +2930,9 @@ event menu when the list is hidden. Choosing a place returns the keyboard to Whe
 number themselves. The length takes words (`4 hours`, `1 day`, `half a day`); one that the clock cannot count
 gives a warning. A place that names a World note has a link to it; else the field offers similar names. A long
 rest asks if it counts for starting HP in its session. A fight that went on over several sessions names each.
-Below stand the fight's result from the run, the notes that mention the event, and fields in the file that Splat
-does not know.
+A fight shows its result under the title. **Open the log** leads to the live fight or its saved History.
+**Add long rest after this fight** stands on its own line. Notes that mention the event and fields in
+the file that Splat does not know come last.
 
 **Clock.** Each event starts when the one before it ends. A day heading gives the day only. The header,
 list, form and **Events** show a time of day once a length gives one. **Start Day N** names the day at the end of
