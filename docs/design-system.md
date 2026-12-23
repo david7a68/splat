@@ -298,6 +298,7 @@ Read the part's doc comment and its callers. See
 | Browse for a folder | [`TextField::with_browse`](../src/gui/kit/field.rs) keeps a quiet Browse beside the field | When to block Browse and how to use the path |
 | Filter a search in place | [`TextField::search_for`](../src/gui/kit/field.rs) keeps Clear, focus and Undo. [`FilterBar::search_actions`](../src/gui/kit/creature_filter.rs) adds search commands to the Filter menu and counts the typed filters | Which words to insert or remove |
 | Choose a safe action for Enter | [`PickerSource::preselect`](../src/gui/kit/picker.rs) can select a match, select Create or wait for a choice. Use `ranked` to refresh the suggestion after a sync. Use `Answer::Deferred` while the host handles a choice. Use `allow_create` and `create_detail` to control the creation row | Which names are safe to accept, whether creation is available and where it writes |
+| Put the usual choices before the others | [`PickerSource::second_part`](../src/gui/kit/picker.rs) draws a heading over the second part when both parts have a match. The arrow keys pass over it | Where the second part starts and what its heading says |
 | Show a file and template under a creation action | [`Hosted::stacked`](../src/gui/kit/picker.rs) puts the detail below the name | The path and template |
 | Complete a search value | [`Hosted`](../src/gui/kit/picker.rs) keeps typing in the field while the list handles navigation and selection | Which values to suggest and how to insert them |
 | Give a row commands | [`Keys::rows`](../src/gui/kit/key_list.rs) gives a list's rows one menu and the row keys, below or above the whole row | Supply each object's commands |
@@ -1968,7 +1969,8 @@ A press on a value changes it in its place. The line keeps its height, so the te
 narrow pane has to wrap the open field:
 
 - Words become a field. **Status**, **Priority** and **Visibility** open a menu of the usual words first, and
-  **Other…** opens the field. The words for Status come from the type: an NPC is alive, dead or missing.
+  **Other…** opens the field. Visibility has no other words. The words for Status come from the type: an NPC is
+  alive, dead or missing. A press on the word that the note has writes nothing.
 - A link stays a link. The button after it, `Change <label>`, chooses another note.
 - A link that names no note is `⚠ <name> · Not found` in the warning tone. It keeps the name.
 - A place that matches several notes says `<name> · 2 matches. Choose one.` and lists the files, each with
@@ -1978,11 +1980,13 @@ narrow pane has to wrap the open field:
 - An empty optional link is an unset one and gives no warning.
 
 **Change a link.** The button opens a `kit::Picker` under the value with the notes that can be chosen: locations
-first for Place and Home base, organizations first for a value that takes a group, creatures for Stat block. An
-exact match that cannot be assigned, such as a plain note, shows as unavailable. **Clear value** comes first.
+first for Place and Home base, creatures for Stat block. A value that takes a group has the organizations first,
+also in a search, then the rest under **Other notes**. Enter takes no group while another note has a better name.
+An exact match that cannot be assigned, such as a plain note, shows as unavailable. **Clear value** comes first.
 With words in the search, offer **Create** with the field's type, and **Create by type…** for another one. That
 form shows the path, the template and the place, and only **Create and link** writes. The button of a list opens
-a menu with **Add another…** and `Remove <name>` for each link. A write to a list keeps the raw text of the other
+a menu with **Add another…** and `Remove <name>` for each link. An open menu keeps each row with its link when
+the file changes the order. A write to a list keeps the raw text of the other
 links, and refuses when the list changed since the DM saw it. Refuse a place loop. The value, its Log line and
 the new note have one Undo.
 
@@ -1994,11 +1998,13 @@ on the group.
 when the keyboard leaves it. The keyboard goes back to the value, or to the text when the DM was writing there.
 While the DM types, the field saves after two idle seconds or ten seconds from the first edit. During play, no
 timer saves a Status, because it also writes a Log line. The change has an Undo, so the field has no Save
-button. **Edit text fields** opens every text value under the line, with one **Done**.
+button. **Edit text fields** opens every text value under the line, with one **Done**. Done, Enter, Ctrl+S or
+Escape anywhere in this form closes it, and the keyboard goes back to **Add field**.
 
 Words that cannot be saved stay in the field. The reason stands under the line, with **Discard**, which has an
 Undo, and **Save**. This is so for a relationship without a link, a failed write and words that came back after
-a crash. When the file holds another value, say so there, with **Use disk version** and **Overwrite with my
+a crash. Words that came back wait until the DM changes or saves them: a press of Tab or Escape does not send
+them, and neither does another field. When the file holds another value, say so there, with **Use disk version** and **Overwrite with my
 draft**. Only that value waits.
 
 While a session is played, a change of Place, Home base, Member of or Status also adds a line to the note's Log,

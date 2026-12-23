@@ -174,9 +174,9 @@ This reference describes how Splat behaves across pages. The
   file that cannot be read stays. The result names each of them.
 - **Rename the note to** the file's name does not change links by the old name.
   When other notes name the note, the result says so.
-- Before a World group change, Splat checks **Part of** on disk. If the field is
-  unreadable, it shows the source line. Saving other fields keeps that group
-  text intact.
+- Before a World group change, Splat checks **Part of** (**Member of** on an
+  NPC) on disk. If the field is unreadable, it shows the source line. Saving
+  other fields keeps that group text intact.
 - Repairing duplicate IDs names the file and the encounters that change source.
   A copied package or campaign can register with a new identity. Copy
   registration can also switch encounter and group sources to the copy, keeping

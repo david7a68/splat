@@ -66,7 +66,7 @@ impl InlineField {
         !matches!(self, Self::Visibility | Self::Relationships)
     }
 
-    /// The usual words of the value, for a menu. `Other…` takes any words.
+    /// The usual words of the value, for a menu. Only Visibility has no others.
     pub fn choices(self, entry: &Entry) -> &'static [&'static str] {
         match self {
             Self::Status => (world_type(entry).definition()).map_or(&[], |kind| kind.statuses),
@@ -74,6 +74,11 @@ impl InlineField {
             Self::Priority => &["urgent", "normal", "low"],
             _ => &[],
         }
+    }
+
+    /// Whether the note has this word from the menu now.
+    pub fn says(self, entry: &Entry, word: &str) -> bool {
+        self.read(entry).trim().eq_ignore_ascii_case(word)
     }
 
     pub fn label(self, item: &Item) -> &'static str {

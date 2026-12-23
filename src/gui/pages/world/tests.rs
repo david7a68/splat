@@ -1051,6 +1051,10 @@ fn world_edit_round_trip() {
     shell.click("Change Status");
     shell.press("escape");
     assert!(!editing(&mut shell), "Escape closes a clean field");
+    shell.click("Change Status");
+    shell.press("ctrl-s");
+    assert!(!editing(&mut shell), "Ctrl+S closes a clean field");
+    shell.click("Log line for Ashfall Faction");
     shell.type_text("!");
     shell.press("ctrl-a ctrl-c");
     assert_eq!(shell.clipboard_text().as_deref(), Some("A waiting line!"));
@@ -1106,7 +1110,12 @@ fn world_fields_are_written_in_place() {
     for lookup in [false, true] {
         let shell = &mut world_over("world-fields", Seed::Campaign, default_size());
         let reed = shell.flat_note("NPCs/Reed.md", "splat_type: npc", "On the bridge.\n");
-        let story = shell.flat_note("Storylines/The seal.md", "splat_type: storyline", "");
+        let story = shell.flat_note(
+            "Storylines/The seal.md",
+            "splat_type: storyline\nsplat_status: Pursuing",
+            "",
+        );
+        let mill = shell.flat_note("Locations/Old mill.md", "splat_type: location", "");
         let watch = shell.flat_note(
             "Organizations/Bridge Watch.md",
             "splat_type: organization\nsplat_leader: '[[Reed]]'",
@@ -1123,17 +1132,10 @@ fn world_fields_are_written_in_place() {
         let root = shell.campaign().path;
         let file = root.join("NPCs/Reed.md");
         open(shell, reed);
-        // The arrow up goes from the first value to Other….
         shell.click("Add field");
-        shell.press("v enter up enter");
-        shell.expect_unclipped("Visibility");
-        shell.press("escape");
-        shell.expect_no_target("Change Visibility", "Escape leaves the value unset");
-        shell.click("Add field");
-        shell.press("v enter escape");
-        shell.click("Add field");
-        shell.press("v enter");
+        shell.press("v enter escape enter v enter");
         shell.expect_unclipped(Query::menu("Partially revealed"));
+        shell.expect_no_target("Other…", "Visibility has no other words");
         shell.press("down enter");
         shell.reload_index(None);
         assert!(read_note(&file).contains("splat_visibility: Known to party"));
@@ -1148,7 +1150,14 @@ fn world_fields_are_written_in_place() {
             assert!(saved.contains(line), "{saved}");
         }
         shell.reload_index(None);
+        // Escape anywhere in the form closes the form, and only the form.
         shell.choose_menu("Add field", "Edit text fields");
+        shell.click("Portrait");
+        shell.press("tab escape");
+        shell.expect_no_target("Done", "Escape closes the form");
+        shell.press("enter");
+        shell.expect_unclipped(Query::menu("Edit text fields"));
+        shell.press("enter");
         shell.replace_in("Occupation", "Pilot");
         std::fs::write(&file, saved.replace("Boatman", "Sailor")).unwrap();
         shell.replace_in("Species", "Halflng");
@@ -1165,7 +1174,9 @@ fn world_fields_are_written_in_place() {
         shell.insert_text("i");
         assert!(read_note(&file).contains("splat_occupation: Sailor"));
         shell.click("Overwrite with my draft");
-        shell.click("Done");
+        shell.click("Portrait");
+        shell.press("tab enter");
+        shell.expect_no_target("Done", "Tab reaches Done, and Enter closes the form");
         let saved = read_note(&file);
         for line in ["splat_occupation: Pilot", "splat_species: Halfling"] {
             assert!(
@@ -1189,8 +1200,34 @@ fn world_fields_are_written_in_place() {
         let saved = read_note(&file);
         assert!(saved.contains("splat_species: Dwarf"), "{saved}");
 
+        // The word that a note has already changes nothing, also when its case differs.
         let story_file = root.join("Storylines/The seal.md");
         let before = read_note(&story_file);
+        shell.choose_menu("Add field", "Priority");
+        shell.click(Query::menu("Urgent"));
+        let urgent = read_note(&story_file);
+        assert!(urgent.contains("splat_priority: urgent"), "{urgent}");
+        shell.reload_index(Some(story));
+        shell.choose_menu("Change Party status", "Pursuing");
+        expect_disk(&story_file, &urgent, "the checked word writes nothing");
+        shell.click("Undo change to Priority");
+        expect_disk(&story_file, &before, "and the Undo before it stays");
+        shell.reload_index(Some(story));
+        for (id, path, word) in [
+            (mill, "Locations/Old mill.md", "Ruined"),
+            (reed, "NPCs/Reed.md", "Dead"),
+        ] {
+            open(shell, id);
+            let before = read_note(root.join(path));
+            shell.choose_menu("Add field", "Status");
+            shell.click(Query::menu(word));
+            let status = format!("splat_status: {}", word.to_lowercase());
+            assert!(read_note(root.join(path)).contains(&status));
+            shell.click("Undo change to Status");
+            expect_disk(&root.join(path), &before, "Undo the status");
+            shell.reload_index(None);
+        }
+        open(shell, story);
         shell.choose_menu("Change type", "NPC");
         shell.reload_index(Some(story));
         assert!(read_note(&story_file).contains("splat_type: npc"));
@@ -1275,9 +1312,15 @@ fn world_facts_layout() {
         shell.press("escape");
         shell.choose_menu("Add field", "Edit text fields");
         shell.capture_layout("world-facts-form");
-        let form = shell.expect_unclipped("Done").bottom() - line;
-        (text, text - line, moved, form)
+        let rows = ["Occupation", "Species"].map(|name| shell.expect_unclipped(name).top());
+        shell.expect_unclipped("Done");
+        (text, text - line, moved, rows[0] == rows[1])
     });
+    let text = views.map(|view| view.0);
+    assert!(
+        text.minimum < px(240.) && text.compact < px(200.) && text.full_4k <= text.compact,
+        "the DM reads the first words without a scroll: {views:?}"
+    );
     let facts = views.map(|view| view.1);
     assert!(
         facts.minimum > px(0.) && facts.minimum < px(120.),
@@ -1292,9 +1335,9 @@ fn world_facts_layout() {
         moved.compact == px(0.) && moved.desktop == px(0.) && moved.full_4k == px(0.),
         "a field opens in the place of its value: {views:?}"
     );
-    let form = views.map(|view| view.3);
+    let columns = views.map(|view| view.3);
     assert!(
-        form.compact < form.minimum,
+        !columns.minimum && columns.compact && columns.full_4k,
         "a wider form has two columns: {views:?}"
     );
 }
@@ -2598,10 +2641,20 @@ fn world_status_survives_a_crash_while_the_body_saves() {
     assert_eq!(read_note(&file), saved);
     shell.expect_words("Your words for Status are not saved.");
     shell.capture("world-status-crash__01-words-wait__1200x800");
+    // The form saves what the DM types in it. Words that came back wait, also when Tab passes them.
+    shell.choose_menu("Add field", "Edit text fields");
+    shell.type_text("Guard");
+    shell.click("Status");
+    shell.press("tab escape");
+    let guard = read_note(&file);
+    assert_eq!(guard.replace("splat_occupation: Guard\n", ""), saved);
+    assert_ne!(guard, saved);
+    shell.expect_words("Your words for Status are not saved.");
+    shell.reload_index(Some(id));
     shell.click("Save status");
     assert!(read_note(&file).contains("Watching"));
     shell.click("Undo change to Status");
-    assert_eq!(read_note(&file), saved);
+    assert_eq!(read_note(&file), guard);
 }
 
 #[test]
@@ -2801,11 +2854,12 @@ fn world_part_of_safety() {
         "splat_type: faction",
         "A faction.\n",
     );
-    shell.flat_note(
+    let company = shell.flat_note(
         "District #2/Old Company.md",
         "splat_type: organization",
         "A company.\n",
     );
+    shell.flat_note("District #2/Old.md", "splat_type: location", "A place.\n");
     let rook = shell.flat_note(
         "NPCs/Rook.md",
         "splat_type: npc\nsplat_part_of:\n- '[[Old Guard]]'",
@@ -2830,7 +2884,39 @@ fn world_part_of_safety() {
         "The refusal says why"
     );
     shell.expect_unclipped("Create organization “District” · District #2/District.md");
-    shell.replace_in("Find a group", "Watch");
+    // Groups come first, and Enter does not pass over a better name among the others.
+    for words in ["", "Old"] {
+        shell.click("Find an organization");
+        shell.press("ctrl-a backspace");
+        shell.type_text(words);
+        let group = shell.expect_bounds("Old Company", "a group").top();
+        let other = shell.unique_text(|text, _| text == "Other notes");
+        assert!(
+            other.is_some_and(|(_, other)| group < other.top()),
+            "the group stands before the others"
+        );
+    }
+    shell.capture("world-part-of__01-groups-first__1200x800");
+    shell.press("enter");
+    assert_eq!(read_note(&rook_path), rook_before);
+    shell.press("down down up enter");
+    let saved = read_note(&rook_path);
+    let (guard, company) = ("- '[[Old Guard]]'\n", format!("- {company}\n"));
+    let list = format!("{guard}{company}");
+    assert!(saved.contains(&list), "{saved}");
+    // The rows of an open menu keep their links when the file changes the order.
+    shell.reload_index(Some(rook));
+    shell.click("Change Member of");
+    shell.press("down");
+    let turned = saved.replace(&list, &format!("{company}{guard}"));
+    std::fs::write(&rook_path, &turned).unwrap();
+    shell.reload_index(Some(rook));
+    shell.press("enter");
+    assert_eq!(read_note(&rook_path), turned.replace(guard, ""));
+    std::fs::write(&rook_path, &rook_before).unwrap();
+    shell.reload_index(Some(rook));
+    shell.choose_menu("Change Member of", "Add another…");
+    shell.type_text("Watch");
     shell.click("Create organization “Watch” · District #2/Watch.md");
     let saved = read_note(&rook_path);
     assert!(made("Watch").exists(), "the organization note is made");

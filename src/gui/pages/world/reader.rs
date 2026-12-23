@@ -260,6 +260,12 @@ impl Jump {
         recent_mut(&mut self.visits, key, limit, Default::default)
     }
 
+    /// The control behind a Log line or a field that just closed.
+    pub(crate) fn back(&self, window: &Window) -> Option<gpui::FocusHandle> {
+        let log = || self.log_origin.back(window);
+        self.form_origin.back(window).or_else(log)
+    }
+
     pub(crate) fn scroll(&mut self, id: Uuid) -> gpui::ScrollHandle {
         self.visit(id).scroll.clone()
     }
@@ -491,14 +497,16 @@ pub(crate) fn render_reader(
     column = column.child(top.max_w(theme::LIST_MEASURE));
 
     let log = host.reader(root).log_view(item, index);
-    let field_open = host.reader(root).types();
+    let reader = host.reader(root);
+    let field_open = reader.types();
+    let form_open = reader.form || field_open;
     let field_focused = field_open && host.focused_field(window).is_some();
     let page = root.focus.clone();
     let owner = (campaign.id, id);
     let jump = host.jump(root);
     jump.log_origin
         .show(owner, log.is_some(), &page, window, cx);
-    jump.form_origin.show(owner, field_open, &page, window, cx);
+    jump.form_origin.show(owner, form_open, &page, window, cx);
     host.reader(root).form_focused =
         (log.is_some() && log_focused) || field_focused || (writable && text_focused);
     column = column.children(log.map(|log| log_field(root, host, id, log, cx)));

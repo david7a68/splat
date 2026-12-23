@@ -513,8 +513,8 @@ fn a_group_change_writes_only_its_own_group() {
     };
     let add = |desk: &mut Desk| WRITES[2].1(desk);
     let remove = |desk: &mut Desk| {
-        let seen = link_values(&desk.item(HOB).entry, "part_of").to_vec();
-        desk.reader.remove_link("part_of", 0, &seen);
+        let link = link_values(&desk.item(HOB).entry, "part_of")[0].clone();
+        desk.reader.remove_link("part_of", &link);
     };
     type Case<'a> = (&'a str, String, String, &'a dyn Fn(&mut Desk));
     let cases: [Case; 9] = [
@@ -741,9 +741,7 @@ fn log_lines_keep_their_session_their_order_and_their_words() {
     desk.field(status, "missing");
     desk.reader.types_in(status);
     desk.reader.end_draw(false);
-    let due = desk.reader.next_field_save().unwrap();
-    desk.reader.save_fields_due(due);
-    assert_eq!(desk.read(HOB), hob());
+    assert_eq!(desk.reader.next_field_save(), None);
     desk.reader.end_draw(true);
     assert_eq!(desk.reader.field_words(status), Some("missing"));
     let played = desk.read(HOB);

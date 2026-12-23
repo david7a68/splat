@@ -241,7 +241,7 @@ Creating a World event leaves the play Timeline unchanged.
   Edit any field, check the path and select **Save NPC** to write the note.
   Enter in any field or Ctrl+S also saves the NPC. If another note has the name, the card stays.
   Change the name and save again.
-- Use **+ Stat block** to give an NPC combat stats. An NPC
+- Choose **Add field → Stat block** to give an NPC combat stats. An NPC
   with a stat block can join the open fight through **Add to fight**. Splat
   uses the NPC's name and leaves the encounter template in place.
 

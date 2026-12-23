@@ -134,8 +134,9 @@ pub(crate) fn press_step(
     }
 }
 
-/// The control with the keyboard left the window. When it was Lookup's, what Lookup shows in its
-/// place takes the keyboard, so no key falls through to the page behind.
+/// The control with the keyboard left the window. When it was Lookup's, the control behind a
+/// closed form or what Lookup shows in its place takes the keyboard, so no key falls through to the
+/// page behind.
 pub(crate) fn keeps_lost_focus(
     root: &mut SplatRoot,
     window: &Window,
@@ -146,6 +147,9 @@ pub(crate) fn keeps_lost_focus(
         || !root.app.lookup.drawn()
     {
         return None;
+    }
+    if let Some(control) = root.pages.lookup.jump.back(window) {
+        return Some(control);
     }
     cx.notify();
     if root.app.lookup.on_trackers() {

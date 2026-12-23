@@ -4,6 +4,7 @@ use crate::lookup::ContentIndex;
 use crate::world::{SuggestedPlace, type_label, world_type};
 use gpui::{AnyElement, Context};
 use splat_content::matching::choices::{ChoiceList, Found};
+use std::collections::BTreeSet;
 use std::ops::Range;
 use uuid::Uuid;
 
@@ -64,9 +65,16 @@ impl ValueChoices {
         }
     }
 
-    /// The campaign's notes that match the words, the best first. The flag says that a note with
-    /// exactly this name cannot be the value.
-    fn notes(&self, index: &ContentIndex, words: &str) -> (Vec<usize>, bool) {
+    /// The count of groups at the start of the list, when the groups come first.
+    fn groups(&self, index: &ContentIndex) -> Option<usize> {
+        let lists = &index.world_lists;
+        std::ptr::eq(self.list(index), &*lists.groups).then_some(lists.group_count)
+    }
+
+    /// The campaign's notes that match the words, the groups first where they come first, then
+    /// the best. The flag says that a note with exactly this name cannot be the value.
+    fn notes(&self, index: &ContentIndex, words: &str) -> (Vec<usize>, usize, bool) {
+        let groups = self.groups(index);
         let names = index.filter_options(crate::lookup::filters::Op::Mentions);
         let found = names.find(words, &[]);
         let list = self.list(index);
@@ -94,13 +102,14 @@ impl ValueChoices {
                     continue;
                 }
             }
-            ranked.push((tier, place.unwrap_or(usize::MAX), at));
+            let place = place.unwrap_or(usize::MAX);
+            let other = groups.is_some_and(|groups| place >= groups);
+            ranked.push((other, tier, place, at));
         }
         ranked.sort_unstable();
-        (
-            ranked.into_iter().map(|(_, _, at)| at).collect(),
-            unavailable,
-        )
+        let first = ranked.partition_point(|(other, ..)| !other);
+        let ranked = ranked.into_iter().map(|(.., at)| at);
+        (ranked.collect(), first, unavailable)
     }
 }
 
@@ -109,6 +118,8 @@ pub(super) struct Matches {
     /// Every choice, when there are no words.
     listed: Option<Found>,
     ranked: Vec<usize>,
+    /// The matches before the other notes.
+    groups: usize,
     words: String,
     unavailable: bool,
 }
@@ -126,13 +137,21 @@ impl kit::PickerSource<SplatRoot> for ValueChoices {
         let index = root.app.lookup.index()?;
         let mut matches = Matches::default();
         if words.trim().is_empty() {
-            matches.listed = Some(self.list(&index).find("", &self.leave_out));
+            let list = self.list(&index);
+            matches.groups = self.groups(&index).unwrap_or_default();
+            let out: BTreeSet<_> = self
+                .leave_out
+                .iter()
+                .filter_map(|id| list.place(id))
+                .collect();
+            matches.groups -= out.range(..matches.groups).count();
+            matches.listed = Some(list.find("", &self.leave_out));
         } else if self.key == "creature" {
             matches.ranked = index.creatures_matching(words, usize::MAX);
             let left_out = |&at: &usize| self.leave_out.contains(&index.items[at].entry.id);
             matches.ranked.retain(|at| !left_out(at));
         } else {
-            (matches.ranked, matches.unavailable) = self.notes(&index, words);
+            (matches.ranked, matches.groups, matches.unavailable) = self.notes(&index, words);
             matches.words = words.to_owned();
         }
         Some(matches)
@@ -160,8 +179,21 @@ impl kit::PickerSource<SplatRoot> for ValueChoices {
             return Some(0);
         };
         let index = root.app.lookup.index()?;
-        let clear = found.ranked.is_empty() || index.unique_first(&found.ranked, words);
+        let (groups, others) = found.ranked.split_at(found.groups);
+        let tier = |notes: &[usize]| Some(index.items[*notes.first()?].name_match(words)?.0);
+        let clear = match (tier(groups), tier(others)) {
+            (None, None) => true,
+            (None, _) => index.unique_first(others, words),
+            // Another note with a better name is not passed over in silence.
+            (Some(group), other) => {
+                index.unique_first(groups, words) && other.is_none_or(|other| group <= other)
+            }
+        };
         (!found.unavailable && clear).then_some(0)
+    }
+
+    fn second_part(&self, found: &Option<Matches>) -> Option<(usize, &'static str)> {
+        Some((found.as_ref()?.groups, "Other notes"))
     }
 
     fn allow_create(&self, _: &SplatRoot, found: &Option<Matches>, words: &str) -> bool {

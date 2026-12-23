@@ -173,10 +173,6 @@ pub(super) fn values(
         } else {
             let button = kit::IconButton::new(change_id(host, key), icons::DOWN, name);
             let button = button.track(&stop);
-            let groups = match &row.value {
-                ValueShown::Groups(groups) => groups.clone(),
-                _ => Vec::new(),
-            };
             let now = match row.value {
                 ValueShown::Link(at, _) => Some(at),
                 _ => None,
@@ -185,12 +181,15 @@ pub(super) fn values(
             if picking == Some(key) {
                 picker_of(host, item, index, key, now, (shown, button), cx)
             } else {
-                let button = match groups.is_empty() {
-                    true => button
+                let list = !crate::world::link_values(&item.entry, key).is_empty();
+                let button = match list {
+                    true => {
+                        group_menu(host, item, index, key, button, window, cx).into_any_element()
+                    }
+                    false => button
                         .blocked(row.blocked)
                         .on_click(press)
                         .into_any_element(),
-                    false => group_menu(host, item, key, groups, button, cx).into_any_element(),
                 };
                 let value = kit::h_flex().min_w_0().child(shown);
                 value.child(button).into_any_element()
@@ -202,6 +201,11 @@ pub(super) fn values(
         let edit = on_note(cx, host, id, |reader, _| reader.edit_text_fields());
         let button = kit::Button::quiet(host.id("world-add-field"), "Add field");
         let button = button.icon_after(icons::DOWN).compact().flush();
+        let stop = kit::focus::own_handle(&host.id("world-add-field"), window, cx);
+        if form {
+            host.jump(root).form_origin.stands_for(&stop);
+        }
+        let button = button.track(&stop);
         let mut menu = kit::MenuButton::new(host.id("world-fields"), button)
             .item(kit::MenuItem::new("Edit text fields").on_click(edit));
         for (at, item) in unset.into_iter().enumerate() {
@@ -220,7 +224,7 @@ pub(super) fn values(
     if !fields.is_empty() {
         let done = kit::Button::secondary(host.id("world-fields-done"), "Done")
             .density(theme::Density::Read)
-            .on_click(on_note(cx, host, id, |reader, _| reader.save_form()));
+            .on_click(on_note(cx, host, id, |reader, _| reader.save_form(None)));
         let form = kit::wrapping_row().gap_x(theme::L).gap_y(theme::XS);
         let fields = form.children(fields);
         let done = kit::h_flex().py(theme::S).child(done);
@@ -277,7 +281,7 @@ fn fight(
     Some(join_form(root, host, item, index, form, cx).into_any_element())
 }
 
-/// The usual words of a value in a menu, with the field itself for others.
+/// The usual words of a value in a menu, with the field for others.
 fn choices(
     host: Host,
     item: &Item,
@@ -285,7 +289,7 @@ fn choices(
     button: kit::Button,
     cx: &mut Context<SplatRoot>,
 ) -> kit::MenuButton {
-    let (id, now) = (item.entry.id, field.read(&item.entry));
+    let id = item.entry.id;
     let button = button.icon_after(icons::DOWN);
     let mut menu = kit::MenuButton::new(choices_id(host, field), button);
     for &word in field.choices(&item.entry) {
@@ -293,9 +297,12 @@ fn choices(
             InlineField::Visibility => reader.choose_words(field, word),
             _ => reader.choose_words(field, &word.to_lowercase()),
         });
-        let item = kit::MenuItem::new(crate::design::reader::human_label(word));
-        let same = now.eq_ignore_ascii_case(word);
-        menu = menu.item(item.checked(same).on_click(choose));
+        let choice = kit::MenuItem::new(crate::design::reader::human_label(word));
+        let now = field.says(&item.entry, word);
+        menu = menu.item(choice.checked(now).on_click(choose));
+    }
+    if field == InlineField::Visibility {
+        return menu;
     }
     let other = on_note(cx, host, id, move |reader, _| {
         reader.press_change(field.key())
@@ -307,28 +314,32 @@ fn choices(
 fn group_menu(
     host: Host,
     item: &Item,
+    index: &ContentIndex,
     key: &'static str,
-    links: Vec<(String, Option<usize>)>,
     button: kit::Button,
+    window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> kit::MenuButton {
-    let id = item.entry.id;
+    let (id, menu) = (item.entry.id, host.id(format!("world-links-{key}")));
+    let open = kit::menu::is_open(&menu, window, cx);
     let add = on_note(cx, host, id, move |reader, _| reader.press_change(key));
-    let menu = kit::MenuButton::new(host.id(format!("world-links-{key}")), button);
-    let menu = menu.item(kit::MenuItem::new("Add another…").on_click(add));
-    links
-        .into_iter()
-        .enumerate()
-        .fold(menu, |menu, (at, (name, _))| {
-            let seen = crate::world::link_values(&item.entry, key).to_vec();
-            let remove = on_note(cx, host, id, move |reader, _| {
-                reader.remove_link(key, at, &seen)
-            });
-            let remove = kit::MenuItem::keyed(format!("remove-{at}"), format!("Remove {name}"))
-                .removal()
-                .on_click(remove);
-            menu.item(remove)
-        })
+    let menu = kit::MenuButton::new(menu, button);
+    let mut menu = menu.item(kit::MenuItem::new("Add another…").on_click(add));
+    let links = || crate::world::linked_value(item, index, key);
+    let Some(ValueShown::Groups(names)) = open.then(links) else {
+        return menu;
+    };
+    // A row is its link, not its place: the list can change while the menu is open.
+    let links = crate::world::link_values(&item.entry, key).iter().cloned();
+    for (link, (name, _)) in links.zip(names) {
+        let row = kit::MenuItem::keyed(format!("remove-{link:?}"), format!("Remove {name}"));
+        let row = row.removal();
+        let remove = on_note(cx, host, id, move |reader, _| {
+            reader.remove_link(key, &link)
+        });
+        menu = menu.item(row.on_click(remove));
+    }
+    menu
 }
 
 /// A value that is no button: a link, or what is wrong with it.
@@ -455,7 +466,7 @@ fn picker_of(
     let search = match key {
         "in" | "connected_locations" | "territory" | "relevant_locations" => "Find a location",
         "home" => "Find a home base",
-        "part_of" => "Find a group",
+        "part_of" => "Find an organization",
         "creature" => "Find a stat block",
         _ => "Find a note",
     };
@@ -540,19 +551,18 @@ fn inline_field(
     let links = key == InlineField::Relationships;
     if select || focused || links && kit::menu::is_open(&relation_id(host, id), window, cx) {
         reader.types_in(key);
-        let value = kit::focus::own_handle(&change_id(host, key.key()), window, cx);
-        host.jump(root).form_origin.stands_for(&value);
+        if !reader.form {
+            let value = kit::focus::own_handle(&change_id(host, key.key()), window, cx);
+            host.jump(root).form_origin.stands_for(&value);
+        }
     }
-    let waits = host.reader(root).waits(key);
     let label = key.label(item);
     let finish = on_key(cx, move |root, _, index, _, _| {
         host.reader(root).finish_field(key);
         host.settle(root, index);
     });
     let escape = on_key(cx, move |root, _, index, window, cx| {
-        let reader = host.reader(root);
-        reader.finish_field(key);
-        reader.focus_field = None;
+        host.reader(root).leave_field(key);
         host.settle(root, index);
         window.focus(&root.focus, cx);
     });
@@ -577,6 +587,7 @@ fn inline_field(
     context.set(host.field_context(), key.key());
     let field = kit::wrapping_row()
         .gap(theme::XS)
+        .pr(theme::XS)
         .key_context(context)
         .child(div().w(FIELD_WIDTH).child(field))
         .children(links.then(|| relation(host, id, key, cx)));
@@ -593,37 +604,35 @@ fn inline_field(
             };
             format!("The file now has {now} for {label}. Your words are safe until you choose.")
         }
-        _ if waits => {
+        FieldState::Idle if unsaved => {
             tone = kit::Tone::Warning;
             let unsaved = || format!("Your words for {label} are not saved.");
             refused.clone().unwrap_or_else(unsaved)
         }
         _ => return Some((field, None)),
     };
-    let mut message = kit::Message::new(tone, wrong).small();
-    if waits || conflict {
-        let part = |part| host.id((part, key as u64));
-        let small = label.to_lowercase();
-        let (discard, save) = match conflict {
-            true => (crate::design::RELOAD_DRAFT, crate::design::OVERWRITE_DRAFT),
-            false => ("Discard", "Save"),
-        };
-        let named = |button: kit::Button, words: &str| match conflict {
-            true => button,
-            false => button.name(format!("{words} {small}")),
-        };
-        let discard = kit::Button::secondary(part("world-field-discard"), discard);
-        let save_words = kit::Button::secondary(part("world-field-save"), save);
-        let discard = named(discard, "Discard").density(theme::Density::Read);
-        let save = named(save_words, "Save").density(theme::Density::Read);
-        let close = on_note(cx, host, id, move |reader, _| reader.close_field(key));
-        let write = on_note(cx, host, id, move |reader, _| match conflict {
-            true => reader.overwrite_field(key),
-            false => reader.save_field(key),
-        });
-        message = message.action(discard.on_click(close));
-        message = message.action(save.blocked(refused).on_click(write));
-    }
+    let message = kit::Message::new(tone, wrong).small();
+    let part = |part| host.id((part, key as u64));
+    let small = label.to_lowercase();
+    let (discard, save) = match conflict {
+        true => (crate::design::RELOAD_DRAFT, crate::design::OVERWRITE_DRAFT),
+        false => ("Discard", "Save"),
+    };
+    let named = |button: kit::Button, words: &str| match conflict {
+        true => button,
+        false => button.name(format!("{words} {small}")),
+    };
+    let discard = kit::Button::secondary(part("world-field-discard"), discard);
+    let save_words = kit::Button::secondary(part("world-field-save"), save);
+    let discard = named(discard, "Discard").density(theme::Density::Read);
+    let save = named(save_words, "Save").density(theme::Density::Read);
+    let close = on_note(cx, host, id, move |reader, _| reader.close_field(key));
+    let write = on_note(cx, host, id, move |reader, _| match conflict {
+        true => reader.overwrite_field(key),
+        false => reader.save_field(key),
+    });
+    let message = message.action(discard.on_click(close));
+    let message = message.action(save.blocked(refused).on_click(write));
     Some((field, Some(message.into_any_element())))
 }
 
