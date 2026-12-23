@@ -1393,7 +1393,12 @@ impl Splat {
         self.processing.poll(ctx);
         self.processing.recording_now = self.sessions.recording();
         self.sessions.poll(ctx, open.as_ref(), &mut self.timeline);
-        if let Some(index) = self.lookup.index() {
+        // The index of another campaign would make each note of this one a new note.
+        let of_open = |index: &std::sync::Arc<lookup::ContentIndex>| {
+            let read = index.campaign.as_ref().map(|campaign| campaign.id);
+            read.is_some() && read == open.as_ref().map(|campaign| campaign.id)
+        };
+        if let Some(index) = self.lookup.index().filter(of_open) {
             self.sessions.follow_evening(&index);
         }
         let playing = self.sessions.played_session();
