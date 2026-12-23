@@ -397,6 +397,11 @@ impl Options {
                 Some("roster") => true,
                 _ => return Err("The selected initiative tie rule is not supported.".into()),
             };
+            result.rules.initiative.dead_keep_turns = match word("monsters_at_0_hp") {
+                None | Some("leave_order") => false,
+                Some("keep_turns") => true,
+                _ => return Err("The rule for monsters at 0 HP is not supported.".into()),
+            };
             if word("within_group").is_some_and(|value| !["roster", "controller"].contains(&value))
             {
                 return Err("Unsupported initiative group order.".into());
@@ -448,6 +453,7 @@ impl Options {
         let Initiative {
             grouping,
             roster_ties,
+            dead_keep_turns,
         } = self.rules.initiative;
         let (within, tie) = match roster_ties {
             true => ("roster", "roster"),
@@ -461,6 +467,7 @@ impl Options {
                 "grouping": grouping,
                 "within_group": within,
                 "tie": tie,
+                "monsters_at_0_hp": if dead_keep_turns { "keep_turns" } else { "leave_order" },
                 "group_bonus": "first_npc_in_roster",
             },
         }))?;
@@ -1204,6 +1211,7 @@ mod tests {
                 initiative: Initiative {
                     grouping: Grouping::BySide,
                     roster_ties: true,
+                    dead_keep_turns: true,
                 },
                 ..Rules::default()
             },

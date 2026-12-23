@@ -154,6 +154,12 @@ impl Sessions {
         }))
     }
 
+    /// Why the fields in the header cannot be saved.
+    pub fn details_fault(&self) -> Option<&'static str> {
+        let fault = self.form_ready().err();
+        fault.filter(|_| self.gv_editing_details())
+    }
+
     pub fn gv_step_date(&mut self, forward: bool) {
         if let Some(form) = &mut self.form
             && let Some(date) = Date::parse(&form.date)

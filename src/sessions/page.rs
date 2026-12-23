@@ -67,7 +67,7 @@ pub use forms::{CloseWork, Form, FormField};
 pub use journey::{RoadFight, road_key};
 pub use links::{LinkOffer, WrittenRead, event_key};
 pub use list::ListModel;
-pub use note::{EmbedFrom, NotePreview, NotePreviews, PreviewContent};
+pub use note::{EmbedFrom, NOTE_WAITS, NotePreview, NotePreviews, PreviewContent};
 use panel::PanelState;
 pub use panel::{Notebook, NotesPanel, Panel};
 pub use plan::{
@@ -75,9 +75,9 @@ pub use plan::{
     fight_words, in_party_order, scene_logs,
 };
 pub use plan_order::{Item, RowId};
-pub(in crate::sessions) use recap::written_prose;
 pub use recap::{Comparison, LastTimeView};
 use recap::{excerpt_source, recorded_events, words_to_read};
+pub(in crate::sessions) use recap::{plain_words, written_prose};
 pub use recordings::{
     Live, Notice, ProcessBlock, Reading, RecordRequest, clock, processing_llm,
     recording_destination,
@@ -303,8 +303,11 @@ impl Sessions {
     }
 
     pub fn poll(&mut self, ctx: &StateContext, active: Option<&Campaign>, book: &mut Book) {
-        if self.campaign.as_ref().map(|c| (c.id, &c.path)) != active.map(|c| (c.id, &c.path)) {
+        if self.campaign.as_ref().map(Campaign::place) != active.map(Campaign::place) {
             self.open_campaign(active);
+        } else if self.campaign.as_ref() != active {
+            // Only its name or its link is another.
+            self.campaign = active.cloned();
         }
         self.acts.open(self.page_shown());
         self.link_book(book);
@@ -576,6 +579,19 @@ impl Sessions {
     pub fn gv_note_of(&mut self, id: Uuid) -> Option<&Note> {
         let at = *self.note_places().get(&id)?;
         self.notes.get(at)
+    }
+
+    /// The name of a session. Splat keeps it for the one in play, or that waits, when its file is
+    /// gone.
+    pub fn gv_name_of(&self, id: Uuid) -> Option<String> {
+        let place = self.place().filter(|place| place.session == id);
+        self.label_of(id)
+            .or_else(|| place.map(|place| place.label.clone()))
+    }
+
+    /// The campaign has no session, and none that is gone is open: each place offers the first one.
+    pub fn gv_none_yet(&self) -> bool {
+        self.notes.is_empty() && self.selected.is_none()
     }
 
     pub fn gv_selected(&self) -> Option<Uuid> {

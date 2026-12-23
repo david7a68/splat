@@ -339,17 +339,28 @@ pub fn reload(
 
 /// The header of a page that does not use [`Header`] yet.
 pub fn header(heading: Div, actions: Vec<Action>) -> Div {
-    let mut row = wrapping_row()
-        .min_h(Density::Scan.control())
-        .gap_y(XS)
-        .child(heading);
+    framed(wrapping_row(), heading, actions)
+}
+
+/// A header that stays on one line: the heading gives way before the actions.
+pub fn header_line(heading: Div, actions: Vec<Action>) -> Div {
+    framed(kit::h_flex(), heading, actions)
+}
+
+fn framed(row: Div, heading: Div, actions: Vec<Action>) -> Div {
+    let mut row = row.min_h(Density::Scan.control()).gap_y(XS).child(heading);
     if !actions.is_empty() {
-        let actions = actions.into_iter().map(|action| action.0);
-        let group = wrapping_row().flex_none().max_w_full();
-        let group = group.gap(px(design::ACTION_GAP)).children(actions);
-        row = row.gap_x(L).child(group);
+        row = row.gap_x(L).child(action_group(actions));
     }
     ruled(row)
+}
+
+pub fn action_group(actions: Vec<Action>) -> Div {
+    wrapping_row()
+        .flex_none()
+        .max_w_full()
+        .gap(px(design::ACTION_GAP))
+        .children(actions.into_iter().map(|action| action.0))
 }
 
 pub fn page_header(

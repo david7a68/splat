@@ -1,7 +1,7 @@
 //! The live header: the turn, the round and the fight's actions; under them what needs the DM,
 //! the turn's reminders, who is next, Undo and Redo. The strip and Setup share its parts.
 use super::{measure, on_run};
-use crate::encounter_run::{NOBODY_PRESENT, Panel, Run};
+use crate::encounter_run::{Panel, Run};
 use crate::gui::kit::WithTooltip;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
@@ -197,14 +197,14 @@ pub(super) fn live(
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
     let c = colors();
-    let nobody = run.state().nobody_present();
+    let no_turns = run.state().no_turns();
     let scale = theme::RUN_REGULAR;
     let round = format!("Round {}", run.state().round);
     let size = px(scale.stat);
     let mut next = kit::Button::primary("run-next-turn", "Next turn")
         .icon(icons::NEXT)
         .density(Density::Glance)
-        .blocked(nobody.then_some(NOBODY_PRESENT));
+        .blocked(no_turns);
     if !run.page.lookup_open && width >= px(theme::RUN_COMPACT.max_width) {
         next = next.key("Ctrl+Enter");
     }
@@ -238,7 +238,9 @@ pub(super) fn live(
         None => div()
             .flex_1()
             .min_w_0()
-            .child(kit::body_text("Choose Mark present from a row menu."))
+            .child(kit::body_text(
+                no_turns.unwrap_or("Choose Next turn to go on."),
+            ))
             .into_any_element(),
     };
     let next = next.on_click(cx.listener(
@@ -281,6 +283,15 @@ pub(super) fn live(
         .child(kit::rule())
 }
 
+/// The colour of `Run::next_words`: only a turn that comes has the turn's.
+pub(super) fn next_ink(run: &Run) -> gpui::Hsla {
+    let c = colors();
+    match run.state().no_turns() {
+        Some(_) => c.text,
+        None => c.turn.next,
+    }
+}
+
 fn notices(
     run: &Run,
     width: Pixels,
@@ -300,14 +311,22 @@ fn notices(
     let reminder = run
         .turn_reminders()
         .map(|words| turn_reminder("run-turn-reminders", words, half, window));
-    let next = run.next_name().map(|next| {
-        let words = format!("Next: {next}");
-        let line = kit::text::one_line(Type::Small, c.turn.next, words.clone());
-        super::cut("run-next-up", line, words)
+    let stops = run.state().no_turns();
+    // With no current turn, the heading says why.
+    let next = run
+        .next_words()
+        .filter(|_| run.current().is_some() || stops.is_none());
+    let next = next.map(|words| {
+        if stops.is_some() {
+            let whole = kit::text(Type::Small, next_ink(run), words.clone()).min_w_0();
+            return kit::target(whole, words).into_any_element();
+        }
+        let line = kit::text::one_line(Type::Small, next_ink(run), words.clone());
+        super::cut("run-next-up", line, words).into_any_element()
     });
     let alert = sync_alert(run, width * 0.55 - theme::ICON_SLOT - theme::XL, window, cx);
     // A long name of the step takes the room that a short left side leaves.
-    let crowded = recording.is_some() || alert.is_some() || reminder.is_some();
+    let crowded = recording.is_some() || alert.is_some() || reminder.is_some() || stops.is_some();
     let share = if crowded { 0.45 } else { 0.7 };
     let left = kit::h_flex()
         .flex_wrap()
