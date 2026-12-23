@@ -732,6 +732,13 @@ fn open_session(root: &mut SplatRoot, item: Session) {
     {
         return root.review_lost_scene(id, words);
     }
+    let app = &mut root.app;
+    // A group that is open in the plan stands over the Scene field of its session.
+    if matches!(item, Session::Scene(id) if app.sessions.group_session == Some(id))
+        && app.encounters.group_open_in_plan()
+    {
+        app.encounters.back();
+    }
     root.app.page = Page::Sessions;
     root.app.sessions.keep_editing(item);
     root.pages.sessions.focus_template = root.app.sessions.gv_templates_shown();

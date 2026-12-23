@@ -1029,31 +1029,50 @@ fn the_switcher_lists_and_changes_the_campaign() {
     assert_eq!(read(&settings), data);
     shell.click_through(&[SWITCHER, "Close campaign"]);
     assert_eq!(shell.read_app(|app| app.campaigns.active_id()), None);
+}
 
-    // More campaigns than the window holds: a refused press shows its row and the reason, and the
-    // keyboard is at the first choice that works.
-    switch(&mut shell, EMBERFALL);
-    let crowd = (10..=40).map(|n| (format!("more-{n}"), format!("Campaign {n}")));
-    add_campaigns(&mut shell, crowd);
-    shell.click_through(&["Party", "id:party-add"]);
-    shell.type_in("Name", "Taryn");
-    shell.update_and_notify(|root| root.checkpoint());
-    let local = shell.read_app(|app| app.ui_store.draft_path(Some(emberfall)).unwrap());
-    std::fs::write(local, "Changed outside Splat").unwrap();
-    shell.show_page(Page::Timeline);
-    shell.click(SWITCHER);
-    shell.press("end up up");
-    shell.click(Query::menu("Campaign 40"));
-    assert_eq!(shell.campaign().id, emberfall);
-    shell.capture("gpui-switcher__05-many-refused__960x640");
-    shell.press("down");
-    let pressed = shell.expect_unclipped(Query::menu("Campaign 40"));
-    let why = shell.expect_text("Save your drafts before changing campaigns.".into());
-    let works = shell.expect_unclipped(Query::menu("Character draft"));
-    assert!(pressed.bottom() <= why.top() && why.bottom() <= works.top());
-    shell.expect_focus(Query::menu("Character draft"));
-    shell.press("enter");
-    shell.expect_unclipped("Name");
+/// More campaigns than the window holds. A refused press shows its row and the reason, and the
+/// keyboard is at the first choice that works.
+#[test]
+fn a_long_campaign_menu_layout() {
+    let rows = super::harness::layouts("gpui-switcher-long", Seed::Campaign, |shell| {
+        let home = shell.campaign().id;
+        let crowd = (1..=60).map(|n| (format!("more-{n}"), format!("Campaign {n:02}")));
+        add_campaigns(shell, crowd);
+        shell.click_through(&["Party", "id:party-add"]);
+        shell.type_in("Name", "Taryn");
+        shell.update_and_notify(|root| root.checkpoint());
+        let local = shell.read_app(|app| app.ui_store.draft_path(Some(home)).unwrap());
+        std::fs::write(local, "Changed outside Splat").unwrap();
+        shell.show_page(Page::Timeline);
+        shell.click(SWITCHER);
+        shell.press("end up up");
+        shell.click(Query::menu("Campaign 60"));
+        assert_eq!(shell.campaign().id, home);
+        shell.capture_layout("gpui-switcher-long");
+        let pressed = shell.expect_unclipped(Query::menu("Campaign 60"));
+        let why = shell.expect_text("Save your drafts before changing campaigns.".into());
+        let works = shell.expect_unclipped(Query::menu("Character draft"));
+        assert!(pressed.bottom() <= why.top() && why.bottom() <= works.top());
+        shell.expect_focus(Query::menu("Character draft"));
+        let view = shell.read_window(|w, cx| kit::menu::layer_scroll(w, cx).unwrap().bounds());
+        let names = (1..=60).map(|n| format!("Campaign {n:02}"));
+        let whole = names.filter(|name| {
+            let row = shell.bounds(name);
+            row.is_some_and(|row| view.intersect(&row) == row)
+        });
+        let whole = whole.count();
+        shell.press("down");
+        shell.expect_focus(Query::menu("Character draft"));
+        shell.press("enter");
+        shell.expect_unclipped("Name");
+        whole
+    });
+    assert!(rows.minimum > 0 && rows.minimum < rows.compact && rows.compact < rows.desktop);
+    assert!(rows.desktop < rows.tall);
+    // The name of the open campaign takes two lines in a narrow rail.
+    assert!(rows.desktop - rows.narrow <= 1, "the height decides");
+    assert_eq!(rows.tall, rows.full_4k);
 }
 
 /// Unsent forms belong to their campaign. They wait for its return and do not hold it.
@@ -1062,10 +1081,27 @@ fn each_campaign_keeps_its_own_drafts() {
     let mut shell = Shell::sized("gpui-switcher", Seed::Campaign, 960., 1080.);
     let emberfall = shell.campaign().id;
     super::pages::encounters::tests::ready(&mut shell);
-    shell.type_in("New encounter", "The");
+    shell.type_in("New encounter", "The crossing");
+    shell.click("Back to encounters");
     shell.update_and_notify(|root| root.checkpoint());
+    shell.click_through(&[SWITCHER, "Close campaign"]);
+    assert_eq!(shell.read_app(|app| app.campaigns.active_id()), None);
+    assert!(!locked(&mut shell));
+    let harbor = switch(&mut shell, HARBOR);
+    assert_ne!(harbor, emberfall);
+    assert_eq!(switch(&mut shell, EMBERFALL), emberfall);
+    super::pages::encounters::tests::ready(&mut shell);
+    shell.click("Resume The crossing");
+    let encounter = |shell: &mut Shell| shell.read_app(|app| app.encounters.draft_name());
+    assert_eq!(encounter(&mut shell).as_deref(), Some("The crossing"));
+    shell.click("Discard");
+
     // The press itself copies what came after the last copy.
-    shell.type_text(" crossing");
+    shell.show_page(Page::Encounters);
+    shell.click("New encounter");
+    shell.replace_in("Encounter name", "The");
+    shell.update_and_notify(|root| root.checkpoint());
+    shell.type_text(" bridge");
     shell.click_through(&[SWITCHER, "Close campaign"]);
     assert_eq!(shell.read_app(|app| app.campaigns.active_id()), None);
     let mut shell = shell.restart("gpui-switcher", Exit::Crash);
@@ -1079,8 +1115,7 @@ fn each_campaign_keeps_its_own_drafts() {
     shell.type_in("Package folder", "Sources/Tides");
     shell.press("escape");
     assert!(!locked(&mut shell), "the form can wait");
-    let harbor = switch(&mut shell, HARBOR);
-    assert_ne!(harbor, emberfall);
+    assert_eq!(switch(&mut shell, HARBOR), harbor);
     assert_eq!(folder(&mut shell), "");
     shell.click_through(&[SWITCHER, "Close campaign"]);
     shell.open_draft("Package draft");
@@ -1089,10 +1124,7 @@ fn each_campaign_keeps_its_own_drafts() {
     shell.press("ctrl-a backspace escape");
     assert_eq!(switch(&mut shell, EMBERFALL), emberfall);
     super::pages::encounters::tests::ready(&mut shell);
-    assert_eq!(
-        shell.read_app(|app| app.encounters.draft_name()).as_deref(),
-        Some("The crossing")
-    );
+    assert_eq!(encounter(&mut shell).as_deref(), Some("The bridge"));
     shell.click("Discard");
     assert_eq!(switch(&mut shell, HARBOR), harbor);
     shell.click_through(&["Session", "New session"]);
@@ -1195,7 +1227,7 @@ fn text_that_saves_itself_lets_the_campaign_go() {
     let places = [
         ("note", "Note text", WORDS),
         ("template", "Template text", WORDS),
-        ("event", "Your draft", ""),
+        ("event", "id:timeline-copy-draft", ""),
         ("World text", "Text", WORDS),
         ("World field", "Occupation", "Boatman"),
         ("Lookup text", "Text", WORDS),
@@ -1227,9 +1259,13 @@ fn text_that_saves_itself_lets_the_campaign_go() {
             }
             "event" => {
                 shell.show_page(Page::Timeline);
-                shell.update_app(|app| app.timeline.add(crate::timeline::Kind::Day, None));
+                shell.update_app(|app| {
+                    let day = app.timeline.add(crate::timeline::Kind::Day, None);
+                    app.timeline
+                        .edit_event(&day, |day| day.notes = WORDS.into());
+                });
                 let path = shell.read_app(|app| app.timeline.path().unwrap().to_owned());
-                (path, "## Day 1")
+                (path, WORDS)
             }
             "Lookup text" => {
                 shell.update_and_notify(|root| root.app.open_in_lookup(ira));
@@ -1290,6 +1326,15 @@ fn text_that_saves_itself_lets_the_campaign_go() {
         // The row leads back to the DM's words from another page.
         shell.show_page(Page::Library);
         rows_open_their_work(&mut shell, &[("", field, shown)]);
+        if place == "event" {
+            // The Timeline has no field: its page offers the words beside the file.
+            shell.click("id:timeline-copy-draft");
+            let copied = shell.clipboard_text().unwrap();
+            assert!(
+                copied.contains("## Day 1") && copied.contains(WORDS),
+                "{copied}"
+            );
+        }
     }
 }
 
