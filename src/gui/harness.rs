@@ -1586,7 +1586,7 @@ type Wait = fn(&mut crate::Splat);
 /// The reads on other threads that `settle` waits for, whether each is in flight, and how to
 /// block until the next frame can take its result. A new read whose result changes what a page
 /// shows goes here.
-fn background_reads(app: &crate::Splat) -> [(bool, Wait); 7] {
+fn background_reads(app: &crate::Splat) -> [(bool, Wait); 8] {
     let packages = app.page == crate::Page::Campaign
         && app.campaign_tab() == crate::CampaignTab::Packages
         && app.campaign_content.reading_packages(&app.campaigns);
@@ -1596,6 +1596,9 @@ fn background_reads(app: &crate::Splat) -> [(bool, Wait); 7] {
     [
         (app.campaigns.checking_folder(), |app| {
             app.campaigns.wait_for_folder()
+        }),
+        (app.campaigns.reading_names(), |app| {
+            app.campaigns.wait_for_names()
         }),
         (packages, |app| app.campaign_content.wait_for_packages()),
         (library, |app| app.library.wait_for_load()),

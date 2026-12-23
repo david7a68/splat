@@ -746,7 +746,7 @@ rule keep their place when the DM changes the page or opens a side panel.
 - A count of nothing says nothing: hand in `None`.
 - No header has a reload action. Splat reads changed files again when the DM comes back to its window.
   **Reload from disk** stands once, in Settings under **This computer**, for files that a sync changes
-  while Splat stays in front, and for a campaign that got another name in its file. A page that could not read its files offers `Try again` beside the fault.
+  while Splat stays in front, and for a campaign that got another link in its file. A page that could not read its files offers `Try again` beside the fault.
 - Never repeat the campaign name.
 
 ### Inline creation
@@ -3890,8 +3890,9 @@ is kept on this computer. Rows below it let the DM try the speed. `Reload from d
 campaigns, the open campaign and the packages again. It is never blocked and drafts stay. The line under it
 says one fact: `Splat read the files again.`, or why the notes could not be read. A bad file is named at its
 own place: the row of its campaign, the Campaign page or the Library. While something holds the open
-campaign, Splat does not read the list of campaigns. The line then says so, gives the reason while it holds
-and asks the DM to reload again. The line goes when the DM leaves the tab or opens another campaign.
+campaign, Splat reads the name of each campaign but not the list. The line then says so, gives the reason
+while it holds and asks the DM to reload again. The line goes when the DM leaves the tab or opens another
+campaign.
 
 ## Icons
 

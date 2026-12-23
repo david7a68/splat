@@ -841,6 +841,13 @@ fn the_switcher_lists_and_changes_the_campaign() {
         name.right() <= open.left(),
         "a long name clears its actions"
     );
+    // Another campaign gets a name outside: the failed switch still shows.
+    let last = shell.read_app(|app| app.campaigns.all().last().unwrap().path.clone());
+    let manifest = last.join("Campaign.md");
+    let words = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(&manifest, words.replace("Campaign 08", "Renamed outside")).unwrap();
+    shell.focus_window_again();
+    assert!(shell.read_app(|app| app.campaigns.all().last().unwrap().name == "Renamed outside"));
     shell.click("Switch failed");
     shell.expect_contains("Settings changed outside this window");
     shell.click(undo);
