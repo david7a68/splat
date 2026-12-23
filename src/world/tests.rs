@@ -81,6 +81,14 @@ impl Desk {
         texts.set_drafts(self.reader.draft_uses());
     }
 
+    fn lookup(&self) -> Reader {
+        let mut lookup = Reader::new(self.reader.texts().clone());
+        lookup.compact = true;
+        lookup.follow_index(Some(&self.campaign()), Some(&self.index), true);
+        lookup.open_item(self.item(HOB));
+        lookup
+    }
+
     fn item(&self, path: &str) -> &Item {
         &self.index.items[self.index.at_path(path).unwrap()]
     }
@@ -130,6 +138,11 @@ impl Desk {
         let mut left = self.reader.acts.newest_first().filter(|act| act.id == id);
         left.next()
             .map_or(Ok(()), |act| Err(act.refused.clone().unwrap()))
+    }
+
+    fn key(&mut self, redo: bool) -> Option<String> {
+        let id = self.reader.acts.next(redo).unwrap().id;
+        design::acts::undo(&mut self.reader, |reader| &mut reader.acts, id)
     }
 
     fn undo_file(&mut self) -> Result<(), String> {
@@ -280,16 +293,15 @@ fn every_write_keeps_the_words_of_others_and_undo_gives_back_the_exact_bytes() {
             "{name}: only the change goes"
         );
 
-        // Words from outside after the act refuse its Undo. The act keeps its line until the
-        // files are read again, and then ends.
+        // A later paragraph stays through both directions of the change.
         write(&mut desk);
-        let later = desk.read(HOB) + "From another machine.\n";
+        let added = "\nFrom another machine.\n";
+        let later = desk.read(HOB) + added;
         desk.put(HOB, &later);
-        let why = desk.undo().unwrap_err();
-        assert!(why.contains("changed"), "{name}: {why}");
-        assert_eq!(desk.read(HOB), later, "{name}");
-        desk.load();
-        assert_eq!(desk.undo().unwrap_err(), "No Undo.", "{name}");
+        for (redo, expected) in [(false, back + added), (true, later)] {
+            assert_eq!(desk.key(redo), None, "{name}");
+            assert_eq!(desk.read(HOB), expected, "{name}");
+        }
 
         // A file that cannot be read, or is gone, is not written and not made again.
         for broken in [Some("---\nsplat_schema: 2\nsplat_id: [\n---\n"), None] {
@@ -319,7 +331,7 @@ fn every_write_keeps_the_words_of_others_and_undo_gives_back_the_exact_bytes() {
 }
 
 #[test]
-fn a_change_belongs_to_its_campaign_and_the_last_one_has_the_undo() {
+fn a_change_belongs_to_its_campaign_and_the_last_one_has_the_undo_button() {
     let mut desk = Desk::hob(&NEAR);
     WRITES[0].1(&mut desk);
     let first = desk.read(HOB);
@@ -330,6 +342,12 @@ fn a_change_belongs_to_its_campaign_and_the_last_one_has_the_undo() {
     assert_eq!(desk.read(HOB), first, "Undo takes back the last act only");
     assert_eq!(desk.undo().unwrap_err(), "No Undo.");
 
+    // A sync changes the same property that an older step would replace.
+    let changed = first.replace("missing", "wounded");
+    desk.put(HOB, &changed);
+    assert!(desk.key(false).unwrap().contains(HOB));
+    assert_eq!(desk.read(HOB), changed);
+
     WRITES[1].1(&mut desk);
     let written = desk.read(HOB);
     let copy = Desk::new(&[(HOB, &written)]);
@@ -338,6 +356,86 @@ fn a_change_belongs_to_its_campaign_and_the_last_one_has_the_undo() {
     (desk.reader).follow_index(Some(&other), Some(&index), false);
     assert_eq!(desk.undo().unwrap_err(), "No Undo.");
     assert_eq!((copy.read(HOB), desk.read(HOB)), (written.clone(), written));
+}
+
+#[test]
+fn later_words_meet_a_note_step_in_either_direction() {
+    use InlineField::{Occupation, Status};
+    const OTHER: &str = "NPCs/Old Hob.md";
+    for redo in [false, true] {
+        let change = || {
+            let mut desk = Desk::hob(&[]);
+            WRITES[0].1(&mut desk);
+            let written = desk.read(HOB);
+            assert!(written.contains("missing"));
+            if redo {
+                assert_eq!(desk.key(false), None);
+            }
+            desk.load();
+            (desk, if redo { written } else { hob() })
+        };
+        let (mut desk, back) = change();
+        let body = edit::editor_body(&desk.item(HOB).entry.body, "Hob");
+        desk.type_text(HOB, &format!("{body}At the gate.\n"));
+        assert_eq!(desk.key(redo), None);
+        assert_eq!(desk.read(HOB), back.clone() + "At the gate.\n");
+
+        for field in [Occupation, Status] {
+            let (mut desk, _) = change();
+            let now = desk.read(HOB) + "Later words.\n";
+            desk.put(HOB, &now);
+            desk.load();
+            let mut lookup = desk.lookup();
+            lookup.press_change(field.key());
+            lookup.set_field_text(field, "wounded");
+            desk.reader.texts().set_drafts(lookup.draft_uses());
+            let why = desk.key(redo);
+            if field == Status {
+                let why = why.unwrap();
+                assert!(why.contains(HOB) && why.contains("Status"));
+                assert_eq!(desk.read(HOB), now);
+            } else {
+                assert_eq!(why, None);
+                assert_eq!(desk.read(HOB), back.clone() + "Later words.\n");
+            }
+            assert_eq!(lookup.field_words(field), Some("wounded"));
+            lookup.save_field(field);
+            assert!(desk.read(HOB).contains("wounded"));
+        }
+
+        let (mut desk, _) = change();
+        let now = desk.read(HOB);
+        desk.put(HOB, &now.replace("calm", "angry"));
+        assert_eq!(desk.key(redo), None);
+        assert_eq!(desk.read(HOB), back.replace("calm", "angry"));
+
+        let id = |n| Uuid::from_u128(n).to_string();
+        let overlap = now.replace(if redo { "alive" } else { "missing" }, "wounded");
+        let replaced = now.replace(&id(1), &id(2));
+        for (file, copy) in [
+            (Some(&overlap), false),
+            (Some(&replaced), false),
+            (None, true),
+            (Some(&now), true),
+            (None, false),
+        ] {
+            let (mut desk, _) = change();
+            let path = desk.dir.path().join(HOB);
+            if copy {
+                desk.put(OTHER, &now);
+            }
+            match file {
+                Some(words) => desk.put(HOB, words),
+                None => fs::remove_file(&path).unwrap(),
+            }
+            desk.load();
+            assert!(desk.key(redo).unwrap().contains(HOB));
+            assert_eq!(fs::read_to_string(path).ok().as_ref(), file);
+            if copy {
+                assert_eq!(desk.read(OTHER), now);
+            }
+        }
+    }
 }
 
 #[test]
@@ -372,6 +470,7 @@ fn a_field_and_a_file_that_disagree_wait_for_the_dm() {
         assert_eq!(shown(&desk).as_deref(), Some("asleep"));
         desk.reader.overwrite_field(status);
         assert_eq!(desk.read(HOB), with("missing"));
+        desk.hold();
         desk.undo().unwrap();
         assert_eq!(desk.read(HOB), with("asleep"));
     }
@@ -510,9 +609,8 @@ fn a_group_change_writes_only_its_own_group() {
     };
     let add = |desk: &mut Desk| WRITES[2].1(desk);
     let remove = |desk: &mut Desk| {
-        desk.reader.press_change("part_of");
-        let seen = link_values(&desk.item(HOB).entry, "part_of").to_vec();
-        desk.reader.pick(PickAct::Remove(0, seen));
+        let link = link_values(&desk.item(HOB).entry, "part_of")[0].clone();
+        desk.reader.remove_link("part_of", &link);
     };
     type Case<'a> = (&'a str, String, String, &'a dyn Fn(&mut Desk));
     let cases: [Case; 9] = [
@@ -731,16 +829,32 @@ fn log_lines_keep_their_session_their_order_and_their_words() {
     desk.undo().unwrap();
     assert_eq!(desk.read(story), before);
 
-    // A change in play writes its own line, and one Undo takes both back.
+    // In play no timer saves a status. It saves when the keyboard leaves its field, with its own
+    // line, and one Undo takes both back. The field closes when the pointer is up.
     desk.show(HOB);
     desk.reader.played = Some("[[Session 2]]".into());
-    WRITES[0].1(&mut desk);
+    let status = InlineField::Status;
+    desk.field(status, "missing");
+    desk.reader.types_in(status);
+    desk.reader.end_draw(false);
+    assert_eq!(desk.reader.next_field_save(), None);
+    desk.reader.end_draw(true);
+    assert_eq!(desk.reader.field_words(status), Some("missing"));
     let played = desk.read(HOB);
+    desk.reader.end_draw(false);
+    assert_eq!(desk.reader.field_words(status), None);
     assert!(played.contains("splat_status: missing # Checked.\n"));
-    assert!(
-        played.contains("- [[Session 2]]: Status alive → missing."),
-        "{played}"
+    let line = "- [[Session 2]]: Status alive → missing.\n";
+    assert_eq!(played.matches(line).count(), 1, "{played}");
+    let edited = played.replace("Status alive", "Corrected status");
+    desk.put(HOB, &edited);
+    assert!(desk.undo().unwrap_err().contains("Log"));
+    assert_eq!(
+        desk.read(HOB),
+        edited,
+        "the status must stay with its Log entry"
     );
+    desk.put(HOB, &played);
     desk.undo().unwrap();
     assert_eq!(desk.read(HOB), hob());
 
@@ -749,10 +863,40 @@ fn log_lines_keep_their_session_their_order_and_their_words() {
     desk.put(HOB, &hob().replace("\n## Log\n", ""));
     desk.reader.save_log();
     let line = "\n## Log\n\n- [[Session 1]], Day 2: Told who burned the ropes.\n";
-    assert_eq!(desk.read(HOB), hob().replace("\n## Log\n", line));
+    let first = hob().replace("\n## Log\n", line);
+    assert_eq!(desk.read(HOB), first);
+    desk.load();
+    let mut lookup = desk.lookup();
+    lookup.add_to_log();
+    lookup.set_log_words("Second entry.");
+    lookup.save_log();
+    assert!(
+        desk.undo().is_err(),
+        "the second entry still needs its heading"
+    );
+    assert_eq!(desk.read(HOB), format!("{first}- Second entry.\n"));
+    desk.put(HOB, &first);
     desk.crash();
     desk.show(HOB);
     assert!(desk.reader.log_view(desk.item(HOB), &desk.index).is_none());
+
+    // The Log ends without a line break. Lookup writes another entry after World.
+    let mut book = Desk::hob(&[]);
+    let one = hob() + "\n- One.";
+    book.put(HOB, &one);
+    book.load();
+    WRITES[3].1(&mut book);
+    let mut next = book.lookup();
+    next.add_to_log();
+    next.set_log_words("Three.");
+    next.save_log();
+    book.undo().unwrap();
+    assert_eq!(book.read(HOB), format!("{one}\n- Three.\n"));
+    assert_eq!(book.key(true), None);
+    let debt = format!("{one}\n- Paid 10 gp.\n\n## Debts\n\n- Rode north.\n");
+    book.put(HOB, &debt);
+    assert!(book.key(false).unwrap().contains("Log"));
+    assert_eq!(book.read(HOB), debt);
 
     // A press on the stamp takes the session and day of now, and one more press removes both.
     desk.reader.played = Some("[[Session 2]]".into());
@@ -1440,6 +1584,7 @@ fn note_text_reads_as_obsidian_reads_it() {
 #[test]
 fn dates_and_types_read_in_words() {
     assert_eq!(ago("About 2 years ago"), Some(2 * 12 * 30 * 24 * 60));
+    assert_eq!(ago("around two days and 3h ago"), Some(51 * 60));
     assert_eq!(ago("a year ago"), ago("1 year ago"));
     assert_eq!((ago("long ago"), ago("2 years")), (None, None));
     for (fields, words, warning) in [

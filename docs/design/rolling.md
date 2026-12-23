@@ -21,9 +21,9 @@ The glossary names the two kinds of roll:
 ## Principles
 
 1. **Act on the rows.** An armed action targets roster rows, and its results show
-   on them: the chance to hit, `11 vs AC 13 · 10 damage if it hits`, or a save in the AC
-   cell (ux-intent principle 4). Damage goes into the dock's Amount, and the dock
-   applies it as it applies any typed amount.
+   on them: the chance to hit, `10 damage`, or a save in the AC cell (ux-intent
+   principle 4). The verdict of an attack is in the panel, in its largest text. Damage
+   goes into the dock's Amount, and the dock applies it as it applies any typed amount.
 2. **Nothing floats.** No card or popover covers text. The armed action's status
    and next steps are under its tiles.
 3. **The printed text is the base.** A tile takes its numbers from the printed
@@ -31,9 +31,9 @@ The glossary names the two kinds of roll:
    of its hit, `Dexterity Saving Throw: DC 14`. Structured data is not consistent
    enough (114 of the 336 built-in creatures have no `attack_bonus:` line). A
    run's attack and damage changes are added.
-4. **The DM decides.** The roll shows its total beside the target's AC.
-   The DM rules on cover, a Shield spell and other effects before applying damage.
-   A roll alone never changes HP.
+4. **The DM decides.** Splat compares the total with the target's AC and says `Hit`
+   or `Miss`. The DM rules on cover, a Shield spell and other effects with one press:
+   `Make it a miss` or `Make it a hit`. A roll alone never changes HP.
 5. **Players roll their own dice.** For a party member, a tile targets but does
    not roll; `Roll for them` rolls if the player wants. A save's character
    targets roll at the table, and the DM uses their half mark.
@@ -68,15 +68,20 @@ character has it.
    row shows the chance to hit it, such as `60% to hit`. Armed with advantage or
    disadvantage, the hint and each row say so: `With advantage. Click a target…`
    and `84% to hit · advantage`.
-2. Click the target's row (Shift or Ctrl for advantage or disadvantage). The
-   attack and its damage roll; a natural 20 rolls critical damage. The row says
-   `17 vs AC 13 · 10 damage` and Amount has 10. Below AC or on a natural 1,
-   the row says `11 vs AC 13 · if it hits, 10 damage` and Amount stays empty.
-   If AC is unknown, only a natural 20 fills Amount.
-   Click `10 damage if it hits` or press I to fill Amount. Enter applies the
-   amount in one step that the DM can undo.
-3. The tile stays armed: click the next target for a Multiattack. Escape, `Stop`
-   or Next turn disarms it.
+2. Click the target's row (Shift or Ctrl for advantage or disadvantage), or move
+   the keyboard to it and press Enter. The attack and its damage roll; a natural 20
+   rolls critical damage. The panel says `Hit · 17 vs AC 13 · 10 damage`, the row
+   says `10 damage` and Amount has 10. Below AC the panel says `Miss · 11 vs AC 13`
+   and Amount stays empty. A natural 20 hits and a natural 1 misses, whatever the AC
+   is. If AC is unknown, the panel says `17 to hit`, gives no verdict and fills Amount.
+3. `Make it a miss` (M) empties Amount. `Make it a hit` (I) puts the damage there.
+4. Enter applies the amount in one step that the DM can undo, or ends a miss. The
+   row shows `−10` beside its new HP until the next step. The action is no longer
+   armed. `Bite again`, or Ctrl+1, arms it for the next attack of a Multiattack, and
+   Enter then rolls at the same target. `Stop`, Next turn or another row ends an
+   attack before its damage, and the damage of a hit then waits on its row. Escape
+   first leaves the damage there, and a second Escape ends the attack. When the DM
+   applies the damage from the row, the attack is done too.
 
 A right-click on a target row opens a menu under the row, headed `Bite against
 Cinder Wolf 2`: `Roll`, `Roll with advantage`, `Roll with disadvantage`. For a
@@ -152,10 +157,11 @@ in the panel that still waits to be sent is spent with it.
   new face and only the roll that changed. On an attack, the damage rolls again only when
   the d20 begins or ends a critical hit. A save's damage rolled for a player is
   one roll for all of its targets: each target's row offers its dice, and the
-  targets and half marks stay. That roll stands only while the same save is
-  armed against the same targets; `Stop`, a change of targets or a selection by
-  the keys ends it for good. The next step of the run that succeeds (an applied
-  amount, Next turn) ends the chance to reroll.
+  targets and half marks stay. The roll of an attack or a save stands only while
+  the same action is armed against the same targets; `Stop`, a change of targets or
+  a selection by the keys ends it for good. A new die of the damage keeps the DM's
+  `Make it a hit`; a new d20 gives a new verdict. The next step of the run that succeeds
+  (an applied amount, Next turn) ends the chance to reroll.
 - **Advantage rule.** The tile, number or target menu offers `with inspiration
   (advantage)`; the roll has advantage and the Log says inspiration was expended.
   It pays for one roll: the armed action's next roll has no advantage from it.
@@ -175,18 +181,20 @@ in the panel that still waits to be sent is spent with it.
    such as `Saved · 1 damage (half)` or `Failed · 3 damage`. Click a mark or
    press H to change it. For one target, Amount shows the exact share. For
    several, Amount gives the full damage before halving. The DM can type a
-   replacement. A damage reroll replaces Amount and keeps the marks.
+   replacement. A damage reroll replaces Amount, also a typed one, and keeps the marks.
    If damage depended on a condition, changing the targets clears that roll.
    Selecting another row outside the action also clears the roll.
-4. Apply or Enter finishes the save. The tile disarms and the rows show their
-   AC again beside their results. The panel and the dock go back to the caster.
+4. Apply or Enter finishes the save. The tile disarms, and the rows show their
+   AC again and the change of their HP. The panel and the dock go back to the caster.
    Undo of the damage arms the save again as it was, with each save, the
    damage in Amount and each row's result.
 
 ### A player's attack
 
 A party member's tile targets without rolling: click the row, then type the
-damage the player says, and press Enter. `Roll for them` rolls instead.
+damage the player says, and press Enter. M records a miss and I a hit, and both start
+a spell that needs concentration. `Roll for them` rolls
+instead.
 
 ### Checks, saves and skills
 
@@ -204,11 +212,18 @@ the tiles, and nothing is saved.
   the row's result are made from it.
 - `Run::record` writes a roll's Log lines outside the steps, so Undo keeps the
   lines and never repeats the dice.
-- The run keeps the armed action (`Armed`), each row's result (`badges`) and each
-  save (`saves`). Next turn, Escape or `Stop` disarms; Next turn clears the rows.
-  A save's damage step keeps its applied results in the run's state
-  (`roll_results`), and the state before it keeps the save as it stood
-  (`Cast`), so Undo of that step arms the save again.
+- The run keeps the armed action (`Armed`), each save (`saves`) and the words of a
+  row's own roll (`badges`). An attack has three stages (`Stage`): it aims, it is
+  rolled (`Strike`: its row, verdict, total and damage), or it is done. An attack or a
+  save has an id (`Armed::id`), and its number (`Run::numbers`) has the same one, so
+  neither can name an old one. On another row the action is another attack, with
+  another id. The change of a row's HP comes from the last step.
+- Next turn, Escape or `Stop` disarms. The step that applies the damage of an armed
+  action keeps the action as it stood (`Cast`), so Undo gives it back and Redo ends it
+  again. The step that casts a spell names the attack or the save (`Step::spells`), so
+  after Undo of that step the damage starts the spell again.
+- `no_order_of_acts_deals_a_number_twice_or_without_its_spell` plays 20,000 acts in
+  random order and compares the run with what a person at the table would remember.
 - Results are kept by the row's place in the roster. Rows join only at its end,
   and only Undo of their arrival takes them away, so a place is one participant
   for as long as it shows a result. A move changes the turn order, not the
@@ -235,18 +250,21 @@ The tests are in `src/encounter_run/rolling.rs`.
 | Event | Armed action | Results on rows | Saves in AC cells | Amount and targets |
 | --- | --- | --- | --- | --- |
 | Arm (tile, Ctrl+number, menu) | This action; the panel stays on the actor | The last action's go; each row shows its chance | Go | The actor is selected |
-| Roll against a row (attack) | Stays armed | That row shows the result. Others keep theirs | — | The row is the target. Amount stays empty below AC or on a natural 1 |
+| Roll against a row (attack) | Rolled: it aims at no other row | That row shows its damage. The chances go | — | The row is the target. Amount has the damage, and is empty for a miss |
+| `Make it a miss`, `Make it a hit` | Stays rolled | The row's damage goes or comes back | — | Amount is empty, or has the damage. A typed amount stays for a hit |
 | Click or press Space on a save's target | Stays armed | Shows its share when Amount has damage | Its save until removed | The row joins or leaves the targets. The last target stays |
 | `Roll damage` (save) | Stays armed | Each target: what Enter gives it | Stay | Amount has the damage |
-| Enter, attack | Stays armed, for the next target | Stay | — | Cleared; one Undo step |
-| Apply or Enter, save | Disarms | Each target keeps its result | AC returns | Cleared. The caster is selected. One Undo step |
+| Enter, attack | Done; `Bite again` arms it | The change of HP, until the next step | — | Cleared; one Undo step, or none for a miss. The target stays |
+| Undo of an attack's damage | Rolled, as it was | Its damage again | — | The target as it was, and the damage in Amount, also when it was applied from the row |
+| Apply or Enter, save | Disarms | The change of HP, until the next step | AC returns | Cleared. The caster is selected. One Undo step |
 | Undo of a save's damage | The save again | What Enter gives each target again | Back | Targets, halves and Amount as they were (beside Lookup or Notes, Amount stays empty, as after every step) |
+| Undo of a hit that the DM typed beside the action | Goes on. A save waits behind `Resume` | Unchanged | — | The words, targets and halves of that hit |
 | Undo of another step | Unchanged | Unchanged (rolls are history) | Unchanged | — |
-| The next target or attack | Stays armed | The new row gets its own; others keep theirs | — | The new row |
+| Another row, by click or key | An attack that is rolled or done ends | The damage of a hit waits on its row | — | The new row |
 | The next action | That action | The last action's go | Go | The actor is selected |
-| `Stop` or Escape | Disarms | Save previews clear. Attack results stay until the next action or turn | Go with the action | A save clears its targets and Amount and selects the caster |
+| `Stop` or Escape | Disarms | The damage of a hit or a save waits on its rows | Go with the action | Cleared. The actor is selected |
 | Next turn | Disarms | Go | Go | Cleared |
-| Undo of Next turn | Stays disarmed | A save's applied results come back with their step | — | — |
+| Undo of Next turn | Stays disarmed | Stay away | — | — |
 | A row moved (tie order, an arrival moved before) | Unchanged | Stay with their participant | Stay | Unchanged |
 | A row taken away (Undo of its arrival) | Ends if it was the actor's | That row's go; others keep theirs | That row's go | That row leaves the targets |
 
@@ -268,6 +286,6 @@ The tests are in `src/encounter_run/rolling.rs`.
 
 ## Out of scope
 
-Automatic hit and miss decisions, automatic damage, resistance and condition
+Automatic damage, resistance and condition
 rules, spending resources, 3D dice and sound, and a player-facing view. These
 belong to automatic combat resolution, which remains later work.

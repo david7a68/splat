@@ -1,4 +1,5 @@
 //! The Library's lists and its search. A changed note changes only its own words here.
+use super::facts::{Fact, Sort};
 use super::{Loaded, Note, Owner, Scope, Section};
 use crate::design::memo::{Revised, Revision};
 use crate::lookup::Origin;
@@ -359,6 +360,51 @@ impl LibraryIndex {
             Arc::new(splat::content::creature_filter::choices(facets))
         };
         Arc::clone(known.entry(scope).or_insert_with(count))
+    }
+
+    pub(super) fn facets(&self, at: usize) -> Option<&Facets> {
+        self.facets[at].as_ref()
+    }
+
+    /// The value of a note in each column.
+    pub fn cells(&self, loaded: &Loaded, at: usize, columns: &[Fact]) -> Vec<String> {
+        let entry = loaded.notes[at].entry.as_ref();
+        let cell = |entry| {
+            let fact = move |fact: &Fact| fact.cell(entry, self.facets(at));
+            columns.iter().map(fact).collect()
+        };
+        entry.map(cell).unwrap_or_default()
+    }
+
+    /// The same rows in another order. A note without the fact comes last in both directions.
+    pub fn sorted(&self, loaded: &Loaded, found: Found, sort: Sort) -> Found {
+        if sort == Sort::default() {
+            return found;
+        }
+        let rank = |at: usize| match sort.by {
+            None => Some((self.rows[at] as usize, String::new())),
+            Some(fact) => fact.rank(loaded.notes[at].entry.as_ref()?, self.facets(at)?),
+        };
+        let rows = found.notes.iter().map(|&number| {
+            let at = number as usize;
+            (rank(at), self.rows[at], number)
+        });
+        let mut rows: Vec<_> = rows.collect();
+        rows.sort_unstable_by(|(a, a_row, _), (b, b_row, _)| {
+            let order = match (a, b) {
+                (Some(a), Some(b)) if sort.down => b.cmp(a),
+                (Some(a), Some(b)) => a.cmp(b),
+                _ => b.is_some().cmp(&a.is_some()),
+            };
+            order.then(a_row.cmp(b_row))
+        });
+        let notes: Arc<[u32]> = rows.into_iter().map(|(.., number)| number).collect();
+        let rows = self.rows_of(&notes);
+        Found {
+            notes,
+            rows,
+            ..found
+        }
     }
 
     /// The manifest of a package.

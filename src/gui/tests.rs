@@ -1049,13 +1049,8 @@ fn a_press_long_after_the_last_frame_keeps_its_undo() {
 fn draft_ash_rule(shell: &mut Shell, words: &str) {
     shell.click("Library");
     super::pages::library::tests::loaded(shell);
-    shell.click_through(&[
-        "id:library-scope",
-        "Ashen Marches",
-        "Ash Exposure · Rule",
-        "Edit Markdown",
-        "Markdown editor",
-    ]);
+    super::pages::library::tests::scope(shell, "Ashen Marches");
+    shell.click_through(&["Ash Exposure · Rule", "Edit Markdown", "Markdown editor"]);
     shell.press("ctrl-end");
     shell.type_text(words);
     assert!(shell.library_dirty());

@@ -1,4 +1,5 @@
 //! What the run page and its keys do and say.
+use super::attack::Stage;
 use super::command::same_roll;
 use super::rolling::Share;
 use super::{Command, Field, FocusTarget, Panel, Participant, PartySync, Phase, RowFocus, Run};
@@ -133,7 +134,6 @@ impl Run {
     }
 
     pub(super) fn clear_targets(&mut self) {
-        self.dock.offer = None;
         self.dock.shares.clear();
         self.page.clear_targets();
     }
@@ -148,7 +148,7 @@ impl Run {
         Some(self.key_row()).filter(|row| *row != self.page.selected)
     }
 
-    fn set_key_row(&mut self, row: usize) {
+    pub(super) fn set_key_row(&mut self, row: usize) {
         self.page.keyboard_row = self.rows().get(row).map(|p| p.key.clone());
     }
 
@@ -196,17 +196,6 @@ impl Run {
 
     pub fn takes_half(&self, row: usize) -> bool {
         self.share(row) == Share::Half
-    }
-
-    pub fn enter(&mut self) {
-        if self.amount().is_empty() && self.armed().is_some() {
-            let row = self.key_row();
-            if self.save_caster().is_some() || !self.dock.badges.contains_key(&row) {
-                self.target(row, None);
-            }
-            return;
-        }
-        self.use_amount(None);
     }
 
     pub fn invalid_total(text: &str) -> bool {
@@ -319,10 +308,13 @@ impl Run {
                 return;
             }
             self.dock.shares.remove(&index);
+            if self.strike().is_some_and(|strike| strike.row == index) {
+                self.set_stage(Stage::Aim);
+            }
         } else {
             self.page.add_target(index);
         }
-        (self.dock.offer, self.dock.refused) = (None, None);
+        self.dock.refused = None;
         self.page.focus = Some(FocusTarget::Amount);
     }
 
@@ -367,7 +359,6 @@ impl Run {
         if !self.can_toggle_half(index) {
             return;
         }
-        self.dock.offer = None;
         let half = self.takes_half(index);
         self.set_share(index, if half { Share::Full } else { Share::Half });
         self.page.focus = Some(FocusTarget::Amount);
@@ -390,15 +381,27 @@ impl Run {
     pub fn select(&mut self, index: usize) {
         self.page.reveal_card();
         if self.targets() != [index] || self.save_caster().is_some() {
-            self.leave_amount();
+            self.leave_targets();
         }
-        self.leave_save();
         self.clear_targets();
         if self.page.selected != index {
             self.page.scroll = true;
         }
         self.page.select_row(index);
+        self.leave_strike(index);
         self.page.focus = Some(FocusTarget::Amount);
+    }
+
+    /// What the last step did to the hit points of the row, until the next step.
+    pub fn hp_change(&self, row: usize) -> Option<i64> {
+        let step = self.next_step(false);
+        let step = step.filter(|_| self.state.phase == Phase::Running)?;
+        let life = |p: &Option<Participant>| {
+            let p = p.as_ref()?;
+            Some(p.hp()? + p.temporary_hp)
+        };
+        let [was, now] = step.rows.get(&row)?;
+        Some(life(now)? - life(was)?).filter(|change| *change != 0)
     }
 
     /// Makes the panel name `row`. One of several targets comes first and leaves none out.

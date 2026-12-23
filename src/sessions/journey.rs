@@ -183,12 +183,13 @@ impl Sessions {
         if there {
             return Ok(());
         }
-        let undo = written.map_err(|fault| format!("Plan line not added. {}", fault.words()))?;
-        self.acts.done(
+        let mut undo =
+            written.map_err(|fault| format!("Plan line not added. {}", fault.words()))?;
+        self.acts.swap(
             road_key(journey),
             said,
             format!("Undo add {name}"),
-            move |sessions| sessions.undo_write(note, &undo),
+            move |sessions| sessions.swap_note(&mut undo),
         );
         self.acts.owned_by(note);
         Ok(())

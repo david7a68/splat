@@ -16,7 +16,7 @@ pub fn offset_for(
     along(target, view, offset, max, align, gpui::Axis::Vertical)
 }
 
-pub(super) fn along(
+pub fn along(
     target: Bounds<Pixels>,
     view: Bounds<Pixels>,
     offset: Pixels,
