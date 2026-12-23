@@ -130,6 +130,15 @@ impl Party {
         Some(&mut self.linked.get_mut(&owner)?.sync)
     }
 
+    /// A read that the DM asked for reads the current member's combat values too. It is no edit, so
+    /// the last result keeps its Undo.
+    pub fn check_current(&mut self) {
+        let owner = self.selected_owner();
+        if let Some(sheet) = owner.and_then(|owner| self.linked.get_mut(&owner)) {
+            sheet.sync.check_now();
+        }
+    }
+
     pub fn combat_sync(&self) -> bool {
         self.campaign.is_some_and(|id| !self.sync_off.contains(&id))
     }
@@ -282,7 +291,7 @@ impl Party {
             };
             Some(PendingSheet {
                 owner,
-                values: sync.sheet_edits()?.descriptions(),
+                values: sync.unsent_lines()?,
                 name: self.sheet_name(owner),
                 advice,
             })

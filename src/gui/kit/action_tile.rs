@@ -1,4 +1,4 @@
-use crate::gui::kit::{self, WithTooltip};
+use crate::gui::kit::{self, WithTooltip, markdown::Host};
 use crate::gui::theme::{
     HAIRLINE_WIDTH, LINE_GAP, M, MIN_TARGET, RADIUS_CONTROL, READER_MEASURE, S, Type, TypeExt,
     TypeFace, XS, colors,
@@ -36,8 +36,10 @@ impl Roll<'_> {
             _ => self.view.tip.join("\n"),
         };
         let inspired = self.ctx.is_some_and(crate::rolls::inspired);
-        let element = kit::roll_link::bind(element, id.clone(), ask, None, inspired);
-        Tile::with_rules(id, element, self.view, Some(hint))
+        Tile {
+            roll: Some((ask, inspired)),
+            ..Tile::with_rules(id, element, self.view, Some(hint))
+        }
     }
 }
 
@@ -68,6 +70,8 @@ pub struct Tile {
     focus: Option<gpui::FocusHandle>,
     take_keyboard: bool,
     card: Option<kit::link_card::Subject>,
+    tip: Option<String>,
+    roll: Option<(crate::rolls::Ask, bool)>,
 }
 
 impl Tile {
@@ -88,10 +92,12 @@ impl Tile {
         }
         Self {
             id,
-            element: element.with_tooltip(tip.join("\n\n")),
+            element,
             focus: None,
             take_keyboard: false,
             card: None,
+            tip: Some(tip.join("\n\n")),
+            roll: None,
         }
     }
 
@@ -128,6 +134,8 @@ impl Tile {
                 display,
                 preview,
             }),
+            tip: None,
+            roll: None,
         }
     }
 }
@@ -147,6 +155,23 @@ impl gpui::RenderOnce for Tile {
                 (element, focus)
             }
         };
+        // The answer stands beside the tile, in place of what hover says.
+        let (element, answer) = match self.roll {
+            Some((ask, inspired)) => {
+                let answer = cx.try_global::<Host>();
+                let answer = answer
+                    .and_then(|host| kit::roll_link::result(Some(&host.0), &focus, &ask.link));
+                let key = (ask.roller.is_none() && ask.answers()).then(|| focus.clone());
+                let id = self.id.clone();
+                let element = kit::roll_link::bind(element, id, ask, key, inspired);
+                (element, answer)
+            }
+            None => (element, None),
+        };
+        if let Some(answer) = answer {
+            return element.child(answer);
+        }
+        let element = element.when_some(self.tip, |tile, tip| tile.with_tooltip(tip));
         let Some(card) = self.card else {
             return element;
         };

@@ -26,49 +26,29 @@ pub enum Intent {
     Action,
 }
 
-/// The owner of a preview is never found by its name.
+/// Whose roll it is. The tiles of a file keep its last roll, and a file is never found by its name:
+/// a sync copy can have the same note id.
 #[derive(Clone, Debug)]
 pub struct RollSource {
     name: Arc<str>,
-    owner: Option<Owner>,
-}
-
-#[derive(Clone, Debug, Hash)]
-enum Owner {
-    /// A sync copy can have the same note id, so the file counts too.
-    File(Folder, NoteFile),
-    Sheet(Uuid),
+    file: Option<(Folder, NoteFile)>,
 }
 
 impl RollSource {
     pub fn file(name: &str, folder: Folder, file: NoteFile) -> Self {
         Self {
-            owner: Some(Owner::File(folder, file)),
+            file: Some((folder, file)),
             ..Self::text(name)
         }
     }
 
-    pub fn sheet(record: &crate::character::EntitySnapshot) -> Self {
-        Self {
-            owner: Some(Owner::Sheet(record.definition.splat_id)),
-            ..Self::text(&record.definition.splat_name)
-        }
-    }
-
     pub fn text(name: &str) -> Self {
-        let (name, owner) = (name.into(), None);
-        Self { name, owner }
-    }
-
-    pub fn sheet_id(&self) -> Option<Uuid> {
-        match self.owner {
-            Some(Owner::Sheet(id)) => Some(id),
-            _ => None,
-        }
+        let (name, file) = (name.into(), None);
+        Self { name, file }
     }
 
     fn outcome_slot(&self, ctx: &StateContext) -> Option<Slot<Outcome>> {
-        let owner = (ctx.get(CAMPAIGN), self.owner.as_ref()?);
+        let owner = (ctx.get(CAMPAIGN), self.file.as_ref()?);
         Some(Slot::new("roll_preview_outcome").with(owner))
     }
 
@@ -80,24 +60,13 @@ impl RollSource {
         Some(outcome)
     }
 
-    pub fn sheet_preview(
-        ctx: &StateContext,
-        record: &crate::character::EntitySnapshot,
-    ) -> Option<NumberPreview> {
-        let entry = Self::sheet(record);
-        entry.summary(&entry.last_outcome(ctx)?)
-    }
-
     fn summary(&self, outcome: &Outcome) -> Option<NumberPreview> {
-        let mut totals = Vec::new();
-        for roll in outcome.rolls() {
-            totals.push(roll.headline());
-            let natural = roll.natural_words().filter(|_| self.sheet_id().is_some());
-            totals.extend(natural.map(str::to_owned));
-        }
+        let totals: Vec<_> = outcome.rolls().map(Rolled::headline).collect();
+        let answers: Vec<_> = outcome.rolls().map(Rolled::answer).collect();
         (!totals.is_empty()).then(|| NumberPreview {
             entry: self.name.to_string(),
             total: totals.join(" · "),
+            answer: answers.join("\n"),
             detail: outcome.lines().join("\n"),
         })
     }
@@ -191,6 +160,11 @@ impl Ask {
             inspired: false,
             intent: Intent::Action,
         }
+    }
+
+    /// The answer stands beside the pressed control. The tiles of a file show it themselves.
+    pub fn answers(&self) -> bool {
+        self.intent == Intent::Number || self.entry.file.is_none()
     }
 
     pub fn hold(&mut self, shift: bool, command: bool) {
@@ -398,6 +372,13 @@ impl Rolled {
             words += &format!(" {}", signed_spaced(self.flat));
         }
         words
+    }
+
+    /// Beside the pressed control, which already says who and what: the total, then its dice.
+    fn answer(&self) -> String {
+        let words = [Some(&*self.headline()), self.natural_words()];
+        let words: Vec<_> = words.into_iter().flatten().collect();
+        format!("{} · {}", words.join(" · "), self.parts_words())
     }
 
     pub fn changed_words(&self) -> Option<String> {
@@ -838,15 +819,11 @@ pub fn reroll(
     Ok((outcome, face(&old), face(&new)))
 }
 
-pub enum RailPreview {
-    SelectedSheet,
-    Number(NumberPreview),
-}
-
 #[derive(Clone)]
 pub struct NumberPreview {
     pub entry: String,
     pub total: String,
+    pub answer: String,
     pub detail: String,
 }
 
@@ -858,19 +835,14 @@ fn preview_dice() -> Random {
     Random::seeded(seed)
 }
 
-/// `selected` is the sheet that the Party page shows. Another sheet's roll keeps its own words.
-pub fn preview(ctx: &StateContext, ask: &Ask, selected: Option<Uuid>) -> Option<RailPreview> {
+/// None for the tile of a file, which shows the outcome itself.
+pub fn preview(ctx: &StateContext, ask: &Ask) -> Option<NumberPreview> {
     let mut random = ctx.get(PREVIEW).unwrap_or_else(preview_dice);
     let entry = &ask.entry;
     let outcome = make(&entry.name, &ask.link, ask.mode, (0, 0), None, &mut random);
     ctx.set(PREVIEW, random);
     let outcome = outcome.ok()?;
-    let sheet = entry.sheet_id();
-    let preview = match ask.intent {
-        _ if sheet.is_some() && sheet == selected => Some(RailPreview::SelectedSheet),
-        Intent::Action if sheet.is_none() => None,
-        _ => entry.summary(&outcome).map(RailPreview::Number),
-    };
+    let preview = entry.summary(&outcome).filter(|_| ask.answers());
     if let Some(slot) = entry.outcome_slot(ctx) {
         ctx.set(slot, outcome);
     }
@@ -1258,7 +1230,7 @@ mod tests {
         let link = attack(vec![part("2d6+2", "Bludgeoning", None)]);
         let roll = |source: &RollSource| {
             Ask::action(Some(&ctx), source, link.clone(), None).send(&ctx);
-            preview(&ctx, &take_ask(&ctx, None).unwrap(), None);
+            preview(&ctx, &take_ask(&ctx, None).unwrap());
         };
         roll(&ash);
         let shown = |source: &RollSource| preview_words(&ctx, source, &[&link]);
@@ -1286,8 +1258,8 @@ mod tests {
                 )
             }
             .send(&ctx);
-            let number = preview(&ctx, &take_ask(&ctx, None).unwrap(), None);
-            assert!(matches!(number, Some(RailPreview::Number(_))));
+            let number = preview(&ctx, &take_ask(&ctx, None).unwrap());
+            assert!(number.is_some());
             assert_eq!(shown(&ash).as_ref(), Some(&original));
         }
         assert!(preview_words(&ctx, &ash, &[&attack(Vec::new())]).is_none());
