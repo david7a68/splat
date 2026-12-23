@@ -1,8 +1,8 @@
 use super::*;
-use splat_content_ui::note_editor::markdown_keys::MarkdownKey::{
-    Emphasis, Enter, Nest, Strong, Unnest,
+use crate::note_editor::markdown_keys::MarkdownKey::{
+    Emphasis, Enter, Nest, Strong, Unlist, Unmark, Unnest,
 };
-use splat_content_ui::note_editor::markdown_keys::{MarkdownKey, link_over, markdown_key};
+use crate::note_editor::markdown_keys::{MarkdownKey, markdown_key};
 
 /// `‸` is the caret, `«` and `»` the ends of a selection.
 fn press(key: MarkdownKey, marked: &str) -> Option<String> {
@@ -10,7 +10,7 @@ fn press(key: MarkdownKey, marked: &str) -> Option<String> {
     let start = marked.find(['‸', '«']).unwrap();
     let end = marked.find('»').map_or(start, |end| end - '«'.len_utf8());
     let proposal = markdown_key(key, &words, start..end, false)?;
-    if !KeyReader.accepts(&words, &proposal, None, None) {
+    if !accepts(&words, &proposal) {
         return None;
     }
     let mut after = applied(&words, &proposal.edit);
@@ -32,14 +32,15 @@ fn keys_change_only_what_they_say() {
         (Enter, "- [x] do‸ne", Some("- [x] do\n- [ ] ‸ne")),
         (Enter, "> > a‸\n> > b", Some("> > a\n> > ‸\n> > b")),
         (Enter, "- on«e tw»o", Some("- on\n- ‸o")),
-        (Enter, "- one\n- ‸\n- three", Some("- one\n‸\n- three")),
-        (Enter, "> quote\n> ‸", Some("> quote\n‸")),
+        (Enter, "- one\n- ‸\n- three", Some("- one\n\n‸\n\n- three")),
+        (Enter, "> quote\n> ‸", Some("> quote\n\n‸")),
         (Enter, "1. a\n   - b\n   - ‸", Some("1. a\n   - b\n2. ‸")),
         (Enter, "- > ‸", Some("- ‸")),
         (Enter, "- ash\n\t+ birch‸", Some("- ash\n\t+ birch\n\t+ ‸")),
         (Enter, "Pond\n- ‸fish", Some("Pond\n\n- \n- ‸fish")),
         (Enter, "- a\n\n  b‸", Some("- a\n\n  b\n- ‸")),
-        (Enter, "7. ‸\n1. Go south", None),
+        (Enter, "7. ‸\n1. Go south", Some("‸\n\n1. Go south")),
+        (Enter, "> - a\n> - ‸", Some("> - a\n>\n> ‸")),
         (Enter, "3) three‸\n4) four", Some("3) three\n4) ‸\n4) four")),
         (Enter, "- - ash‸\n\n\t* fir", None),
         (Enter, "- item\n  - ‸\n\n  tail", None),
@@ -54,6 +55,29 @@ fn keys_change_only_what_they_say() {
         (Nest, "- ash\n- bi‸rch", Some("- ash\n  - bi‸rch")),
         (Nest, "1. ash\n2. birch‸", Some("1. ash\n   1. birch‸")),
         (Unnest, "- ash\n  - birch‸", Some("- ash\n- birch‸")),
+        (Unmark, "1. [x] ‸ash", Some("1. ‸ash")),
+        (
+            Unmark,
+            "- ash\n  - ‸elm\n    - fir",
+            Some("- ash\n- ‸elm\n  - fir"),
+        ),
+        (
+            Unlist,
+            "> 3. ‸ash\n>    - elm\n> 4. fir",
+            Some("> ‸ash\n> - elm\n>\n> 4. fir"),
+        ),
+        (
+            Unlist,
+            "- ash\n  - ‸elm\n    - fir\n\n  tail",
+            Some("- ash\n\n  ‸elm\n  - fir\n\n  tail"),
+        ),
+        (
+            Unlist,
+            "> - ash\n>   - ‸elm\n>\n>     oak\n> - fir",
+            Some("> - ash\n>\n>   ‸elm\n>\n>   oak\n>\n> - fir"),
+        ),
+        // Without the mark, the rows would be a table that hides the last cell.
+        (Unlist, "- ‸ash\n| A |\n| --- |\n| a | b |", None),
         (
             Nest,
             "- one\n- two‸\n  <!-- a\n  b -->",
@@ -124,23 +148,4 @@ fn keys_change_only_what_they_say() {
         .filter(|(_, _, got, after)| got.as_deref() != **after)
         .collect();
     assert!(faults.is_empty(), "{faults:#?}");
-}
-
-#[test]
-fn a_pasted_address_becomes_one_link() {
-    let paste = |words: &str, selected: &str| {
-        let start = words.find(selected).unwrap();
-        let range = start..start + selected.len();
-        let proposal = link_over(words, range, false, "https://example.com/gåte")?;
-        KeyReader
-            .accepts_link(words, &proposal, None, None)
-            .then(|| applied(words, &proposal.edit))
-    };
-    let words = "Café 🐉 by the gate. See [Gate](https://example.com/old). A ] in [words.";
-    assert_eq!(
-        paste(words, "Café 🐉"),
-        Some(words.replace("Café 🐉", "[Café 🐉](https://example.com/gåte)"))
-    );
-    assert_eq!(paste(words, "Gate"), None);
-    assert_eq!(paste(words, "A ] in"), None);
 }

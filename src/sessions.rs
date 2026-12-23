@@ -2546,7 +2546,7 @@ mod tests {
             let mut text = view.text.to_owned();
             text.replace_range(range.clone(), words);
             let selection = ViewSelection::of(after..after, false);
-            let taken = note.take_display(&text, selection, Some(range));
+            let taken = note.type_display(&text, selection, Some(range));
             assert!(matches!(taken, Taken::Edited(_)));
             let caret = note.selection().unwrap().head.get();
             assert!(note.source()[..caret].ends_with(words));
