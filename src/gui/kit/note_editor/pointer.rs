@@ -114,10 +114,19 @@ impl NoteState {
         self.probe.in_cell(position, open).unwrap_or(position)
     }
 
-    /// The heights of the rows, with the open block.
-    fn extent(&self, cx: &App) -> Option<(Pixels, Pixels)> {
+    /// The byte under a point. Beside the cells of a table row, it is in the nearest cell.
+    fn pointed_cell(&self, position: Point<Pixels>, cx: &App) -> Option<Hit> {
+        let position = self.in_cell(position, cx);
+        match self.probe.cell(position) {
+            Some((_, at)) => Some(self.hit(self.now(at)?.get())),
+            None => self.pointed(position, cx),
+        }
+    }
+
+    /// The heights of the `drawn` rows, with the open block.
+    fn extent(&self, drawn: Option<(Pixels, Pixels)>, cx: &App) -> Option<(Pixels, Pixels)> {
         let open = self.open_heights(cx).map(|open| (open.start, open.end));
-        match (self.probe.document_extent(), open) {
+        match (drawn, open) {
             (Some(a), Some(b)) => Some((a.0.min(b.0), a.1.max(b.1))),
             (a, b) => a.or(b),
         }
@@ -127,7 +136,8 @@ impl NoteState {
     fn pointed(&self, position: Point<Pixels>, cx: &App) -> Option<Hit> {
         let (model, input, column) = (&self.model, self.input.read(cx), self.scroll.bounds());
         let area = model.seat().map(|seat| (seat, input.input_bounds()));
-        let (open, (top, bottom)) = (self.open_heights(cx), self.extent(cx)?);
+        let open = self.open_heights(cx);
+        let (top, bottom) = self.extent(self.probe.document_extent(), cx)?;
         if position.y < top {
             return Some(self.hit(self.window().start));
         }
@@ -243,7 +253,7 @@ impl Ed<'_, '_> {
         let at = self.in_cell(origin, self.cx);
         let hit = match again {
             Some(at) => Some(self.hit(at.get())),
-            None => self.pointed(at, self.cx),
+            None => self.pointed_cell(at, self.cx),
         };
         let mut hit = hit.unwrap_or_else(|| self.hit(self.model.source().len()));
         if press != Press::Control {
@@ -335,7 +345,17 @@ impl Ed<'_, '_> {
 
     fn drag_to(&mut self, grip: Stamped<Grip>, at: Point<Pixels>, frame: Option<Instant>) {
         let before = (self.model.revision(), self.model.selection());
-        let hit = self.pointed(at, self.cx);
+        // A drag out of the open cell, to its side, goes to the end of the cell.
+        let own = self.model.active_cell().and(self.model.seat());
+        let own = own.zip(self.model.read(&grip)).is_some_and(|(cell, grip)| {
+            let heights = self.open_heights(self.cx);
+            cell.seat(grip.selection.anchor).is_some()
+                && heights.is_some_and(|open| open.contains(&at.y))
+        });
+        let hit = match own {
+            true => self.pointed(at, self.cx),
+            false => self.pointed_cell(at, self.cx),
+        };
         let head = hit.and_then(|hit| self.model.carry(&hit.at));
         if hold_to(&mut self.model, &grip, head).is_none() {
             return self.cancel_pointer();
@@ -367,7 +387,8 @@ impl Ed<'_, '_> {
     fn turn_page(&mut self) {
         let at = self.turned.take();
         let at = at.and_then(|at| self.model.read(&at).copied());
-        let Some((at, (top, bottom))) = at.zip(self.extent(self.cx)) else {
+        let rows = self.extent(self.probe.rows_extent(), self.cx);
+        let Some((at, (top, bottom))) = at.zip(rows) else {
             return;
         };
         let at = point(at.x, at.y.min(bottom - px(0.5)).max(top));

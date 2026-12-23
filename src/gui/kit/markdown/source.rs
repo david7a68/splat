@@ -487,6 +487,15 @@ impl Presses {
         Some((placement.top, placement.bottom))
     }
 
+    /// The heights of the drawn rows. The strip that adds a row to a table is no row.
+    pub fn rows_extent(&self) -> Option<(Pixels, Pixels)> {
+        let hits = self.hits.borrow();
+        let rows = hits
+            .iter()
+            .map(|hit| (hit.bounds.top(), hit.bounds.bottom()));
+        rows.reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+    }
+
     /// Where the row of the open block is.
     pub fn open_row(&self) -> Option<Range<Pixels>> {
         let placement = self.placement.borrow();
@@ -597,7 +606,10 @@ impl Presses {
 
     pub fn source_at_point(&self, position: Point<Pixels>) -> Option<usize> {
         if let Some(placement) = self.placement.borrow().as_ref() {
-            let y = position.y.clamp(placement.top, placement.bottom - px(0.5));
+            let y = position
+                .y
+                .min(placement.bottom - px(0.5))
+                .max(placement.top);
             if !placement.built.iter().any(|row| row.contains(&y)) {
                 return None;
             }

@@ -2425,6 +2425,11 @@ fn two_editors_share_one_draft() {
     new_session_on_page(&mut shell, TITLE);
     let note = shell.read_app(|app| app.sessions.gv_selected_note().unwrap().clone());
     let title = format!("# Session {}: {TITLE}\n\n", note.number);
+    // A note with only its title takes the first press below the title.
+    set_note(&mut shell, &title);
+    shell.click("Note text");
+    shell.type_then_press_unsettled("Q", "ctrl-s");
+    assert_eq!(review_saved_body(&mut shell), format!("{title}Q"));
     let body = long_note("The ferryman returned.\n\n## What happened\n");
     let words = format!("{title}{body}");
     set_note(&mut shell, &words);
@@ -2477,9 +2482,10 @@ fn two_editors_share_one_draft() {
     let dated = format!("{title}{}\n\nAsh and elm.", note.date);
     for words in [format!("{title}Ash and elm."), dated] {
         set_note(&mut shell, &words);
+        let start = words.len() - "Ash and elm.".len();
+        assert!(shell.inspect(|cx| page.caret(cx)) >= start);
         shell.press("ctrl-home");
-        let at = shell.inspect(|cx| page.caret(cx));
-        assert_eq!(at, words.len() - "Ash and elm.".len());
+        assert_eq!(shell.inspect(|cx| page.caret(cx)), start);
     }
 }
 

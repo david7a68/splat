@@ -261,6 +261,10 @@ impl SourceProbe {
         self.ask(source::Presses::document_extent)
     }
 
+    pub(crate) fn rows_extent(&self) -> Option<(Pixels, Pixels)> {
+        self.ask(source::Presses::rows_extent)
+    }
+
     pub(crate) fn open_row(&self) -> Option<Range<Pixels>> {
         self.ask(source::Presses::open_row)
     }
@@ -556,6 +560,7 @@ struct Key {
     managed: bool,
     sections: Option<bool>,
     writing: Option<usize>,
+    start: usize,
     fold_headings: bool,
     file: Option<NoteFile>,
     chain: Vec<Uuid>,
@@ -664,6 +669,7 @@ impl Markdown {
             managed: self.managed.is_some(),
             sections: self.sections,
             writing: self.writing,
+            start: self.start,
             fold_headings: self.heading_folds.is_some(),
             file: self.file.clone(),
             chain: self.chain.clone(),
@@ -686,6 +692,7 @@ impl Markdown {
                 managed: self.managed,
                 sections: self.sections,
                 source,
+                start: self.start,
                 // Find opens each callout, until the DM presses it.
                 pressed: Some(&|fold| {
                     let (open, finding) = key.pressed.get(&fold)?;

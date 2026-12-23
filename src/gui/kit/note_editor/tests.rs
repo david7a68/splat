@@ -1259,6 +1259,12 @@ fn the_caret_stays_in_view() {
     short.expect("Ash one.\n\nAsh two.\n\nAsh‸ three.");
     short.press("pageup");
     short.expect("Ash‸ one.\n\nAsh two.\n\nAsh three.");
+    // The strip that adds a row to the last table is no place for the caret.
+    let table = "Ash one.\n\n| Post | Tree |\n| --- | --- |\n| Gate | Oak |";
+    short.set(&format!("‸{table}"));
+    short.press("pagedown");
+    assert_eq!(short.cell(), Some((1, 0)));
+    short.expect(&table.replace("Gate", "‸Gate"));
     // The app's write, words from the file, and an Undo by the app leave what is in view.
     let writes: [fn(&mut Draft, &str); 3] = [
         |draft, words| assert!(draft.own_words(words, None)),
@@ -1757,10 +1763,10 @@ fn find_and_replace_in_the_note() {
     let row = "| Post | Bell |\n| --- | --- |\n| Gate |";
     for (words, find, after, typed) in [
         (
-            "‸Elm. The ferry.",
+            "‸Elm.\n\nThe ferry.",
             "ferry",
-            "Elm. The «ferry».",
-            "Elm. The Q.",
+            "Elm.\n\nThe «ferry».",
+            "Elm.\n\nThe Q.",
         ),
         (
             &*format!("Elm‸\n\n{row} **Old** oak |"),
@@ -1775,16 +1781,16 @@ fn find_and_replace_in_the_note() {
             &*format!("Elm\n\n{row} Q |"),
         ),
         (
-            "«Elm» and the **old** oak.",
+            "«Elm»\n\nBy the **old** oak.",
             "old oak",
-            "Elm and the **«old** oak».",
-            "Elm and the Q.",
+            "Elm\n\nBy the **«old** oak».",
+            "Elm\n\nBy the Q.",
         ),
         (
-            "«Elm» and the old<!-- 7 --> oak.",
+            "«Elm»\n\nBy the old<!-- 7 --> oak.",
             "old oak",
-            "Elm and the «old<!-- 7 --> oak».",
-            "Elm and the <!-- 7 -->Q.",
+            "Elm\n\nBy the «old<!-- 7 --> oak».",
+            "Elm\n\nBy the <!-- 7 -->Q.",
         ),
         ("Elm‸ and oak", "ash", "Elm‸ and oak", "ElmQ and oak"),
         ("Elm‸ and oak", "", "Elm‸ and oak", "ElmQ and oak"),
@@ -2529,21 +2535,25 @@ fn tables_by_the_mouse() {
             assert_eq!(bench.cell(), Some(cell), "{row}");
         }
     }
-    // A drag from there selects what a drag from the cell selects.
+    // A drag from there, or to there, has the whole row.
     bench.select(0..0, false);
-    let bell = bench.cell_at("Bell");
-    let margin = bench.expect_bounds("Note editor", "the frame").right() - px(3.);
-    let dragged = [bell, point(margin, bell.y)].map(|from| {
-        bench.select(0..0, false);
-        bench.click_at(gate);
-        bench.drag(from, dawn);
-        bench.selection()
-    });
+    let y = bench.cell_at("Bell").y;
+    let frame = bench.expect_bounds("Note editor", "the frame");
+    let margin = frame.right() - px(3.);
+    let [tonight, row, next, at_dawn] =
+        ["night", "| First", "\n| Second", "dawn"].map(|words| bench.of(words));
+    let [above, below] = [tonight, at_dawn].map(|at| bench.at(at));
+    for x in [frame.left() + px(3.), margin] {
+        for (outside, selected) in [(above, tonight..next), (below, row..at_dawn)] {
+            for (from, to) in [(point(x, y), outside), (outside, point(x, y))] {
+                bench.select(0..0, false);
+                bench.click_at(gate);
+                bench.drag(from, to);
+                assert_eq!(bench.selection(), selected, "from {from:?} to {to:?}");
+            }
+        }
+    }
     bench.select(0..0, false);
-    assert!(
-        !dragged[0].is_empty() && dragged[0] == dragged[1],
-        "{dragged:?}"
-    );
     // The open cell counts only on its own row.
     let mut short = linked("note-table-short-row", 960., 800.);
     short.load("| Watch | Post |\n| --- | --- |\n| First |\n| Second | East |");
