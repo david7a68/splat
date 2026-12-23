@@ -679,10 +679,11 @@ impl State {
         let to = self.total(starting);
         if next.new_round {
             self.round = self.round.checked_add(1).ok_or("Round limit reached.")?;
-            self.count = Some(to);
-        } else {
-            self.count = Some(from.min(to));
         }
+        self.count = Some(match self.count {
+            Some(kept) if !next.new_round => kept.min(to),
+            _ => to,
+        });
         self.order = next.order;
         self.point_at(starting);
         use effect::Edge::{End, Start};

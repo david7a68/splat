@@ -2339,6 +2339,17 @@ mod tests {
             let turns = (old.state().listed(), old.current(), old.next_up());
             assert_eq!(turns, (vec![0, 1, 2], Some(1), Some(2)), "{hurt:?}");
         }
+        // Its first step compares no count with the total that the DM changed.
+        old.play(Command::Initiative(1, Some(5)));
+        old.play(Command::Condition(2, "Lair action at 10".into()));
+        assert_eq!(next_turns(&mut old, 2), [(1, 2), (1, 1)]);
+        assert_eq!(
+            old.last_log(),
+            "Round 1: Guard 2’s turn. Lair action at 10."
+        );
+        for _ in 0..4 {
+            old.undo();
+        }
         assert_eq!(next_turns(&mut old, 3), [(1, 2), (2, 0), (2, 1)]);
         broken["state"]["order"][1] = broken["state"]["order"][0].clone();
         let broken = serde_json::to_vec(&broken).unwrap();
@@ -3694,83 +3705,103 @@ mod tests {
         assert_eq!(run.current(), Some(at));
     }
 
-    /// Each count is said one time in a round, from the highest, whatever the DM changes in it.
+    /// Each count is said one time in a round, with the first turn below it, whatever the DM
+    /// changes.
     #[test]
     fn a_round_says_each_count_once() {
         use Command::{Begin, Damage, Health, Initiative as Total, Next, Presence};
         const COUNTS: [i64; 10] = [30, 25, 22, 20, 17, 15, 12, 10, 7, 3];
-        let a_to = |total| Total(0, Some(total));
-        let b_to = |total| Total(1, Some(total));
-        let c_to = |total| Total(2, Some(total));
+        let a = |total| Total(0, Some(total));
+        let b = |total| Total(1, Some(total));
+        let c = |total| Total(2, Some(total));
         let late = |total| Command::Join(guard_group("Late", 1), Some(total), Joins::Group);
-        let absent = |row| Presence(row, false);
+        let gone = |row| Presence(row, false);
+        let dies = |row| Damage(row, 99);
         let dead = || Health(0, Some(0), Some(20));
         // A has 25, B 20, C 15 and D 10. The DM makes the changes in the setup (0), on the turn of
-        // A (1) or on the turn of B (2).
-        let cases: [(&str, usize, Vec<Command>); 22] = [
-            ("no change", 1, vec![]),
-            ("below nobody", 1, vec![a_to(22)]),
-            ("below one", 1, vec![a_to(17)]),
-            ("below two", 1, vec![a_to(12)]),
-            ("below all", 1, vec![a_to(5)]),
-            ("above, below the first", 2, vec![b_to(23)]),
-            ("above all", 2, vec![b_to(28)]),
-            ("down and up", 1, vec![a_to(5), a_to(21)]),
-            ("past a dead one", 1, vec![Damage(1, 99), a_to(17)]),
-            ("past an absent one", 1, vec![absent(1), a_to(17)]),
-            ("past both", 1, vec![absent(1), Damage(2, 99), a_to(12)]),
-            ("another goes up", 2, vec![c_to(23)]),
-            ("another goes down", 1, vec![b_to(5)]),
-            ("arrival above", 2, vec![late(22)]),
-            ("arrival below", 2, vec![late(17)]),
-            ("absent below", 2, vec![late(17), absent(4)]),
-            ("down, arrival above", 2, vec![b_to(5), late(22)]),
-            ("down, absent above", 2, vec![b_to(5), late(22), absent(4)]),
-            ("the current one goes", 2, vec![b_to(12), absent(1)]),
-            ("the current one dies", 2, vec![Damage(1, 99)]),
-            ("begin with a dead one", 0, vec![dead()]),
-            ("begin with two out", 0, vec![dead(), absent(1)]),
+        // A (1) or on the turn of B (2). The totals are those of each turn of round 1, and of the
+        // first one of round 2.
+        type Case<'a> = (usize, Vec<Command>, &'a [i64]);
+        let cases: [Case; 22] = [
+            (1, vec![], &[25, 20, 15, 10, 25]),
+            // The creature that has the turn goes down, up, or both.
+            (1, vec![a(22)], &[25, 20, 15, 10, 22]),
+            (1, vec![a(17)], &[25, 20, 17, 15, 10, 20]),
+            (1, vec![a(12)], &[25, 20, 15, 12, 10, 20]),
+            (1, vec![a(5)], &[25, 20, 15, 10, 5, 20]),
+            (2, vec![b(23)], &[25, 20, 15, 10, 25]),
+            (2, vec![b(28)], &[25, 20, 15, 10, 28]),
+            (1, vec![a(5), a(21)], &[25, 20, 15, 10, 21]),
+            // It goes down past a place that takes no turn.
+            (1, vec![dies(1), a(17)], &[25, 17, 15, 10, 17]),
+            (1, vec![gone(1), a(17)], &[25, 17, 15, 10, 17]),
+            (1, vec![gone(1), dies(2), a(12)], &[25, 12, 10, 12]),
+            // Another one moves.
+            (2, vec![c(23)], &[25, 20, 10, 25]),
+            (1, vec![b(5)], &[25, 15, 10, 5, 25]),
+            // An arrival above or below the count, here or absent.
+            (2, vec![late(22)], &[25, 20, 15, 10, 25]),
+            (2, vec![late(17)], &[25, 20, 17, 15, 10, 25]),
+            (2, vec![late(17), gone(4)], &[25, 20, 15, 10, 25]),
+            (2, vec![b(5), late(22)], &[25, 20, 22, 15, 10, 5, 25]),
+            (2, vec![b(5), late(22), gone(4)], &[25, 20, 15, 10, 5, 25]),
+            // The one that has the turn stops.
+            (2, vec![b(12), gone(1)], &[25, 20, 15, 10, 25]),
+            (2, vec![dies(1)], &[25, 20, 15, 10, 25]),
+            // The first one of the setup does not act.
+            (0, vec![dead()], &[20, 15, 10, 20]),
+            (0, vec![dead(), gone(1)], &[15, 10, 15]),
         ];
-        // Undo takes the act back whole, and Redo does the same act.
-        fn act(run: &mut Run, command: Command, case: &str) {
-            let before = json(run);
-            run.play(command);
-            let after = json(run);
-            run.undo();
-            assert_eq!(json(run), before, "{case}: Undo");
-            run.redo();
-            assert_eq!(json(run), after, "{case}: Redo");
-        }
-        for (case, played, changes) in cases {
+        for (at, (played, changes, totals)) in cases.into_iter().enumerate() {
+            let case = format!("case {at}, turns {totals:?}");
             let four = rows_of(vec![creature(); 4]);
             let mut run = Run::new(Uuid::new_v4(), "Round".into(), four, String::new()).unwrap();
-            for command in [a_to(25), b_to(20), c_to(15), Total(3, Some(10))] {
+            for command in [a(25), b(20), c(15), Total(3, Some(10))] {
                 run.play(command);
             }
             // D has the reminders, and no case changes it.
             for (letter, count) in ('a'..).zip(COUNTS) {
                 run.play(Command::Condition(3, format!("Bell {letter} at {count}")));
             }
-            let start = run.log_len();
+            let mut turns = Vec::new();
+            let mut act = |run: &mut Run, command| {
+                let (before, lines) = (json(run), run.log_len());
+                run.play(command);
+                let after = json(run);
+                run.undo();
+                assert_eq!(json(run), before, "{case}: Undo");
+                run.redo();
+                assert_eq!(json(run), after, "{case}: Redo");
+                let new = run.state().log[lines..].join(" ");
+                let bells = new.split("Bell ").skip(1);
+                let bells = bells.map(|bell| bell[5..].split('.').next().unwrap().parse().unwrap());
+                let bells = Vec::<i64>::from_iter(bells);
+                if new.contains("’s turn.") || !bells.is_empty() {
+                    let total = run.row(run.current().unwrap()).initiative;
+                    turns.push((total.unwrap(), bells));
+                }
+            };
             for command in [Begin, Next].into_iter().take(played).chain(changes) {
-                act(&mut run, command, case);
+                act(&mut run, command);
             }
             if played == 0 {
-                act(&mut run, Begin, case);
+                act(&mut run, Begin);
             }
             while run.state().round == 1 {
-                act(&mut run, Next, case);
+                act(&mut run, Next);
             }
-            let said: Vec<i64> = run.state().log[start..]
-                .iter()
-                .flat_map(|line| line.split("Bell ").skip(1))
-                .map(|bell| bell[5..].split('.').next().unwrap().parse().unwrap())
-                .collect();
-            // The first turn of round 2 also says the counts above it.
-            let first = run.row(run.current().unwrap()).initiative.unwrap();
-            let above = COUNTS.into_iter().filter(|count| *count > first);
-            let expected = Vec::from_iter(COUNTS.into_iter().chain(above));
-            assert_eq!(said, expected, "{case}");
+            // Round 2 starts with what is left of round 1, and with the counts above its first turn.
+            let last = totals.len() - 1;
+            let below = |count| totals[..last].iter().position(|total| *total < count);
+            let bells = |place: usize| {
+                let left = move |count: &i64| below(*count).unwrap_or(last) == place;
+                let above = move |count: &i64| place == last && *count > totals[last];
+                let left = COUNTS.into_iter().filter(left);
+                Vec::from_iter(left.chain(COUNTS.into_iter().filter(above)))
+            };
+            let places = totals.iter().enumerate();
+            let expected = Vec::from_iter(places.map(|(place, total)| (*total, bells(place))));
+            assert_eq!(turns, expected, "{case}");
         }
     }
 
