@@ -126,7 +126,6 @@ fn switcher(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) 
         .when_some(failed, |menu, id| {
             menu.trigger_label(Some(id), format!("Still open · {label}"))
         })
-        .one_line()
         .placeholder(label)
         .small()
         .blocked(lock.clone())
