@@ -336,13 +336,15 @@ pub(super) fn history(run: &Run, density: Density, cx: &mut Context<SplatRoot>) 
     let button = kit::Button::secondary("run-undo", label.clone())
         .fit()
         .density(density)
-        .hint(format!("{label} ({})", kit::undo_key::KEY));
-    let undo = kit::Undo::new(
-        &super::page_scope(),
-        None,
+        .hint(if running {
+            format!("{label} (Ctrl+Z)")
+        } else {
+            label
+        });
+    let undo = kit::undo_button(
         button,
         super::on_run_plain(cx, move |run| {
-            run.undo();
+            run.undo_button();
             if running {
                 run.follow_with_keyboard();
             } else {
@@ -350,7 +352,6 @@ pub(super) fn history(run: &Run, density: Density, cx: &mut Context<SplatRoot>) 
             }
         }),
     )
-    .fixed_width()
     .blocked((run.step_count() == 0).then_some("Nothing to undo."));
     let redo = run.redo_label();
     let name = redo.clone().unwrap_or_else(|| "Redo".to_owned());

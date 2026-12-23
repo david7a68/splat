@@ -201,6 +201,7 @@ impl Encounters {
             self.recent.clear();
             self.rolls.clear();
             self.acts.campaign(Some(campaign.id));
+            self.settings.acts.clear();
             let settings = self.parked.remove(&campaign.id).unwrap_or_default();
             let kept = std::mem::replace(&mut self.settings, settings);
             if let Some(old) = &self.active {
@@ -268,7 +269,12 @@ impl Encounters {
         self.active = Some(active);
         match read {
             Some((Ok(snapshot), basis)) => {
+                self.keep_rolls(None);
+                if let Err(error) = self.open.refresh(&snapshot) {
+                    self.fail(error);
+                }
                 self.install(snapshot, basis);
+                self.take_rolls();
                 if let Some(active) = self.active.clone().filter(|_| !first) {
                     self.read_run_list(&active, false);
                 }

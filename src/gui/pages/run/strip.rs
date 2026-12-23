@@ -2,7 +2,7 @@
 use super::measure;
 use crate::Page;
 use crate::encounter_run::view::sync_status;
-use crate::encounter_run::{NEXT_STEP, NOBODY_PRESENT, Phase, Run};
+use crate::encounter_run::{NOBODY_PRESENT, Phase, Run};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, Window,
@@ -46,7 +46,7 @@ pub(crate) fn render_strip(
     let share = room / if tight { 10.0 } else { 4.0 };
     let refusal = run.error.clone().filter(|_| running);
     let line = |ty, color, words: String| kit::text::one_line(ty, color, words);
-    let scope = kit::UndoScope::new("run-strip");
+    let scope = kit::PaneStop::new("run-strip");
     let name = line(Type::Heading, c.text, run.name.clone());
     let turn = run.current_name().filter(|_| running).map(|turn| {
         let shown = measure::fit_name(window, Type::Name, &turn, share);
@@ -93,18 +93,18 @@ pub(crate) fn render_strip(
             window,
         ))
     });
-    let undo = (running && run.last_step() == Some(NEXT_STEP)).then(|| {
+    let undo = run.strip_undo().map(|id| {
         let label = run.undo_label();
         let button = kit::Button::secondary("run-strip-undo", "Undo turn")
             .density(Density::Read)
             .name(label.clone())
             .hint(label);
-        let press = super::on_run_plain(cx, |run| {
-            if run.last_step() == Some(NEXT_STEP) {
-                run.undo();
+        let press = super::on_run_plain(cx, move |run| {
+            if run.strip_undo() == Some(id) {
+                run.undo_button();
             }
         });
-        kit::Undo::new(&scope, None, button, press)
+        kit::undo_button(button, press)
     });
     let back = kit::Button::secondary("run-strip-back", back_label(run))
         .density(Density::Read)

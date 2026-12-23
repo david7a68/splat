@@ -178,8 +178,15 @@ fn an_amount_hits_heals_halves_and_comes_back() {
         shell.press("enter");
         assert_eq!(hp(&mut shell, CASTER), full - lost, "{words}");
     }
-    // Words that do not read stay, with the reason beside them, and change nothing.
+    // A digit typed here or sent from the roster is the field's edit.
     let steps = shell.read_run(Run::step_count);
+    shell.press("8 ctrl-z");
+    assert_eq!(amount(&mut shell), "", "Undo edits the number first");
+    shell.update(|root, window, cx| window.focus(&root.focus, cx));
+    shell.press("7 ctrl-z");
+    assert_eq!(amount(&mut shell), "", "Undo also edits a redirected digit");
+    assert_eq!(shell.read_run(Run::step_count), steps);
+    // Words that do not read stay, with the reason beside them, and change nothing.
     for words in ["1.5", "1 2", "\u{ff11}2", "5-"] {
         shell.insert_text(words);
         shell.press("enter");
@@ -212,8 +219,10 @@ fn an_amount_hits_heals_halves_and_comes_back() {
     let redo = shell.read_run(|run| run.redo_label().unwrap());
     assert!(undo.right() <= shell.expect_unclipped(&redo).left());
     assert_eq!(hp(&mut shell, CASTER), full - 4);
+    assert_eq!(amount(&mut shell), "1+2");
     shell.click(&redo);
     assert_eq!(hp(&mut shell, CASTER), full - 7);
+    assert_eq!(amount(&mut shell), "");
 
     // The half mark acts on its own row and keeps the targets.
     ctrl_click(&mut shell, WOLF);
@@ -239,6 +248,14 @@ fn an_amount_hits_heals_halves_and_comes_back() {
     shell.press("ctrl-z");
     let now = [CASTER, WOLF].map(|name| hp(&mut shell, name));
     assert_eq!(now, [full - 7, wolf_hp], "one step for both rows");
+    assert_eq!(aim(&mut shell), (targets, vec![cultist], "9".into()));
+    shell.press("ctrl-shift-z");
+    assert_eq!(
+        [CASTER, WOLF].map(|name| hp(&mut shell, name)),
+        [full - 11, wolf_hp - 9]
+    );
+    assert_eq!(amount(&mut shell), "");
+    shell.press("ctrl-z");
 
     // The keyboard does the same on its own row, and the letters act on that row.
     shell.press("escape");
@@ -340,6 +357,12 @@ fn a_concentration_save_waits_on_its_row() {
 fn a_changed_run_file_stops_undo_and_keeps_both_versions() {
     let mut shell = Shell::new("encounter-run", Seed::Campaign);
     open_saved(&mut shell, RUN);
+    let earlier = shell.update_app(|app| {
+        let event = app.timeline.add(crate::timeline::Kind::Day, None);
+        app.timeline
+            .record_added(&event, None, &app.encounters.saved_runs());
+        event
+    });
     give(&mut shell, CASTER, "Frightened");
     let file = run_path(&mut shell);
     let folder = shell.campaign().path;
@@ -355,9 +378,21 @@ fn a_changed_run_file_stops_undo_and_keeps_both_versions() {
     shell.press("ctrl-z");
     let refusal = "“add Frightened on Ember Cultist” was not undone. The run file changed on disk.";
     shell.expect_contains(refusal);
+    assert!(
+        shell.read_root_window(|root, _, _| root.undo.notice.is_none()),
+        "the footer keeps the file choices in view"
+    );
     assert!(states(&mut shell, CASTER).contains("Frightened"));
     assert_eq!(fs::read(&file).unwrap(), synced);
     shell.capture("encounter-run__07b-undo-refused-file-changed__1200x800");
+    shell.show_page(Page::Timeline);
+    shell.update(|root, window, cx| window.focus(&root.focus, cx));
+    shell.press("ctrl-z");
+    assert!(
+        shell.read_app(|app| app.timeline.position(&earlier).is_none()),
+        "skip the refused fight step"
+    );
+    shell.show_page(Page::Run);
     shell.click("Replace the file with this fight");
     let note = folder.join("Notes/Emberfall Rumours.md");
     let words = fs::read_to_string(&note).unwrap() + "\nThe bell rang twice at dusk.\n";
@@ -733,6 +768,9 @@ fn the_strip_runs_the_fight_from_other_pages() {
     crate::gui::pages::library::tests::loaded(&mut shell);
     assert_eq!(shell.expect_unclipped("id:nav-Encounters"), rail);
     shell.expect_no_target("id:run-strip-undo", "it takes back only a Next turn");
+    shell.press("ctrl-z");
+    shell.expect_contains("Press again to undo.");
+    assert!(shell.read_run(|run| !run.rows()[at].conditions.is_empty()));
     let next = shell.expect_unclipped("id:run-strip-next-turn");
     shell.click("id:run-strip-next-turn");
     assert_ne!(turn(&mut shell).unwrap(), current);
@@ -741,8 +779,13 @@ fn the_strip_runs_the_fight_from_other_pages() {
     shell.expect_unclipped(&reminder);
     shell.capture("run-long-names__03-reminder-on-strip__1200x800");
     shell.press("ctrl-z");
-    assert_eq!(turn(&mut shell).unwrap(), current);
-    shell.click_through(&["id:run-strip-next-turn", "id:run-strip-undo"]);
+    assert_eq!(
+        turn(&mut shell).unwrap(),
+        current,
+        "the strip can undo a turn"
+    );
+    shell.press("ctrl-shift-z ctrl-shift-z");
+    shell.click("id:run-strip-undo");
     assert_eq!(turn(&mut shell).unwrap(), current);
     assert!(shell.read_run(|run| !run.rows()[at].conditions.is_empty()));
     connected(&mut shell);
@@ -794,15 +837,27 @@ fn loot_and_xp_go_to_the_session_note_and_back() {
     assert!(written.contains("120 gp") && written.contains("XP "));
     shell.expect_no_target("Add rewards", "already recorded");
     shell.capture("run-loot__05-rewards-written__1200x800");
+    shell.press("ctrl-z");
+    assert!(
+        loot(&mut shell) == rolled && read() == before,
+        "rewards went last"
+    );
+    shell.click("Add rewards");
     // Loot and the note have their own Undo.
     shell.click("Undo: 3 loot rolls");
     assert!(loot(&mut shell).is_empty() && read() == written);
     shell.expect_words("The session note differs from the fight.");
-    shell.click("Undo add rewards");
-    assert_eq!(read(), before);
+    shell.press("ctrl-z");
+    assert!(
+        loot(&mut shell) == rolled && read() == written,
+        "Undo of the button restores loot and keeps rewards"
+    );
+    shell.press("ctrl-shift-z");
     let redo = shell.read_run(|run| run.redo_label().unwrap());
     shell.click(&redo);
     assert_eq!(loot(&mut shell), rolled);
+    shell.click("Undo add rewards");
+    assert_eq!(read(), before);
     shell.click_through(&["Include XP", "Add rewards"]);
     let written = read();
     assert!(written.contains("120 gp") && !written.contains("XP "));

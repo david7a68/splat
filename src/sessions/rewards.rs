@@ -50,14 +50,6 @@ impl Rewards {
         }
     }
 
-    /// Another campaign is open. The parked notes wait for an Undo in their own.
-    pub(super) fn close(&mut self) {
-        *self = Self {
-            parked: std::mem::take(&mut self.parked),
-            ..Self::default()
-        };
-    }
-
     pub(super) fn open(&mut self, note: &Note) -> Result<Draft, String> {
         if let Some(mut draft) = self.parked.remove(&note.id)
             && draft.follow_rewards(note)

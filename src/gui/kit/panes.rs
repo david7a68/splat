@@ -27,7 +27,6 @@ pub struct Pane {
     /// At the sides, and at the top and the foot.
     padding: (Pixels, Pixels),
     find: Option<(super::FindHandle, Option<SharedString>)>,
-    scope: Option<super::UndoScope>,
 }
 
 impl Pane {
@@ -44,24 +43,19 @@ impl Pane {
             fit: false,
             padding: (M, Pixels::ZERO),
             find: None,
-            scope: None,
         }
     }
 
-    pub fn form(id: impl Into<ElementId>, scope: &super::UndoScope) -> Self {
-        Self {
-            scope: Some(scope.clone()),
-            ..Self::new(id).flush()
-        }
+    pub fn form(id: impl Into<ElementId>) -> Self {
+        Self::new(id).flush()
     }
 
     pub fn editor(
         id: impl Into<ElementId>,
-        scope: &super::UndoScope,
         header: impl IntoElement,
         body: impl IntoElement,
     ) -> Self {
-        Self::form(id, scope)
+        Self::form(id)
             .fixed()
             .header(header)
             .child(div().flex_1().min_h_0().child(body))
@@ -158,11 +152,7 @@ impl RenderOnce for Pane {
             }
             find
         });
-        let pane = div();
-        let pane = match &self.scope {
-            Some(scope) => scope.surface(pane),
-            None => super::pane_step::stop(self.id.to_string(), pane),
-        };
+        let pane = super::PaneStop::new(self.id.clone()).surface(div());
         let (sides, ends) = self.padding;
         pane.px(sides)
             .py(ends)

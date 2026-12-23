@@ -188,7 +188,6 @@ pub(super) fn render(
     } else {
         ("encounter-editor", "encounter-editor-footer")
     };
-    let undo = kit::UndoScope::new(id);
     let page = &root.app.encounters;
     let mut lines = Vec::new();
     if let Some(error) = page.save_error() {
@@ -206,11 +205,11 @@ pub(super) fn render(
     }
     let notes = page.file_notes().into_iter();
     lines.extend(notes.map(|(words, tone)| kit::Message::new(tone, words).into_any_element()));
-    lines.extend(results(acts, &undo, root, cx));
+    lines.extend(results(acts, root, cx));
     let probe = probe(root);
     let head = kit::v_flex().child(head).child(kit::rule());
     let body = div().size_full().pt(S).child(body);
-    let pane = kit::Pane::editor(id, &undo, head, body).messages(lines);
+    let pane = kit::Pane::editor(id, head, body).messages(lines);
     div()
         .size_full()
         .relative()

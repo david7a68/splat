@@ -120,6 +120,34 @@ impl Sessions {
         Some(self.draft.as_ref()?.body.snapshot())
     }
 
+    pub fn scene_task(&self, session: Uuid) -> Option<&design::acts::Act<Self>> {
+        self.acts.of(format!("scene-task:{session}"))
+    }
+
+    pub fn ticked_scene(&mut self, session: Uuid, line: usize, before: &str, after: &str) {
+        let (mut back, mut expected) = (before.to_owned(), after.to_owned());
+        self.acts.swap(
+            format!("scene-task:{session}"),
+            format!(
+                "Changed task “{}”",
+                plain_links(crate::sessions::bare(after))
+            ),
+            "Undo task",
+            move |sessions| {
+                sessions
+                    .with_note(session, |draft| {
+                        draft.apply(session, |body| {
+                            crate::sessions::change_line(body, line, &expected, &back)
+                                .ok_or(ActFault::LineChanged)
+                        })
+                    })
+                    .map_err(|fault| fault.words().to_owned())?;
+                std::mem::swap(&mut back, &mut expected);
+                Ok(())
+            },
+        );
+    }
+
     pub fn gv_played_snapshot(&mut self, played: Uuid) -> Option<Snapshot> {
         if self.gv_explicit_play() != Some(played) {
             return None;

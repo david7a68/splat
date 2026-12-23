@@ -1,4 +1,5 @@
 //! A fight: its participants and turn, its file, its Undo, and what the DM typed for it.
+use crate::design::ResultOrder;
 use crate::state_context::StateContext;
 #[path = "encounter_run/ad_hoc.rs"]
 pub mod ad_hoc;
@@ -197,6 +198,7 @@ pub enum FocusTarget {
     Begin,
     Roster,
     Amount,
+    TypeAmount,
     Outcome,
     Side,
     Arrival(ad_hoc::ArrivalFocus),
@@ -244,7 +246,6 @@ pub struct Run {
     fault: Option<Fault>,
     steps: Vec<Step>,
     undone: Vec<Step>,
-    next_step: u64,
     pub added: crate::design::Acts<Run>,
     dm_steps: usize,
     revision: Revised<u64>,
@@ -733,12 +734,14 @@ impl Run {
             (first, before, format!("Move {who} before {other}"))
         });
         let label = self.undo_label();
-        self.added.done(from, line, label, move |run: &mut Run| {
-            if run.steps.last().map(|step| step.id) != Some(id) {
-                return Err("The fight changed after this.".into());
-            }
-            run.travel(false)
-        });
+        // Travel clears this result. The run keeps the reverse step.
+        self.added
+            .swap_at(id, from, line, label, move |run: &mut Run| {
+                if run.steps.last().map(|step| step.id) != Some(id) {
+                    return Err("The fight changed after this.".into());
+                }
+                run.travel(false, None)
+            });
         if let Some((first, before, label)) = tie {
             self.added.offer(label, move |run: &mut Run| {
                 run.arrives(from, Command::MoveArrivalBefore(first, before));

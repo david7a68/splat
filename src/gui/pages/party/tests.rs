@@ -807,8 +807,12 @@ fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
     shell.expect_words("Deleted “Ana Brightwater”.");
     assert_eq!(typed(shell).as_deref(), Some("Bram Oakes"));
     shell.capture("party__20-deleted__960x640");
-    shell.click("Undo delete Ana Brightwater");
-    assert_eq!(std::fs::read(ana).unwrap(), ana_bytes, "the exact bytes");
+    shell.press("ctrl-z");
+    assert_eq!(
+        std::fs::read(ana).ok().as_ref(),
+        Some(&ana_bytes),
+        "the exact bytes"
+    );
     assert_eq!(typed(shell).as_deref(), Some("Bram Oakes"));
     shell.target_starting("Ana Brightwater · Guest · ");
     // Another note holds Ana now: her Undo would make two, so it waits and says why.
@@ -1780,8 +1784,10 @@ fn shared_inventory_keeps_its_place() {
 
 #[test]
 fn shared_inventory_changes() {
+    use crate::gui::pages::trackers::tests::{race_in_play, value};
     let mut shell = Shell::new("party-inventory-changes", Seed::Campaign);
     shared_inventory(&mut shell);
+    race_in_play(&mut shell);
     shell.click("id:inventory-row-12");
     shell.press("left left");
     shell.expect_unclipped("Expand Backpack #201");
@@ -1840,6 +1846,30 @@ fn shared_inventory_changes() {
     shell.click("Undo set Hempen rope");
     count_goes(&mut shell, "Set Hempen rope in Loose items to 5.");
     assert_eq!(shell.read_app(first), 5, "Undo puts the count back");
+    // A tracker press between the count and its reply comes back first.
+    shell.press("ctrl-t");
+    shell.update_app(|app| {
+        let inventory = &mut app.party.reader.inventory;
+        let rope = inventory.stack(0).unwrap().clone();
+        inventory.set_count(&rope, 3);
+    });
+    shell.click("Enter room");
+    count_goes(&mut shell, "Set Hempen rope in Loose items to 3.");
+    shell.press("ctrl-z");
+    let after = (value(&mut shell, "race_clock", None), shell.read_app(first));
+    shell.press("ctrl-t ctrl-z");
+    shell.wait_until("the undone count went", |root| {
+        !root.app.party.reader.inventory.writing()
+    });
+    assert_eq!(
+        (after, shell.read_app(first)),
+        ((0, 3), 5),
+        "press order survives a late reply"
+    );
+    shell.expect_no_target(
+        "Undo set Hempen rope",
+        "taking a count back adds no count step",
+    );
     shell.click("id:inventory-row-11");
     shell.press("delete");
     assert!(shell.shows_text(super::inventory::WARNING));

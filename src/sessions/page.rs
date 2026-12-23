@@ -386,9 +386,7 @@ impl Sessions {
     fn open_campaign(&mut self, active: Option<&Campaign>) {
         self.flush();
         self.draft_editor = Default::default();
-        if let (Some(id), Some(draft)) = (self.selected, self.draft.take()) {
-            self.rewards.park(id, draft);
-        }
+        self.draft = None;
         self.template_draft = None;
         let id = active.map(|campaign| campaign.id);
         self.acts.campaign(id);
@@ -403,7 +401,7 @@ impl Sessions {
         self.other_forms.clear();
         self.scenes = Default::default();
         self.scene_drafts = Default::default();
-        self.rewards.close();
+        self.rewards = Default::default();
         self.reads = Default::default();
         self.travel = Default::default();
         self.threads = threads::State::default();
@@ -1274,7 +1272,7 @@ mod tests {
     }
 
     #[test]
-    fn a_deleted_template_waits_for_its_folder_and_its_campaign() {
+    fn a_deleted_template_waits_for_its_folder() {
         let (_dirs, [a, b]) = two_campaigns();
         let (mut sessions, mut book) = opened(&a);
         let delete = |sessions: &mut Sessions| {
@@ -1333,9 +1331,6 @@ mod tests {
         delete(&mut sessions);
         sessions.poll(&StateContext::new(), Some(&b), &mut book);
         assert!(sessions.acts.is_empty() && !path.exists());
-        sessions.poll(&StateContext::new(), Some(&a), &mut book);
-        assert_eq!(undo(&mut sessions, "Undo delete Mine"), None);
-        assert_eq!(fs::read_to_string(&path).unwrap(), "Mine");
     }
 
     #[test]
