@@ -11,8 +11,8 @@ mod viewport;
 pub(crate) use viewport::{key_section, zoom_key};
 
 use crate::canvas::{self, Board};
-use crate::design::acts::Acts;
 use crate::design::ResultOrder;
+use crate::design::acts::Acts;
 use crate::design::memo::{Revised, Revision};
 use crate::gui::{SplatRoot, kit, theme};
 use crate::lookup::{Item, NoteFile};
@@ -587,7 +587,9 @@ impl State {
     }
 
     fn compact(&mut self, display: Compact) {
-        let Some(key) = self.tab().map(Tab::key) else { return };
+        let Some(key) = self.tab().map(Tab::key) else {
+            return;
+        };
         if let Some(id) = self.active.acts.of(key).map(|act| act.id) {
             self.tab_mut().unwrap().compact = Some((id, display));
         }
@@ -1256,7 +1258,9 @@ fn put(
             let size = (viewport::CARD_WIDTH, viewport::CARD_HEIGHT);
             let from = from.as_ref().map(viewport::Pull::start);
             let result = tab.board.place(file, note, site.at, size, from);
-            if from.is_none() && let Some(wrote) = &mut tab.board.wrote {
+            if from.is_none()
+                && let Some(wrote) = &mut tab.board.wrote
+            {
                 wrote.words = format!("Added {name}.");
             }
             result

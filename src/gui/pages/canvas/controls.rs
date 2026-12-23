@@ -364,7 +364,9 @@ pub(super) fn card_menu(
     cx: &Context<SplatRoot>,
 ) -> kit::LayerMenu {
     let mut layer = kit::LayerMenu::new(menu);
-    for action in actions { layer = layer.item(action); }
+    for action in actions {
+        layer = layer.item(action);
+    }
     let id = &card.id;
     let owner = Subject::current(root, id);
     if card.note() {
@@ -374,7 +376,11 @@ pub(super) fn card_menu(
             (CopyNote::Link, "Copy note link", icons::LINK),
         ] {
             let item = kit::MenuItem::new(label).icon(icon);
-            let item = if matches!(what, CopyNote::Words) {item.rule_before()} else {item};
+            let item = if matches!(what, CopyNote::Words) {
+                item.rule_before()
+            } else {
+                item
+            };
             layer = layer.item(match owner.clone() {
                 Some(owner) => item.on_click(cx.listener(move |root, _, window, cx| {
                     match copy(what, root, &owner, window, cx) {
@@ -472,12 +478,17 @@ fn compact(root: &SplatRoot) -> Option<(crate::design::ResultOrder, Option<Strin
             let at = super::resolved(root, selected(root)?)?;
             let open = root.app.lookup.index()?.items[at].entry.id;
             let files = &root.app.world_page.files;
-            (note == open && files.acts.newest_first().any(|act| act.id == creation)).then_some((id, None))
+            (note == open
+                && files
+                    .acts
+                    .shown(|owner| files.shows_act(owner, Some(open), true))
+                    .any(|act| act.id == creation && !act.dismissed && act.refused.is_none()))
+            .then_some((id, None))
         }
     }
 }
 
-fn card_controls(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn card_controls(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> gpui::Div {
     let picking = super::connect_mode(root);
     let searching = matches!(root.pages.canvas.mode, Mode::Search(..));
     let add = if searching {
@@ -496,19 +507,25 @@ fn card_controls(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElemen
     row = row.child(add.compact());
     let tab = root.pages.canvas.tab();
     if tab.is_none_or(|tab| tab.board.cards().is_empty()) {
-        return row.into_any_element();
+        return row;
     }
-    row = row.child(card_picker(root, picking, cx));
-    if let Some((id, Some(label))) = compact(root) {
-        let button = kit::Button::quiet("canvas-undo-move", "Undo").compact().name(label.clone()).hint(label);
-        let press = kit::on_act(cx, move |root: &mut SplatRoot| {
-            if (crate::gui::pages::world::guard().allow)(root) {
-                crate::design::acts::undo(root, |r| &mut r.pages.canvas.active.acts, id);
-            }
-        });
-        row = row.child(kit::undo_button(button, press));
-    }
-    row.into_any_element()
+    row.child(card_picker(root, picking, cx))
+}
+
+fn undo_move(root: &SplatRoot, narrow: bool, cx: &Context<SplatRoot>) -> Option<kit::Button> {
+    let (id, Some(label)) = compact(root)? else {
+        return None;
+    };
+    let button = kit::Button::quiet("canvas-undo-move", if narrow { "" } else { "Undo" })
+        .compact()
+        .name(label.clone())
+        .hint(label);
+    let press = kit::on_act(cx, move |root: &mut SplatRoot| {
+        if (crate::gui::pages::world::guard().allow)(root) {
+            crate::design::acts::undo(root, |r| &mut r.pages.canvas.active.acts, id);
+        }
+    });
+    Some(kit::undo_button(button, press))
 }
 
 pub(super) fn card_actions(
@@ -697,15 +714,19 @@ pub(super) fn render(
         index_cards(root);
     }
     let cards = card_controls(root, cx);
+    let undo = undo_move(root, narrow, cx);
     let scale = root.pages.canvas.viewport().scale();
     let controls = kit::v_flex().gap(XS).flex_none();
     let head = head.child(menu);
-    let controls = if narrow {
-        controls.child(head).child(zoom(scale, cx))
+    if narrow {
+        let row = kit::h_flex().child(zoom(scale, cx)).children(undo);
+        controls.child(head).child(row).child(cards)
     } else {
-        controls.child(head.child(div().flex_1()).child(zoom(scale, cx)))
-    };
-    controls.child(cards).into_any_element()
+        controls
+            .child(head.child(div().flex_1()).child(zoom(scale, cx)))
+            .child(cards.children(undo))
+    }
+    .into_any_element()
 }
 
 pub(super) fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
@@ -738,7 +759,11 @@ pub(super) fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<A
         );
     }
     let hidden = compact(root).map(|(id, _)| id);
-    let acts = state.active.acts.shown(state.shown_owners()).filter(|act| Some(act.id) != hidden);
+    let acts = state
+        .active
+        .acts
+        .shown(state.shown_owners())
+        .filter(|act| Some(act.id) != hidden);
     lines.extend(kit::acts::guarded(
         "canvas-acts",
         acts,

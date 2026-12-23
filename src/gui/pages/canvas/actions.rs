@@ -176,7 +176,9 @@ pub(super) fn render(
         }
         let actions = creation_actions(root, &index, &title, problem.clone(), window, cx);
         Some((actions, problem))
-    } else { None };
+    } else {
+        None
+    };
     let host = filters::Host::Canvas;
     let field = filters::search(host, field, (!empty).then_some(&keys), width, window, cx);
     let hint = if !matches.rows.is_empty() {
@@ -259,7 +261,13 @@ fn found_row(root: &SplatRoot, item: &crate::lookup::Item, name: &str, selected:
         .child(kit::list::two_lines(title, detail))
 }
 
-fn make(root: &mut SplatRoot, query: Revision, kind: &WorldType, window: &mut Window, cx: &mut Context<SplatRoot>) -> kit::Answer {
+fn make(
+    root: &mut SplatRoot,
+    query: Revision,
+    kind: &WorldType,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> kit::Answer {
     if root.pages.canvas.search().query.revision() != query {
         return kit::Answer::Took;
     }
@@ -306,13 +314,23 @@ fn creation_actions(
         name: title,
         plain: false,
     };
-    let types = kit::world_type::menu_for("canvas-types", action, window, cx, move |root,kind,window,cx| make(root, query, &kind, window, cx));
+    let types = kit::world_type::menu_for(
+        "canvas-types",
+        action,
+        window,
+        cx,
+        move |root, kind, window, cx| make(root, query, &kind, window, cx),
+    );
     let row = kit::wrapping_row()
         .gap_x(S)
         .gap_y(XS)
         .child(kit::button::flush_line([plain]))
         .child(types);
-    kit::v_flex().gap(XS).child(row).children(place).into_any_element()
+    kit::v_flex()
+        .gap(XS)
+        .child(row)
+        .children(place)
+        .into_any_element()
 }
 
 fn creation_title(root: &mut SplatRoot) -> Option<String> {
@@ -373,7 +391,9 @@ fn create(
     let files = &mut root.app.world_page.files;
     let note = files.record(&campaign, made, card);
     if placed && let Some(act) = files.acts.newest_first().next() {
-        root.pages.canvas.compact(super::Compact::Created(note, act.id));
+        root.pages
+            .canvas
+            .compact(super::Compact::Created(note, act.id));
     }
     Ok(())
 }

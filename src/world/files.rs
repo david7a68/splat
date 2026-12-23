@@ -554,17 +554,13 @@ impl Files {
             _ => format!("Created “{name}”. Saved in {path}."),
         };
         let campaign = campaign.clone();
-        self.acts.done(
-            object,
-            words,
-            format!("Undo create {name}"),
-            move |files| {
+        self.acts
+            .done(object, words, format!("Undo create {name}"), move |files| {
                 files.uncreate(&campaign, &made, card.as_ref())?;
                 files.wrote(&campaign, &made.relative);
                 files.went.push(Went::Gone(id, card.clone()));
                 Ok(())
-            },
-        );
+            });
         id
     }
 

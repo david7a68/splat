@@ -169,6 +169,8 @@ the key to keep moving. Release it to save one move, or press Escape to
 cancel. Use
 Ctrl+Alt and an arrow key to go to the next card in that direction.
 
+Select a note or text card and drag its lower right corner to change its size.
+With the title focused, press Ctrl+Shift and an arrow key. Press Escape to cancel a drag.
 Right-click a card or press Shift+F10 and choose **Card colour…**.
 Choose one of six colours or **No colour**. On pictures, links and group
 titles the menu opens straight to the colours.

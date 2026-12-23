@@ -647,6 +647,27 @@ fn obsidian_canvas_layout() {
             let original = read(shell, BOARD);
             let tide = "Canvas item The tide turns at midnight.";
             shell.click(tide);
+            let grip = shell
+                .expect_unclipped("Resize The tide turns at midnight.")
+                .center();
+            let to = grip + point(px(48.), px(16.));
+            shell.hold_and_move(grip, to);
+            shell.press("escape");
+            shell.release(to);
+            assert_eq!(read(shell, BOARD), original, "Escape cancels the resize");
+            shell.click(tide);
+            shell.drag(grip, to);
+            let saved = board(shell);
+            let resized = saved.card("tide").unwrap();
+            assert_eq!((resized.width, resized.height), (308, 106));
+            shell.click("Undo resize card");
+            assert_eq!(read(shell, BOARD), original);
+            shell.click(tide);
+            shell.press("ctrl-shift-right");
+            assert_eq!(board(shell).card("tide").unwrap().width, 276);
+            shell.press("ctrl-z");
+            assert_eq!(read(shell, BOARD), original);
+            shell.click(tide);
             shell.press("shift-f10");
             shell.click(Query::menu("Card colour…"));
             for name in [
@@ -1155,6 +1176,8 @@ fn note_actions_at_both_card_sizes() {
                 let has = |name| Query::menu(name).starting().is_some();
                 assert!(
                     has("Card colour…")
+                        && has("Draw arrow")
+                        && has("Edit note") == (present && width == 276)
                         && has("Open in World") == present
                         && has("Insert link") == (session && present)
                         && has("Reconnect") != present
@@ -1167,6 +1190,8 @@ fn note_actions_at_both_card_sizes() {
                     "the card menu keeps every action: session {session}, width {width}, {file}"
                 );
                 shell.press("escape");
+                assert_eq!(selected(&mut shell).as_deref(), Some("mara"));
+                assert_eq!(probe::focused().unwrap().0, shell.expect_unclipped(title));
             }
         }
     }
@@ -1414,6 +1439,10 @@ fn new_notes_start_in_their_world_template() {
     shell.type_in("Add note", "South jetty");
     shell.choose_menu("Create by type", "Location");
     let (file, ..) = last_card(&mut shell);
+    shell.expect_contains("Created South jetty.");
+    shell.expect_unclipped("Undo create South jetty");
+    shell.expect_no_target("Undo add card", "one result for a new note");
+    shell.press("escape escape");
     shell.click("Undo add card");
     assert_eq!(read(&mut shell, BOARD), before);
     shell.press("ctrl-z");
@@ -2432,6 +2461,7 @@ fn selected_cards_move_and_leave_together() {
     shell.click_at(body);
     shell.click_at_with(reach, shift);
     shell.expect_unclipped("Remove 2 cards");
+    let before = shell.expect_unclipped("Canvas area");
     let delta = point(px(51.), px(32.));
     shell.hold_and_move(body, body + delta);
     assert_eq!(
@@ -2439,7 +2469,9 @@ fn selected_cards_move_and_leave_together() {
         reach + delta
     );
     shell.release(body + delta);
-    shell.expect_contains("Moved 2 cards.");
+    assert!(!shell.has_text(|s| s.contains("Moved 2 cards.")));
+    shell.expect_unclipped("Undo move 2 cards");
+    assert_eq!(shell.expect_unclipped("Canvas area"), before);
     let saved = board(&mut shell);
     for (id, x) in [("mara", 51), ("reach", 363), ("vote", 624)] {
         let card = saved.card(id).unwrap();
@@ -2521,8 +2553,14 @@ fn the_pointer_moves_a_card_and_the_view() {
     let card = format!("Card {name}");
     let edit = format!("Edit {name}");
     let insert = format!("Insert link to {name}");
+    shell.type_text("Cliffs/../Lamp");
+    shell.expect_contains("Use a visible file name");
+    shell.press("enter");
+    assert!(board(&mut shell).cards().is_empty());
+    shell.press("ctrl-a");
     shell.type_text(name);
-    shell.click("Create note");
+    shell.expect_contains("Press Enter to create");
+    shell.press("enter");
     shell.insert_text("The lantern is dark.");
     shell.press("ctrl-s");
     shell.click(&*card);
@@ -2799,7 +2837,7 @@ fn zoom_keeps_the_pointer_and_the_file_coordinates() {
         for act in [
             "Canvases", "move", "card", "only", "two", "create", "rename", "Place", "note",
         ] {
-            if act == "Canvases" && !undo {
+            if matches!(act, "Canvases" | "move") && !undo {
                 continue;
             }
             let mut shell = world("canvas-zoom-focus", 1200., 800.);
