@@ -2664,8 +2664,12 @@ fn a_changed_file_shows_the_draft_beside_it() {
 
 #[test]
 fn copy_unfinished_forms_after_an_outside_edit() {
-    let name = "encounter-unfinished";
-    let mut shell = Shell::new(name, Seed::Campaign);
+    unfinished_forms("encounter-unfinished", Seed::Campaign, false);
+    unfinished_forms("encounter-reload", Seed::OwnedGroups, true);
+}
+
+fn unfinished_forms(name: &'static str, seed: Seed, take_file: bool) {
+    let mut shell = Shell::new(name, seed);
     ready(&mut shell);
     open_encounter(&mut shell, "Shrine of Cinders");
     shell.type_in("New creature", "Ash Wight");
@@ -2683,6 +2687,9 @@ fn copy_unfinished_forms_after_an_outside_edit() {
     assert!(markdown.contains("Hit Points") && markdown.ends_with("**The watch** waits."));
     shell.replace_in("Read-aloud and notes", "The bells ring.");
     shell.type_in("Add loot to the encounter", "A folded map");
+    if take_file {
+        shell.replace_in("Group name: Shrine Reserve", "Night watch");
+    }
     let paths = ["Encounters/Shrine of Cinders.md", "Creatures/Ash Wight.md"];
     let outside = paths.map(|path| {
         let file = shell.note(path);
@@ -2692,6 +2699,29 @@ fn copy_unfinished_forms_after_an_outside_edit() {
     });
     let mut shell = shell.reopen(name);
     ready(&mut shell);
+    let files_unchanged = || {
+        for (file, words) in &outside {
+            assert_eq!(&std::fs::read_to_string(file).unwrap(), words);
+        }
+    };
+    if take_file {
+        shell.click("Use disk version");
+        let kept = |shell: &mut Shell| {
+            assert_eq!(
+                shell.creature_form().map(|form| form.0.body),
+                Some(markdown.clone()),
+                "taking the encounter file keeps the creature"
+            );
+            assert_eq!(shell.own_groups(), [("Night watch".to_owned(), 1)]);
+            shell.expect_words("Cannot compare yet. Enter the hit points.");
+        };
+        kept(&mut shell);
+        shell = shell.reopen(name);
+        ready(&mut shell);
+        kept(&mut shell);
+        files_unchanged();
+        return;
+    }
     for (form, field, body, reason) in [
         (
             "encounter",
@@ -2729,9 +2759,7 @@ fn copy_unfinished_forms_after_an_outside_edit() {
     shell.expect_unclipped("Compare source text");
     shell.click_through(&["Use disk version", "Clear item", "Save encounter"]);
     shell.expect_unclipped("Compare source text");
-    for (file, words) in outside {
-        assert_eq!(std::fs::read_to_string(file).unwrap(), words);
-    }
+    files_unchanged();
 }
 
 #[test]

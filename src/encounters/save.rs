@@ -293,10 +293,16 @@ impl Encounters {
         let Some(snapshot) = &self.snapshot else {
             return Vec::new();
         };
-        let own = self.open.draft.iter();
-        let own = own.filter_map(|draft| Some((draft.id, draft.disk_view(snapshot)?)));
-        let groups = self.all_groups();
-        own.chain(groups.filter_map(|group| Some((group.id, group.disk_view(snapshot)?))))
+        let own = self.open.draft.iter().filter_map(|draft| {
+            let view = draft.disk_view(snapshot, || draft.own_fault(snapshot).err())?;
+            Some((draft.id, view))
+        });
+        let saving = self.open.draft.as_ref().map(|draft| draft.id);
+        let groups = self.all_groups().filter_map(|group| {
+            let view = group.disk_view(snapshot, || group.fault(snapshot, saving))?;
+            Some((group.id, view))
+        });
+        own.chain(groups)
             .map(|(id, mut view)| {
                 view.error = self
                     .save_error()
@@ -328,10 +334,13 @@ impl Encounters {
     pub fn disk_choice(&mut self, id: Uuid, keep: bool) {
         self.open.saved = None;
         if !keep {
-            if self.open.id() == Some(id) {
-                self.discard();
-            } else if let Err(error) = self.take_disk_group(id) {
-                self.fail(error);
+            let read = if self.open.id() == Some(id) {
+                self.take_disk_note()
+            } else {
+                self.take_disk_group(id)
+            };
+            if let Err(why) = read {
+                self.open.saved = Some(Err(why));
             }
             return;
         }

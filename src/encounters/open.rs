@@ -83,6 +83,30 @@ impl Open {
         group.or_else(|| draft.map(|draft| (draft.key, draft.name.clone())))
     }
 
+    fn note_dirty(&self) -> bool {
+        self.draft.as_ref().is_some_and(|d| d.doc.dirty())
+            || self.group.as_ref().is_some_and(Doc::dirty)
+    }
+
+    /// Only the named file changes hands, both on reload and on Undo.
+    fn swap_note(&mut self, other: &mut Open) {
+        match (&mut self.draft, &mut other.draft) {
+            (Some(a), Some(b)) => std::mem::swap(&mut a.doc, &mut b.doc),
+            (None, None) => std::mem::swap(&mut self.group, &mut other.group),
+            _ => unreachable!("the file was read as the same kind of note"),
+        }
+    }
+
+    fn destination(&self, in_plan: bool) -> Destination {
+        if self.in_plan && in_plan {
+            Destination::Plan(self.from_session)
+        } else if self.in_plan {
+            Destination::Page
+        } else {
+            Destination::FromSession(self.from_session)
+        }
+    }
+
     /// The object that the result of a discard belongs to.
     fn object(&self) -> Option<String> {
         let word = [ENCOUNTER_DRAFT, GROUP_DRAFT][usize::from(self.group.is_some())];
@@ -449,6 +473,39 @@ impl Encounters {
         }
     }
 
+    /// A disk choice applies to one file. The other forms keep their edits and baselines.
+    pub(super) fn take_disk_note(&mut self) -> Result<(), String> {
+        let Some(mut old) = self.fresh(&self.open)? else {
+            if self.creature_dirty() || self.open.owned_edits().next().is_some() {
+                return Err(
+                    "Restore the missing file first. Removing it would discard other edits.".into(),
+                );
+            }
+            self.discard();
+            return Ok(());
+        };
+        self.open.swap_note(&mut old);
+        let id = old.id().expect("the note just read");
+        let (_, name) = old.title().expect("the note just read");
+        let (words, label) = save::discarded(&name, false);
+        self.acts
+            .done(format!("reload:{id}"), words, label, move |world| {
+                if world.editor(id).is_some_and(Open::note_dirty) {
+                    return Err("This draft already has newer changes.".into());
+                }
+                if world.open.id() != Some(id) {
+                    world.visit(id, old.destination(world.open.in_plan), None)?;
+                }
+                if world.open.id() != Some(id) || world.open.group.is_some() != old.group.is_some()
+                {
+                    return Err("Open the original note first.".into());
+                }
+                world.open.swap_note(&mut old);
+                Ok(())
+            });
+        Ok(())
+    }
+
     /// Discard the open editor and read its file again. Undo brings back all of it.
     pub fn discard(&mut self) {
         self.close_creature();
@@ -480,14 +537,7 @@ impl Encounters {
                 open.set(Some(draft));
                 return Err("This draft already has newer changes.".into());
             }
-            // Undo in the plan stays there. On Encounters, restore the group on that page.
-            let to = if draft.in_plan && world.open.in_plan {
-                Destination::Plan(draft.from_session)
-            } else if draft.in_plan {
-                Destination::Page
-            } else {
-                Destination::FromSession(draft.from_session)
-            };
+            let to = draft.destination(world.open.in_plan);
             world.visit(id, to, Some(draft))
         });
     }
@@ -520,6 +570,9 @@ impl Encounters {
 
     /// A change of a draft ends the Undo of its last discard.
     pub(super) fn end_discards(&mut self) {
+        if let Some(id) = self.open.id().filter(|_| self.open.note_dirty()) {
+            self.acts.changed(format!("reload:{id}"));
+        }
         let open = self.open.object().filter(|_| self.open.dirty());
         let creature = self.open.creature.as_ref().filter(|form| form.dirty());
         let creature = creature.map(CreatureDraft::object);

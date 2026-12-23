@@ -378,7 +378,7 @@ pub struct Doc<M> {
     #[serde(serialize_with = "words", deserialize_with = "note")]
     pub notes: NoteBody,
     saved_notes: String,
-    loot_owned: bool,
+    pub(super) loot_owned: bool,
     loot_before: Option<String>,
     /// What the DM typed that is not a value yet, by `row:field`.
     pub typed: BTreeMap<String, String>,
@@ -551,7 +551,7 @@ impl<M: Kind> Doc<M> {
         if self.baseline.as_ref() == Some(&text) {
             return;
         }
-        if self.half_typed().is_none() && self.text(snapshot).as_ref() == Ok(&text) {
+        if self.unfinished(snapshot).is_none() && self.text(snapshot).as_ref() == Ok(&text) {
             path.clone_into(&mut self.path);
             self.is_saved(text);
         } else if self.baseline.is_none() {
@@ -588,7 +588,11 @@ impl<M: Kind> Doc<M> {
             for fields in [&row.initial, &row.overrides, &row.extra] {
                 for (key, value) in fields {
                     let Some(key) = key.as_str() else { continue };
-                    let label = design::reader::human_label(key);
+                    let label = design::reader::human_label(if key == "side" {
+                        "changed_side"
+                    } else {
+                        key
+                    });
                     let words = match value {
                         Value::String(words) => words.clone(),
                         _ => {
@@ -620,10 +624,14 @@ impl<M: Kind> Doc<M> {
         copy + "\nNotes:\n" + self.notes.as_str()
     }
 
-    pub(super) fn disk_view(&self, snapshot: &Snapshot) -> Option<DiskView> {
+    pub(super) fn disk_view(
+        &self,
+        snapshot: &Snapshot,
+        fault: impl FnOnce() -> Option<Fault>,
+    ) -> Option<DiskView> {
         let mut view = self.disk.view(
             (M::WHAT, &self.now.name),
-            || match self.unfinished(snapshot) {
+            || match fault() {
                 Some(fault) => Err(fault.words),
                 None => self.text(snapshot),
             },

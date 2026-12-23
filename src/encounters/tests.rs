@@ -433,6 +433,19 @@ fn the_loot_list_owns_a_plain_list_and_leaves_any_other_alone() {
     desk.draft().notes.loaded("## Loot\n\nIn the chest: a map");
     desk.refuses();
     assert!(desk.page.fault().unwrap().words.contains("Loot heading"));
+    desk.draft().loot.push("A silver key".into());
+    let outside = format!("{plain}\nOutside words.\n");
+    desk.write(ARENA, &outside);
+    desk.restart(&mut Drafts::new(Some(desk.active.id)));
+    let copy = desk.page.disk_views().remove(0).1;
+    assert!(
+        copy.draft.contains("A silver key")
+            && copy.draft.ends_with("## Loot\n\nIn the chest: a map"),
+        "the list and the typed Loot section must both survive: {:?}",
+        copy.draft
+    );
+    assert!(copy.differences.unwrap_err().contains("Loot heading"));
+    assert_eq!(desk.text(ARENA), outside);
 }
 
 /// The three editors, each with a file of its own.
@@ -659,12 +672,20 @@ fn a_file_changed_outside_keeps_both_versions_until_the_dm_chooses() {
         editor.edit(&mut desk, "My later words");
         if editor == Editor::Owned {
             desk.draft().name = "Pit".into();
+        } else if editor == Editor::Encounter {
+            desk.group().notes.loaded("Guard the gate.");
         }
         assert!(!desk.page.save());
         let rows = editor.rows(&mut desk);
         desk.page.remove_row(&rows[0]);
         desk.page.disk_choice(id, false);
         assert_eq!(editor.words(&mut desk), "Their words", "{editor:?}");
+        if editor == Editor::Encounter {
+            assert_eq!(desk.group_names(), ["Rivals"]);
+            assert_eq!(desk.group().notes.as_str(), "Guard the gate.");
+            desk.group().notes.loaded("Watch the road.");
+            desk.page.end_discards();
+        }
         // The Undo of a row belongs to the draft that it was removed from.
         assert_eq!(editor.rows(&mut desk).len(), rows.len());
         let old = |act: &acts::Act<_>| act.undo.as_deref() == Some("Undo remove Scout");
@@ -680,6 +701,9 @@ fn a_file_changed_outside_keeps_both_versions_until_the_dm_chooses() {
         let name = editor.doc(&mut desk, |doc| doc.name.clone(), |doc| doc.name.clone());
         assert_eq!(desk.undo(&format!("Undo discard of {name}")), None);
         assert_eq!(editor.words(&mut desk), "My later words", "{editor:?}");
+        if editor == Editor::Encounter {
+            assert_eq!(desk.group().notes.as_str(), "Watch the road.");
+        }
         assert_eq!(desk.undo("Undo remove Scout"), None, "{editor:?}");
         assert_eq!(editor.rows(&mut desk), rows, "{editor:?}");
         assert_eq!(desk.text(path), theirs, "nothing was written");
@@ -754,7 +778,11 @@ fn a_draft_whose_file_is_gone_can_be_saved_again_or_removed_with_undo() {
     let original = desk.text(ARENA);
     desk.remove(ARENA);
     desk.draft().name = "Unwritten".into();
+    desk.group().notes.loaded("Guard the gate.");
     desk.page.save();
+    desk.page.disk_choice(id, false);
+    assert!(desk.page.save_error().unwrap().contains("Restore"));
+    assert_eq!(desk.group().notes.as_str(), "Guard the gate.");
     desk.write(ARENA, &original);
     desk.page.disk_choice(id, true);
     assert!(
