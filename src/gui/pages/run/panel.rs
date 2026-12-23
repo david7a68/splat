@@ -1,6 +1,7 @@
 //! The panel beside the list: a participant's card, Conditions and Correct, or the fight's Log,
 //! Prep and arrivals. In a fight, the amount and the actions stay above it.
 use super::{arrivals, correct, named, on_run, on_value};
+use crate::encounter_run::attack::Enter;
 use crate::encounter_run::{Panel, Phase, RowFocus, Run, view};
 use crate::gui::kit::WithTooltip;
 use crate::gui::pages::party::sheet::{self as party_sheet, RunRow, page_body};
@@ -495,17 +496,19 @@ fn action_status(run: &Run, actions: bool, cx: &mut Context<SplatRoot>) -> impl 
         column.min_h(Type::Small.line_px() * 3.0 + theme::XS + Density::Read.control())
     });
     if let Some(armed) = armed {
-        let hint = kit::roll_link::armed_hint(&armed).pl(theme::S);
-        return slot.child(hint.pb(theme::XS)).child(
-            kit::h_flex()
-                .flex_wrap()
-                .gap(theme::S)
-                .pl(theme::S)
-                .child(armed_controls(&armed, cx))
-                .children(feedback),
-        );
+        let hint = || kit::roll_link::armed_hint(&armed).into_any_element();
+        let hint = super::dock::verdict(run).unwrap_or_else(hint);
+        return slot
+            .child(div().pl(theme::S).pb(theme::XS).child(hint))
+            .child(
+                kit::h_flex()
+                    .flex_wrap()
+                    .gap(theme::S)
+                    .pl(theme::S)
+                    .child(armed_controls(run, &armed, cx))
+                    .children(feedback),
+            );
     }
-    let slot = slot.children(feedback);
     if let Some(roll) = run.card_roll() {
         let total = roll.total;
         let words = kit::text(Type::Strong, c.text, roll.headline())
@@ -529,20 +532,28 @@ fn action_status(run: &Run, actions: bool, cx: &mut Context<SplatRoot>) -> impl 
             }
             line = line.child(menu);
         }
-        return slot.child(line);
+        return slot.children(feedback).child(line);
     }
-    slot.when(actions, |slot| {
-        slot.child(kit::secondary_text(
-            "Choose an action, then click its target. Click an underlined number to roll only that.",
-        ))
-    })
+    let help =
+        "Choose an action, then click its target. Click an underlined number to roll only that.";
+    slot.gap(theme::XS)
+        .when(actions, |slot| {
+            slot.child(kit::secondary_text(help).min_h(Type::Small.line_px() * 2.0))
+        })
+        .children(feedback)
 }
 
-fn armed_controls(view: &rolls::ArmedView, cx: &mut Context<SplatRoot>) -> gpui::Div {
+fn armed_controls(run: &Run, view: &rolls::ArmedView, cx: &mut Context<SplatRoot>) -> gpui::Div {
+    let enter = run.enter_does() == Some(Enter::RollDamage);
     kit::roll_link::armed_actions(
         view,
         |at| named(format!("run-armed-{at}")),
-        |button, action| button.on_click(on_run(cx, move |run| run.armed_action(action))),
+        |button, action| {
+            let rolls = action == rolls::ArmedAction::RollDamage;
+            button
+                .when(rolls, |button| button.key_when("Enter", enter))
+                .on_click(on_run(cx, move |run| run.armed_action(action)))
+        },
     )
     .flex_none()
 }
@@ -568,11 +579,17 @@ pub(super) fn compact_actions(
             .gap(theme::S)
             .min_h(px(rolls::BAR_BUTTONS + 4.0))
             .child(super::cut("run-compact-armed", words, title).flex_1())
-            .child(armed_controls(&armed, cx));
+            .child(armed_controls(run, &armed, cx));
         return kit::v_flex()
             .flex_none()
             .child(line)
-            .child(kit::secondary_text(armed.status))
+            .child(match super::dock::verdict(run) {
+                Some(verdict) => kit::h_flex()
+                    .gap(theme::S)
+                    .child(div().flex_1().min_w_0().child(verdict))
+                    .children(super::dock::overrule(run, cx)),
+                None => div().child(kit::secondary_text(armed.status)),
+            })
             .into_any_element();
     }
     let chips = run.chips(row);
