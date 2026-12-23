@@ -137,7 +137,7 @@ impl Sessions {
                 sessions
                     .with_note(session, |draft| {
                         draft.apply(session, |body| {
-                            crate::sessions::change_line(body, line, &expected, Some(&back))
+                            crate::sessions::change_line(body, line, &expected, &back)
                                 .ok_or(ActFault::LineChanged)
                         })
                     })
