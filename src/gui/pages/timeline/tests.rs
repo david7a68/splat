@@ -203,7 +203,9 @@ fn a_journey_can_start_the_clock_before_existing_events() {
     shell.expect_contains("Try 3h or 2 days.");
     shell.replace_in("How long", "two days and 24h");
     shell.expect_words("= 3 days");
-    assert!(!shell.has_text(|text| text.contains("Not counted")));
+    assert!(
+        !shell.has_text(|text| text.contains("Not counted") || text.contains("Try 3h or 2 days."))
+    );
     let (before, after) = ([Kind::Travel, Kind::Day], [Kind::Day, Kind::Travel]);
     for (action, order, now) in [
         ("Add day 1 before the first event", &after[..], Some(4320)),

@@ -1652,12 +1652,18 @@ mod tests {
 
     #[test]
     fn a_conflict_keeps_both_versions_until_the_dm_chooses() {
+        // Notes update the row. A new length also changes the clock.
+        check_conflict("The bell rings.", "");
+        check_conflict("", "about 3h");
+    }
+
+    fn check_conflict(notes: &str, length: &str) {
         let campaign = Campaign::new(Some(STORY));
         let mut book = campaign.book();
         let disk = campaign.replace("**Mill**", "**Windmill**");
         book.edit_event("t-ferry", |event| {
-            event.notes = "The bell rings.".into();
-            event.duration = "about 3h".into();
+            event.notes = notes.into();
+            event.duration = length.into();
         });
         book.save();
         assert!(book.conflict(), "a change of another event asks too");
@@ -1668,7 +1674,12 @@ mod tests {
         let mut drafts = Drafts::new(Some(Uuid::from_u128(7)));
         restart(&campaign, &mut book, &mut drafts);
         assert!(book.conflict(), "a restart finds the draft");
-        assert_eq!(get(&book, "t-ferry").duration, "about 3h");
+        let check = |book: &Book| {
+            let ferry = get(book, "t-ferry");
+            assert_eq!(ferry.notes, notes);
+            assert_eq!(ferry.duration, length);
+        };
+        check(&book);
         assert_eq!(book.compared().unwrap(), (draft.clone(), shown.clone()));
         let later = campaign.replace("**Windmill**", "**Old mill**");
         book.overwrite(&draft, &shown);
@@ -1690,6 +1701,7 @@ mod tests {
         book.overwrite(&draft, &shown);
         assert_eq!(campaign.read(), *draft);
         assert!(!book.unsaved());
+        check(&campaign.book());
     }
 
     #[test]
@@ -2103,8 +2115,24 @@ mod tests {
             ("around 2h", None, Some(120)),
             ("roughly a day", None, Some(DAY)),
             ("~3h", None, Some(180)),
+            ("one minute", None, Some(1)),
+            ("two minutes", None, Some(2)),
+            ("four minutes", None, Some(4)),
+            ("five minutes", None, Some(5)),
+            ("six minutes", None, Some(6)),
+            ("seven minutes", None, Some(7)),
+            ("eight minutes", None, Some(8)),
+            ("nine minutes", None, Some(9)),
+            ("ten minutes", None, Some(10)),
+            ("eleven minutes", None, Some(11)),
             ("twelve hrs", None, Some(720)),
+            ("fifteen minutes", None, Some(15)),
+            ("twenty minutes", None, Some(20)),
             ("thirty minutes", None, Some(30)),
+            ("forty minutes", None, Some(40)),
+            ("fifty minutes", None, Some(50)),
+            ("sixty minutes", None, Some(60)),
+            ("ninety minutes", None, Some(90)),
             ("one and a half days", None, Some(2160)),
             ("an hour and a half", None, Some(90)),
             ("overnight", None, Some(480)),

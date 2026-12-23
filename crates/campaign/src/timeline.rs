@@ -309,13 +309,13 @@ pub fn read_duration(text: &str) -> Option<u64> {
             words = rest;
             number += 0.5;
         }
-        let scale = match unit {
-            "min" | "mins" | "minute" | "minutes" => 1,
-            "h" | "hr" | "hrs" | "hour" | "hours" => HOUR,
-            "d" | "day" | "days" => DAY,
-            "week" | "weeks" => 7 * DAY,
-            "month" | "months" => MONTH,
-            "year" | "years" => YEAR,
+        let scale = match unit.trim_end_matches('s') {
+            "min" | "minute" => 1,
+            "h" | "hr" | "hour" => HOUR,
+            "d" | "day" => DAY,
+            "week" => 7 * DAY,
+            "month" => MONTH,
+            "year" => YEAR,
             _ => return None,
         };
         minutes += number * scale as f64;
