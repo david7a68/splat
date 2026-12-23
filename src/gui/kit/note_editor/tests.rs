@@ -2843,7 +2843,15 @@ fn tables_by_the_mouse() {
     let (cell, dawn) = (link.cell_at("Nowhere"), link.cell_at("At dawn"));
     for (at, open) in [(dawn, None), (cell, Some((1, 0))), (dawn, None)] {
         link.click_at(at);
-        assert_eq!((link.cell(), link.dotted("Nowhere")), (open, true));
+        assert_eq!(link.cell(), open);
+        let dots = match open {
+            Some(_) => link.dotted("Nowhere"),
+            None => {
+                let drawn = link.text_bounds(|drawn| drawn == "Nowhere");
+                link.has_missing_mark(drawn.expect("the cell is drawn"))
+            }
+        };
+        assert!(dots, "{open:?}");
     }
     // A right click opens its cell, and the one menu there has the clipboard too.
     let first = bench.text_bounds(|drawn| drawn == "First");
