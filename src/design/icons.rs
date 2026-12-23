@@ -58,7 +58,6 @@ pub const RUN: &str = "\u{E3D0}"; // PLAY
 pub const ADD: &str = "\u{E3D4}"; // PLUS
 pub const PIN: &str = "\u{E3E2}"; // PUSH_PIN
 pub const RECORD: &str = "\u{E3EE}"; // RECORD
-pub const TEMP_HP: &str = "\u{E40A}"; // SHIELD
 pub const SAVE_DC: &str = "\u{E40C}"; // SHIELD_CHECK
 pub const TRACKER_HISTORY: &str = "\u{E1A0}"; // CLOCK_COUNTER_CLOCKWISE
 pub const SESSION_LIST: &str = "\u{EC24}"; // SIDEBAR_SIMPLE

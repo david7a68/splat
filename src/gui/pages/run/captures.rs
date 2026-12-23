@@ -502,7 +502,7 @@ fn a_long_roster_builds_only_the_rows_in_view() {
     assert_eq!(selected(&mut shell), "Copy 50");
     give(&mut shell, "Copy 50", "Petrified");
     shell.press("ctrl-k escape");
-    shell.press("shift-f10 end enter");
+    shell.press("shift-f10 end up enter");
     assert!(shell.lookup_open());
     shell.press("tab end");
     let read = shell.update(|root, _, _| {
@@ -808,7 +808,7 @@ fn fight_layouts() {
         assert!(counts[0].right() <= counts[1].left());
         select(shell, OTHER);
         shell.right_click(OTHER);
-        whole(shell, &["Keep its turns"]);
+        whole(shell, &["Keep its turns", "Remove from fight"]);
         shell.capture_step("fight-phases__12-dead-menu");
         shell.press("escape");
 

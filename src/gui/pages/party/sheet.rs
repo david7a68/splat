@@ -361,7 +361,7 @@ pub(super) fn comparisons(
     let row = kit::wrapping_row()
         .gap_x(S)
         .child(kit::hp::readout(hp, max))
-        .children(extra.map(kit::hp::temp))
+        .children(extra.map(|temp| kit::hp::temp(temp, true)))
         .child(kit::secondary_text(format!("AC {ac}")))
         .child(kit::secondary_text(others));
     kit::target(row, "Sheet comparisons")
