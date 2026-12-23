@@ -68,10 +68,7 @@ pub(super) fn render(
     let actions = actions
         .children(rolls.flatten())
         .children(current_section(root, shown, cx))
-        .child(super::arrange::arrange_button(
-            root.app.screen.temporary(),
-            cx,
-        ));
+        .child(super::arrange::arrange_button(root, cx));
     let band = band.child(start().child(name)).child(actions);
     if !compact {
         return band.into_any_element();
@@ -113,7 +110,7 @@ fn current_section(
             return;
         }
         let kind = Some(Kind::CurrentScene);
-        let added = super::arrange::add_to_free_space(root, &grid, kind);
+        let added = super::placement::add(root, &grid, kind, window, cx);
         if let Some(key) = super::taken(root, added) {
             super::arrange::focus(root, &key, window, cx);
         }
@@ -201,7 +198,7 @@ fn preview(
     let titles = super::destinations(root, grid);
     let tiles = grid.reading_order().into_iter();
     let tiles = tiles.map(|tile| (tile.id.clone(), tile.place));
-    let rows = super::fit_rows(root, Some(grid), window).px();
+    let rows = super::fit_rows(root, grid, window).px();
     let (tiles, height) = super::tile_layout(tiles.collect(), grid_width, rows, false);
     let line = Type::Small.line_px() + theme::HAIRLINE_WIDTH * 2.0;
     let lines = tiles.iter().map(|(_, rect)| line / px(rect.height));

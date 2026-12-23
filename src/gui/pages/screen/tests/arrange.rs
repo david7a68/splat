@@ -88,6 +88,44 @@ fn the_pointer_moves_swaps_and_resizes_tiles() {
     shell.expect_painted("Nothing was put back. DM screen.json changed since.", "why");
 }
 
+/// A change of one tile leaves the others as they are, and `Done` gives back the view.
+#[test]
+fn arrange_holds_the_rows_and_gives_the_view_back() {
+    let mut shell = at("screen-arrange-view", crate::gui::WINDOW_SIZE);
+    harbour(&mut shell);
+    let party = tile_box(&mut shell, "party");
+    shell.click_through(&["Arrange", "Done"]);
+    assert_eq!(tile_box(&mut shell, "party"), party);
+    shell.expect_tile_focus("party", "with nothing moved, the first tile in view");
+    shell.click_through(&["Arrange", "Remove tile “Fights and groups”"]);
+    assert_eq!(tile_box(&mut shell, "party"), party, "one tile less");
+    shell.expect_tile_focus("what-happened", "the next tile");
+    shell.press("down down down");
+    let rows = tile_box(&mut shell, "what-happened").size.height;
+    assert!(
+        tile_box(&mut shell, "party").top() < party.top(),
+        "it scrolled"
+    );
+    shell.click("Done");
+    let fitted = tile_box(&mut shell, "party");
+    assert_eq!(fitted.top(), party.top(), "the view from before");
+    assert!(tile_box(&mut shell, "what-happened").size.height < rows);
+    for tile in ["party", "current-scene", "what-happened", "lookup"] {
+        shell.expect_unclipped(&*format!("id:screen-tile-table-{tile}-box"));
+    }
+    shell.expect_tile_focus("what-happened", "the tile that had it in Arrange");
+    shell.capture("screen-arrange-view__01-done__1200x800");
+    shell.click_through(&["Arrange", "Remove tile “What happened +1”"]);
+    shell.click_through(&["Remove tile “Lookup”", "Done"]);
+    let grown = tile_box(&mut shell, "party").size.height;
+    assert!(grown > party.size.height, "fewer rows grow into the room");
+
+    // No tile: the button that opened Arrange has the keyboard.
+    shell.click_through(&["Arrange", "Add grid", "Keep Grid 2", "Done"]);
+    shell.press("enter");
+    assert!(arranging(&mut shell));
+}
+
 /// Events that arrive with no frame between them act on the grid shown at that moment.
 #[test]
 fn a_drag_ends_with_its_grid_and_its_measures() {

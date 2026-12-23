@@ -309,8 +309,6 @@ fn a_place_stays_on_the_grid_and_clear_of_other_tiles() {
 
     let screen = read(LAYOUT.as_bytes()).unwrap();
     let grid = &screen.grids[0];
-    assert_eq!(grid.first_free(span(4, 2)), place(8, 0, 4, 2));
-    assert_eq!(grid.first_free(span(5, 2)), place(0, 3, 5, 2));
     let party = grid.tile("party").unwrap();
     for ((cols, rows), reached) in [
         ((8, 5), place(0, 0, 4, 5)),

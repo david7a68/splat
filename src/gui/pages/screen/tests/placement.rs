@@ -8,15 +8,15 @@ const FILE: &str = r#"{"version":2,"grids":[{"id":"table","name":"Table","tiles"
     {"id":"lower","col":0,"row":6,"cols":6,"rows":3,"tabs":[{"id":"fight","kind":"run"},{"id":"other","kind":"party"}]}
 ]},{"id":"other","name":"Table","tiles":[]}]}"#;
 
-fn open(shell: &mut Shell, target: Target) {
-    let heading = "Market".into();
+fn open(shell: &mut Shell, target: Target, heading: &str) {
+    let heading = heading.into();
     let kind = Kind::Section(Section { target, heading });
     shell.update(|root, window, cx| super::super::placement::open(root, kind, window, cx));
     shell.settle();
 }
 
 fn market(shell: &mut Shell) {
-    open(shell, Target::ThisSession);
+    open(shell, Target::ThisSession, "Market");
 }
 
 fn says(shell: &mut Shell, start: &str) -> bool {
@@ -34,30 +34,6 @@ fn the_map_adds_a_tab_a_tile_or_a_split() {
     shell.expect_unclipped("2 · Table");
     shell.press("escape");
     market(&mut shell);
-    assert!(
-        says(&mut shell, "New tile,"),
-        "the first choice is a free place"
-    );
-    shell.expect_no_target("Split left of Party", "Play splits no tile");
-    shell.press("home pagedown");
-    assert!(says(&mut shell, "New tab in Due"));
-    shell.press("enter");
-    let pinned = file.read().unwrap();
-    market(&mut shell);
-    shell.press("enter");
-    file.expect_bytes(&pinned, "the same section is not pinned twice");
-    open(&mut shell, Target::Note("Other.md".into()));
-    assert!(
-        says(&mut shell, "New tile,"),
-        "another note may have that heading"
-    );
-    shell.press("escape");
-    let undo = undo_named(&mut shell, "Undo add");
-    shell.click(&undo);
-    file.expect_bytes(FILE.as_bytes(), "Undo gives the exact bytes back");
-
-    shell.click("Arrange");
-    market(&mut shell);
     shell.press("home right");
     shell.capture("screen-map__01-split__960x640");
     shell.press("enter");
@@ -66,11 +42,26 @@ fn the_map_adds_a_tab_a_tile_or_a_split() {
         3,
         "a split"
     );
-    let undo = undo_named(&mut shell, "Undo pin");
+    let undo = undo_named(&mut shell, "Undo add");
     shell.click(&undo);
-    file.expect_bytes(FILE.as_bytes(), "both changes go back");
+    file.expect_bytes(FILE.as_bytes(), "both tiles go back");
+    market(&mut shell);
+    shell.click("Add tab to Due +1");
+    assert!(says(&mut shell, "New tab in Due"));
+    shell.press("enter");
+    let pinned = file.read().unwrap();
+    market(&mut shell);
+    shell.press("enter");
+    file.expect_bytes(&pinned, "the same section is not pinned twice");
+    open(&mut shell, Target::Note("Other.md".into()), "Market");
+    shell.expect_target("Pin here", "another note may have that heading");
+    shell.press("escape");
+    let undo = undo_named(&mut shell, "Undo add");
+    shell.click(&undo);
+    file.expect_bytes(FILE.as_bytes(), "Undo gives the exact bytes back");
 
     // The file changes under the open map.
+    shell.click("Arrange");
     market(&mut shell);
     let outside = FILE.replace("Table", "Elsewhere");
     write_screen(&mut shell, &outside);
@@ -165,4 +156,95 @@ fn an_entry_that_is_pinned_is_selected() {
     shell.expect_tab_of("other", "Verori", "it is in front");
     shell.click(&undo);
     file.expect_bytes(TILES.as_bytes(), "the pin's own Undo");
+}
+
+/// Two pages of tiles, one over the other: a grid that scrolls at the least window.
+const TALL: &str = r#"{"version":2,"grids":[{"id":"table","name":"Table","tiles":[
+    {"id":"fights","col":0,"row":0,"cols":6,"rows":8,"tabs":[{"id":"view","kind":"encounters"}]},
+    {"id":"party","col":6,"row":0,"cols":6,"rows":8,"tabs":[{"id":"view","kind":"party"}]},
+    {"id":"clues","col":0,"row":8,"cols":6,"rows":7,"tabs":[{"id":"view","kind":"section","heading":"Clues"}]},
+    {"id":"names","col":6,"row":8,"cols":6,"rows":7,"tabs":[{"id":"view","kind":"section","heading":"Names"}]}
+]}]}"#;
+
+/// Only what the DM watches during play, each at its usual size.
+const WATCHED: &str = r#"{"version":2,"grids":[{"id":"table","name":"Table","tiles":[
+    {"id":"party","col":0,"row":0,"cols":4,"rows":3,"tabs":[{"id":"view","kind":"party"}]},
+    {"id":"scene","col":4,"row":0,"cols":4,"rows":7,"tabs":[{"id":"view","kind":"current-scene"}]},
+    {"id":"lookup","col":8,"row":0,"cols":4,"rows":7,"tabs":[{"id":"view","kind":"lookup"}]},
+    {"id":"fight","col":0,"row":3,"cols":4,"rows":4,"tabs":[{"id":"view","kind":"run"}]}]}]}"#;
+
+/// The tiles that the DM sees whole, with the count of their tabs. In a grid that scrolls, a result
+/// covers the foot of the last ones.
+fn in_view(shell: &mut Shell) -> Vec<(String, usize)> {
+    let tiles = shell.read_app(|app| app.screen.screen().unwrap().grids[0].tiles.clone());
+    let area = shell.expect_bounds("screen-grid", "the grid");
+    let tiles = tiles.into_iter().filter(|tile| {
+        let at = tile_box(shell, &tile.id);
+        at.top() >= area.top() && at.bottom() <= area.bottom() + crate::gui::theme::XXL
+    });
+    tiles.map(|tile| (tile.id, tile.tabs.len())).collect()
+}
+
+/// The place that Pin and Add tile choose, in each layout and window. The tiles that the DM saw
+/// stay in view, and the new one is there with them.
+#[test]
+fn a_new_tile_is_seen_and_puts_nothing_out_of_view() {
+    let (least, usual) = (crate::gui::WINDOW_MIN_SIZE, crate::gui::WINDOW_SIZE);
+    // In the full starter: beside the list of fights, beside the log, then a tab on the first pin.
+    let starter: &[_] = &[(0, 5, 4, 2), (4, 5, 4, 2), (0, 5, 4, 2)];
+    let cases = [
+        ("least", None, least, starter),
+        ("usual", None, usual, starter),
+        ("large", None, (3840., 2160.), &[(0, 7, 4, 5), (4, 7, 4, 5)]),
+        ("gap", Some(TWO_GRIDS), usual, &[(8, 0, 4, 5)]),
+        ("watched", Some(WATCHED), SIZES[1], &[(0, 5, 4, 2)]),
+        ("scrolled", Some(TALL), least, &[(0, 8, 6, 3)]),
+    ];
+    for (name, file, size, places) in cases {
+        let mut shell = at(&format!("screen-in-view-{name}"), size);
+        harbour(&mut shell);
+        if let Some(file) = file {
+            write_screen(&mut shell, file);
+        }
+        match name {
+            "scrolled" => shell.press("alt-3"),
+            // The strip of a fight takes room too.
+            "usual" | "watched" => playing(&mut shell),
+            _ => {}
+        }
+        let start = in_view(&mut shell);
+        assert!(start.len() > 1, "{name}: {start:?}");
+        let check = |shell: &mut Shell, before: &[(String, usize)], place, how: &str| {
+            let now = in_view(shell);
+            let scroll = shell.update(|root, _, _| root.pages.screen.grid("table").scroll.clone());
+            let scrolls = scroll.max_offset().y > px(0.5);
+            assert_eq!(scrolls, name == "scrolled", "{name}, {how}: a scroll bar");
+            let new: Vec<_> = now.iter().filter(|tile| !before.contains(tile)).collect();
+            let [(new, _)] = &new[..] else {
+                panic!("{name}, {how}: one new tab in view, not {new:?}")
+            };
+            let at = place_of(shell, new).unwrap();
+            let at = (at.col, at.row, at.span.cols, at.span.rows);
+            assert_eq!(at, place, "{name}, {how}");
+            for (tile, _) in before {
+                let stays = now.iter().any(|(id, _)| id == tile);
+                assert!(stays, "{name}, {how}: {tile} left the view");
+            }
+            shell.expect_tile_focus(new, how);
+            now
+        };
+        shell.click("Arrange");
+        shell.click_through(&["Add tile", "Section", "What happened", "Done"]);
+        check(&mut shell, &start, places[0], "Add tile, then Done");
+        shell.click("Undo add “What happened”");
+        let mut before = in_view(&mut shell);
+        assert_eq!(before, start, "{name}: Undo");
+        for (at, place) in places.iter().enumerate() {
+            open(&mut shell, Target::ThisSession, &format!("Market {at}"));
+            shell.press("enter");
+            before = check(&mut shell, &before, *place, &format!("pin {at}"));
+        }
+        let (width, height) = size;
+        shell.capture(&format!("screen-in-view__{name}__{width}x{height}"));
+    }
 }

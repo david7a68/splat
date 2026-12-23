@@ -1,22 +1,38 @@
 //! The scroll of one grid. A panel that opens can move the grid to keep the active tile in
 //! view, and only that move is undone when the panel closes.
-use crate::gui::{kit, theme::XS};
-use crate::screen::Rect;
+use super::GAP;
+use crate::gui::{SplatRoot, kit, theme::XS};
+use crate::screen::{self, Grid, Place, Rect};
 use gpui::{AnyElement, IntoElement, Pixels, Point, ScrollHandle, Window, point, px};
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, ops::Range, rc::Rc};
 
 #[derive(Default)]
 pub(super) struct GridState {
     pub(super) scroll: ScrollHandle,
     pub(super) gesture: kit::scroll::Gesture,
     pub(super) reveal: Option<String>,
-    active: Option<String>,
+    pub(super) active: Option<String>,
     panel: Option<(Pixels, Option<Bookmark>)>,
+    /// The rows that Arrange holds still, and the scroll that `Done` gives back.
+    pub(super) visit: Option<(u32, Point<Pixels>)>,
 }
 
 type Bookmark = (Point<Pixels>, Rc<Cell<Point<Pixels>>>);
 
 impl GridState {
+    pub(super) fn arrange(&mut self, rows: u32) {
+        if self.visit.is_none() {
+            self.visit = Some((rows, self.scroll.offset()));
+            self.active = None;
+        }
+    }
+
+    pub(super) fn end_arrange(&mut self) {
+        if let Some((_, scroll)) = self.visit.take() {
+            self.scroll.set_offset(scroll);
+        }
+    }
+
     pub(super) fn left_origin(&self) -> bool {
         matches!(self.panel, Some((_, None)))
     }
@@ -80,6 +96,52 @@ impl GridState {
             _ => return,
         };
         kit::scroll::pan_by(&self.scroll, by, window);
+    }
+}
+
+/// The whole cells of a grid that the DM sees.
+pub(super) struct Seen {
+    cols: Range<u32>,
+    pub(super) rows: Range<u32>,
+}
+
+impl Seen {
+    pub(super) fn of(root: &SplatRoot, grid: &Grid, window: &Window, cx: &gpui::App) -> Self {
+        let state = root.pages.screen.grid_if(&grid.id);
+        let scroll = state.map_or_else(Default::default, |state| state.scroll.offset());
+        let part = |offset: Pixels, room: f32, cell: f32| {
+            // A cell that ends at the edge is whole, also after rounding.
+            let (start, slack) = (-f32::from(offset), 0.5);
+            let first = ((start - slack) / (cell + GAP)).ceil().max(0.) as u32;
+            first..((start + room + GAP + slack) / (cell + GAP)) as u32
+        };
+        let (width, height) = (
+            f32::from(super::room_width(root, window, cx)),
+            super::room_height(root, window),
+        );
+        let row = super::fit_rows(root, grid, window).px();
+        // Automatic rows fit the window again after a change, so a new one can take room below.
+        let fits = match root.app.screen_kept.row_height {
+            Some(_) => 0,
+            None => screen::STARTER_ROWS,
+        };
+        let whole = part(px(0.), height, row).end.max(fits);
+        Self {
+            cols: part(scroll.x, width, screen::column_width(width, GAP)),
+            rows: if grid.end_row() <= whole {
+                0..whole
+            } else {
+                part(scroll.y, height, row)
+            },
+        }
+    }
+
+    pub(super) fn holds(&self, place: Place) -> bool {
+        let (col, end) = (place.col.into(), place.col + place.span.cols);
+        self.cols.start <= col
+            && u32::from(end) <= self.cols.end
+            && self.rows.start <= place.row
+            && place.end_row() <= self.rows.end
     }
 }
 

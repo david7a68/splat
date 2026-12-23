@@ -68,12 +68,23 @@ pub(super) fn add(
     cx: &mut gpui::App,
 ) {
     if can_leave(root, key, window, cx) {
-        let shown = super::current_tab(root, key).map(|tab| tab.tab);
-        let added = root.app.screen.add_tab(key, kind, shown);
-        if let Some(added) = taken(root, added) {
-            super::select_tab(root, key, Some(added.tab), window, cx);
-        }
+        let added = put(root, key, kind, window, cx);
+        taken(root, added);
     }
+}
+
+/// Add a tab in front of the others.
+pub(super) fn put(
+    root: &mut SplatRoot,
+    key: &TileKey,
+    kind: Kind,
+    window: &Window,
+    cx: &gpui::App,
+) -> Result<(), String> {
+    let before = super::current_tab(root, key).map(|tab| tab.tab);
+    let added = root.app.screen.add_tab(key, kind, before)?;
+    super::select_tab(root, key, Some(added.tab), window, cx);
+    Ok(())
 }
 
 pub(super) fn remove(

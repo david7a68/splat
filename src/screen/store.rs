@@ -559,9 +559,18 @@ impl DmScreen {
         })
     }
 
-    pub fn add_tile(&mut self, grid: &str, tile: Tile) -> Result<(), String> {
+    /// Add a tile. `beside` is the tile that gives it room, and the place that this one keeps.
+    pub fn add_tile(
+        &mut self,
+        grid: &str,
+        tile: Tile,
+        beside: Option<(TileKey, Place)>,
+    ) -> Result<(), String> {
         self.act(None, |screen| {
             let object = quoted(tile.title());
+            if let Some((key, keep)) = beside {
+                screen.tile_mut(&key)?.place = keep;
+            }
             screen.grid_mut(grid)?.tiles.push(tile);
             Ok(("add", object))
         })
@@ -592,15 +601,6 @@ impl DmScreen {
             let second = std::mem::replace(&mut screen.tile_mut(b)?.place, first);
             screen.tile_mut(a)?.place = second;
             Ok(("swap", titles))
-        })
-    }
-
-    pub fn split_tile(&mut self, key: &TileKey, keep: Place, new: Tile) -> Result<(), String> {
-        self.act(None, |screen| {
-            let object = quoted(new.title());
-            screen.tile_mut(key)?.place = keep;
-            screen.grid_mut(&key.grid)?.tiles.push(new);
-            Ok(("pin", object))
         })
     }
 
@@ -727,11 +727,10 @@ fn between(before: &Screen, after: &Screen) -> (String, Was, String) {
         .collect();
     let added = new.tiles.iter().filter(|tile| old.tile(&tile.id).is_none());
     tiles.extend(added.map(|tile| (tile.id.clone(), None)));
-    let first = &tiles[0].0;
-    let tile = new
-        .tile(first)
-        .or(old.tile(first))
-        .expect("the changed tile");
+    let added = tiles.iter().find(|(_, was)| was.is_none());
+    let (shown, _) = added.unwrap_or(&tiles[0]);
+    let tile = new.tile(shown).or(old.tile(shown));
+    let tile = tile.expect("the changed tile");
     let (col, row) = (tile.place.col + 1, tile.place.row + 1);
     let grid = after.label(&old.id).unwrap_or_default();
     let words = format!(" in {grid}, column {col}, row {row}");

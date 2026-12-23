@@ -91,6 +91,10 @@ impl State {
         self.loaded().grids.entry(id.to_owned()).or_default()
     }
 
+    fn grid_if(&self, id: &str) -> Option<&viewport::GridState> {
+        self.loaded.as_ref()?.grids.get(id)
+    }
+
     pub(crate) fn tile(&mut self, key: &TileKey, cx: &mut gpui::App) -> &mut TileState {
         let tiles = &mut self.loaded().tiles;
         tiles.entry(key.clone()).or_insert_with(|| TileState {
@@ -431,19 +435,33 @@ fn room_width(root: &SplatRoot, window: &Window, cx: &gpui::App) -> Pixels {
     root.page_width(window, cx) - theme::SCROLL_BAR_WIDTH - L
 }
 
-fn fit_rows(root: &SplatRoot, grid: Option<&Grid>, window: &Window) -> RowHeight {
-    let kept = &root.app.screen_kept;
-    if kept.row_height.is_some() {
-        return kept.row_height();
+/// The height that the page leaves to its tiles, with one line for a result: its coming and going
+/// moves no tile. In play, a second line takes its own room.
+fn room_height(root: &SplatRoot, window: &Window) -> f32 {
+    let strip = super::run::strip_height(root).unwrap_or_default();
+    let play_bar = Density::Read.control() + S + theme::HAIRLINE_WIDTH;
+    let mut results = Density::Read.control() + S * 2. + theme::HAIRLINE_WIDTH;
+    let mut acts = root.app.screen.acts.newest_first();
+    if !root.pages.screen.arranging && acts.nth(1).is_some() {
+        results += theme::MIN_TARGET + S;
     }
-    let room = window.viewport_size().height - Density::Read.row() * 4. - S * 2.;
-    let cell = |rows: u32| f32::from((room + L) / rows as f32 - L) as i64;
-    let occupied = grid.map_or(0, Grid::end_row);
-    if occupied == 0 || grid.is_some_and(Grid::has_starter_layout) {
-        RowHeight::new(cell(screen::STARTER_ROWS))
-    } else {
-        RowHeight::new(cell(occupied.max(12)).max(kept.row_height().get().into()))
+    let edges = S * 2. + S + XS;
+    let taken = strip + play_bar + results + Density::Read.row() + edges;
+    f32::from(window.viewport_size().height - taken)
+}
+
+/// The rows of every layout fit the window, down to the least height. Arrange holds them still.
+fn fit_rows(root: &SplatRoot, grid: &Grid, window: &Window) -> RowHeight {
+    if let Some(chosen) = root.app.screen_kept.row_height {
+        return RowHeight::new(chosen.into());
     }
+    let visit = root.pages.screen.grid_if(&grid.id);
+    let visit = visit.and_then(|grid| grid.visit);
+    let rows = match visit.map_or_else(|| grid.end_row(), |(rows, _)| rows) {
+        0 => screen::STARTER_ROWS,
+        rows => rows,
+    };
+    RowHeight::fit(room_height(root, window), rows, GAP)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -707,6 +725,7 @@ fn not_played(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
             cx.notify();
         }));
     let arrange = kit::Button::secondary("screen-empty-state-arrange", "Arrange")
+        .track(&arrange::button_focus(root, cx))
         .name("Arrange the DM screen")
         .blocked(waits)
         .on_click(cx.listener(|root, _, window, cx| arrange::set(root, true, window, cx)));
@@ -885,7 +904,11 @@ fn grid(
     let width = room_width(root, window, cx);
     let grid_width = width.max(px(screen::MIN_GRID_WIDTH));
     let arranging = root.pages.screen.arranging;
-    let row_height = fit_rows(root, Some(&shown.grid), window).px();
+    if arranging {
+        let rows = shown.grid.end_row();
+        root.pages.screen.grid(&shown.grid.id).arrange(rows);
+    }
+    let row_height = fit_rows(root, &shown.grid, window).px();
     let shown = std::rc::Rc::new(shown);
     let order = shown.tiles();
     let mut headings = HashMap::new();
@@ -958,7 +981,7 @@ fn grid(
     let content = if arranging || root.app.screen.temporary() {
         content
     } else {
-        placement::drop_area(root, &shown, content, height.max(row_height), window, cx)
+        placement::drop_area(root, &shown, content, height.max(row_height), cx)
     };
     let padded = div()
         .w(grid_width + XS + L)
