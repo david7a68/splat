@@ -119,7 +119,7 @@ impl<V: Host> kit::PickerSource<V> for Fights {
         true
     }
 
-    fn preselect(&self, _: &V, matches: &Self::Matches, words: &str, _: bool) -> Option<usize> {
+    fn preselect(&self, _: &V, matches: &Self::Matches, words: &str) -> Option<usize> {
         if let [first, second, ..] = matches.as_slice()
             && fight(*first).0.eq_ignore_ascii_case(words)
             && fight(*second).0.eq_ignore_ascii_case(words)
@@ -344,6 +344,10 @@ fn controls<V: Host>(
         kit::Button::primary("g-blocked", "Connect")
             .blocked(Some("Paste your sign-in cookie first."))
             .on_click(press(cx, "Connect")),
+        kit::Button::secondary("g-effect", "Enter room")
+            .suffix(Some("+10"))
+            .hint("Elapsed race time +10")
+            .on_click(press(cx, "Enter room")),
     ]);
     let field = |label: &'static str, width, control: AnyElement| {
         div()
@@ -354,6 +358,7 @@ fn controls<V: Host>(
     // would use focus_typed() for that frame so the field can undo the letter too.
     let name = kit::TextField::new("g-name", gallery.name.clone())
         .name("Name")
+        .text_type(theme::Type::Title)
         .placeholder(gallery.kind.unwrap_or("Choose a kind"))
         .on_change(kit::on_edit(cx, |root, words: &str| {
             words.clone_into(&mut root.gallery_mut().name)

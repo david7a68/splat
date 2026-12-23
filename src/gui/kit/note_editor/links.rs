@@ -270,8 +270,10 @@ impl NoteState {
 impl Ed<'_, '_> {
     pub(super) fn links_given(&mut self, links: NoteLinks) {
         if let Some(open) = &self.s.picker.open {
-            let links = links.clone();
-            open.view.update(self.cx, |view, _| view.links = links);
+            let (links, from) = (links.clone(), self.host.links.from.clone());
+            open.view.update(self.cx, |view, _| {
+                (view.links, view.from) = (links, from);
+            });
         }
         self.picker.source = Some(links);
         self.links_check();
@@ -460,12 +462,26 @@ impl Ed<'_, '_> {
         let selection = matches!(stage, Stage::Selection { .. });
         let view = LinkView {
             links: links.clone(),
+            from: self.host.links.from.clone(),
             mode,
             local: selection.then(|| anchors(self.model.source())),
             subject: String::new(),
-            found: Cell::new((0, 0)),
+            near: Vec::new(),
+            more: Cell::new(false),
         };
         let view = self.cx.new(|_| view);
+        if mode == Mode::Notes {
+            // The page can be in use now, for example while it draws.
+            let (words, view) = (self.model.source().to_owned(), view.clone());
+            let (links, around) = (links.clone(), range.clone());
+            self.cx.defer(move |cx| {
+                let around = (&words[..around.start], &words[around.end..]);
+                view.update(cx, |view, cx| {
+                    view.near = links.near(view.from.as_ref(), around, cx);
+                    cx.notify();
+                });
+            });
+        }
         let picker = Picker {
             editor: self.cx.weak_entity(),
             focus: self.cx.focus_handle(),
@@ -1074,9 +1090,8 @@ pub(super) fn key(state: &Entity<NoteState>, key: Key, window: &mut Window, cx: 
         return saves;
     };
     let stroke = gpui::Keystroke::parse(stroke).expect("a key");
-    // Enter with rows and none chosen writes no new line into the typed words.
-    let held = |cx: &mut App| !list.words(cx).trim().is_empty() && list.count(cx) > 0;
-    list.key(&stroke, window, cx) || (enter && held(cx))
+    // Enter writes no new line into the typed words, also while the notes are still loading.
+    list.key(&stroke, window, cx) || (enter && !list.words(cx).trim().is_empty())
 }
 
 fn open_picker(state: &Entity<NoteState>, window: &mut Window, cx: &mut App) -> Option<Open> {

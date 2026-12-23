@@ -143,12 +143,23 @@ For an NPC with the built-in headings, type the summary first.
 A World event leaves the play Timeline unchanged.
 
 You can also open **⋯** on a World note or its row and choose **Add to canvas**.
-Double-click empty space to put the top left corner of a new card there.
+Right-click empty space and choose **Add note here…** to put its top left corner there.
 An outline shows where the card will go when it fits. You can double-click
 another point while searching. After a detour to another card, **Add note**
 brings back the search words. A filtered search stays available after you
 add a card so you can add another match. **Cancel** clears it.
 Matches marked **On canvas** take you to the existing card.
+
+For a quick idea, double-click empty space or press T. You can also paste text
+onto the board with Ctrl+V. The words belong to the canvas. Double-click the
+text card or press Enter to edit it. Choose **Done** or press Escape to finish.
+Undo on the board takes back all the words from that visit.
+
+To use the idea elsewhere, right-click the text card or press Shift+F10.
+Choose **Make a World note…**. Keep the first line as the heading or type
+another name to keep all the words below a new heading. Press Enter.
+The card stays in place with its arrows. Undo restores the text card and
+removes the new note if both files are unchanged and nothing else uses the note.
 
 Drag empty space to pan. Select **Overview** to see how the cards connect.
 Choose a card to return to reading size, or use **Cards** to find it by

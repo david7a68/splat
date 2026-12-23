@@ -208,6 +208,17 @@ pub fn link_label(link: &RollLink) -> &str {
     }
 }
 
+/// The name of a control that rolls the number in `words`. A check and a save can have one number.
+pub fn number_name(link: &RollLink, words: &str) -> String {
+    let save = match link {
+        RollLink::D20 {
+            what: D20::Save, ..
+        } => "save ",
+        _ => "",
+    };
+    format!("{} {save}{words}", link_label(link))
+}
+
 pub fn hint(link: &RollLink) -> String {
     with_mode_hint(link, inline_hint(link))
 }
@@ -217,7 +228,7 @@ pub fn with_mode_hint(link: &RollLink, mut words: String) -> String {
         if !words.is_empty() {
             words.push(' ');
         }
-        words.push_str("Right-click or Shift+F10 for more.");
+        words.push_str("Right-click for advantage.");
     }
     words
 }
@@ -236,7 +247,7 @@ pub fn inline_hint(link: &RollLink) -> String {
                 _ => d20_words(*what, label),
             };
             let bonus = signed_spaced(*bonus);
-            format!("Roll 1d20 {bonus}: {what}. Shift: advantage. Ctrl: disadvantage.")
+            format!("Roll 1d20 {bonus}: {what}.")
         }
         RollLink::Damage { label, parts } => {
             format!("Roll {}: {label} damage.", parts_text(parts))
@@ -1283,9 +1294,8 @@ mod tests {
         assert_eq!(critical, "25 to hit; 15 damage: 8 piercing, 7 fire");
         let tile = tile_detail(&with_changes(&bite, (1, 1)));
         assert_eq!(tile, "+5 · 1d6+5 piercing, 1d6 fire");
-        assert!(
-            hint(&bite).starts_with("Roll 1d20 + 4: Grab attack and damage. Shift: advantage.")
-        );
+        let words = "Roll 1d20 + 4: Grab attack and damage. Right-click for advantage.";
+        assert_eq!(hint(&bite), words);
         // A part that takes the first one's place has the change too.
         let when = Some("if the attack roll had Advantage");
         let gore = attack(vec![

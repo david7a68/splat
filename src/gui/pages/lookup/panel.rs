@@ -495,30 +495,30 @@ fn result_row(root: &mut SplatRoot, at: usize, window: &mut Window) -> Option<Ro
     if !rest.is_empty() {
         line = line.child(kit::secondary_text(format!(" · {rest}")).truncate());
     }
+    let said = [&row.title, &row.detail].into_iter().chain(&row.line);
+    let said = said.filter(|words| !words.is_empty()).map(String::as_str);
+    let said = said.collect::<Vec<_>>().join(" · ");
     let excerpt = row.line.map(|line| match row.folder {
         true => kit::text::path_line(Type::Small, c.muted, line),
         false => kit::marked(Type::Small, c.muted, line, &row.terms),
     });
     Some(
-        Row::new(
-            ("lookup-result", at),
-            format!("{} · {}", row.title, row.detail),
-        )
-        .selected(row.selected)
-        .object(
-            to.filter(|_| !row.selected),
-            &root.pages.lookup.result_keys,
-            None,
-            window,
-        )
-        .drags(drag)
-        .child(
-            kit::v_flex()
-                .min_w_0()
-                .flex_1()
-                .child(line)
-                .children(excerpt),
-        ),
+        Row::new(("lookup-result", at), said)
+            .selected(row.selected)
+            .object(
+                to.filter(|_| !row.selected),
+                &root.pages.lookup.result_keys,
+                None,
+                window,
+            )
+            .drags(drag)
+            .child(
+                kit::v_flex()
+                    .min_w_0()
+                    .flex_1()
+                    .child(line)
+                    .children(excerpt),
+            ),
     )
 }
 
@@ -903,16 +903,14 @@ fn written(root: &mut SplatRoot, at: usize, query: &str, cx: &Context<SplatRoot>
     let Some(note) = root.app.lookup.written_at(at) else {
         return div().into_any_element();
     };
-    let session = match note.place {
-        WrittenIn::Session(id) => root.app.sessions.gv_note_of(id),
-        WrittenIn::Event(_) => None,
+    let session = matches!(note.place, WrittenIn::Session(_));
+    let file = match note.place {
+        WrittenIn::Session(id) => root.app.sessions.gv_note_of(id).map(|note| &*note.path),
+        WrittenIn::Event(_) => root.app.timeline.path(),
     };
-    let document = session
+    let document = file
         .zip(root.app.lookup.campaign())
-        .map(|(note, campaign)| {
-            let path = crate::world::indexed_path(&campaign.path, &note.path);
-            NoteFile::new(crate::world::note_id(&path), &path)
-        });
+        .map(|(file, campaign)| NoteFile::session(&campaign.path, file));
     let copy = match &note.place {
         WrittenIn::Session(_) => None,
         WrittenIn::Event(id) => event_kind(root, id).map(|kind| {
@@ -931,7 +929,7 @@ fn written(root: &mut SplatRoot, at: usize, query: &str, cx: &Context<SplatRoot>
     };
     let find = root.pages.lookup.jump.find.clone();
     let view = super::WrittenView::of(&mut root.pages.lookup, &root.app.lookup, note, query);
-    if let Some(document) = document.as_ref().filter(|_| jump) {
+    if let Some(document) = document.as_ref().filter(|_| jump && session) {
         let first = view.first.clone();
         view.excerpt =
             first.map(|range| kit::markdown::Excerpt::new(document.id(), range, &view.scroll));
@@ -957,7 +955,6 @@ fn written(root: &mut SplatRoot, at: usize, query: &str, cx: &Context<SplatRoot>
         }
         column = column.child(kit::rule());
     }
-    let session = matches!(note.place, WrittenIn::Session(_));
     let text = SharedString::from(note.text.clone());
     let text = kit::markdown::Markdown::new(("lookup-written-text", at), text)
         .document(document)

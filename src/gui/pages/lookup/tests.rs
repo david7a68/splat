@@ -6,6 +6,7 @@ use crate::Page;
 use crate::fixtures::Seed;
 use crate::gui::harness::{Query, Shell};
 use crate::gui::kit::npc_card::UNDO_REROLL;
+use crate::gui::theme::{ICON_SLOT, MIN_TARGET, S, SCROLL_BAR_WIDTH};
 use crate::history::Step;
 use crate::lookup::panel_view::{ResultRow, Showing};
 use crate::lookup::{Lookup, SEARCH_NAME};
@@ -929,6 +930,100 @@ pub(crate) fn read(shell: &mut Shell, name: &str) {
     assert_eq!(shell.lookup_entry_name().as_deref(), Some(name));
 }
 
+/// Each kind of entry prints its facts as the book does, and each result has two lines.
+fn entry_looks(shell: &mut Shell) {
+    use crate::gui::pages::reader::tests::rest_pointer;
+    for (point, name, facts) in [
+        (
+            "LOOKUP-03-armor",
+            "Breastplate",
+            &["Medium Armor", "14 + Dex (max 2)", "20 lb", "400 GP"][..],
+        ),
+        ("LOOKUP-03-weapon", "Longsword", &["Slashing", "Sap"]),
+        (
+            "LOOKUP-08-EYE-15-spell",
+            "Charm Person",
+            &["Level 1 Enchantment", "30 feet", "1 hour"],
+        ),
+        ("LOOKUP-25-class-table", "Wizard", &["Core Wizard Traits"]),
+    ] {
+        read(shell, name);
+        shell.capture_step(&format!("lookup-looks__{point}"));
+        for fact in facts {
+            assert!(shell.has_text(|text| text.contains(fact)), "{name}: {fact}");
+        }
+        assert!(!shell.has_text(|text| text == "Stackable"), "{name}");
+    }
+    // The traits have no headings, so no empty row stands below their title.
+    let table = ["Core Wizard Traits", "Primary Ability"];
+    let [title, first] = table.map(|text| shell.expect_text(text.into()));
+    assert!(
+        first.top() - title.bottom() < MIN_TARGET,
+        "{title:?} {first:?}"
+    );
+    // The actions start at the edge of the title, and the picture stays clear of the scroll bar.
+    let art = tempfile::tempdir().unwrap();
+    let picture = image::DynamicImage::new_rgb8(4, 4);
+    picture.save(art.path().join("dragon.png")).unwrap();
+    let types = r#"{"splat_art":1,"creature_types":{"dragon":"dragon.png"}}"#;
+    let file = art.path().join(splat::content::art::ART_FILE);
+    std::fs::write(file, format!("```json\n{types}\n```\n")).unwrap();
+    let index = splat::content::art::ArtIndex::load([art.path()]);
+    shell.update_and_notify(|root| crate::art::use_index(&root.ctx, index.into()));
+    read(shell, "Adult Black Dragon");
+    let title = shell.expect_text("Adult Black Dragon".into());
+    let picture = shell.expect_bounds("Adult Black Dragon", "the picture");
+    let column = shell.update(|root, _, _| {
+        let id = root.app.lookup.current_id().unwrap();
+        root.pages.lookup.jump.scroll(id).bounds()
+    });
+    assert!(
+        picture.right() + S + SCROLL_BAR_WIDTH <= column.right(),
+        "{picture:?} {column:?}"
+    );
+    shell.expect_bounds("Start a fight with Adult Black Dragon", "the first action");
+    // A wider column has room for the actions beside the title.
+    if column.size.width < gpui::px(480.) {
+        let label = shell.expect_bounds("label:Start fight", "the words of the action");
+        assert!(label.top() >= title.bottom(), "{label:?} {title:?}");
+        assert_eq!(label.left() - ICON_SLOT, title.left(), "its icon");
+    }
+    // The hint of an action leaves its name and its rule in view.
+    let pointer = shell.scroll_into_view("Rend");
+    let tile = shell.expect_bounds("Rend", "an action");
+    rest_pointer(shell, pointer);
+    shell.wait(std::time::Duration::from_millis(600));
+    shell.capture_step("lookup-looks__LOOKUP-26-hint");
+    let hint = shell.text_bounds(|text| text.contains("Right-click for advantage."));
+    assert!(hint.expect("the hint").bottom() <= tile.top());
+    shell.press("ctrl-k");
+    shell.type_text("shield");
+    shell.capture_step("lookup-looks__LOOKUP-16-24-30-results");
+    assert!(!shell.has_text(|text| text.contains("stealth_disadvantage")));
+    let texts = shell.texts();
+    for row in 0..5 {
+        let at = shell.expect_bounds(&format!("id:lookup-result-{row}"), "a result");
+        let inside = texts.iter().filter(|(_, text)| at.contains(&text.center()));
+        let (above, below): (Vec<_>, Vec<_>) =
+            inside.partition(|(_, text)| text.top() < at.center().y);
+        let [(second, _)] = below[..] else {
+            panic!("row {row} has its second line: {below:?}");
+        };
+        // A screen reader says both lines, each one time.
+        let first: String = above.iter().map(|(words, _)| words.as_str()).collect();
+        shell.expect_target(&format!("{first} · {second}"), "the name of the row");
+    }
+    for (words, shown) in [
+        ("stealth_disadvantage false", false),
+        ("14 + dex (max 2)", true),
+    ] {
+        shell.replace_in(SEARCH_NAME, words);
+        let count = shell.read_app(|app| app.lookup.match_count());
+        assert_eq!(count > 0, shown, "{words}: {count}");
+    }
+    shell.press("escape");
+}
+
 /// An action prints the paragraph of its note: the links in it open what they name, and a numbered
 /// action keeps its number.
 #[test]
@@ -1040,6 +1135,8 @@ fn whole_rules_and_party_member_layout() {
             "the copy's words stay out"
         );
         shell.capture_step("lookup-rules__04-hero");
+        entry_looks(shell);
+        read(shell, "Kestrel Dunmoor");
         let skills = (0..18).filter(|at| {
             let row = shell.bounds(&format!("lookup-skill-row-{at}"));
             whole(shell, row)

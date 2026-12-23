@@ -199,7 +199,7 @@ fn zoom(scale: f32, cx: &Context<SplatRoot>) -> impl IntoElement {
 }
 
 fn submit(root: &mut SplatRoot) {
-    match root.pages.canvas.submit() {
+    match root.pages.canvas.submit(&mut root.app.world_page.files) {
         Ok(Some(note)) => super::from_world(root, &note),
         Ok(None) => {}
         Err(why) => *root.pages.canvas.form_error() = Some(why),
@@ -218,6 +218,7 @@ fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
         Field::Name(None) => ("New canvas".to_owned(), "Create canvas"),
         Field::Name(Some(note)) => (format!("New canvas for {}", note.name), "Create canvas"),
         Field::Rename => (format!("Rename {}", board(root)?.name()), "Rename"),
+        Field::MakeNote { .. } => ("World note name".to_owned(), "Make note"),
         Field::Arrow { ends, edge } => {
             let heading = format!("{} → {}", title(root, &ends.from), title(root, &ends.to));
             (
@@ -232,6 +233,7 @@ fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
     };
     let label = match field {
         Field::Arrow { .. } => "Arrow label (optional)",
+        Field::MakeNote { .. } => "World note name",
         _ => "Canvas name",
     };
     let input = kit::TextField::new("canvas-input", words)
@@ -362,22 +364,24 @@ pub(super) fn card_menu(
 ) -> kit::LayerMenu {
     let mut layer = kit::LayerMenu::new(menu);
     let owner = Subject::current(root, id);
-    for (what, label, icon) in [
-        (CopyNote::Words, "Copy note", icons::COPY),
-        (CopyNote::File, "Copy note file", icons::DOCUMENT),
-        (CopyNote::Link, "Copy note link", icons::LINK),
-    ] {
-        let item = kit::MenuItem::new(label).icon(icon);
-        layer = layer.item(match owner.clone() {
-            Some(owner) => item.on_click(cx.listener(move |root, _, window, cx| {
-                match copy(what, root, &owner, window, cx) {
-                    Ok(receipt) => root.pages.canvas.copied = Some(receipt),
-                    Err(why) => super::error(root, why),
-                }
-                cx.notify();
-            })),
-            None => item.blocked(Some("Reconnect the note first.")),
-        });
+    if board(root).and_then(|b| b.card(id)).is_some_and(Card::note) {
+        for (what, label, icon) in [
+            (CopyNote::Words, "Copy note", icons::COPY),
+            (CopyNote::File, "Copy note file", icons::DOCUMENT),
+            (CopyNote::Link, "Copy note link", icons::LINK),
+        ] {
+            let item = kit::MenuItem::new(label).icon(icon);
+            layer = layer.item(match owner.clone() {
+                Some(owner) => item.on_click(cx.listener(move |root, _, window, cx| {
+                    match copy(what, root, &owner, window, cx) {
+                        Ok(receipt) => root.pages.canvas.copied = Some(receipt),
+                        Err(why) => super::error(root, why),
+                    }
+                    cx.notify();
+                })),
+                None => item.blocked(Some("Reconnect the note first.")),
+            });
+        }
     }
     for action in actions {
         layer = layer.item(action);
@@ -402,7 +406,12 @@ pub(super) fn draw_arrow(
 ) {
     let state = &mut root.pages.canvas;
     let Some(tab) = state.tab_mut() else { return };
-    if !tab.board.card(id).is_some_and(crate::canvas::Card::note) || tab.board.cards().len() < 2 {
+    if !tab
+        .board
+        .card(id)
+        .is_some_and(crate::canvas::Card::editable)
+        || tab.board.cards().len() < 2
+    {
         return;
     }
     tab.selection = Some(super::Selection::new(id.to_owned()));
@@ -518,7 +527,7 @@ pub(super) fn card_actions(
     };
     actions.push(arrow.density(Density::Read));
     let revision = tab.board.revision();
-    let hint = format!("Remove {name} and its arrows. Keep the note.");
+    let hint = format!("Remove {name} and its arrows.");
     let click = kit::clicked(cx, move |root| remove(root, &id, revision));
     let remove = if width < px(340.) {
         kit::IconButton::new("canvas-remove", icons::REMOVE, REMOVE)
@@ -671,6 +680,9 @@ pub(super) fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<A
     let warning = warning.map(|words| (kit::Tone::Warning, words.to_owned()));
     let line = |(tone, words)| kit::Message::new(tone, words).small().into_any_element();
     let mut lines: Vec<_> = faults.chain(warning).map(line).collect();
+    if let Some(button) = super::text::resume(state, cx) {
+        lines.push(button);
+    }
     if matches!(state.mode, Mode::Browse)
         && state
             .tab()
@@ -690,12 +702,13 @@ pub(super) fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<A
         );
     }
     let acts = state.active.acts.shown(state.shown_owners());
-    lines.extend(kit::acts(
+    lines.extend(kit::acts::guarded(
         "canvas-acts",
         acts,
         cx,
-        |root| &mut root.pages.canvas,
-        |state| &mut state.active.acts,
+        |root| root,
+        |root| &mut root.pages.canvas.active.acts,
+        crate::gui::pages::world::guard(),
     ));
     if let Some(id) = selected(root).map(str::to_owned) {
         lines.extend(properties::result(root, &id, cx));

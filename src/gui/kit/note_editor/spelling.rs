@@ -43,7 +43,7 @@ struct Format {
     link: bool,
 }
 
-fn menu_id(state: &Entity<NoteState>) -> ElementId {
+pub(super) fn menu_id(state: &Entity<NoteState>) -> ElementId {
     ("note-menu", state.entity_id()).into()
 }
 
@@ -74,6 +74,8 @@ impl NoteState {
         let Some(lines) = field::AreaLines::visible(input, area, view.text.len()) else {
             return;
         };
+        // The word at the caret is not finished while the DM types it.
+        let caret = model.typing().then(|| view.selection.head.get());
         let skip = |word: &Range<usize>| spelling::skipped(&self.skip_spelling, word);
         let bad = spelling::check(view.text, lines.shown.clone(), skip, window, cx);
         for range in bad {
@@ -86,9 +88,11 @@ impl NoteState {
             if model.source().get(source.clone()) != view.text.get(range.clone()) {
                 continue;
             }
+            let typing = caret.is_some_and(|at| range.start <= at && at <= range.end);
+            let marks = self.marks.hidden(typing);
             lines.each(self.input.read(cx), &range, |part| {
                 let cell = model.active_cell();
-                self.marks.draw(part, Some(source.clone()), cell, window);
+                marks.draw(part, Some(source.clone()), cell, window);
             });
         }
     }
@@ -166,7 +170,8 @@ impl Ed<'_, '_> {
                 let Some((at, line)) = self.drop_target(point, self.cx) else {
                     return false;
                 };
-                let table = model.table_at(at.get()).is_some() && open.is_none();
+                let in_cell = open.is_some() || self.probe.cell(point).is_some();
+                let table = model.table_at(at.get()).is_some() && !in_cell;
                 if table && link.is_none() && mark.is_none() {
                     return false;
                 }
@@ -274,7 +279,7 @@ pub(super) fn context_layer(
         }
         Some(CellMenu::Structure(cell, rectangular, columns)) => {
             let layer = menu.clipboard(layer);
-            table::cell_menu(layer, *cell, tables, *rectangular, *columns, true)
+            table::cell_menu(layer, *cell, tables, *rectangular, *columns)
         }
         None => menu.clipboard(layer),
     };
@@ -380,11 +385,6 @@ impl Menu<'_> {
         let empty = self.popup.format.is_none();
         let below = !empty || self.popup.link.is_some() || self.popup.mark.is_some();
         let cut = ruled(MenuItem::new("Cut").key("Ctrl+X").held(empty), below);
-        let cut = if empty {
-            cut.heading_before("Select words to cut or copy")
-        } else {
-            cut
-        };
         let copy = MenuItem::new("Copy").key("Ctrl+C").held(empty);
         let paste = MenuItem::new("Paste").key("Ctrl+V");
         let plain = MenuItem::new("Paste as plain text").key("Ctrl+Shift+V");
