@@ -310,7 +310,7 @@ Read the part's doc comment and its callers. See
 | Edit a short preview | [`markdown::card`](../src/gui/kit/markdown/card.rs) fits complete lines and maps a press to the Markdown byte | Supply room after the title, properties and actions and open the editor there |
 | Show prose in a DM screen tile | [`TileProse`](../src/gui/kit/markdown/tile.rs) sets the measure, the headings and the tables of a tile | Supply the note and its actions |
 | Inspect a map or picture | [`markdown::image_preview(id, path, name, size)`](../src/gui/kit/markdown/viewer.rs) keeps small art at its own size. Use `markdown::framed_image` to fit the picture to a document’s frame. Both open the same viewer as a Markdown figure. Use `picture` for a noninteractive background | A stable id, local file, label and thumbnail size or frame |
-| Edit a document | [`NoteEditor::fill`](../src/gui/kit/note_editor/mod.rs) and [`TextEditor::fill`](../src/gui/kit/field.rs) use the page surface with no box and no focus ring, because the text cursor shows the keyboard. Use the note editor for link completion, repair, changes and removal | Document, source mode and actions |
+| Edit a document | [`NoteEditor::fill`](../src/gui/kit/note_editor/mod.rs) and [`TextEditor::fill`](../src/gui/kit/field.rs) use the page surface with no box and no focus ring, because the text cursor shows the keyboard. Use `TextEditor::inset` for the same text edge as a card with padding `S`. Use the note editor for link completion, repair, changes and removal | Document, source mode and actions |
 | Scroll a part of the page and a note as one | [`NoteEditor::above`](../src/gui/kit/note_editor/mod.rs) puts the part over the text and keeps the line that the DM types or reads in place | Supply the part. A row of it that the DM adds asks to be in view with `kit::reveal` |
 | Preview an object | [`link_card`](../src/gui/kit/link_card.rs) shows the object a link or row opens | Give an object row its key list and row number. Use `None` where the arrows open the row in the reader, and omit the card for the open result |
 | Read a spell | [`spell`](../src/gui/kit/spell.rs) draws the casting facts and the description, including options, tables and upgrades | Supply the casting facts for this creature or sheet. Use `parts` in a reader and `compact` elsewhere. The reader owns navigation and Find |
@@ -423,7 +423,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Text field (`field`) | `TextField::new(id, value)`, then `.placeholder(..).name(..).masked().disabled(bool).warning(..).width(px).text_type(Type).focus(bool).focus_selected(bool).focus_typed().trailing(element).clearable(id, name).with_browse(id, configure)` and `.on_change(\|&str, window, cx\|).on_enter(f).on_escape(f).on_blur(f)`; `TextField::search_for(id, words, name, placeholder, cx, \|root, words\| ..)` for a search; `.field(caption, warning, help)` for a field with its caption | One line. Two-way sync with your `String`: give the value each frame, take edits in `on_change`. `focus(true)` takes the keyboard with the caret after the words; `focus_selected(true)` takes it with all the words selected (a rename). Use `focus_typed()` when the page sends the first keystroke to the field so Undo can take it back. Give one of these for one frame. `on_escape` stops the press there: the window's Escape does not also run. `text_type(Type::Heading)` is for a name that heads its editor. Give each field an id of its own on its page: when a resize or a panel draws the field in another place, the keyboard and the caret stay in it. See [Text fields](#text-fields) |
 | Field block (`field`) | `field(caption, Option<help>, Option<error>, control)`, `help(words)` | A caption, its control, the error, the help, then `L`. See [Fields and help](#fields-and-help) |
 | Physical roll (`field`) | `field::roll(id, typed, label)`, `field::roll_label(typed, automatic)` | Keep the action beside the field. Enter and Use roll record the typed result. Only an empty field permits a new roll |
-| Editor (`field`) | `TextEditor::new(id, value).placeholder(..).name(..).rows(n).indent(bool).mono().text_type(Type).fill().read_only(..).focus(bool).handle(&EditorHandle).follow_links(from).on_note_link(f).on_change(f)` | Several lines that wrap. A press anywhere in its frame puts the caret in it. Its words are `Body` by default and `Mono` with `mono()`. With `follow_links(from)`, Ctrl+click (Cmd on a Mac) follows a link in the words: a note opens in Lookup, a web link in the browser. A link that names nothing and a dice link do nothing. A plain press only places the caret. `on_note_link(f)` opens a note link the caller's way |
+| Editor (`field`) | `TextEditor::new(id, value).placeholder(..).name(..).rows(n).indent(bool).mono().text_type(Type).fill().inset().read_only(..).focus(bool).handle(&EditorHandle).follow_links(from).on_note_link(f).on_change(f)` | Several lines that wrap. Choose `fill()` for a document or `inset()` to fill a card with `S` inside its edges. A press anywhere in its frame puts the caret in it. Its words are `Body` by default and `Mono` with `mono()`. With `follow_links(from)`, Ctrl+click (Cmd on a Mac) follows a link in the words: a note opens in Lookup, a web link in the browser. A link that names nothing and a dice link do nothing. A plain press only places the caret. `on_note_link(f)` opens a note link the caller's way |
 | Editor handle | `EditorHandle::new(placeholder, window, cx)`, `.words(cx)`, `.show_words(words, window, cx)`, `.caret(cx)`, `.set_caret(byte, cx)`, `.selection(cx)`, `.select(range, cx)`, `.focus(window, cx)`, `.bounds_at(byte, cx)` | An editor state that the page keeps, to read and place the caret and to write at it. `show_words` keeps the field's Undo history. `bounds_at` places a layer at a character |
 | Number (`stepper`) | `Stepper::new(id, name, value, range)`, then `.on_enter_or_leave(f)` or `.review(rejected, f)`; `.of(note).well(px).step(n).change().signed().beside().blocked(Option<reason>).on_escape(f)`; `stepper::well_for(window, digits)`, `stepper::digits(n)` | A change from the page replaces a valid number. The DM has `Decrease <name>`, a well to type in, `Increase <name>`. See [Editable numbers](#editable-numbers) |
 | Checkbox (`checkbox`) | `Checkbox::new(id, label, checked).mixed(bool).name(words).hint(words).blocked(..).focus_handle(&FocusHandle).on_click(f)`, `Switch::new(id, label, on).blocked(..).on_click(f)` | Yes/no settings. `mixed` draws a dash and reports a mixed state. Words that wrap stay inside the press target. A line that cannot be chosen shows its words alone, muted, in `Small`, with no box |
@@ -2049,10 +2049,24 @@ The canvas menu has **Rename canvas…**, **Reload canvases**
 and **Remove canvas**, which keeps all World notes and has an Undo. A name field keeps its words only while it
 is open.
 
+**Text cards.** Double-click empty space, press T or paste plain text with Ctrl+V on the board.
+Right-click empty space or press Shift+F10 on the board for **Add text** and **Add note here…**.
+Double-click a text card, press Enter or choose **Edit text**. **Done** or Escape closes the editor.
+Ctrl+Z edits the words there. On the board it reverses one visit, including all automatic saves.
+An empty new card leaves no file change. Keep a local draft for unsaved words. Compare it with the file
+before replacing outside changes. After a restart, let the DM choose what to keep.
+Use the same size and text inset while editing, with room for at least one whole line.
+Below 100% zoom, the editor stays at full size and **Done** shows the smaller card again.
+Show the saved card and give it the keyboard.
+End the visit before placing a note, choosing an Undo step, changing campaigns or closing.
+
+A new text card has the width of a note card. At each visit, fit its height to the lines up to 280 px
+if the saved height is within 2 px of that fit. Keep a different saved size. Scroll long text.
+
 **Add a note.** **Add note** becomes **Cancel** while the picker is open. Put it in free space to the
 right of the selected card, then below it, then as close to the middle of the view as possible. If the view
 is full, pan to show the picker. Cancel reverses that pan until the DM pans or zooms. The new card takes
-the picker's place. A double-click on empty space chooses that point instead. Keep the picker inside the
+the picker's place. With the picker open, double-click empty space to place it there. Keep the picker inside the
 view and use the accent outline only when it stands at the chosen point. Mark a note that is
 already `On canvas`, and go to its card when the DM chooses it. Only a unique best name is chosen before the DM
 presses Down. An interrupted search waits with its canvas until the DM places a card or presses **Cancel**. With
@@ -2067,7 +2081,7 @@ title, the type, the Place and the prose. Show a quiet **Set place** only on sel
 Show the full name on hover when cut. After a drop on the title, wait for the pointer to leave first.
 Leave the shortcuts in **Keys** (F1). One click selects the card.
 A double-click edits it at the words under the pointer. Enter on the title gives the keyboard to the editor,
-and **Done** or Escape returns to the title. The card owns its place and its arrows. World owns the words.
+and **Done** or Escape returns to the title. The card owns its place and its arrows. World owns the words of each note.
 **Open in World** opens that exact file,
 and Back returns to the card. Show **Insert link** only beside the session draft.
 
@@ -2075,21 +2089,21 @@ and Back returns to the card. Show **Insert link** only beside the session draft
 than four lines for the editor, or a file card is narrow, show its title and open it in World on Enter.
 Keep all note and arrow actions in the menu at every size, including **Reconnect** for a missing
 note and **Insert link** beside a session draft. Larger cards also show shortcuts. Draw groups behind
-their contents. Keep text, web links, pictures, other files and references to part of a note at every zoom. They have no note
+their contents. Keep web links, pictures, other files and references to part of a note at every zoom. They have no note
 editor, Reconnect or removal action. Pictures and group backgrounds use exact campaign paths. Use the
 colours in the file. Add note leaves space for all these items. Ctrl+Alt+arrows work on every item.
 Tab into long text to use the reading keys.
 
-Drag a note card to move it. While editing, drag its title. Pan past the outer cards by dragging empty
+Drag a note or text card to move it. While editing a note, drag its title. Pan past the outer cards by dragging empty
 space. Holding a card within 40 px of an edge scrolls the board. Shift+click adds or removes a card
-from the selection. Shift+drag on empty space selects the note cards the box touches. Ctrl+A selects all
-note cards. A drag, an arrow key or Delete acts on the whole selection with one Undo. Save a move on
+from the selection. Shift+drag on empty space selects the note and text cards the box touches. Ctrl+A selects all
+note and text cards. A drag, an arrow key or Delete acts on the whole selection with one Undo. Save a move on
 release and cancel on Escape or a release outside the canvas.
 Tab visits each card and then the arrows that leave it. Press Space to select a focused card. Delete, A and movement
 keys require the selected title to have the keyboard. Arrows move the card. Shift+arrows move it five
 steps. A draws an arrow and Delete removes the card. Ctrl+Alt+arrows go to the next card. Shift+F10
 opens the menu. Holding an arrow key previews the move and releasing it saves the move.
-The card menu has **Copy note** (the full Markdown with unsaved edits), **Copy note
+The note card menu has **Copy note** (the full Markdown with unsaved edits), **Copy note
 file**, **Copy note link** and **Remove from canvas**. To remove a card removes its arrows and keeps the note.
 Clear the selection and give the keyboard to the board. A second Delete does nothing. Give the card name or
 the number of cards and count the arrows in the result. Show only the last result for each canvas.

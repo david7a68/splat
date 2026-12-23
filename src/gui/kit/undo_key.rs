@@ -319,6 +319,9 @@ impl SplatRoot {
         {
             return Some("The change is still being saved.".into());
         }
+        if !fight {
+            self.pages.canvas.finish_text();
+        }
         let entries = STORES.iter().filter_map(|(site, visit)| {
             if fight && !matches!(site, Fight) {
                 return None;

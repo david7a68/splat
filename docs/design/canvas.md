@@ -12,6 +12,8 @@ Make each action available by mouse and keyboard.
 - Open a canvas beside the draft from Session. Keep Compare available for
   last time’s notes. Create named campaign canvases and switch tabs
   without losing the draft’s selection, scroll position or unsaved words.
+- Double-click empty space to write a text card or paste words onto the board.
+  Close the editor with Escape. One Undo takes back the whole visit.
 - Find an existing World note by name or words. Show paths for matches.
   Create a plain note, a built-in World type or a type of your own here.
   Paste a paragraph from the draft or write directly on the card. All views
@@ -45,7 +47,8 @@ Six simulated prep sessions led to these checks.
 Save placements and visual connections in [JSON Canvas 1.0](https://jsoncanvas.org/spec/1.0/).
 Each note card refers to a Markdown file by its exact campaign path. Its ID
 belongs to that placement. Draw the sizes, colours and positions from the file.
-Show text cards, groups, links, pictures and file references as read-only items.
+A text card stores its own words. Keep its JSON until the DM edits it.
+Show groups, links, pictures and other file references as read-only items.
 Keep their original JSON on save, including unfamiliar fields. Name a missing
 path and let the DM choose a replacement without losing the connections.
 Apply the [campaign file guarantees](../../AGENTS.md#data-integrity) to both
@@ -54,7 +57,7 @@ files. Recovery never submits an action.
 ## Independent follow-ups
 
 - **Writing** — Extract selected text into a note, promote scratch cards and
-  insert live excerpts. Ordinary copy and paste covers the first release.
+  insert live excerpts.
 - **Connections** — Draw lines from fields or sentences and offer handles
   for frequently edited fields. Derive the lines from the notes.
 - **Workspace** — Add long-form note tabs, saved view positions and editing of

@@ -231,8 +231,7 @@ impl Edits {
             Self::Waiting(timer) => Some(timer),
             Self::Saved => None,
         };
-        let now = Duration::from_secs_f64(splat_design::frame_clock::now().max(0.0));
-        Self::Waiting(SaveDeadline::edited(previous, now))
+        Self::Waiting(SaveDeadline::edited_now(previous))
     }
 }
 
