@@ -45,7 +45,7 @@ pub(super) struct Conflict {
 }
 
 /// What the save met on disk instead of the draft's file.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(super) struct Change {
     pub path: String,
     pub text: Option<String>,
@@ -71,13 +71,26 @@ impl Conflict {
             return Ok(());
         };
         self.change = None;
-        let id = note_id(baseline);
+        let change = Self::read_change(files, path, note_id(baseline), what)?;
+        path.clone_from(&change.path);
+        let copied = !change.copies.is_empty() && change.copies != self.copies_accepted;
+        if change.text.as_deref() == Some(baseline) && !copied {
+            return Ok(());
+        }
+        self.change = Some(change);
+        Err(changed_on_disk(what, name))
+    }
+
+    fn read_change(
+        files: &Files<'_>,
+        path: &str,
+        id: Option<Uuid>,
+        what: &str,
+    ) -> Result<Change, String> {
+        let mut path = path.to_owned();
         let holds = |text: &str| content::file_id(text).whole() == id;
-        let mut text = read(files.root, path)?;
-        if text
-            .as_ref()
-            .is_some_and(|text| text != baseline && !holds(text))
-        {
+        let mut text = read(files.root, &path)?;
+        if text.as_ref().is_some_and(|text| !holds(text)) {
             return Err(format!(
                 "Splat cannot identify {path} as this {what}. Check the file before saving."
             ));
@@ -85,7 +98,7 @@ impl Conflict {
         let claims = id.map_or(&[][..], |id| files.claiming(id));
         let mut copies: Vec<_> = claims
             .iter()
-            .filter(|other| *other != path)
+            .filter(|other| **other != path)
             .map(|other| (*other).to_owned())
             .collect();
         if text.is_none()
@@ -98,16 +111,27 @@ impl Conflict {
             path.clone_from(moved);
             copies.clear();
         }
-        let copied = !copies.is_empty() && copies != self.copies_accepted;
-        if text.as_deref() == Some(baseline) && !copied {
-            return Ok(());
+        Ok(Change { path, text, copies })
+    }
+
+    /// Confirmation covers only the version and copies shown, including a missing file.
+    pub fn confirmed(
+        &mut self,
+        files: &Files<'_>,
+        path: &mut String,
+        id: Uuid,
+        what: &str,
+    ) -> Result<Option<Change>, String> {
+        let Some(shown) = &self.change else {
+            return Ok(None);
+        };
+        let current = Self::read_change(files, &shown.path, Some(id), what)?;
+        if &current != shown {
+            path.clone_from(&current.path);
+            self.change = Some(current);
+            return Ok(None);
         }
-        self.change = Some(Change {
-            path: path.clone(),
-            text,
-            copies,
-        });
-        Err(changed_on_disk(what, name))
+        Ok(Some(current))
     }
 
     pub fn accept(&mut self) -> Option<Change> {
@@ -131,6 +155,8 @@ impl Conflict {
         };
         let text = change.text.as_deref();
         Some(DiskView {
+            effect: None,
+            error: None,
             facts: std::iter::once(changed_on_disk(what, name))
                 .chain(copies)
                 .collect(),
@@ -154,6 +180,8 @@ fn changed_on_disk(what: &str, name: &str) -> String {
 /// A conflict as the page shows it: what happened, the two choices, what differs.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DiskView {
+    pub effect: Option<String>,
+    pub error: Option<String>,
     pub facts: Vec<String>,
     pub keep: &'static str,
     pub lose: String,

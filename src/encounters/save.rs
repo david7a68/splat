@@ -89,6 +89,9 @@ impl Encounter {
         let files = disk::Files::new(root, snapshot)?;
         self.doc.check_disk(&files)?;
         if self.baseline.is_none() {
+            if let Some(path) = files.claiming(self.id).first() {
+                return Err(format!("{path} already uses this encounter’s identity."));
+            }
             let folder = snapshot.options.encounter_folder.as_str();
             let folder = CombatFolder::Encounters.note_directory(campaign, folder)?;
             self.path = note_path_for(root, &folder, &self.name, &BTreeSet::new())?;
@@ -278,6 +281,13 @@ impl Encounters {
         let own = own.filter_map(|draft| Some((draft.id, draft.disk_view(snapshot)?)));
         let groups = self.all_groups();
         own.chain(groups.filter_map(|group| Some((group.id, group.disk_view(snapshot)?))))
+            .map(|(id, mut view)| {
+                view.error = self
+                    .save_error()
+                    .filter(|why| !view.facts.iter().any(|fact| fact == why))
+                    .map(str::to_owned);
+                (id, view)
+            })
             .collect()
     }
 
@@ -305,12 +315,15 @@ impl Encounters {
     }
 
     fn keep_mine(&mut self, id: Uuid) -> Result<bool, String> {
-        let links = &self.snapshot.as_ref().ok_or(STILL_READING)?.group_links;
+        let (campaign, _) = self.read_now()?;
+        let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
+        let files = disk::Files::new(&campaign.path, snapshot)?;
+        let links = &snapshot.group_links;
         if let Some(draft) = self.open.draft.as_mut().filter(|draft| draft.id == id) {
-            return draft.keep_mine(links);
+            return draft.keep_mine(&files, links);
         }
         let group = self.open.all_groups_mut().find(|group| group.id == id);
-        group.map_or(Ok(false), |group| group.keep_mine(links))
+        group.map_or(Ok(false), |group| group.keep_mine(&files, links))
     }
 
     /// Read one group of the open encounter again. The other edits stay.

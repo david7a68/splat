@@ -241,15 +241,56 @@ impl Encounters {
         self.table_of(key).unwrap_or(Table::Roster)
     }
 
-    /// Change the loot in one step that Undo takes back.
-    pub fn change_loot(&mut self, key: &str, lines: Vec<String>, words: String, undo: &str) {
-        let before = self.loot(key);
-        self.set_loot(key, lines);
-        let (after, owner) = (self.loot(key), key.to_owned());
+    /// An unfinished description moves with its line, including on Undo.
+    fn loot_draft(&self, key: &str) -> Vec<(String, Option<String>)> {
+        self.loot(key)
+            .into_iter()
+            .enumerate()
+            .map(|(at, line)| {
+                (
+                    line,
+                    self.typed(key, &format!("loot line {at}"))
+                        .map(str::to_owned),
+                )
+            })
+            .collect()
+    }
+
+    fn put_loot(&mut self, key: &str, draft: Vec<(String, Option<String>)>) {
+        let old = self.loot(key).len();
+        for at in 0..old.max(draft.len()) {
+            let field = format!("loot line {at}");
+            let next = draft.get(at).and_then(|(_, words)| words.as_deref());
+            if self.typed(key, &field) != next {
+                self.type_in(key, &field, next.map(str::to_owned));
+            }
+        }
+        self.set_loot(key, draft.into_iter().map(|(line, _)| line).collect());
+    }
+
+    /// Replace one line or append rewards in one step that Undo takes back.
+    pub fn change_loot(
+        &mut self,
+        key: &str,
+        at: Option<usize>,
+        rewards: Vec<String>,
+        words: String,
+        undo: &str,
+    ) {
+        let before = self.loot_draft(key);
+        let mut lines = before.clone();
+        let start = at.unwrap_or(lines.len());
+        let end = start + usize::from(at.is_some());
+        if end > lines.len() {
+            return;
+        }
+        lines.splice(start..end, rewards.into_iter().map(|line| (line, None)));
+        self.put_loot(key, lines);
+        let (after, owner) = (self.loot_draft(key), key.to_owned());
         let (table, object) = (self.loot_table(key), format!("loot:{key}"));
         self.row_done(table, &object, words, undo.into(), move |world| {
-            (world.loot(&owner) == after).then_some(())?;
-            world.set_loot(&owner, before.clone());
+            (world.loot_draft(&owner) == after).then_some(())?;
+            world.put_loot(&owner, before.clone());
             Some(())
         });
     }

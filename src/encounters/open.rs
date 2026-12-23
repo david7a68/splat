@@ -4,9 +4,9 @@ use super::*;
 use splat_content::recovery::{Drafts, Kind};
 use std::cell::Cell;
 
-/// The rolls of closed notes: each with the place and the creature of its row, or none for the
-/// note's own list.
-pub(super) type Rolls = BTreeMap<Uuid, Vec<(Option<(usize, Option<Uuid>)>, String)>>;
+/// A closed note's pending roll belongs to a row and its creature, or to the note itself.
+type RollPlace = Option<(String, Uuid)>;
+pub(super) type Rolls = BTreeMap<Uuid, Vec<(RollPlace, String)>>;
 
 /// One encounter with its groups, or one group.
 #[derive(Default, Serialize, Deserialize)]
@@ -151,33 +151,59 @@ impl Encounters {
         let Some(Snapshot { catalogue, .. }) = &self.snapshot else {
             return;
         };
-        for (id, _, rows, typed) in self.open.lists() {
+        let roster = self.open.draft.as_ref().map(|draft| draft.id);
+        for (id, own, rows, typed) in self.open.lists() {
+            let own = own.to_string();
             for (name, roll) in typed.extract_if(.., |name, _| is_roll(name)) {
-                let row = name
-                    .rsplit_once(':')
-                    .and_then(|(key, _)| edit::index(rows, key));
-                let place = row.map(|at| (at, rows[at].id_in(catalogue)));
+                let Some((key, _)) = name.rsplit_once(':') else {
+                    continue;
+                };
+                let place = if own == key {
+                    None
+                } else {
+                    let Some(at) = edit::index(rows, key) else {
+                        continue;
+                    };
+                    let Some(creature) = rows[at].id_in(catalogue) else {
+                        continue;
+                    };
+                    if Some(id) != roster && unique_member(rows, catalogue, creature).is_none() {
+                        continue;
+                    }
+                    Some((key.to_owned(), creature))
+                };
                 self.rolls.entry(id).or_default().push((place, roll));
             }
         }
     }
 
-    /// Give the open notes the rolls that wait for them. A row can have another key now: its
-    /// roll goes to the nearest row of its creature.
+    /// Roster keys survive a reorder. Group members have no saved key.
     pub(super) fn take_rolls(&mut self) {
         let Some(Snapshot { catalogue, .. }) = &self.snapshot else {
             return;
         };
+        let roster = self.open.draft.as_ref().map(|draft| draft.id);
         for (id, own, rows, typed) in self.open.lists() {
             for (place, roll) in self.rolls.remove(&id).into_iter().flatten() {
-                let row = place.and_then(|(was, creature)| {
-                    let rows = rows.iter().enumerate();
-                    let mine = rows.filter(|(_, row)| row.id_in(catalogue) == creature);
-                    mine.min_by_key(|(at, _)| at.abs_diff(was))
-                });
-                let own = place.is_none().then(|| own.to_string());
-                let key = row.map(|(_, row)| row.key.clone()).or(own);
-                typed.extend(key.map(|key| (format!("{key}:{ROLL}"), roll)));
+                let key = match place {
+                    None => own.to_string(),
+                    Some((key, creature)) if Some(id) == roster => {
+                        if !rows
+                            .iter()
+                            .any(|row| row.key == key && row.id_in(catalogue) == Some(creature))
+                        {
+                            continue;
+                        }
+                        key
+                    }
+                    Some((_, creature)) => {
+                        let Some(row) = unique_member(rows, catalogue, creature) else {
+                            continue;
+                        };
+                        row.key.clone()
+                    }
+                };
+                typed.insert(format!("{key}:{ROLL}"), roll);
             }
         }
     }
@@ -266,8 +292,12 @@ impl Encounters {
         if Some(active.id) != drafts.campaign() {
             return;
         }
-        let (waiting, rolls) = drafts.claim(&self.draft_editor, Kind::ENCOUNTER_ROLLS);
-        self.rolls.extend(rolls.unwrap_or_else(Rolls::new));
+        // Unreadable rolls can be rolled again. Their loss must not set aside a draft.
+        let (waiting, rolls) =
+            drafts.claim::<serde_json::Value>(&self.draft_editor, Kind::ENCOUNTER_ROLLS);
+        if let Some(rolls) = rolls.and_then(|value| serde_json::from_value::<Rolls>(value).ok()) {
+            self.rolls.extend(rolls);
+        }
         let (handle, kept) = drafts.claim::<Open>(&self.draft_editor, Kind::ENCOUNTERS);
         if let Some(mut kept) = kept {
             if self.draft_dirty() {
@@ -302,4 +332,12 @@ impl Encounters {
         waiting.changes(drafts, !self.rolls.is_empty(), || &self.rolls);
         handle.changes(drafts, self.draft_dirty() || rolled, || &self.open);
     }
+}
+
+fn unique_member<'a>(rows: &'a [Row], catalogue: &Catalogue, creature: Uuid) -> Option<&'a Row> {
+    let mut members = rows
+        .iter()
+        .filter(|row| row.id_in(catalogue) == Some(creature));
+    let row = members.next()?;
+    members.next().is_none().then_some(row)
 }

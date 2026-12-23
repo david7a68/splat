@@ -395,6 +395,71 @@ impl Editor {
 const EDITORS: [Editor; 3] = [Editor::Encounter, Editor::Owned, Editor::Group];
 
 #[test]
+fn the_file_and_draft_supply_the_parts_the_dm_chose() {
+    fn edit(doc: &mut Doc<Plan>, parts: [bool; 5], mine: bool) {
+        let words = if mine { "Mine" } else { "Theirs" };
+        if parts[0] {
+            doc.name = words.into();
+        }
+        if parts[1] {
+            doc.rows[0].count = RowCount::new(if mine { 2 } else { 3 });
+        }
+        if parts[2] {
+            doc.more.repeatable = mine;
+            doc.more.combat_sync = mine;
+        }
+        if parts[3] {
+            doc.notes.loaded(words);
+        }
+        if parts[4] {
+            doc.loot = vec![words.into()];
+        }
+    }
+    let values = |doc: &Doc<Plan>| ((**doc).clone(), doc.notes.as_str().to_owned());
+    // Rotate neither, here, there and both through all five parts.
+    for shift in 0..=4 {
+        let here = std::array::from_fn(|i| shift != 4 && (i + shift) % 2 == 1);
+        let there = std::array::from_fn(|i| shift == 4 || (i + shift) % 4 >= 2);
+        for keep in [None, Some(true), Some(false)] {
+            let mut desk = Desk::arena();
+            let mut outside = desk.draft().doc.clone();
+            edit(&mut outside, there, false);
+            let text = outside.text(desk.page.snapshot.as_ref().unwrap()).unwrap();
+            desk.write(ARENA, &text);
+            edit(&mut desk.draft().doc, here, true);
+            let mut expected = outside.clone();
+            if let Some(keep) = keep {
+                desk.page.save();
+                desk.page.disk_choice(outside.id, keep);
+                if keep {
+                    edit(&mut expected, here, true);
+                }
+            } else {
+                if desk.draft().dirty() {
+                    expected = desk.draft().doc.clone();
+                }
+                desk.read();
+                desk.page
+                    .open
+                    .refresh(desk.page.snapshot.as_ref().unwrap())
+                    .unwrap();
+            }
+            let file = Encounter::open(desk.dir.path(), ARENA).unwrap();
+            let written = if keep == Some(true) {
+                &expected
+            } else {
+                &outside
+            };
+            assert_eq!(
+                (values(&desk.draft().doc), values(&file.doc)),
+                (values(&expected), values(written)),
+                "each part follows the choice: {shift} {keep:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_file_changed_outside_keeps_both_versions_until_the_dm_chooses() {
     for editor in EDITORS {
         let (mut desk, path) = editor.open();
@@ -521,6 +586,23 @@ fn a_draft_follows_its_file_and_never_takes_another() {
 
 #[test]
 fn a_draft_whose_file_is_gone_can_be_saved_again_or_removed_with_undo() {
+    let mut desk = Desk::arena();
+    let id = desk.draft().id;
+    let original = desk.text(ARENA);
+    desk.remove(ARENA);
+    desk.draft().name = "Unwritten".into();
+    desk.page.save();
+    desk.write(ARENA, &original);
+    desk.page.disk_choice(id, true);
+    assert!(
+        desk.page
+            .disk_views()
+            .first()
+            .is_some_and(|(_, view)| view.disk.is_some())
+            && !desk.holds("Encounters/Unwritten.md")
+            && desk.text(ARENA) == original,
+        "a restored file needs a new choice"
+    );
     for editor in EDITORS {
         for keep in [true, false] {
             let (mut desk, path) = editor.open();
@@ -1072,7 +1154,24 @@ fn drafts_come_back_after_a_restart_with_their_wrong_values() {
     // The encounter’s file changes while Splat is closed.
     let outside = saved.replace("splat_schema:", TAGGED);
     desk.write(ARENA, &outside);
-    desk.restart(&mut drafts);
+    // An older cache used row numbers. Its rolls can go, the draft must open.
+    let previous = splat_content::recovery::Editor::default();
+    let (cache, _) = drafts
+        .claim::<serde_json::Value>(&previous, splat_content::recovery::Kind::ENCOUNTER_ROLLS);
+    cache.update(
+        &mut drafts,
+        serde_json::json!({(desk.draft().id.to_string()): [[[1, desk.guard], "coins"]]}),
+    );
+    desk.page.recover(&mut drafts);
+    let bytes = drafts.writer()().0.unwrap();
+    drafts = serde_json::from_slice(&bytes).unwrap();
+    desk.page = Encounters::default();
+    desk.read();
+    desk.page.recover(&mut drafts);
+    assert!(
+        drafts.unread_forms().is_empty() && desk.page.typed(&guard, ROLL).is_none(),
+        "old roll positions expire silently"
+    );
     assert_eq!(desk.page.creature_form().unwrap().fields.hp, "2d");
     assert_eq!(desk.group().notes.as_str(), "Arrive on turn two");
     assert_eq!(desk.draft().notes.as_str(), "Open with the owl");
@@ -1135,6 +1234,50 @@ fn drafts_come_back_after_a_restart_with_their_wrong_values() {
     desk.page.type_in(&member, ROLL, None);
     desk.page.recover(&mut drafts);
     assert!(drafts.is_empty(), "no roll waits");
+
+    desk.page.set_loot(&guard, vec!["Key".into(), "Map".into()]);
+    desk.page
+        .type_in(&guard, "loot line 1", Some("Map; ink".into()));
+    desk.page.change_loot(
+        &guard,
+        Some(0),
+        vec![],
+        "Removed key".into(),
+        "Undo remove loot",
+    );
+    let moved = desk.page.typed(&guard, "loot line 0") == Some("Map; ink");
+    desk.undo("Undo remove loot");
+    assert!(
+        moved
+            && desk.page.typed(&guard, "loot line 1") == Some("Map; ink")
+            && desk.page.typed(&guard, "loot line 0").is_none(),
+        "unfinished words follow the loot line through removal and Undo"
+    );
+    desk.page.type_in(&guard, "loot line 1", None);
+
+    // Two guards share a stat block. The file swaps their rows while closed.
+    let mut other = desk.draft().rows[1].clone();
+    other.key = "other_guard".into();
+    desk.draft().rows.push(other);
+    desk.page.rename_row(&guard, "West");
+    desk.page.rename_row("other_guard", "East");
+    desk.saves();
+    desk.page.type_in(&guard, ROLL, Some("coins".into()));
+    desk.page
+        .type_in("other_guard", ROLL, Some("pearls".into()));
+    let mut swapped = desk.draft().doc.clone();
+    swapped.rows.swap(1, 2);
+    let text = swapped.text(desk.page.snapshot.as_ref().unwrap()).unwrap();
+    desk.page.back();
+    desk.write(ARENA, &text);
+    desk.read();
+    desk.open(ARENA);
+    let order = desk.keys();
+    assert_eq!(
+        [1, 2].map(|at| desk.page.typed(&order[at], ROLL)),
+        [Some("pearls"), Some("coins")],
+        "rolls follow the named guards"
+    );
 
     // A group of a session plan goes back to its plan.
     assert_eq!(desk.page.new_group_in_plan(), PlanOpen::Opened);

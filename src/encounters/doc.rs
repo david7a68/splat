@@ -395,6 +395,14 @@ impl<M> std::ops::DerefMut for Doc<M> {
     }
 }
 
+struct Edits {
+    name: bool,
+    rows: bool,
+    settings: bool,
+    notes: bool,
+    loot: bool,
+}
+
 impl<M: Kind> Doc<M> {
     fn new(id: Uuid, source: String, now: Form<M>, notes: &str) -> Self {
         Self {
@@ -537,12 +545,48 @@ impl<M: Kind> Doc<M> {
 
     pub(super) fn disk_view(&self, snapshot: &Snapshot) -> Option<DiskView> {
         self.disk.change.as_ref()?;
-        let mut proposed = self.clone();
-        let _ = proposed.keep_mine(&snapshot.group_links);
-        self.disk.view(
-            &proposed.text(snapshot).unwrap_or_default(),
+        let mut view = self.disk.view(
+            &self.text(snapshot).unwrap_or_default(),
             (M::WHAT, &self.now.name),
-        )
+        )?;
+        if view.disk.is_some() {
+            let edits = self.edits();
+            let rows = if M::WHAT == "group" {
+                "members"
+            } else {
+                "roster"
+            };
+            let parts = [
+                (edits.name, "name"),
+                (edits.rows, rows),
+                (edits.settings, "settings"),
+                (edits.notes, "notes"),
+                (edits.loot, "loot"),
+            ];
+            let changed = parts
+                .into_iter()
+                .filter_map(|(changed, name)| changed.then_some(name))
+                .collect::<Vec<_>>();
+            view.effect = Some(if changed.is_empty() {
+                "Overwrite keeps all parts of this file.".into()
+            } else {
+                format!(
+                    "Overwrite takes the {} from your draft and keeps the rest of the file.",
+                    changed.join(", ")
+                )
+            });
+        }
+        Some(view)
+    }
+
+    fn edits(&self) -> Edits {
+        Edits {
+            name: self.now.name != self.saved.name,
+            rows: self.now.rows != self.saved.rows,
+            settings: self.now.more != self.saved.more,
+            notes: self.notes.as_str() != self.saved_notes,
+            loot: self.now.loot != self.saved.loot,
+        }
     }
 
     /// Read exactly the version on which the next edit will be based. Only the parts
@@ -553,7 +597,7 @@ impl<M: Kind> Doc<M> {
         text: &str,
         links: &content::formats::Readable,
     ) -> Result<(), String> {
-        let mut entry = Entry::parse(path, text)?;
+        let mut entry = Entry::parse(path, text).map_err(|why| format!("{path}: {why}"))?;
         if entry.id != self.id || entry.kind != M::FIELD.trim_start_matches("splat_") {
             return Err(format!("{path} holds another note now."));
         }
@@ -561,7 +605,8 @@ impl<M: Kind> Doc<M> {
             list_formats::resolve(&mut entry, links, "");
         }
         let mut fresh = Self::from_file(&entry, text.to_owned())?;
-        if self.now.rows != self.saved.rows || self.half_typed().is_some() {
+        let edits = self.edits();
+        if edits.rows {
             fresh.now.rows = std::mem::take(&mut self.now.rows);
         } else if entry.kind == "encounter_group" {
             // Group keys live only in the editor. Keep the open form on its row.
@@ -572,16 +617,16 @@ impl<M: Kind> Doc<M> {
             }
             fresh.saved.rows.clone_from(&fresh.now.rows);
         }
-        if self.now.more != self.saved.more {
+        if edits.settings {
             fresh.now.more.clone_from(&self.now.more);
         }
-        if self.now.name != self.saved.name {
+        if edits.name {
             fresh.now.name.clone_from(&self.now.name);
         }
-        if self.notes.as_str() != self.saved_notes || self.notes.as_str() == fresh.saved_notes {
+        if edits.notes || self.notes.as_str() == fresh.saved_notes {
             std::mem::swap(&mut fresh.notes, &mut self.notes);
         }
-        if self.now.loot != self.saved.loot {
+        if edits.loot {
             fresh.now.loot = std::mem::take(&mut self.now.loot);
             fresh.loot_owned = self.loot_owned;
         }
@@ -603,8 +648,15 @@ impl<M: Kind> Doc<M> {
         Ok(())
     }
 
-    pub(super) fn keep_mine(&mut self, links: &content::formats::Readable) -> Result<bool, String> {
-        let Some(change) = self.disk.change.clone() else {
+    pub(super) fn keep_mine(
+        &mut self,
+        files: &disk::Files<'_>,
+        links: &content::formats::Readable,
+    ) -> Result<bool, String> {
+        let Some(change) = self
+            .disk
+            .confirmed(files, &mut self.path, self.id, M::WHAT)?
+        else {
             return Ok(false);
         };
         if let Some(text) = change.text {

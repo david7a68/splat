@@ -156,22 +156,18 @@ impl List {
         root: &mut SplatRoot,
         words: String,
         undo: &str,
-        edit: impl FnOnce(&mut Vec<String>),
+        at: Option<usize>,
+        rewards: Vec<String>,
     ) {
-        let mut lines = root.app.encounters.loot(&self.key);
-        edit(&mut lines);
-        let page = &mut root.app.encounters;
-        page.change_loot(&self.key, lines, words, undo);
+        root.app
+            .encounters
+            .change_loot(&self.key, at, rewards, words, undo);
         let state = self.state(root);
         (state.editing, state.reason) = (None, None);
     }
 
     fn remove(&self, root: &mut SplatRoot, at: usize, words: String) {
-        self.change(root, words, "Undo remove loot", |lines| {
-            if at < lines.len() {
-                lines.remove(at);
-            }
-        });
+        self.change(root, words, "Undo remove loot", Some(at), Vec::new());
     }
 
     fn add(
@@ -201,10 +197,7 @@ impl List {
                 (format!("Added {count} rewards to loot."), "Undo add loot")
             }
         };
-        self.change(root, words, undo, |lines| match at.flatten() {
-            Some(at) => _ = lines.splice(at..=at, rewards),
-            None => lines.extend(rewards),
-        });
+        self.change(root, words, undo, at.flatten(), rewards);
         true
     }
 
@@ -367,11 +360,20 @@ fn row(
     let remove = list.press(cx, move |root, list| {
         list.remove(root, at, format!("Removed {removed}."));
     });
+    let field = format!("loot line {at}");
+    let pending = root
+        .app
+        .encounters
+        .typed(&list.key, &field)
+        .map(str::to_owned);
     let editing = list
         .state(root)
         .editing
         .clone()
-        .filter(|(row, ..)| *row == at);
+        .filter(|(row, count, words)| {
+            *row == at && Reward::new(words).line(*count).trim() == line.trim()
+        })
+        .or_else(|| pending.map(|words| (at, reward.count, words)));
     let mut below = None;
     let waits = list.roll(root).is_some_and(|roll| !roll.results.is_empty());
     let waits = waits.then_some("Finish or clear the pending roll first.");
@@ -455,8 +457,12 @@ fn row(
                 state.editing = Some((at, count, words.to_owned()));
                 let split = list.in_cell && words.contains(SEPARATOR);
                 state.reason = split.then(|| loot_editor::NO_SEPARATOR.into());
+                let pending = split || words.trim().is_empty();
+                root.app
+                    .encounters
+                    .type_in(&list.key, &field, pending.then(|| words.to_owned()));
                 let mut lines = root.app.encounters.loot(&list.key);
-                if !split && !words.trim().is_empty() && at < lines.len() {
+                if !pending && at < lines.len() {
                     lines[at] = Reward::new(words).line(count);
                     root.app.encounters.set_loot(&list.key, lines);
                 }
