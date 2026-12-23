@@ -1509,9 +1509,13 @@ mod tests {
         };
         campaigns.register_module(package.clone()).unwrap();
         let file = campaign.path.join("Campaign.md");
-        let before = std::fs::read(&file).unwrap();
+        // The campaign uses the package, under a label of the DM.
+        let mut before = std::fs::read_to_string(&file).unwrap();
+        let list = before.rfind("- [x] ").unwrap();
+        before.insert_str(list, &format!("- [x] My marches ^{}\n", package.id));
+        std::fs::write(&file, &before).unwrap();
         campaigns.unregister_module(&package).unwrap();
-        assert_eq!(std::fs::read(&file).unwrap(), before);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
         assert!(campaigns.modules().is_empty());
         let reopened = Campaigns::at(temp.path().join("settings.json"));
         assert_eq!(reopened.unregistered_module(package.id), Some(&package));

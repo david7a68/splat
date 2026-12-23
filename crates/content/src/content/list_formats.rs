@@ -1804,6 +1804,27 @@ impl PackageTask {
     }
 }
 
+/// The one task of a package. Two of them are for the DM to sort out.
+fn task_of(
+    text: &str,
+    (id, name): (Option<Uuid>, &str),
+    entries: &formats::Readable,
+) -> Result<Option<PackageTask>, String> {
+    let named = |label: &str| match id {
+        Some(_) => entries.resolve(label, |entry| entry.kind == "package").ok() == id,
+        None => label == name,
+    };
+    let mut tasks = package_tasks(text);
+    tasks.retain(|task| match task.id.as_str() {
+        "" => named(&task.name),
+        known => id.is_some() && Uuid::parse_str(known).ok() == id,
+    });
+    match tasks.len() {
+        0 | 1 => Ok(tasks.pop()),
+        _ => Err(two_tasks(name)),
+    }
+}
+
 /// Change the task of one package and no other word. `name` has the words of a task without
 /// a package that Splat knows, and the label of a new task.
 pub fn take_package(
@@ -1813,18 +1834,7 @@ pub fn take_package(
     entries: &formats::Readable,
 ) -> Result<Taken, String> {
     let text = whole_lines(text);
-    let named = |label: &str| match id {
-        Some(_) => entries.resolve(label, |entry| entry.kind == "package").ok() == id,
-        None => label == name,
-    };
-    let mut tasks = package_tasks(&text);
-    tasks.retain(|task| match task.id.as_str() {
-        "" => named(&task.name),
-        known => id.is_some() && Uuid::parse_str(known).ok() == id,
-    });
-    if tasks.len() > 1 {
-        return Err(two_tasks(name));
-    }
+    let task = task_of(&text, (id, name), entries)?;
     let link = |id: &Uuid| {
         let reference = map([("id", id.to_string().into())]);
         match entries.entry(*id) {
@@ -1837,7 +1847,7 @@ pub fn take_package(
         Take::Only { entries, .. } => entries,
         Take::Nothing | Take::All => &[],
     };
-    let Some(task) = tasks.pop() else {
+    let Some(task) = task else {
         if matches!(take, Take::Nothing | Take::Only { entries: [], .. }) {
             let row = Default::default();
             return Ok(Taken { text, row });
@@ -1936,28 +1946,24 @@ fn with_new_row(mut text: String, row: &str) -> String {
     text
 }
 
-/// Exchange the words of one task, for an Undo or a Redo. None: the task does not have the
-/// words that the act left.
-pub fn swap_package_row(now: &str, [from, to]: [&str; 2]) -> Option<String> {
+/// Exchange the words of the one task of a package, for an Undo or a Redo. None: the task does
+/// not have the words that the act left.
+pub fn swap_package_row(
+    now: &str,
+    package: (Option<Uuid>, &str),
+    [from, to]: [&str; 2],
+    entries: &formats::Readable,
+) -> Result<Option<String>, String> {
     let mut now = whole_lines(now);
-    let tasks = package_tasks(&now);
-    if from.is_empty() {
-        let new = package_tasks(&format!("## Packages\n{to}")).pop()?;
-        let there = |task: &PackageTask| match task.id.is_empty() {
-            true => task.name == new.name,
-            false => task.id.eq_ignore_ascii_case(&new.id),
-        };
-        return (!tasks.iter().any(there)).then(|| with_new_row(now, to));
+    let Some(span) = task_of(&now, package, entries)?.map(|task| task.span()) else {
+        return Ok(from.is_empty().then(|| with_new_row(now, to)));
+    };
+    let same = now[span.start..].starts_with(from) && span.len() <= from.len();
+    if from.is_empty() || !same {
+        return Ok(None);
     }
-    let same = |span: &std::ops::Range<usize>| {
-        now[span.start..].starts_with(from) && span.len() <= from.len()
-    };
-    let mut found = tasks.iter().map(PackageTask::span).filter(same);
-    let (span, None) = (found.next()?, found.next()) else {
-        return None;
-    };
     now.replace_range(span.start..span.start + from.len(), to);
-    Some(now)
+    Ok(Some(now))
 }
 
 fn package_list_end(text: &str) -> usize {
@@ -1970,7 +1976,11 @@ fn package_list_end(text: &str) -> usize {
             .iter()
             .position(|cell| cell.value.trim().eq_ignore_ascii_case(name))
     };
-    let before = |cell: &super::layout::Cell| cell.range.start.saturating_sub(1);
+    // A blank line before the heading stays between the list and the heading.
+    let before = |cell: &super::layout::Cell| {
+        let at = cell.range.start;
+        at - usize::from(text[..at].ends_with("\n\n"))
+    };
     match named("## Packages") {
         Some(at) => headings.get(at + 1).map_or(text.len(), before),
         None => named("## Rule choices").map_or(text.len(), |at| before(&headings[at])),

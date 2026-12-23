@@ -458,6 +458,9 @@ fn an_act_on_a_package_changes_only_its_task_and_its_undo_wants_the_words_it_lef
         ),
     ];
     let package = (Some(id(1)), "Marches");
+    let swap = |now: &str, row: [&String; 2]| {
+        swap_package_row(now, package, row.map(String::as_str), &entries).unwrap()
+    };
     let campaign = |row: &str, more: &str| {
         let text = fixture("campaign");
         text.replace("## Packages\n\n", &format!("## Packages\n\n{row}{more}"))
@@ -476,13 +479,9 @@ fn an_act_on_a_package_changes_only_its_task_and_its_undo_wants_the_words_it_lef
         }
         // Another line of the file can change. The line of the package cannot.
         let now = taken.text.clone() + "\nWe meet on Sunday.\n";
-        let undone = swap_package_row(&now, [after, before]).unwrap();
+        let undone = swap(&now, [after, before]).unwrap();
         assert_eq!(undone, text.clone() + "\nWe meet on Sunday.\n");
-        assert!(
-            swap_package_row(&undone, [before, after])
-                .unwrap()
-                .contains(after)
-        );
+        assert!(swap(&undone, [before, after]).unwrap().contains(after));
         let outside = [
             now.replace(&task, &format!("{task} "))
                 .replace("My rules", "Our rules"),
@@ -492,16 +491,23 @@ fn an_act_on_a_package_changes_only_its_task_and_its_undo_wants_the_words_it_lef
             .iter()
             .filter(|text| **text != now && !after.is_empty())
         {
-            assert_eq!(
-                swap_package_row(outside, [after, before]),
-                None,
-                "{outside}"
-            );
+            assert_eq!(swap(outside, [after, before]), None, "{outside}");
         }
     }
     let two = campaign(&whole, "- [ ] [[Marches]]\n");
     let error = take_package(&two, package, Take::Nothing, &entries).err();
     assert_eq!(error, Some(two_tasks("Marches")));
+    let undo = swap_package_row(&two, package, [&whole, ""], &entries).err();
+    assert_eq!(undo, Some(two_tasks("Marches")));
+
+    // A new task has its own line, also with a heading directly below the last one.
+    let head = "# Mine\n\n## Packages\n\n- [x] Other ^00000000-0000-0000-0000-000000000009\n";
+    for rest in ["## Rule choices\n", "\n## Rule choices\n", ""] {
+        let text = format!("{head}{rest}");
+        let taken = take_package(&text, package, Take::All, &entries).unwrap();
+        assert_eq!(taken.text, format!("{head}{whole}{rest}"));
+        assert_eq!(swap(&taken.text, [&whole, &String::new()]), Some(text));
+    }
 }
 
 #[test]

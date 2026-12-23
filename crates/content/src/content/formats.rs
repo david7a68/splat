@@ -661,6 +661,11 @@ impl Readable {
             .collect()
     }
 
+    /// The packages alone, to keep for later.
+    pub fn packages(&self) -> Self {
+        Self::new(self.entries.iter().filter(|entry| entry.kind == "package"))
+    }
+
     pub fn entry(&self, id: Uuid) -> Option<&Entry> {
         let at = *self.by_id.get(&id)?.first()?;
         visited(1);

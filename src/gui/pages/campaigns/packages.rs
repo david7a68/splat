@@ -153,13 +153,15 @@ fn missing_folder(
 /// The results, then the chosen packages that Splat cannot find.
 fn messages(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
     let (packages, campaigns) = (&root.app.campaign_content, &root.app.campaigns);
-    let old = packages.old_draft().map(|names| {
-        let words = format!("Splat has choices that you did not save: {names}.");
+    let old = packages.old_draft().map(|(words, usable)| {
         let take = kit::clicked(cx, |root| content(root).use_old_draft());
         let drop = kit::clicked(cx, |root| content(root).discard_old_draft());
-        Message::new(Tone::Warning, words)
-            .action(Button::secondary("content-old-use", "Use them").on_click(take))
-            .action(Button::quiet("content-old-discard", "Discard").on_click(drop))
+        let line = Message::new(Tone::Warning, words);
+        let line = match usable {
+            true => line.action(Button::secondary("content-old-use", "Use them").on_click(take)),
+            false => line,
+        };
+        line.action(Button::quiet("content-old-discard", "Discard").on_click(drop))
             .into_any_element()
     });
     let mut lines: Vec<_> = old.into_iter().collect();

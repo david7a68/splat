@@ -4,7 +4,6 @@ use crate::{
     content_workspace::{
         CampaignDocument, Catalogue, ChoiceWrite, Closure, Dependencies, EntryRef, ModuleIndex,
         PackageSelection, Selection, builtin_manifest, choice_changed, repair_problem,
-        save_lock_words,
     },
     design::{self, ResultOrder, count, reader::human_label},
     library::presentation::Section,
@@ -73,11 +72,136 @@ enum Choose {
     Only(Vec<Uuid>),
 }
 
-/// Choices that an earlier Splat kept as a draft and did not save.
+/// The choices that an earlier Splat kept as a draft and did not save.
+#[derive(Default)]
+enum Old {
+    #[default]
+    None,
+    /// The draft holds the same choices.
+    Kept(OldDraft),
+    /// The draft does not hold these choices yet.
+    Changed(OldDraft),
+    /// Nothing is left. The draft can go.
+    Settled,
+}
+
+impl Old {
+    fn take(&mut self) -> Option<OldDraft> {
+        match std::mem::take(self) {
+            Self::Kept(old) | Self::Changed(old) => Some(old),
+            other => {
+                *self = other;
+                None
+            }
+        }
+    }
+}
+
 struct OldDraft {
     work: OldChoices,
-    /// Each package whose choice is not in the file.
-    left: Vec<(Uuid, String, Choose)>,
+    /// The choices that are not in the file, and that Splat can write now.
+    left: Vec<OldChoice>,
+    /// The packages in `left` whose choice in the file changed after the draft began.
+    changed: Vec<String>,
+    /// The packages that Splat cannot find now, or an entry of their choice.
+    waiting: Vec<String>,
+}
+
+struct OldChoice {
+    package: EntryRef,
+    id: Uuid,
+    name: String,
+    choose: Choose,
+}
+
+impl OldDraft {
+    /// None: the file has all its choices.
+    fn read(work: OldChoices, snapshot: &Snapshot) -> Option<Self> {
+        let (before, choices, _) = &work;
+        // The order of the entries is no choice.
+        let entries = |choice: &PackageSelection| match &choice.selection {
+            Selection::All => None,
+            Selection::Selected { entries } => {
+                Some(entries.iter().map(EntryRef::label).collect::<BTreeSet<_>>())
+            }
+        };
+        let (mut left, mut changed, mut waiting) = (Vec::new(), Vec::new(), Vec::new());
+        let mut seen = BTreeSet::new();
+        for choice in before.iter().chain(choices) {
+            let package = &choice.package;
+            if !seen.insert(package.label()) {
+                continue;
+            }
+            let id = snapshot.package(package).map(|module| module.id);
+            let of = |list: &[PackageSelection]| {
+                let same = |other: &&PackageSelection| {
+                    other.package == *package || id.is_some() && other.package.id == id
+                };
+                list.iter().find(same).map(entries)
+            };
+            let (was, wanted, now) = (of(before), of(choices), of(&snapshot.file.selections));
+            if wanted == was || wanted == now {
+                continue;
+            }
+            let mut wanted = choices.iter().filter(|other| other.package == *package);
+            let choose = match wanted.next().map(|choice| &choice.selection) {
+                None => Some(Choose::Nothing),
+                Some(Selection::All) => Some(Choose::All),
+                Some(Selection::Selected { entries }) => {
+                    let entries = entries.iter();
+                    let ids = entries.map(|entry| snapshot.catalogue.resolve_ref(entry).ok());
+                    ids.collect::<Option<_>>().map(Choose::Only)
+                }
+            };
+            let Some((id, choose)) = id.zip(choose) else {
+                waiting.push(choice.display_name().to_owned());
+                continue;
+            };
+            let name = snapshot.catalogue.package_name(id);
+            if now != was {
+                changed.push(name.clone());
+            }
+            let package = package.clone();
+            left.push(OldChoice {
+                package,
+                id,
+                name,
+                choose,
+            });
+        }
+        (!left.is_empty() || !waiting.is_empty()).then_some(Self {
+            work,
+            left,
+            changed,
+            waiting,
+        })
+    }
+
+    fn words(&self) -> String {
+        let names = self.left.iter().map(|old| &old.name).chain(&self.waiting);
+        let names: Vec<_> = names.map(String::as_str).collect();
+        let mut words = format!(
+            "Splat has choices that you did not save: {}.",
+            names.join(", ")
+        );
+        let changed = self.changed.join(", ");
+        words += &match self.changed.len() {
+            0 => String::new(),
+            1 => format!(
+                " The choice for {changed} changed in Campaign.md since then. “Use them” replaces it."
+            ),
+            _ => format!(
+                " The choices for {changed} changed in Campaign.md since then. “Use them” replaces them."
+            ),
+        };
+        let waiting = self.waiting.join(", ");
+        words += &match self.waiting.len() {
+            0 => String::new(),
+            1 => format!(" {waiting} waits until Splat finds the package and its entries."),
+            _ => format!(" {waiting} wait until Splat finds the packages and their entries."),
+        };
+        words
+    }
 }
 
 /// A package with an Undo history, and the words of its task that Splat last read or wrote.
@@ -605,9 +729,7 @@ pub struct CampaignContent {
     pub kind: Section,
     pub choices_written: bool,
     pasts: Vec<Past>,
-    old: Option<OldDraft>,
-    /// The DM used or discarded the old draft.
-    old_settled: bool,
+    old: Old,
     active: Option<Campaign>,
     pending: Option<mpsc::Receiver<Result<Snapshot, String>>>,
     snapshot: Option<Snapshot>,
@@ -629,7 +751,7 @@ impl CampaignContent {
         let active = campaigns.active_campaign()?;
         let same = self.active.as_ref();
         if same.is_none_or(|open| open.id != active.id || open.path != active.path) {
-            (self.snapshot, self.module, self.old) = (None, None, None);
+            (self.snapshot, self.module, self.old) = (None, None, Old::None);
             self.search.clear();
             self.reload(ctx, campaigns);
         } else if self.refresh_pending {
@@ -680,6 +802,7 @@ impl CampaignContent {
                     self.module = first.map(|module| module.id);
                 }
                 self.snapshot = Some(new);
+                self.read_old();
             }
         }
     }
@@ -777,6 +900,7 @@ impl CampaignContent {
                 past.words = Past::words(&past.package, &snapshot.file, snapshot.catalogue.links());
             }
         }
+        self.read_old();
         self.review.checked_at = None;
         self.choices_written = true;
     }
@@ -806,41 +930,46 @@ impl CampaignContent {
         });
     }
 
-    /// The packages of an old draft whose choices are not in the file.
-    pub fn old_draft(&self) -> Option<String> {
-        let names = self.old.as_ref()?.left.iter();
-        let names: Vec<_> = names.map(|(_, name, _)| name.as_str()).collect();
-        Some(names.join(", "))
-    }
-
-    pub fn use_old_draft(&mut self) {
-        while let Some(old) = &mut self.old {
-            let Some((id, name, choose)) = old.left.pop() else {
-                (self.old, self.old_settled) = (None, true);
-                return;
-            };
-            match self.write((Some(id), &name), &choose, None) {
-                Ok(write) => {
-                    let words = format!("Changed the choice for “{name}”.");
-                    self.did(
-                        write,
-                        (Some(id), name.clone()),
-                        words,
-                        format!("Undo change to {name}"),
-                    );
-                }
-                Err(why) => {
-                    self.old.as_mut().unwrap().left.push((id, name, choose));
-                    return self.acts.refuse(why);
-                }
-            }
+    /// What waits in an old draft, and whether the DM can use some of it now.
+    pub fn old_draft(&self) -> Option<(String, bool)> {
+        match &self.old {
+            Old::Kept(old) | Old::Changed(old) => Some((old.words(), !old.left.is_empty())),
+            Old::None | Old::Settled => None,
         }
     }
 
-    pub fn discard_old_draft(&mut self) {
+    /// Write the choices that Splat can write now. The others wait in the draft.
+    pub fn use_old_draft(&mut self) {
+        if let Some(why) = self.current().err() {
+            return self.acts.refuse(why);
+        }
         let Some(old) = self.old.take() else { return };
-        self.old_settled = true;
-        let work = old.work;
+        let mut work = old.work;
+        for old in old.left {
+            match self.write((Some(old.id), &old.name), &old.choose, None) {
+                Ok(write) => {
+                    work.0.retain(|choice| choice.package != old.package);
+                    work.1.retain(|choice| choice.package != old.package);
+                    if write.changed() {
+                        let words = format!("Changed the choice for “{}”.", old.name);
+                        let undo = format!("Undo change to {}", old.name);
+                        self.did(write, (Some(old.id), old.name), words, undo);
+                    }
+                }
+                Err(why) => {
+                    self.acts.refuse(why);
+                    break;
+                }
+            }
+        }
+        self.keep_old(work);
+    }
+
+    pub fn discard_old_draft(&mut self) {
+        let Some(OldDraft { work, .. }) = self.old.take() else {
+            return;
+        };
+        self.old = Old::Settled;
         self.acts.done(
             "old draft",
             "Discarded the choices that were not saved.",
@@ -854,34 +983,18 @@ impl CampaignContent {
     }
 
     fn keep_old(&mut self, work: OldChoices) {
-        let Some(snapshot) = &self.snapshot else {
-            return;
-        };
-        let (before, choices, _) = &work;
-        let in_list = |list: &[PackageSelection], id: Uuid| {
-            let mut list = list.iter();
-            let found = list.find(|choice| choice.package.id == Some(id));
-            found.map(|choice| choice.selection.clone())
-        };
-        let mut left = Vec::new();
-        for package in snapshot.catalogue.modules.iter().filter(|m| !m.private) {
-            let (id, wanted) = (package.id, in_list(choices, package.id));
-            if wanted == in_list(before, id) || wanted.as_ref() == snapshot.chosen(id) {
-                continue;
-            }
-            let choose = match wanted {
-                None => Choose::Nothing,
-                Some(Selection::All) => Choose::All,
-                Some(Selection::Selected { entries }) => {
-                    let ids = entries.iter();
-                    let ids = ids.filter_map(|entry| snapshot.catalogue.resolve_ref(entry).ok());
-                    Choose::Only(ids.collect())
-                }
-            };
-            left.push((id, package.name.clone(), choose));
+        if let Some(snapshot) = &self.snapshot {
+            self.old = OldDraft::read(work, snapshot).map_or(Old::Settled, Old::Changed);
         }
-        self.old_settled = left.is_empty();
-        self.old = (!left.is_empty()).then_some(OldDraft { work, left });
+    }
+
+    /// The file or the packages changed.
+    fn read_old(&mut self) {
+        if self.snapshot.is_some()
+            && let Some(old) = self.old.take()
+        {
+            self.keep_old(old.work);
+        }
     }
 
     pub fn recover(&mut self, drafts: &mut Drafts) {
@@ -907,11 +1020,24 @@ impl CampaignContent {
         if let Some(work) = work {
             self.keep_old(work);
         }
-        match &self.old {
-            _ if std::mem::take(&mut self.old_settled) => claim.resolved(drafts),
-            Some(old) if !claim.is_open(drafts) => claim.update(drafts, &old.work),
-            _ => claim.unchanged(drafts),
-        }
+        self.old = match std::mem::take(&mut self.old) {
+            Old::Settled => {
+                claim.resolved(drafts);
+                Old::None
+            }
+            Old::Kept(old) if claim.is_open(drafts) => {
+                claim.unchanged(drafts);
+                Old::Kept(old)
+            }
+            Old::Changed(old) | Old::Kept(old) => {
+                claim.update(drafts, &old.work);
+                Old::Kept(old)
+            }
+            Old::None => {
+                claim.unchanged(drafts);
+                Old::None
+            }
+        };
     }
 }
 
@@ -997,15 +1123,6 @@ impl CampaignContent {
         if let Choose::Only(entries) = &choose {
             let kept: BTreeSet<_> = entries.iter().collect();
             cleared.retain(|id| !kept.contains(id));
-        }
-        // A campaign note that Splat cannot read can need an entry.
-        let folder = snapshot.catalogue.campaign_files.as_ref();
-        let less = whole || !cleared.is_empty();
-        if less
-            && !matches!(choose, Choose::All)
-            && let Some(path) = folder.and_then(|folder| folder.may_require_anything())
-        {
-            return self.acts.refuse(save_lock_words(path));
         }
         let write = match self.write((Some(package), &name), &choose, tick) {
             Err(why) => return self.acts.refuse(why),

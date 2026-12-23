@@ -80,12 +80,21 @@ fn folder_recovery_requires_exactly_one_matching_identity() {
 }
 
 #[cfg(test)]
-fn loaded_page(active: &Campaign) -> CampaignContent {
+fn loaded_page(active: &Campaign, modules: &[Module]) -> CampaignContent {
     CampaignContent {
         active: Some(active.clone()),
-        snapshot: Some(load_snapshot(active, &[], &[]).unwrap()),
+        snapshot: Some(load_snapshot(active, modules, &[]).unwrap()),
         ..Default::default()
     }
+}
+
+/// The page reads the files again.
+#[cfg(test)]
+fn read_files(content: &mut CampaignContent, active: &Campaign, modules: &[Module]) {
+    let (sender, receiver) = mpsc::channel();
+    sender.send(load_snapshot(active, modules, &[])).unwrap();
+    content.pending = Some(receiver);
+    content.take_load(&Campaigns::default());
 }
 
 #[cfg(test)]
@@ -94,7 +103,7 @@ fn one_package() -> (tempfile::TempDir, Campaign, CampaignContent, Uuid) {
         let campaign = Campaign::local(Uuid::new_v4(), "Test campaign", root);
         splat_content_ui::test_support::with_document(campaign)
     });
-    let content = loaded_page(&active);
+    let content = loaded_page(&active, &[]);
     let package = content.package_rows()[0].id;
     (temp, active, content, package)
 }
@@ -110,10 +119,10 @@ fn an_act_is_in_the_file_at_once_and_its_undo_needs_its_own_words() {
         let id = content.acts.of(package).unwrap().id;
         design::acts::undo(content, |page| &mut page.acts, id)
     };
-    let walked = splat::content::work::folders_walked();
     content.toggle_package(package, false);
     assert_eq!(read(), cleared);
     assert!(!content.package_rows()[0].chosen);
+    let walked = splat::content::work::folders_walked();
     // Words elsewhere in the file are no part of the choice.
     fs::write(&file, format!("{cleared}\nFrom the laptop.\n")).unwrap();
     assert_eq!(undo(&mut content), None);
@@ -142,7 +151,7 @@ fn an_act_is_in_the_file_at_once_and_its_undo_needs_its_own_words() {
     assert_eq!(read(), mine);
     assert!(content.refresh_pending);
     // The page reads the file again, and the act keeps the label.
-    let mut content = loaded_page(&active);
+    let mut content = loaded_page(&active, &[]);
     content.toggle_package(package, true);
     assert_eq!(read(), mine.replace("- [ ] My ", "- [x] My "));
 }
@@ -165,12 +174,7 @@ fn other_words_in_a_task_end_the_history_of_its_package() {
             content.toggle_entry(package, id, false);
             ("  - Only: ", "  - Only: [[My label]], ")
         };
-        let load = |content: &mut CampaignContent| {
-            let (sender, receiver) = mpsc::channel();
-            sender.send(load_snapshot(&active, &[], &[])).unwrap();
-            content.pending = Some(receiver);
-            content.take_load(&Campaigns::default());
-        };
+        let load = |content: &mut CampaignContent| read_files(content, &active, &[]);
         // The same words keep the history.
         load(&mut content);
         assert!(content.acts.next(false).is_some());
@@ -191,6 +195,53 @@ fn other_words_in_a_task_end_the_history_of_its_package() {
     }
 }
 
+/// The page still shows the folder as it was before the change outside.
+#[test]
+fn an_act_stops_when_the_folder_as_it_is_now_does_not_allow_it() {
+    let (_temp, active, mut content, package) = one_package();
+    let file = active.path.join("Campaign.md");
+    let read = || fs::read_to_string(&file).unwrap();
+    let before = read();
+    content.toggle_package(package, false);
+    let cleared = read();
+    // A second task. The act before it has no Undo now.
+    let two = format!("{cleared}- [ ] Mine ^{package}\n");
+    let row = cleared.lines().find(|line| line.starts_with("- [ ]"));
+    let row = format!("{}\n", row.unwrap());
+    let two = match cleared.ends_with(&row) {
+        true => two,
+        false => cleared.replace(&row, &format!("{row}- [ ] Mine ^{package}\n")),
+    };
+    fs::write(&file, &two).unwrap();
+    let undo = |content: &mut CampaignContent| {
+        let id = content.acts.next(false).unwrap().id;
+        design::acts::undo(content, |page| &mut page.acts, id)
+    };
+    let name = content.current().unwrap().catalogue.package_name(package);
+    assert_eq!(undo(&mut content), Some(list_formats::two_tasks(&name)));
+    assert_eq!(read(), two);
+
+    // A note that Splat cannot read can need an entry. A clear and its Undo both look.
+    fs::write(&file, &cleared).unwrap();
+    let mut content = loaded_page(&active, &[]);
+    content.toggle_package(package, true);
+    assert_eq!(read(), before);
+    let broken = active.path.join("Broken.md");
+    fs::write(&broken, "---\nsplat_id: [\n---\n").unwrap();
+    let why = splat_content_ui::content_workspace::save_lock_words("Broken.md");
+    assert_eq!(undo(&mut content), Some(why.clone()));
+    assert_eq!(read(), before);
+    let mut content = loaded_page(&active, &[]);
+    fs::remove_file(&broken).unwrap();
+    content.toggle_package(package, false);
+    assert_eq!(read(), cleared);
+    assert_eq!(undo(&mut content), None);
+    fs::write(&broken, "---\nsplat_id: [\n---\n").unwrap();
+    content.toggle_package(package, false);
+    assert_eq!(content.acts.refusal(), Some(why.as_str()));
+    assert_eq!(read(), before);
+}
+
 #[test]
 fn choices_from_an_old_draft_wait_for_the_dm() {
     let (_temp, active, _, package) = one_package();
@@ -204,7 +255,7 @@ fn choices_from_an_old_draft_wait_for_the_dm() {
         let (claim, _) = drafts.claim::<()>(&editor, Kind::PACKAGE_CHOICES);
         claim.update(&mut drafts, &work);
         drafts.restart();
-        let mut content = loaded_page(&active);
+        let mut content = loaded_page(&active, &[]);
         content.recover(&mut drafts);
         (drafts, content)
     };
@@ -223,8 +274,64 @@ fn choices_from_an_old_draft_wait_for_the_dm() {
     assert!(content.old_draft().is_some() && !drafts.is_empty());
     content.use_old_draft();
     content.recover(&mut drafts);
-    assert_eq!(read(), before.replace("- [x]", "- [ ]"));
+    let cleared = before.replace("- [x]", "- [ ]");
+    assert_eq!(read(), cleared);
     assert!(drafts.is_empty() && content.old_draft().is_none());
+
+    // One package is not here now. Its choice waits in the draft, and comes back with its folder.
+    fs::write(&file, &before).unwrap();
+    let folders = tempfile::tempdir().unwrap();
+    let folder = folders.path().join("marches");
+    fs::create_dir(&folder).unwrap();
+    let text = crate::library::note_text("Marches", "package", Some("marches"));
+    fs::write(folder.join("Package.md"), text).unwrap();
+    let marches = crate::library::local_module(&folder).unwrap();
+    let away = folders.path().join("away");
+    fs::rename(&folder, &away).unwrap();
+    let modules = [marches.clone()];
+    let all = vec![PackageSelection::all(None, package)];
+    let theirs = PackageSelection::all(Some("Marches".into()), marches.id);
+    let (mut drafts, mut content) = draft((all, vec![theirs], BTreeMap::new()));
+    let (words, usable) = content.old_draft().unwrap();
+    assert!(usable && words.contains("Marches waits until"), "{words}");
+    content.use_old_draft();
+    content.recover(&mut drafts);
+    assert_eq!(read(), cleared);
+    let (words, usable) = content.old_draft().unwrap();
+    assert!(!usable && words.contains("Marches waits until"), "{words}");
+    drafts.restart();
+    let mut content = loaded_page(&active, &modules);
+    content.recover(&mut drafts);
+    assert!(!content.old_draft().unwrap().1 && !drafts.is_empty());
+    fs::rename(&away, &folder).unwrap();
+    read_files(&mut content, &active, &modules);
+    let (words, usable) = content.old_draft().unwrap();
+    assert!(usable && !words.contains("waits"), "{words}");
+
+    // The DM chose something else after the draft. Splat says so before it replaces the choice.
+    content.module = Some(package);
+    let id = content.found().ids[0];
+    content.toggle_entry(package, id, true);
+    let newer = read();
+    assert_ne!(newer, cleared);
+    content.use_old_draft();
+    content.recover(&mut drafts);
+    assert!(read().contains(&format!("^{}", marches.id)));
+    assert!(drafts.is_empty() && content.old_draft().is_none());
+    fs::write(&file, &newer).unwrap();
+    let all = vec![PackageSelection::all(None, package)];
+    let (_, mut content) = draft((all, Vec::new(), BTreeMap::new()));
+    let (words, usable) = content.old_draft().unwrap();
+    assert!(
+        usable && words.contains("changed in Campaign.md since then"),
+        "{words}"
+    );
+    assert_eq!(read(), newer);
+    // The words are about the file as it is now.
+    fs::write(&file, &before).unwrap();
+    read_files(&mut content, &active, &[]);
+    let (words, _) = content.old_draft().unwrap();
+    assert!(!words.contains("since then"), "{words}");
 }
 
 #[cfg(feature = "test-support")]

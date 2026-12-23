@@ -122,6 +122,21 @@ fn expect_mixed_package(shell: &mut Shell) {
     assert_eq!(choice["toggled"], "Mixed");
 }
 
+/// Each entry of the open package that no other entry needs, and its box. The list keeps its
+/// search and kind.
+fn free_boxes(shell: &mut Shell) -> std::collections::BTreeMap<uuid::Uuid, bool> {
+    shell.update_app(|app| {
+        let page = &mut app.campaign_content;
+        let (search, kind) = (std::mem::take(&mut page.search), page.kind);
+        page.kind = Default::default();
+        let ids = page.found().ids.clone();
+        (page.search, page.kind) = (search, kind);
+        let rows = ids.iter().map(|id| (*id, page.entry_row(*id).unwrap()));
+        let free = rows.filter(|(_, row)| row.needed.is_none());
+        free.map(|(id, row)| (id, row.checked)).collect()
+    })
+}
+
 #[test]
 fn returning_to_packages_shows_the_open_package() {
     let mut shell = Shell::sized("package-return", Seed::Campaign, 1200., 640.);
@@ -173,7 +188,6 @@ fn packages_save_each_choice_at_once() {
     let cleared = read();
     assert_ne!(cleared, original);
     shell.expect_contains("Cleared “D&D 2024 · SRD");
-    shell.expect_contains("because other entries need them.");
     shell.press("ctrl-z");
     assert_eq!(read(), original);
     shell.press("ctrl-shift-z");
@@ -198,13 +212,22 @@ fn packages_save_each_choice_at_once() {
 
     // A kind or a search: the buttons act on the entries of the list.
     shell.click(&format!("id:content-package-{first}"));
+    shell.click_starting("Creatures ");
+    let found = shell.update_app(|app| app.campaign_content.found().ids.clone());
+    shell.click(&format!("Clear {}", found.len()));
+    let boxes = free_boxes(&mut shell);
+    assert!(boxes.keys().any(|id| found.contains(id)));
+    assert!(boxes.values().any(|checked| *checked));
+    for (id, checked) in boxes {
+        assert_eq!(checked, !found.contains(&id), "{id}: only the creatures go");
+    }
+    shell.press("ctrl-z");
+    assert_eq!(read(), original);
     shell.click_starting("Spells ");
     let spells = shell.update_app(|app| app.campaign_content.found().ids.len());
-    shell.click(&format!(
-        "Clear {}",
-        crate::design::count(spells, "", "").trim()
-    ));
+    shell.click(&format!("Clear {spells}"));
     shell.expect_contains("now uses individual choices, without future additions.");
+    shell.expect_contains("because other entries need them.");
     shell.capture("campaign-content__04-spells-cleared__1200x800");
     let row = rows(&mut shell).remove(0);
     assert!(row.mixed() && row.required > 0);
@@ -270,6 +293,40 @@ fn packages_save_each_choice_at_once() {
     shell.press("shift-f10");
     shell.click(Query::menu("Use Ashen Marches"));
     assert!(rows(&mut shell)[marches].checked);
+
+    // The Undo of one package leaves the later choice of another.
+    let use_first = format!("id:content-use-{first}");
+    let label = rows(&mut shell)[0].name.clone();
+    shell.click(&use_first);
+    shell.click(&format!("id:content-use-{id}"));
+    let cleared = read();
+    shell.click(&use_first);
+    shell.click(&format!("id:content-use-{id}"));
+    assert!(rows(&mut shell)[0].checked && rows(&mut shell)[marches].checked);
+    shell.click_through(&["1 older result", &format!("Undo use {label}")]);
+    let now = rows(&mut shell);
+    assert!(!now[0].chosen && now[marches].checked);
+    assert_ne!(read(), cleared);
+    shell.click("Undo use Ashen Marches");
+    assert_eq!(read(), cleared);
+
+    shell.click("Find an entry in this package");
+    shell.press("ctrl-a backspace");
+    shell.type_in("Find an entry in this package", "Wraith");
+    // The buttons leave the entries that do not match as they are.
+    let before = free_boxes(&mut shell);
+    assert!(before.iter().any(|(id, checked)| *id != ash && !checked));
+    for (button, on) in [("Choose 1", true), ("Clear 1", false)] {
+        shell.click(button);
+        let now = free_boxes(&mut shell);
+        assert_eq!(now[&ash], on, "{button}");
+        for (id, checked) in now.iter().filter(|(id, _)| **id != ash) {
+            assert!(
+                before.get(id).is_none_or(|was| was == checked),
+                "{button}: {id}"
+            );
+        }
+    }
 }
 
 fn run_settings_read(shell: &mut Shell) {
