@@ -1,5 +1,6 @@
 //! The Library page: the list of entries, the reader with its editor, the forms, and the copy
 //! dialog.
+mod acts;
 mod copy;
 mod forms;
 mod header;
@@ -122,7 +123,7 @@ pub(crate) fn link_index(root: &SplatRoot) -> Option<Arc<ContentIndex>> {
 }
 
 const SECTIONS_WIDTH: f32 = 900.;
-/// `This campaign can use` fits on one line of the scope menu.
+/// The sections column at first, and the least that the header leaves the scope menu.
 const SCOPE_WIDTH: Pixels = px(166.0);
 const READER_MIN: f32 = crate::gui::WINDOW_MIN_SIZE.0
     - crate::design::RAIL_WIDTH

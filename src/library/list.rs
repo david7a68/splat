@@ -220,7 +220,7 @@ impl Library {
         self.dirty() || self.disk.is_some()
     }
 
-    fn close_entry(&mut self) {
+    pub(super) fn close_entry(&mut self) {
         self.open = None;
         self.source = false;
         self.draft.clear();
@@ -510,18 +510,6 @@ impl Library {
 
     pub fn note_file(&self, at: usize) -> Option<EntryFile> {
         entry_file(self.note(at)?)
-    }
-
-    pub fn deletable(&self, at: usize) -> bool {
-        self.note(at)
-            .is_some_and(|note| matches!(note.owner, Owner::Campaign(_)) && note.entry.is_some())
-    }
-
-    pub fn delete_row(&mut self, at: usize) {
-        if self.page_locked().is_none() && self.deletable(at) {
-            self.press(at);
-            self.delete_entry();
-        }
     }
 
     pub fn missing_event(&mut self) {

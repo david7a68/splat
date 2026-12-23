@@ -141,7 +141,9 @@ fn coming(rows: &Rows, book: &Book, plan: &Plan<'_>, index: Option<&ContentIndex
                 ComingWhat::Continue(state, saved.target(), encounter)
             }
             [_, _, ..] => {
-                let paths = saved.iter().map(|saved| saved.path.display().to_string());
+                let paths = saved
+                    .iter()
+                    .map(|saved| plan.saved_runs.display_path(&saved.path));
                 ComingWhat::Many(paths.collect())
             }
             _ => return None,

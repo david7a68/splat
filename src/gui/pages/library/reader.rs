@@ -1,5 +1,8 @@
 //! The open entry: its tools, its file, the reader or the editor, and what needs the DM's choice.
-use super::{forms, results};
+use super::{
+    acts::{self, Act, Offer},
+    forms, results,
+};
 use crate::content_workspace::manifest_fault_tone;
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::pages::{
@@ -8,10 +11,7 @@ use crate::gui::pages::{
 };
 use crate::gui::theme::{self, Density, HAIRLINE_WIDTH, L, READER_MEASURE, S, Type, TypeExt, XS};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::library::{
-    self, DiskChange, FileId, Focus, Library, Note, OPEN_NEEDS_ONE_FILE, Owner, Scope,
-    view::NoLinks,
-};
+use crate::library::{self, DiskChange, FileId, Focus, Library, Note, view::NoLinks};
 use crate::lookup::{ContentIndex, NoteFile, card::Destination};
 use crate::markdown_view::LinkTarget;
 use gpui::{
@@ -27,9 +27,6 @@ const MORE: Pixels = px(24. + 8.);
 const READ_ONLY: &str = "Built-in entries are read only. Copy to… makes one you can edit.";
 const WHOLE_PACKAGE: &str =
     "Using the whole package saves this campaign’s choices now and includes future additions.";
-const MAKE_NEEDS_COPY: &str =
-    "Copy it to this campaign first. An NPC note links to a creature the campaign owns.";
-const MAKE_NEEDS_CAMPAIGN: &str = "Open a campaign first. An NPC note belongs to a campaign.";
 
 type Index<'a> = Option<&'a Arc<ContentIndex>>;
 
@@ -73,9 +70,11 @@ pub(super) fn pane(
         .into_any_element()
 }
 
+/// An open menu closes when the file gets another entry.
 fn more_id(library: &Library) -> Option<ElementId> {
-    let file = library.open_note()?.file();
-    Some(named(format!("library-more-{file:?}")))
+    let note = library.open_note()?;
+    let (file, id) = (note.file(), note.entry.as_ref().map(|entry| entry.id));
+    Some(named(format!("library-more-{file:?}-{id:?}")))
 }
 
 pub(crate) fn dismiss_more(root: &SplatRoot, window: &mut Window, cx: &mut gpui::App) {
@@ -87,192 +86,51 @@ pub(crate) fn dismiss_more(root: &SplatRoot, window: &mut Window, cx: &mut gpui:
     }
 }
 
-enum Fight {
-    Start(crate::world::StartFight),
-    Add(crate::world::AddToFight),
-    Draft(Uuid),
-}
-
-/// What the open creature can join, the words of the button, and why it waits.
-fn fight(root: &SplatRoot, draft: bool) -> Option<(Fight, String, Option<String>)> {
-    let app = &root.app;
-    let library = &app.library;
-    app.campaigns.active_id()?;
-    let (at, loaded) = (library.selected()?, library.loaded.as_ref()?);
-    let parsed = library.parsed()?;
-    let entry = parsed.entry.as_ref().ok()?;
-    if entry.kind != "creature"
-        || !loaded.in_scope(at, Scope::Uses)
-        || !loaded.duplicates(at).is_empty()
-    {
-        return None;
-    }
-    let index = app.lookup.index()?;
-    let place = index.position(entry.id)?;
-    if index.entry_file(place) != library.note_file(at) {
-        return None;
-    }
-    let unsaved = (library.dirty() || library.disk.is_some())
-        .then(|| "Save or discard the creature’s changes first.".to_owned());
-    if draft {
-        let builder = library.editable() && app.encounters.builder_open();
-        let (key, name) = app.encounters.library_destination().filter(|_| builder)?;
-        return Some((Fight::Draft(key), format!("Add to {name}"), unsaved));
-    }
-    let fight = crate::world::start_fight(&index.items[place], &index)?;
-    Some(match app.encounters.run() {
-        Some(run) => (
-            Fight::Add(fight.addition(entry.id)?),
-            "Add to fight".into(),
-            unsaved.or_else(|| run.add_to_fight_reason(entry)),
-        ),
-        None => (
-            Fight::Start(fight),
-            "Start fight".into(),
-            unsaved.or_else(|| app.encounters.plan_blocked().map(str::to_owned)),
-        ),
-    })
-}
-
-fn press_fight(root: &mut SplatRoot, draft: bool, id: Uuid) {
-    let library = &root.app.library;
-    let note = library.open_note().and_then(|note| note.entry.as_ref());
-    let Some(entry) = note.filter(|entry| entry.id == id) else {
-        return;
-    };
-    let (name, path) = (entry.name.clone(), entry.path.clone());
-    let Some((fight, _, None)) = fight(root, draft) else {
-        return;
-    };
-    if !matches!(fight, Fight::Start(_))
-        && let Some(why) = root.app.library.add_refused()
-    {
-        return root.app.library.report_error(why);
-    }
-    root.app.library.acts.take_refusal();
-    match fight {
-        Fight::Draft(key) => {
-            super::add_to_draft(root, key, id, &name, &path);
-        }
-        Fight::Start(fight) => root.app.start_fight_with(&fight),
-        Fight::Add(add) => {
-            let Some(index) = root.app.lookup.index() else {
-                return;
-            };
-            if let Some(why) = root.app.add_from_reader(&index, &add) {
-                return root.app.library.report_error(why);
-            }
-            if let Some(run) = root.app.encounters.run_mut() {
-                run.say_added("library");
-            }
-        }
-    }
-}
-
 struct Tool {
     button: AnyElement,
     width: Pixels,
     item: kit::MenuItem,
 }
 
-impl Tool {
-    fn new(
-        button: kit::Button,
-        item: kit::MenuItem,
-        blocked: Option<String>,
-        press: impl Fn(&mut SplatRoot) + Clone + 'static,
-        window: &Window,
-        cx: &mut Context<SplatRoot>,
-    ) -> Self {
-        let button = button.density(Density::Read);
-        let width = button.width(window) + S;
-        let button = button.blocked(blocked.clone());
-        Self {
-            button: button
-                .on_click(kit::clicked(cx, press.clone()))
-                .into_any_element(),
-            width,
-            item: item.blocked(blocked).on_click(kit::clicked(cx, press)),
-        }
+/// A tool for an act on the open entry. The pin is also a source to drag.
+fn tool(
+    root: &SplatRoot,
+    target: &acts::Target,
+    offer: Offer,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> Tool {
+    let (act, target) = (offer.act, target.clone());
+    let press = cx.listener(move |root, _, window, cx| acts::run(root, &target, act, window, cx));
+    let press = std::rc::Rc::new(press);
+    let click = std::rc::Rc::clone(&press);
+    let item = kit::MenuItem::new(offer.label.clone())
+        .accessible_name(offer.name.clone())
+        .blocked(offer.blocked.clone())
+        .on_click(move |event, window, cx| click(event, window, cx));
+    let item = offer.icon.into_iter().fold(item, kit::MenuItem::icon);
+    let id = named(format!("library-act-{act:?}"));
+    let button = kit::Button::quiet(id, offer.label).density(Density::Read);
+    let button = offer.icon.into_iter().fold(button, kit::Button::icon);
+    let width = button.width(window) + S;
+    let button = button.name(offer.name).blocked(offer.blocked.clone());
+    let pin = root
+        .app
+        .library
+        .open_note()
+        .and_then(|note| note.entry.as_ref());
+    let pin = pin.filter(|_| act == Act::Pin);
+    let pin = pin
+        .and_then(|entry| placement::pin_button(root, entry.id, offer.blocked, "library-pin", cx));
+    let button = pin.unwrap_or_else(|| {
+        let button = button.on_click(move |event, window, cx| press(event, window, cx));
+        button.into_any_element()
+    });
+    Tool {
+        button,
+        width,
+        item,
     }
-}
-
-fn open_id(root: &SplatRoot) -> Option<Uuid> {
-    let note = root.app.library.open_note()?;
-    note.entry.as_ref().map(|entry| entry.id)
-}
-
-fn open_in_world(root: &mut SplatRoot) {
-    if let Some(id) = open_id(root) {
-        root.app.show_in_world(id);
-    }
-}
-
-fn open_in_encounters(root: &mut SplatRoot) {
-    if let Some(id) = open_id(root)
-        && let Err(why) = root.app.edit_encounter(id, None)
-    {
-        root.app.library.report_error(why);
-    }
-}
-
-type Act = (&'static str, fn(&mut SplatRoot), Option<&'static str>);
-
-const DELETE: &str = "Delete entry";
-
-/// The acts on the open entry, and why one waits.
-fn acts(root: &SplatRoot) -> Vec<Act> {
-    let (library, campaigns) = (&root.app.library, &root.app.campaigns);
-    let (Some(at), Some(loaded)) = (library.selected(), &library.loaded) else {
-        return Vec::new();
-    };
-    let note = &loaded.notes[at];
-    let held = library.page_locked();
-    let one_file = (!loaded.duplicates(at).is_empty()).then_some(OPEN_NEEDS_ONE_FILE);
-    let mut acts: Vec<Act> = Vec::new();
-    let Some(entry) = &note.entry else {
-        return acts;
-    };
-    let kind = entry.kind.as_str();
-    let campaign = matches!(note.owner, Owner::Campaign(_));
-    if campaign && kind == "world" {
-        acts.push(("Open in World", open_in_world, one_file.or(held)));
-    } else if campaign && kind == "encounter" {
-        acts.push(("Open in Encounters", open_in_encounters, one_file.or(held)));
-    }
-    if !["package", "campaign", "reference"].contains(&kind) {
-        let nowhere = campaigns.modules().is_empty() && campaigns.all().is_empty();
-        let nowhere = nowhere.then_some("Add a campaign or a package to copy entries into.");
-        let copy: fn(&mut SplatRoot) = |root| root.app.library.copy_open();
-        acts.push(("Copy to…", copy, nowhere.or(held)));
-    }
-    if kind == "creature" {
-        let waits = match campaigns.active_id() {
-            _ if campaign => None,
-            None => Some(MAKE_NEEDS_CAMPAIGN),
-            Some(_) => Some(MAKE_NEEDS_COPY),
-        };
-        let make: fn(&mut SplatRoot) = |root| {
-            let index = root.app.lookup.index();
-            root.app.library.make_npc_note(index.as_deref());
-        };
-        acts.push(("Make NPC note", make, waits.or(held)));
-    }
-    if let Some(label) = library.choose_label(campaigns) {
-        let choose: fn(&mut SplatRoot) = |root| root.app.library.choose_open(&root.app.campaigns);
-        acts.push((label, choose, held));
-    }
-    if kind == "creature" {
-        let peek: fn(&mut SplatRoot) = |root| root.app.library.peek_open();
-        acts.push(("Open in Lookup", peek, one_file));
-        if campaigns.active_id().is_none() {
-            acts.sort_by_key(|(.., waits)| waits.is_some());
-        }
-    }
-    if campaign {
-        acts.push((DELETE, |root| root.app.library.delete_entry(), held));
-    }
-    acts
 }
 
 fn modes(library: &Library, cx: &mut Context<SplatRoot>) -> (kit::Segmented, [&'static str; 2]) {
@@ -297,55 +155,21 @@ fn toolbar(
 ) -> impl IntoElement {
     let library = &root.app.library;
     let unread = library.open_note().is_some_and(|note| note.fault.is_some());
-    let entry = library.open_note().and_then(|note| note.entry.as_ref());
-    let id = entry.map(|entry| entry.id);
     let mut tools = Vec::new();
-    for draft in [true, false] {
-        let Some(((fight, label, blocked), id)) = fight(root, draft).zip(id) else {
-            continue;
-        };
-        let entry = library.open_name().unwrap_or_default();
-        let (element, icon, name) = match fight {
-            Fight::Draft(_) => ("library-add-draft", icons::ADD, label.clone()),
-            Fight::Start(_) => (
-                "library-fight",
-                icons::RUN,
-                format!("Start a fight with {entry}"),
-            ),
-            Fight::Add(_) => (
-                "library-fight",
-                icons::ADD,
-                format!("Add {entry} to the fight"),
-            ),
-        };
-        let button = kit::Button::quiet(element, label.clone()).icon(icon);
-        let item = kit::MenuItem::new(label).icon(icon);
-        let press = move |root: &mut SplatRoot| press_fight(root, draft, id);
-        tools.push(Tool::new(
-            button.name(name.clone()),
-            item.accessible_name(name),
-            blocked,
-            press,
-            window,
-            cx,
-        ));
-    }
-    let pin = id.and_then(|id| placement::pin_controls(root, id, "library-pin", cx));
-    tools.extend(pin.map(|(button, item)| Tool {
-        button,
-        width: placement::pin_width(window) + S,
-        item,
-    }));
     let mut last = Vec::new();
-    for (label, act, blocked) in acts(root) {
-        let button = kit::Button::quiet(named(format!("library-act-{label}")), label);
-        let item = kit::MenuItem::new(label);
-        let blocked = blocked.map(str::to_owned);
-        if label == DELETE {
-            let press = kit::clicked(cx, act);
-            last.push(item.removal().blocked(blocked).on_click(press));
-        } else {
-            tools.push(Tool::new(button, item, blocked, act, window, cx));
+    if let (Some(at), Some(note)) = (library.selected(), library.open_note()) {
+        let target = acts::target(note);
+        for offer in acts::offers(root, at) {
+            let act = offer.act;
+            // `Read` and `Edit Markdown` stand before the tools.
+            if act == Act::Edit {
+                continue;
+            }
+            let tool = tool(root, &target, offer, window, cx);
+            match act {
+                Act::Delete => last.push(tool.item.removal()),
+                _ => tools.push(tool),
+            }
         }
     }
     let (mode, labels) = modes(&root.app.library, cx);
@@ -381,14 +205,14 @@ fn toolbar(
     } else {
         line = line.child(div().w(reserved).child(mode));
     }
-    for tool in tools {
-        if tool.width <= room {
-            room -= tool.width;
-            line = line.child(tool.button);
-        } else {
-            items.push(tool.item);
-        }
-    }
+    // The first tool that does not fit takes the later ones with it, so that the order stays.
+    let fits = tools.iter().take_while(|tool| {
+        room -= tool.width;
+        room >= px(0.)
+    });
+    let rest = tools.split_off(fits.count());
+    line = line.children(tools.into_iter().map(|tool| tool.button));
+    items.extend(rest.into_iter().map(|tool| tool.item));
     items.extend(last);
     let id = more_id(&root.app.library).filter(|_| !items.is_empty());
     line.children(id.map(|id| {
@@ -625,7 +449,9 @@ fn head(
             .into_any_element()
     };
     let library = &root.app.library;
-    let whole = library.about_open() && library.choose_label(&root.app.campaigns).is_some();
+    let about = library.selected().filter(|_| library.about_open());
+    let whole = about.and_then(|at| library.choose_label(at, &root.app.campaigns));
+    let whole = whole.is_some();
     let save = library.editing().then(|| {
         let bar = kit::SaveBar::new("library", "Save entry", &library.save_state())
             .local_draft()

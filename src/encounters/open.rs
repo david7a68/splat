@@ -166,15 +166,15 @@ impl Open {
         draft.chain(self.group.iter_mut().map(|doc| (doc.key, doc.lists())))
     }
 
-    pub(super) fn dirty(&self) -> bool {
-        self.draft.as_ref().is_some_and(Encounter::dirty)
+    pub(super) fn dirty(&self, snapshot: Option<&Snapshot>) -> bool {
+        self.draft.as_ref().is_some_and(|d| d.dirty(snapshot))
             || self.group.as_ref().is_some_and(Doc::dirty)
     }
 
     /// A new form can be saved explicitly, but opening it is not an edit.
     pub fn kept(&self) -> bool {
-        self.draft.as_ref().is_some_and(Encounter::edited)
-            || self.group.as_ref().is_some_and(Doc::edited)
+        self.draft.as_ref().is_some_and(|d| d.edited(None))
+            || self.group.as_ref().is_some_and(|g| g.edited(None))
             || self.creature.as_ref().is_some_and(CreatureDraft::dirty)
     }
 
@@ -643,7 +643,7 @@ impl Encounters {
         for id in self.open.dirty_notes() {
             self.acts.changed(format!("reload:{id}"));
         }
-        let open = self.open.object().filter(|_| self.open.dirty());
+        let open = self.open.object().filter(|_| self.open.dirty(None));
         let creature = self.open.creature.as_ref().filter(|form| form.dirty());
         let creature = creature.map(CreatureDraft::object);
         for object in open.into_iter().chain(creature) {

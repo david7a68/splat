@@ -186,7 +186,7 @@ impl Encounter {
     }
 
     pub(super) fn own_fault(&self, snapshot: &Snapshot) -> Result<(), Fault> {
-        if let Some(fault) = self.unfinished(snapshot) {
+        if let Some(fault) = self.unfinished(snapshot, self.more.combat_sync) {
             return Err(fault);
         }
         if let Some(words) = unread_roster(self.entry()?, &snapshot.known_names) {
@@ -247,20 +247,11 @@ impl Encounter {
                     ": side {side} is not a side of this encounter."
                 )));
             }
-            for (field, words) in [("hp", "HP"), ("temporary_hp", "Temporary HP")] {
-                if row.initial.get(field).is_some_and(|v| v.as_u64().is_none()) {
-                    return Err(at(format!(
-                        ": its starting {words} must be a whole number, 0 or more."
-                    )));
-                }
-            }
-            let hp = row.initial.get("hp").and_then(Value::as_i64);
-            if let (Some(hp), Some(max), true) = (hp, resolved.max_hp, overrides.max_hp.is_some())
-                && hp > max
+            if let Some(initial) = snapshot.starting(row, self.more.combat_sync)
+                && let Some(problem) =
+                    starting_fault(initial, overrides.max_hp.and(resolved.max_hp))
             {
-                return Err(at(format!(
-                    ": starting HP {hp} is above the changed maximum of {max}."
-                )));
+                return Err(named(problem));
             }
         }
         Ok(())
@@ -378,7 +369,7 @@ impl Doc<Team> {
             .owner()
             .filter(|id| Some(*id) != saving && snapshot.templates.first_with_id(*id).is_none());
         let own = [
-            self.unfinished(snapshot),
+            self.unfinished(snapshot, false),
             name.is_empty()
                 .then(|| Fault::missing("Enter a group name.", At::Note)),
             taken(&snapshot.group_names)
@@ -421,13 +412,26 @@ impl Doc<Team> {
     }
 }
 
+pub(super) fn starting_fault(initial: &Mapping, changed_max: Option<i64>) -> Option<String> {
+    for (field, words) in [("hp", "HP"), ("temporary_hp", "Temporary HP")] {
+        if initial.get(field).is_some_and(|v| v.as_u64().is_none()) {
+            return Some(format!(
+                "its starting {words} must be a whole number, 0 or more."
+            ));
+        }
+    }
+    let hp = initial.get("hp")?.as_i64()?;
+    let max = changed_max?;
+    (hp > max).then(|| format!("starting HP {hp} is above the changed maximum of {max}."))
+}
+
 impl<M: Kind> Doc<M> {
     /// Words that would be left out of the note, also when checking a recovered draft.
-    pub(super) fn unfinished(&self, snapshot: &Snapshot) -> Option<Fault> {
+    pub(super) fn unfinished(&self, snapshot: &Snapshot, sync: bool) -> Option<Fault> {
         if self.loot_owned && self.notes_have_loot() {
             return Some("Read-aloud and notes has a Loot heading. Put those lines in the Loot list, or rename the heading.".to_owned().into());
         }
-        let (key, field) = self.half_typed()?.rsplit_once(':')?;
+        let (key, field) = self.half_typed(sync.then_some(snapshot))?;
         let what: Cow<str> = match field {
             line if line.starts_with("loot line ") => {
                 "Finish or remove the loot line first.".into()

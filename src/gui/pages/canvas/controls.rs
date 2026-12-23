@@ -640,7 +640,7 @@ pub(super) fn render(
     });
     let remove = kit::clicked(cx, move |root: &mut SplatRoot| {
         if super::at_revision(root, revision) {
-            root.pages.canvas.error = root.pages.canvas.remove_board().err();
+            root.pages.canvas.change(|board| board.remove());
         }
     });
     let removal = kit::MenuItem::new("Remove canvas").detail("Keep all World notes");

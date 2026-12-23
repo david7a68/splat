@@ -77,6 +77,8 @@ pub struct NoteState {
     prose: Type,
     pub(super) words: SharedString,
     pub(super) reveal: Option<Reveal>,
+    /// The text ends a page that this column scrolls (`NoteEditor::above`).
+    pub(super) page: Option<super::page::Page>,
     pub(super) edits: Vec<Edit>,
     pub(super) host: Host,
     pub(super) cache: Option<BodyRevision>,
@@ -104,7 +106,7 @@ pub struct NoteState {
     pub(super) folded: super::folds::Kept,
     pub(super) escape_armed: bool,
     fitted: Option<Type>,
-    refit: bool,
+    pub(super) refit: bool,
     _subscriptions: [Subscription; 5],
 }
 
@@ -217,6 +219,7 @@ impl NoteState {
             prose: Type::Prose,
             words: SharedString::default(),
             reveal: None,
+            page: None,
             edits: Vec::new(),
             host: Host::default(),
             cache: None,
@@ -383,7 +386,7 @@ impl NoteState {
         self.input.read(cx).range_to_bounds(&(at..at))
     }
 
-    fn top_of(&self, at: usize, cx: &App) -> Option<Pixels> {
+    pub(super) fn top_of(&self, at: usize, cx: &App) -> Option<Pixels> {
         let open = self.bounds_at(at, cx).map(|line| line.top());
         open.or_else(|| self.probe.row_top(at))
     }
@@ -400,6 +403,17 @@ impl NoteState {
             Some(Reveal::Nearest) => return self.reveal,
             None => {}
         }
+        let line = self.line_in_view(kept, cx);
+        line.map(|(at, top)| Reveal::Keep(at, top))
+    }
+
+    /// The first line in view that `kept` leaves whole: where it is then, and how far it is below
+    /// the column's top. A note at its top has none.
+    pub(super) fn line_in_view(
+        &self,
+        kept: impl Fn(Range<usize>) -> Range<usize>,
+        cx: &App,
+    ) -> Option<(usize, Pixels)> {
         let (column, source) = (self.scroll.bounds(), self.model.source());
         let (input, open) = (self.input.read(cx), self.open_heights(cx));
         if self.origin.y >= column.top() {
@@ -418,7 +432,7 @@ impl NoteState {
             let line = start..source[at..].find('\n').map_or(source.len(), |end| at + end);
             let top = self.top_of(start, cx)? - column.top();
             let now = kept(line.clone());
-            (!line.is_empty() && now.len() == line.len()).then_some(Reveal::Keep(now.start, top))
+            (!line.is_empty() && now.len() == line.len()).then_some((now.start, top))
         })
     }
 
@@ -432,32 +446,6 @@ impl NoteState {
         self.caret_line(cx).filter(|caret| {
             !self.selecting() && caret.bottom() > column.top() && caret.top() < column.bottom()
         })
-    }
-
-    /// After a paint, brings the caret into the column's view. `true`: the column moved.
-    pub(super) fn after_paint(&mut self, cx: &App) -> bool {
-        let reveal = self.reveal.take().unwrap_or(Reveal::Nearest);
-        if self.refit {
-            self.reveal = Some(reveal);
-        }
-        let (column, offset) = (self.scroll.bounds(), self.scroll.offset());
-        let line = Type::Prose.line_px();
-        let caret = self.caret_line(cx).filter(|_| !self.model.holding());
-        let caret = caret.map(|caret| (caret.top() - line, caret.bottom() + line));
-        let y = match (reveal, caret) {
-            (Reveal::Keep(at, top), _) => match self.top_of(at, cx) {
-                Some(now) => offset.y + column.top() + top - now,
-                None => return false,
-            },
-            (_, Some((top, _))) if top < column.top() => offset.y + column.top() - top,
-            (_, Some((_, bottom))) if bottom > column.bottom() => {
-                offset.y - (bottom - column.bottom())
-            }
-            _ => return false,
-        };
-        let y = y.clamp(-self.scroll.max_offset().y, px(0.));
-        self.scroll.set_offset(point(offset.x, y));
-        y != offset.y
     }
 
     /// The words beside the caret, and where they go in the editor's content.
@@ -853,6 +841,9 @@ impl Ed<'_, '_> {
         if let Some(scroll) = &given.scroll {
             self.scroll = scroll.clone();
         }
+        let page = given.above.is_some();
+        self.page = page.then(|| self.page.take().unwrap_or_default());
+        self.s.page_scrolled(self.window, self.cx);
         if !self.cx.has_active_drag() {
             self.held_drop = None;
         }

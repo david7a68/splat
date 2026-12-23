@@ -475,7 +475,7 @@ fn composition(root: &SplatRoot, lines: &[RowLine], cost: Option<Div>) -> Div {
     let others = || lines.iter().filter(|line| !line.party);
     let page = &root.app.encounters;
     let enemies = others().all(|line| {
-        let side = page.row(&line.key).map(|row| row.side.as_str());
+        let side = page.row(&line.key).map(|row| row.side_now(""));
         side.is_none_or(|side| side == "enemies")
     });
     let label = if enemies {
@@ -540,7 +540,7 @@ fn roster(
         Layout::Beside(writing) => {
             let notes = section_title("Read-aloud and notes");
             let title = writing
-                .columns(notes, div().child(title))
+                .columns(div().child(notes), div().child(title))
                 .pr(SCROLL_BAR_WIDTH);
             pinned = Some(title.into_any_element());
         }

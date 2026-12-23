@@ -126,10 +126,10 @@ impl Encounter {
             }
         }
         let act = write(campaign, &self.path, changes)?;
-        self.is_saved(text);
+        self.is_saved(text, snapshot);
         for group in &mut self.groups {
             if let Some(text) = texts.remove(&group.id) {
-                group.is_saved(text);
+                group.is_saved(text, snapshot);
             }
         }
         self.deleted.clear();
@@ -267,7 +267,7 @@ impl Encounters {
             &group.path,
             vec![group.change(&campaign, Some(&text))?],
         )?;
-        group.is_saved(text);
+        group.is_saved(text, snapshot);
         // Only the next campaign read puts the saved group on the list.
         self.reading.want();
         let (id, name) = (group.id, group.title().to_owned());

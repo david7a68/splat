@@ -125,14 +125,25 @@ impl Encounters {
         })
     }
 
-    /// The sides that the open encounter names.
-    pub fn sides(&self) -> impl Iterator<Item = &str> {
-        let sides = self
+    /// The encounter has first say, then the groups in the order they will join.
+    pub fn sides(&self) -> Sides {
+        let mut choices = self
             .open
             .draft
-            .iter()
-            .flat_map(|draft| draft.more.sides.keys());
-        sides.filter_map(Value::as_str)
+            .as_ref()
+            .map(|draft| Sides::from_encounter(&draft.more.sides))
+            .unwrap_or_default();
+        for group in self.all_groups() {
+            let members = group
+                .rows
+                .iter()
+                .filter_map(|row| row.overrides.get("side")?.as_str());
+            let declared = group.more.sides.names();
+            for name in declared.chain(members).chain([group.more.side.as_str()]) {
+                choices.admit(name, &group.more.sides);
+            }
+        }
+        choices
     }
 
     /// `None` when the row's sheet decides its HP.
@@ -140,11 +151,7 @@ impl Encounters {
         let (snapshot, draft) = (self.snapshot.as_ref()?, self.open.draft.as_ref()?);
         let row = draft.row(key)?;
         let entry = row.entry(&snapshot.catalogue)?;
-        let synced = snapshot.creature(entry.id).is_some_and(|c| c.synced());
-        let linked = self.active.as_ref()?.dndbeyond_campaign_id.is_some();
-        if linked && draft.more.combat_sync && synced {
-            return None;
-        }
+        let saved = snapshot.starting(row, draft.more.combat_sync)?;
         let initial = |field: &str| entry.fields.get("splat_initial")?.get(field)?.as_i64();
         let changes = Overrides::parse(&row.overrides).ok()?;
         let hp = if self.typed(key, "max_hp").is_some() {
@@ -154,7 +161,7 @@ impl Encounters {
         } else {
             initial("hp").or_else(|| entry.stat("max_hp").filter(|max| *max > 0))
         };
-        let value = |field: &str| row.initial.get(field).and_then(Value::as_i64);
+        let value = |field: &str| saved.get(field).and_then(Value::as_i64);
         let starting = |field, label, usual| Starting {
             field,
             label,

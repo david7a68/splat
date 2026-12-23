@@ -625,6 +625,107 @@ fn the_global_keys_open_and_close_panels() {
     }));
 }
 
+/// A side panel makes a list narrower. The first row keeps its place, and so does the DM's eye.
+#[test]
+fn a_side_panel_moves_no_list() {
+    use crate::library::{Scope, Section};
+    use crate::world::page::Layout;
+    use splat_content::content::creature_filter::{Facet, Filter};
+    let first = |shell: &mut Shell, id: &str| {
+        let mut top = px(f32::MAX);
+        shell.settle();
+        kit::probe::for_each_target(|name, bounds| {
+            if name.starts_with(id) {
+                top = top.min(bounds.top());
+            }
+        });
+        assert!(top < px(f32::MAX), "no row with {id}");
+        top
+    };
+    let filter = |facet: Facet, value: &str| {
+        let mut filter = Filter::default();
+        filter.toggle(facet, value);
+        filter
+    };
+    let rows = super::harness::layouts("gpui-list", Seed::Campaign, |shell| {
+        let hill = shell.world_entry("Locations/Bell Hill.md", "location", "");
+        for name in ["Aldith", "Borin", "Corvane"] {
+            let fields = "splat_type: npc\nsplat_in: '[[Bell Hill]]'";
+            shell.flat_note(&format!("NPCs/{name}.md"), fields, "Guards the pier.\n");
+        }
+        shell.flat_note("Bells.md", "splat_type: storyline", "Who rings them?\n");
+        shell.reload_index(Some(hill));
+        shell.show_page(Page::World);
+        shell.update_and_notify(|root| root.app.world_page.press_note(hill));
+        let moves = |shell: &mut Shell, id: &str, state: &str| {
+            let alone = first(shell, id);
+            let slug = state.to_lowercase().replace(' ', "-");
+            shell.capture_layout(&format!("gpui-list-{slug}-alone"));
+            shell.press("ctrl-k");
+            assert!(shell.lookup_open());
+            let beside = first(shell, id);
+            shell.capture_layout(&format!("gpui-list-{slug}-beside"));
+            shell.press("escape");
+            assert!(!shell.lookup_open());
+            let after = first(shell, id);
+            let stays = beside == alone && after == alone;
+            (!stays).then(|| format!("{state}: {alone}, beside Lookup {beside}, then {after}"))
+        };
+        let mut moved = Vec::new();
+        for (state, layout, words, part) in [
+            ("World places", Layout::Places, "", Filter::default()),
+            ("World search", Layout::Types, "Aldith", Filter::default()),
+            (
+                "World filter",
+                Layout::Places,
+                "",
+                filter(Facet::WorldType, "NPC"),
+            ),
+            ("World stories", Layout::Storylines, "", Filter::default()),
+            (
+                "World directory",
+                Layout::Directory(None),
+                "",
+                Filter::default(),
+            ),
+        ] {
+            shell.update_and_notify(|root| {
+                root.app.world_page.show_list(layout);
+                root.app.world_page.at.search = words.into();
+                root.app.world_page.set_filter(part.clone());
+            });
+            moved.extend(moves(shell, "id:world-note-", state));
+        }
+        shell.show_page(Page::Library);
+        let package = shell.read_app(|app| app.campaigns.modules()[0].id);
+        for (state, scope, section, words) in [
+            ("Library all kinds", Scope::Uses, Section::All, ""),
+            ("Library creatures", Scope::Uses, Section::Creatures, ""),
+            ("Library rules", Scope::Uses, Section::Rules, ""),
+            ("Library package", Scope::Package(package), Section::All, ""),
+            ("Library search", Scope::Uses, Section::Items, "dragon"),
+            ("Library close names", Scope::Uses, Section::All, "goblni"),
+        ] {
+            shell.update_and_notify(|root| {
+                root.app.library.choose_scope(scope);
+                root.app.library.choose_section(section);
+                root.app.library.set_search(words);
+            });
+            moved.extend(moves(shell, "id:library-row-", state));
+        }
+        shell.update_and_notify(|root| {
+            root.app.library.set_search("");
+            root.app.library.choose_section(Section::Creatures);
+            root.app.library.set_filter(filter(Facet::Challenge, "5"));
+        });
+        moved.extend(moves(shell, "id:library-row-", "Library filter"));
+        assert_eq!(moved, Vec::<String>::new());
+        shell.click("Remove filter Challenge: 5");
+        shell.whole_rows("library-row-")
+    });
+    assert!(rows.narrow > rows.minimum && rows.tall > rows.desktop);
+}
+
 /// One line, at one place and of one height, on each page and beside a side panel.
 #[test]
 fn the_pages_share_one_header() {
@@ -655,11 +756,16 @@ fn the_pages_share_one_header() {
                 (Page::Timeline, "Nothing on the timeline yet"),
                 (Page::Settings, "Campaigns"),
                 (Page::World, "No world notes yet"),
-                (Page::Library, "id:library-scope"),
+                (Page::Library, "id:library-search"),
                 (Page::Campaign, "No changes"),
             ] {
                 shell.show_page(page);
                 header(shell, page.name(), first);
+                if page == Page::Library {
+                    let line = shell.expect_unclipped("Page header");
+                    let scope = shell.expect_unclipped("id:library-scope");
+                    assert!(line.contains(&scope.origin) && line.contains(&scope.bottom_right()));
+                }
                 if lookup {
                     let slug = page.name().to_lowercase();
                     shell.capture_layout(&format!("gpui-header-{slug}"));

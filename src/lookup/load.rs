@@ -212,7 +212,7 @@ impl ContentIndex {
             .entries
             .values()
             .chain(catalogue.duplicate_world())
-            .filter(|e| in_index(&e.entry))
+            .filter(|e| is_content(&e.entry))
             .map(|e| {
                 let mut entry = e.entry.clone();
                 let duplicate = claimed.contains_key(&entry.id);
@@ -431,6 +431,21 @@ impl ContentIndex {
                 Self::load_after(&self.modules, self.campaign.as_ref(), Some(self)).map(Arc::new)
             }
         }
+    }
+
+    /// The index as it is once this file is at `path` with this name: where a link leads then.
+    pub(crate) fn after_move(&self, at: usize, path: &str, name: &str) -> Self {
+        let mut item = Item::clone(&self.items[at]);
+        if item.entry.id == world::note_id(&item.entry.path) {
+            item.entry.id = world::note_id(path);
+        }
+        path.clone_into(&mut item.entry.path);
+        name.clone_into(&mut item.entry.name);
+        item.lower = name.to_lowercase();
+        let mut next = self.clone();
+        next.items[at] = Arc::new(item);
+        next.tables = Arc::new(Tables::of(&next));
+        next
     }
 
     fn moved_files(&self) -> Vec<PathBuf> {

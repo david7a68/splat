@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::encounter_run::{
-    Participant as Fighter, Phase, PlannedGroups, Run, RunFolderFault, RunTarget, SETUP_HEADING,
-    SavedRunInfo,
+    CarryHp, Participant as Fighter, Phase, PlannedGroups, Run, RunFolderFault, RunTarget,
+    SETUP_HEADING, SavedRunInfo,
 };
 use snapshot::Again;
 use splat::content::list_formats;
@@ -34,7 +34,7 @@ enum Fight {
 struct Participants {
     folder: PathBuf,
     rows: Vec<(Fighter, u64)>,
-    automatic_hp: Vec<usize>,
+    automatic_hp: Vec<(usize, CarryHp)>,
 }
 
 const EMPTY: &str = "Add participants first.";
@@ -373,7 +373,7 @@ impl Encounters {
     /// owns its roster. A paused fight owns its participants independently of the note.
     pub fn fight_blocked(&self, id: Uuid, resume: Option<&RunTarget>) -> Option<String> {
         if let Some(target) = resume {
-            return self.resume_blocked(target);
+            return self.resume_blocked(target, false);
         }
         if let Some(editor) = self.editor(id).filter(|open| open.draft.is_some()) {
             return self.new_fight(editor).err();
@@ -398,7 +398,7 @@ impl Encounters {
             .or_else(|| template.start_blocked().map(str::to_owned))
     }
 
-    pub(super) fn resume_blocked(&self, target: &RunTarget) -> Option<String> {
+    pub(super) fn resume_blocked(&self, target: &RunTarget, file_named: bool) -> Option<String> {
         if let Some(reason) = self.plan_blocked() {
             return Some(reason.into());
         }
@@ -406,6 +406,9 @@ impl Encounters {
         let id = target.id?;
         if runs.unique(id).is_some() {
             return None;
+        }
+        if file_named && runs.duplicate_on_disk(id) {
+            return Some(splat_session_records::encounter_run::KEEP_ONE_SAVE.to_owned());
         }
         let directory = self.run_directory(self.active.as_ref()?)?;
         runs.resolve(&directory, id).err().map(|why| why.message())
@@ -425,7 +428,7 @@ impl Encounters {
         if editor.creature.as_ref().is_some_and(CreatureDraft::dirty) {
             return Err(BLOCKED_BY_CREATURE.into());
         }
-        if !new && !draft.dirty() {
+        if !new && !draft.dirty(self.snapshot.as_ref()) {
             return Ok(());
         }
         let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
@@ -448,13 +451,20 @@ impl Encounters {
         let mut automatic_hp = Vec::new();
         for (index, row) in draft.rows.iter().enumerate() {
             let named = |words| format!("Row {} ({}): {words}", index + 1, row.name(snapshot));
-            let fighter = snapshot
-                .fighter(row, draft.more.combat_sync)
-                .map_err(named)?;
+            let none = Mapping::new();
+            let initial = snapshot
+                .starting(row, draft.more.combat_sync)
+                .unwrap_or(&none);
+            let fighter = snapshot.fighter(row, initial).map_err(named)?;
             let count = row.number();
             let end = placed + usize::try_from(count.max(1)).unwrap_or(1);
-            if !row.initial.contains_key("hp") && crate::encounter_run::is_player(&fighter) {
-                automatic_hp.extend(placed..end);
+            if !initial.contains_key("hp") && crate::encounter_run::is_player(&fighter) {
+                let take = if initial.contains_key("temporary_hp") {
+                    CarryHp::HpOnly
+                } else {
+                    CarryHp::Both
+                };
+                automatic_hp.extend((placed..end).map(|index| (index, take)));
             }
             placed = end;
             rows.push((fighter, count));
@@ -507,13 +517,13 @@ impl Encounters {
                     return Ok(Fight::Return);
                 }
                 let target = run.target();
-                self.resume_blocked(&target)
+                self.resume_blocked(&target, false)
                     .map_or(Ok(Fight::Resume(target)), Err)
             }),
         };
         let follows = run.is_some_and(|run| run.source == draft.id);
         Some(Start {
-            word: if draft.dirty() { saving } else { plain },
+            word: if draft.dirty(self.snapshot.as_ref()) { saving } else { plain },
             fight,
             reserve: saving,
             hint,
@@ -729,6 +739,12 @@ impl Encounters {
         ))
     }
 
+    /// Why the open encounter or group cannot take a creature of the Library.
+    pub fn cannot_add_from_library(&self, id: Uuid) -> Option<String> {
+        let creature = self.snapshot.as_ref()?.creature(id)?;
+        self.cannot_add(self.adding()?, creature)
+    }
+
     /// Add a creature that the Library just made. The result's id is for its Undo there.
     pub fn add_copy_to_draft(&mut self, id: Uuid, name: &str) -> Option<design::ResultOrder> {
         self.add_new(self.adding()?, id, name);
@@ -739,7 +755,8 @@ impl Encounters {
         self.editors().any(|open| open.uses(id, None))
     }
 
-    /// The unsaved words of the open encounter and of the groups, with the creatures they name.
+    /// The unsaved words of the open encounter and of the groups, with the creatures they name, and
+    /// of the open creature.
     pub fn draft_uses(&self) -> Vec<crate::world::texts::DraftUse> {
         fn words<M: Kind>(doc: &Doc<M>) -> crate::world::texts::DraftUse {
             let rows = doc.rows.iter().filter_map(|row| row.creature.as_ref()?.id);
@@ -761,18 +778,25 @@ impl Encounters {
             .editors()
             .flat_map(Open::groups)
             .filter(|group| group.dirty());
+        let creatures = self.editors().filter_map(|open| open.creature.as_ref());
+        let creatures = creatures.filter(|form| form.dirty());
+        let creatures = creatures.map(|form| crate::world::texts::DraftUse {
+            field: None,
+            note: None,
+            path: form.path.clone(),
+            words: format!("{}\n{}", form.fields.name, form.fields.body),
+        });
         own.map(|draft| words(&draft.doc))
             .chain(groups.map(words))
+            .chain(creatures)
             .collect()
     }
 }
 
 impl Snapshot {
-    fn fighter(&self, row: &Row, sync: bool) -> Result<Fighter, String> {
+    fn fighter(&self, row: &Row, initial: &Mapping) -> Result<Fighter, String> {
         let reference = row.creature.as_ref().ok_or("needs one creature.")?;
         let id = self.catalogue.resolve_ref(reference)?;
-        let none = Mapping::new();
-        let synced = sync && self.creature(id).is_some_and(|c| c.synced());
         let present = match row.extra.get("initial_presence").and_then(Value::as_str) {
             None | Some("active") => true,
             Some("absent" | "removed") => false,
@@ -783,7 +807,7 @@ impl Snapshot {
             row.key.clone(),
             row.side.clone(),
             self.run_entry(id, overrides.name.as_deref()),
-            if synced { &none } else { &row.initial },
+            initial,
             &overrides,
             present,
         )?;

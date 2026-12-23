@@ -65,6 +65,20 @@ pub(super) fn index(rows: &[Row], key: &str) -> Option<usize> {
     rows.iter().position(|row| row.key == key)
 }
 
+impl Row {
+    /// Group members inherit their side. Once copied, a member keeps its override.
+    pub fn edits_base_side(&self) -> bool {
+        !self.side.is_empty() && !self.overrides.contains_key("side")
+    }
+}
+
+fn new_row(table: Table, id: Uuid, party: bool) -> Row {
+    match table {
+        Table::Roster => Row::slot(id, if party { "party" } else { "enemies" }),
+        Table::Group(_) => Row::member(id),
+    }
+}
+
 impl Encounters {
     pub fn all_groups(&self) -> impl Iterator<Item = &Doc<Team>> {
         self.open.groups()
@@ -185,7 +199,7 @@ impl Encounters {
         if *row != before {
             self.unrecorded_edit();
             self.row_changed(Owner::Rows(table), key);
-            self.include_sides(&Sides::default());
+            self.include_sides(&self.sides());
         }
     }
 
@@ -208,6 +222,10 @@ impl Encounters {
         own.chain(groups)
     }
 
+    pub fn row_unfinished(&self, key: &str) -> bool {
+        self.all_typed().any(|typed| half_typed(typed, key))
+    }
+
     /// The unfinished text of a row, or of a whole draft under its `key`.
     pub fn typed(&self, key: &str, field: &str) -> Option<&str> {
         let name = format!("{key}:{field}");
@@ -223,11 +241,9 @@ impl Encounters {
 
     /// Store input as part of an action. Clearing submitted fields keeps the action's Undo.
     pub fn set_typed(&mut self, key: &str, field: &str, words: Option<String>) -> bool {
-        let mine =
-            |typed: Uuid, rows: &[Row]| typed.to_string() == key || index(rows, key).is_some();
         let typed = match &mut self.open.draft {
-            Some(draft) if mine(draft.key, &draft.rows) => &mut draft.doc.typed,
-            _ => match self.open.all_groups_mut().find(|g| mine(g.key, &g.rows)) {
+            Some(draft) if draft.owns_input(key) => &mut draft.doc.typed,
+            _ => match self.open.all_groups_mut().find(|g| g.owns_input(key)) {
                 Some(group) => &mut group.typed,
                 None => return false,
             },
@@ -254,10 +270,31 @@ impl Encounters {
         self.type_in(key, "count", count.clone().err());
     }
 
+    /// Both menu choices and typed labels bring their relation along with the key.
+    fn choose_side(&mut self, table: Table, words: &str) -> String {
+        let choices = self.sides();
+        let side = sides::key(choices.names(), words.trim());
+        if let Table::Group(id) = table
+            && choices.role(side) == Role::Neutral
+            && let Some(group) = self.group_mut(id)
+        {
+            group.more.sides.admit(side, &choices);
+        }
+        side.to_owned()
+    }
+
     pub fn set_side(&mut self, key: &str, side: &str) {
-        let side = side.trim().to_lowercase();
-        if !side.is_empty() {
+        let Some(table) = self.table_of(key) else {
+            return;
+        };
+        if side.trim().is_empty() {
+            return;
+        }
+        let side = self.choose_side(table, side);
+        if self.row(key).is_some_and(Row::edits_base_side) {
             self.edit_row(key, |row| row.side = side);
+        } else {
+            self.change(key, |values| values.side = Some(side));
         }
     }
 
@@ -318,11 +355,12 @@ impl Encounters {
             .map(|(at, row)| (Place::of(&before, at), row.clone()))
             .collect();
         // Half-typed words go and come back with their row.
-        let keys = was.iter().map(|(_, row)| &row.key);
-        let gone = keys.filter(|key| index(&made, key).is_none());
-        let gone: Vec<_> = gone.map(|key| format!("{key}:")).collect();
-        let lost = |name: &String| gone.iter().any(|key| name.starts_with(key));
-        let half: Typed = typed.extract_if(.., |name, _| lost(name)).collect();
+        let gone = |key: &str| index(&before, key).is_some() && index(rows, key).is_none();
+        let half: Typed = typed
+            .extract_if(.., |name, _| {
+                name.rsplit_once(':').is_some_and(|(key, _)| gone(key))
+            })
+            .collect();
         let brought = self.include_sides(from);
         self.close_lost_row();
         self.row_done(Owner::Rows(table), object, words, label, move |world| {
@@ -490,10 +528,7 @@ impl Encounters {
         }
         let (name, party) = (creature.name.clone(), creature.party);
         let (stat, more) = (creature.stat, creature.can_repeat() && !separate);
-        let mut row = match table {
-            Table::Roster => Row::slot(stat.unwrap_or(id), if party { "party" } else { "enemies" }),
-            Table::Group(_) => Row::member(stat.unwrap_or(id)),
-        };
+        let mut row = new_row(table, stat.unwrap_or(id), party);
         if stat.is_some() {
             row.overrides.insert("name".into(), name.as_str().into());
         }
@@ -509,10 +544,9 @@ impl Encounters {
 
     /// Add a creature that the last read of the campaign may not hold yet.
     pub(super) fn add_new(&mut self, table: Table, id: Uuid, name: &str) {
-        let row = match table {
-            Table::Roster => Row::slot(id, "enemies"),
-            Table::Group(_) => Row::member(id),
-        };
+        let read = self.snapshot.as_ref().and_then(|all| all.creature(id));
+        let party = read.is_some_and(|creature| creature.party);
+        let row = new_row(table, id, party);
         self.put(table, row, name, true);
     }
 
@@ -536,7 +570,7 @@ impl Encounters {
         let id = new.creature.as_ref().and_then(|creature| creature.id);
         let last = rows.last().filter(|last| {
             more && !copying(last)
-                && !self.all_typed().any(|typed| half_typed(typed, &last.key))
+                && !self.row_unfinished(&last.key)
                 && id.is_some_and(|id| last.takes_one_more(id, &snapshot.catalogue))
         });
         let label = format!("Undo add {name}");
@@ -787,7 +821,8 @@ impl Encounters {
         let mut groups = self.all_groups();
         if let Some(id) = groups.find(|g| g.key.to_string() == key).map(|g| g.id) {
             drop(groups);
-            self.edit_group(id, |group| side.clone_into(&mut group.more.side));
+            let side = self.choose_side(Table::Group(id), side);
+            self.edit_group(id, |group| group.more.side = side);
         }
     }
 

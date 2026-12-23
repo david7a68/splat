@@ -34,6 +34,7 @@ pub(crate) use command::keyed;
 pub use command::{Command, TableStep, mode_label};
 use command::{Joins, roll_block_first};
 use save::{Fault, Storage};
+pub(crate) use splat_campaign::encounter_run::CarryHp;
 #[cfg(test)]
 use splat_campaign::encounter_run::Changes;
 pub use splat_campaign::encounter_run::{
@@ -171,6 +172,7 @@ fn hp_of(p: &Participant) -> Hp {
 }
 
 struct CarriedRow {
+    take: CarryHp,
     index: usize,
     sheet: Hp,
     now: Hp,
@@ -552,11 +554,16 @@ impl Run {
         }
     }
 
-    pub(super) fn starting_hp(&mut self, rows: Vec<usize>, carry: Option<&Carry>) {
-        let row = |index: usize| {
+    pub(super) fn starting_hp(&mut self, rows: Vec<(usize, CarryHp)>, carry: Option<&Carry>) {
+        let row = |(index, take)| {
             let now = hp_of(&self.rows()[index]);
             let sheet = now;
-            CarriedRow { index, sheet, now }
+            CarriedRow {
+                index,
+                sheet,
+                now,
+                take,
+            }
         };
         self.carried.rows = rows.into_iter().map(row).collect();
         let rows = self.carry_hp(carry);
@@ -585,7 +592,7 @@ impl Run {
         for row in self.carried.rows.iter_mut().filter(here) {
             let mut p = on_sheet(&self.state.participants[row.index], row.sheet);
             if let Some(carry) = carry {
-                p.carry_over(carry);
+                p.carry_over(carry, row.take);
             }
             if hp_of(&p) != row.now {
                 row.now = hp_of(&p);
@@ -632,6 +639,7 @@ impl Run {
         let rows = self.rows().iter().enumerate();
         let rows = rows.filter(|(_, p)| is_player(p) && p.max_hp.is_some());
         let rows = rows.map(|(index, p)| CarriedRow {
+            take: CarryHp::Both,
             index,
             sheet: hp_of(p),
             now: (p.max_hp, 0),
@@ -2067,6 +2075,7 @@ mod tests {
         );
         run.play(Command::Next);
         assert!(run.last_log().ends_with("’s turn. Lair action at 12."));
+        assert!(reminders(&run).unwrap().starts_with("Lair action at 12"));
         // The start of the drake's turn: every use back, and the spent breath rolls.
         run.fixture_state().random = Random::controlled([6]);
         for _ in 0..2 {
@@ -2077,6 +2086,7 @@ mod tests {
                 names[0]
             )));
             assert!(line.contains("’s turn. Rally at 25.") && !line.contains("Lair action"));
+            assert_eq!(reminders(&run), Some("Rally at 25".into()));
             assert_eq!(
                 counters(&run),
                 ["Legendary actions 2 of 2", "Fire Breath ready"]
@@ -2645,8 +2655,14 @@ mod tests {
         }
         let count = old["state"].as_object_mut().unwrap().remove("count");
         assert_eq!(count, Some(15.into()));
+        assert_eq!(
+            old["state"].get("said"),
+            None,
+            "an empty list is not written"
+        );
         fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
         let mut old = Run::open(&path, campaign).unwrap();
+        assert!(old.state().said.is_empty());
         for hurt in [false, true] {
             if hurt {
                 old.play(Command::Damage(0, 99));
@@ -2669,6 +2685,9 @@ mod tests {
             for turn in turns {
                 next_turns(&mut old, 1);
                 assert_eq!(*old.last_log(), format!("Round 1: {turn}"), "to {total}");
+                let said = turn.split("turn. ").nth(1).unwrap().trim_end_matches('.');
+                let read = close_and_reopen(&mut old, campaign);
+                assert_eq!(read.state().said, [said], "to {total}, read again");
             }
             (0..=turns.len()).for_each(|_| old.undo());
         }
@@ -4113,14 +4132,21 @@ mod tests {
                 assert_eq!(json(run), before, "{case}: Undo");
                 run.redo();
                 assert_eq!(json(run), after, "{case}: Redo");
+                let bells = |text: &str| {
+                    let bells = text.split("Bell ").skip(1);
+                    let bells = bells.map(|bell| bell[5..].split('.').next().unwrap().parse());
+                    bells.collect::<Result<Vec<i64>, _>>().unwrap()
+                };
+                let shown = bells(&run.state().said.join(". "));
                 let new = run.state().log[lines..].join(" ");
-                let bells = new.split("Bell ").skip(1);
-                let bells = bells.map(|bell| bell[5..].split('.').next().unwrap().parse().unwrap());
-                let bells = Vec::<i64>::from_iter(bells);
+                let bells = bells(&new);
                 if new.contains("’s turn.") || !bells.is_empty() {
                     let total = run.row(run.current().unwrap()).initiative;
                     turns.push((total.unwrap(), bells));
                 }
+                // The reminders of the turn stay on screen until the next one.
+                let said = turns.last().map_or(&[][..], |(_, bells)| bells);
+                assert_eq!(shown, said, "{case}");
             };
             for command in [Begin, Next].into_iter().take(played).chain(changes) {
                 act(&mut run, command);
@@ -4293,7 +4319,7 @@ mod tests {
         let campaign = stored(&mut run, dir.path());
         linked(&mut run, 0, "11");
         let id = run.row(0).definition.id;
-        run.starting_hp(vec![0], Some(&carry(0, id)));
+        run.starting_hp(vec![(0, CarryHp::Both)], Some(&carry(0, id)));
         assert_eq!(health(&run, 0), (Some(7), 2));
         first_sync(&mut run, 20, 5);
         let read = (conflicts(&run), health(&run, 0));
@@ -4421,10 +4447,13 @@ mod tests {
         )
         .unwrap();
         let guard = health(&run, 1);
-        run.starting_hp(vec![1], Some(&last_fight));
+        run.starting_hp(vec![(1, CarryHp::Both)], Some(&last_fight));
         let nothing = run.last_log().clone();
         assert_eq!(nothing, "Fight prepared from the saved encounter.");
-        run.starting_hp(vec![0, 1], Some(&last_fight));
+        run.starting_hp(
+            vec![(0, CarryHp::Both), (1, CarryHp::Both)],
+            Some(&last_fight),
+        );
         assert_eq!((health(&run, 0), health(&run, 1)), ((Some(7), 2), guard));
         assert_eq!(run.last_log(), "Party HP carried over from the bridge.");
         assert_eq!(run.state().last_change.as_ref(), Some(run.last_log()));

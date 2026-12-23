@@ -73,6 +73,8 @@ pub(super) struct Room<'a, 'b> {
     pub height: Pixels,
     pub body_height: Pixels,
     pub actions: Pixels,
+    /// What the title line has beside a name of [`tabs::NAME_MOST`] for each tab.
+    pub spare: Pixels,
     pub compact_entry: bool,
 }
 
@@ -182,7 +184,7 @@ pub(super) fn title_width(window: &Window, title: &str) -> Pixels {
     kit::measure::width(window, Type::Group, title)
 }
 
-const CONTROL: Pixels = px(28.0 + crate::design::S);
+pub(super) const CONTROL: Pixels = px(28.0 + crate::design::S);
 
 pub(super) fn render(
     root: &mut SplatRoot,
@@ -209,9 +211,11 @@ pub(super) fn render(
     let has_strip = tile.tabs.len() > 1;
     let tab_names = has_strip.then(|| tabs::Names::of(root, tile, window));
     let title = match kind.filter(|_| !has_strip) {
-        Some(kind) => super::live_title(root, kind),
+        Some(kind) => super::shown_name(root, kind),
         None => tile.title(),
     };
+    // The name of a section changes in play. The tile keeps its own.
+    let of = kind.map_or_else(|| title.clone(), |kind| super::live_title(root, kind));
     let (width, height) = (px(rect.width), px(rect.height));
     let line = width - theme::SCROLL_BAR_WIDTH;
     let title_width = match has_strip {
@@ -265,6 +269,7 @@ pub(super) fn render(
                 },
                 body_height: height - above - gap,
                 actions: if second_line { line } else { actions },
+                spare: line - tabs::NAME_MOST * tile.tabs.len() as f32 - CONTROL * 2.,
                 compact_entry: compact && has_strip && !arranging && matches!(kind, Kind::Entry(_)),
                 root: &mut *root,
                 window: &mut *window,
@@ -343,7 +348,7 @@ pub(super) fn render(
                     .role(gpui::Role::Tab)
                     .aria_label(full)
                     .aria_selected(true);
-                kit::target(tab, format!("tab {title}"))
+                kit::target(tab, format!("tab {of}"))
             }
             None => caption,
         };
@@ -507,7 +512,7 @@ pub(super) fn render(
                 .on_scroll(|_, _, cx| cx.stop_propagation())
         }
     };
-    let tile_box = kit::target(tile_box, format!("tile {title}"));
+    let tile_box = kit::target(tile_box, format!("tile {of}"));
     kit::target(tile_box, kit::button::element_name(&part("box"))).into_any_element()
 }
 

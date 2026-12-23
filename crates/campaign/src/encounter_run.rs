@@ -375,7 +375,7 @@ impl Participant {
             initial,
         })
     }
-    pub fn carry_over(&mut self, carry: &Carry) -> Option<(Option<i64>, i64)> {
+    pub fn carry_over(&mut self, carry: &Carry, take: CarryHp) -> Option<(Option<i64>, i64)> {
         if !is_player(self) {
             return None;
         }
@@ -385,15 +385,19 @@ impl Participant {
             None if carry.full => (self.max_hp?, 0),
             None => return None,
         };
-        let hp = self.max_hp.map_or(hp, |max| hp.min(max));
+        let hp = Some(self.max_hp.map_or(hp, |max| hp.min(max)));
+        let temp = match take {
+            CarryHp::Both => temp,
+            CarryHp::HpOnly => self.temporary_hp,
+        };
         let sheet = (self.hp, self.temporary_hp);
-        if sheet == (Some(hp), temp) {
+        if sheet == (hp, temp) {
             return None;
         }
-        self.set_hp(Some(hp));
+        self.set_hp(hp);
         self.temporary_hp = temp;
         if from_a_fight.is_some() {
-            self.started.hp = Some(hp);
+            self.started.hp = hp;
             self.started.temp = temp;
         }
         Some(sheet)
@@ -527,6 +531,9 @@ pub struct State {
     /// in Setup. A file from before this field gets it when it is read (`SavedRun::reopen`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub count: Option<i64>,
+    /// The reminders at a count that the start of this turn said. The next turn replaces them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub said: Vec<String>,
     pub phase: Phase,
     pub log: Vec<String>,
     pub last_change: Option<String>,
@@ -665,18 +672,19 @@ impl State {
         self.phase = Phase::Running;
         let first = self.total(self.order[self.cursor]);
         self.count = Some(first);
-        let said = effect::passed(self, &[(i64::MAX, first)]);
-        Ok(self.turn_line(said))
+        self.said = effect::passed(self, &[(i64::MAX, first)]);
+        Ok(self.turn_line(Vec::new()))
     }
 
     fn total(&self, row: usize) -> i64 {
         self.participants[row].initiative.unwrap_or(i64::MIN)
     }
 
-    fn turn_line(&self, said: Vec<String>) -> String {
+    fn turn_line(&self, rolls: Vec<String>) -> String {
         let name = self.participants[self.order[self.cursor]].shown_name();
         let turn = format!("Round {}: {name}{TURN}", self.round);
-        Vec::from_iter([turn].into_iter().chain(said)).join(" ")
+        let said = self.said.iter().map(|words| format!("{words}."));
+        Vec::from_iter([turn].into_iter().chain(said).chain(rolls)).join(" ")
     }
 
     pub fn next_turn(&mut self, roster_ties: bool) -> Result<String, String> {
@@ -708,15 +716,16 @@ impl State {
             ended.extend(effect::turn(self, End, row)?);
         }
         self.log.extend(ended.into_iter().map(|(line, _)| line));
-        let mut said = match next.new_round {
+        self.said = match next.new_round {
             true => effect::passed(self, &[(from, i64::MIN), (i64::MAX, to)]),
             false => effect::passed(self, &[(from, to)]),
         };
+        let mut rolls = Vec::new();
         for (line, rolled) in effect::turn(self, Start, starting)? {
-            let lines = if rolled { &mut said } else { &mut self.log };
+            let lines = if rolled { &mut rolls } else { &mut self.log };
             lines.push(line);
         }
-        Ok(self.turn_line(said))
+        Ok(self.turn_line(rolls))
     }
 
     /// A creature that is not here never has the turn while another one can act.
@@ -961,6 +970,13 @@ fn valid_state(state: &State) -> bool {
             Phase::Setup => state.round == 0,
             _ => state.round > 0 && state.unfit_for_combat().is_none(),
         }
+}
+
+/// Which starting values the DM left open for the previous fight or rest.
+#[derive(Clone, Copy)]
+pub enum CarryHp {
+    Both,
+    HpOnly,
 }
 
 #[derive(Clone, Debug, PartialEq)]

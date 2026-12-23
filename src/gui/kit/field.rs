@@ -341,6 +341,9 @@ impl RenderOnce for TextField {
             .aria_label(name.clone())
             .disabled(set.disabled)
             .text_size(ty.size_px())
+            .when(ty.line_px() > Type::Body.line_px(), |input| {
+                input.line_height(ty.line_px()).py_0()
+            })
             .px_0();
         if let Some(reason) = set.warning {
             element = element.aria_description(reason);
