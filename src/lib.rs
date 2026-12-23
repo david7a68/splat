@@ -1437,7 +1437,9 @@ impl Splat {
         let trackers = &mut self.trackers;
         self.tracker_events
             .campaign(open.as_ref().map(|open| open.id));
-        self.tracker_forms.follow(open.as_ref());
+        self.tracker_forms
+            .acts
+            .campaign(open.as_ref().map(|open| open.id));
         trackers::poll(trackers, index, open.as_ref(), played, &self.timeline);
         self.old_session = self.sessions.current_dated().is_some();
         self.follow_fight(closing);

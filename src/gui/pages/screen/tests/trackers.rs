@@ -82,6 +82,15 @@ fn a_quick_action_is_the_trackers_own_act() {
     shell.press("alt-1 ctrl-z");
     assert_eq!(clock(&mut shell), 0, "in the tile it is its Undo");
     shell.press("ctrl-t");
+    shell.choose_menu("More actions for Elapsed race time", "Edit tracker…");
+    shell.type_text("Lap time");
+    shell.press("enter");
+    shell.expect_bounds("More actions for Lap time", "the renamed tracker");
+    shell.press("ctrl-z");
+    shell.expect_bounds(
+        "More actions for Elapsed race time",
+        "Undo belongs to Trackers",
+    );
     shell.click(Query::under("trackers-scroll", "Enter room"));
     assert_eq!(newest(&mut shell), from_tile, "one change from both places");
     // An amount that waits in Trackers goes when Trackers does, and the digits act again.

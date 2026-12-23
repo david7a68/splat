@@ -212,24 +212,51 @@ fn the_first_house_rule() {
     shell.press("ctrl-t");
     expect_focus(&mut shell, "New tracker");
     shell.capture("trackers__00-no-house-rules__1200x800");
-    let root = shell.campaign().path;
-    let manifest = fs::read(root.join("Campaign.md")).unwrap();
+    let mut campaign = shell.campaign();
+    let root = campaign.path.with_file_name("Moved campaign");
+    let manifest = fs::read(campaign.path.join("Campaign.md")).unwrap();
     shell.press("enter");
     shell.type_text("Suspicion");
+    shell.replace_in("Start", "2?");
+    shell.type_in("Button 1", "Watch");
     shell.type_in("Goal", "6");
     shell.type_in("Remind me at", "1");
     shell.type_in("Message", "Send a guard");
     shell.press("escape");
+    shell.update_and_notify(|view| {
+        view.checkpoint_for_close();
+        fs::rename(&campaign.path, &root).unwrap();
+        campaign.path = root.clone();
+        view.app.campaigns.remove_from_splat(campaign.id);
+        view.app.campaigns.open_for_test(&campaign);
+    });
+    assert_eq!(
+        shell.read_app(|app| app.tracker_forms.drafts.len()),
+        1,
+        "one draft after a folder move"
+    );
     shell = shell.reopen("trackers-empty");
     shell.open_draft("Tracker drafts");
     shell.click("Draft · Suspicion");
+    shell.press("ctrl-s");
+    shell.expect_words("Enter a whole number for Start.");
+    shell.replace_in("Start", "2");
     shell.capture_step("tracker-form__resume");
     shell.press("ctrl-s");
     assert!(shell.read_app(|app| app.trackers.in_play()));
     let note = root.join("House rules.md");
     let words = fs::read_to_string(&note).unwrap();
     assert!(
-        words.contains("name: Suspicion") && words.contains("goal: 6"),
+        [
+            "name: Suspicion",
+            "start: 2",
+            "label: Watch",
+            "goal: 6",
+            "at: 1",
+            "say: Send a guard"
+        ]
+        .iter()
+        .all(|w| words.contains(w)),
         "{words}"
     );
     shell.capture("trackers__00b-made-a-house-rule__1200x800");
@@ -277,7 +304,10 @@ fn change_a_tracker() {
     shell.expect_unclipped("Done: Send a guard");
     let note = shell.campaign().path.join("House rules.md");
     let read = || fs::read_to_string(&note).unwrap();
-    let original = read().replace("start: 0", "start: 0 # Keep the count");
+    let original = read()
+        .replace("start: 0", "start: 0 # Keep the count")
+        .replace("path=splat_members -->", "path=splat_members/trackers -->")
+        .replace("> trackers:\n", "");
     fs::write(&note, &original).unwrap();
     shell.choose_menu("More actions for Suspicion", "Edit tracker…");
     shell.type_text("Alarm");
@@ -289,6 +319,7 @@ fn change_a_tracker() {
     );
     shell.click("New tracker");
     shell.type_text("Rations");
+    shell.type_in("Remind me at", "1");
     shell.press("enter");
     shell.click_through(&["1 older result", "Undo edit tracker"]);
     let both = read();
@@ -303,14 +334,61 @@ fn change_a_tracker() {
     expect_focus(&mut shell, "More actions for Suspicion");
     shell.click("Undo delete tracker");
     assert_eq!(read(), both, "restore Rations");
+    shell.choose_menu("More actions for Rations", "Edit tracker…");
+    shell.type_text("Meals");
+    shell.replace_in("Remind me at", "3");
+    shell.press("enter");
+    let edited = read();
+    assert!(
+        edited.contains("Meals reached 3.") && edited.contains("Send a guard"),
+        "reminders after a rename"
+    );
     shell.choose_menu("More actions for Suspicion", "Edit tracker…");
     shell.type_text("Patrols");
-    let outside = both.replace("Suspicion", "Guards");
+    let outside = edited.replace("Suspicion", "Guards");
     fs::write(&note, &outside).unwrap();
     shell.press("enter");
     assert!(
         shell.has_text(|s| s.contains("changed")) && read() == outside,
         "outside edit wins"
+    );
+    shell.press("escape");
+    shell.click("Draft · Patrols");
+    shell.press("ctrl-c");
+    assert_eq!(
+        shell.clipboard_text().as_deref(),
+        Some("Patrols"),
+        "recover a refused edit"
+    );
+    shell.press("escape");
+    // Another rule in play can use the same key. It has its own draft and Undo.
+    let id = shell.read_app(|app| app.trackers.rules.trackers[0].note.to_string());
+    let other = crate::character::stable_id("Other.md").to_string();
+    let dir = shell.campaign().path;
+    let copy = outside.replace(&id, &other).replace("Guards", "Wards");
+    fs::write(dir.join("Other.md"), &copy).unwrap();
+    let manifest = dir.join("Campaign.md");
+    fs::write(
+        &manifest,
+        fs::read_to_string(&manifest).unwrap().replace(&id, &other),
+    )
+    .unwrap();
+    shell.update_app(|app| app.read_files_again());
+    shell.choose_menu("More actions for Wards", "Edit tracker…");
+    shell.type_text("Wardens");
+    shell.press("enter");
+    assert!(
+        fs::read_to_string(dir.join("Other.md"))
+            .unwrap()
+            .contains("name: Wardens")
+            && read() == outside,
+        "the second rule owns its edit"
+    );
+    shell.click("Undo edit tracker");
+    assert_eq!(
+        fs::read_to_string(dir.join("Other.md")).unwrap(),
+        copy,
+        "the second rule owns its Undo"
     );
 }
 
@@ -706,7 +784,9 @@ fn tracker_panel_layout() {
             shell.capture_step("tracker-panel__notice");
             press_in_place(shell, "Eat", 0);
             shell.capture_step("tracker-panel__held");
-            shell.choose_menu("More actions for Rations", "Edit tracker…");
+            shell.click("More actions for Rations");
+            shell.capture_step("tracker-form__menu");
+            shell.click(Query::menu("Edit tracker…"));
             shell.expect_unclipped("Save tracker");
             shell.capture_step("tracker-form__edit");
             shell.press("escape");

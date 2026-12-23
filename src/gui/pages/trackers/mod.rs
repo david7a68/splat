@@ -227,7 +227,7 @@ pub(crate) fn results(
     );
     lines.extend(kit::acts(
         "tracker-forms",
-        scope,
+        &root.pages.lookup.undo_scope(),
         app.tracker_forms.acts.newest_first(),
         cx,
         |root| &mut root.app,

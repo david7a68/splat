@@ -32,10 +32,11 @@ pub(super) fn drafts(
         .drafts
         .iter()
         .enumerate()
+        .filter(|(at, _)| Some(*at) != root.app.tracker_forms.open)
         .map(|(at, form)| {
             let name = form.name();
             let title = if name.is_empty() { "New tracker" } else { name };
-            let id = name_id(format!("tracker-draft-{}", form.key));
+            let id = name_id(format!("tracker-draft-{}", form.owner()));
             let handle = root.pages.trackers.stop(&id, window, cx);
             let button = kit::Button::quiet(id, format!("Draft · {title}"))
                 .focus_handle(&handle)
@@ -99,7 +100,7 @@ fn close(root: &mut SplatRoot) {
         return;
     };
     let form = &forms.drafts[at];
-    let draft = name_id(format!("tracker-draft-{}", form.key));
+    let draft = name_id(format!("tracker-draft-{}", form.owner()));
     let id = if form.dirty() && root.pages.trackers.last.borrow().as_ref() == Some(&draft) {
         draft
     } else {

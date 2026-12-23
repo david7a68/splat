@@ -257,9 +257,38 @@ fn choice(id: Uuid, name: &str) -> Result<Value, String> {
     })
 }
 
-fn rules_in_play(ids: &[Uuid]) -> Result<Value, String> {
-    let ids = ids.iter().map(|id| serde_json::json!({ "id": id }));
-    to_yaml(ids.collect::<Vec<_>>())
+fn rules_in_play(entry: &Entry, ids: &[Uuid]) -> Result<Value, String> {
+    let list = entry.fields.get("splat_in_play");
+    let previous = splat_campaign::trackers::read_in_play(list)?;
+    let rows = list.and_then(Value::as_sequence).into_iter().flatten();
+    let old: std::collections::HashMap<_, _> = previous.into_iter().zip(rows).collect();
+    Ok(Value::Sequence(
+        ids.iter()
+            .map(|id| {
+                old.get(id)
+                    .copied()
+                    .cloned()
+                    .unwrap_or_else(|| splat::content::map([("id", id.to_string().into())]))
+            })
+            .collect(),
+    ))
+}
+
+// The settings and the first tracker write the same reference list. A YAML rewrite
+// cannot put inline comments back beside their owners.
+fn patch_settings(text: &str, fields: &[(&str, Option<Value>)]) -> Result<String, String> {
+    let after = splat::content::formats::patch_model(text, fields)?;
+    if fields.iter().any(|(key, _)| *key == "splat_in_play") {
+        let comment = |line: &str| line.split_once('#').map(|(_, words)| words.to_owned());
+        if !text
+            .lines()
+            .filter_map(comment)
+            .eq(after.lines().filter_map(comment))
+        {
+            return Err("Move the comments on the house rule list in Campaign.md before saving. The file is unchanged.".into());
+        }
+    }
+    Ok(after)
 }
 
 impl Rules {
@@ -437,7 +466,9 @@ impl Options {
             != self.rules.in_play
         {
             let on = &self.rules.in_play;
-            let on = (!on.is_empty()).then(|| rules_in_play(on)).transpose()?;
+            let on = (!on.is_empty())
+                .then(|| rules_in_play(&entry, on))
+                .transpose()?;
             fields.push(("splat_in_play", on));
         }
         let was = read_weigh_for(&entry.fields);
@@ -452,7 +483,7 @@ impl Options {
                 fields.push((key, now.map(Value::from)));
             }
         }
-        let text = splat::content::formats::patch_model(&document.text, &fields)?;
+        let text = patch_settings(&document.text, &fields)?;
         let folder = rule_path.parent().ok_or("Invalid rules folder")?;
         fs::create_dir_all(folder).map_err(splat_content::file_fault::on_make_folder(folder))?;
         crate::file_batch::apply(&[
@@ -707,9 +738,8 @@ pub fn make_house_rule_note(
     let entry = Entry::parse(&document.path, &document.text)?;
     let mut in_play = splat_campaign::trackers::read_in_play(entry.fields.get("splat_in_play"))?;
     in_play.push(id);
-    let in_play = rules_in_play(&in_play)?;
-    let manifest_after =
-        splat::content::formats::patch_model(&document.text, &[("splat_in_play", Some(in_play))])?;
+    let in_play = rules_in_play(&entry, &in_play)?;
+    let manifest_after = patch_settings(&document.text, &[("splat_in_play", Some(in_play))])?;
     let manifest = note_path(&campaign.path, &document.path)?;
     let entry = Entry::parse(&format!("{name}.md"), &note_text)?;
     let act = crate::file_batch::FileAct::write(vec![
@@ -1122,6 +1152,20 @@ mod tests {
             "the save changed the level's value and nothing else"
         );
         let changed = fs::read_to_string(&campaign_md).unwrap();
+        let with_comment = changed.replacen(
+            "\n---\n",
+            &format!(
+                "\nsplat_in_play:\n- id: {} # Keep until winter\n---\n",
+                Uuid::new_v4()
+            ),
+            1,
+        );
+        fs::write(&campaign_md, &with_comment).unwrap();
+        assert!(
+            make_house_rule_note(&campaign, None).is_err()
+                && fs::read_to_string(&campaign_md).unwrap() == with_comment,
+            "keep the rule comment"
+        );
         fs::write(
             &campaign_md,
             changed.replace("splat_weigh_for_level: 4", "splat_weigh_for_level: four"),

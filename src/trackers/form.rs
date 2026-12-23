@@ -5,7 +5,7 @@ mod note;
 use super::{
     Amount, Definition, Does, RuleSource, Rules, Start, validate_day_mark, validate_definition,
 };
-use crate::{Splat, design, hermetic, library, persistence::Campaign};
+use crate::{Splat, design, hermetic, library};
 use note::{Members, Piece};
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
@@ -45,7 +45,6 @@ impl Fields {
 
 #[derive(Default)]
 pub struct Forms {
-    campaign: Option<Uuid>,
     pub drafts: Vec<Form>,
     pub open: Option<usize>,
     pub error: Option<String>,
@@ -64,22 +63,14 @@ pub struct Form {
 }
 
 impl Forms {
-    pub fn follow(&mut self, campaign: Option<&Campaign>) {
-        let id = campaign.map(|c| c.id);
-        if self.campaign != id {
-            self.acts.campaign(id);
-            *self = Self {
-                campaign: id,
-                acts: std::mem::take(&mut self.acts),
-                ..Self::default()
-            };
-        }
+    pub fn release(&mut self) {
+        *self = Self {
+            acts: std::mem::take(&mut self.acts),
+            ..Self::default()
+        };
     }
 
     pub fn recover(&mut self, drafts: &mut Drafts) {
-        if self.campaign != drafts.campaign() {
-            return;
-        }
         let (claim, saved) = drafts.claim::<Vec<Form>>(&self.editor, key::TRACKER_FORMS);
         if let Some(saved) = saved {
             self.drafts.extend(saved);
@@ -124,12 +115,16 @@ impl Forms {
         let form = self.drafts[at].clone();
         self.close(true);
         self.acts.done(
-            format!("draft-{}", form.key),
+            format!("draft-{}", form.owner()),
             "Discarded the tracker draft.",
             "Undo discard tracker draft",
             move |app| {
                 let forms = &mut app.tracker_forms;
-                if forms.drafts.iter().any(|other| other.key == form.key) {
+                if forms
+                    .drafts
+                    .iter()
+                    .any(|other| other.owner() == form.owner())
+                {
                     return Err("There is a newer draft.".into());
                 }
                 forms.drafts.push(form.clone());
@@ -140,7 +135,17 @@ impl Forms {
     }
 }
 
+fn reminder(name: &str, at: i64) -> String {
+    format!("{name} reached {at}.")
+}
+
 impl Form {
+    pub fn owner(&self) -> String {
+        self.original
+            .as_ref()
+            .map_or_else(|| self.key.clone(), |(id, _)| format!("{id}/{}", self.key))
+    }
+
     pub fn new() -> Self {
         let mut fields = Fields::default();
         fields.set(NAME, "");
@@ -193,7 +198,11 @@ impl Form {
         {
             let mark = def.marks.first();
             fields.set(AT, mark.map(|m| m.at.to_string()).unwrap_or_default());
-            fields.set(MESSAGE, mark.map(|m| m.say.as_str()).unwrap_or_default());
+            fields.set(
+                MESSAGE,
+                mark.filter(|m| m.say != reminder(&def.name, m.at))
+                    .map_or("", |m| m.say.as_str()),
+            );
         }
         Self {
             key: key.into(),
@@ -253,12 +262,15 @@ impl Form {
                 (!quick.is_empty()).then_some(Value::Sequence(quick)),
             ));
         }
-        if changed(AT) || changed(MESSAGE) {
+        if changed(AT)
+            || changed(MESSAGE)
+            || (changed(NAME) && !text(AT).is_empty() && text(MESSAGE).is_empty())
+        {
             let mut marks = None;
             if !text(AT).is_empty() || !text(MESSAGE).is_empty() {
                 let at = number(AT)?;
                 let say = if text(MESSAGE).is_empty() {
-                    format!("{name} reached {at}.")
+                    reminder(name, at)
                 } else {
                     text(MESSAGE).to_owned()
                 };
@@ -320,7 +332,8 @@ impl Splat {
         }
         let campaign = self.campaigns.active_campaign().ok_or(CHANGED)?;
         let file = library::note_path(&campaign.path, &path)?;
-        let text = std::fs::read_to_string(&file).map_err(|why| format!("{path}: {why}"))?;
+        let text =
+            std::fs::read_to_string(&file).map_err(splat_content::file_fault::on_read(&file))?;
         let entry = Entry::parse(&path, &text).map_err(|why| format!("{path}: {why}"))?;
         if entry.id != note || !super::is_house_rule_note(&entry) {
             return Err(format!("{} changed. {CHANGED}", path));
@@ -342,12 +355,9 @@ impl Splat {
         key: &str,
         delete: bool,
     ) -> Result<(), String> {
-        if let Some(at) = self
-            .tracker_forms
-            .drafts
-            .iter()
-            .position(|form| form.key == key)
-        {
+        if let Some(at) = self.tracker_forms.drafts.iter().position(|form| {
+            form.key == key && form.original.as_ref().is_some_and(|(id, _)| *id == note)
+        }) {
             if delete {
                 return Err("Finish or discard the tracker draft first.".into());
             }
@@ -380,42 +390,32 @@ impl Splat {
             self.tracker_forms.close(true);
             return Ok(key);
         }
-        let index = self.lookup.index().ok_or(CHANGED)?;
-        let note = match &form.original {
-            Some((id, _)) => {
-                if !rules
-                    .trackers
-                    .iter()
-                    .any(|t| t.key == key && t.note == *id && t.def.is_ok())
-                {
-                    return Err(CHANGED.into());
-                }
-                Some(*id)
+        let destination = if let Some((id, _)) = &form.original {
+            if !rules
+                .trackers
+                .iter()
+                .any(|t| t.key == key && t.note == *id && t.def.is_ok())
+            {
+                return Err(CHANGED.into());
             }
-            None => rules
+            Some((*id, self.members(*id, &key)?))
+        } else {
+            let mut seen = std::collections::HashSet::new();
+            rules
                 .trackers
                 .iter()
                 .map(|t| t.note)
                 .chain(rules.empty_notes.iter().map(|(id, _)| *id))
                 .chain(rules.day_marks.iter().map(|d| d.note))
-                .find(|id| {
-                    index.note(*id).is_some_and(|(note, owned)| {
-                        owned
-                            && note
-                                .fields
-                                .get("splat_members")
-                                .and_then(Value::as_mapping)
-                                .is_some_and(|m| !m.is_empty())
-                    })
-                }),
+                .filter(|id| seen.insert(*id))
+                .find_map(|id| Some((id, self.members(id, &key).ok()?)))
         };
         let validate = |value: &Value| {
             let def: Definition =
                 serde_yaml_ng::from_value(value.clone()).map_err(|why| why.to_string())?;
             validate_definition(&def, &rules)
         };
-        let (note, before, after, made) = if let Some(note) = note {
-            let members = self.members(note, &key)?;
+        let (note, before, after, made) = if let Some((note, members)) = destination {
             let before = members.piece.clone();
             if before.as_ref().map(|piece| &piece.raw) != form.original.as_ref().map(|(_, raw)| raw)
             {
@@ -474,7 +474,7 @@ impl Splat {
         };
         self.tracker_forms
             .acts
-            .done(key.clone(), message, undo, move |app| {
+            .done(format!("{note}/{key}"), message, undo, move |app| {
                 let members = app.members(note, &key)?;
                 if members.piece.as_ref().map(|p| &p.raw) != after.as_ref().map(|p| &p.raw) {
                     return Err(format!(
@@ -483,9 +483,16 @@ impl Splat {
                     ));
                 }
                 let rules = app.checked_rules()?;
-                if before.is_none() {
+                if before.is_none()
+                    && rules
+                        .trackers
+                        .iter()
+                        .any(|t| t.note == note && t.key == key)
+                {
                     check_removal(rules, &key)?;
                 } else if after.is_none()
+                    && (super::history::in_play(&rules, note)
+                        || rules.empty_notes.iter().any(|(id, _)| *id == note))
                     && (rules.trackers.iter().any(|t| t.key == key)
                         || rules.day_marks.iter().any(|d| d.key == key))
                 {

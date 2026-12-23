@@ -1,6 +1,5 @@
 //! Change one member in a house rule note. Keep other members, comments and prose in place.
 use super::*;
-use serde_yaml_ng::Mapping;
 use splat_content::content::{DataFence, formats, patch_mapping};
 use std::ops::Range;
 
@@ -108,7 +107,7 @@ pub(super) struct Members {
     baseline: String,
     pub entry: Entry,
     fence: DataFence,
-    group: Option<Range<usize>>,
+    group: Range<usize>,
     row: Option<Range<usize>>,
     pub piece: Option<Piece>,
 }
@@ -121,30 +120,39 @@ impl Members {
         key: &str,
     ) -> Result<Self, String> {
         let text = splat_content::normalise_line_endings(&baseline);
-        let fence = DataFence::find(&text, "splat_members")?.ok_or(UNSAFE)?;
+        let split = DataFence::find(&text, "splat_members/trackers")?;
+        let separate = split.is_some();
+        let fence = split
+            .or(DataFence::find(&text, "splat_members")?)
+            .ok_or(UNSAFE)?;
         let lines: Vec<_> = fence.code.lines().collect();
-        let group = block(&lines, "trackers");
-        let row = group.as_ref().and_then(|g| {
-            let at = g.start + 1;
-            let range = block(&lines[at..g.end], key)?;
-            Some(at + range.start..at + range.end)
-        });
-        let group_fields = entry
+        // Only the children, whether the fence holds the whole note or just its trackers.
+        let group = if separate {
+            0..lines.len()
+        } else {
+            let at = block(&lines, "trackers").ok_or(UNSAFE)?;
+            at.start + 1..at.end
+        };
+        let row =
+            block(&lines[group.clone()], key).map(|r| group.start + r.start..group.start + r.end);
+        let trackers = entry
             .fields
             .get("splat_members")
             .and_then(|m| m.get("trackers"))
-            .and_then(Value::as_mapping);
-        let member = group_fields.and_then(|t| t.get(key));
+            .and_then(Value::as_mapping)
+            .ok_or(UNSAFE)?;
+        if !trackers.is_empty() && group.is_empty() {
+            return Err(UNSAFE.into());
+        }
+        let member = trackers.get(key);
         let piece = match (&row, member) {
             (Some(range), Some(value)) => Some(Piece {
                 value: value.clone(),
-                next: group_fields
-                    .and_then(|t| {
-                        t.keys()
-                            .filter_map(Value::as_str)
-                            .skip_while(|&k| k != key)
-                            .nth(1)
-                    })
+                next: trackers
+                    .keys()
+                    .filter_map(Value::as_str)
+                    .skip_while(|&k| k != key)
+                    .nth(1)
                     .map(str::to_owned),
                 raw: format!("{}\n", lines[range.clone()].join("\n")),
             }),
@@ -164,18 +172,13 @@ impl Members {
 
     pub fn add(&self, key: &str, value: Value) -> Result<Piece, String> {
         let width = self
-            .group
-            .as_ref()
-            .and_then(|group| {
-                self.fence
-                    .code
-                    .lines()
-                    .take(group.end)
-                    .skip(group.start + 1)
-                    .find(data)
-                    .map(indent)
-            })
-            .unwrap_or(2);
+            .fence
+            .code
+            .lines()
+            .take(self.group.end)
+            .skip(self.group.start)
+            .find(data)
+            .map_or(2, indent);
         Piece::new(key, value, width)
     }
 
@@ -194,26 +197,31 @@ impl Members {
             .get("splat_members")
             .cloned()
             .ok_or(UNSAFE)?;
-        let members = expected.as_mapping_mut().ok_or(UNSAFE)?;
-        let trackers = members
-            .entry("trackers".into())
-            .or_insert_with(|| Value::Mapping(Mapping::new()));
-        let trackers = trackers.as_mapping_mut().ok_or(UNSAFE)?;
+        let trackers = expected
+            .get_mut("trackers")
+            .and_then(Value::as_mapping_mut)
+            .ok_or(UNSAFE)?;
         let lines: Vec<_> = self.fence.code.lines().collect();
         let (range, replacement) = if let Some(piece) = piece {
             let empty = trackers.is_empty();
             trackers.insert(key.into(), piece.value.clone());
-            match (self.row.clone(), self.group.clone()) {
-                (Some(row), _) => (row, piece.raw.clone()),
-                (_, Some(group)) if empty => {
-                    let header = lines[group.start].replacen("{}", "", 1);
-                    if group.len() > 1 {
-                        return Err(UNSAFE.into());
-                    }
-                    (group, format!("{}\n{}", header.trim_end(), piece.raw))
+            let group = self.group.clone();
+            match self.row.clone() {
+                Some(row) => (row, piece.raw.clone()),
+                None if empty && group.is_empty() => {
+                    let at = group.start.checked_sub(1).ok_or(UNSAFE)?;
+                    let header = lines[at].replacen("{}", "", 1);
+                    (at..at + 1, format!("{}\n{}", header.trim_end(), piece.raw))
                 }
-                (_, Some(group)) => {
-                    let start = group.start + 1;
+                None if empty => {
+                    let at = group
+                        .into_iter()
+                        .find(|&i| lines[i].trim() == "{}")
+                        .ok_or(UNSAFE)?;
+                    (at..at + 1, piece.raw.clone())
+                }
+                None => {
+                    let start = group.start;
                     let at = piece
                         .next
                         .as_ref()
@@ -221,23 +229,16 @@ impl Members {
                         .map_or(group.end, |r| start + r.start);
                     (at..at, piece.raw.clone())
                 }
-                _ => (
-                    lines.len()..lines.len(),
-                    format!("trackers:\n{}", piece.raw),
-                ),
             }
         } else {
             trackers.remove(key);
-            if trackers.is_empty() {
-                let group = self.group.clone().ok_or(UNSAFE)?;
-                if group.start + 1 != self.row.as_ref().ok_or(UNSAFE)?.start {
-                    return Err(UNSAFE.into());
-                }
-                let (head, comment) = lines[group.start].split_once(':').ok_or(UNSAFE)?;
-                (group, format!("{head}: {{}}{comment}\n"))
+            let row = self.row.clone().ok_or(UNSAFE)?;
+            let replacement = if trackers.is_empty() {
+                format!("{}{{}}", " ".repeat(indent(lines[row.start])))
             } else {
-                (self.row.clone().ok_or(UNSAFE)?, String::new())
-            }
+                String::new()
+            };
+            (row, replacement)
         };
         let mut code = lines;
         code.splice(range, replacement.lines());
