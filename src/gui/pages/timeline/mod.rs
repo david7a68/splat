@@ -29,6 +29,8 @@ pub struct State {
     shown: bool,
     copied: Option<kit::Copied<String>>,
     pub(crate) list: kit::KeyList,
+    column: Option<(Arc<Vec<usize>>, gpui::ListState)>,
+    marks: list::KeptMarks,
     pub(crate) index: kit::KeptIndex,
     notes: notes::State,
     pub(crate) form: ScrollHandle,
@@ -286,11 +288,7 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         PANEL_MIN_WIDTH..=crate::gui::theme::PANEL_DRAG_MAX_WIDTH,
     );
     let side = column.width(content, cx);
-    let list_width = match open {
-        Some(_) => content - side - S,
-        None => width.min(measure),
-    };
-    let rows = list::render(root, list_width, cx);
+    let rows = list::render(root, cx);
     let footer = list_footer(root, open.as_deref(), cx);
     let list = kit::Pane::form("timeline-list-pane").fixed();
     let list = list.child(rows).messages(footer);
@@ -634,7 +632,14 @@ fn filters(
             root.app.timeline_page.filters.kind = *index;
         }),
     );
-    let search_width = px(160.0).min(width - S - SESSION_WIDTH);
+    let reserved = if page.session_choices.is_empty() {
+        px(0.)
+    } else {
+        S + SESSION_WIDTH
+    };
+    let beside = width - tabs.width(window) - L - reserved;
+    let inline = beside >= crate::gui::theme::READER_MEASURE / 2.;
+    let search_width = if inline { beside } else { width - reserved };
     let search = kit::TextField::new("timeline-search", filters.search.clone())
         .search()
         .clearable("timeline-clear", "Clear timeline search")
@@ -647,7 +652,7 @@ fn filters(
     let listed = filters.session;
     let listed = listed.and_then(|key| Some((page.session_choices.get(&key)?.words, key)));
     let (words, key) = listed.map_or(("All sessions".to_owned(), None), |(words, key)| {
-        (words, Some(key))
+        (short_session(&words).to_owned(), Some(key))
     });
     let session = (!page.session_choices.is_empty()).then(|| {
         pickers::session(
@@ -667,7 +672,7 @@ fn filters(
         .gap(S)
         .child(keys.field(search, cx))
         .children(session);
-    let line = match tabs.width(window) + L + search_width + S + SESSION_WIDTH <= width {
+    let line = match inline {
         true => kit::h_flex().gap(L),
         false => kit::v_flex().gap(S),
     };

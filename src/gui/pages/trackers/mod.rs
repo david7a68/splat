@@ -1,5 +1,6 @@
 //! Trackers, a view of Lookup: the Due notices, each tracker with its values and actions, and the
 //! coming day marks.
+pub(crate) mod form;
 pub(crate) mod history;
 pub(crate) mod measure;
 #[cfg(test)]
@@ -12,8 +13,7 @@ use crate::gui::theme::{
 use crate::gui::{SplatRoot, icons, kit};
 use crate::trackers::ledger::NoticeRef;
 use crate::trackers::view::{
-    Asked, AskedIn, Asking, DueRow, HOUSE_RULE_HELP, MAKE_HOUSE_RULE, RULES_ROUTE, TrackerLine,
-    line_actions, notice_id,
+    Asked, AskedIn, Asking, DueRow, RULES_ROUTE, TrackerLine, line_actions, notice_id,
 };
 use crate::trackers::{Act, Dated, Definition, Notice, Trackers, clock_now};
 use gpui::{
@@ -35,6 +35,8 @@ pub struct State {
     pub(crate) resume: Cell<bool>,
     hold: Rc<Hold>,
     history: history::State,
+    focus_name: bool,
+    saved: Option<String>,
 }
 
 impl State {
@@ -43,7 +45,7 @@ impl State {
         if self.last.borrow().as_ref() == Some(id) && self.resume.take() {
             window.focus(&focus, cx);
         }
-        if focus.is_focused(window) {
+        if !self.resume.get() && focus.is_focused(window) {
             self.last.replace(Some(id.clone()));
         }
         focus
@@ -224,6 +226,13 @@ pub(crate) fn results(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyEleme
         |book| &mut book.acts,
     );
     lines.extend(kit::acts(
+        "tracker-forms",
+        app.tracker_forms.acts.newest_first(),
+        cx,
+        |root| &mut root.app,
+        |app| &mut app.tracker_forms.acts,
+    ));
+    lines.extend(kit::acts(
         "trackers-acts",
         app.trackers.acts.newest_first(),
         cx,
@@ -308,10 +317,28 @@ fn render_body(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    // Lookup publishes the written note on its next index refresh.
+    if let Some(key) = &root.pages.trackers.saved
+        && root.app.trackers.rules.def(key).is_some()
+    {
+        form::focus(root, form::trigger(key));
+        root.pages.trackers.saved = None;
+    }
     let footer = footer(root, cx);
+    let make = root.app.campaigns.active_id().is_some()
+        && (root.app.trackers.in_play() || root.app.encounters.house_rule_notes() != Some(0));
+    let add = make.then(|| {
+        let handle = root.pages.trackers.stop(&"tracker-new".into(), window, cx);
+        kit::button::line([form::new(cx).focus_handle(&handle)])
+            .px(sides)
+            .py(S)
+    });
+    let drafts = form::drafts(root, window, cx);
     let body = if let Some((title, words, button)) = setup(root, cx) {
         let (state, id) = (&root.pages.trackers, ElementId::from("trackers-setup"));
-        state.last.replace(Some(id.clone()));
+        if state.resume.get() {
+            state.last.replace(Some(id.clone()));
+        }
         let button = button.focus_handle(&state.stop(&id, window, cx));
         div()
             .pt(S)
@@ -322,7 +349,12 @@ fn render_body(
     };
     let hold = &root.pages.trackers.hold;
     let (spare, view) = (hold.spare(), hold.scroll.bounds().size);
-    let content = div().px(sides).pt(spare.max(px(0.0))).pb(S).child(body);
+    let content = div()
+        .px(sides)
+        .pt(spare.max(px(0.0)))
+        .pb(S)
+        .children(drafts)
+        .child(body);
     let content = content.when(spare < px(0.0), |all| all.min_h(view.height - spare));
     let column = kit::scroll_column("trackers-scroll", content).tracked(&hold.scroll);
     let column = column.ruled(footer.is_empty());
@@ -331,6 +363,7 @@ fn render_body(
         .size_full()
         .child(div().flex_1().min_h_0().child(column))
         .children(footer.map(|footer| footer.px(sides)))
+        .children(add)
         .into_any_element()
 }
 
@@ -367,12 +400,11 @@ fn setup(
         return None;
     }
     if app.encounters.house_rule_notes() == Some(0) {
-        let button = kit::Button::secondary("trackers-make-rule", MAKE_HOUSE_RULE)
-            .blocked(app.encounters.make_house_rule_blocked())
-            .on_click(kit::clicked(cx, |root| {
-                root.app.make_house_rule_note();
-            }));
-        return Some(("No house rule notes yet", HOUSE_RULE_HELP, button));
+        return Some((
+            "No trackers yet",
+            "Keep a count and get a reminder when it reaches a number.",
+            form::new(cx),
+        ));
     }
     let button = kit::Button::secondary("trackers-rules", RULES_ROUTE)
         .on_click(kit::clicked(cx, |root| {
@@ -406,7 +438,7 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     let jump = root.pages.trackers.jump.take();
     let readable = root.app.trackers.fault().is_none();
     let focus_field = readable && root.app.trackers.take_focus_asking(&HERE);
-    let back = root.app.lookup.take_tracker_focus();
+    let mut back = root.app.lookup.take_tracker_focus();
     let trackers = &root.app.trackers;
     if let Some(fault) = trackers.fault() {
         let mut message = kit::Message::new(Tone::Error, fault);
@@ -423,6 +455,12 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         return div().pt(S).child(message).into_any_element();
     }
     let rules = &trackers.rules;
+    if let Some(NoticeRef::Day { mark, .. }) = &jump
+        && !trackers.due_rows.iter().any(|row| &row.notice.key == mark)
+        && let Some(day) = rules.day_marks.iter().find(|day| &day.key == mark)
+    {
+        back = Some((day.note, mark.clone()));
+    }
     let view = View {
         trackers,
         asking: trackers.asking(&HERE),
@@ -515,22 +553,26 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     let hold = view.state.hold.clone();
     let start = kit::on_prepaint(move |at, window, _| hold.drawn(at.top(), window));
     column = column.child(kit::gap(px(0.0)).child(start));
-    for (key, note, def, lines) in &pinned {
-        column = column.child(view.tracker((*note, key, def), lines, window, cx));
-    }
     let folded = fold && root.pages.trackers.more_folded;
-    if fold {
-        column = column.child(focused_heading(
-            "trackers-more".into(),
-            "More trackers",
-            more.len(),
-            !folded,
-            Some(view.state.stop(&"trackers-more".into(), window, cx)),
-            kit::on_edit(cx, |root, open| root.pages.trackers.more_folded = !open),
-        ));
-    }
-    for (key, note, def, lines) in more.iter().filter(|_| !folded) {
-        column = column.child(view.tracker((*note, key, def), lines, window, cx));
+    let mut rows = pinned
+        .iter()
+        .chain(more.iter().filter(|_| !folded))
+        .peekable();
+    let mut previous = None;
+    while let Some((key, note, def, lines)) = rows.next() {
+        let neighbour = rows.peek().map(|row| row.0).or(previous);
+        previous = Some(key);
+        column = column.child(view.tracker((*note, key, def), lines, neighbour, window, cx));
+        if fold && def.pin && rows.peek().is_none_or(|row| !row.2.pin) {
+            column = column.child(focused_heading(
+                "trackers-more".into(),
+                "More trackers",
+                more.len(),
+                !folded,
+                Some(view.state.stop(&"trackers-more".into(), window, cx)),
+                kit::on_edit(cx, |root, open| root.pages.trackers.more_folded = !open),
+            ));
+        }
     }
     for heading in ["Coming up", "Finished", "Day marks"] {
         let mut group = scheduled.iter().filter(|day| day.1 == heading).peekable();
@@ -724,7 +766,7 @@ struct View<'a> {
     trackers: &'a Trackers,
     asking: Option<&'a Asking>,
     focus_field: bool,
-    /// The member whose history the DM comes back from.
+    /// The member to reveal after a visit to History or a jump to a future mark.
     back: Option<(uuid::Uuid, String)>,
     state: &'a State,
 }
@@ -783,11 +825,14 @@ impl View<'_> {
         &self,
         (note, key, def): (uuid::Uuid, &str, &Definition),
         lines: &[Option<&str>],
+        neighbour: Option<&String>,
         window: &mut Window,
         cx: &mut Context<SplatRoot>,
     ) -> gpui::Div {
         let title = |name: &str| kit::text(Type::Strong, colors().text, name.to_owned());
-        let mut history = Some(self.history_button(&def.name, note, key, window, cx));
+        let history = self.history_button(&def.name, note, key, window, cx);
+        let menu = form::menu(self.state, note, key, &def.name, neighbour, window, cx);
+        let mut history = Some(kit::h_flex().flex_none().child(history).child(menu));
         let mut block = kit::v_flex().pb(S);
         let grouped = !def.per.is_empty();
         let row = || kit::h_flex().gap(S).min_h(Density::Read.control());

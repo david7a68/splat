@@ -133,12 +133,26 @@ pub(crate) fn key_sections() -> Vec<kit::key_table::Section> {
     keys::sections()
 }
 
+fn compact(available: Pixels, whole: Pixels) -> bool {
+    f32::from(available) - design::side_panel_width(f32::from(whole)) < theme::RUN_COMPACT.max_width
+}
+
 pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     if root.app.page != Page::Run {
         return;
     }
     stat_block::poll(root, cx);
     root.app.run_page_end(false);
+    // A request can come from another page, before Run has seen the current panel.
+    if let Some(run) = root.app.encounters.run_mut()
+        && std::mem::take(&mut run.page.wants_side_closed)
+        && root.side_width(window, cx).is_some()
+        && compact(root.page_width(window, cx), window.viewport_size().width)
+    {
+        root.app.sessions.notes_open = false;
+        root.app.notes_gave_way = false;
+        root.app.lookup.make_room_for_run();
+    }
     let side_open =
         root.app.lookup.place() == crate::lookup::Place::Panel || root.app.sessions.notes_open;
     if std::mem::replace(&mut root.pages.run.side_open, side_open) && !side_open {
@@ -183,7 +197,7 @@ pub(crate) fn render(
     let available = root.page_width(window, cx);
     let room = available.min(px(theme::RUN_LARGE.max_width * 2.0) + theme::PANEL_MAX_WIDTH);
     if root.app.campaigns.active_campaign().is_none()
-        || !root.app.run_page_begin(f32::from(room), f32::from(whole))
+        || !root.app.run_page_begin(compact(available, whole))
     {
         root.app.page = Page::Encounters;
         cx.notify();

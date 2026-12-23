@@ -34,11 +34,6 @@ pub(crate) fn render(
         ))
         .into_any_element();
     };
-    let closed = root
-        .app
-        .encounters
-        .draft_dirty()
-        .then_some("Save or discard the open encounter first.");
     let save = root.app.encounters.run_save(&active);
     let id = |name: &str| ElementId::Name(SharedString::from(format!("{name}-{}", active.id)));
     let notes = root.app.encounters.run_settings_notes();
@@ -57,7 +52,6 @@ pub(crate) fn render(
             Grouping::ALL.map(|mode| (mode, mode.label())),
             Some(form.grouping),
         )
-        .blocked(closed)
         .on_select(kit::on_edit(cx, |root, &mode| {
             root.app.encounters.set_grouping(mode);
         })),
@@ -69,7 +63,6 @@ pub(crate) fn render(
             "Break initiative ties in roster order",
             ties,
         )
-        .blocked(closed)
         .on_click(kit::clicked(cx, move |r| {
             r.app.encounters.set_roster_ties(!ties)
         })),
@@ -83,7 +76,6 @@ pub(crate) fn render(
             None,
             Dropdown::keyed(id("run_inspiration"), "Inspiration rule", choices.rules, choices.chosen)
                 .placeholder("Inspiration rule")
-                .blocked(closed)
                 .on_select(kit::on_edit(cx, |root, choice: &uuid::Uuid| {
                     root.app.encounters.set_inspiration(*choice);
                 })),
@@ -104,7 +96,6 @@ pub(crate) fn render(
                 "Use a fallback party",
                 stated.is_some(),
             )
-            .blocked(closed)
             .on_click(kit::clicked(cx, move |root| {
                 let next = if stated.is_some() {
                     None
@@ -116,9 +107,9 @@ pub(crate) fn render(
         );
     {
         let (count, level) = stated.or(form.previous_party).unwrap_or(WEIGH_FOR_NEW);
-        let closed = closed.or(stated
+        let closed = stated
             .is_none()
-            .then_some("Select Use a fallback party first."));
+            .then_some("Select Use a fallback party first.");
         let (most, highest) = form.weigh_most;
         let well = kit::stepper::well_for(window, 2);
         let number = |name: &str, field: PartyNumber, value: u64, max: u64| {
@@ -182,13 +173,9 @@ pub(crate) fn render(
     if !form.house_rules.is_empty() {
         let mut switches = kit::v_flex().gap(XS);
         for (at, (note, name, on)) in form.house_rules.into_iter().enumerate() {
-            switches = switches.child(
-                Checkbox::new(("run-house-rule", at), name, on)
-                    .blocked(closed)
-                    .on_click(kit::clicked(cx, move |r| {
-                        r.app.encounters.set_in_play(note, !on)
-                    })),
-            );
+            switches = switches.child(Checkbox::new(("run-house-rule", at), name, on).on_click(
+                kit::clicked(cx, move |r| r.app.encounters.set_in_play(note, !on)),
+            ));
         }
         rules = rules.child(kit::field(
             "House rules in play",
@@ -200,7 +187,6 @@ pub(crate) fn render(
     let layout = kit::FormLayout::new(root.page_width(window, cx));
     let groups = layout.groups(initiative, rules);
     let mut pane = Pane::form("run-settings")
-        .children(closed.map(kit::secondary_text))
         .children(warnings)
         .child(groups.pt(S));
     if let Some(save) = save {

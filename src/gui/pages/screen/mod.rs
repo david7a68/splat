@@ -661,6 +661,7 @@ pub(super) fn resume_button(
         .fit()
         .icon(icons::RUN)
         .hint(format!("Resume “{}”", run.encounter))
+        .blocked(root.app.encounters.fight_blocked(run.source, Some(&target)))
         .on_click(kit::clicked(cx, move |root| {
             root.app
                 .plan_act(crate::sessions::page::PlanAct::Resume(target.clone()));

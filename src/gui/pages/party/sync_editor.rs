@@ -469,8 +469,8 @@ const INVENTORY: &str = "section-inventory";
 pub(super) fn personal(cx: &Context<SplatRoot>) -> Div {
     let link = Link::new("party-personal", "Sheet coins and items").small();
     let link = link.on_click(kit::clicked(cx, |root| {
-        super::sheet::choose_page(root, super::sheet::SYNC_PAGE);
         let state = &mut root.pages.party;
+        state.page = super::sheet::SYNC_PAGE;
         state.open.extend([COINS, INVENTORY].map(str::to_owned));
         state.reveal.set(Some(COINS.to_owned()));
     }));

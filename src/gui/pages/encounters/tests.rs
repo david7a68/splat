@@ -41,6 +41,199 @@ fn lists(shell: &mut Shell, name: &str) -> bool {
     })
 }
 
+#[test]
+fn two_drafts_survive_a_third_fight_and_quit() {
+    const NAME: &str = "encounter-drafts";
+    let mut shell = Shell::new(NAME, Seed::Campaign);
+    ready(&mut shell);
+    let saved = shell.read_app(|app| app.encounters.saved_names());
+    let drafts = [
+        ("At the bridge", "A silk scarf"),
+        ("Out at sea", "A silver key"),
+    ];
+    for (name, words) in drafts {
+        shell.type_in("New encounter", name);
+        shell.click("Add item to the encounter");
+        shell.type_in("Add loot to the encounter", words);
+        shell.click("Back to encounters");
+        assert!(
+            !shell.encounter_editor_open(),
+            "Back keeps {name} on the list"
+        );
+    }
+    let file = std::fs::read_to_string(shell.note("Encounters/Shrine of Cinders.md")).unwrap();
+    let shrine = splat_content::content::file_id(&file).whole().unwrap();
+    shell.click("Start fight for Shrine of Cinders");
+    assert_eq!(shell.read_run(|run| run.source), shrine);
+    shell.click_through(&["Roll NPC initiative", "Initiative for Brannoch Vale"]);
+    for (i, total) in ["15", "19", "21", "11", "13"].into_iter().enumerate() {
+        if i > 0 {
+            shell.press("enter");
+        }
+        shell.type_text(total);
+    }
+    shell.click("Start round 1");
+    let run = shell.read_run(|run| run.id());
+    let mut shell = shell.restart(NAME, crate::gui::harness::Exit::Quit);
+    assert_eq!(shell.read_run(|r| r.id()), run);
+    ready(&mut shell);
+    assert_eq!(shell.read_app(|app| app.encounters.saved_names()), saved);
+    for (name, words) in drafts {
+        shell.click(&format!("Resume {name}"));
+        assert_eq!(shell.draft_name().as_deref(), Some(name));
+        shell.click("Add loot to the encounter");
+        shell.press("ctrl-a ctrl-c");
+        assert_eq!(shell.clipboard_text().as_deref(), Some(words));
+        shell.click("Back to encounters");
+    }
+}
+
+#[test]
+fn a_draft_resumes_its_fight_and_waits_for_another() {
+    let mut shell = Shell::new("empty-draft-start", Seed::Campaign);
+    ready(&mut shell);
+    let path = shell.note("Encounters/Shrine of Cinders.md");
+    let saved = std::fs::read_to_string(&path).unwrap();
+    open_encounter(&mut shell, "Shrine of Cinders");
+    let rows = shell.roster_lines();
+    shell.update_and_notify(|root| {
+        for row in &rows {
+            root.app.encounters.remove_row(&row.key);
+        }
+    });
+    shell.click("Back to encounters");
+    shell.press("ctrl-enter");
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        saved,
+        "an empty start wrote the roster"
+    );
+    assert!(!shell.read_app(|app| app.encounters.has_run()));
+
+    shell.expect_words("Add participants first.");
+    shell.capture("encounter-drafts__empty-start__1200x800");
+
+    let mut shell = Shell::new("duplicate-draft-start", Seed::Campaign);
+    ready(&mut shell);
+    let run = shell.read_app(|app| app.encounters.paused_run().unwrap().path.clone());
+    let copy = run.with_file_name("Conflict.json");
+    let bridge = shell.note("Encounters/Bridge Ambush.md");
+    std::fs::copy(&run, &copy).unwrap();
+    let files = || [&bridge, &run, &copy].map(|path| std::fs::read(path).unwrap());
+    let before = files();
+    reload(&mut shell);
+    open_encounter(&mut shell, "Bridge Ambush");
+    shell.replace_in("Read-aloud and notes", "Keep both.");
+    shell.click("Back to encounters");
+    shell.press("ctrl-enter");
+    assert!(
+        !shell.read_app(|app| app.encounters.has_run()),
+        "resumed a duplicate"
+    );
+    assert_eq!(files(), before);
+    shell.expect_contains("Keep one file for this fight.");
+    shell.capture("encounter-drafts__duplicate-save__1200x800");
+
+    let mut shell = Shell::new("another-draft-start", Seed::Campaign);
+    ready(&mut shell);
+    let old = shell.read_app(|app| app.encounters.paused_run().unwrap().id.unwrap());
+    open_encounter(&mut shell, "Bridge Ambush");
+    let bridge = shell.note("Encounters/Bridge Ambush.md");
+    let saved = std::fs::read(&bridge).unwrap();
+    shell.click("Encounter name");
+    shell.press("ctrl-a backspace");
+    assert_eq!(shell.draft_name().as_deref(), Some(""));
+    shell.click("Back to encounters");
+    shell.press("ctrl-enter");
+    shell.expect_words("Enter an encounter name.");
+    assert!(
+        !shell.encounter_editor_open(),
+        "a blocked resume opened the editor"
+    );
+    assert_eq!(std::fs::read(&bridge).unwrap(), saved);
+    shell.click("Resume Untitled");
+    shell.replace_in("Encounter name", "Bridge Ambush");
+    shell.replace_in("Read-aloud and notes", "Raise the drawbridge.");
+    shell.click("Back to encounters");
+    let menu = shell.read_app(|app| {
+        format!(
+            "id:menu:{}",
+            app.encounters.paused_run().unwrap().path.display()
+        )
+    });
+    shell.click_starting(&menu);
+    shell.click("Start another fight");
+    assert_ne!(shell.read_run(|run| run.id()), old);
+    let bridge = shell.note("Encounters/Bridge Ambush.md");
+    assert!(
+        std::fs::read_to_string(bridge)
+            .unwrap()
+            .contains("Raise the drawbridge.")
+    );
+
+    let mut shell = Shell::new("encounter-draft-start", Seed::Campaign);
+    ready(&mut shell);
+    let paused = shell.read_app(|app| app.encounters.paused_run().unwrap().id.unwrap());
+    open_encounter(&mut shell, "Bridge Ambush");
+    shell.replace_in("Read-aloud and notes", "A rope hangs loose.");
+    shell.click_through(&["Back to encounters", "Save and resume"]);
+    assert_eq!(shell.read_run(|run| run.id()), paused);
+    ready(&mut shell);
+    if shell.encounter_editor_open() {
+        shell.click("Back to encounters");
+    }
+    let path = shell.note("Encounters/Shrine of Cinders.md");
+    let saved = std::fs::read_to_string(&path).unwrap();
+    open_encounter(&mut shell, "Shrine of Cinders");
+    shell.replace_in("Read-aloud and notes", "The bell rings.");
+    shell.click("Back to encounters");
+    shell.press("ctrl-enter");
+    assert!(!shell.encounter_editor_open());
+    shell.click("Save and start");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
+    assert_eq!(shell.read_run(|run| run.id()), paused);
+    shell.click("Resume Shrine of Cinders");
+    assert!(shell.encounter_dirty());
+}
+
+#[test]
+fn encounter_drafts_layout() {
+    let sizes = crate::gui::harness::layouts("encounter-drafts", Seed::Campaign, |shell| {
+        ready(shell);
+        shell.click_through(&["New encounter", "Back to encounters"]);
+        assert!(!lists(shell, "New encounter"));
+        shell.type_in("New encounter", "The bridge");
+        shell.press("escape");
+        shell.update_app(|app| {
+            app.encounters.simulate_scale(120, 0);
+        });
+        shell.settle();
+        shell.capture_layout("encounter-drafts");
+        shell.expect_unclipped("Resume The bridge");
+        shell.expect_unclipped("Save and start");
+        let list = shell.expect_unclipped("Search encounters, groups and fights by name");
+        let pane = shell.expect_unclipped("Selected encounter pane");
+        let visible = shell
+            .visible_words()
+            .filter(|words| words.starts_with("Scale fight "))
+            .count();
+        (list.size.width, pane.size, visible)
+    });
+    assert!(sizes.compact.0 < sizes.desktop.0 && sizes.desktop.0 == sizes.full_4k.0);
+    assert!(sizes.desktop.1.width < sizes.full_4k.1.width);
+    assert!(
+        sizes.minimum.2 > 0
+            && sizes.minimum.2 < sizes.narrow.2
+            && sizes.compact.2 < sizes.desktop.2
+            && sizes.desktop.2 < sizes.full_4k.2,
+        "a taller list shows more encounters"
+    );
+    assert!(
+        sizes.minimum.1.height < sizes.narrow.1.height
+            && sizes.desktop.1.height < sizes.tall.1.height
+    );
+}
+
 /// The list: In progress, Ready to run, Groups and History, at both sizes.
 #[test]
 fn encounter_list() {
@@ -52,6 +245,9 @@ fn encounter_list() {
     shell.frame_cost(5);
     assert!(Arc::ptr_eq(&before, &ledger(&mut shell)));
     shell.capture("encounter-build__01-encounter-list__1200x800");
+    shell.press("enter");
+    assert_eq!(shell.draft_name().as_deref(), Some("Shrine of Cinders"));
+    shell.click("Back to encounters");
     let (encounters, runs) = (200, 200);
     shell.update_app(|app| {
         for run in app.encounters.simulate_scale(encounters, runs) {
@@ -117,6 +313,13 @@ fn encounter_list() {
     shell.press("down backspace");
     let (_, chosen) = active(&mut shell).unwrap();
     assert_eq!(chosen, "Scale group 1");
+    shell.press("escape");
+    shell.type_in("Search encounters, groups and fights by name", "group");
+    shell.type_text(" 147");
+    assert!(
+        lists(&mut shell, "Scale group 147") && !lists(&mut shell, "Scale group 14"),
+        "the search keeps the keyboard when it changes tabs again"
+    );
     shell.press("escape");
     let own = active(&mut shell).expect("the choice of the first tab");
     shell.type_in("Search encounters, groups and fights by name", "SHRINE");
@@ -346,6 +549,18 @@ fn history_opens_a_run_in_place() {
     shell.type_in("Search encounters, groups and fights by name", "goblin");
     assert!(!shown(&mut shell, words), "another name leaves it out");
     shell.press("escape");
+    open_encounter(&mut shell, "Goblin Crossing");
+    shell.type_in("Find a creature or party member", "wolf");
+    shell.click("Add Wolf");
+    shell.click("Back to encounters");
+    shell.click_starting("History ");
+    assert!(!shown(
+        &mut shell,
+        "You cannot start another fight. Add participants first."
+    ));
+    shell.click("Start another fight");
+    assert!(shell.read_app(|app| app.encounters.has_run()));
+
     let mut narrow = Shell::small("encounter-history", Seed::History);
     ready(&mut narrow);
     let note = narrow.campaign().path.join("Encounters/Goblin Crossing.md");
@@ -617,6 +832,9 @@ fn a_new_encounter_is_built_saved_and_removed() {
     shell.capture("encounter-build__05-saved__1200x800");
     shell.click("id:encounter-back");
     assert!(!shell.encounter_editor_open());
+    shell.press("enter");
+    assert_eq!(shell.draft_name().as_deref(), Some("Ashfall Crossing"));
+    shell.click("id:encounter-back");
     ready(&mut shell);
     let saved = shell.read_app(|app| app.encounters.saved_names());
     assert!(
@@ -625,6 +843,16 @@ fn a_new_encounter_is_built_saved_and_removed() {
     );
     assert_eq!(saved.len(), before_saved.len() + 1);
     // The paused run resumed, then back to the list: the new encounter's Ready row menu.
+    let resume = shell.target_starting("id:resume:");
+    let at = shell.scroll_into_view(&resume);
+    shell.click_at_with(
+        at,
+        gpui::Modifiers {
+            control: true,
+            ..Default::default()
+        },
+    );
+    assert!(!shell.read_app(|app| app.encounters.has_run()));
     shell.click("Resume fight");
     assert!(shell.read_app(|app| app.encounters.run().is_some()));
     ready(&mut shell);
@@ -703,6 +931,11 @@ fn a_new_encounter_is_built_saved_and_removed() {
     std::fs::write(&shrine, marked.replace('\n', "\r\n")).unwrap();
     reload(&mut shell);
     duplicate(&mut shell);
+    shell.press("ctrl-c");
+    assert_eq!(
+        shell.clipboard_text().as_deref(),
+        Some("Shrine of Cinders copy")
+    );
     assert_eq!(
         shell.draft_name(),
         Some("Shrine of Cinders copy".to_owned()),
@@ -927,11 +1160,9 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
     shell.click_through(&["id:roster-menu:actor_wolf_1-button", "Move down"]);
     assert!(shell.encounter_dirty());
     shell.press("alt-right");
-    assert_eq!(
-        open(&mut shell),
-        Some(first),
-        "Forward keeps the encounter with unsaved changes"
-    );
+    assert_eq!(open(&mut shell), None);
+    shell.press("alt-left");
+    assert_eq!(open(&mut shell), Some(first));
     assert!(shell.encounter_dirty(), "the changes stay");
     shell.press("ctrl-s alt-right");
     assert_eq!(open(&mut shell), None,);
@@ -1064,8 +1295,26 @@ fn a_new_group_needs_a_creature() {
     shell.replace_in("Group name", "Grey Pack");
     shell.click("Undo add Wolf");
     assert_eq!(shell.group_members(), Some(one));
+    shell.update_app(|app| app.encounters.hold_reads = true);
     shell.press("ctrl-s");
     assert_eq!(shell.group_dirty(), Some(false), "Ctrl+S saves");
+    shell.press("alt-left");
+    assert!(!lists(&mut shell, "Grey Pack"));
+    shell.press("enter ctrl-enter");
+    assert!(!shell.encounter_editor_open() && !shell.read_app(|app| app.encounters.has_run()));
+    shell.update_and_notify(|root| root.app.encounters.hold_reads = false);
+    shell.settle();
+    assert!(lists(&mut shell, "Grey Pack"));
+    shell.press("alt-right");
+    shell.settle();
+    assert_eq!(
+        shell.draft_name().as_deref(),
+        Some("Grey Pack"),
+        "Forward after Groups"
+    );
+    shell.click("Back to encounters");
+    shell.press("enter");
+    assert_eq!(shell.draft_name().as_deref(), Some("Grey Pack"));
 }
 
 /// Both editors at the smallest window.
@@ -2253,7 +2502,13 @@ fn compare_outside_edit(shell: &mut Shell) -> std::path::PathBuf {
 fn a_changed_file_shows_the_draft_beside_it() {
     let mut shell = Shell::new("encounter-build", Seed::Campaign);
     let path = compare_outside_edit(&mut shell);
-    assert!(shell.encounter_disk().is_some(),);
+    shell.click("Back to encounters");
+    shell.expect_words("Draft · File changed");
+    shell.press("ctrl-enter");
+    assert!(
+        shell.encounter_disk().is_some(),
+        "Save and start shows the conflict"
+    );
     assert!(shell.has_target("Overwrite with my draft"));
     assert!(shell.has_target("Use disk version"));
     shell.capture("encounter-build__16-encounter-changed-on-disk__1200x800");
