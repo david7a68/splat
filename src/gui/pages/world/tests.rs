@@ -417,6 +417,16 @@ fn world_location_folds_keep_the_list_in_place() {
     assert_eq!(shell.selected_world_note(), Some(selected));
     shell.expect_no_target("Keyboard row", "Enter goes into the reader");
     shell.expect_unclipped("Collapse Town 17");
+    shell.click("Search the world");
+    shell.press("down");
+    shell.insert_text("Keeper 02");
+    shell.wait(std::time::Duration::from_millis(150));
+    assert!(row_shown(&mut shell, "Keeper 02"));
+    assert_eq!(
+        shell.selected_world_note(),
+        Some(selected),
+        "a new search cancels the step"
+    );
 }
 
 fn row_shown(shell: &mut Shell, name: &str) -> bool {

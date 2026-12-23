@@ -607,6 +607,12 @@ struct Rows<V> {
     commands: CommandsOf<V>,
 }
 
+enum Follow<V> {
+    Press,
+    Each(usize, RowAct<V>),
+    Pause(fn(&mut V) -> bool),
+}
+
 pub struct Keys<V> {
     owner: Rc<dyn Fn(&mut V) -> &mut KeyList>,
     act: Choose<V>,
@@ -617,8 +623,7 @@ pub struct Keys<V> {
     /// The objects whose rows show a menu button.
     menus: Option<ShowsMenu>,
     start: Option<SharedString>,
-    reader: Option<fn(&mut V) -> bool>,
-    live: Option<(usize, RowAct<V>)>,
+    follow: Follow<V>,
     tree: Option<Rc<Tree<V>>>,
 }
 
@@ -633,8 +638,11 @@ impl<V> Clone for Keys<V> {
             rows: self.rows.clone(),
             menus: self.menus.clone(),
             start: self.start.clone(),
-            reader: self.reader,
-            live: self.live.clone(),
+            follow: match &self.follow {
+                Follow::Press => Follow::Press,
+                Follow::Each(total, act) => Follow::Each(*total, act.clone()),
+                Follow::Pause(allow) => Follow::Pause(*allow),
+            },
             tree: self.tree.clone(),
         }
     }
@@ -666,8 +674,7 @@ impl<V: 'static> Keys<V> {
             rows: None,
             menus: None,
             start: None,
-            reader: None,
-            live: None,
+            follow: Follow::Press,
             tree: None,
         }
     }
@@ -713,49 +720,47 @@ impl<V: 'static> Keys<V> {
         total: usize,
         open: impl Fn(&mut V, usize, &mut Window, &mut Context<V>) + 'static,
     ) -> Self {
-        self.live = Some((total, Rc::new(open)));
+        self.follow = Follow::Each(total, Rc::new(open));
         self
     }
 
     /// Follow a pause in the arrows while the reader is beside the list.
     /// When a draft keeps the reader, say why and leave the ring where it is.
     pub fn with_reader(mut self, beside: bool, may_leave: fn(&mut V) -> bool) -> Self {
-        self.reader = beside.then_some(may_leave);
+        if beside {
+            self.follow = Follow::Pause(may_leave);
+        }
         self
     }
 
     fn after_move(&self, view: &mut V, window: &mut Window, cx: &mut Context<V>) {
-        let Some(may_leave) = self.reader else { return };
+        let Follow::Pause(may_leave) = self.follow else {
+            return;
+        };
         let list = (self.owner)(view);
         if list.active_id == list.open {
             return;
         }
         let keys = self.clone();
-        let entity = cx.weak_entity();
-        list.reading = Some(window.spawn(cx, async move |cx| {
+        let read = move |view: &mut V, window: &mut Window, cx: &mut Context<V>| {
+            let list = (keys.owner)(view);
+            let id = list.active_id.clone()?;
+            list.keyboard_row(window)?;
+            if !list.focus.as_ref()?.is_rendered(window) || super::layer::raised_drawn(window, cx) {
+                return None;
+            }
+            let row = (keys.rows.as_ref()?.index)(view).row_of(&id)?;
+            if may_leave(view) {
+                (keys.act)(view, row, window, cx);
+            }
+            cx.notify();
+            Some(())
+        };
+        list.reading = Some(cx.spawn_in(window, async move |this, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(100))
                 .await;
-            let _ = cx.update(|window, cx| {
-                let _ = entity.update(cx, |view, cx| {
-                    let list = (keys.owner)(view);
-                    let Some(row) = list.keyboard_row(window) else {
-                        return;
-                    };
-                    let Some(id) = list.active_id.clone() else {
-                        return;
-                    };
-                    if list.focus.as_ref().is_some_and(|f| f.is_rendered(window))
-                        && !super::layer::raised_drawn(window, cx)
-                        && keys.id(view, row).as_ref() == Some(&id)
-                    {
-                        if may_leave(view) {
-                            (keys.act)(view, row, window, cx);
-                        }
-                        cx.notify();
-                    }
-                });
-            });
+            let _ = this.update_in(cx, read);
         }));
     }
 
@@ -967,7 +972,10 @@ impl<V: 'static> Keys<V> {
         let list = (self.owner)(view);
         let focus = list.focus_handle(cx);
         let changed = list.open != self.start;
-        if changed || self.reader.is_none() || list.keyboard_row(window).is_none() {
+        if changed
+            || !matches!(self.follow, Follow::Pause(_))
+            || list.keyboard_row(window).is_none()
+        {
             list.reading = None;
         }
         list.open.clone_from(&self.start);
@@ -1043,7 +1051,10 @@ impl<V: 'static> Keys<V> {
         let Some(command) = ListCommand::from_key(keystroke, from_field) else {
             return false;
         };
-        let count = self.live.as_ref().map_or(self.count, |(total, _)| *total);
+        let count = match self.follow {
+            Follow::Each(total, _) => total,
+            _ => self.count,
+        };
         let list = (self.owner)(view);
         let (active, wrap) = (list.active(count), list.wrap_arrows);
         if command == ListCommand::Open {
@@ -1055,7 +1066,7 @@ impl<V: 'static> Keys<V> {
                 _ => {
                     if self.act_on(view, row, window, cx)
                         && !from_field
-                        && self.reader.is_some()
+                        && matches!(self.follow, Follow::Pause(_))
                         && keystroke.key == "enter"
                     {
                         super::pane_step::enter_reader(window, cx);
@@ -1077,7 +1088,7 @@ impl<V: 'static> Keys<V> {
         } else {
             (self.owner)(view).select(row);
         }
-        if let Some((_, open)) = &self.live {
+        if let Follow::Each(_, open) = &self.follow {
             open(view, row, window, cx);
         } else {
             self.after_move(view, window, cx);

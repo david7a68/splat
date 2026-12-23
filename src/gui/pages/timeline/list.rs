@@ -143,11 +143,8 @@ pub(super) fn keys(root: &mut SplatRoot) -> kit::Keys<SplatRoot> {
             .count();
         shown.max(1)
     });
-    let start = root.app.timeline_page.selected.clone();
-    let beside = !root.app.timeline_page.narrow
-        && start
-            .as_ref()
-            .is_some_and(|id| root.app.timeline.position(id).is_some());
+    let start = super::open_event(root);
+    let beside = !root.app.timeline_page.narrow && start.is_some();
     kit::Keys::new(
         count,
         page,

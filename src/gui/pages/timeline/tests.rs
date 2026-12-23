@@ -659,6 +659,13 @@ fn a_failed_save_and_a_disk_conflict_keep_both_versions() {
     let saved = fs::read_to_string(&path).unwrap();
     read_only(&mut shell, |shell| {
         shell.type_in("Where", "Old mill");
+        let open = selected(shell);
+        shell.press("enter up");
+        shell.wait(Duration::from_millis(150));
+        assert_eq!(selected(shell), open);
+        let first = ids(shell)[0].clone();
+        expect_active(shell, &first);
+        shell.expect_words("This event has unsaved changes.");
         shell.press("ctrl-s");
     });
     let failed = |shell: &mut Shell| shell.read_app(|app| app.timeline.not_saved());

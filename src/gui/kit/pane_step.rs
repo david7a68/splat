@@ -315,20 +315,21 @@ pub(crate) fn settle(page: &FocusHandle, window: &mut Window, cx: &mut App) {
             window.focus(&target, cx);
             return;
         }
-        if !enter
-            && now
-                .as_ref()
-                .is_some_and(|now| *now != page && now.is_rendered(window))
-            || super::layer::raised_drawn(window, cx)
-        {
+        if super::layer::raised_drawn(window, cx) {
             return;
         }
-        match drawn(window, cx, |d| d.home.take()).filter(|_| !enter) {
-            Some(Home::Control(home)) if page.contains(&home, window) => {
-                return window.focus(&home, cx);
+        let start = now.filter(|now| *now != page && now.is_rendered(window));
+        if !enter {
+            if start.is_some() {
+                return;
             }
-            Some(Home::Action(act)) => return act(window, cx),
-            _ => {}
+            match drawn(window, cx, |d| d.home.take()) {
+                Some(Home::Control(home)) if page.contains(&home, window) => {
+                    return window.focus(&home, cx);
+                }
+                Some(Home::Action(act)) => return act(window, cx),
+                _ => {}
+            }
         }
         let mut first = None;
         for _ in 0..WALK {
@@ -347,7 +348,7 @@ pub(crate) fn settle(page: &FocusHandle, window: &mut Window, cx: &mut App) {
             }
             first.get_or_insert(now);
         }
-        if let Some(first) = now.filter(|f| enter && f.is_rendered(window)).or(first) {
+        if let Some(first) = start.or(first) {
             window.focus(&first, cx);
         }
     });
