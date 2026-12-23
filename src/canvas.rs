@@ -1,12 +1,15 @@
 //! A campaign canvas owns placements and hand-drawn arrows. World owns the
 //! notes. Only a checked write installs a new layout.
 use crate::design::memo::{Revised, Revision};
-use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde::Deserialize;
+use serde_json::{
+    Value, json,
+    value::{RawValue, to_raw_value},
+};
 use splat_campaign::changes::Receipt;
 use splat_campaign::file_batch::{Change, FileAct};
 use splat_content::file_fault::FileFault;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
@@ -20,13 +23,65 @@ use crate::world::canvas::{path, relative};
 #[derive(Clone, Debug, Deserialize)]
 pub struct Card {
     pub id: String,
+    #[serde(default)]
     pub file: String,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(skip)]
+    pub content: Content,
     #[serde(rename = "splatNoteId")]
     pub note_id: Option<Uuid>,
     pub x: i32,
     pub y: i32,
     pub width: i32,
     pub height: i32,
+}
+
+/// Only an entire Markdown file opens in the World editor.
+#[derive(Clone, Debug, Default)]
+pub enum Content {
+    #[default]
+    Note,
+    Text(String),
+    Link(String),
+    Group {
+        label: String,
+        background: Option<String>,
+    },
+    Image,
+    Other(String),
+}
+
+impl Card {
+    /// The six JSON Canvas preset colours and the author’s own RGB values are document data.
+    pub fn color(&self) -> Option<crate::design::Color> {
+        let hex = match self.color.as_deref()? {
+            "1" => "fb464c",
+            "2" => "e9973f",
+            "3" => "e0de71",
+            "4" => "44cf6e",
+            "5" => "53dfdd",
+            "6" => "a882ff",
+            custom => custom.strip_prefix('#').filter(|rgb| rgb.len() == 6)?,
+        };
+        u32::from_str_radix(hex, 16).ok().map(crate::design::Color)
+    }
+
+    pub fn note(&self) -> bool {
+        matches!(self.content, Content::Note)
+    }
+
+    pub fn caption(&self) -> &str {
+        match &self.content {
+            Content::Note | Content::Image => &self.file,
+            Content::Group { label, .. } => label,
+            Content::Text(text) => text
+                .lines()
+                .find(|line| !line.trim().is_empty())
+                .unwrap_or("Text"),
+            Content::Link(url) | Content::Other(url) => url,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -40,26 +95,73 @@ pub struct Edge {
     pub label: String,
 }
 
-/// Keep stacking order, unfamiliar fields and nodes we cannot display.
-#[derive(Clone, Default, Deserialize, Serialize)]
+/// Keep the source of each node, arrow and extension. Serialize only an item that changed.
+#[derive(Clone, Default)]
 struct Document {
-    #[serde(default)]
     nodes: Vec<Value>,
-    #[serde(default)]
     edges: Vec<Value>,
-    #[serde(flatten)]
-    extra: Map<String, Value>,
+    source: BTreeMap<String, Box<RawValue>>,
 }
 
 impl Document {
     fn parse(path: &str, text: &str) -> Result<Self, String> {
-        serde_json::from_str(text).map_err(|error| format!("Cannot read {path}. {error}"))
+        Self::read(text.as_bytes()).map_err(|error| format!("Cannot read {path}. {error}"))
+    }
+
+    fn read(bytes: &[u8]) -> serde_json::Result<Self> {
+        let source: BTreeMap<String, Box<RawValue>> = serde_json::from_slice(bytes)?;
+        let items = |key: &str| serde_json::from_str(source.get(key).map_or("[]", |raw| raw.get()));
+        Ok(Self {
+            nodes: items("nodes")?,
+            edges: items("edges")?,
+            source,
+        })
     }
 
     fn text(&self) -> Result<String, String> {
-        let text = serde_json::to_string_pretty(self);
-        text.map(|text| text + "\n")
+        self.encode()
+            .map(|text| text + "\n")
             .map_err(|error| format!("Cannot save the canvas. {error}"))
+    }
+
+    fn encode(&self) -> serde_json::Result<String> {
+        let mut fields = self.source.clone();
+        for (key, items) in [("nodes", &self.nodes), ("edges", &self.edges)] {
+            let array = fields.get(key).map_or("[]", |raw| raw.get());
+            let raw: Vec<&RawValue> = serde_json::from_str(array)?;
+            let mut originals = HashMap::new();
+            for item in raw {
+                let value: Value = serde_json::from_str(item.get())?;
+                originals.insert(
+                    value["id"].as_str().unwrap_or_default().to_owned(),
+                    (value, item),
+                );
+            }
+            let mut out = Vec::with_capacity(items.len());
+            for value in items {
+                let id = value["id"].as_str().unwrap_or_default();
+                let item = match originals.get(id) {
+                    Some((old, raw)) if old == value => (*raw).to_owned(),
+                    Some((old, raw)) => {
+                        // A move can change x and y on a node with plug-in data.
+                        let mut fields: BTreeMap<String, Box<RawValue>> =
+                            serde_json::from_str(raw.get())?;
+                        let values = value.as_object().expect("an item has an ID");
+                        fields.retain(|name, _| values.contains_key(name));
+                        for (name, field) in values {
+                            if old.get(name) != Some(field) {
+                                fields.insert(name.clone(), to_raw_value(field)?);
+                            }
+                        }
+                        to_raw_value(&fields)?
+                    }
+                    None => to_raw_value(value)?,
+                };
+                out.push(item);
+            }
+            fields.insert(key.into(), to_raw_value(&out)?);
+        }
+        serde_json::to_string_pretty(&fields)
     }
 }
 
@@ -144,7 +246,6 @@ fn check_cards(
     original: Option<Arc<FileAct>>,
     boards: &[(String, crate::world::Stamp)],
 ) -> Result<Option<Change>, String> {
-    // Include file nodes with a subpath, even though the board cannot display them.
     let uses = |node: &Value| {
         let typed = &node["splatNoteId"];
         let by_id = typed.as_str().and_then(|s| Uuid::parse_str(s).ok()) == Some(id);
@@ -212,7 +313,7 @@ struct Layout {
 
 impl Layout {
     fn read(name: &str, bytes: &[u8]) -> Result<Self, String> {
-        let document = serde_json::from_slice(bytes).map_err(|error| error.to_string());
+        let document = Document::read(bytes).map_err(|error| error.to_string());
         let layout = document.and_then(Self::of);
         layout.map_err(|why| format!("Cannot read {name}.canvas. {why}"))
     }
@@ -229,23 +330,44 @@ impl Layout {
         }
         let mut layout = Self::default();
         for node in &document.nodes {
-            let file = node["file"].as_str().filter(|file| note_path(file));
-            if node["type"] != "file" || !node["subpath"].is_null() || file.is_none() {
-                continue;
-            }
-            let card =
-                Card::deserialize(node).map_err(|error| format!("Card {}. {error}", node["id"]))?;
+            let words = |key: &str| node[key].as_str().unwrap_or_default();
+            let mut card = match Card::deserialize(node) {
+                Ok(card) => card,
+                Err(error)
+                    if node["type"] == "file" && node["file"].as_str().is_some_and(note_path) =>
+                {
+                    return Err(format!("Card {}. {error}", node["id"]));
+                }
+                Err(_) => continue,
+            };
+            card.content = match words("type") {
+                "file" if !node["subpath"].is_null() => {
+                    Content::Other(format!("{}{}", card.file, words("subpath")))
+                }
+                "file" if note_path(&card.file) => Content::Note,
+                "file" if crate::world::is_image(&card.file) => Content::Image,
+                "file" => Content::Other(card.file.clone()),
+                "text" => Content::Text(words("text").to_owned()),
+                "link" => Content::Link(words("url").to_owned()),
+                "group" => Content::Group {
+                    label: words("label").to_owned(),
+                    background: node["background"].as_str().map(str::to_owned),
+                },
+                kind => Content::Other(kind.to_owned()),
+            };
             if card.width <= 0 || card.height <= 0 {
                 let file = card.file;
                 return Err(format!("Card “{file}” needs a positive width and height."));
             }
             let at = layout.cards.len();
             layout.positions.insert(card.id.clone(), at);
-            layout
-                .placements
-                .entry(card.file.clone())
-                .or_default()
-                .push(at);
+            if card.note() {
+                layout
+                    .placements
+                    .entry(card.file.clone())
+                    .or_default()
+                    .push(at);
+            }
             layout.cards.push(card);
         }
         for raw in &document.edges {
@@ -493,6 +615,7 @@ impl Board {
 
     fn require(&self, id: &str) -> Result<&Card, String> {
         self.card(id)
+            .filter(|card| card.note())
             .ok_or_else(|| "Choose a card on this canvas.".into())
     }
 
@@ -527,7 +650,7 @@ impl Board {
 
     pub fn connect(&mut self, from: &str, to: &str, label: &str) -> Result<(), String> {
         self.require(from)?;
-        self.require(to)?;
+        self.card(to).ok_or("Choose a card on this canvas.")?;
         let id = crate::hermetic::new_uuid().simple().to_string();
         let edge = json!({ "id": id, "fromNode": from, "toNode": to, "label": label });
         self.change(("Added", "add"), "arrow", |file| file.edges.push(edge))
@@ -584,9 +707,9 @@ mod tests {
         let mut board = Board::create(root.path(), "River").unwrap();
         let before = r#"{
           "nodes":[
-            {"id":"map","type":"text","text":"At high tide","x":0,"y":0,"width":80,"height":64},
+            { "id" : "map", "type":"text","text":"At high tide","x":0,"y":0,"width":80,"height":64},
             {"id":"a","type":"file","file":"Gone.md","x":-42,"y":24,"width":200,"height":150,
-             "color":"4","splatNoteId":"6cebc32d-4aa5-4f31-94f4-e417831f0b7d"},
+             "custom":{ "count" : 1.00 }, "color":"4","splatNoteId":"6cebc32d-4aa5-4f31-94f4-e417831f0b7d"},
             {"id":"b","type":"file","file":"Quay.md","x":240,"y":24,"width":190,"height":155}
           ],
           "edges":[{"id":"ab","fromNode":"a","fromSide":"right","toNode":"b"}],
@@ -604,12 +727,23 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("splatNoteId");
-        let after: Value = serde_json::from_slice(&fs::read(&board.path).unwrap()).unwrap();
+        let saved = fs::read_to_string(&board.path).unwrap();
+        let after: Value = serde_json::from_str(&saved).unwrap();
         assert_eq!(
             after, expected,
             "reconnecting changes only the note reference"
         );
 
+        let raw = before
+            .lines()
+            .find(|line| line.contains("At high tide"))
+            .unwrap()
+            .trim()
+            .trim_end_matches(',');
+        assert!(
+            saved.contains(raw) && saved.contains(r#"{ "count" : 1.00 }"#),
+            "the imported text node and plug-in field keep their exact JSON"
+        );
         let act = board.wrote.take().unwrap().act;
         let other = Board::create(root.path(), "Vote").unwrap();
         // A write the system refuses: the answer gives that cause and names the file, and the

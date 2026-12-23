@@ -201,6 +201,81 @@ fn canvas_layout() {
 }
 
 #[test]
+fn obsidian_canvas_layout() {
+    let views = layout(
+        "world-canvas-obsidian",
+        Seed::World,
+        |shell| {
+            let map = image::RgbImage::from_fn(240, 160, |x, y| {
+                let river = 120.0 + 36.0 * (y as f32 / 32.0).sin();
+                let bank = (x as f32 - river).abs();
+                image::Rgb(if bank < 10.0 {
+                    [87u8, 133, 157]
+                } else if bank < 14.0 {
+                    [220, 191, 139]
+                } else {
+                    [109, 132, 97]
+                })
+            });
+            map.save(shell.campaign().path.join("River.png")).unwrap();
+            let mut nodes = vec![
+                json!({"id":"bank","type":"group","label":"North bank","color":"4","x":0,"y":0,"width":680,"height":360}),
+                json!({"id":"tide","type":"text","text":"The tide turns at midnight.","color":"#db9d6a","x":20,"y":48,"width":260,"height":90}),
+                json!({"id":"map","type":"file","file":"River.png","x":400,"y":48,"width":240,"height":160}),
+                json!({"id":"url","type":"link","url":"https://example.org/river","x":20,"y":168,"width":260,"height":64}),
+                json!({"id":"here","type":"file","file":"Setting.md","x":20,"y":268,"width":250,"height":60}),
+                json!({"id":"there","type":"file","file":"Powers/Verori.md","x":360,"y":268,"width":250,"height":60}),
+            ];
+            for (text, x, y) in [
+                ("South bank", 0, 660),
+                ("The ford", 1120, 0),
+                ("A ruined mill", 0, 1200),
+                ("A path east", 2050, 0),
+            ] {
+                nodes.push(json!({"id":text, "type":"text","text":text,"x":x,"y":y,"width":200,"height":80}));
+            }
+            let edges = json!([
+                {"id":"cross","fromNode":"here","toNode":"there"},
+                {"id":"read","fromNode":"tide","toNode":"map"}
+            ]);
+            write(
+                shell,
+                BOARD,
+                &json!({"nodes":nodes,"edges":edges}).to_string(),
+            );
+            shell.reload_index(None);
+            shell.click_through(&["World", "Canvases"]);
+            shell.wait(SECOND);
+        },
+        |shell| {
+            let area = shell.expect_unclipped("Canvas area");
+            let note = shell
+                .expect_unclipped("Canvas card Setting")
+                .dilate(FOCUS_WIDTH);
+            assert!(
+                note.size == gpui::size(px(250.), px(60.))
+                    && shell.has_text(|text| text.contains("The tide turns at midnight."))
+                    && shell.has_text(|text| text.contains("North bank"))
+                    && shell.bounds("River.png").is_some()
+                    && shell.bounds("https://example.org/river").is_some(),
+                "the imported items and the small file card share the board at their own sizes: {note:?}"
+            );
+            let count = whole_targets("Canvas item ", area);
+            shell.click("Overview");
+            shell.capture_step("world-canvas-obsidian__overview");
+            count
+        },
+    );
+    assert!(
+        views.minimum < views.narrow
+            && views.narrow < views.desktop
+            && views.desktop < views.tall
+            && views.tall < views.full_4k,
+        "extra height and width each reveal more imported cards: {views:?}"
+    );
+}
+
+#[test]
 fn a_session_draft_beside_the_canvas() {
     let mut shell = Shell::sized("session-canvas-prep", Seed::Campaign, 1920., 1080.);
     new_session_on_page(&mut shell, "The crossing");

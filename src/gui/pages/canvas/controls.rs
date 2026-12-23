@@ -310,7 +310,7 @@ pub(super) fn draw_arrow(
 ) {
     let state = &mut root.pages.canvas;
     let Some(tab) = state.tab_mut() else { return };
-    if tab.board.card(id).is_none() || tab.board.cards().len() < 2 {
+    if !tab.board.card(id).is_some_and(crate::canvas::Card::note) || tab.board.cards().len() < 2 {
         return;
     }
     tab.selection = Some(id.to_owned());
@@ -401,7 +401,9 @@ fn card_controls(
     let words = ("canvas-overview", icons::SCREEN, "Overview");
     let toggle = small_button(words, hint, (width < px(320.), Some(overview)), toggle);
     row = row.child(card_picker(root, picking, cx)).child(toggle);
-    let id = tab.selection.clone().filter(|_| !overview && !searching);
+    let id = tab.selection.clone().filter(|id| {
+        !overview && !searching && tab.board.card(id).is_some_and(crate::canvas::Card::note)
+    });
     let Some(id) = id else {
         return row.into_any_element();
     };

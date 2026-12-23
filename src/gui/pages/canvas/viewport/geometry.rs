@@ -23,19 +23,14 @@ pub(super) struct Layout {
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum View {
-    Reading(Pixels),
+    Reading,
     Overview(Size<Pixels>),
 }
 
-fn bounds(card: &Card, view: View) -> Rect {
-    let mut width = px(card.width.max(CARD_WIDTH) as f32);
-    if let View::Reading(limit) = view {
-        width = width.min(limit);
-    }
-    let height = px(card.height.max(CARD_HEIGHT) as f32);
+fn bounds(card: &Card) -> Rect {
     Bounds::new(
         point(px(card.x as f32), px(card.y as f32)),
-        size(width, height),
+        size(px(card.width as f32), px(card.height as f32)),
     )
 }
 
@@ -45,15 +40,15 @@ impl Layout {
             .cards()
             .first()
             .filter(|_| matches!(view, View::Overview(_)));
-        let mut spread = first.map(|card| bounds(card, view)).unwrap_or_default();
+        let mut spread = first.map(bounds).unwrap_or_default();
         let mut cell = size(px(CARD_WIDTH as f32), px(CARD_HEIGHT as f32));
         for card in board.cards() {
-            let rect = bounds(card, view);
+            let rect = bounds(card);
             spread = spread.union(&rect);
             cell = cell.max(&rect.size);
         }
         let scale = match view {
-            View::Reading(_) => 1.,
+            View::Reading => 1.,
             View::Overview(room) => ((room.width - S * 2.) / spread.size.width)
                 .min((room.height - S * 2.) / spread.size.height)
                 .clamp(0.25, 0.60),
@@ -90,8 +85,11 @@ impl Layout {
     }
 
     pub fn rect(&self, card: &Card) -> Rect {
-        let rect = bounds(card, self.view);
-        let of = size(rect.size.width * self.scale, rect.size.height * self.scale);
+        let rect = bounds(card);
+        let mut of = size(rect.size.width * self.scale, rect.size.height * self.scale);
+        if matches!(self.view, View::Overview(_)) {
+            of = of.max(&size(theme::MIN_TARGET, theme::MIN_TARGET));
+        }
         Rect::new(rect.origin * self.scale + self.shift, of)
     }
 
