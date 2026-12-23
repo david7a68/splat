@@ -1315,72 +1315,61 @@ mod tests {
         assert_eq!(std::fs::read_to_string(path).unwrap(), outside);
     }
     #[test]
-    fn resume_both_campaign_details_in_the_same_window() {
+    fn a_new_name_replaces_only_the_name_that_the_dm_saw() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.json");
-        let mut campaigns = Campaigns::at(path.clone());
+        let mut campaigns = Campaigns::at(dir.path().join("settings.json"));
         for name in ["North", "South"] {
             campaigns.set_form_name(name);
             campaigns.set_form_path(&dir.path().join(name).to_string_lossy());
             campaigns.save_form().unwrap();
         }
-        let owners = campaigns.all().to_vec();
-        for campaign in &owners {
-            campaigns.start_edit(campaign, false);
-            campaigns.set_form_name(&format!("{} draft", campaign.name));
-        }
-        campaigns.focus_add();
-        assert!(campaigns.details_pending());
-        for campaign in &owners {
-            assert_eq!(campaigns.details_action(campaign.id), "Resume details");
-            campaigns.start_edit(campaign, false);
-            assert_eq!(campaigns.fields.name, format!("{} draft", campaign.name));
-            campaigns.set_form_path(&dir.path().to_string_lossy());
-            campaigns.commit_form();
-            assert!(campaigns.error().is_some());
-            campaigns.cancel_form();
-            assert!(campaigns.error().is_none());
-        }
+        // The Undo of a cleared form leaves the form that is open now.
         campaigns.set_form_name("Local draft");
         campaigns.cancel_form();
         let clear = campaigns.forms.of("local").unwrap().id;
-        campaigns.start_edit(&owners[1], false);
-        campaigns.set_form_name("South draft");
+        campaigns.begin_import("12", "Given");
         crate::design::acts::undo(&mut campaigns, |c| &mut c.forms, clear);
-        assert_eq!(
-            campaigns.form_words().0,
-            "South draft",
-            "the open form keeps its words"
-        );
+        assert_eq!(campaigns.form_words().0, "Given");
         campaigns.cancel_form();
-        // Another program renames North under its open form, and a save of South reads that name.
-        campaigns.start_edit(&owners[0], false);
-        campaigns.set_form_name("My draft");
-        let manifest = owners[0].path.join("Campaign.md");
-        let words = std::fs::read_to_string(&manifest).unwrap();
-        std::fs::write(&manifest, words.replace("North", "Outside")).unwrap();
-        campaigns.link(Some("123".into())).unwrap();
-        campaigns.focus_add();
-        campaigns.start_edit(&campaigns.all()[0].clone(), false);
-        let name = |campaigns: &Campaigns| {
+
+        let [north, south] = [0, 1].map(|at: usize| campaigns.all()[at].clone());
+        let manifest = north.path.join("Campaign.md");
+        let saved = |campaigns: &Campaigns| {
             let read = CampaignDocument::load(&campaigns.all()[0]).unwrap();
             read.campaign.name
         };
-        assert!(campaigns.save_form().is_err());
-        assert_eq!(name(&campaigns), "Outside");
-        campaigns.reload_from_disk();
-        campaigns.save_form().unwrap();
-        assert_eq!(name(&campaigns), "My draft");
-        // The same reload counts for a form that is not on screen.
-        campaigns.start_edit(&campaigns.all()[0].clone(), false);
-        campaigns.set_form_name("Held draft");
-        campaigns.start_edit(&campaigns.all()[1].clone(), false);
+        let undo = |campaigns: &mut Campaigns| {
+            let id = campaigns.forms.of(north.id).unwrap().id;
+            crate::design::acts::undo(campaigns, |c| &mut c.forms, id)
+        };
+        assert!(campaigns.rename(north.id, "North", "  ").is_err());
+        campaigns.rename(north.id, "North", " Ash ").unwrap();
+        assert_eq!(saved(&campaigns), "Ash");
+        // Another program writes a name: it stays, before and after Splat reads it.
         let words = std::fs::read_to_string(&manifest).unwrap();
-        std::fs::write(&manifest, words.replace("My draft", "Outside")).unwrap();
+        std::fs::write(&manifest, words.replace("Ash", "Outside")).unwrap();
+        assert!(campaigns.rename(north.id, "Ash", "Mine").is_err());
         campaigns.reload_from_disk();
-        campaigns.start_edit(&campaigns.all()[0].clone(), false);
-        campaigns.save_form().unwrap();
-        assert_eq!(name(&campaigns), "Held draft");
+        assert!(campaigns.forms.of(north.id).is_none(), "nothing to undo");
+        assert!(campaigns.rename(north.id, "Ash", "Mine").is_err());
+        assert_eq!(saved(&campaigns), "Outside");
+        campaigns.rename(north.id, "Outside", "Mine").unwrap();
+        assert_eq!(saved(&campaigns), "Mine");
+        assert_eq!(undo(&mut campaigns), None);
+        assert_eq!(saved(&campaigns), "Outside");
+
+        let away = dir.path().join("away");
+        std::fs::rename(&north.path, &away).unwrap();
+        assert!(campaigns.rename(north.id, "Outside", "Mine").is_err());
+        for (folder, why) in [
+            (dir.path(), "This folder has no campaign."),
+            (&south.path, "This folder has another campaign: South."),
+        ] {
+            assert_eq!(campaigns.follow_folder(north.id, folder), Err(why.into()));
+        }
+        campaigns.follow_folder(north.id, &away).unwrap();
+        assert_eq!(campaigns.all()[0].path, away.canonicalize().unwrap());
+        assert_eq!(saved(&campaigns), "Outside");
     }
     /// The window comes back after another program wrote the file of North.
     #[test]
@@ -1438,22 +1427,10 @@ mod tests {
         let refused = campaigns.write_link(ids[0], link, None).unwrap_err();
         assert!(refused.contains("changed on disk"), "{refused}");
 
-        // The form follows the file until the DM types a name.
         let away = dir.path().join("away");
         std::fs::rename(&folders[0], &away).unwrap();
         assert_eq!(back(&mut campaigns), "Linked, South", "no folder");
         std::fs::rename(&away, &folders[0]).unwrap();
-        std::fs::write(&file, named("Third")).unwrap();
-        campaigns.start_edit(&campaigns.all()[0].clone(), false);
-        assert_eq!(back(&mut campaigns), "Third, South");
-        assert_eq!(campaigns.form_words().0, "Third");
-        assert!(campaigns.form_unchanged());
-        campaigns.set_form_name("Mine");
-        std::fs::write(&file, named("Fourth")).unwrap();
-        assert_eq!(back(&mut campaigns), "Fourth, South");
-        assert_eq!(campaigns.form_words().0, "Mine");
-        assert!(campaigns.save_form().is_err());
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), named("Fourth"));
         // The copy that a repair writes has the last words, also those that came after the name.
         let more = named("Fourth") + "\nA storm comes.\n";
         std::fs::write(&file, &more).unwrap();
@@ -1469,7 +1446,7 @@ mod tests {
         let (send, answer) = mpsc::channel();
         campaigns.names.insert(ids[0], answer);
         campaigns.reload_from_disk();
-        campaigns.save_form().unwrap();
+        campaigns.rename(ids[0], "Fifth", "Mine").unwrap();
         send.send(Some(late)).unwrap();
         campaigns.poll_names(&ctx);
         assert_eq!(campaigns.all()[0].name, "Mine");

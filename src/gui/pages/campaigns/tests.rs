@@ -40,19 +40,24 @@ fn link_and_folder() {
     assert_eq!(open(&mut shell, first), CampaignTab::Link);
     let active = shell.campaign();
     shell.click("id:nav-settings");
-    let edit_other = format!("id:campaign-edit-{other}");
-    shell.click(&edit_other);
-    shell.replace_in(&format!("id:campaign_name-{other}"), "Leave this draft");
+    // The name that the DM types is saved when another page opens.
+    shell.click(&format!("id:campaign-rename-{other}"));
+    shell.type_text("Left for a page");
     shell.click("Campaign");
-    assert!(!shell.has_target("Save details"));
-    shell.press("ctrl-s");
+    let name = |shell: &mut Shell| {
+        shell.read_app(|app| app.campaigns.campaign(other).unwrap().name.clone())
+    };
+    assert_eq!(name(&mut shell), "Left for a page");
     shell.click_through(&["id:link-open-folder", "id:link-copy-path"]);
     let opened = shell.read(|root| root.opened_files.last().cloned());
     assert_eq!(opened, crate::gui::kit::file::file_url(&active.path));
     let path = active.path.display().to_string();
     assert_eq!(shell.clipboard_text(), Some(path));
-    shell.click("id:link-edit-details");
-    shell.capture("campaign-link__02-edit-details__1200x800");
+    shell.click(&format!("id:campaign-rename-{first}"));
+    shell.type_text("Half a na");
+    shell.capture("campaign-link__02-rename__1200x800");
+    shell.press("escape");
+    assert_eq!(shell.campaign().name, active.name);
     let saved = shell.read_app(|app| app.sessions.folder_text().to_owned());
     shell.block_campaign_drafts();
     shell.type_in("id:session_folder", " more");
@@ -74,10 +79,6 @@ fn link_and_folder() {
     use crate::gui::pages::settings::campaign_list::campaign_save;
     assert!(shell.read(|root| campaign_save(root) == Some(crate::SettingsForm::SessionFolder)));
     shell.press("ctrl-s");
-    assert_eq!(
-        shell.read_app(|app| app.campaigns.editing()),
-        Some(active.id)
-    );
     shell.expect_no_target("id:session-folder-discard", "Ctrl+S saved the folder");
     assert_eq!(
         shell.read_app(|app| app.sessions.folder_text().to_owned()),
@@ -91,28 +92,22 @@ fn link_and_folder() {
     assert!(shell.shows_text(&active.path.display().to_string()));
     assert!(!shell.has_text(|text| text.contains("moved or deleted outside Splat")));
     shell.capture("campaign-link__03-folder-missing__1200x800");
-    crate::hermetic::closed::next_folder(moved.clone());
+    let empty = moved.with_file_name("Empty");
+    std::fs::create_dir(&empty).unwrap();
+    crate::hermetic::closed::next_folder(empty);
     shell.click("Choose the new folder…");
     assert!(shell.read_app(|app| app.campaign_tab() == CampaignTab::Link));
-    assert_eq!(
-        shell.read_app(|app| app.campaigns.form_words().1.to_owned()),
-        moved.to_string_lossy()
-    );
-    shell.press("ctrl-s");
+    shell.expect_words("This folder has no campaign.");
+    shell.capture("campaign-link__04-folder-refused__1200x800");
+    crate::hermetic::closed::next_folder(moved.clone());
+    shell.click("Choose the new folder…");
+    shell.expect_no_target("Choose the new folder…", "the campaign has its folder");
     assert_eq!(
         shell.read_app(|app| app.campaigns.active_campaign().map(|c| c.path)),
         Some(moved.canonicalize().unwrap())
     );
     shell.click("id:link-open-settings");
     assert_eq!(shell.page(), Page::Settings);
-    shell.click(&edit_other);
-    assert_eq!(
-        shell.read_app(|app| (
-            app.campaigns.editing(),
-            app.campaigns.form_words().0.to_owned()
-        )),
-        (Some(other), "Leave this draft".to_owned())
-    );
     std::fs::write(moved.join("Campaign.md"), "---\nsplat_id: [\n---\n").unwrap();
     assert_eq!(shell.reload_from_disk(), Shell::RELOADED);
     let fault = shell.read_app(|app| app.campaigns.manifest_error(first).unwrap().to_owned());
@@ -521,13 +516,12 @@ fn rules_and_runs_discard_and_undo() {
     assert!(!shell.read(|root| root.app.sessions.folder_unsaved()));
     shell.click_through(&["D&D Beyond campaign link", "Not linked"]);
     assert_eq!(shell.campaign().dndbeyond_campaign_id, None);
-    shell.click("id:link-edit-details");
-    assert_eq!(shell.read(|root| root.app.campaigns.editing()), Some(id));
-    shell.click(&format!("id:campaign_name-{id}"));
-    shell.press("ctrl-a");
+    let undo = format!("Undo rename {}", shell.campaign().name);
+    shell.click(&format!("id:campaign-rename-{id}"));
     shell.type_text("New name");
-    shell.press("ctrl-s");
+    shell.press("enter");
     assert_eq!(shell.campaign().name, "New name");
+    shell.expect_unclipped(&undo);
     shell.click("Undo link campaign");
     assert!(shell.campaign().dndbeyond_campaign_id.is_some());
     assert_eq!(shell.campaign().name, "New name");
