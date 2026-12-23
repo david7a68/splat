@@ -2563,13 +2563,18 @@ fn shared_inventory_keeps_its_place() {
         assert_eq!(inventory.query(), "scroll 7");
     });
     shell.press("escape");
-    // Escape closes Lookup first. The catalogue keeps its search until
-    // the next Escape returns to the stock list.
-    shell.press("escape");
-    assert!(!shell.read_app(|app| app.lookup.drawn()));
+    // The pane has the keyboard, so Escape leaves its forms first: the question, the catalogue, the
+    // inventory. Lookup stays until the last one.
     shell.expect_unclipped("Search D&D Beyond items");
     shell.press("escape");
+    shell.expect_no_target("Search D&D Beyond items", "the stock list is back");
     shell.expect_unclipped("Filter party inventory");
+    assert!(shell.read_app(|app| app.lookup.drawn()));
+    shell.press("escape");
+    shell.expect_no_target("Filter party inventory", "the inventory is closed");
+    assert!(shell.read_app(|app| app.lookup.drawn()));
+    shell.press("escape");
+    assert!(!shell.read_app(|app| app.lookup.drawn()));
 }
 
 #[test]
