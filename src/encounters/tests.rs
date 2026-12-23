@@ -1031,6 +1031,18 @@ fn undo_puts_back_only_what_its_act_left() {
     desk.page.set_count(&copy, &Err("3d".into()));
     assert!(desk.undo("Undo add Guard").is_some());
     assert_eq!(desk.page.typed(&copy, "count"), Some("3d"));
+
+    // Undo of a discard brings back a removal. A roll made in between stays off the other row.
+    let mut desk = Desk::arena();
+    let [scout, guard] = [0, 1].map(|at| desk.keys()[at].clone());
+    desk.page.remove_row(&scout);
+    desk.page.discard();
+    desk.page.type_in(&scout, ROLL, Some("coins".into()));
+    assert_eq!(desk.undo("Undo discard of Arena"), None);
+    assert_eq!(
+        (desk.keys(), desk.page.typed(&guard, ROLL)),
+        (vec![guard.clone()], None)
+    );
 }
 
 #[test]
