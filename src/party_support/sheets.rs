@@ -615,7 +615,7 @@ impl SheetEntry {
         };
         let facts = spell.facts.iter().filter(|_| !search.is_empty());
         let mut facts = facts.map(|(label, value)| design::fact::words(label, [value]));
-        facts.find(|words| words.to_lowercase().contains(search))
+        facts.find(|words| plain_words(words).contains(search))
     }
 }
 
@@ -787,17 +787,26 @@ fn features(sheet: &Value) -> impl Iterator<Item = (&Value, &str)> {
     species.chain(classes).chain(rows(&sheet["feats"], "Feat"))
 }
 
+/// The words of a text, to compare and to find: lower case, one space between them, and no
+/// punctuation or bracket around one. A number, its sign and dice stay whole.
+pub fn plain_words(text: &str) -> String {
+    let around = |c| ".,;:!?()[]{}".contains(c);
+    let words = text
+        .split_whitespace()
+        .map(|word| word.trim_matches(around));
+    let words: Vec<_> = words.filter(|word| !word.is_empty()).collect();
+    words.join(" ").to_lowercase()
+}
+
 /// The actions for the page that has the traits too. A trait of the same name can say all the words
 /// of an action, as one run of whole words. An action with a fact after its source stays.
 fn unsaid_actions(record: &EntitySnapshot) -> Vec<SheetEntry> {
     let (mut actions, traits) = (sheet_entries(record, 1), sheet_entries(record, 4));
     actions.retain(|action| {
-        let words: Vec<_> = action.body.words().split_whitespace().collect();
+        let whole = |entry: &SheetEntry| format!(" {} ", plain_words(entry.body.words()));
+        let words = whole(action);
         let mut same = traits.iter().filter(|a| a.name == action.name);
-        let said = same.any(|a| {
-            let all: Vec<_> = a.body.words().split_whitespace().collect();
-            words.is_empty() || all.windows(words.len()).any(|run| run == words)
-        });
+        let said = same.any(|a| words.trim().is_empty() || whole(a).contains(&words));
         !said || action.meta.contains(" · ")
     });
     actions
@@ -968,6 +977,40 @@ mod sheet_now_tests {
     }
 
     #[test]
+    fn an_action_is_left_out_when_the_trait_of_its_name_says_its_words() {
+        for (action, words, said) in [
+            (
+                "Gain Expertise in one skill",
+                "Gain Expertise in one skill.",
+                true,
+            ),
+            (
+                "Deal 2d6 + 3 fire damage.",
+                "Deal 2d6 + 3<br>fire damage.",
+                true,
+            ),
+            (
+                "(Once per rest) regain HP!",
+                "Once per rest, regain HP: 5.",
+                true,
+            ),
+            ("", "Move up to 15 feet.", true),
+            ("5 feet.", "Move up to 15 feet.", false),
+            ("Move 5 miles", "Move 1.5 miles", false),
+            ("Gain +3 AC", "Gain 3 AC", false),
+            ("Deal 2d6", "Deal 2d6+3 damage", false),
+            ("Gain one skill", "Gain Expertise in one skill.", false),
+        ] {
+            let mut record = wizard(0);
+            let entry = |words| json!([{"name": "Same", "description": words}]);
+            record.source.raw["customActions"] = entry(action);
+            record.source.raw["feats"] = entry(words);
+            let left = super::sheet_entries(&record, 0);
+            assert_eq!(left.is_empty(), said, "{action:?} beside {words:?}");
+        }
+    }
+
+    #[test]
     fn overview_skills_are_alphabetical_before_filling_columns() {
         let record = wizard(0);
         let order = super::skill_order(&record);
@@ -1129,7 +1172,9 @@ mod sheet_now_tests {
             "Restriction: While holding the staff",
         ] {
             assert_eq!(
-                copies[1].matching_fact(&fact.to_lowercase()).as_deref(),
+                copies[1]
+                    .matching_fact(&super::plain_words(fact))
+                    .as_deref(),
                 Some(fact)
             );
         }

@@ -109,8 +109,7 @@ impl<'a> Sheet<'a> {
     fn new(root: &'a SplatRoot, record: &'a EntitySnapshot, run: bool) -> Self {
         let host = if run { "run" } else { "party" };
         let (words, filter) = asked(root, record, place(host, record));
-        let search = words.to_lowercase();
-        let search = search.replace("unprepared", "not prepared");
+        let search = plain_words(words).replace("unprepared", "not prepared");
         Self {
             root,
             record,
@@ -139,7 +138,7 @@ impl<'a> Sheet<'a> {
     }
 
     fn matches(&self, words: &str) -> bool {
-        self.search.is_empty() || words.to_lowercase().contains(&self.search)
+        self.search.is_empty() || plain_words(words).contains(&self.search)
     }
 
     fn entry_matches(&self, entry: &SheetEntry) -> bool {

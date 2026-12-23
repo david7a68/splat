@@ -20,7 +20,7 @@ use splat_content::combat::Pool;
 use splat_party::combat_sync::fraction;
 use splat_party::party::{
     BACKGROUND_PAGE, LiveValues, SHEET_PAGES, SheetBody, SheetEntry, SpellFilter, array,
-    casts_from_slots, definition_words, has_spells, overview_death_saves, sheet_chips,
+    casts_from_slots, definition_words, has_spells, overview_death_saves, plain_words, sheet_chips,
     sheet_entries, signed, skill_order, spell_dc, text, val,
 };
 use splat_party::party_bar::known;
@@ -133,9 +133,12 @@ fn spell_filters(
     (!offered.is_empty()).then_some(menu)
 }
 
+/// `shown` is the page that has the field. It becomes the chosen page when the DM types, so the
+/// field stays when the width changes.
 fn search_field(
     root: &SplatRoot,
     place: Place,
+    shown: Option<usize>,
     hint: String,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
@@ -146,7 +149,11 @@ fn search_field(
         "Filter this page",
         hint,
         cx,
-        move |root, words| root.pages.party.search = Some((place, words.to_owned(), chosen)),
+        move |root, words| {
+            let state = &mut root.pages.party;
+            state.search = Some((place, words.to_owned(), chosen));
+            state.page = shown.unwrap_or(state.page);
+        },
     );
     let field = field.clearable("sheet-clear-text", "Clear sheet search");
     let field = div().flex_1().min_w_0().child(field);
@@ -249,7 +256,8 @@ pub(super) fn view(
         if page != BACKGROUND_PAGE {
             let place = place("party", record);
             let filters = spell_filters(root, record, place, cx).filter(|_| page == 0);
-            column = column.child(search_field(root, place, hint, cx).children(filters));
+            column =
+                column.child(search_field(root, place, Some(page), hint, cx).children(filters));
         }
         if page == 0 {
             body = body.child(stat_block::body(root, record, columns, cx));
@@ -380,7 +388,7 @@ pub(crate) fn page_body(
         BACKGROUND_PAGE => background(record),
         SPELLS_PAGE => {
             let place = place(host, record);
-            let field = search_field(root, place, "Find spells…".into(), cx);
+            let field = search_field(root, place, None, "Find spells…".into(), cx);
             let field = field.children(spell_filters(root, record, place, cx));
             let spells = stat_block::spells(root, record, cx);
             let help = "Spell text leaves out higher levels and this character’s own bonuses.";
@@ -593,7 +601,7 @@ fn entry_words(
 
 fn holds(entry: &SheetEntry, search: &str) -> bool {
     let mut words = [&entry.name, &entry.meta, entry.body.words()].into_iter();
-    search.is_empty() || words.any(|words| words.to_lowercase().contains(search))
+    search.is_empty() || words.any(|words| plain_words(words).contains(search))
 }
 
 fn equipment(
@@ -603,7 +611,7 @@ fn equipment(
     search: &str,
     cx: &Context<SplatRoot>,
 ) -> gpui::Div {
-    let search = search.trim().to_lowercase();
+    let search = plain_words(search);
     let entries = entries(root, record, EQUIPMENT_PAGE);
     let shown = entries.iter().enumerate();
     let shown = shown.filter(|(_, entry)| holds(entry, &search));

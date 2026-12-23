@@ -163,12 +163,15 @@ fn list_and_sheet() {
     shell.read_changed(&members[1], |sheet| {
         sheet.source.raw["customActions"] = serde_json::json!([
             {"name": "Disengage"},
-            {"name": "Scholar", "description": "Gain Expertise in one skill."},
+            {"name": "Scholar", "description": "Gain Expertise in one skill"},
             {"name": "Arcane Recovery", "description": "Take back three levels of slots."},
             {"name": "Fey Step", "description": "5 feet."},
+            {"name": "Burn", "description": "Deal 2d6 + 3 fire damage."},
         ]);
-        let step = serde_json::json!({"name": "Fey Step", "description": "Move up to 15 feet."});
-        sheet.source.raw["feats"] = serde_json::json!([{"definition": step}]);
+        sheet.source.raw["feats"] = serde_json::json!([
+            {"name": "Fey Step", "description": "Move up to 15 feet."},
+            {"name": "Burn", "description": "Deal 2d6 + 3<br>fire damage."},
+        ]);
         sheet.source.raw["spells"]["class"][1]["definition"]["concentration"] = false.into();
         add_cantrip(sheet);
         for n in 1..=7 {
@@ -182,12 +185,13 @@ fn list_and_sheet() {
             .attacks
             .push(serde_json::json!({"name": "No roll"}));
     });
-    let sparks = |shell: &mut Shell, why: &str| {
+    let attacks = |shell: &mut Shell, why: &str| {
+        shell.expect_bounds("Dagger", why);
         for n in 1..=7 {
             shell.expect_bounds(&format!("Spark {n}"), why);
         }
     };
-    sparks(&mut shell, "each attack has a tile");
+    attacks(&mut shell, "each attack has a tile");
     shell.expect_no_target("No roll", "an attack with no roll has no tile");
     shell.type_in("Filter this page", "fire bolt");
     shell.expect_unclipped("Fire Bolt");
@@ -199,6 +203,9 @@ fn list_and_sheet() {
     shell.expect_words("Disengage (Custom action)");
     shell.replace_in("Filter this page", "gain expertise");
     shell.expect_bounds("Party traits", "the trait says the words");
+    shell.expect_no_target("Party actions", "its action does not say them again");
+    shell.replace_in("Filter this page", "3 fire damage");
+    shell.expect_bounds("Party traits", "a line break is a space");
     shell.expect_no_target("Party actions", "its action does not say them again");
     shell.replace_in("Filter this page", "three levels");
     shell.expect_contains("Take back three levels of slots.");
@@ -215,7 +222,7 @@ fn list_and_sheet() {
     shell.expect_unclipped("Clear sheet search");
     shell.click("Filter this page");
     shell.press("ctrl-a backspace");
-    sparks(&mut shell, "clearing restores the available tiles");
+    attacks(&mut shell, "clearing restores the available tiles");
     shell.click("Stat block");
     // Offline, the connection link replaces Refresh.
     shell.expect_unclipped("Connect D&D Beyond");
@@ -1908,6 +1915,20 @@ fn a_tab_that_goes_gives_its_keyboard_to_the_chosen_one() {
     shell.expect_unclipped("Dagger");
     shell.expect_no_target("Fire Bolt", "the words filter this tab too");
     assert_eq!(words(&mut shell), "dagger");
+    // Background joins the stat block. Words typed there keep that page when it leaves again.
+    let mut shell = Shell::sized("party-background-goes", Seed::Campaign, 2400., 1080.);
+    shell.open_linked_party();
+    lookup(&mut shell, true);
+    shell.click("Background");
+    lookup(&mut shell, false);
+    shell.expect_no_target(
+        "id:party-sheet-pages-Background",
+        "it stands beside the rest",
+    );
+    shell.type_in("Filter this page", "da");
+    lookup(&mut shell, true);
+    shell.type_text("gg");
+    assert_eq!(words(&mut shell), "dagg");
 }
 
 /// The list keeps the DM's stack, search and bag while Lookup and a sheet take its place.
