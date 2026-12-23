@@ -439,8 +439,8 @@ fn combat_saves_distinguish_targets_from_independent_rolls() {
     let ctx = crate::state_context::StateContext::new();
     let text = |source: &str| {
         let chips = plain::actions_of(source);
-        let chip = &chips[0].1;
-        super::stat_block::action_text(&ctx, chip, link_label(&chip.link))
+        let (chip, source) = (&chips[0].1, plain::numbered(source).1);
+        super::stat_block::action_text(&ctx, source, chip, link_label(&chip.link))
     };
     let breath = text("Fire Breath. Dexterity Saving Throw: DC 12. Failure: 17 (5d6) Fire damage.");
     assert!(breath.contains("Saving Throw: DC 12."), "{breath}");
@@ -462,17 +462,40 @@ fn combat_saves_distinguish_targets_from_independent_rolls() {
     let fight = text(claw);
     assert!(fight.contains("DC 10 ([Choose a target]"), "{fight}");
     crate::rolls::set_run_row(&ctx, None);
+    // The words of the note stay as they are, and a link holds no roll.
+    for (source, shown) in [
+        (
+            "2. **Gaze.** *Wisdom Saving Throw:* DC 13. See [[./ice_wolf|the wolf]] and [a 7 (2d6) roll](dice_2.md).",
+            "*Wisdom Saving Throw:* DC 13. See [[./ice_wolf|the wolf]] and [a 7 (2d6) roll](dice_2.md).",
+        ),
+        (
+            "**Bite. Melee Attack Roll:** +5, reach 5 ft. A * marks the spot.",
+            "**Melee Attack Roll:** [+5]",
+        ),
+        (
+            "***Bite* (Recharge 6).** _Hit:_ 3 `1d6_a` Cold damage. *Strength Saving Throw:* DC 9.",
+            "_Hit:_",
+        ),
+    ] {
+        let words = text(source);
+        assert!(words.starts_with(shown), "{source}: {words}");
+    }
     let two = "Bite. Melee Attack Roll: +5, reach 5 ft. Hit: 7 (2d6) Piercing damage. A wet target takes 3 (1d6) Cold damage plus 2 (1d4) Acid damage.".to_owned();
     let index = crate::lookup::ContentIndex::load(&[], None).unwrap();
     let creatures = index.items.iter().map(|item| &item.entry);
     let creatures = creatures.filter(|entry| entry.kind == "creature");
     let mut damage = 0;
     for body in creatures.map(|entry| entry.body.to_string()).chain([two]) {
-        for (_, chip) in plain::actions_of(&body).iter() {
-            let words = super::stat_block::action_text(&ctx, chip, link_label(&chip.link));
+        for (at, chip) in plain::actions_of(&body).iter() {
+            let source = body.split("\n\n").nth(*at).unwrap().trim();
+            let source = plain::numbered(source).1;
+            let words = super::stat_block::action_text(&ctx, source, chip, link_label(&chip.link));
+            let whole = printed(&words);
+            assert!(source.replace('\u{a0}', " ").ends_with(&whole), "{whole}");
             let title = crate::design::reader::run_in_title(&chip.text).unwrap();
-            let whole = format!("{title}. {}", printed(&words));
-            assert_eq!(whole, chip.text.replace('\u{a0}', " "));
+            let before = &source[..source.len() - whole.len()];
+            let before = before.replace(['*', '_'], "");
+            assert_eq!(before.trim(), format!("{title}."));
             for (at, _) in words.match_indices("](<splat-roll:") {
                 let shown = &words[words[..at].rfind('[').unwrap() + 1..at];
                 let (link, after) = words[at + 3..].split_once(">)").unwrap();

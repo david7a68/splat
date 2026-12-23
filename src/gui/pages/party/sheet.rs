@@ -44,7 +44,7 @@ pub(crate) enum Host {
 }
 
 impl Host {
-    fn key(&self) -> &'static str {
+    pub(super) fn key(&self) -> &'static str {
         match self {
             Self::Party => "party",
             Self::Run => "run",
@@ -63,6 +63,55 @@ impl Host {
     fn found(&self, id: ElementId, words: &str, line: gpui::Div) -> gpui::Div {
         let mark = kit::find::row_mark(self.find(), &id, || words.to_owned());
         line.relative().children(mark)
+    }
+
+    /// A line of words that Find can mark. `key` and the words name it in the reader.
+    pub(super) fn words(
+        &self,
+        key: &str,
+        words: impl Into<String>,
+        draw: impl FnOnce(String) -> gpui::Div,
+    ) -> gpui::Div {
+        let words = words.into();
+        let line = draw(words.clone());
+        self.found(id(format!("{key}-{words}")), &words, line)
+    }
+
+    /// The text of a fold, None while it is closed. Find always knows its words, and opens it.
+    fn fold(
+        &self,
+        key: &str,
+        words: impl FnOnce() -> String,
+        text: Option<gpui::Div>,
+    ) -> Option<AnyElement> {
+        let mark = kit::find::fold_mark(self.find(), &text_id(key), text.is_some(), words);
+        match text {
+            Some(text) => Some(text.relative().children(mark).into_any_element()),
+            None => mark,
+        }
+    }
+
+    /// Find holds a fold open while the current match has this mark.
+    fn held(&self, mark: &ElementId) -> Held {
+        self.find().filter(|find| find.holds(mark)).cloned()
+    }
+}
+
+type Held = Option<kit::FindHandle>;
+
+/// The mark of a fold's text.
+fn text_id(key: &str) -> ElementId {
+    id(format!("{key}-text"))
+}
+
+fn is_open(root: &SplatRoot, key: &str, held: &Held) -> bool {
+    root.pages.party.open.contains(key) || held.is_some()
+}
+
+fn close(root: &mut SplatRoot, key: &str, held: &Held) {
+    root.pages.party.open.remove(key);
+    if let Some(find) = held {
+        find.let_go();
     }
 }
 
@@ -216,7 +265,11 @@ pub(super) fn view(
             let name = record.definition.splat_name.clone();
             column = column
                 .child(kit::text::one_line(Type::Name, c.text, name))
-                .child(comparisons((now.hp, now.max, now.temp), numbers(record)))
+                .child(comparisons(
+                    &Host::Party,
+                    (now.hp, now.max, now.temp),
+                    numbers(record),
+                ))
                 .child(summary);
             if page == 0 && no_search {
                 body = body.child(panel(inner));
@@ -305,18 +358,30 @@ fn numbers(record: &EntitySnapshot) -> Numbers {
 }
 
 pub(super) fn comparisons(
+    host: &Host,
     (hp, max, temp): (Option<i64>, Option<i64>, i64),
     numbers: Numbers,
 ) -> gpui::Div {
     let [ac, pp, insight, dc] = numbers.map(known);
-    let row = kit::wrapping_row()
+    let ac = format!("AC {ac}");
+    let others = format!("PP {pp} · Ins {insight} · DC {dc}");
+    let extra = Some(temp).filter(|temp| *temp > 0);
+    let words = format!(
+        "HP {}{}\n{ac}\n{others}",
+        fraction(known(hp), known(max)),
+        extra.map_or_else(String::new, |temp| format!(" +{temp}")),
+    );
+    let row = host.found(
+        id(format!("{}-now", host.key())),
+        &words,
+        kit::wrapping_row(),
+    );
+    let row = row
         .gap_x(S)
         .child(kit::hp::readout(hp, max))
-        .children((temp > 0).then(|| kit::hp::temp(temp)))
-        .child(kit::secondary_text(format!("AC {ac}")))
-        .child(kit::secondary_text(format!(
-            "PP {pp} · Ins {insight} · DC {dc}"
-        )));
+        .children(extra.map(kit::hp::temp))
+        .child(kit::secondary_text(ac))
+        .child(kit::secondary_text(others));
     kit::target(row, "Sheet comparisons")
 }
 
@@ -394,7 +459,7 @@ pub(crate) fn page_body(
             }
         });
         let hp = (live.hp, live.max_hp, live.temporary_hp);
-        let compared = comparisons(hp, numbers(record));
+        let compared = comparisons(&Host::Run, hp, numbers(record));
         let page = kit::v_flex().relative().gap(S).child(measure);
         let page = page.child(compared).child(stats.panel());
         return page.into_any_element();
@@ -458,30 +523,27 @@ fn fact(label: &str, values: impl IntoIterator<Item = impl std::fmt::Display>) -
     kit::fact::fact_line(label, values).into_any_element()
 }
 
-fn prose(label: Option<&str>, words: &str) -> AnyElement {
+fn prose(label: Option<&str>, words: &str) -> gpui::Div {
     let label = label.map(|label| kit::secondary_text(label.to_owned()).pt(S));
     let paragraphs = words.split("\n\n");
     let paragraphs =
         paragraphs.map(|words| kit::text(Type::ProseCompact, colors().text, words.to_owned()));
     let column = kit::v_flex().gap(XS).max_w(READER_MEASURE);
-    column
-        .children(label)
-        .children(paragraphs)
-        .into_any_element()
+    column.children(label).children(paragraphs)
 }
 
 fn toggle(
     key: String,
+    held: Held,
     cx: &Context<SplatRoot>,
 ) -> impl Fn(&bool, &mut Window, &mut gpui::App) + 'static {
     kit::on_edit(cx, move |root, open: &bool| {
-        let state = &mut root.pages.party;
-        if *open {
-            state.reveal.set(Some(key.clone()));
-            state.open.insert(key.clone());
-        } else {
-            state.open.remove(&key);
+        if !*open {
+            return close(root, &key, &held);
         }
+        let state = &mut root.pages.party;
+        state.reveal.set(Some(key.clone()));
+        state.open.insert(key.clone());
     })
 }
 
@@ -631,6 +693,23 @@ fn details(
         .into_any_element()
 }
 
+fn line_id(key: &str) -> ElementId {
+    id(format!("{key}-found"))
+}
+
+fn entry_words(entry: &SheetEntry) -> String {
+    let meta = Some(&entry.meta).filter(|meta| !meta.is_empty());
+    let words = std::iter::once(&entry.name).chain(meta);
+    words.cloned().collect::<Vec<_>>().join(" · ")
+}
+
+/// The marks of a row in a list that is closed: Find knows its words and opens the list.
+fn folded_row(host: &Host, key: &str, entry: &SheetEntry) -> impl Iterator<Item = AnyElement> {
+    let line = kit::find::fold_mark(host.find(), &line_id(key), false, || entry_words(entry));
+    let text = host.fold(key, || entry.body.words().to_owned(), None);
+    line.into_iter().chain(text)
+}
+
 fn entry_row(
     root: &SplatRoot,
     host: &Host,
@@ -638,12 +717,13 @@ fn entry_row(
     entry: &SheetEntry,
     cx: &Context<SplatRoot>,
 ) -> AnyElement {
-    let open = root.pages.party.open.contains(&key);
+    let held = host.held(&text_id(&key));
+    let open = is_open(root, &key, &held);
     let (name, meta) = (&entry.name, &entry.meta);
+    let words = entry_words(entry);
     let meta = Some(meta).filter(|meta| !meta.is_empty());
-    let words = meta.map_or_else(|| name.clone(), |meta| format!("{name} · {meta}"));
     let meta = meta.map(|meta| kit::fact::secondary_summary(meta.clone()).min_w_0());
-    let line = host.found(id(format!("{key}-found")), &words, kit::wrapping_row());
+    let line = host.found(line_id(&key), &words, kit::wrapping_row());
     let line = line
         .gap_x(S)
         .flex_1()
@@ -652,14 +732,12 @@ fn entry_row(
         .justify_between()
         .child(kit::body_text(name.clone()).min_w_0())
         .children(meta);
-    let text = open.then(|| {
-        let (found, words) = (id(format!("{key}-text")), entry.body.words());
-        let text = host.found(found, words, div()).child(prose(None, words));
-        div().pl(ICON_SLOT).pb(S).child(text)
-    });
+    let below = entry.body.words();
+    let text = open.then(|| div().pl(ICON_SLOT).pb(S).child(prose(None, below)));
+    let text = host.fold(&key, || below.to_owned(), text);
     let row = FoldHeading::new(id(format!("party-entry-{key}")), words, open)
         .child(line)
-        .on_toggle(toggle(key, cx));
+        .on_toggle(toggle(key, held, cx));
     kit::v_flex().child(row).children(text).into_any_element()
 }
 
@@ -673,7 +751,7 @@ fn technical(
     let open = root.pages.party.open.contains(&key);
     let section = kit::QuietSection::new(id(format!("party-quiet-{key}")), "Technical details")
         .open(open)
-        .on_toggle(toggle(key, cx));
+        .on_toggle(toggle(key, None, cx));
     if !open {
         return section.into_any_element();
     }

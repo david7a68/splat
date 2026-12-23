@@ -353,8 +353,8 @@ fn search_line(
 /// The party member whose note Lookup shows.
 fn member(app: &crate::Splat) -> Option<String> {
     let shown = matches!(app.lookup.showing(), Showing::Entry(_));
-    app.party
-        .member_of(app.lookup.current_id().filter(|_| shown)?)
+    let note = app.lookup.current_id().filter(|_| shown)?;
+    Some(app.party.member_of(note)?.1)
 }
 
 /// The page that has what the reader shows, as the words of its button, and why it cannot open.

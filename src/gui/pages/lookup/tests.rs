@@ -898,6 +898,43 @@ pub(crate) fn read(shell: &mut Shell, name: &str) {
     assert_eq!(shell.lookup_entry_name().as_deref(), Some(name));
 }
 
+/// An action prints the paragraph of its note: the links in it open what they name, and a numbered
+/// action keeps its number.
+#[test]
+fn an_action_keeps_the_links_and_the_number_of_its_note() {
+    let mut shell = Shell::sized("lookup-action-words", Seed::Campaign, 1200., 800.);
+    let wolf = uuid::Uuid::from_u128(0x1ce);
+    let actions = "## Actions\n\nBite. *Melee Attack Roll:* +4, reach 5 ft. *Hit:* 7 (2d4 + 2) Piercing damage. See [[./ice_wolf|the wolf]].\n\n1. **Frost Ray.** *Dexterity Saving Throw:* DC 13. *Failure:* 9 (2d8) Cold damage.\n";
+    let handler = uuid::Uuid::from_u128(0x1cf);
+    for (file, id, name, body) in [
+        ("Creatures/ice_wolf.md", wolf, "Ice Wolf", ""),
+        (
+            "Creatures/Wolf Handler.md",
+            handler,
+            "Wolf Handler",
+            actions,
+        ),
+    ] {
+        let fields = format!(
+            "splat_id: {id}\nsplat_kind: creature\nsplat_name: {name}\nsplat_creature: {{size: medium, type: beast}}\nsplat_stats: {{max_hp: {{value: 22}}, armor_class: {{value: 13}}}}\n"
+        );
+        let body = format!("\n# {name}\n\n{body}");
+        let note = splat::content::formats::fixture(file, &fields, &body).unwrap();
+        let path = shell.campaign().path.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        splat_campaign::file_batch::outside::write(&path, note.as_bytes()).unwrap();
+    }
+    shell.show_page(Page::Sessions);
+    shell.press("ctrl-k");
+    shell.reload_index(None);
+    read(&mut shell, "Wolf Handler");
+    shell.click("the wolf");
+    let shown = shell.read_app(|app| app.lookup.current_id());
+    assert_eq!(shown, Some(wolf), "the link opens the note that it names");
+    read(&mut shell, "Wolf Handler");
+    shell.expect_words("1. Frost Ray");
+}
+
 /// A reader prints the whole rule of each action, with the numbers as rolls. A party member is
 /// the sheet with its present HP, never the words of the copy.
 #[test]

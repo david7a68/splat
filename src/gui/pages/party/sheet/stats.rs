@@ -96,6 +96,7 @@ impl Stats<'_> {
             .child(cell(SCORE, kit::label("Score", 0)))
             .child(cell(CHECK, kit::label("Check", 0)))
             .child(cell(SAVE, kit::label("Save", 0)));
+        let header = self.found("Ability\nScore\nCheck\nSave", header);
         let size = if narrow { Type::Small } else { Type::Body };
         let rows = ABILITIES.iter().map(|&ability| {
             let name = crate::design::reader::human_label(ability);
@@ -121,7 +122,14 @@ impl Stats<'_> {
                 .min_h(pitch)
                 .child(div().flex_1().min_w_0().child(check))
                 .child(cell(SAVE, save));
-            let row = self.found(&crate::design::reader::human_label(ability), row);
+            let bonus = |key: String| signed(self.record, &key);
+            let words = [
+                crate::design::reader::human_label(ability),
+                val(self.record, ability),
+                bonus(format!("{ability}_modifier")),
+                bonus(format!("{ability}_save")),
+            ];
+            let row = self.found(&words.join("\n"), row);
             kit::target(row, format!("{}-ability-{ability}", self.host.key()))
         });
         kit::v_flex().child(header).children(rows)
@@ -134,6 +142,7 @@ impl Stats<'_> {
             .gap(XS)
             .child(dot())
             .child(kit::secondary_text("Proficient"));
+        let header = self.found("Skills\nProficient", header);
         let rows = skill_order(self.record).into_iter().map(|at| {
             let skill = &self.record.character.skills[at];
             let half = skill.half_proficient && !skill.proficient && !skill.expertise;
@@ -147,16 +156,19 @@ impl Stats<'_> {
             let proficient = skill.proficient && !skill.expertise;
             let words = proficient.then_some("Proficient").into_iter();
             let words: Vec<_> = words.chain(marks.clone().map(|mark| mark.1)).collect();
+            let ability = show_ability.then(|| skill_ability(&skill.name));
+            let short: Vec<_> = marks.clone().map(|mark| mark.2).chain(ability).collect();
             let trained = (skill.proficient || skill.expertise).then(dot);
             let label = kit::h_flex()
                 .gap(XS)
                 .child(cell(S, div().children(trained)))
                 .child(kit::body_text(skill.name.clone()).flex_1().min_w_0())
-                .children(marks.map(|mark| kit::secondary_text(mark.2)))
-                .children(show_ability.then(|| kit::secondary_text(skill_ability(&skill.name))));
+                .children(short.iter().map(|words| kit::secondary_text(*words)));
             let roll = self.roll(format!("skill-{at}"), &skill.stat, D20::Skill, &skill.name);
             let row = Self::row(roll, label, words.join(" · "), BONUS);
-            let row = self.found(&skill.name, kit::h_flex().min_h(pitch).child(row));
+            let mut said = vec![skill.name.clone(), signed(self.record, &skill.stat)];
+            said.extend(words.into_iter().chain(short).map(str::to_owned));
+            let row = self.found(&said.join("\n"), kit::h_flex().min_h(pitch).child(row));
             kit::target(row, format!("{}-skill-row-{at}", self.host.key()))
         });
         kit::v_flex().child(header).children(rows)
@@ -166,6 +178,10 @@ impl Stats<'_> {
     fn found(&self, words: &str, line: gpui::Div) -> gpui::Div {
         self.host
             .found(self.id(format!("found-{words}")), words, line)
+    }
+
+    fn line(&self, words: impl Into<String>, draw: fn(String) -> gpui::Div) -> gpui::Div {
+        self.host.words(&self.host.key().to_owned(), words, draw)
     }
 
     fn metric(&self, label: &str, value: impl Into<String>) -> gpui::Div {
@@ -185,6 +201,7 @@ impl Stats<'_> {
         let marks = left.filter(|n| (1..=6).contains(&max) && (0..=max).contains(n));
         let marks = marks.map(|n| stat_block::pips(n, max, colors().accent));
         let words = crate::design::fraction(splat_party::party_bar::known(left), max);
+        let said = format!("{name}: {words}");
         let words = kit::text(Type::Strong, colors().text, words);
         let left = kit::h_flex()
             .flex_none()
@@ -192,7 +209,7 @@ impl Stats<'_> {
             .children(marks)
             .child(words);
         let line = kit::fact::score_line(&format!("{name}:"), left, px(320.));
-        self.found(name, line)
+        self.found(&said, line)
     }
 
     fn facts(&self) -> gpui::Div {
@@ -212,15 +229,16 @@ impl Stats<'_> {
             "No"
         };
         let group = |title| {
-            let title = kit::text(Type::Group, colors().stat_heading, title);
+            let title = self.line(title, |title| {
+                kit::text(Type::Group, colors().stat_heading, title)
+            });
             title.mt(gap).pb(XS)
         };
         let initiative = self.metric("Initiative", signed(record, "initiative"));
         let proficiency = self.metric("Proficiency", signed(record, "proficiency_bonus"));
         let saves = overview_death_saves(record, self.live);
         let saves = saves.map(|saves| kit::fact::words("Death saves", [saves]));
-        let condition =
-            |line: &String| kit::text(Type::Small, colors().participant.condition, line.clone());
+        let condition = |line| kit::text(Type::Small, colors().participant.condition, line);
         let investigation = val(record, "passive_investigation");
         let speeds = record
             .definition
@@ -285,9 +303,9 @@ impl Stats<'_> {
             .pt(XS)
             .child(two(initiative, self.metric("Speed", speed)))
             .child(two(proficiency, self.metric("Inspiration", inspired)))
-            .children(saves.map(kit::secondary_text))
+            .children(saves.map(|saves| self.line(saves, kit::secondary_text)))
             .children(self.note.clone().map(kit::secondary_text))
-            .children(self.conditions.iter().map(condition))
+            .children(self.conditions.iter().cloned().map(condition))
             .child(group("Defenses & senses"))
             .child(self.metric("Passive Investigation", investigation))
             .children(speeds)

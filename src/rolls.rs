@@ -590,6 +590,17 @@ pub fn actions_of(text: &str) -> Arc<Vec<(usize, Chip)>> {
     ACTIONS.get_or(&[text.as_bytes()], || Arc::new(parse_actions(text)))
 }
 
+/// An action can be an item of a list: `1. **Fear Ray.** *Wisdom Saving Throw:*`. The number of
+/// the item, then its words.
+pub fn numbered(paragraph: &str) -> (&str, &str) {
+    let digits = paragraph.trim_start_matches(|c: char| c.is_ascii_digit());
+    let number = paragraph.len() - digits.len();
+    match digits.strip_prefix(". ") {
+        Some(words) if number > 0 => (&paragraph[..number + ". ".len()], words),
+        _ => ("", paragraph),
+    }
+}
+
 /// Quotes, tables and headings are not rules, and the lists of spells are tiles of their own.
 fn parse_actions(text: &str) -> Vec<(usize, Chip)> {
     let mut chips: Vec<(usize, Chip)> = Vec::new();
@@ -600,12 +611,7 @@ fn parse_actions(text: &str) -> Vec<(usize, Chip)> {
         {
             continue;
         }
-        // An action can be an item of a list: `1. **Fear Ray.** *Wisdom Saving Throw:*`.
-        let item = paragraph.trim_start_matches(|c: char| c.is_ascii_digit());
-        let item = item
-            .strip_prefix(". ")
-            .filter(|_| item.len() < paragraph.len());
-        let plain = item.unwrap_or(paragraph).replace('*', "");
+        let plain = numbered(paragraph).1.replace('*', "");
         let Some(title) = design::reader::run_in_title(&plain) else {
             continue;
         };

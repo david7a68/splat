@@ -436,7 +436,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Focus (`focus`) | `focus::tab_stop(element, &FocusHandle, Ring, window, cx)`, `focus::own_stop(&id, window, cx)`, `focus::type_ahead(..)` | The one way to make a Tab stop: it draws the ring and brings the control into view |
 | Undo (`undo_key`) | `UndoScope::new(id)`, `scope.surface(element)`, `scope.surface_in(element, "Context")`; `Undo::new(&scope, order, Button::quiet(id, words), press).blocked(Option<reason>).fixed_width()` | The one Undo control: the Undo icon, its press by click, Enter or Space, and by Ctrl+Z where the keyboard shares its scope. `kit::acts` makes one for each result. See [Messages and results](#messages-and-results) |
 | Drag (`drag`) | `drag::source(element, Option<(Entry, Ghost)>)`, `drag::in_place(element, payload, start)`, `drag::target(element, accepts, mark, on_drop)`, `drag::target_with_feedback(element, mark, on_drop)` | Use a chip for a transfer. Use `in_place` when the source follows the pointer, as on a canvas or a column splitter |
-| Find (`find`) | `Pane::find(&handle, placeholder)` or `FindBar::new(id, &handle)`, with `Markdown::find` or `NoteEditor::find` | Share a `FindHandle` across the documents of one pane. The bar offers Match case and Whole word, and wraps in a narrow pane. In editable text it also offers Edit match and Replace, and says how many matches it skipped. After the last match of one document, Replace goes on to the next document |
+| Find (`find`) | `Pane::find(&handle, placeholder)` or `FindBar::new(id, &handle)`, with `Markdown::find` or `NoteEditor::find`; `find::row_mark(find, id, words)` for a row of facts, and `find::fold_mark(find, id, open, words)` for a fold, open while `FindHandle::holds(id)` | Share a `FindHandle` across the documents of one pane. Every word of a reader has a mark, also in a closed fold. The bar offers Match case and Whole word, and wraps in a narrow pane. In editable text it also offers Edit match and Replace, and says how many matches it skipped. After the last match of one document, Replace goes on to the next document |
 | Note editor (`note_editor`) | `NoteEditor::new(id, Snapshot, NoteLinks).handle(&NoteHandle).name(..).fill().rows(n).document(NoteFile).rolls_of(id).file(path).on_edit(f).on_step(f).on_move(f).on_note_link(f).on_table(f).scroll_in(&ScrollHandle).lands(&Landing).find(&FindHandle).entry(name).managed(..)` | Edit [formatted words in place](#notes-and-templates). The caller's draft owns the Markdown, revision and typing history. Each editor follows its snapshot by the logged changes. `on_edit` takes an edit to the draft and answers in the same call. `on_step` asks the draft to undo or redo. `rows(n)` gives the text a scrolling field of n lines. `scroll_in` puts the note in the caller's page: no box and no fill, its words at the page's text edge, and a focus ring around the words while it has the keyboard. `lands` lets the pane's typed jump to a heading land on the note. `task_end` puts a control at the right end of a task line, from the words and links that the line shows. `managed` names the blocks the caller manages (a world entry's Splat data): Up and Down skip one, a press opens it whole, and it reads as one muted `Small` line. When the pane shrinks, the caret stays visible unless the DM scrolled away from it |
 | Note handle | `NoteHandle::new(placeholder, window, cx)`, `NoteHandle::part(..)`, `.read(cx)` (`NoteRead`), `.toggle_source(window, cx)`, `.is_source(cx)`, `.caret(cx)`, `.set_caret(byte, window, cx)`, `.select(range, window, cx)`, `.show_passage(range, window, cx)`, `.follow(&Snapshot, window, cx)`, `.focus(window, cx)` | A note editor's state that the page keeps, one per note and place, in bytes of the note's Markdown. A new handle is at rest: nothing is open and the whole note is drawn. The page writes words only to its draft |
 | Sections menu (`note_outline`) | `note_outline::button(id, trigger, word_count)`, `note_outline::choices(&headings, jump)` | Build choices when the menu opens, from the note’s current headings in order. Repeated headings show their occurrence and count |
@@ -990,8 +990,9 @@ an input is not a key.
     matches`. **Find options** holds **Match case** and **Whole word**, for Find and Replace. Its button
     is marked while one is on.
   - **Edit match** (Ctrl+Enter) closes Find and puts the caret at the match.
-  - Find searches the words that the document shows, also in a closed callout, a folded section and an
-    embedded note. It skips comments and hidden targets. In Source it searches the Markdown. The current
+  - Find searches the words that the document shows, also in a closed callout, a folded section, an
+    embedded note and a closed trait, spell or action of a character. The match opens its part, and the part
+    closes when Find goes on, or when the DM closes it. It skips comments and hidden targets. In Source it searches the Markdown. The current
     match keeps its place when the words before it change. It comes into view a third of the way down.
   - Escape closes the bar and gives the keyboard back. The bar keeps its words for the next time.
   - With the keyboard on no text, Ctrl+F opens the bar of the text the DM last pressed in, else the search
@@ -1374,8 +1375,10 @@ right-aligned numbers. No card surrounds it.
   sheet (`party::shown_member`). The line under the numbers says where the HP is from and when Splat read the
   sheet. A member made by hand has initiative and Passive Investigation in a line of their own. Print the DM's
   own words from the note after the numbers, and no text that Splat made from the sheet. When the DM changed
-  that text, print the whole note. A sheet that is not in the party keeps its note, with
-  `Character · Sheet read 3 h ago`.
+  that text, print each word and table of the file, and nothing of our own twice. One line above it says that
+  its numbers are from the last save, and gives the present HP. A sheet that is not in the party keeps its
+  note, with `Character · Sheet read 3 h ago`. The search leaves out only the HP sentence that Splat writes in
+  a sheet's note (`generated::hp_sentence`). With one change in it, the sentence is the DM's.
 - A new CR changes the rating, its XP and its bonus in the cell. All other words stay. When a number there can
   be the DM's own (`XP 25 more at night`), Splat keeps the note and says why. The CR field takes a rating only.
 - New creatures keep identity, CR, speed and ability scores in the table. A creature template omits HP and AC
@@ -2567,10 +2570,11 @@ targeting button and a link to Lookup. Use the cast level for the numbers, and p
 rules when it differs. Pips show each use, and the arrow beside them gives all uses back.
 
 **Every reader prints an action whole.** One function (`stat_block.rs`, `action`) prints it for the card,
-Library, Lookup and a pin: the icon, the bold name with its recharge or uses, then every word of the rule, with
-its attack bonus and dice as roll numbers in the line. Find therefore marks the words where they stand. In a
-fight a press on the name arms the action, and the line shows its key. In the other readers a press previews the
-roll, a save rolls its damage only, and the result shows after `Preview` at the right end of that line.
+Library, Lookup and a pin: the icon, the bold name with its recharge or uses and its number in a list, then
+the note's own paragraph with its links. The attack bonus and the dice in it are roll numbers. Find therefore
+marks the words where they stand. In a fight a press on the name arms the action, and the line shows its key.
+In the other readers a press previews the roll, a save rolls its damage only, and the result shows after
+`Preview` at the right end of that line.
 
 - A spell list shows one tile for each spell under its label. The name opens the spell. `Preview roll` stands
   below it for each effect.

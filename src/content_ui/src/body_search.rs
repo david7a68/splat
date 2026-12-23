@@ -23,7 +23,8 @@ pub(crate) fn prose(entry: &Entry) -> String {
     if entry.kind == "world" {
         return format!("{} {}", crate::world::aliases(entry).join(" "), entry.body);
     }
-    let visible = crate::note_editor::comments::without_comments(&entry.body);
+    let body = content::generated::searched_body(entry);
+    let visible = crate::note_editor::comments::without_comments(&body);
     let body = content::stat_blocks::reading_body(entry, &visible);
     let mut out = crate::library::reader::spell_search(entry);
     for section in presentation::reading_sections(&body, &entry.name) {

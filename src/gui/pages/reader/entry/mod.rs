@@ -12,6 +12,7 @@ use crate::design::memo::{Memo, Revision};
 use crate::design::reader::human_label;
 use crate::gui::kit;
 use crate::gui::kit::{event_handler, markdown::FOCUSED};
+use crate::gui::pages::party::Member;
 use crate::gui::theme::{L, M, READER_MEASURE, S, Type, XL, XXL, colors};
 use crate::library::spells::Resolved;
 use crate::library::view::{Links, RunValues};
@@ -73,7 +74,7 @@ pub struct EntryView {
     values: Option<RunValues>,
     combat: Option<combat::Card>,
     /// The present numbers of a party member, in place of those that the note holds.
-    member: Option<AnyElement>,
+    member: Option<Member>,
     related: Option<AnyElement>,
     on_open: Option<OnOpen>,
     on_fix_line: Option<OnFixLine>,
@@ -128,7 +129,7 @@ pub(crate) fn pinned(
     (scroll, find): (&ScrollHandle, &kit::FindHandle),
     follow: OnNote,
     bold: OnNamed,
-    member: Option<AnyElement>,
+    member: Option<Member>,
 ) -> AnyElement {
     let item = &index.items[at];
     if item.is_note() {
@@ -227,7 +228,7 @@ impl EntryView {
         self
     }
 
-    pub(crate) fn member(mut self, member: Option<AnyElement>) -> Self {
+    pub(crate) fn member(mut self, member: Option<Member>) -> Self {
         self.member = member;
         self
     }
@@ -643,13 +644,28 @@ impl Out<'_> {
         }
     }
 
+    /// The DM changed the copy of a sheet, so the reader shows each word of the file. Its numbers
+    /// are not the present ones.
+    fn old_numbers(&mut self, hp: &str) {
+        let words = format!("The numbers below are from the last save of this note. Now: {hp}.");
+        let mark = self.fact_mark(|| words.clone());
+        let line = parts::item(kit::Message::new(kit::Tone::Warning, words));
+        self.push(line.relative().children(mark));
+    }
+
     fn content(&mut self, resolved: Arc<Resolved>) {
         let text = self.text;
-        if let Some(own) = &text.own
-            && let Some(numbers) = self.view.member.take()
+        let sheet = text.entry.as_ref().map(|entry| &entry.fields);
+        if sheet.is_some_and(|fields| fields.contains_key("splat_external"))
+            && let Some(member) = self.view.member.take()
         {
             self.push(kit::gap(S));
-            self.push(numbers);
+            self.push(member.numbers);
+            let Some(own) = &text.own else {
+                self.push(kit::gap(S));
+                self.old_numbers(&member.hp);
+                return details::draw(self, &text.parts, resolved);
+            };
             return details::draw(self, own, resolved);
         }
         if let Some(summary) = &text.summary {

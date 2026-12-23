@@ -223,7 +223,11 @@ pub fn spell<'a>(
             None => (roll.view.detail.as_str(), None),
         };
         let words = |words: String| kit::text(Type::Small, c.accent, words);
-        let label = kit::roll_link::roll_label(words(format!("{branch}{verb} {bonus}")));
+        let label = format!("{branch}{verb} {bonus}");
+        let mark = kit::find::row_mark(find, &roll_id, || {
+            format!("{label} {}", damage.as_deref().unwrap_or_default())
+        });
+        let label = kit::roll_link::roll_label(words(label));
         let line = kit::wrapping_row()
             .id(roll_id.clone())
             .min_h(MIN_TARGET)
@@ -235,6 +239,8 @@ pub fn spell<'a>(
             .hover(|s| s.bg(c.selected))
             .role(gpui::Role::Button)
             .aria_label(format!("{verb} {}", roll.view.label))
+            .relative()
+            .children(mark)
             .child(label.max_w_full())
             .children(damage.map(|damage| words(damage).max_w_full()));
         let line = kit::target(line, name.clone());

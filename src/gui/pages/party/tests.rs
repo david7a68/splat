@@ -7,6 +7,7 @@ use crate::gui::harness::{Query, Shell};
 use crate::gui::pages::lookup::tests::read;
 use gpui::px;
 use splat_character::character::EntitySnapshot;
+use splat_party::party::SHEETS_ASKED;
 
 pub(crate) fn tab_to_entry(shell: &mut Shell, name: &str) {
     use crate::gui::kit::probe;
@@ -469,10 +470,19 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
         shell.expect_unclipped("tile Party");
         shell.press("alt-1 down");
         costs.extend([cost(&mut shell, None), cost(&mut shell, Some("down"))]);
+        // A member in Lookup asks for one sheet, not for the sheet of each member.
+        shell.show_page(Page::Encounters);
+        shell.press("ctrl-k");
+        shell.expect_index();
+        let last = shell.read_app(|app| app.party.sheet("9100005").unwrap().definition.clone());
+        read(&mut shell, &last.splat_name);
+        SHEETS_ASKED.set(0);
+        shell.update_and_notify(|_| {});
+        costs.push(SHEETS_ASKED.get());
         costs
     };
     let few = costs(8);
-    assert!(few[0] > 0, "{few:?}");
+    assert!(few[0] > 0 && few.last() > Some(&0), "{few:?}");
     assert_eq!(few, costs(80));
 }
 
@@ -767,7 +777,10 @@ fn a_party_made_by_hand() {
     read(&mut shell, "Ana Brightwater");
     shell.expect_words("Fighter · Level 3");
     shell.expect_words("HP is the maximum · Made by hand");
-    shell.expect_words("Initiative +2 · Passive Investigation —");
+    let initiative = "Initiative +2 · Passive Investigation —";
+    shell.expect_words(initiative);
+    assert!(finds(&mut shell, initiative));
+    shell.press("escape");
     shell.expect_contains("Words from another program.");
     shell.capture("party__18-lookup-by-hand__960x640");
     shell.press("escape");
@@ -1628,23 +1641,35 @@ fn the_party_shows_the_fights_values_until_it_ends() {
     shell.type_text("owes the smith");
     shell.expect_contains("Iselle owes the smith.");
     shell.press("escape");
-    // The DM changes the copy itself: no reader hides the words, also before the next read.
-    let edited = copy.replacen("Level 6 ", "Level 6, banned from Emberfall, ", 1);
-    splat_campaign::file_batch::outside::write(&note, edited.as_bytes()).unwrap();
-    shell.reload_index(None);
-    shell.press("ctrl-f");
-    shell.type_text("banned from");
-    let words = shell.unique_text(|text, _| text.contains("banned from Emberfall"));
-    let at = words.expect("the words of the DM").1.center();
-    shell.press("escape");
-    let up = gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(9000.)));
-    shell.scroll(at, up, Default::default());
-    shell.expect_words("HP from the open fight · Sheet last read 3 h ago");
     // The search has no HP of a copy.
     shell.press("ctrl-k");
     shell.type_text("temporary hp");
     assert!(!shell.has_text(|words| words.contains("temporary HP: ")));
+    // The DM changes the copy itself: the search finds the words, and the reader shows the whole
+    // file, says that its numbers are old, and adds no second block of its own.
+    let edited = copy.replacen("HP: 27;", "HP: 27 before Emberfall;", 1);
+    assert_ne!(edited, copy);
+    splat_campaign::file_batch::outside::write(&note, edited.as_bytes()).unwrap();
+    shell.reload_index(None);
+    let line = "Level 6 Elf · Wizard. HP: 27 before Emberfall; temporary HP: 0.";
+    shell.press("ctrl-k ctrl-a");
+    shell.type_text("before emberfall");
+    shell.expect_contains(line);
     read(&mut shell, "Iselle Marrowind");
+    shell.press("ctrl-f");
+    shell.type_text("before emberfall");
+    let words = shell.unique_text(|text, _| text == line);
+    let at = words.expect("the words of the DM").1.center();
+    shell.expect_words(
+        "The numbers below are from the last save of this note. Now: HP 7/38 · Bloodied · from the open fight.",
+    );
+    shell.expect_words("Modifier");
+    assert!(!shell.shows_text("STR"), "the file has its own table");
+    shell.capture("party-bar-crowded__04-edited-copy__1200x800");
+    shell.press("escape");
+    let up = gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(9000.)));
+    shell.scroll(at, up, Default::default());
+    shell.expect_words("HP from the open fight · Sheet last read 3 h ago");
     shell.click("Open in Party");
     assert_eq!(shell.page(), Page::Party);
     shell.expect_member("9100002", "the member that Lookup showed");
@@ -1685,6 +1710,70 @@ fn the_party_shows_the_fights_values_until_it_ends() {
         shows(&mut shell, "27"),
         "the fight's HP goes with the fight"
     );
+}
+/// Find in Lookup has these words.
+fn finds(shell: &mut Shell, words: &str) -> bool {
+    let find = shell.read(|root| root.pages.lookup.jump.find.clone());
+    let words = words.replace('\u{a0}', " ").replace('\u{200a}', "");
+    shell.in_window(|window, cx| find.excerpt(&words, 0, window, cx));
+    shell.settle();
+    find.current().is_some()
+}
+
+/// Find knows each word of a member in Lookup. It opens the fold that has the match, and the fold
+/// closes with Find or when the DM closes it.
+#[test]
+fn find_knows_every_word_of_a_member() {
+    let mut shell = Shell::sized("party-find", Seed::Campaign, 1200., 3000.);
+    shell.wait_until("the sheet", |root| {
+        root.app.party.sheet("9100002").is_some()
+    });
+    shell.read_changed("9100002", |wizard| {
+        wizard.initial.conditions = vec![serde_json::json!({"name": "Frightened"})];
+        add_cantrip(wizard);
+    });
+    shell.show_page(Page::Encounters);
+    shell.press("ctrl-k");
+    shell.expect_index();
+    read(&mut shell, "Iselle Marrowind");
+    let top = shell.expect_bounds("Sheet comparisons", "the member's numbers");
+    let end = shell.expect_bounds("lookup-stats", "every check and fact");
+    let inside = |at: gpui::Bounds<gpui::Pixels>| {
+        at.left() >= top.left() && at.top() >= top.top() && at.bottom() <= end.bottom()
+    };
+    let words = shell.texts().into_iter().filter(|(_, at)| inside(*at));
+    let words: std::collections::BTreeSet<_> = words.map(|(words, _)| words).collect();
+    assert!(
+        words.contains("Sheet: Frightened") && words.len() > 80,
+        "{words:?}"
+    );
+    let unknown = words.into_iter().filter(|words| !finds(&mut shell, words));
+    assert_eq!(unknown.collect::<Vec<_>>(), Vec::<String>::new());
+    shell.press("escape");
+
+    for (words, fold, open) in [
+        (
+            "you and will share",
+            "Old Contacts",
+            "Old Contacts · Background",
+        ),
+        ("reserve", "Action descriptions 1", "Wizard Reserve"),
+        ("mote of fire", "Fire Bolt", "Close Fire Bolt"),
+        ("grey ash", "Ash Veil", "Close Ash Veil"),
+    ] {
+        let shown = |shell: &mut Shell| shell.has_target(open) || shell.shows_text(open);
+        assert!(!shown(&mut shell), "{fold} is closed");
+        shell.press("ctrl-f");
+        shell.type_text(words);
+        assert!(shown(&mut shell), "Find opens {fold}");
+        shell.expect_unclipped("Current fact");
+        shell.press("escape");
+        assert!(!shown(&mut shell), "{fold} closes with Find");
+        shell.press("ctrl-f");
+        shell.click(fold);
+        assert!(!shown(&mut shell), "a press closes {fold}");
+        shell.press("ctrl-f escape");
+    }
 }
 /// The fixture's saved run open with three of five players Bloodied and two with temporary HP,
 /// then the Session page with the party bar shown and its fight's hold made.

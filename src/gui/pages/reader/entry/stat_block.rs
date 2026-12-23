@@ -11,11 +11,16 @@ use crate::library::spells::{self, Resolved, SpellLine, SpellTile};
 use crate::rolls::{self, Chip, plain};
 use crate::state_context::StateContext;
 use gpui::{AnyElement, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px};
+use pulldown_cmark::{Event, Tag};
 use splat::content::Entry;
 use splat::content::dice_text::{self, D20, DamagePart, RollLink};
+use std::ops::Range;
 use std::sync::Arc;
 
 const ABILITY_ROW: gpui::Pixels = px(24.0);
+
+/// The marks of bold and italic words.
+const STYLE: [char; 2] = ['*', '_'];
 
 /// An action and its place among the numbered ones.
 type Action = (Option<usize>, Chip);
@@ -23,9 +28,13 @@ type Action = (Option<usize>, Chip);
 pub(super) struct Prose(Vec<Step>);
 
 enum Step {
-    Action(Action),
+    /// The paragraph of the note, and the roll in it.
+    Action(String, Action),
     Paragraph(SharedString),
-    List { words: String, paragraph: String },
+    List {
+        words: String,
+        paragraph: String,
+    },
     Casts(String),
     Reuse(String),
     Rest(String),
@@ -56,7 +65,8 @@ impl Prose {
                 steps.extend(spellcasting.take().map(Step::Rest));
             }
             if let Some((_, chip)) = here.iter().find(|(place, _)| *place == at) {
-                steps.push(Step::Action((plain::place_of(&all, chip), chip.clone())));
+                let action = (plain::place_of(&all, chip), chip.clone());
+                steps.push(Step::Action(paragraph.to_owned(), action));
                 continue;
             }
             steps.push(Step::Paragraph(super::prose_text(paragraph)));
@@ -106,7 +116,7 @@ pub(super) fn draw_prose(out: &mut Out<'_>, prose: &Prose, spells: &mut Spells) 
     let combat = out.view.combat.is_some();
     for step in &prose.0 {
         match step {
-            Step::Action(step) => action(out, step),
+            Step::Action(paragraph, step) => action(out, paragraph, step),
             Step::Paragraph(prose) => {
                 if !combat || !combat::paragraph(out, prose) {
                     out.prose(prose);
@@ -173,13 +183,14 @@ pub(super) fn draw_prose(out: &mut Out<'_>, prose: &Prose, spells: &mut Spells) 
 
 /// One action as the book prints it: its name and when it is ready, then its whole rule. Every
 /// reader draws it here, also the one in a fight.
-fn action(out: &mut Out<'_>, action: &Action) {
+fn action(out: &mut Out<'_>, paragraph: &str, action: &Action) {
     let Some(ctx) = out.ctx.clone() else { return };
     let Some(view) = plain::roll_tiles(&ctx, std::slice::from_ref(action)).pop() else {
         return;
     };
     let c = colors();
     let (chip, name) = (&action.1, view.name);
+    let (number, source) = plain::numbered(paragraph);
     let fight = out.view.combat.is_some();
     if fight {
         combat::paragraph(out, &chip.text.clone().into());
@@ -187,7 +198,7 @@ fn action(out: &mut Out<'_>, action: &Action) {
     let title = title_of(chip);
     let ready = title.strip_prefix(&*name).unwrap_or_default().trim();
     let ready = ready.trim_matches(['(', ')']).to_owned();
-    let mark = out.fact_mark(|| title.to_owned());
+    let mark = out.fact_mark(|| format!("{number}{title}"));
     let id = out.next_id("action");
     let row = kit::h_flex()
         .id(id.clone())
@@ -198,7 +209,11 @@ fn action(out: &mut Out<'_>, action: &Action) {
         .gap_x(S)
         .children(mark)
         .child(kit::icon(view.icon, Type::Body, c.accent))
-        .child(kit::text::one_line(Type::Strong, c.text, name.clone()))
+        .child(kit::text::one_line(
+            Type::Strong,
+            c.text,
+            format!("{number}{name}"),
+        ))
         .children((!ready.is_empty()).then(|| kit::secondary_text(ready)))
         .children(view.keys.map(kit::secondary_text));
     let row = if rolls::roller(&ctx).is_some() || chip.can_preview() {
@@ -221,8 +236,8 @@ fn action(out: &mut Out<'_>, action: &Action) {
     let text = out
         .actions
         .borrow_mut()
-        .entry(chip.text.clone())
-        .or_insert_with(|| action_text(&ctx, chip, &name))
+        .entry(source.to_owned())
+        .or_insert_with(|| action_text(&ctx, source, chip, &name))
         .clone();
     out.prose(&text);
 }
@@ -241,18 +256,49 @@ pub(super) fn damage_link(name: &str, part: &DamagePart) -> RollLink {
     }
 }
 
-/// The rule after its title, with each printed number as a roll of its own. In a fight, a save
-/// after a hit also asks for its target.
-pub(super) fn action_text(ctx: &StateContext, chip: &Chip, name: &str) -> SharedString {
+/// The words of the note after the title, with each printed number as a roll of its own. In a
+/// fight, a save after a hit also asks for its target.
+pub(super) fn action_text(
+    ctx: &StateContext,
+    source: &str,
+    chip: &Chip,
+    name: &str,
+) -> SharedString {
+    // The rolls are in the words without style marks. `places` leads back to the source.
+    let (mut plain, mut places) = (String::new(), Vec::new());
+    for (at, c) in source.char_indices().filter(|(_, c)| !STYLE.contains(c)) {
+        plain.push(c);
+        places.extend(at..at + c.len_utf8());
+    }
+    let title = places.get(title_of(chip).len());
+    let title = title.map_or(source.len(), |dot| dot + 1);
+    let rest = source[title..].trim_start_matches(STYLE);
+    let mut end = source.len() - rest.trim_start().len();
     let mut prose = String::new();
-    let mut end = chip.text.len().min(title_of(chip).len() + ". ".len());
-    for span in dice_text::find(&chip.text, name) {
-        if span.range.start < end {
+    let mut closed = Vec::new();
+    for (event, range) in splat::content::note_events(source) {
+        match event {
+            // A style that starts in the title and goes on after it.
+            Event::Start(tag @ (Tag::Strong | Tag::Emphasis))
+                if range.start < title && range.end > end =>
+            {
+                prose.push_str(if tag == Tag::Strong { "**" } else { "*" });
+            }
+            Event::Start(Tag::Link { .. } | Tag::Image { .. }) | Event::Code(_) => {
+                closed.push(range);
+            }
+            _ => {}
+        }
+    }
+    for span in dice_text::find(&plain, name) {
+        let range = places[span.range.start]..places[span.range.end - 1] + 1;
+        let shown = &source[range.clone()];
+        let held = |closed: &Range<usize>| closed.contains(&range.start);
+        if range.start < end || shown != &plain[span.range.clone()] || closed.iter().any(held) {
             continue;
         }
-        prose.push_str(&chip.text[end..span.range.start]);
-        let shown = &chip.text[span.range.clone()];
-        end = span.range.end;
+        prose.push_str(&source[end..range.start]);
+        end = range.end;
         if matches!(span.link, RollLink::SaveDc { .. }) {
             prose.push_str(shown);
             if span.link != chip.link && rolls::roller(ctx).is_some() {
@@ -278,7 +324,7 @@ pub(super) fn action_text(ctx: &StateContext, chip: &Chip, name: &str) -> Shared
         };
         prose.push_str(&link.markdown(&words.replace(' ', "\u{a0}")));
     }
-    prose.push_str(&chip.text[end..]);
+    prose.push_str(&source[end..]);
     prose.into()
 }
 
@@ -559,8 +605,8 @@ pub(super) fn stat_head(out: &mut Out<'_>, entry: &Entry) {
         return combat::head(out, entry);
     }
     out.push(kit::gap(S));
-    if let Some(numbers) = out.view.member.take() {
-        out.push(numbers);
+    if let Some(member) = out.view.member.take() {
+        out.push(member.numbers);
     } else {
         let words = creature::stat_identity(entry);
         let mark = out.fact_mark(|| words.clone());

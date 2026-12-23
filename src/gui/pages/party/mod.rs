@@ -27,7 +27,9 @@ use uuid::Uuid;
 
 pub(crate) use by_hand::save_key;
 pub(crate) use inventory::escape;
-pub(crate) use member::{line as member_line, preview as member_preview, shown as shown_member};
+pub(crate) use member::{
+    Member, line as member_line, preview as member_preview, shown as shown_member,
+};
 pub(crate) use rest::lines as rest_lines;
 
 #[derive(Default)]

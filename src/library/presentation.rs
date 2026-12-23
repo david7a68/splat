@@ -262,19 +262,9 @@ pub fn hidden_provenance_line(line: &str) -> bool {
             && line.ends_with(" %%"))
 }
 
-/// A line without the HP that a sheet had when Splat read it: Party has the present HP. None for
-/// a line that only says where the words come from.
-pub fn shown_line(line: &str) -> Option<&str> {
-    let old = line.split_once(". HP: ").filter(|(_, hp)| {
-        let temp = hp.split_once("; temporary HP: ").map(|(_, temp)| temp);
-        temp.is_some_and(|temp| temp.trim_end_matches('.').parse::<i64>().is_ok())
-    });
-    (!hidden_provenance_line(line)).then(|| old.map_or(line, |(who, _)| who))
-}
-
 /// The words of a note without the lines that only say where they come from.
 pub fn overview_markdown(source: &str) -> String {
-    let lines = source.lines().filter_map(shown_line);
+    let lines = source.lines().filter(|line| !hidden_provenance_line(line));
     lines.collect::<Vec<_>>().join("\n").trim().to_owned()
 }
 
