@@ -231,7 +231,7 @@ fn a_reader_beside_the_fight_changes_nothing_in_it() {
         (before.clone(), None)
     );
     shell.capture("run-rolls__11c-lookup-preview__1200x800");
-    shell.click("id:nav-lookup");
+    shell.click("Close Lookup");
     library_entry(&mut shell, "Cinder Wolf");
     shell.click_starting("Bite");
     assert_ne!(shell.attack_preview("Bite").unwrap(), preview);
