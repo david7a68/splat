@@ -118,8 +118,6 @@ impl Layout {
         self.shift + scroll.offset()
     }
 
-    // Grow the plane around both the document and the current view. A write or a
-    // resize may change the scroll limits, but never the file point at the top left.
     pub fn place(&mut self, origin: Point<Pixels>, scale: f32, scroll: &ScrollHandle) {
         self.scale = scale;
         let margin = point(S, S);
@@ -127,8 +125,7 @@ impl Layout {
         self.shift = (margin - spread.origin * scale).max(&origin);
         let targets = self.grid.last * scale + point(minimum(), minimum());
         let end = (spread.bottom_right() * scale).max(&targets) + self.shift + margin;
-        let room = Point::from(self.room);
-        self.extent = end.max(&(room + self.shift - origin)).into();
+        self.extent = end.into();
         scroll.set_offset(origin - self.shift);
     }
 
@@ -148,7 +145,7 @@ impl Layout {
         let scale = match act {
             Zoom::Fit => fit,
             Zoom::Actual => 1.,
-            Zoom::By(factor) => (self.scale * factor).clamp(0.25_f32.min(fit), 1.),
+            Zoom::By(factor) => (self.scale * factor).clamp(0.25_f32.min(fit).min(self.scale), 1.),
         };
         let origin = match act {
             Zoom::Fit => point(S, S) - spread.origin * scale,

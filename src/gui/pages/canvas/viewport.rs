@@ -243,6 +243,10 @@ pub(crate) fn key_section() -> key_table::Section {
     )
 }
 
+fn zoom_blocked(window: &Window, cx: &gpui::App) -> bool {
+    kit::menu::any_open(window, cx) || kit::dialog::any_open(window, cx)
+}
+
 pub(super) fn zoom_key(
     root: &mut SplatRoot,
     event: &gpui::KeyDownEvent,
@@ -252,7 +256,7 @@ pub(super) fn zoom_key(
     let key = &event.keystroke;
     let held = key.modifiers;
     if cx.has_active_drag()
-        || kit::menu::any_open(window, cx)
+        || zoom_blocked(window, cx)
         || !matches!(root.pages.canvas.mode, Mode::Browse | Mode::Target)
         || root.pages.canvas.editor().is_some()
     {
@@ -760,7 +764,9 @@ fn imported(
 ) -> AnyElement {
     let id = &card.id;
     let choosing = super::connect_mode(root);
-    let short = layout.rect(card).size.height < Type::Body.line_px() * 2. + S * 2.;
+    let size = layout.rect(card).size;
+    let short = size.height < Type::Body.line_px() * 2. + S * 2.
+        || size.width < geometry::minimum() + S * 2.;
     let image = |file: &str| {
         let index = root.app.lookup.index()?;
         let found = index.image(file);
@@ -810,7 +816,7 @@ fn imported(
                 .on_click(move |_, _, cx| cx.open_url(&url));
             if short {
                 frame
-                    .px(XS)
+                    .px(((size.width - geometry::minimum()) / 2.).min(XS))
                     .justify_center()
                     .child(link.cut().small().hint(card.caption().to_owned()))
             } else {
@@ -1133,12 +1139,16 @@ pub(super) fn render(
         }
     });
     let start = "Double-click here or choose Add note to start.";
+    // Use this frame's viewport, including when a result changes its height.
+    // GPUI clamps the scroll offset during layout, before we can read the new size.
     let mut plane = div()
-        .relative()
-        .min_w_full()
-        .min_h_full()
-        .w(layout.extent.width)
-        .h(layout.extent.height)
+        .absolute()
+        .top_0()
+        .left_0()
+        .right(-view.origin.x)
+        .bottom(-view.origin.y)
+        .min_w(layout.extent.width)
+        .min_h(layout.extent.height)
         .child(background(scroll.clone(), hand, layout.clone(), cx))
         .children(empty.then(|| kit::secondary_text(start).m(theme::L)));
     let is_group = |card: &&Card| matches!(card.content, Content::Group { .. });
@@ -1190,10 +1200,7 @@ pub(super) fn render(
     let gesture =
         |root: &mut SplatRoot, at, factor, window: &Window, cx: &mut Context<SplatRoot>| {
             let view = root.pages.canvas.viewport();
-            if view.scroll.bounds().contains(&at)
-                && !kit::menu::any_open(window, cx)
-                && !kit::dialog::any_open(window, cx)
-            {
+            if view.scroll.bounds().contains(&at) && !zoom_blocked(window, cx) {
                 if !cx.has_active_drag() {
                     view.zoom(Zoom::By(factor), Some(at));
                     cx.notify();

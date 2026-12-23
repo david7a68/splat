@@ -372,6 +372,11 @@ fn obsidian_canvas_layout() {
             shell.focus_window_again();
             shell.click("Fit");
             shell.expect_unclipped("Card Tiny.md");
+            let link = shell.expect_unclipped("https://example.org/river");
+            assert!(
+                link.size.width >= px(24.) && link.size.height >= px(24.),
+                "{link:?}"
+            );
             count
         },
     );
@@ -995,36 +1000,8 @@ fn the_pointer_moves_a_card_and_the_view() {
     let quay = shell.expect_unclipped("Card Old quay");
     let area = shell.expect_unclipped("Canvas area");
     let from = shell.expect_unclipped("Card Mara Venn").center();
-    // Leave part of the card below the window, then move it past the file origin.
-    for to in [
-        point(from.x, area.bottom() - px(100.)),
-        point(area.left() + px(35.), from.y),
-    ] {
-        shell.drag(from, to);
-        assert_eq!(
-            shell.expect_unclipped("Card Old quay"),
-            quay,
-            "a drop leaves the board still"
-        );
-        let card = shell.expect_bounds("Card Mara Venn", "the title stays under the pointer");
-        assert_eq!(card.center(), to, "a drop keeps the grip point");
-        shell.press("enter");
-        shell.expect_unclipped("Canvas note text");
-        assert_eq!(shell.expect_unclipped("Card Old quay"), quay);
-        shell.press("escape");
-        assert_eq!(
-            shell.expect_unclipped("Card Old quay"),
-            quay,
-            "editing and Escape keep the view"
-        );
-        shell.click("Undo move card");
-        assert_eq!(
-            shell.expect_unclipped("Card Old quay"),
-            quay,
-            "Undo keeps the view"
-        );
-    }
     shell.drag(from, point(from.x, area.bottom() - px(100.)));
+    assert_eq!(shell.expect_unclipped("Card Old quay"), quay);
     shell.press("enter");
     let start = shell.expect_unclipped("Card Mara Venn").center();
     let before = board(&mut shell);
@@ -1055,6 +1032,117 @@ fn the_pointer_moves_a_card_and_the_view() {
         shell.expect_unclipped("Card Old quay").left(),
         now.x + px(80.)
     );
+}
+
+#[test]
+fn the_board_stays_still_at_each_limit() {
+    let mut failures = Vec::new();
+    let limits = [
+        ("origin", 0., 0.),
+        ("bottom", 0., -5000.),
+        ("right", -5000., 0.),
+    ];
+    for (place, x, y, fit) in limits
+        .into_iter()
+        .flat_map(|(place, x, y)| [false, true].map(|fit| (place, x, y, fit)))
+    {
+        let mut shell = world(&format!("canvas-still-{place}-{fit}"), 1200., 800.);
+        image::RgbImage::new(80, 80)
+            .save(shell.campaign().path.join("River.png"))
+            .unwrap();
+        let mut doc = json!({"nodes":[
+            {"id":"start","type":"text","text":"Start","x":0,"y":0,"width":60,"height":40},
+            {"id":"mara","type":"file","file":MARA,"x":200,"y":210,"width":320,"height":350},
+            {"id":"quay","type":"file","file":"Notes/Old quay.md","x":560,"y":210,"width":276,"height":280},
+            {"id":"map","type":"file","file":"River.png","x":860,"y":210,"width":96,"height":96},
+            {"id":"end","type":"text","text":"End","x":1200,"y":0,"width":60,"height":40}
+        ],"edges":[]});
+        write(&mut shell, BOARD, &doc.to_string());
+        shell.reload_index(None);
+        shell.focus_window_again();
+        if fit {
+            shell.click("Fit");
+        }
+        let scale = shell.read(|root| root.pages.canvas.tab().unwrap().view.scale());
+        assert_eq!(scale < 1., fit);
+        // Grow the board beyond the window while keeping the scale set by Fit.
+        let area = shell.expect_unclipped("Canvas area");
+        let end = &mut doc["nodes"][4];
+        end["x"] = json!((f32::from(area.size.width) / scale) as i32);
+        end["y"] = json!((f32::from(area.size.height) / scale) as i32);
+        write(&mut shell, BOARD, &doc.to_string());
+        shell.focus_window_again();
+        let marker = |shell: &mut Shell| shell.expect_unclipped("Card Old quay");
+        let positions = |shell: &mut Shell| {
+            board(shell)
+                .cards()
+                .iter()
+                .map(|c| (c.id.clone(), (c.x, c.y)))
+                .collect::<std::collections::BTreeMap<_, _>>()
+        };
+        let original = positions(&mut shell);
+        let first = marker(&mut shell);
+        for act in [
+            "drop", "edit", "escape", "undo", "left", "undo", "top", "undo", "arrow", "dismiss",
+            "picture",
+        ] {
+            pan(&mut shell, x, y);
+            let before = marker(&mut shell);
+            if act == "drop" {
+                assert_eq!(before.left() < first.left(), place == "right");
+                assert_eq!(before.top() < first.top(), place == "bottom");
+            }
+            let mut expected = positions(&mut shell);
+            match act {
+                "drop" | "left" | "top" => {
+                    let from = shell.expect_unclipped("Card Mara Venn").center();
+                    let to = match act {
+                        "left" => point(area.left() + px(35.), from.y),
+                        "top" => point(from.x, area.top() + px(8.)),
+                        _ => point(from.x, area.bottom() - px(260.)),
+                    };
+                    shell.drag(from, to);
+                    let delta = (to - from).map(|side| (f32::from(side) / scale).round() as i32);
+                    expected.insert("mara".into(), (200 + delta.x, 210 + delta.y));
+                    let grip = shell.expect_bounds("Card Mara Venn", "the grip stays on screen");
+                    assert!(
+                        (grip.center() - to).magnitude() <= 1.,
+                        "{place} {fit} {act}: {grip:?} {to:?}"
+                    );
+                }
+                "edit" => {
+                    shell.press("enter");
+                    shell.expect_unclipped("Canvas note text");
+                }
+                "escape" => {
+                    shell.press("escape");
+                    shell.expect_no_target("Canvas note text", "the editor closes");
+                }
+                "undo" => {
+                    shell.click("Undo move card");
+                    expected.clone_from(&original);
+                }
+                "arrow" => {
+                    shell.click_through(&["Card Mara Venn", "Draw arrow", "Card Old quay"]);
+                    shell.press("enter");
+                    assert_eq!(board(&mut shell).edges().len(), 1);
+                }
+                "dismiss" => shell.click("Dismiss this message"),
+                "picture" => {
+                    shell.click("River.png");
+                    shell.expect_unclipped("Full-size image");
+                    shell.press("ctrl-- escape");
+                }
+                _ => unreachable!(),
+            }
+            let after = marker(&mut shell);
+            assert_eq!(positions(&mut shell), expected, "{place}, Fit={fit}, {act}");
+            if before != after {
+                failures.push(format!("{place}, Fit={fit}, {act}: {before:?} → {after:?}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]
@@ -1183,6 +1271,13 @@ fn zoom_keeps_the_pointer_and_the_file_coordinates() {
         shell.expect_unclipped("Card Old quay"),
         marker,
         "a selection keeps a narrow board still"
+    );
+    shell.click("World");
+    let width = quay(&mut shell).size.width;
+    shell.click("Zoom out");
+    assert!(
+        quay(&mut shell).size.width <= width,
+        "zoom out after a narrow Fit"
     );
 }
 
