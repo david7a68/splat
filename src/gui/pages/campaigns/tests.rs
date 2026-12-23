@@ -293,7 +293,15 @@ fn campaign_tab_layouts() {
             assert!(drawn[0] > 0 && drawn[0] == drawn[1], "{drawn:?}");
             shell.capture_layout("campaign-package-changes");
             shell.expect_unclipped("Apply 4,500 changes");
-            (list.size, shell.expect_unclipped("Changes to review").size)
+            let changes = shell.expect_unclipped("Changes to review").size;
+            shell.click("Rules and runs");
+            run_settings_read(shell);
+            shell.capture_layout("campaign-rules-and-runs");
+            let rule = shell.expect_unclipped("Monsters at 0 HP leave the turn order");
+            let fallback = shell.expect_unclipped("Use a fallback party");
+            let beside = fallback.left() > rule.right();
+            assert_eq!(beside, shell.size().width >= gpui::px(1200.0));
+            (list.size, changes)
         },
     );
     let changes = entries.map(|(_, changes)| changes.height);

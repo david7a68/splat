@@ -1,5 +1,6 @@
 //! The run's file, its steps, and Undo and Redo.
 use super::*;
+use crate::combat_sync::CombatSync;
 use splat_campaign::file_batch::{self, Print, Refusal};
 
 pub(super) struct Storage {
@@ -367,13 +368,15 @@ impl Run {
         step.travel(&mut state, forward);
         let file = self.file_now();
         let act = if forward { "redone" } else { "undone" };
-        let written = match self.still_waits(&state) {
+        let waits = self.still_waits(&state);
+        let written = match waits.clone() {
             Some(why) => Err(why),
             None => self.write_state(&state, step.file.clone()),
         };
         if let Err(why) = written {
             let why = format!("“{}” was not {act}. {why}", step.words);
-            step.refused = Some(why.clone());
+            // Only a file refusal blocks the key. The DM ends the other one, then presses again.
+            step.refused = waits.is_none().then(|| why.clone());
             self.steps.insert(at, step);
             return Err(why);
         }
@@ -385,6 +388,7 @@ impl Run {
             self.leave_amount();
         }
         let turn = step::turn_starts(&step::turn(&self.state), &state);
+        let keyboard = self.keyboard_in(&state);
         let was = self.install(state);
         let started = was != Phase::Running && self.state.phase == Phase::Running;
         self.notice = None;
@@ -414,7 +418,7 @@ impl Run {
         } else {
             self.steps.insert(at, step);
         }
-        self.forget_removed_participants();
+        self.forget_removed_participants(keyboard);
         let untouched = self.page.follows_turn
             && self.armed().is_none()
             && self.amount().is_empty()
@@ -447,7 +451,7 @@ impl Run {
 
     /// Why a row cannot leave the fight in `next`: something of it would be lost.
     pub(super) fn still_waits(&self, next: &State) -> Option<String> {
-        let stays = |row: &usize| *row >= next.participants.len() || next.order.contains(row);
+        let stays = |row: &usize| *row >= next.participants.len() || next.has(*row);
         let row = *self.state.order.iter().find(|row| !stays(row))?;
         let p = &self.rows()[row];
         let mut numbers = self.waits_for(Some(&p.key));
@@ -466,7 +470,7 @@ impl Run {
             "Add or clear the effect".into()
         } else if sync.is_some_and(|sync| sync.preparing_rest()) {
             "Take or cancel the rest".into()
-        } else if sync.is_some_and(|sync| sync.blocks_close() || sync.stranded()) {
+        } else if sync.is_some_and(CombatSync::pending_work) {
             "Send or settle the D&D Beyond changes".into()
         } else {
             return None;
@@ -474,7 +478,8 @@ impl Run {
         Some(format!("{what} for {} first.", p.shown_name()))
     }
 
-    pub(super) fn forget_removed_participants(&mut self) {
+    /// The keyboard goes to the row `keyboard` when its own row left.
+    pub(super) fn forget_removed_participants(&mut self, keyboard: usize) {
         let here: BTreeSet<usize> = self.state.order.iter().copied().collect();
         let keys: BTreeSet<String> = self.state.here().map(|(_, p)| p.key.clone()).collect();
         self.page.effect_open.take_if(|key| !keys.contains(key));
@@ -485,7 +490,15 @@ impl Run {
         self.sync_shadows.retain(|row, _| here.contains(row));
         self.page.live_initiative.take_if(|row| !here.contains(row));
         self.sheet_for.take_if(|row| !here.contains(row));
-        self.forget_removed_rollers(&here);
+        self.sheet_inspiration.retain(|row, _| here.contains(row));
+        let gone = |cast: &rolling::Cast| cast.rows().any(|row| !here.contains(&row));
+        self.waiting.take_if(|cast| gone(cast));
+        if gone(&self.cast_now()) {
+            self.end_action();
+            self.page.select_row(self.state.order[self.state.cursor]);
+        } else if !here.contains(&self.key_row()) {
+            self.set_key_row(keyboard);
+        }
     }
 
     pub fn step_count(&self) -> usize {

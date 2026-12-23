@@ -3,7 +3,7 @@ use super::attack::Stage;
 use super::command::same_roll;
 use super::rolling::Share;
 use super::{
-    Command, Field, FocusTarget, Panel, Participant, PartySync, Phase, RowFocus, Run, step,
+    Command, Field, FocusTarget, Panel, Participant, PartySync, Phase, RowFocus, Run, State, step,
 };
 use crate::combat_sync::{CombatSync, SyncState};
 use crate::design::{self, Status, colors, icons};
@@ -161,6 +161,16 @@ impl Run {
             self.set_key_row(row);
             self.page.scroll = true;
         }
+    }
+
+    /// Where the keyboard goes when the fight becomes `next`: its row, else the next one of the
+    /// list that stays, else the one before.
+    pub(super) fn keyboard_in(&self, next: &State) -> usize {
+        let order = self.state.listed();
+        let at = order.iter().position(|row| *row == self.key_row());
+        let (before, after) = order.split_at(at.unwrap_or_default());
+        let mut near = after.iter().chain(before.iter().rev());
+        *near.find(|row| next.has(**row)).unwrap_or(&next.order[0])
     }
 
     fn beside_in_order(&self, row: usize, delta: isize) -> Option<usize> {

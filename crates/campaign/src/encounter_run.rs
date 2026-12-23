@@ -25,6 +25,7 @@ pub const NOBODY_PRESENT: &str =
     "Nobody is present. Choose Mark present in a row menu, or end the fight.";
 pub const NOBODY_ACTS: &str =
     "Everyone present is at 0 HP. Choose Keep its turns in a row menu, or end the fight.";
+pub const NOBODY_ELSE: &str = "The fight needs another participant that can take a turn.";
 
 const TURN: &str = "’s turn.";
 
@@ -176,8 +177,12 @@ impl Participant {
         self.side == "party" || is_player(self)
     }
 
+    fn leaves_at_zero(&self, rule: &Initiative) -> bool {
+        !rule.dead_keep_turns && !self.of_party()
+    }
+
     pub fn follow_rule(&mut self, rule: &Initiative) {
-        self.out_at_zero = !rule.dead_keep_turns && !self.of_party();
+        self.out_at_zero = self.leaves_at_zero(rule);
     }
 
     pub fn concentrates(&self) -> bool {
@@ -579,6 +584,11 @@ impl State {
         self.need("valid HP", |p| !p.fit_for_combat())
     }
 
+    /// Whether the row is in the fight. `participants` also holds the removed ones.
+    pub fn has(&self, row: usize) -> bool {
+        self.order.contains(&row)
+    }
+
     /// The creatures in the fight, as the file lists them.
     pub fn here(&self) -> impl Iterator<Item = (usize, &Participant)> {
         let placed: BTreeSet<usize> = self.order.iter().copied().collect();
@@ -612,28 +622,35 @@ impl State {
         }
     }
 
-    pub fn not_ready(&self) -> Option<String> {
+    pub fn not_ready(&self, rule: &Initiative) -> Option<String> {
         if self.no_turns() == Some(NOBODY_PRESENT) {
             return Some("Mark at least one participant present.".into());
         }
         let unplaced = |p: &Participant| p.present && p.initiative.is_none();
+        let all_dead = || "Everyone present is at 0 HP. Heal one before you start.".into();
         self.unfit_for_combat()
             .or_else(|| self.need("initiative", unplaced))
+            .or_else(|| self.first_turn(rule).is_none().then(all_dead))
+    }
+
+    /// The place in the order that has the first turn of round 1.
+    pub fn first_turn(&self, rule: &Initiative) -> Option<usize> {
+        let mut rows = self.order.iter().map(|row| &self.participants[*row]);
+        rows.position(|p| p.present && !(p.hp == Some(0) && p.leaves_at_zero(rule)))
     }
 
     pub fn begin(&mut self, rule: &Initiative) -> Result<String, String> {
         if self.phase != Phase::Setup {
             return Err("Combat has already started.".into());
         }
-        if let Some(reason) = self.not_ready() {
+        if let Some(reason) = self.not_ready(rule) {
             return Err(reason);
         }
         for p in &mut self.participants {
             p.follow_rule(rule);
         }
         self.sort_initiative(rule.roster_ties);
-        let first = |row: &usize| self.participants[*row].takes_turns();
-        self.cursor = self.order.iter().position(first).ok_or(NOBODY_ACTS)?;
+        self.cursor = self.first_turn(rule).ok_or(NOBODY_ACTS)?;
         self.round = 1;
         self.phase = Phase::Running;
         Ok(format!(
@@ -685,12 +702,13 @@ impl State {
 
     /// Take a creature out of the fight. Returns the turn that starts, if it had the turn.
     pub fn remove(&mut self, row: usize, roster_ties: bool) -> Result<Option<String>, String> {
-        if self.order == [row] {
-            return Err("A fight needs at least one participant.".into());
-        }
         self.participants[row].present = false;
         let turn = self.pass_turn_on(roster_ties)?;
         let current = self.order[self.cursor];
+        // Its turn goes to nobody who cannot take one.
+        if self.order == [row] || (self.phase == Phase::Running && current == row) {
+            return Err(NOBODY_ELSE.into());
+        }
         self.order.retain(|other| *other != row);
         let place = self.order.iter().position(|other| *other == current);
         self.cursor = place.unwrap_or(self.cursor).min(self.order.len() - 1);

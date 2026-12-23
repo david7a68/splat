@@ -125,9 +125,8 @@ fn top(
 
     let ready = blocked.is_none();
     let words = blocked.unwrap_or_else(|| {
-        let people = run.rows();
-        let mut order = run.state().order.iter().map(|index| &people[*index]);
-        let first = order.find(|p| p.present);
+        let first = run.state().first_turn(run.initiative());
+        let first = first.map(|at| &run.rows()[run.state().order[at]]);
         let first = first.map(|p| format!(" · {} goes first", p.shown_name()));
         let ties = run.ties().map(|ties| format!(" · {ties}"));
         let (first, ties) = (first.unwrap_or_default(), ties.unwrap_or_default());
@@ -164,7 +163,7 @@ fn rows(run: &Run, cx: &mut Context<SplatRoot>) -> gpui::Div {
         .min_w_0()
         .pl(theme::S)
         .overflow_hidden()
-        .child(kit::label("PARTICIPANTS", people.len()));
+        .child(kit::label("PARTICIPANTS", run.state().order.len()));
     let initiative = kit::text(Type::Label, colors().muted, "INITIATIVE");
     let labels = kit::flex_row()
         .h(px(28.0))
@@ -188,8 +187,9 @@ fn rows(run: &Run, cx: &mut Context<SplatRoot>) -> gpui::Div {
         }
     }
     let mut column = kit::v_flex().w_full().child(labels);
-    for (index, place) in places.into_iter().enumerate() {
-        let key = people[index].shared_roll.as_deref();
+    for (index, p) in run.state().here() {
+        let place = places[index];
+        let key = p.shared_roll.as_deref();
         let together = key
             .and_then(|key| shared.get(key))
             .is_some_and(|count| *count > 1);

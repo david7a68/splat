@@ -428,11 +428,14 @@ impl States {
             first.push(part.menu(format!("Decide {words} to {who}"), p));
         }
         if p.shows_death_saves() && (p.successes, p.failures) != (0, 0) {
-            let words = format!("{} failed, {} made", p.failures, p.successes);
+            let count = |icon, count: u8, words| Part {
+                short: Some(count.to_string()),
+                ..part(format!("{count} {words}"), c.hp.zero).icon(icon)
+            };
+            first.push(count(icons::CLOSE, p.failures, "failed"));
             first.push(Part {
-                gives: true,
-                short: Some(words.clone()),
-                ..part(format!("Saves: {words}"), c.hp.zero)
+                joined: true,
+                ..count(icons::OK, p.successes, "saved")
             });
         }
         let turn = run.current() == Some(index);

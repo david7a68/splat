@@ -174,6 +174,14 @@ pub struct Cast {
 }
 
 impl Cast {
+    /// Each row that the action names.
+    pub(super) fn rows(&self) -> impl Iterator<Item = usize> {
+        let dock = &self.dock;
+        let rows = dock.saves.keys().chain(dock.badges.keys());
+        let rows = rows.chain(&self.also).chain([&self.selected]).copied();
+        rows.chain(dock.armed.iter().map(|armed| armed.actor))
+    }
+
     pub(super) fn is_of(&self, id: u64) -> bool {
         self.dock.armed.as_ref().is_some_and(|armed| armed.id == id)
     }
@@ -487,7 +495,7 @@ impl Run {
     }
 
     pub fn existing(&self, row: Option<usize>) -> Option<usize> {
-        row.filter(|row| *row < self.rows().len())
+        row.filter(|row| self.state.has(*row))
     }
 
     pub fn concentrate_on(&mut self, caster: usize, spell: &str) {
@@ -1481,8 +1489,7 @@ impl Run {
     }
 
     pub(super) fn resume_cast(&mut self, cast: Cast) {
-        let actor = cast.dock.armed.as_ref().map(|armed| armed.actor);
-        if self.existing(actor).is_none() || self.existing(Some(cast.selected)).is_none() {
+        if cast.dock.armed.is_none() || !cast.rows().all(|row| self.state.has(row)) {
             return;
         }
         self.leave_amount();
@@ -1647,21 +1654,6 @@ impl Run {
         self.dock = Dock::default();
         self.clear_targets();
     }
-
-    pub(super) fn forget_removed_rollers(&mut self, here: &BTreeSet<usize>) {
-        self.sheet_inspiration.retain(|row, _| here.contains(row));
-        let dock = &self.dock;
-        let page = &self.page;
-        let named = dock.saves.keys().chain(dock.badges.keys());
-        let named = named.chain(&page.also).chain([&page.selected]).copied();
-        let mut named = named.chain(dock.armed.iter().map(|armed| armed.actor));
-        let removed = named.any(|row| !here.contains(&row));
-        drop(named);
-        if removed {
-            self.end_action();
-            self.page.select_row(self.state.order[self.state.cursor]);
-        }
-    }
 }
 
 #[cfg(test)]
@@ -1812,6 +1804,37 @@ mod tests {
             self.row_menu(row)
                 .iter()
                 .any(|(words, _)| words.starts_with("Inspiration"))
+        }
+    }
+
+    /// The keyboard goes to the next row, or from the last one to the row before. An action goes with its actor or its target, also one
+    /// that the DM put aside.
+    #[test]
+    fn nothing_acts_for_a_creature_that_left() {
+        let mut run = started();
+        run.select(0);
+        for (leaves, keyboard) in [(1, 2), (2, 1)] {
+            run.set_key_row(leaves);
+            run.remove_row(leaves);
+            assert_eq!((run.page.selected, run.key_row()), (0, keyboard));
+            run.undo();
+        }
+        for leaves in [ACTOR, 2] {
+            for aside in [false, true] {
+                let mut run = started();
+                run.use_link(breath());
+                run.add_save_target(2);
+                if aside {
+                    run.put_action_aside();
+                    run.select(1);
+                }
+                assert_eq!(run.waiting.is_some(), aside);
+                run.remove_row(leaves);
+                assert_eq!(run.error, None);
+                run.resume_action();
+                assert!(run.armed().is_none() && run.targets().len() == 1);
+                assert!(run.cast_now().rows().all(|row| row != leaves));
+            }
         }
     }
 
@@ -2067,6 +2090,7 @@ mod tests {
             one.enter();
             let line = "9 damage to Guard 3, 3 from temporary HP; 11 HP left.";
             assert_eq!(one.logged(line), 1, "{press}");
+            assert_eq!((one.row(2).hp(), one.row(2).temporary_hp), (Some(11), 0));
             one.undo();
             assert_eq!(one.amount(), "9");
         }

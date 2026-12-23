@@ -8,7 +8,7 @@ use crate::encounter_run::{Command, Panel, Phase, Run};
 use crate::fixtures::{RUN, RUN_12, RUN_20, RUN_ARENA, Seed};
 use crate::gui::harness::{Query, Shell, layouts};
 use crate::gui::kit::{self, probe};
-use crate::gui::theme;
+use crate::gui::{icons, theme};
 use crate::rolls::Mode;
 use gpui::{point, px};
 use splat::content::inspiration::Inspiration;
@@ -784,6 +784,17 @@ fn fight_layouts() {
         select(shell, OTHER);
         whole(shell, &["Name of Cinder Wolf 2"]);
         shell.capture_step("fight-phases__11-dead");
+        // The row of the hero counts the death saves, also beside a number that waits.
+        select(shell, HERO);
+        let counts = [(icons::CLOSE, "2 failed"), (icons::OK, "1 saved")];
+        let counts = counts.map(|(mark, words)| {
+            let long = format!("{mark} {words}");
+            let short = long.rsplit_once(' ').unwrap().0.to_owned();
+            let shown = if shell.has_target(&long) { long } else { short };
+            shell.expect_unclipped(&shown)
+        });
+        assert!(counts[0].right() <= counts[1].left());
+        select(shell, OTHER);
         shell.right_click(OTHER);
         whole(shell, &["Keep its turns", "Remove from fight"]);
         shell.capture_step("fight-phases__12-dead-menu");

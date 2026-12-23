@@ -1463,10 +1463,10 @@ mod tests {
         reason = "a test writes its fixtures and outside changes in a temporary folder"
     )]
     use super::*;
-    use crate::combat_sync::SyncState;
+    use crate::combat_sync::{CombatSync, SyncState};
     use effect::Move;
     use notes::Fix;
-    use splat_campaign::encounter_run::{NOBODY_ACTS, NOBODY_PRESENT};
+    use splat_campaign::encounter_run::{NOBODY_ACTS, NOBODY_ELSE, NOBODY_PRESENT};
 
     fn creature() -> Entry {
         Entry::parse("monster.md", &splat::content::formats::fixture("Fixture.md", &format!("splat_id: {}\nsplat_kind: creature\nsplat_name: Guard\nsplat_creature: {{type: humanoid, hit_points_text: '20 (3d8 + 7)'}}\nsplat_stats:\n  max_hp: {{value: 20}}\n  armor_class: {{value: 16}}\n  initiative: {{value: 2}}\nsplat_initial:\n  hp: 17\n  temporary_hp: 3\n  conditions: [Poisoned]\n  death_saves: {{successes: 1, failures: 0}}\n", Uuid::new_v4()), "\n## Actions\nSpear attack.\n").expect("schema-2 fixture")).unwrap()
@@ -2109,7 +2109,8 @@ mod tests {
         assert_eq!(fly(&run), ["Fly 2 of 2", "Fly 1 of 1", "Shield 1 of 1"]);
         // What counts on the turn of a creature that is out. A dead one's place still passes, but
         // it rolls no recharge. An absent or a removed one has no place, and what it did to
-        // another row stays there with its name.
+        // another row stays there with its name. Its own timers stand still, and for a removed one
+        // also those that count on another turn.
         run.play(Command::Condition(
             2,
             "Slowed 3 rounds, end of Guard 1’s turn".into(),
@@ -2120,20 +2121,55 @@ mod tests {
             (slowed.words(), slowed.clock_words(name_of).unwrap())
         };
         let clock = "goes down at the end of Guard 1’s turn";
-        for (out, words) in [
-            (Command::Damage(0, 99), "Slowed · last round"),
-            (Command::Presence(0, false), "Slowed 3"),
-            (Command::Remove(0), "Slowed 3"),
+        run.play(Command::Condition(0, "Bless 3 rounds".into()));
+        run.play(Command::Condition(
+            0,
+            "Dazed 9 rounds, end of Guard 2’s turn".into(),
+        ));
+        let own = |run: &Run| {
+            let own = run.row(0).conditions.iter().rev().take(2);
+            Vec::from_iter(own.map(Condition::words))
+        };
+        for (out, words, dazed) in [
+            (Command::Damage(0, 99), "Slowed · last round", "Dazed 7"),
+            (Command::Presence(0, false), "Slowed 3", "Dazed 7"),
+            (Command::Remove(0), "Slowed 3", "Dazed 9"),
         ] {
             run.play(out);
             run.fixture_state().random = Random::controlled([]);
             next_turns(&mut run, 4);
             assert_eq!(slowed(&run), (words.to_owned(), clock.to_owned()));
+            assert_eq!(own(&run), [dazed, "Bless 3"]);
             assert_eq!(counters(&run)[1], "Fire Breath spent");
             for _ in 0..5 {
                 run.undo();
             }
             assert_eq!(slowed(&run).0, "Slowed 3");
+        }
+    }
+
+    /// Setup names the creature that Start round 1 gives the turn to.
+    #[test]
+    fn a_monster_at_zero_hp_never_goes_first() {
+        for (keep, dead, first) in [
+            (false, &[0][..], Some(1)),
+            (true, &[0], Some(0)),
+            (false, &[0, 1, 2], None),
+            (true, &[0, 1, 2], Some(0)),
+        ] {
+            let mut run = run();
+            run.initiative.dead_keep_turns = keep;
+            for (row, total) in [20, 15, 10].into_iter().enumerate() {
+                run.play(Command::Initiative(row, Some(total)));
+            }
+            for row in dead {
+                run.play(Command::Health(*row, Some(0), Some(20)));
+            }
+            let place = run.state().first_turn(run.initiative());
+            assert_eq!(place.map(|place| run.state().order[place]), first);
+            let blocked = run.setup_blocked();
+            assert_eq!(run.apply(Command::Begin).err(), blocked);
+            assert_eq!(run.current(), first, "{keep}, {dead:?}, {blocked:?}");
         }
     }
 
@@ -2241,7 +2277,7 @@ mod tests {
     #[test]
     fn a_removed_creature_leaves_the_fight_and_undo_brings_all_of_it_back() {
         type Case = (&'static str, bool, fn(&mut Run), usize, [usize; 2], usize);
-        let cases: [Case; 9] = [
+        let cases: [Case; 8] = [
             ("in Setup", false, |_| {}, 1, [0, 2], 0),
             ("another one", true, |_| {}, 1, [0, 2], 0),
             ("the one on turn", true, |_| {}, 0, [1, 2], 1),
@@ -2285,17 +2321,6 @@ mod tests {
                 [1, 2],
                 2,
             ),
-            (
-                "the last one that can act",
-                true,
-                |run| {
-                    run.play(Command::Damage(1, 99));
-                    run.play(Command::Presence(2, false));
-                },
-                0,
-                [1, 2],
-                1,
-            ),
         ];
         let dir = tempfile::tempdir().unwrap();
         for (case, starts, prepare, row, order, current) in cases {
@@ -2322,6 +2347,7 @@ mod tests {
                 let turn = starts.then_some(current);
                 assert_eq!(run.current(), turn, "{case}");
                 assert!(state.here().all(|(other, _)| other != row), "{case}");
+                assert!(run.state().has(run.key_row()), "{case}");
                 assert_ne!(run.page.selected, row, "{case}");
                 assert_eq!(run.rows().len(), 3, "the other rows keep their numbers");
             };
@@ -2338,10 +2364,22 @@ mod tests {
             if !starts {
                 run.play(Command::Begin);
             }
-            if run.apply(Command::Next).is_ok() {
-                assert_ne!(run.current(), Some(row), "{case}");
-            }
+            run.play(Command::Next);
+            assert_ne!(run.current(), Some(row), "{case}");
         }
+
+        // Its turn goes to nobody who cannot take one: a dead one, an absent one, no one at all.
+        let mut run = started();
+        run.play(Command::Damage(1, 99));
+        run.play(Command::Presence(2, false));
+        let before = json(&run);
+        assert_eq!(run.apply(Command::Remove(0)).unwrap_err(), NOBODY_ELSE);
+        assert_eq!((json(&run), run.current()), (before, Some(0)));
+        run.play(Command::Presence(2, true));
+        run.play(Command::Remove(0));
+        assert_eq!(run.current(), Some(2));
+        run.play(Command::Remove(1));
+        assert_eq!(run.apply(Command::Remove(2)).unwrap_err(), NOBODY_ELSE);
     }
 
     /// What would be lost with the creature stops its removal, by the menu and by Redo.
@@ -2351,8 +2389,22 @@ mod tests {
             let key = run.row(1).key.clone();
             run.type_in(&key, field, words);
         };
+        let aim = |run: &mut Run| {
+            let save = "Dexterity Saving Throw: DC 13. Failure: 7 (2d6) Fire damage. Success: Half damage.";
+            let mut links = splat::content::dice_text::find(save, "Breath").into_iter();
+            let link = links.next().unwrap().link;
+            run.roll_link(crate::rolls::Ask {
+                intent: crate::rolls::Intent::Action,
+                link,
+                occurrence: None,
+                mode: crate::rolls::Mode::Normal,
+                roller: Some(0),
+                entry: crate::rolls::RollSource::text("Guard"),
+                inspired: false,
+            });
+        };
         type Waits<'a> = &'a dyn Fn(&mut Run);
-        let waits: [(Waits<'_>, &str); 6] = [
+        let waits: [(Waits<'_>, &str); 7] = [
             (
                 &|run| {
                     run.select(1);
@@ -2369,6 +2421,16 @@ mod tests {
                 "Apply or clear 7 damage for Guard 2 first.",
             ),
             (
+                &|run| {
+                    aim(run);
+                    run.target(1, None);
+                    run.edit_amount("6".into());
+                    run.end_action();
+                    assert!(run.unruled(1).is_some());
+                },
+                "Apply or clear 6 damage for Guard 2 first.",
+            ),
+            (
                 &|run| typed(run, Field::Note, "Fled"),
                 "Save or clear the DM note for Guard 2 first.",
             ),
@@ -2379,17 +2441,18 @@ mod tests {
             (
                 &|run| {
                     linked(run, 1, "11");
-                    let sync = crate::combat_sync::CombatSync::simulated_conflict(11, 20, 1);
+                    let sync = CombatSync::simulated_conflict(11, 20, 1);
                     run.syncs.insert(1, sync);
                 },
                 "Send or settle the D&D Beyond changes for Guard 2 first.",
             ),
             (
                 &|run| {
-                    run.play(Command::Remove(0));
-                    run.play(Command::Remove(2));
+                    let sync = CombatSync::simulated_state(SyncState::Matching, 11, 20, 1);
+                    run.syncs.insert(1, sync);
+                    run.syncs.get_mut(&1).unwrap().open_rest(true);
                 },
-                "A fight needs at least one participant.",
+                "Take or cancel the rest for Guard 2 first.",
             ),
         ];
         for (wait, why) in waits {
@@ -2400,10 +2463,8 @@ mod tests {
                     run.undo();
                 }
                 wait(&mut run);
-                if redo && run.next_step(true).is_none() {
-                    continue;
-                }
-                let before = json(&run);
+                let words = |run: &Run| (json(run), run.numbers.clone(), run.typed.clone());
+                let before = words(&run);
                 let why = if redo {
                     run.redo();
                     format!("“remove Guard 2 from the fight” was not redone. {why}")
@@ -2412,7 +2473,16 @@ mod tests {
                     why.to_owned()
                 };
                 assert_eq!(run.error.as_ref(), Some(&why));
-                assert_eq!(json(&run), before, "{why}");
+                assert!(words(&run) == before && run.syncs.len() < 2, "{why}");
+                // The DM ends it, and the same key works again.
+                if redo {
+                    assert!(run.next_action(true).is_some(), "{why}");
+                    run.numbers.clear();
+                    run.typed.clear();
+                    run.syncs.clear();
+                    run.redo();
+                    assert!(!run.state().has(1), "{why}");
+                }
             }
         }
     }
@@ -3311,6 +3381,8 @@ mod tests {
                 if act > 7 && (row == 0 && act > 9 || !run.state().order.contains(&row)) {
                     continue;
                 }
+                let was = run.state().order[run.state().cursor];
+                run.set_key_row(run.state().order[pick(run.state().order.len())]);
                 match act {
                     0 | 1 => read_sheet(&mut run, max, 5 + turn % 2),
                     2 => run.undo(),
@@ -3335,6 +3407,10 @@ mod tests {
                 let fair = run.row(turn).present || run.state().no_turns().is_some();
                 let here = |row: &usize| run.state().order.contains(row);
                 assert!(fair && here(&run.page.selected), "{trace:?}");
+                assert!(here(&run.key_row()), "{trace:?}");
+                // Only a creature that dies on its own turn has a turn at 0 HP.
+                let acts = |row| was == row || run.row(row).takes_turns();
+                assert!(act == 2 || run.current().is_none_or(acts), "{trace:?}");
                 assert!(run.page.also.iter().all(here), "{trace:?}");
                 if act > 2 {
                     let before = stood.last().cloned();
@@ -3505,8 +3581,17 @@ mod tests {
             assert!(run.sync_loss().is_some() && !run.closes_without_asking());
             step(&mut run);
         }
+        let refused = run.apply(Command::Remove(0)).unwrap_err();
+        assert!(refused.contains("Send or settle the D&D Beyond changes"));
         assert_eq!(run.syncs()[&0].values()["slots"]["level1"], 2);
         assert!(run.sync_loss().is_some());
+
+        // One who leaves takes the HP of this fight to the next one.
+        run.syncs.clear();
+        let party = |run: &Run| splat_campaign::encounter_run::party_hp(run.state());
+        let hp = party(&run);
+        run.play(Command::Remove(0));
+        assert!(!hp.is_empty() && party(&run) == hp);
     }
 
     #[test]

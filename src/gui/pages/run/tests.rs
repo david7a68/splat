@@ -391,8 +391,10 @@ fn the_dead_wait_at_the_end_and_a_creature_leaves_the_fight() {
 
     // The turn goes on from a creature that leaves: absent, or out of the fight.
     let current = turn(&mut shell);
+    let follows = next(&mut shell);
     shell.press("escape alt-a");
-    assert_ne!(turn(&mut shell), current);
+    assert_eq!(turn(&mut shell), Some(follows.clone()));
+    shell.expect_unclipped(&format!("Turn heading: {follows}’s turn"));
     shell.press("ctrl-z");
     assert_eq!(turn(&mut shell), current);
     shell.click(WOLF);
@@ -761,10 +763,16 @@ fn setup_starts_round_one_and_undo_brings_it_back() {
         let dice = crate::encounter_run::start::hp_dice(p).unwrap();
         (p.name.clone(), 10 + p.initiative_bonus.unwrap(), dice)
     });
+    let here = format!("Here: {npc}");
+    let count = shell.read_run(|run| run.state().order.len());
+    shell.expect_bounds(&here, "the row");
     shell.right_click(&npc);
     shell.click(Query::menu("Remove from fight"));
-    shell.expect_no_target(&format!("Name of {npc}"), "the row left the setup");
+    shell.expect_no_target(&here, "the row left the setup");
+    shell.expect_bounds(&format!("PARTICIPANTS {}", count - 1), "one row less");
     shell.press("ctrl-z");
+    shell.expect_bounds(&here, "Undo brings the row back");
+    shell.expect_bounds(&format!("PARTICIPANTS {count}"), "with its place");
     shell.right_click(&npc);
     shell.click(&format!("Initiative score ({score})"));
     assert_eq!(row(&mut shell, &npc).initiative, Some(score));

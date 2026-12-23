@@ -2422,7 +2422,7 @@ is armed the column says `HIT` and gives the chance to hit.
 - A row that takes no turns is dimmed and goes to the end of the list: an absent row, and a monster at 0 HP
   (`State::sits_out`, `State::listed`). It keeps its place in the order, so its turns come back there. A creature
   of the party at 0 HP keeps its place and its colours, and its row counts the death saves
-  (`Saves: 2 failed, 1 made`).
+  (`2 failed 1 saved`, each with its mark; a narrow row keeps the marks and the numbers).
 - A star, a blue fill and a bar at the edge mark the current turn, and a chevron the next one. The selection has
   its own mark and fill. The row that the keyboard is on has a ring when it is not the selected row.
 - Show current and maximum HP above a thin bar, with temporary HP as a shield, its own number and its own part
