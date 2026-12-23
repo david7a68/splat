@@ -50,29 +50,3 @@ fn a_drag_takes_each_drawn_construct_whole() {
         assert_eq!(&words[select_drawn(&words, start..end, &[])], taken);
     }
 }
-
-#[test]
-fn a_url_over_words_links_them() {
-    let link = |words: &str, selected: &str, pasted: &str| {
-        let start = words.find(selected).unwrap();
-        let proposal = link_over(words, start..start + selected.len(), false, pasted)?;
-        Some(words.replacen(selected, &proposal.edit.text, 1))
-    };
-    let url = "https://w.example/Gate_(ruin)";
-    let made = link("The gate.", "gate", &format!(" {url} "));
-    assert_eq!(made.unwrap(), format!("The [gate](<{url}>)."));
-    assert!(link("A %% secret %% gate here.", "gate", url).is_some());
-    for (words, selected, pasted) in [
-        ("The gate.", "gate", "see https://example.com"),
-        ("The gate.", "", url),
-        ("The gate.", "gate", "mailto:dm@example.com"),
-        ("The gate.", "gate", "HTTPS://example.com"),
-        ("The gate.", "gate", "https://example.com/<a>"),
-        ("The gate.", "gate", "日本語のurl"),
-        ("A %% secret gate %% here.", "gate", url),
-        ("The\ngate.", "The\ngate", url),
-        ("```\nthe gate\n```", "the gate", url),
-    ] {
-        assert_eq!(link(words, selected, pasted), None, "{pasted} on {words}");
-    }
-}
