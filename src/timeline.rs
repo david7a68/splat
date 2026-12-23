@@ -1480,9 +1480,9 @@ impl Book {
         }
         let gap = self.gap(after)?;
         let to = gap - usize::from(at < gap);
+        self.story.place(at, to)?;
         let event = self.events.remove(at);
         self.events.insert(to, event);
-        self.story.place(at, to);
         Ok(to)
     }
 
@@ -1516,8 +1516,8 @@ impl Book {
     }
 
     pub fn delete_blocked(&self, id: &str) -> Option<&'static str> {
-        if self.story.duplicates.contains(id) {
-            return Some("Two events in Timeline.md have this id. Nothing was deleted.");
+        if let Some(why) = self.story.duplicate_id(id) {
+            return Some(why);
         }
         let run = self.events[self.position(id)?].run;
         (run.is_some() && run == self.open_id()).then_some("This fight is open. Close it first.")
@@ -1578,10 +1578,12 @@ impl Book {
         };
         let session = self.events[from].session;
         let last = self.session_end(session) - 1;
+        if let Err(why) = self.story.place(from, last) {
+            return self.acts.refuse(why);
+        }
         self.events[from].within = None;
         let event = self.events.remove(from);
         self.events.insert(last, event);
-        self.story.place(from, last);
         self.touch();
         self.save();
     }
@@ -1651,7 +1653,12 @@ impl Book {
                 plain.result.clone_from(&event.result);
                 plain.played_order = event.played_order;
                 plain.within.clone_from(&event.within);
-                if *event == plain {
+                // A line written by hand can be in the piece without being a field.
+                let mut generated = Story::default();
+                generated.follow(&[plain], &self.session_links);
+                if self.story.duplicate_id(&event.id).is_none()
+                    && self.story.pieces[index] == generated.pieces[0]
+                {
                     self.story.remove(index, true);
                     self.events.remove(index);
                     self.touch();
@@ -1989,9 +1996,21 @@ mod tests {
             "  - Place: Ford\n  - Restores: maybe",
         );
         assert_eq!(campaign.read(), expected, "an edit keeps the wrong words");
-        let why = "Two events in Timeline.md have this id. Nothing was deleted.";
+        let why = "Two events in Timeline.md have this id. Nothing changed.";
         assert!(!book.remove("t-ferry", &[]));
         assert_eq!(book.acts.refusal(), Some(why));
+        assert_eq!(book.place("t-ferry", Some("t-mill")), Err(why));
+        book.edit_event("t-mill", |event| event.notes = "A draft.".into());
+        campaign.locked(|| book.save());
+        assert!(book.not_saved());
+        restart(&campaign, &mut book, &mut Drafts::default());
+        book.retry_save();
+        let expected = expected.replace("^t-mill\n", "^t-mill\n  - Notes: A draft.\n");
+        assert_eq!(
+            campaign.read(),
+            expected,
+            "the copy keeps its notes after recovery"
+        );
         book.remove("t-camp", &[]);
         book.save();
         assert_eq!(undo(&mut book, "t-camp"), None);
@@ -2020,6 +2039,23 @@ mod tests {
             assert_eq!(get(&book, "t-ferry").title, "Ferry");
             book.save();
             assert_eq!(campaign.read(), text);
+
+            campaign.write(STORY);
+            let mut book = campaign.book();
+            book.place("t-ferry", None).unwrap();
+            if redo {
+                assert_eq!(undo(&mut book, "t-ferry"), None);
+            }
+            book.save();
+            let step = book.acts.next(redo).unwrap().id;
+            let both = campaign.replace(
+                "^t-ferry\n",
+                "^t-ferry\n\n- Event: **Copy** ^t-ferry\n  - Notes: Keep me.\n",
+            );
+            assert!(!book.undo(step), "a move cannot cross the copy");
+            assert_eq!(book.place("t-mill", None), Err(why));
+            book.save();
+            assert_eq!(campaign.read(), both);
         }
     }
 
@@ -2111,6 +2147,22 @@ mod tests {
         };
         book.record_change(Some(&running), &copy, None, None);
         assert_eq!(get(&book, &id).run, Some(copy.id), "a recovered copy");
+
+        let heading = format!("^{id}\n");
+        for written in [
+            before.replace(&heading, &format!("{heading}  - The orcs fled.\n")),
+            format!("{before}\n- Event: **Copy** ^{id}\n  - Notes: Keep me.\n"),
+        ] {
+            campaign.write(&written);
+            let mut book = campaign.book();
+            book.record_run(&fact(RunState::Setup), session, true);
+            book.save();
+            assert_eq!(
+                campaign.read(),
+                written.replace("  - Result: Round 3\n", "")
+            );
+            assert_eq!(get(&book, &id).result, "");
+        }
     }
 
     #[test]

@@ -505,7 +505,7 @@ pub struct Piece {
 pub struct Story {
     pub pieces: Vec<Piece>,
     /// A second event with this id remains in the gaps.
-    pub duplicates: HashSet<String>,
+    duplicates: HashSet<String>,
     gaps: Vec<String>,
     saved: HashMap<String, Arc<str>>,
 }
@@ -621,9 +621,25 @@ impl Story {
         self.gaps.insert(at.max(1), "\n".into());
     }
 
-    pub fn place(&mut self, from: usize, to: usize) {
+    pub fn duplicate_id(&self, id: &str) -> Option<&'static str> {
+        self.duplicates
+            .contains(id)
+            .then_some("Two events in Timeline.md have this id. Nothing changed.")
+    }
+
+    pub fn place(&mut self, from: usize, to: usize) -> Result<(), &'static str> {
+        // Gaps stay in place. Even moving another event up can put a copy
+        // in the gap ahead of the original when the original moves down.
+        if !self.duplicates.is_empty()
+            && let Some(why) = self.pieces[to.min(from)..=from]
+                .iter()
+                .find_map(|piece| self.duplicate_id(&piece.event.id))
+        {
+            return Err(why);
+        }
         let piece = self.pieces.remove(from);
         self.pieces.insert(to, piece);
+        Ok(())
     }
 
     /// Take out event `at` and one blank line with it. The words around it join. `added`: this
