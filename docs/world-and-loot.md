@@ -303,9 +303,10 @@ alone, even on Undo. You can still change counts and use the buttons.
 
 Use the quick actions to change a tracker. To set a value directly, select the
 value, type the number and press Enter or leave the field. Escape cancels.
+You can switch programs and come back to finish typing.
 An action that asks for an amount waits for Enter. A tracker with `per` has
 one line per name. A value that crosses a mark raises a **Due** notice.
-If you cannot see it, select **Show** under the search to clear the filter
+If you cannot see it, select **Show** at the top to clear the filter
 and go to the notice. Review the suggested rolls and changes.
 For a table with several names, Trackers shows
 who rolls next and how many rolls you made. Select **Done** to apply the checked

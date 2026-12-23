@@ -425,6 +425,21 @@ impl Trackers {
         now: Option<Clock<'_>>,
         act: Act<'_>,
     ) -> bool {
+        match self.try_act((object, name), now, act) {
+            Ok(()) => true,
+            Err(why) => {
+                self.acts.refuse(why);
+                false
+            }
+        }
+    }
+
+    fn try_act(
+        &mut self,
+        (object, name): (String, &str),
+        now: Option<Clock<'_>>,
+        act: Act<'_>,
+    ) -> Result<(), String> {
         let seen = self.today.clone();
         if let Some(now) = now {
             self.follow_clock(now);
@@ -436,12 +451,8 @@ impl Trackers {
         });
         let entries = match done {
             Ok(Op::Append(entries)) => entries,
-            Ok(_) => return true,
-            Err(why) => {
-                self.acts
-                    .refuse(format!("Nothing was recorded for {name}. {why}"));
-                return false;
-            }
+            Ok(_) => return Ok(()),
+            Err(why) => return Err(format!("Nothing was recorded for {name}. {why}")),
         };
         let label = label(&self.rules, &self.ledger, &entries);
         let words = view::result_words(&self.rules, &self.ledger, &self.state, &entries);
@@ -457,7 +468,7 @@ impl Trackers {
         });
         self.made.insert(made.object.clone(), made.clone());
         self.show(&made);
-        true
+        Ok(())
     }
 
     /// The result of an act. It offers `Add to Timeline` until the event is there.
@@ -566,17 +577,17 @@ impl Trackers {
         let def = self.rules.def(&action.tracker);
         let quick = def.and_then(|def| find_quick(def, action));
         if quick.is_some_and(Quick::asks) {
-            self.ask(Asked::Amount(action.clone()), String::new(), from);
+            self.ask(Asked::Amount(action.clone()), None, from);
         } else {
             self.press(action, None);
         }
     }
 
     pub fn ask_value(&mut self, line: TrackerLine, shown: i64, from: &AskedIn) {
-        self.ask(Asked::Value(line), shown.to_string(), from);
+        self.ask(Asked::Value(line), Some(shown), from);
     }
 
-    fn ask(&mut self, asked: Asked, typed: String, from: &AskedIn) {
+    fn ask(&mut self, asked: Asked, original: Option<i64>, from: &AskedIn) {
         let Some(note) = asked.owner(&self.rules) else {
             return;
         };
@@ -584,8 +595,8 @@ impl Trackers {
         self.asking = Some(Asking {
             note,
             asked,
-            original: typed.clone(),
-            typed,
+            original,
+            typed: original.map(|n| n.to_string()).unwrap_or_default(),
             state: view::InputState::Editing,
             from: from.clone(),
         });
@@ -606,16 +617,27 @@ impl Trackers {
         }
     }
 
+    /// Keep the pressed control in place until mouse-up. Replacing the field
+    /// or editing again cancels this pending blur.
+    pub fn defer_blur(&mut self, from: &AskedIn) {
+        if let Some(asking) = self.asking.as_mut()
+            && asking.from == *from
+            && matches!(asking.state, view::InputState::Editing)
+        {
+            asking.state = view::InputState::Releasing;
+        }
+    }
+
     /// A changed value is an edit. An action still needs Enter. A refused
     /// write waits for an explicit retry, even when the panel closes.
     pub fn blur_asking(&mut self, from: &AskedIn) {
         let Some(asking) = self.asking(from) else {
             return;
         };
-        if !matches!(asking.state, view::InputState::Editing) {
+        if asking.warning().is_some() {
             return;
         }
-        if asking.typed == asking.original {
+        if asking.typed.is_empty() && asking.original.is_none() {
             self.end_asking(from, false);
         } else if matches!(asking.asked, Asked::Value(_)) {
             self.end_asking(from, true);
@@ -632,9 +654,18 @@ impl Trackers {
             return;
         }
         let amount = parse_signed(&asking.typed).filter(|n| i32::try_from(*n).is_ok());
-        let done = match (&asking.asked, amount) {
-            (_, None) => false,
-            (Asked::Amount(action), amount) => self.press(action, amount),
+        if amount.is_some() && amount == asking.original {
+            return;
+        }
+        asking.state = match (&asking.asked, amount) {
+            (_, None) => view::InputState::Invalid,
+            (Asked::Amount(action), amount) => {
+                if self.press(action, amount) {
+                    return;
+                }
+                // An action reports in the results and always waits for Enter.
+                view::InputState::Editing
+            }
             (Asked::Value(line), Some(value)) => {
                 let (key, instance) = (line.tracker.as_str(), line.line.as_deref());
                 let name = place_name(&self.rules, key, instance);
@@ -644,17 +675,28 @@ impl Trackers {
                     value,
                 };
                 let object = view::line_object(key, instance);
-                self.act((object, &name), None, act)
+                let Err(why) = self.try_act((object, &name), None, act) else {
+                    return;
+                };
+                view::InputState::Refused(why)
             }
         };
-        if !done && asking.still_shown(&self.rules) {
-            asking.state = if amount.is_none() {
-                view::InputState::Invalid
-            } else {
-                view::InputState::Refused
-            };
+        if asking.still_shown(&self.rules) {
             self.focus_asking = true;
             self.asking = Some(asking);
+        } else if let view::InputState::Refused(why) = asking.state {
+            self.acts.refuse(why);
+        }
+    }
+
+    /// Keep the reason for a failed write when the panel that would show it closes.
+    pub fn leave_trackers(&mut self) {
+        let here = AskedIn::Trackers;
+        self.blur_asking(&here);
+        if let Some(asking) = self.asking.take_if(|ask| ask.from == here)
+            && let view::InputState::Refused(why) = asking.state
+        {
+            self.acts.refuse(why);
         }
     }
 

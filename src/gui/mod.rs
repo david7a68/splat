@@ -375,9 +375,7 @@ impl SplatRoot {
         app.route(ctx);
         if !app.lookup.on_trackers() {
             // An amount that nobody sees would hold the number keys.
-            let here = crate::trackers::view::AskedIn::Trackers;
-            app.trackers.blur_asking(&here);
-            app.trackers.end_asking(&here, false);
+            app.trackers.leave_trackers();
         }
         if app.follow_page_change() == Some(Page::Screen) {
             pages::screen::tiles_hidden(self);
@@ -661,13 +659,16 @@ impl SplatRoot {
             .encounters
             .run()
             .filter(|_| self.app.page == Page::Run);
-        if self.notes_beside() && !run.is_some_and(|run| run.closing() || run.ending()) {
+        let in_lookup = pages::lookup::has_keyboard(self, window, cx);
+        if !in_lookup
+            && self.notes_beside()
+            && !run.is_some_and(|run| run.closing() || run.ending())
+        {
             self.app.sessions.notes_open = false;
             self.return_from_notes(window, cx);
             cx.notify();
             return true;
         }
-        let in_lookup = pages::lookup::has_keyboard(self, window, cx);
         let app = &mut self.app;
         if app.page == Page::Sessions && pages::sessions::editing_field(window) {
             return false;
@@ -1148,6 +1149,7 @@ fn on_press(ctx: StateContext, cx: &Context<SplatRoot>) -> impl IntoElement {
         root.places.pressed();
         root.cancel_undo(cx);
     });
+    let released = cx.listener(|root, _: &gpui::MouseUpEvent, _, _| pages::trackers::release(root));
     let scrolled = cx.listener(|root, _: &gpui::ScrollEvent, _, cx| root.cancel_undo(cx));
     let listen = move |_, _, window: &mut Window, _: &mut App| {
         let down = ctx.clone();
@@ -1163,11 +1165,12 @@ fn on_press(ctx: StateContext, cx: &Context<SplatRoot>) -> impl IntoElement {
                 scrolled(event, window, cx);
             }
         });
-        window.on_mouse_event(move |_: &gpui::MouseUpEvent, phase, window, _| {
+        window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, window, cx| {
             if phase == gpui::DispatchPhase::Capture {
                 ctx.tick_clock();
                 ctx.set(recovery::SUBMITTED, ());
                 if ctx.take(PRESSED).is_some() {
+                    released(event, window, cx);
                     window.refresh();
                 }
             }

@@ -102,7 +102,7 @@ pub(super) fn view(room: &mut Room, chosen: &[ActionRef]) -> View {
             let width = measure::amount_slot(window, &words).min(room.content_width());
             let label = words.strip_suffix('…').unwrap_or(&words);
             let field =
-                trackers::amount_in_place(window, label, field, width, ask.invalid(), focus);
+                trackers::amount_in_place(window, label, field, width, ask.warning(), focus);
             buttons.push(field);
             continue;
         }

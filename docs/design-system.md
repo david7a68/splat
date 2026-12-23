@@ -276,6 +276,7 @@ Read the part's doc comment and its callers. See
 | Open a menu at a point | [`LayerMenu::at`](../src/gui/kit/menu.rs) fits the menu inside the window | Supply a point relative to the parent and the actions |
 | Drag an object | [`drag::source`](../src/gui/kit/drag.rs) shows a chip. `drag::in_place` leaves the moving object visible on its own | Choose the payload and draw the object where it will land |
 | Add a result from a list | [`Button::row_add`](../src/gui/kit/button.rs) keeps a quiet plus and Add visible on every row | Name the target and handle the press |
+| Restore a visible control | [`focus::restore_if_visible`](../src/gui/kit/focus.rs) gives a Tab stop the keyboard only when the whole control is in view | Set the fallback focus and request the stop for one frame |
 | Focus a collapsible section | [`Section::focus`](../src/gui/kit/section.rs) reveals its heading and gives it the keyboard | Request focus for one frame. Choose whether the section opens |
 | Jump by letters | [`focus::type_ahead`](../src/gui/kit/focus.rs) goes to the row that starts with the letters typed within a second (`pr` for Prone). One letter again and again cycles through its rows. A choice, a move or another list starts a new word. It consumes unmatched letters and digits | Supply each row’s words and focus handle |
 | Record a physical roll | [`field::roll`](../src/gui/kit/field.rs) names the field and `field::roll_label` changes Roll to Use roll when filled | Supply the table or check, range, typed result and press |
@@ -437,7 +438,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Page header (`title`) | `page_header(title, Option<context>, actions)`, `page_header_with(title, Option<element>, actions)`, `title::header(heading, actions)`, `title::reload(id, hint, action)` | The header includes the rule and `L` below it. See [Title lines](#title-lines) |
 | Scroll (`scroll`) | `scroll_column(id, content)`, then `.fit()`, `.reading()`, `.ruled(bool)`, `.tracked(&ScrollHandle)`; `scroll::sideways(id, content)` | Use `.fit().reading()` under a fixed heading for a short passage that can grow. The column keeps its bar's lane whether or not the bar shows, so nothing moves when the bar comes. The bar shows whenever the content runs past the column |
 | Reveal (`reveal`) | `reveal::revealed(element, Option<Align::{Least, Top}>)`, `reveal::reveal(align)`, `reveal::ask(bounds, align, window, cx)` | Bring a row into view, for one frame, in the kit scroll around it. See [Motion and scrolling](#motion-and-scrolling) |
-| Focus (`focus`) | `focus::tab_stop(element, &FocusHandle, Ring, window, cx)`, `focus::own_stop(&id, window, cx)`, `focus::type_ahead(..)` | The one way to make a Tab stop: it draws the ring and brings the control into view |
+| Focus (`focus`) | `focus::tab_stop(element, &FocusHandle, Ring, window, cx)`, `focus::own_stop(&id, window, cx)`, `focus::type_ahead(..)`, `focus::restore_if_visible(&FocusHandle, window, cx)` | A Tab stop draws the ring and brings the control into view. Restore a visible stop to keep the scroll position. |
 | Undo (`undo_key`) | `kit::acts`, `kit::undo_button(button, press)` | Each button takes back its named step. Both keys compare the next steps in the store table. See [Messages and results](#messages-and-results) |
 | Drag (`drag`) | `drag::source(element, Option<(Entry, Ghost)>)`, `drag::in_place(element, payload, start)`, `drag::target(element, accepts, mark, on_drop)`, `drag::target_with_feedback(element, mark, on_drop)` | Use a chip for a transfer. Use `in_place` when the source follows the pointer, as on a canvas or a column splitter |
 | Find (`find`) | `Pane::find(&handle, placeholder)` or `FindBar::new(id, &handle)`, with `Markdown::find` or `NoteEditor::find` | Share a `FindHandle` across the documents of one pane. The bar offers Match case and Whole word, and wraps in a narrow pane. In editable text it also offers Edit match and Replace, and says how many matches it skipped. After the last match of one document, Replace goes on to the next document |
@@ -775,7 +776,7 @@ save row in place through the first write so that it stays in reach on long form
   action wider than a whole row takes a row of its own and cuts its words there.
 - A group heading belongs to its first row and stays whole with it. It has no space above it where it
   starts its column.
-- In Trackers, keep one Due heading under the search. Separate notices with a hairline.
+- In Trackers, keep the Due heading with the notices. Separate notices with a hairline.
 - A list item's mark (a bullet, a number, a task's box) stands in its own column. Each level is one step,
   and a wrapped line starts at the words' left edge, never under the mark.
 - A table row has fixed cell widths and a hairline, for Markdown tables and sheets. It has no stripes. Its
@@ -1595,7 +1596,7 @@ held, or closes the panel when Ctrl+T opened it. Ctrl+K and `Lookup` always go t
 selected, also from inside Lookup. Escape closes the innermost menu or field first, then the panel.
 Close closes the panel. A tile stays open. Ctrl+K in a note edits a link ([Links in a note](#links-in-a-note)).
 Ctrl+T restores the last tracker control and scroll position. When a notice is due, clear the search
-and start at the top. Focus the search when the last control is gone, and the setup action when no
+and start at the top. Focus the search when the last control is gone or outside that view, and the setup action when no
 tracker is in play.
 
 `Find a tracker…` filters trackers, lines, actions, day marks and notices. A match of the tracker or of an
@@ -1616,9 +1617,10 @@ With notes but none in play, also offer `Campaign → Rules and runs`.
 When `Campaign.md` or `Trackers.md` cannot be read, name the file, show no tracker and offer `Try again` and
 `Show file` for the second.
 
-**Due notices.** A notice is due when its value reaches its mark. While any notice is due, keep the count
-under the search. Name the first notice whose words are out of view, including one hidden by a search.
-`Show` clears the search and jumps to that notice. Keep the heading the same height as the DM scrolls.
+**Due notices.** A notice is due when its value reaches its mark. Keep the count with the notices.
+Name the first notice whose first line is out of view, including one hidden by a search.
+Use the title row or the search row so the list keeps its height. `Show` clears the search and
+goes to the start of the named notice.
 When the value falls back and no roll, `Done` or `Dismiss` names the notice, it ends
 (`<name> is no longer due.`), and Undo brings it back. Start
 with the notice's words. Each table has its own `Roll <heading>` button and a field for a roll at the table,
@@ -1638,9 +1640,10 @@ opens its field with the number selected, at the same width and height. A tracke
 each name, `L` under its heading. Actions stand below the line. An action that asks for an amount ends with
 `…` and keeps the width of its name and field, so no other action moves when it opens. The hint lists the
 effects of an action that changes more than its own line. Enter applies the number and Escape cancels.
-Leaving a changed value, including closing Trackers, applies it once. Leaving an unchanged value closes
-the field. An action with a typed amount waits for Enter. Keep a wrong number with its warning while the
-field is open. A refused write needs an explicit retry.
+Leaving a changed value, including closing Trackers, applies it once. On a click, apply it when the
+button comes up, before the action runs. Switching programs keeps the field open. An unchanged number
+closes the field without a write, even if the spelling changed. An action with a typed amount waits for
+Enter. Keep a wrong number or a refused write with its reason until the DM edits or cancels.
 
 When a press on a value or an action in Trackers, or its Undo, changes the notices above the list, the list
 keeps its place under a still pointer. Where the scroll cannot do this, leave blank room above the notices or
@@ -1654,7 +1657,7 @@ waits: the DM presses again. When a later change needs the act, Undo is refused,
 `Review delete…`.
 
 **A tracker's history.** The clock icon, `History of <tracker>`, opens the house rule note in Lookup at that
-history. Back or Escape returns to the button in the panel or Lookup tile. Under the note's words,
+history. Back or Escape returns to the button in the panel or Lookup tile, even with Notes open. Under the note's words,
 each tracker and day mark in play has a fold, `<name> history <N>`, with its start value and one row
 for each entry: its session where that changes,
 its words, the value it left, and a menu with `Delete tracker change`. The note's problems stand first.

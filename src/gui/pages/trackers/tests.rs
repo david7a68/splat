@@ -556,6 +556,45 @@ fn quick_actions_amounts_and_values() {
     shell.press("ctrl-t");
     expect_focus(&mut shell, "Enter room");
 
+    let field = "Set value: Crowd Favor";
+    // A press must still hit the result it started on, even when leaving the field adds a result.
+    press_in_view(&mut shell, "Enter room");
+    press_in_view(&mut shell, field);
+    shell.type_text("7");
+    let undo = "Undo: Enter room";
+    let at = shell.expect_unclipped(undo).center();
+    shell.mouse(
+        crate::gui::harness::MouseInput::Down,
+        at,
+        Default::default(),
+    );
+    assert_eq!(value(&mut shell, "favor", None), 0);
+    assert_eq!(shell.expect_unclipped(undo).center(), at);
+    shell.release(at);
+    assert_eq!(value(&mut shell, "race_clock", None), 0);
+    assert_eq!(value(&mut shell, "favor", None), 7);
+    shell.click("Undo: Crowd Favor change");
+    press_in_view(&mut shell, field);
+    shell.type_text("7");
+    shell.click("Crowd loves it");
+    assert_eq!(value(&mut shell, "favor", None), 8);
+    shell.press("ctrl-z ctrl-z");
+    assert_eq!(value(&mut shell, "favor", None), 0);
+
+    press_in_view(&mut shell, field);
+    shell.type_text("-1");
+    shell.press("tab");
+    shell.click("Crowd loves it");
+    assert_eq!(value(&mut shell, "favor", None), 1);
+    assert_eq!(typed(&mut shell).as_deref(), Some("-1"));
+    let reason = "Nothing was recorded for Crowd Favor. Crowd Favor cannot go below 0.";
+    shell.expect_text(Query::under("trackers-scroll", reason));
+    shell.capture("trackers__refused-value__1200x800");
+    shell.replace_in(field, "3");
+    assert!(!shell.shows_text(reason));
+    shell.press("escape");
+    shell.click("Undo: Crowd loves it");
+
     // An action that asks: a typo keeps the field, Escape closes it, Enter applies it.
     let ledger = ledger_file(&mut shell);
     let before = fs::read(&ledger).unwrap();
@@ -668,7 +707,16 @@ fn quick_actions_amounts_and_values() {
     assert_eq!(value(&mut shell, "favor", None), 1);
 
     // Leaving an edited value records it once. A closed panel still has global Undo.
-    let field = "Set value: Crowd Favor";
+    let unchanged = fs::read(&ledger).unwrap();
+    press_in_view(&mut shell, field);
+    shell.type_text("2");
+    shell.focus_window_again();
+    assert_eq!(fs::read(&ledger).unwrap(), unchanged);
+    shell.type_text("5");
+    assert_eq!(typed(&mut shell).as_deref(), Some("25"));
+    shell.press("escape");
+    assert_eq!(fs::read(&ledger).unwrap(), unchanged);
+
     for leave in ["tab", "click", "another", "ctrl-t", "close", "ctrl-k"] {
         press_in_view(&mut shell, field);
         shell.type_text("7");
@@ -747,13 +795,27 @@ fn a_notice_from_its_mark_to_done() {
     shell.press("ctrl-t");
     shell.click("Events");
     shell.capture("trackers__02-trackers-beside-the-plan__960x640");
+    // Put the button against the top edge. Two clicks at the same point must both act.
+    let button = shell.expect_bounds("Cistern or Sands", "raise another Bell");
+    shell.update_and_notify(|root| {
+        let scroll = &root.pages.trackers.hold.scroll;
+        let top = scroll.offset().y + scroll.bounds().top() - button.top();
+        scroll.set_offset(gpui::point(px(0.0), top));
+    });
+    let at = shell.expect_unclipped("Cistern or Sands");
+    shell.click_at(at.center());
+    assert_eq!(shell.expect_unclipped("Cistern or Sands"), at);
+    shell.click_at(at.center());
+    assert_eq!(shell.due_count(), 2);
+    shell.press("ctrl-z ctrl-z");
+    assert_eq!(shell.due_count(), 0);
     shell.click("Cistern or Sands");
     assert_eq!(shell.due_count(), 1);
     for name in ["Undo: Cistern or Sands", "Show notice", "Add to Timeline"] {
         shell.expect_unclipped(name);
     }
     shell.expect_unclipped("id:trackers-show-due");
-    shell.expect_contains("Bell is due");
+    shell.expect_text(Query::under("trackers-sign", "Bell is due"));
     shell.capture("trackers__hidden-bell__960x640");
     shell.press("ctrl-t ctrl-t");
     expect_focus(&mut shell, "Cistern or Sands");
@@ -835,10 +897,49 @@ fn a_notice_from_its_mark_to_done() {
     assert!(shell.has_text(|words| words.starts_with("Encounters: ")));
     // A later action replaces the result. The heading still offers the hidden notice.
     press_in_view(&mut shell, "Crowd loves it");
-    shell.expect_contains("Bell is due");
+    shell.expect_text(Query::under("trackers-sign", "Bell is due"));
     shell.expect_unclipped("id:trackers-show-due");
     shell.click("id:trackers-show-due");
     expect_focus(&mut shell, "Roll Encounters (1, 1d6)");
+
+    // Open at the first notice even after using the last button far below it.
+    press_in_view(&mut shell, "Take seal: Convicts");
+    shell.press("ctrl-t ctrl-t");
+    expect_focus(&mut shell, "Find a tracker");
+    assert_eq!(
+        shell.read(|root| root.pages.trackers.hold.scroll.offset().y),
+        px(0.0)
+    );
+    shell.expect_contains("A Brown Bear enters the Pit");
+    press_in_view(&mut shell, "Lose seal: Convicts");
+    shell.click_through(&["id:nav-trackers", "id:nav-trackers"]);
+    expect_focus(&mut shell, "Find a tracker");
+    shell.expect_contains("A Brown Bear enters the Pit");
+    assert_eq!(shell.due_count(), 1);
+    shell.click("Roll Encounters (1, 1d6)");
+    press_in_view(&mut shell, "Crowd loves it");
+    shell.click("id:trackers-acts-older");
+    shell.expect_bounds("Undo: Lose seal", "older results share the short pane");
+    shell.click("id:trackers-show-due");
+    expect_focus(&mut shell, "Roll Encounters (1, 1d6)");
+    shell.expect_contains("A Brown Bear enters the Pit");
+    shell.capture("trackers__show-long-notice__960x640");
+
+    press_in_view(&mut shell, "Cistern or Sands");
+    assert_eq!(shell.due_count(), 2);
+    shell.expect_text(Query::under(
+        "trackers-sign",
+        "Bell at 20 · Elapsed race time is due",
+    ));
+    shell.click("id:trackers-show-due");
+    shell.expect_contains("A Brown Bear enters the Pit");
+    shell.expect_text(Query::under(
+        "trackers-sign",
+        "Bell at 40 · Elapsed race time is due",
+    ));
+    shell.capture("trackers__second-bell__960x640");
+    shell.click("id:trackers-show-due");
+    shell.expect_contains("The Cistern floods");
 }
 
 /// The histories under the rule's note: long ones build the rows in view only, in each reader,

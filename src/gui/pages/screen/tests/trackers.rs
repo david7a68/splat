@@ -508,7 +508,17 @@ fn trackers_in_the_lookup_tile_and_the_timeline_result() {
     shell.click("History of Elapsed race time");
     shell.press("escape");
     expect_focus(&mut shell, "History of Elapsed race time");
+    shell.press("ctrl-j");
+    assert!(shell.notes_open());
+    shell.click("History of Elapsed race time");
+    shell.press("escape");
+    expect_focus(&mut shell, "History of Elapsed race time");
+    assert!(shell.notes_open(), "the history took Escape first");
+    shell.press("ctrl-j");
     shell.click(Query::under("trackers-scroll", "Cistern or Sands"));
+    shell.expect_text(Query::under("trackers-sign", "Bell is due"));
+    shell.expect_unclipped("id:trackers-show-due");
+    shell.capture("screen-trackers-lookup__hidden__1920x1080");
     shell.click("Show notice");
     expect_focus(&mut shell, "Roll Rival Track");
     // A roll that the DM types stays through another act and the rail.
@@ -538,4 +548,20 @@ fn trackers_in_the_lookup_tile_and_the_timeline_result() {
     shell.click("DM screen");
     shell.press("f6 ctrl-z");
     assert_eq!(clock(&mut shell), now - 10, "one ticket for the event");
+
+    // The words fit inside the tile, but the outer grid can hide them below its edge.
+    let deep = lookup.replace(r#""row": 4"#, r#""row": 30"#);
+    write_screen(&mut shell, &format!("{}{deep} ] }} ] }}", &file[..none]));
+    shell.click("First due notice");
+    shell.expect_no_target("id:trackers-show-due", "the Bell starts in view");
+    let search = shell.expect_unclipped("Find a tracker");
+    shell.update_and_notify(|root| {
+        let grid = &root.pages.screen.grid("table").scroll;
+        let down = grid.bounds().bottom() - search.bottom();
+        grid.set_offset(grid.offset() + gpui::point(px(0.0), down));
+    });
+    shell.expect_unclipped("Find a tracker");
+    shell.expect_text(Query::under("trackers-sign", "Bell is due"));
+    shell.click("id:trackers-show-due");
+    expect_focus(&mut shell, "Roll Rival Track");
 }

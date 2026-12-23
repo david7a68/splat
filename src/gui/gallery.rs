@@ -44,6 +44,7 @@ impl Host for super::SplatRoot {
 #[derive(Default)]
 pub(crate) struct Gallery {
     page: usize,
+    return_to_controls: bool,
     layouts: layouts::Samples,
     receipt: Option<gpui::SharedString>,
     pub name: String,
@@ -227,12 +228,21 @@ pub(super) fn render<V: Host>(root: &mut V, window: &mut Window, cx: &mut Contex
         .show((), gallery.dialog, &page, window, cx);
     let page = root.gallery().page;
     let tabs = kit::Segmented::new("g-pages", ["Controls", "List and editor"], page).on_select(
-        kit::on_edit(cx, |root, at: &usize| root.gallery_mut().page = *at),
+        kit::on_edit(cx, |root, at: &usize| {
+            let gallery = root.gallery_mut();
+            gallery.page = *at;
+            gallery.return_to_controls = *at == 0;
+        }),
     );
     let mut actions = vec![tabs.into()];
     if page == 0 {
+        let open = kit::focus::own_stop(&"g-open-dialog".into(), window, cx);
+        if std::mem::take(&mut root.gallery_mut().return_to_controls) {
+            kit::focus::restore_if_visible(&open, window, cx);
+        }
         actions.push(
             kit::Button::secondary("g-open-dialog", "Open dialog")
+                .track(&open)
                 .on_click(kit::clicked(cx, |root| root.gallery_mut().dialog = true))
                 .into(),
         );
