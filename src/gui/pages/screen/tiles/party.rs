@@ -108,11 +108,15 @@ impl Layout {
                     Names::Initial => row.initial,
                 };
                 let name = shared(name.unwrap_or_default());
-                let hp = row.hp + state_width(row, step.state_word);
-                name + stats(row, step) + counted(row) <= line && hp <= line
+                name + stats(row, step) + counted(row) <= line
             })
         };
-        let wrapped = fullest(fits).unwrap_or(LEAST);
+        // The HP has a line of its own. Its length decides only about the word of the state.
+        let words = |row: &Measured| row.hp + state_width(row, true) <= line;
+        let wrapped = Step {
+            state_word: rows.iter().all(words),
+            ..fullest(fits).unwrap_or(LEAST)
+        };
         // First the form that shows passive Perception wins, then the one that shows every player,
         // the one with whole names and the one with more values. One line for each player is
         // calmer, so the table wins an equal answer.
@@ -194,13 +198,20 @@ pub(super) fn view(room: &mut Room) -> View {
     });
     let foot_height = label.map_or(px(0.), |_| Density::Read.control() + S);
     let body = room.body_height;
-    let size = (room.content_width(), body - foot_height, body);
+    let above = body - foot_height;
     let rests = on_sheets && !app.encounters.has_run() && !app.rests.waiting();
-    let layout = Layout::new(&measured, size, rests.then_some(buttons));
+    let [with_foot, without] = [above, body].map(|height| {
+        let size = (room.content_width(), height, body);
+        Layout::new(&measured, size, rests.then_some(buttons))
+    });
+    // The foot goes when it costs passive Perception, or when every player then shows.
+    let layout = match with_foot.step.shown == 0 && without.step.shown > 0 {
+        true => without,
+        false => with_foot,
+    };
     let height = Density::Scan.row() * layout.lines;
     let all = height * glances.len() as f32;
-    // Without the foot, every player can show.
-    let label = label.filter(|_| all <= size.1 || all > body);
+    let label = label.filter(|_| all <= above || all > body);
     let foot = label.map(|label| foot(room, label));
     let items = |_: &Room| {
         let glances = glances.iter();

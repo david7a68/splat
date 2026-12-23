@@ -1886,6 +1886,39 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
         short.windows(2).all(kept) && short[3].0 && short[7].2 == PLAYERS.len(),
         "a wider short tile keeps passive Perception, and gives up others only for a player: {short:?}"
     );
+    // 15 temporary HP make Kestrel's HP line too long. The values have a line of their own.
+    let mut shell = Shell::sized("party-bar-narrow", Seed::Campaign, 960., 1080.);
+    crowded_fight(&mut shell);
+    shell.update_app(|app| {
+        let run = app.encounters.run_mut().expect("the run");
+        let mut all = run.state().participants.iter();
+        let kestrel = all.position(|p| p.name == "Kestrel Dunmoor").unwrap();
+        run.run_command(crate::encounter_run::Command::TempHp(kestrel, 15));
+    });
+    shell.click("DM screen");
+    tile(&mut shell, 2, 6);
+    shell.capture("party-tile-long-hp__960x1080");
+    let long_hp = shown(&mut shell);
+    // Two players named Kestrel have longer names. The rests in the foot take no line from them.
+    let widths = [960., 1040., 1120., 1200.].map(|width| {
+        let mut shell = Shell::sized("party-bar-narrow", Seed::Campaign, width, 1080.);
+        crowded_fight(&mut shell);
+        shell.update_app(|app| {
+            app.screen_kept.row_height = Some(76);
+            let reader = &mut app.party.reader;
+            reader.members[3].name = "Kestrel Thistlewick".into();
+            reader.glances_changed();
+        });
+        shell.click("DM screen");
+        tile(&mut shell, 2, 6);
+        shell.capture(&format!("party-tile-two-kestrels__{width}x1080"));
+        ["Brannoch Vale PP", "Kestrel Thistlewick PP"].map(|pp| shell.bounds(pp).is_some())
+    });
+    assert_eq!(
+        (long_hp, widths),
+        (1, [[true; 2]; 4]),
+        "neither a long HP line nor the rests take passive Perception"
+    );
     let sizes = [sizes.minimum, sizes.compact, sizes.desktop, sizes.full_4k];
     let four = sizes.map(|counts| counts[2]);
     assert_eq!(
@@ -2022,7 +2055,8 @@ fn shared_inventory_layout() {
             shell.expect_unclipped("id:inventory-row-definition-2-1");
             let bag = shell.expect_text("Adding to Backpack #201".into());
             let search = shell.expect_unclipped("Search D&D Beyond items");
-            assert!(bag.bottom() <= search.top());
+            let title = shell.expect_text("Add item".into());
+            assert!(one_line(&title, &bag) && title.bottom() <= search.top());
             shell.capture_step("party-inventory-catalog__layout");
             shell.click("Back to inventory");
             count

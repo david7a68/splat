@@ -3477,14 +3477,14 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - When the first names fit, the rows are a table: each part starts at one x in every row. In a narrower tile a
   player takes two or three lines, with the name above the HP. There each whole name that fits stays. The
   form that shows passive Perception wins, then the one that shows every player, the one with whole names and the one
-  with more values. The table wins an equal answer. So a wider tile never loses passive Perception, and it loses
-  another value only when it then shows every player.
+  with more values. The table wins an equal answer. The line with the HP takes no value from another line. So a
+  wider tile never loses passive Perception, and it loses another value only to show every player or the rests.
 - Enter or a press opens the sheet in Party. The end of the title gives the HP source and its age, with the
   whole status in hover.
 - **Rests.** A player's row has a short and a long rest while the pointer or keyboard is on it, and the row's
   menu always has them with the party's. The tile's foot holds the party's rests, named by where they go:
   `Rest party` for the sheets, else `Rest party in Splat only`, `Rest in Splat` or `Local rest`, the longest
-  that fits.
+  that fits. The foot goes when it costs passive Perception, or when every player then shows.
 - Without a connection or a linked player, a party rest goes on the Timeline of the session in play at once,
   with Undo. A long rest gives everyone full HP at the start of the next fight. A short rest spends no Hit Dice.
 - A rest that goes to D&D Beyond asks first, in the DM screen's footer: name the rest, count the sheets, name
