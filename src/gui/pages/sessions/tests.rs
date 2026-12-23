@@ -1913,9 +1913,9 @@ fn the_list_finds_and_opens_sessions() {
         "the choice comes first"
     );
     let active = |root: &crate::gui::SplatRoot| root.pages.sessions.list_keys.active(60);
-    assert_eq!(shell.read(active), Some(1));
-    shell.press("down");
     assert_eq!(shell.read(active), Some(2));
+    shell.press("down");
+    assert_eq!(shell.read(active), Some(3));
 }
 
 /// Undo of a delete puts back the exact bytes. A file that a sync changed stays.

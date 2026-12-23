@@ -174,7 +174,7 @@ enum Search {
     #[default]
     Idle,
     Pending(mpsc::Receiver<Matches>),
-    Ready(Matches),
+    Ready(Box<Matches>),
 }
 
 /// How the index follows the files.
@@ -1140,7 +1140,7 @@ impl Lookup {
         };
         self.here.seen.show_all |= highlight >= Some(rows_shown(found.hits.len(), false));
         self.here.highlight = highlight;
-        self.here.search = Search::Ready(found);
+        self.here.search = Search::Ready(Box::new(found));
         self.open_requested_match();
     }
 
