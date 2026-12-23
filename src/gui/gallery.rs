@@ -459,7 +459,17 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                     root.gallery_mut().layouts.players = *n
                 })),
         )
-        .child(undo_pane("Rook", px(420.), "Undo remove Rook", cx));
+        .child(undo_pane("Rook", px(420.), "Undo remove Rook", cx))
+        .child(
+            div().h(px(160.)).child(
+                kit::DraftComparison::new(
+                    "g-players",
+                    "Players: 4",
+                    format!("Players: {}", gallery.layouts.players),
+                )
+                .file_first(),
+            ),
+        );
     let mut page = v_flex().gap(L).child(fields).child(choices).child(
         kit::flex_row()
             .gap(L)

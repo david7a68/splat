@@ -281,6 +281,29 @@ fn a_save_keeps_every_word_that_splat_does_not_own() {
     }
     desk.open(ARENA);
     assert_eq!(desk.page.hostility(Table::Roster, "rivals"), Some(false));
+
+    // Overwrite the notes and one setting. The file supplies the rest.
+    desk.draft().notes.loaded("My new notes.");
+    desk.draft().more.repeatable = true;
+    let outside = saved
+        .replace("splat_schema:", "splat_rounds: 12\nsplat_schema:")
+        .replace("| 3 |", "| 4 |")
+        + "\n## Loot\n\n- A ruby\n";
+    desk.write(ARENA, &outside);
+    desk.page.save();
+    desk.page.disk_choice(id, true);
+    let draft = desk.draft();
+    assert_eq!(
+        (draft.rows[0].number(), draft.loot.as_slice(), draft.dirty()),
+        (4, ["A ruby".to_owned()].as_slice(), false),
+        "the editor keeps the outside count and loot"
+    );
+    assert!(
+        draft.more.repeatable
+            && draft.more.limits["rounds"].as_u64() == Some(12)
+            && desk.text(ARENA).contains("splat_rounds: 12"),
+        "Keep in Ready keeps the outside round limit"
+    );
 }
 
 #[test]
@@ -301,6 +324,95 @@ fn the_loot_list_owns_a_plain_list_and_leaves_any_other_alone() {
         desk.saves();
         desk.text(ARENA)
     };
+    // Cross the four local edits with the shapes Loot can take on disk and independent
+    // outside changes to the prose and a row. Only the part named in the comparison may go.
+    let original = "## Loot\n\n- 30 gp\n- Roll 2× gems";
+    let base = plain.replace("Read this.", "Read this.\n\n## Notes\n\nWait here.");
+    for section in [
+        original,
+        "## LOOT\n\n* 30 gp\n+ A ring",
+        "## Loot\n\nIn the chest:\n- 30 gp",
+        "## Loot\n\n- 30 gp\n\nBehind the door:\n- A key",
+        "## Loot\n\n| Item | Cost |\n| --- | --- |\n| Coin | 30 gp |",
+        "### Loot\n\n- 30 gp",
+        "",
+    ] {
+        for (part, field) in [
+            ("Read this.", "notes"),
+            ("Wait here.", "notes"),
+            ("30 gp", "loot"),
+            ("Scout", "roster"),
+        ] {
+            for (from, to) in [
+                ("Wait here.", "Outside words."),
+                ("| enemies | 1 |", "| enemies | 3 |"),
+            ] {
+                desk.write(ARENA, &base);
+                desk.open(ARENA);
+                let id = desk.draft().id;
+                match field {
+                    "roster" => desk.page.set_count(&desk.keys()[0], &Ok(2)),
+                    "loot" => desk.draft().loot[0] = "A map".into(),
+                    _ => {
+                        let notes = &mut desk.draft().notes;
+                        notes.loaded(&notes.as_str().replace(part, "My words."));
+                    }
+                }
+                let outside = base
+                    .replace(original, section)
+                    .replacen(from, to, 1)
+                    .replace("splat_schema:", TAGGED);
+                assert!(outside.contains(to), "{outside}");
+                desk.write(ARENA, &outside);
+                desk.refuses();
+                let view = desk.page.disk_views().remove(0).1;
+                assert!(
+                    view.effect
+                        .unwrap()
+                        .contains(&format!("the {field} from your draft"))
+                );
+                desk.page.disk_choice(id, true);
+                let result = desk.text(ARENA);
+                if let Some(error) = desk.page.save_error() {
+                    assert!(
+                        error.contains("Loot") && desk.page.encounter_dirty(),
+                        "{error}"
+                    );
+                    assert!(
+                        field != "roster" && section != original && !section.starts_with("## LOOT")
+                    );
+                    assert_eq!(result, outside);
+                    assert_eq!(desk.page.disk_views()[0].1.draft, view.draft);
+                    desk.page.disk_choice(id, false);
+                    continue;
+                }
+                let mine = match field {
+                    "notes" => "My words.",
+                    "loot" => "- A map",
+                    _ => "| enemies | 2 |",
+                };
+                assert!(
+                    !desk.page.encounter_dirty() && result.contains(mine),
+                    "{result}"
+                );
+                for line in outside.lines().filter(|s| !s.is_empty()) {
+                    let named = match field {
+                        "notes" => ["Read this.", "Wait here.", "Outside words.", "## Notes"]
+                            .contains(&line),
+                        "loot" => {
+                            (section == original || section.starts_with("## LOOT"))
+                                && section.lines().any(|item| item == line)
+                        }
+                        _ => line.starts_with("| enemies |"),
+                    };
+                    assert!(
+                        named || result.lines().any(|word| word == line),
+                        "{field} dropped {line:?} from {section:?}\n{result}"
+                    );
+                }
+            }
+        }
+    }
     // A section with more than a list stays in the notes.
     let mixed = plain.replace("- 30 gp\n", "In the chest:\n- 30 gp\n");
     let saved = save(&mut desk, &mixed, |draft| {
@@ -380,6 +492,108 @@ impl Editor {
 }
 
 const EDITORS: [Editor; 3] = [Editor::Encounter, Editor::Owned, Editor::Group];
+
+#[test]
+fn the_file_and_draft_supply_the_parts_the_dm_chose() {
+    fn edit(doc: &mut Doc<Plan>, parts: [bool; 5], mine: bool) {
+        let words = if mine { "Mine" } else { "Theirs" };
+        if parts[0] {
+            doc.name = words.into();
+        }
+        if parts[1] {
+            doc.rows[0].count = RowCount::new(if mine { 2 } else { 3 });
+        }
+        if parts[2] {
+            if mine {
+                doc.more.repeatable = true;
+            } else {
+                doc.more.combat_sync = false;
+            }
+        }
+        if parts[3] {
+            doc.notes.loaded(words);
+        }
+        if parts[4] {
+            doc.loot = vec![words.into()];
+        }
+    }
+    let values = |doc: &Doc<Plan>| ((**doc).clone(), doc.notes.as_str().to_owned());
+    // Rotate neither, here, there and both through all five parts.
+    for shift in 0..=4 {
+        let here = std::array::from_fn(|i| shift != 4 && (i + shift) % 2 == 1);
+        let there = std::array::from_fn(|i| shift == 4 || (i + shift) % 4 >= 2);
+        for keep in [None, Some(true), Some(false)] {
+            let mut desk = Desk::arena();
+            let mut outside = desk.draft().doc.clone();
+            edit(&mut outside, there, false);
+            let text = outside.text(desk.page.snapshot.as_ref().unwrap()).unwrap();
+            desk.write(ARENA, &text);
+            edit(&mut desk.draft().doc, here, true);
+            let mut expected = outside.clone();
+            if let Some(keep) = keep {
+                desk.page.save();
+                desk.page.disk_choice(outside.id, keep);
+                if keep {
+                    edit(&mut expected, here, true);
+                }
+            } else {
+                if desk.draft().dirty() {
+                    expected = desk.draft().doc.clone();
+                }
+                desk.read();
+                desk.page
+                    .open
+                    .refresh(desk.page.snapshot.as_ref().unwrap())
+                    .unwrap();
+            }
+            let file = Encounter::open(desk.dir.path(), ARENA).unwrap();
+            let written = if keep == Some(true) {
+                &expected
+            } else {
+                &outside
+            };
+            assert_eq!(
+                (values(&desk.draft().doc), values(&file.doc)),
+                (values(&expected), values(written)),
+                "each part follows the choice: {shift} {keep:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_cleared_roll_still_has_its_notice_after_the_second_comparison() {
+    let mut desk = Desk::arena();
+    let (own, group) = (desk.draft().id, desk.group().id);
+    let key = desk.draft().key.to_string();
+    desk.page.type_in(&key, ROLL, Some("coins".into()));
+    let scout = desk.keys()[0].clone();
+    desk.page.move_row(&scout, &RowMove::Down);
+    desk.draft().notes.loaded("Open the gate");
+    desk.group().notes.loaded("Arrive later");
+    for path in [ARENA, RIVALS] {
+        desk.write(path, &desk.text(path).replace("splat_schema:", TAGGED));
+    }
+    desk.refuses();
+    for id in [own, group] {
+        assert_eq!(desk.page.disk_views()[0].0, id);
+        desk.page.disk_choice(id, true);
+    }
+    assert!(
+        desk.text(ARENA).contains("Open the gate") && desk.text(RIVALS).contains("Arrive later")
+    );
+    assert!(desk.page.typed(&key, ROLL).is_none());
+    assert!(
+        !desk.page.row_results().any(|act| act.undo.is_some()),
+        "saving still ends the move"
+    );
+    assert!(
+        desk.page
+            .row_results()
+            .any(|act| act.words.contains("cleared its pending loot rolls")),
+        "both comparisons closed without a roll notice"
+    );
+}
 
 #[test]
 fn a_file_changed_outside_keeps_both_versions_until_the_dm_chooses() {
@@ -508,6 +722,23 @@ fn a_draft_follows_its_file_and_never_takes_another() {
 
 #[test]
 fn a_draft_whose_file_is_gone_can_be_saved_again_or_removed_with_undo() {
+    let mut desk = Desk::arena();
+    let id = desk.draft().id;
+    let original = desk.text(ARENA);
+    desk.remove(ARENA);
+    desk.draft().name = "Unwritten".into();
+    desk.page.save();
+    desk.write(ARENA, &original);
+    desk.page.disk_choice(id, true);
+    assert!(
+        desk.page
+            .disk_views()
+            .first()
+            .is_some_and(|(_, view)| view.disk.is_some())
+            && !desk.holds("Encounters/Unwritten.md")
+            && desk.text(ARENA) == original,
+        "a restored file needs a new choice"
+    );
     for editor in EDITORS {
         for keep in [true, false] {
             let (mut desk, path) = editor.open();
@@ -916,6 +1147,18 @@ fn undo_puts_back_only_what_its_act_left() {
     desk.page.set_count(&copy, &Err("3d".into()));
     assert!(desk.undo("Undo add Guard").is_some());
     assert_eq!(desk.page.typed(&copy, "count"), Some("3d"));
+
+    // Undo of a discard brings back a removal. A roll made in between stays off the other row.
+    let mut desk = Desk::arena();
+    let [scout, guard] = [0, 1].map(|at| desk.keys()[at].clone());
+    desk.page.remove_row(&scout);
+    desk.page.discard();
+    desk.page.type_in(&scout, ROLL, Some("coins".into()));
+    assert_eq!(desk.undo("Undo discard of Arena"), None);
+    assert_eq!(
+        (desk.keys(), desk.page.typed(&guard, ROLL)),
+        (vec![guard.clone()], None)
+    );
 }
 
 #[test]
@@ -1052,7 +1295,24 @@ fn drafts_come_back_after_a_restart_with_their_wrong_values() {
     // The encounter’s file changes while Splat is closed.
     let outside = saved.replace("splat_schema:", TAGGED);
     desk.write(ARENA, &outside);
-    desk.restart(&mut drafts);
+    // An older cache had no file print. Its rolls can go, the draft must open.
+    let previous = splat_content::recovery::Editor::default();
+    let (cache, _) = drafts
+        .claim::<serde_json::Value>(&previous, splat_content::recovery::Kind::ENCOUNTER_ROLLS);
+    cache.update(
+        &mut drafts,
+        serde_json::json!({(desk.draft().id.to_string()): [[[1, desk.guard], "coins"]]}),
+    );
+    desk.page.recover(&mut drafts);
+    let bytes = drafts.writer()().0.unwrap();
+    drafts = serde_json::from_slice(&bytes).unwrap();
+    desk.page = Encounters::default();
+    desk.read();
+    desk.page.recover(&mut drafts);
+    assert!(
+        drafts.unread_forms().is_empty() && desk.page.typed(&guard, ROLL).is_none(),
+        "old roll positions expire silently"
+    );
     assert_eq!(desk.page.creature_form().unwrap().fields.hp, "2d");
     assert_eq!(desk.group().notes.as_str(), "Arrive on turn two");
     assert_eq!(desk.draft().notes.as_str(), "Open with the owl");
@@ -1103,18 +1363,41 @@ fn drafts_come_back_after_a_restart_with_their_wrong_values() {
     desk.write(ARENA, &text.replace("the owl", "the elk"));
     desk.read();
     desk.open(ARENA);
-    assert_eq!(rolls(&mut desk), ["gems", "coins", "rings"], "closed");
+    let warned = desk
+        .page
+        .row_results()
+        .any(|act| act.words.contains("cleared its pending loot rolls"));
+    assert!(
+        warned && rolls(&mut desk) == ["", "", "rings"],
+        "only the changed file loses its rolls, with notice"
+    );
     assert!(desk.draft().notes.as_str().contains("the elk") && !desk.page.unsaved());
-    for key in [
-        desk.draft().key.to_string(),
-        desk.draft().rows[1].key.clone(),
-    ] {
-        desk.page.type_in(&key, ROLL, None);
-    }
     let member = desk.group().rows[0].key.clone();
     desk.page.type_in(&member, ROLL, None);
     desk.page.recover(&mut drafts);
     assert!(drafts.is_empty(), "no roll waits");
+
+    desk.page.set_loot(&guard, vec!["Key".into(), "Map".into()]);
+    desk.page.type_in(&guard, "loot line 0", Some(" ".into()));
+    desk.page
+        .type_in(&guard, "loot line 1", Some("Map; ink".into()));
+    desk.page.change_loot(
+        &guard,
+        Some(0),
+        vec![],
+        "Removed key".into(),
+        "Undo remove loot",
+    );
+    let moved = desk.page.typed(&guard, "loot line 0") == Some("Map; ink");
+    desk.undo("Undo remove loot");
+    assert!(
+        moved
+            && desk.page.typed(&guard, "loot line 1") == Some("Map; ink")
+            && desk.page.typed(&guard, "loot line 0").is_none(),
+        "unfinished words follow the loot line through removal and Undo"
+    );
+    desk.page.type_in(&guard, "loot line 1", None);
+    desk.saves();
 
     // A group of a session plan goes back to its plan.
     assert_eq!(desk.page.new_group_in_plan(), PlanOpen::Opened);
