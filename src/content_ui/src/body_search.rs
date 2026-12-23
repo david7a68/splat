@@ -4,7 +4,7 @@ use crate::{
     content::{self, Entry},
     library::presentation,
     matching::{
-        Rank, Typed, fts,
+        fts,
         shelf::{Form, RoaringBitmap, Texts},
     },
 };
@@ -337,36 +337,10 @@ impl Bodies {
     pub fn has_edits(&self) -> bool {
         !self.changed.is_empty()
     }
-
-    pub fn search(&self, typed: &Typed) -> HashMap<usize, Rank> {
-        let mut hits = HashMap::new();
-        if typed.phrase().is_empty() {
-            return hits;
-        }
-        for source in self.sources().filter(|s| !s.positions.is_empty()) {
-            let guard = source.store.lock().unwrap();
-            if let Some(store) = guard.as_ref() {
-                let _ = store.vocab.search(&store.db, typed, |id, rank| {
-                    let rows = &source.positions;
-                    let first = rows.partition_point(|&(row, _, _)| row < id);
-                    for &(_, at, _) in rows[first..].iter().take_while(|&&(row, _, _)| row == id) {
-                        hits.entry(at).or_insert(rank);
-                    }
-                });
-            }
-        }
-        if self.has_edits() {
-            hits.retain(|at, _| !self.changed.contains_key(at));
-            for (row, rank) in self.edits.text_matches(typed) {
-                hits.insert(self.positions[row], rank);
-            }
-        }
-        hits
-    }
 }
 
 impl Texts for Bodies {
-    fn holding(&self, forms: &[Form]) -> RoaringBitmap {
+    fn holding(&self, forms: &[Form], of: Option<&RoaringBitmap>) -> RoaringBitmap {
         let mut found = RoaringBitmap::new();
         if forms.is_empty() {
             return found;
@@ -388,8 +362,11 @@ impl Texts for Bodies {
             for &at in self.changed.keys() {
                 found.remove(place(at));
             }
-            let edited = self.edits.holding(forms);
+            let edited = self.edits.holding(forms, None);
             found.extend(edited.iter().map(|row| place(self.positions[row as usize])));
+        }
+        if let Some(of) = of {
+            found &= of;
         }
         found
     }
@@ -409,6 +386,8 @@ impl Texts for Bodies {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::matching::asked::Asked;
+    use crate::matching::shelf::{Answer, Shelf};
 
     fn spell() -> &'static Entry {
         let entries = content::definitions::entries().unwrap().iter();
@@ -441,10 +420,9 @@ mod tests {
         let changed = entry("A spell of forgetfulness.");
         let (store, positions) = Store::open(Some(&path), &[(1, &first), (2, &changed)]).unwrap();
         let mut ids = Vec::new();
-        for query in ["result", "forgetfulenss"] {
-            let mut found = |id, _| ids.push(id);
-            let typed = Typed::new(query);
-            store.vocab.search(&store.db, &typed, &mut found).unwrap();
+        for word in ["result", "forgetfulness"] {
+            let form = Form::Word(word.into());
+            fts::holding(&store.db, &[form], |id| ids.push(id)).unwrap();
         }
         assert_eq!(ids.len(), 1);
         assert!(positions.contains(&(ids[0], 2, letters(&prose(&changed).to_lowercase()))));
@@ -473,7 +451,7 @@ mod tests {
     }
 
     #[test]
-    fn indexed_prose_ranks_like_text_and_keeps_storage_out() {
+    fn indexed_prose_reads_like_text_and_keeps_storage_out() {
         let note = entry(
             "# Reader\n\nA **silver** ink cloud, 15 DC 150! [Grapple](invisible). O’Brien. Côté. %% splat slot=actor_wolf_1 %%\n\n`%% visible %%`\n\n<!-- splat:yaml path=test -->\n\n```yaml\nsecret: hidden\n```\n\nAfterword.\n\n## Splat data\n\nPrivate.",
         );
@@ -484,16 +462,28 @@ mod tests {
         place.kind = "world".into();
         let both = [&note, &place].map(|note| (0, Some(dir.path()), note));
         assert_eq!(Bodies::new(both.into_iter()).sources.len(), 2);
-        let _ = bodies.search(&Typed::new(""));
+        let find = |texts: &dyn Fn(Asked) -> Answer, words: &str| {
+            let found = texts(Asked::read(words));
+            (!found.typed.is_empty(), !found.close.is_empty())
+        };
+        let shelf = Shelf::default();
+        find(&|asked| shelf.search(asked, &bodies), "");
         assert!(cache.lock().unwrap().is_none(), "no query needs a store");
         let text = prose(&note).to_lowercase();
         let shown = "ink cloud,grpaple,graple,cloud of ink,clo si,o’brien,côté,!,cl,afterword,visible,grxppxe,\",or,-,dc 15,dc 150,15,5,50";
         let hidden = "hidden,secret,private,invisible,actor_wolf_1";
+        let plain = crate::matching::SearchIndex::new(1, |_, add| add(&text));
+        let mut hits = 0;
         for q in shown.split(',').chain(hidden.split(',')) {
-            let typed = Typed::new(q);
-            let expected = typed.with_text(None, &text, 7);
-            assert_eq!(bodies.search(&typed).get(&3).copied(), expected, "{q}");
+            let expected = find(&|asked| shelf.search(asked, &plain), q);
+            assert_eq!(
+                find(&|asked| shelf.search(asked, &bodies), q),
+                expected,
+                "{q}"
+            );
+            hits += usize::from(expected != (false, false));
         }
+        assert_eq!(hits, 15);
         assert!(!hidden.split(',').any(|q| text.contains(q)));
         assert!(text.contains("afterword") && text.contains("%% visible %%"));
         assert!(dir.path().read_dir().unwrap().next().is_none());
@@ -501,8 +491,11 @@ mod tests {
         let writes = || cache.lock().unwrap().as_ref().unwrap().db.total_changes();
         let before = writes();
         bodies.change(3, Some(&entry("A violet moon.")));
-        assert!(bodies.search(&Typed::new("violet")).contains_key(&3));
-        assert!(bodies.search(&Typed::new("ink")).is_empty());
+        let find = |words: &str| find(&|asked| shelf.search(asked, &bodies), words);
+        assert_eq!(
+            [find("violet"), find("ink")],
+            [(true, false), (false, false)]
+        );
         assert_eq!(writes(), before);
     }
 
@@ -545,7 +538,7 @@ mod tests {
                 ("1,500 gp", &[3]),
                 ("500", &[]),
             ] {
-                let found = bodies.holding(&[Form::Text(words.into())]);
+                let found = bodies.holding(&[Form::Text(words.into())], None);
                 let found: Vec<_> = found.iter().collect();
                 assert_eq!(found, expected, "{words}, saved: {saved}");
             }

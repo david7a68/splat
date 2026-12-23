@@ -15,7 +15,7 @@ use uuid::Uuid;
 /// A list: its scope and its section.
 pub type Place = (Scope, Section);
 
-pub(super) fn searched_path(path: &str) -> String {
+pub(crate) fn searched_path(path: &str) -> String {
     let lower = path.to_lowercase();
     lower.strip_suffix(".md").unwrap_or(&lower).to_owned()
 }
@@ -33,17 +33,8 @@ fn origin(note: &Note) -> Origin {
 fn texts(note: &Note, facets: Option<&Facets>, add: &mut dyn FnMut(&str)) {
     add(&note.name().to_lowercase());
     add(&searched_path(&note.path));
-    for value in facets.into_iter().flat_map(Facets::texts) {
-        add(&value.to_lowercase());
-    }
-    add(&note.section().label().to_lowercase());
-    add(&note.owner.source().to_lowercase());
-    if let Some(entry) = &note.entry {
-        add(&super::presentation::kind_words(entry).to_lowercase());
-        for (_, value) in crate::lookup::world_details(entry) {
-            add(&value.to_lowercase());
-        }
-    }
+    let label = [note.section().label(), note.owner.source()];
+    crate::lookup::fact_words(note.entry.as_ref(), facets, label, add);
 }
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
@@ -176,7 +167,7 @@ impl Found {
 
     /// The fact that the search found, when the name does not hold the words.
     pub fn matched_fact(&self, loaded: &Loaded, at: usize) -> Option<(&'static str, String)> {
-        let terms = self.answer.as_ref()?.words();
+        let terms = self.answer.as_ref()?.words(number(at));
         let found = |text: &str| crate::matching::first_found(text, &terms).is_some();
         if found(loaded.notes[at].name()) {
             return None;
@@ -566,7 +557,7 @@ impl LibraryIndex {
         // the notes of one source.
         let candidates_in = |list: &[u32]| -> Vec<u32> {
             if let Some(answer) = &answer {
-                return answer.typed.iter().chain(&answer.close).collect();
+                return answer.found().collect();
             }
             let lists = [
                 Some(Postings::one(list)),

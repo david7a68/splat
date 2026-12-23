@@ -1307,9 +1307,8 @@ fn matching_notes(root: &SplatRoot, target: &Target) -> Vec<String> {
         return Vec::new();
     }
     let mut seen = std::collections::HashSet::new();
-    let (best, _) = index.search_best(&query.trim().to_lowercase(), 32);
-    best.into_iter()
-        .filter(|&at| seen.insert(at) && index.items[at].folder == crate::lookup::Folder::Campaign)
+    let best = index.search_best(query, 32).into_iter();
+    best.filter(|&at| seen.insert(at) && index.items[at].folder == crate::lookup::Folder::Campaign)
         .filter(|&at| index.at_path(&index.items[at].entry.path) == Some(at))
         .map(|at| index.items[at].entry.path.clone())
         .take(4)

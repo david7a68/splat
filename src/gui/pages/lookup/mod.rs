@@ -65,7 +65,7 @@ impl WrittenView {
         let scrolls = &mut state.written_scrolls;
         state.written.get_or_insert_with(|| {
             let visible = note.visible_words();
-            let terms = crate::matching::search_terms(query, false);
+            let terms = lookup.found_words();
             let (mut offset, mut first) = (0, None);
             let lines = visible.split_inclusive('\n').zip(note.text.lines());
             let lines = lines.filter_map(|(line, source)| {

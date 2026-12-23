@@ -324,7 +324,7 @@ fn a_long_list_keeps_its_choice_and_its_place() {
     let mut shell = Shell::new("lookup-escape", Seed::Campaign);
     shell.press("ctrl-k");
     shell.expect_index();
-    shell.type_text("a");
+    shell.type_text("spell");
     crate::gui::kit::key_list::take_visits();
     shell.click("id:lookup-show-all");
     let count = shell.read_app(|app| app.lookup.result_count());

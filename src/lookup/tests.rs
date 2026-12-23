@@ -157,7 +157,7 @@ fn facts(index: &ContentIndex, words: &[&str]) -> BTreeMap<String, String> {
         );
     }
     let groups = index
-        .world_groups_filtered("", &Default::default())
+        .world_groups(index.world_pages().iter().copied())
         .into_iter();
     let groups = groups.map(|(key, rows)| {
         let rows = rows.into_iter().map(|(at, depth)| (path(at), depth));
@@ -188,7 +188,6 @@ fn facts(index: &ContentIndex, words: &[&str]) -> BTreeMap<String, String> {
     all.insert("faults".into(), format!("{faults:?}"));
     for words in words {
         let mut found = paths(index, index.search(words));
-        found.push(format!("{:?}", index.search_best(words, 3).1));
         found.push(format!("names {}", index.names_exactly(words)));
         found.extend(index.place_suggestions(words).map(str::to_owned));
         let spelled = index.spelling.contains(words);
@@ -423,7 +422,9 @@ fn one_letter_a_word_and_a_typo_find_names_before_texts() {
         names(&index, found.filter(|&at| index.items[at].is_private()))
     };
     for (words, expected) in [
-        ("smugglers", &["Harbor", "Smuggler Den", "Market"][..]),
+        ("smugglers", &["Smuggler Den", "Harbor"][..]),
+        // A fault in the text counts when nothing fits as typed.
+        ("smugglrs", &["Smuggler Den", "Harbor", "Market"]),
         ("hide smugglers", &["Harbor"]),
         ("vesperbell", &[]),
         ("iron door", &["Keep"]),
@@ -465,26 +466,56 @@ fn one_letter_a_word_and_a_typo_find_names_before_texts() {
     // One letter finds names, and not every text that has it.
     let found = names(&index, index.search("z"));
     assert!(!found.is_empty() && found.iter().all(|name| name.to_lowercase().contains('z')));
-    let (best, all) = index.search_best("fire", 4);
-    let every = index.search_best("fire", usize::MAX).0;
-    assert_eq!((&best[..], all), (&every[..4], every.len()));
-    let line = |words: &str, term: &str| {
-        let at = index.search(words)[0];
-        Some(index.match_excerpt(at, &[term.into()])?.0)
+    let every = index.search_best("fire", usize::MAX);
+    assert_eq!(index.search_best("fire", 4), every[..4]);
+    let line = |words: &str| {
+        let mut lookup = lookup_in(index.clone(), &campaign);
+        lookup.set_query(words);
+        lookup.result_row(0).unwrap().line.unwrap()
     };
-    assert!(
-        line("powdered rhubarb leaf", "rhubarb")
-            .unwrap()
-            .contains("powdered rhubarb leaf")
-    );
-    assert_eq!(
-        line("fireball", "fireball"),
-        None,
-        "a match in the title needs no line"
-    );
+    let leaf = line("powdered rhubarb leaf");
+    assert!(leaf.contains("powdered rhubarb leaf"), "{leaf}");
+    // A match in the title needs no line, so the row says what the spell is. A fact shows itself.
+    let title = line("fireball");
+    assert!(title.starts_with("A bright streak flashes"), "{title}");
+    assert_eq!(line("fireball evocation"), "Level 7 Evocation");
 }
 
-/// The word index never changes what is found. Each query is read against every item too.
+/// Lookup finds by the same table as the Library. The person comes before the sessions that name
+/// them, and the canvas finds the notes in the same order.
+#[test]
+fn the_words_of_a_dm_find_what_the_dm_means() {
+    use crate::test_support::searches;
+    let dir = tempfile::tempdir().unwrap();
+    searches::write_campaign(dir.path());
+    let campaign = Campaign::local(Uuid::new_v4(), "Sample", dir.path());
+    let mut lookup = lookup_in(load(&campaign), &campaign);
+    let titles = |lookup: &mut Lookup, words: &str| -> Vec<_> {
+        lookup.set_query(words);
+        lookup.here.seen.show_all = true;
+        let rows = (0..lookup.result_count()).filter_map(|row| lookup.result_row(row));
+        rows.map(|row| row.title).collect()
+    };
+    searches::check('K', |words| titles(&mut lookup, words));
+    let index = lookup.index().unwrap().clone();
+    searches::check('W', |words| names(&index, index.world_files(words)));
+
+    let said = "The abbess said that a piercing cold keeps the drowned in the crypt.";
+    let night = |at: u128| written(at, &format!("Session {at}"), said);
+    lookup.set_written((1..=3).rev().map(night).collect());
+    let who = "Sister Maelis Thorne";
+    let nights = ["Session 3", "Session 2", "Session 1"];
+    let first = [who, nights[0], nights[1], nights[2]];
+    for words in ["abbess", "what did the abbess say"] {
+        assert_eq!(titles(&mut lookup, words), first, "{words}");
+    }
+    // The words of the DM come before the text of a book, and before a fact that only starts so.
+    for words in ["pierc", "abbess crypt"] {
+        assert_eq!(titles(&mut lookup, words)[..3], nights, "{words}");
+    }
+}
+
+/// The word index never changes what is found. Each query is read against every note too.
 #[test]
 fn the_indexed_search_finds_what_reading_every_item_finds() {
     let all: Vec<_> =
@@ -516,40 +547,60 @@ fn the_indexed_search_finds_what_reading_every_item_finds() {
         .collect();
     let (_dir, campaign) = campaign_with(&notes);
     let index = load(&campaign);
-    let prose: Vec<String> = index
-        .items
-        .iter()
-        .map(|item| match item.is_note() || item.in_world() {
-            true => item.lower_body.clone(),
-            false => crate::body_search::prose(&item.entry).to_lowercase(),
-        })
-        .collect();
-    let queries = "wolf|olf|wolf harbor|smuglers|wintr wolf|potoin of healng|the|(old|river-|x-ray|æther|cafe|spells|zzzz|12|harbor 12|fi";
+    let own = |query: &str| {
+        let mut found = index.search(query);
+        found.retain(|&at| index.items[at].is_private());
+        found
+    };
+    let queries = "wolf|olf|wolf harbor|the|(old|river-|x-ray|æther|zzzz|12|fi";
     let mut queries: Vec<_> = queries.split('|').map(str::to_owned).collect();
     queries.extend((0..12).map(|_| pick(2).to_lowercase()));
+    let mut found_some = 0;
     for query in queries {
-        let typed = Typed::new(&query);
-        let mut every = Vec::new();
-        for (at, item) in index
-            .items
-            .iter()
-            .enumerate()
-            .filter(|(_, item)| item.searched())
-        {
-            let name = item.name_rank(&typed);
-            let section = item.section.label().to_lowercase() == query;
-            let name = matching::with_other(name, name.is_none_or(|rank| rank.typo) && section);
-            every.extend(
-                typed
-                    .with_text(name, &prose[at], 7)
-                    .map(|rank| (rank, item.origin, at)),
-            );
+        let mut words: Vec<_> = query.split(' ').collect();
+        if words.iter().any(|word| *word != "of") {
+            words.retain(|word| *word != "of");
         }
-        let every = index.first(every, usize::MAX);
+        // Any place in the name or the path, and the start of a word in the text. All that the DM
+        // typed can be anywhere.
+        let in_text = |text: &str, word: &str| {
+            let mut places = text.match_indices(word);
+            places.any(|(at, _)| !text[..at].ends_with(char::is_alphanumeric))
+        };
+        let fits = |&at: &usize| {
+            let item = &index.items[at];
+            let line = format!("{}\n{}", item.lower, item.entry.path.to_lowercase());
+            let has = |word: &&str| line.contains(*word) || in_text(&item.lower_body, word);
+            item.is_private() && (words.iter().all(has) || item.lower_body.contains(&query))
+        };
+        let named = |&at: &usize| {
+            let name = &index.items[at].lower;
+            words.iter().all(|word| name.contains(word))
+        };
+        let mut found = own(&query);
+        assert!(
+            found.is_sorted_by_key(|at| !named(at)),
+            "{query}: names first"
+        );
+        found.sort_unstable();
+        let every: Vec<_> = (0..index.items.len()).filter(fits).collect();
         assert_eq!(
-            names(&index, index.search(&query)),
-            names(&index, every),
+            names(&index, found),
+            names(&index, every.clone()),
             "{query}"
+        );
+        found_some += usize::from(!every.is_empty());
+    }
+    assert!(found_some > 15, "{found_some} searches find a note");
+    for (fault, right) in [
+        ("smuglers", "smugglers"),
+        ("hrabor", "harbor"),
+        ("cafe", "café"),
+    ] {
+        assert_eq!(
+            names(&index, own(fault)),
+            names(&index, own(right)),
+            "{fault}"
         );
     }
 }
@@ -1146,7 +1197,7 @@ fn places_groups_and_events_connect_from_both_ends() {
     );
     let warning = "Ring is in Rung, and Rung is in Ring. Change one of them.";
     assert_eq!(index.place_loop_words(id("Ring")).as_deref(), Some(warning));
-    let groups = index.world_groups_filtered("", &Default::default());
+    let groups = index.world_groups(index.world_pages().iter().copied());
     let listed = |order: u8, name: &str| {
         let rows = &groups[&(order, name.to_owned())];
         rows.iter()

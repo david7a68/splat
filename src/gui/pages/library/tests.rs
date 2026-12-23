@@ -1650,6 +1650,15 @@ fn presses_while_a_search_runs(shell: &mut Shell) {
     assert_eq!(beside(shell).as_ref(), Some(&wolves[2]), "the wolf stays");
     shell.click("Close Lookup");
     shell.update_and_notify(|root| root.app.library.discard());
+    // The closed Lookup still holds the wolf. When it opens again, the DM sees something new.
+    ask(shell, "wolf", "fireball");
+    shell.press("enter");
+    let at = shell.expect_bounds(&format!("id:library-row-{row}"), "the wolf");
+    shell.click_at_with(at.center(), gpui::Modifiers::control());
+    assert_eq!(beside(shell).as_ref(), Some(&wolves[2]));
+    answer(shell);
+    assert_eq!(open(shell), best, "Enter ends when Lookup opens");
+    shell.click("Close Lookup");
     shell.click("id:library-search");
     shell.press("escape");
 }

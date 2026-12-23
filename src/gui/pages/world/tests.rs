@@ -503,7 +503,7 @@ fn list_tools(mut shell: Shell) {
     );
     for at in 0..60 {
         shell.flat_note(
-            &format!("Crates/Crate {at}.md"),
+            &format!("Cargo/Bale {at}.md"),
             "splat_type: cargo",
             "Crates of salt, stacked high.\n",
         );

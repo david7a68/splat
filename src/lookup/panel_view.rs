@@ -1006,8 +1006,9 @@ impl Lookup {
         if item.in_world() || item.lower.contains(&matches.query) {
             return None;
         }
-        let line = matches.excerpt(self.here.highlight?)?.0;
-        let hit = matching::first_found(&line, &matches.terms)?;
+        let row = self.here.highlight?;
+        let line = matches.excerpt(row)?.0;
+        let hit = matching::first_found(&line, &matches.terms(row))?;
         Some(ReaderMatch {
             words: line[hit].to_owned(),
             occurrence: 0,
@@ -1109,6 +1110,14 @@ impl Lookup {
             Search::Ready(found) => Some(found),
             _ => None,
         }
+    }
+
+    /// The words of the search to mark in the open entry or note.
+    pub fn found_words(&self) -> Vec<String> {
+        let row = self.matches().zip(self.here.highlight);
+        let index = || Some(self.index.as_ref()?.search_words(&self.here.query));
+        let words = row.map(|(found, row)| found.terms(row));
+        words.or_else(index).unwrap_or_default()
     }
 
     fn hit(&self, row: usize) -> Option<(&Matches, Hit)> {
@@ -1291,7 +1300,7 @@ impl Lookup {
             detail: String::new(),
             line: found.second_line(row),
             folder: false,
-            terms: found.terms.clone(),
+            terms: found.terms(row),
             selected: Some(row) == self.here.highlight,
             file: None,
             event: None,
