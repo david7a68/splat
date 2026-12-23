@@ -886,7 +886,10 @@ fn the_strip_runs_the_fight_from_other_pages() {
     open_saved(&mut shell, RUN);
     let current = turn(&mut shell).unwrap();
     let at = shell.read_run(|run| run.state().order[(run.state().cursor + 1) % run.rows().len()]);
-    play(&mut shell, Command::Condition(at, "Bless 10 rounds".into()));
+    let total = row(&mut shell, &current).initiative.unwrap();
+    for words in ["Bless 10 rounds".into(), format!("Lair action at {total}")] {
+        play(&mut shell, Command::Condition(at, words));
+    }
     shell.show_page(Page::Library);
     crate::gui::pages::library::tests::loaded(&mut shell);
     assert_eq!(shell.expect_unclipped("id:nav-Encounters"), rail);
@@ -899,8 +902,14 @@ fn the_strip_runs_the_fight_from_other_pages() {
     assert_ne!(turn(&mut shell).unwrap(), current);
     assert_eq!(shell.expect_unclipped("id:run-strip-next-turn"), next);
     let reminder = shell.read_run(|run| run.turn_reminders().unwrap().2);
+    assert!(reminder.contains(&format!(": Lair action at {total} · ")));
     shell.expect_unclipped(&reminder);
     shell.capture("run-long-names__03-reminder-on-strip__1200x800");
+    shell.show_page(Page::Run);
+    assert_eq!(shell.read_run(|run| run.page.panel), Panel::Reference);
+    shell.expect_unclipped(&reminder);
+    shell.capture("run-long-names__04-reminder-in-the-fight__1200x800");
+    shell.show_page(Page::Library);
     shell.press("ctrl-z");
     assert_eq!(
         turn(&mut shell).unwrap(),

@@ -160,7 +160,8 @@ Moving the current participant takes effect after **Next turn**.
   to count on another participant's turn, such as the caster's; that turn's
   reminders name it. `Dodge until the start of its next turn` lasts one turn.
   `Lair action at 20` reminds you when the turn passes initiative 20, once a
-  round. A participant with no initiative counts as last.
+  round. The reminder stays beside the turn until the next turn starts. A
+  participant with no initiative counts as last.
   `on its turn` repeats a reminder. You choose when to remove the effect.
 - A creature's stat block gives its counters when it joins the run: its
   legendary actions, which come back at the start of its turn; each
