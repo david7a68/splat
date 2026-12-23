@@ -188,10 +188,16 @@ fn each_link_of_the_plan_is_read_one_way() {
     found(&mut page, "Bring iron weapons.");
     page.it.gv_note_set("New words only in the draft.");
     found(&mut page, "New words only in the draft.");
-    let two = "## Plan for tonight\n- [[wolf pack]]\n- [[Île]]\n";
-    let rows = read(two, &targets);
-    let asked = ["WOLF PACK", "île", "Shrine", "Ravens"].map(|name| rows.plans(name));
+    // A group that only the rest of the note links is not planned, in the plan and in a fight.
+    let two = "- [[wolf pack]]\n- [[Île]]\n## What happened\n- [[Ash Pack]]\n";
+    let mut page = Page::new(&[two]);
+    let rows = read(page.words(), &targets);
+    let asked = ["WOLF PACK", "île", "Ash Pack", "Ravens"].map(|name| rows.plans(name));
     assert_eq!(asked, [Some(true), Some(true), Some(false), None]);
+    let files = Revised::new(()).revision();
+    let groups = page.it.tonight_groups(files, || targets.clone());
+    let planned: Vec<_> = groups.iter().copied().collect();
+    assert_eq!(planned, [targets.one_group("île").unwrap()]);
 }
 
 #[test]
@@ -378,6 +384,14 @@ fn a_check_plans_its_fight_before_the_first_one_to_come() {
         assert_eq!(road.page.undo("to the plan"), None);
         assert_eq!(road.page.file(0), before);
     }
+    // The note has no plan section: the act makes one and says so.
+    let mut road = Road::new("");
+    let own = road.page.file(0).replace("Plan for tonight", "On the road");
+    road.page.write(0, &own);
+    road.plan("Shrine").unwrap();
+    let said = "to the plan. Splat added the section “Plan for tonight”.";
+    assert_eq!(road.page.undo(said), None);
+    assert_eq!(road.page.file(0), own);
     // A long rest names the paused fight, which keeps its HP.
     let mut road = Road::new("");
     let paused = SavedRunInfo {

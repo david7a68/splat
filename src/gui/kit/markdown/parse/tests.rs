@@ -54,7 +54,6 @@ fn shown(blocks: &[Block]) -> Vec<String> {
         }
         Block::Fields(rows) => format!("fields {rows:?}"),
         Block::Embed(embed) => match &embed.shown {
-            Embedded::Summary(words) => format!("summary {words}"),
             Embedded::Note { caption, words, .. } => format!("embed {caption}: {words}"),
             Embedded::Fault(words) => format!("fault {words}"),
         },

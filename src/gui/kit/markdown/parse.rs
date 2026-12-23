@@ -250,7 +250,6 @@ impl Embed {
 
 #[derive(Clone, Debug)]
 pub(crate) enum Embedded {
-    Summary(SharedString),
     Note {
         file: crate::lookup::NoteFile,
         label: SharedString,
@@ -1399,7 +1398,7 @@ fn with_previews(prepared: Blocks, note: &str, previews: Option<&super::Previews
     let Some(previews) = previews else {
         return prepared;
     };
-    let mut pending = previews.items().peekable();
+    let mut pending = previews.items().iter().peekable();
     let mut out = Blocks::default();
     let mut covered = 0;
     for (block, source) in prepared.blocks.into_iter().zip(prepared.sources) {
@@ -1419,14 +1418,9 @@ fn with_previews(prepared: Blocks, note: &str, previews: Option<&super::Previews
             continue;
         };
         covered = item.range.end;
-        let mut edit = embed::reference(note, start..covered);
+        let edit = embed::reference(note, start..covered);
         let shown = match &item.content {
-            PreviewContent::Hidden | PreviewContent::EmptySection => continue,
             PreviewContent::Warning(words) => Embedded::Fault(words.clone()),
-            PreviewContent::Summary(words) => {
-                edit = None;
-                Embedded::Summary(words.clone())
-            }
             PreviewContent::Embed { file, label, words } => {
                 let written = edit.clone().and_then(|at| note[at].split_once('#'));
                 let heading = written.map(|(_, heading)| heading.trim());
