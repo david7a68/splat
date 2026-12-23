@@ -1026,6 +1026,7 @@ fn whole_rules_and_party_member_layout() {
             scroll.set_offset(from);
             let lost = shell.not_found(&find, &scroll, &lines);
             assert_eq!(lost, Vec::<String>::new(), "from {from:?}");
+            shell.expect_words("1 of 1");
         }
         shell.capture_step("lookup-rules__05-find-a-line-of-facts");
         shell.press("escape");

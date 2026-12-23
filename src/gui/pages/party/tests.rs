@@ -1998,7 +1998,31 @@ fn find_knows_every_word_of_a_member() {
         shell.press("escape");
     }
 
+    // New words behind a closed fold are read when the fold opens, not before.
     read(&mut shell, "Iselle Marrowind");
+    let read_words = || {
+        use splat::content::work::{EntryWork, entry_work_done};
+        entry_work_done()[EntryWork::Text as usize]
+    };
+    let before = read_words();
+    shell.read_changed("9100002", |sheet| {
+        let mut items = sheet.inventory.iter_mut();
+        let staff = items.find(|item| item.name == "Quarterstaff").unwrap();
+        staff.definition["description"] = "<p>A pale knot marks the grip.</p>".into();
+    });
+    shell.settle();
+    shell.expect_target("Equipped Quarterstaff", "the fold is there");
+    assert_eq!(read_words(), before, "a closed fold reads no words");
+    shell.click("Equipped Quarterstaff");
+    shell.expect_words("A pale knot marks the grip.");
+    assert_eq!(read_words(), before + 1, "an open fold reads them once");
+    shell.click("Equipped Quarterstaff");
+    shell.read_changed("9100002", |sheet| {
+        let mut items = sheet.inventory.iter_mut();
+        let staff = items.find(|item| item.name == "Quarterstaff").unwrap();
+        staff.definition["description"] = "Versatile (1d8). Topple mastery.".into();
+    });
+
     assert!(finds(&mut shell, "the wolf to help"));
     shell.expect_unclipped("Current match");
     shell.capture("party-find__01-in-a-long-spell__960x640");

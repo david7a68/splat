@@ -122,11 +122,13 @@ struct Part {
     replace: Option<Replacer>,
 }
 
-/// The current match is the next one from this byte on, when the matches are counted.
+/// Which match is the current one when the matches are counted: of those in the part from the first
+/// one at this byte or after it, the one with this number. The cells of a row can share one place.
 #[derive(Clone)]
 struct Held {
     part: Owner,
     from: usize,
+    number: usize,
     /// Replace or a search of the selection chose it; it was not drawn yet.
     moved: bool,
 }
@@ -203,40 +205,58 @@ impl State {
     /// Find goes over to Replace. The current match stays when it is in the text, else the first
     /// match there is the current one. It comes into view when the matches are counted.
     fn start_replace(&mut self) {
-        let here = self.at_current().filter(|(part, _)| part.replace.is_some());
-        let here = here.map(|(part, found)| (Owner::Part(part.id.clone()), found.start()));
-        let (part, from) = here.unwrap_or((Owner::Text, 0));
-        self.held = Some(Held {
-            part,
-            from,
+        let part = self.at_current().map(|(part, _)| part);
+        let here = part.is_some_and(|part| part.replace.is_some());
+        let first = Held {
+            part: Owner::Text,
+            from: 0,
+            number: 0,
             moved: true,
-        });
+        };
+        self.held = self.hold(true).filter(|_| here).or(Some(first));
         (self.current, self.reveal) = (None, true);
     }
 
     fn at_current(&self) -> Option<(&Part, &Match)> {
+        let (part, at) = self.current_place()?;
+        Some((part, &part.found[at]))
+    }
+
+    fn current_place(&self) -> Option<(&Part, usize)> {
         let mut at = self.current?;
         self.shown.iter().find_map(|part| {
-            let found = part.found.get(at);
+            let here = (at < part.found.len()).then_some((part, at));
             at = at.wrapping_sub(part.found.len());
-            Some((part, found?))
+            here
+        })
+    }
+
+    fn hold(&self, moved: bool) -> Option<Held> {
+        let (part, at) = self.current_place()?;
+        let from = part.found[at].start();
+        let before = part.found[..at].iter().rev();
+        Some(Held {
+            part: Owner::Part(part.id.clone()),
+            from,
+            number: before.take_while(|found| found.start() >= from).count(),
+            moved,
         })
     }
 
     fn held_at(&self, held: &Held) -> Option<usize> {
-        let (mut before, mut next) = (0, None);
+        let (mut before, mut next, mut number) = (0, None, held.number);
         for part in &self.shown {
+            let total = part.found.len();
             if held.part.owns(part) {
-                let at = part
-                    .found
-                    .iter()
-                    .position(|found| found.start() >= held.from);
-                if let Some(at) = at {
+                let mut found = part.found.iter();
+                let first = found.position(|found| found.start() >= held.from);
+                let at = first.unwrap_or(total) + number;
+                if at < total {
                     return Some(before + at);
                 }
-                next = Some(before + part.found.len());
+                (number, next) = (at - total, Some(before + total));
             }
-            before += part.found.len();
+            before += total;
         }
         next.filter(|next| *next < before)
     }
@@ -292,11 +312,7 @@ impl State {
         };
         let last = self.total().checked_sub(1);
         self.current = self.current.zip(last).map(|(at, last)| at.min(last));
-        self.held = self.at_current().map(|(part, found)| Held {
-            part: Owner::Part(part.id.clone()),
-            from: found.start(),
-            moved: false,
-        });
+        self.held = self.hold(false);
         moved || !same || turned
     }
 }
@@ -431,6 +447,7 @@ impl FindHandle {
             state.held = Some(Held {
                 part: Owner::Editor(editor),
                 from: range.start,
+                number: 0,
                 moved: true,
             });
         }
@@ -455,7 +472,7 @@ impl FindHandle {
 
     fn replacement(&self, window: &mut Window) -> Option<(Query, String)> {
         let state = self.state();
-        if state.current.is_none() && state.held.is_some() {
+        if !state.replaces() || state.current.is_none() && state.held.is_some() {
             return None;
         }
         let words = state.query.clone().zip(state.with.clone())?;
@@ -472,10 +489,11 @@ impl FindHandle {
         let Some((query, with)) = self.replacement(window) else {
             return;
         };
-        let current = {
+        let (current, held) = {
             let state = self.state();
             let current = state.at_current();
-            current.map(|(part, found)| (part.clone(), found.clone()))
+            let current = current.map(|(part, found)| (part.clone(), found.clone()));
+            (current, state.hold(true))
         };
         let parts = match (all, &current) {
             (true, _) => self.state().shown.clone(),
@@ -513,15 +531,19 @@ impl FindHandle {
             }
         }
         let mut state = self.state();
-        state.held = current.filter(|_| !all).map(|(part, found)| {
-            let end = found.source.as_ref().map_or(found.anchor + 1, |r| r.end);
+        let here = current.zip(held).filter(|_| !all);
+        state.held = here.map(|((part, found), held)| {
+            let end = caret.or(found.source.map(|source| source.end));
+            let (from, number) = match end {
+                _ if told.changed => (held.from, held.number),
+                Some(end) => (end, 0),
+                None => (held.from, held.number + 1),
+            };
             Held {
                 part: Owner::of(&part),
-                from: match told.changed {
-                    true => found.start(),
-                    false => caret.unwrap_or(end),
-                },
-                moved: true,
+                from,
+                number,
+                ..held
             }
         });
         (state.told, state.reveal) = (Some(told), true);

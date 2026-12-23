@@ -541,9 +541,10 @@ pub fn resolve(entry: &Entry, links: &dyn Links) -> Arc<Resolved> {
 }
 
 fn build(entry: &Entry, links: &dyn Links) -> Resolved {
+    let body = crate::note_editor::comments::without_comments(&entry.body);
     let mut resolved = Resolved {
         references: references(entry, links),
-        rolls: crate::rolls::chips(&entry.body),
+        rolls: crate::rolls::chips(&body),
         ..Resolved::default()
     };
     let mut lists: Option<Caster> = None;
@@ -555,7 +556,7 @@ fn build(entry: &Entry, links: &dyn Links) -> Resolved {
             group.clear();
         }
     };
-    for (at, paragraph) in entry.body.split("\n\n").map(str::trim).enumerate() {
+    for (at, paragraph) in body.split("\n\n").map(str::trim).enumerate() {
         if paragraph.is_empty() {
             continue;
         }

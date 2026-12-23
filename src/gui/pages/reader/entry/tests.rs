@@ -200,7 +200,31 @@ fn creature_stat_block_and_its_dice() {
             assert!(target.width >= MIN_TARGET && target.height >= MIN_TARGET);
         }
     }
+    // A comment is not a rule: the name and the number roll what is printed.
+    shell.update_and_notify(|root| crate::rolls::set_run_row(&root.ctx, None));
     let mut dragon = dragon;
+    let whole = dragon.body.clone();
+    let printed = "Melee Attack Roll: +5, reach 5 ft. Hit: 7 (2d4 + 2) Piercing damage.";
+    let named = crate::rolls::plain::actions_of(&format!("Snap. {printed}"))[0].clone();
+    let number = RollLink::d20(D20::Attack, 5, "Snap");
+    for hidden in [
+        "%%Old Melee Attack Roll: __+7__.%%",
+        "%%\n\n## Old\n\nSnap. Melee Attack Roll: +7, reach 5 ft.\n\n%%",
+    ] {
+        dragon.body = format!("{whole}\n\nSnap. {hidden} {printed}\n").into();
+        let file = crate::lookup::NoteFile::of(&dragon);
+        let rolls =
+            crate::rolls::RollSource::file(&dragon.name, crate::lookup::Folder::Builtin, file);
+        let (scroll, _) = show(&mut shell, READER, vec![dragon.clone()]);
+        for (name, link) in [("Snap", &named.1.link), ("+5", &number)] {
+            scroll_to(&mut shell, &scroll, name);
+            shell.click(name);
+            let words = rolled(&mut shell, &rolls, link);
+            assert!(words.is_some(), "{hidden}: {name} rolls {link:?}");
+        }
+        assert!(!shell.has_text(|text| text.contains("+7")), "{hidden}");
+    }
+    dragon.body = whole;
     let patrol = "Room on the road.\n\n".repeat(300);
     dragon.body = format!("{}\n\n## Patrol\n\n{patrol}", dragon.body).into();
     show(&mut shell, READER, vec![dragon]);
