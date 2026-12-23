@@ -122,10 +122,11 @@ pub(super) fn made_lines(
     let picker = &editor.picker;
     let source = picker.source.as_ref()?;
     let child = |part: String| ElementId::NamedChild(std::sync::Arc::new(id.clone()), part.into());
-    type Act = Box<dyn Fn(&mut Window, &mut App)>;
-    let undo = |part: String, label: String, act: Act| {
-        let button = Button::quiet(child(part), label).density(Density::Read);
-        kit::undo_button(button, act)
+    let undo = |part: String, label: String| {
+        Button::quiet(child(part), "Undo")
+            .name(label.clone())
+            .hint(label)
+            .density(Density::Read)
     };
     let hide = |held: uuid::Uuid| {
         let hides = move |state: &mut NoteState| state.picker.hidden_npc = Some(held);
@@ -133,27 +134,26 @@ pub(super) fn made_lines(
         hide.hint("Hide this reminder. Type / to show it again.")
     };
     let mut lines = Vec::new();
-    let discarded = source.discarded_npc();
-    if let Some((held, npc)) = discarded.filter(|(held, _)| picker.hidden_npc != Some(*held)) {
-        let name = Some(npc.name.trim()).filter(|name| !name.is_empty());
-        let name = name.unwrap_or("NPC");
-        let undoes = state.clone();
-        let act = move |window: &mut Window, cx: &mut App| {
-            edit(&undoes, window, cx, |ed| {
-                let links = ed.picker.source.as_ref();
-                let card = links.and_then(|links| links.npc_action(NpcAction::UndoDiscard(held)));
-                if let Some(card) = card {
-                    ed.resume_npc(card);
-                }
-            });
-        };
-        let label = format!("Undo discard of {name}");
-        lines.push(
+    if let Some((held, npc, order)) = source.discarded_npc() {
+        kit::results::addition(window, cx, order, || {
+            let name = Some(npc.name.trim()).filter(|name| !name.is_empty());
+            let name = name.unwrap_or("NPC");
+            let undoes = state.clone();
+            let act = move |window: &mut Window, cx: &mut App| {
+                edit(&undoes, window, cx, |ed| {
+                    let links = ed.picker.source.as_ref();
+                    let card =
+                        links.and_then(|links| links.npc_action(NpcAction::UndoDiscard(held)));
+                    if let Some(card) = card {
+                        ed.resume_npc(card);
+                    }
+                });
+            };
+            let label = format!("Undo discard of {name}");
+            let button = undo("npc-undo-discard".into(), label);
             Message::new(Tone::Info, format!("Discarded the draft of “{name}”."))
-                .action(undo("npc-undo-discard".into(), label, Box::new(act)))
-                .dismiss(hide(held))
-                .into_any_element(),
-        );
+                .action(kit::undo_button(button, act))
+        });
     }
     let held = source.held_npc().filter(|_| !picker.open.is_some());
     if let Some(card) = held.filter(|card| picker.hidden_npc != Some(card.id)) {
@@ -232,14 +232,14 @@ pub(super) fn made_lines(
             edit(&state, window, cx, |ed| ed.unmake(id));
         };
         let label = format!("Undo add “{}”", added.file.name);
-        message.action(undo(format!("made-undo-{id:?}"), label, Box::new(act)))
+        let button = undo(format!("made-undo-{id:?}"), label);
+        message.action(kit::undo_button(button, act))
     };
-    for added in &picker.added {
-        let message = addition(added);
+    for added in picker.added.iter().rev() {
         if added.said.is_some() {
-            lines.push(message.into_any_element());
+            lines.push(addition(added).into_any_element());
         } else {
-            kit::results::addition(window, cx, added.id, message);
+            kit::results::addition(window, cx, added.id, || addition(added));
         }
     }
     let column = kit::v_flex().gap(S).pl(XS);

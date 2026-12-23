@@ -825,7 +825,12 @@ fn library_author() {
     let editor = shell.expect_unclipped("Markdown editor");
     shell.click("Discard");
     assert!(!shell.library_dirty());
-    shell.expect_unclipped("Undo discard of Ash Exposure");
+    let undo = shell.expect_unclipped("Undo discard of Ash Exposure");
+    let line = shell.expect_unclipped("Window results");
+    assert!(
+        undo.right() <= line.right() && line.right() <= editor.left(),
+        "{line:?} over {editor:?}"
+    );
     assert_eq!(
         shell.expect_unclipped("Markdown editor"),
         editor,
@@ -3234,7 +3239,7 @@ fn package_rename() {
     let fixed = shell.library_draft();
     assert!(fixed.contains("| Hit Points | 24 (4d8 + 4) |") && fixed != typed);
     let result = "The stat block now says Hit Points 24.";
-    assert!(reader_shows(&mut shell, result));
+    shell.expect_unclipped(Query::under("window-results", result));
     shell.capture("package-rename__04-stat-fix-undo-message__1200x800");
     shell.click("Undo stat change");
     assert_eq!(shell.library_draft(), typed);
@@ -3245,7 +3250,8 @@ fn package_rename() {
     shell.update_app(move |app| app.library.edit_draft(&renamed));
     shell.click("id:library-save");
     loaded(&mut shell);
-    shell.expect_target("Update links", "missing action");
+    shell.wait(std::time::Duration::from_secs(9));
+    shell.expect_target("Update links", "the question waits for an answer");
     let ash_exposure = read(&path);
     let offer = "Change links from “Cinder Wolf” to “Ash Wolf”.";
     assert!(reader_shows(&mut shell, offer) && shell.has_target("Update links"));
@@ -3254,9 +3260,12 @@ fn package_rename() {
     shell.click("Update links");
     loaded(&mut shell);
     assert!(read(&path).contains("[[Ash Wolf]]"));
+    shell.expect_unclipped(Query::under(
+        "window-results",
+        "Links in 1 note now say “Ash Wolf”.",
+    ));
     assert!(
-        reader_shows(&mut shell, "Links in 1 note now say “Ash Wolf”.")
-            && shell.has_target("Undo link update to Ash Wolf")
+        shell.has_target("Undo link update to Ash Wolf")
             && !shell.has_target("Update links")
             && !reader_shows(&mut shell, offer),
         "the result and its Undo replace the offer: {:?}",

@@ -1356,8 +1356,13 @@ fn plan_add_menu_layout() {
             shell.capture(&format!("session-plan-add-menu__fight-actions__{dims}"));
             let main = shell.expect_unclipped("Note text");
             shell.click("Remove from plan");
-            shell.expect_unclipped("Undo remove Bridge Ambush");
+            let undo = shell.expect_unclipped("Undo remove Bridge Ambush");
             let after = shell.expect_unclipped("Note text");
+            let line = shell.expect_unclipped("Window results");
+            assert!(
+                undo.right() <= line.right() && line.right() <= after.left(),
+                "{line:?} over {after:?}"
+            );
             assert!(
                 after.bottom() >= main.bottom() && after.top() <= main.top(),
                 "the result takes no height from the note"

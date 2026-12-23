@@ -80,43 +80,46 @@ fn lines<'a, W: ?Sized + 'static>(
         let order = act.id;
         let named = |part: &str| control(id, part, order);
         let refusal = Acts::is_refusal(act);
-        let local = refusal || act.refused.is_some() || dialog;
-        let (tone, words) = match &act.refused {
-            _ if refusal => (Tone::Warning, act.words.clone()),
-            Some(why) => (Tone::Warning, format!("{why} {}", act.words)),
-            None if act.undo.is_some() => (Tone::Success, act.words.clone()),
-            None => (Tone::Info, act.words.clone()),
+        let local = refusal || act.refused.is_some() || act.attention.is_some() || dialog;
+        let build = || {
+            let (tone, words) = match &act.refused {
+                _ if refusal => (Tone::Warning, act.words.clone()),
+                Some(why) => (Tone::Warning, format!("{why} {}", act.words)),
+                None if act.undo.is_some() => (Tone::Success, act.words.clone()),
+                None => (Tone::Info, act.words.clone()),
+            };
+            let mut message = Message::new(act.attention.unwrap_or(tone), words);
+            if let Some(label) = &act.undo {
+                let button = Button::quiet(named("undo"), "Undo")
+                    .name(label.clone())
+                    .hint(label.clone())
+                    .density(Density::Read);
+                let press = super::on_act(cx, move |root| {
+                    if allow(root) {
+                        undo(world(root), store, order);
+                    }
+                });
+                message = message.action(super::undo_button(button, press).blocked(blocked));
+            }
+            for (label, run) in act.offers.clone() {
+                message = message.action(
+                    Button::quiet(named(&label), label)
+                        .density(Density::Read)
+                        .on_click(super::clicked(cx, move |root| run(world(root)))),
+                );
+            }
+            if local || !act.dismissed {
+                let close = IconButton::new(named("dismiss"), icons::CLOSE, "Dismiss this message");
+                message = message.dismiss(close.on_click(super::clicked(cx, move |root| {
+                    store(world(root)).dismiss(order);
+                })));
+            }
+            message
         };
-        let mut message = Message::new(tone, words);
-        if let Some(label) = &act.undo {
-            let button = Button::quiet(named("undo"), "Undo")
-                .name(label.clone())
-                .hint(label.clone())
-                .density(Density::Read);
-            let press = super::on_act(cx, move |root| {
-                if allow(root) {
-                    undo(world(root), store, order);
-                }
-            });
-            message = message.action(super::undo_button(button, press).blocked(blocked));
-        }
-        for (label, run) in act.offers.clone() {
-            message = message.action(
-                Button::quiet(named(&label), label)
-                    .density(Density::Read)
-                    .on_click(super::clicked(cx, move |root| run(world(root)))),
-            );
-        }
-        if local || !act.dismissed {
-            let close = IconButton::new(named("dismiss"), icons::CLOSE, "Dismiss this message");
-            message = message.dismiss(close.on_click(super::clicked(cx, move |root| {
-                store(world(root)).dismiss(order);
-            })));
-        }
         if local {
-            shown.push(message.into_any_element());
+            shown.push(build().into_any_element());
         } else {
-            super::results::report(cx, order, message, act.dismissed);
+            super::results::report(cx, order, build, act.dismissed);
         }
     }
     shown

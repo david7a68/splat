@@ -994,13 +994,15 @@ model, keeps straight marks.
 
 **Results.** Say what changed when there is an Undo or the change is out of view. Name the object.
 Keep each step in its owner's `design::acts::Acts`. Pass the visible acts to `kit::acts`. It returns
-refusals for the pane. A refusal or question stays with its object until answered.
+refusals, warnings and questions for the pane. Use `warn` for an uncertain result and `ask` for a
+decision. They stay with their object until the DM acts on them or dismisses them.
 
-The window shows the newest completed action above the foot of the page. It takes no space from a
-note, list or grid. A newer result replaces it. **N older results** opens the earlier actions that
+The window shows the newest completed action above the footer and scroll bar, inside the page.
+It takes no space from a note, list or grid. Put Undo after the words, then **N older**, with the close
+button at the right edge. A newer result replaces it. **N older** opens the earlier actions that
 still apply here. The message closes after about eight seconds unless the pointer or keyboard is on it.
 Returning to a note does not replay its message. Closing the message leaves Ctrl+Z available.
-**Recent actions** in the rail reopens actions for the objects in view. This includes actions with
+**Recent actions** above Lookup in the rail reopens actions for the objects in view. This includes actions with
 no keyboard equivalent, such as taking back the file of a pasted picture.
 
 **Undo.** The button says `Undo`. Its name and hint give the full action, such as `Undo delete Ash Wolf`.

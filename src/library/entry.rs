@@ -679,7 +679,7 @@ impl Library {
 
     fn say_links(&mut self, renamed: Rc<Renamed>) {
         let Renamed { path, old, new, .. } = &*renamed;
-        self.acts.say(
+        self.acts.ask(
             links_object(path),
             format!("Change links from “{old}” to “{new}”."),
         );
@@ -755,7 +755,7 @@ impl Library {
                 roots.iter().for_each(|root| library.wrote(root.clone()));
                 match undone.1.words() {
                     details if details.is_empty() => {}
-                    details => library.acts.say("kept links", details),
+                    details => library.acts.warn("kept links", details),
                 }
                 library.say_links(Rc::clone(&renamed));
                 Ok(())

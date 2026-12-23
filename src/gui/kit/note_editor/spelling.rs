@@ -411,17 +411,22 @@ pub(super) fn spell_result(
     }
     let problem = problem.map(|why| Message::new(Tone::Warning, why.to_owned()).small());
     let added = word.and_then(|(order, word)| {
-        let label = format!("Undo add “{word}”");
-        let button = kit::Button::quiet(("undo-word", owner), label).density(Density::Read);
-        let undo = kit::undo_button(button, move |window, cx| {
-            spelling::change(owner, None, window, cx);
-        });
-        let words = format!("Added “{word}” to campaign words.");
-        let message = Message::new(Tone::Success, words).small().action(undo);
+        let build = || {
+            let label = format!("Undo add “{word}”");
+            let button = kit::Button::quiet(("undo-word", owner), "Undo")
+                .name(label.clone())
+                .hint(label)
+                .density(Density::Read);
+            let undo = kit::undo_button(button, move |window, cx| {
+                spelling::change(owner, None, window, cx);
+            });
+            let words = format!("Added “{word}” to campaign words.");
+            Message::new(Tone::Success, words).small().action(undo)
+        };
         if problem.is_some() {
-            return Some(message);
+            return Some(build());
         }
-        kit::results::addition(window, cx, order, message);
+        kit::results::addition(window, cx, order, build);
         None
     });
     let problem = problem?;

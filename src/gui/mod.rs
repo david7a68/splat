@@ -1044,7 +1044,11 @@ impl Render for SplatRoot {
                 .child(side);
             column.render(room, side, window, cx)
         });
-        let row = flex_row().flex_1().min_h_0().max_w(room);
+        let results = kit::results::Overlay {
+            width: self.page_width(window, cx),
+            screen: self.app.page == crate::Page::Screen,
+        };
+        let row = flex_row().relative().flex_1().min_h_0().max_w(room);
         let main = v_flex()
             .relative()
             .flex_1()
@@ -1052,14 +1056,11 @@ impl Render for SplatRoot {
             .h_full()
             .bg(c.page)
             .children(strip)
-            .child(row.child(page).children(side))
+            .child(row.child(page).children(side).child(results))
             .children(party_bar)
             .children(pages::screen::pin_footer(self, window, cx))
             .children(self.file_notice(cx))
-            .children(pages::sessions::render_banner(self, window, cx))
-            .child(kit::results::Overlay {
-                screen: self.app.page == crate::Page::Screen,
-            });
+            .children(pages::sessions::render_banner(self, window, cx));
         places::observe(self);
         let rail = rail::render(self, window, cx);
         let rail = rail.when(inert, |rail| rail.opacity(0.6));

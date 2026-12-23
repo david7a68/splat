@@ -2154,8 +2154,18 @@ fn an_addition_has_its_own_undo() {
         note_words(&mut shell),
         format!("{before}[[Ash Tower]] and [[Brook Mill]]")
     );
+    for (width, height) in [(960., 640.), (1200., 800.)] {
+        shell.resize(width, height);
+        let line = shell.expect_unclipped("Window results");
+        let footer = shell.expect_unclipped("Source");
+        assert!(line.bottom() <= footer.top(), "{line:?} over {footer:?}");
+        let older = shell.expect_unclipped("Earlier additions (1)");
+        let undo = shell.expect_unclipped("Undo add “Brook Mill”");
+        assert_eq!(older.center().y, undo.center().y);
+        shell.expect_no_target("Undo add “Ash Tower”", "only the latest addition");
+        shell.capture(&format!("note-results__01-added__{width}x{height}"));
+    }
     shell.click("Earlier additions (1)");
-    shell.capture("note-results__01-added__1200x800");
     shell.click("Undo add “Ash Tower”");
     let left = format!("{before}[[Ash Tower and [[Brook Mill]]");
     assert_eq!(note_words(&mut shell), left);

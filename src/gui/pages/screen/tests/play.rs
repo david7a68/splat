@@ -742,10 +742,27 @@ fn the_results_do_not_cover_the_grid() {
         });
         let grid = shell.expect_bounds("screen-grid", "the grid");
         assert_eq!(grid, before, "completed changes must not shrink the grid");
+        let check = |shell: &mut Shell| {
+            let line = shell.expect_unclipped("Window results");
+            let split = shell.expect_unclipped("Resize Lookup column");
+            let footer = shell.expect_unclipped("Arrange");
+            let view = shell.update(|root, _, _| root.pages.screen.grid("table").scroll.bounds());
+            assert!(
+                line.right() <= split.center().x - crate::gui::theme::M,
+                "{line:?} over {split:?}"
+            );
+            assert!(
+                line.bottom() <= view.bottom(),
+                "{line:?} over the scroll bar below {view:?}"
+            );
+            assert!(line.bottom() <= footer.top(), "{line:?} over {footer:?}");
+        };
+        check(&mut shell);
         shell.expect_unclipped("3 older results");
         shell.capture(&format!("screen-results__00-latest__{size}"));
         shell.click("3 older results");
-        let results = shell.expect_bounds("Window results", "the results");
+        check(&mut shell);
+        let results = shell.expect_unclipped("Window results");
         shell.capture(&format!("screen-results__01-four__{size}"));
         assert!(side_panel(&mut shell) && results.size.height > px(80.));
         assert_eq!(shell.expect_bounds("screen-grid", "the grid"), before);
@@ -756,13 +773,23 @@ fn the_results_do_not_cover_the_grid() {
         assert!(grid.size.height > results.size.height, "{size}: {grid:?}");
         let wait = std::time::Duration::from_secs(9);
         shell.pointer_batch(vec![pointer::hover(results.center())]);
+        shell.press("alt-1");
         shell.wait(wait);
         shell.expect_target("3 older results", "the pointer holds the results open");
+        shell.click("3 older results");
         shell.pointer_batch(vec![pointer::hover(grid.origin)]);
+        shell.expect_focus("3 older results");
+        shell.wait(wait);
+        shell.expect_target("3 older results", "the keyboard holds the results open");
         shell.press("alt-1");
         shell.wait(wait);
         shell.expect_no_target("Window results", "the result goes away by itself");
         shell.expect_unclipped("Recent actions");
+        let label = shell.expect_unclipped("id:show-results-label");
+        let text = shell.read_window(|window, _| {
+            crate::gui::kit::measure::width(window, crate::gui::theme::Type::Body, "Recent actions")
+        });
+        assert!(label.size.width >= text, "{label:?} truncates {text:?}");
         assert_eq!(
             shell.expect_bounds("screen-grid", "after the message"),
             before

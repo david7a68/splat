@@ -1,5 +1,5 @@
 use super::{button::Press, h_flex, target};
-use crate::gui::theme::{Density, MARK_WIDTH, RADIUS_CONTROL, S, Type, TypeExt, XS, colors};
+use crate::gui::theme::{Density, MARK_WIDTH, RADIUS_CONTROL, Type, TypeExt, XS, colors};
 use gpui::{
     App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
     StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
@@ -76,6 +76,8 @@ impl RenderOnce for NavItem {
             super::text(Type::Small, color, key).flex_none().pr(XS)
         });
         let label = div().flex_1().min_w_0().ty(ty).truncate();
+        #[cfg(test)]
+        let label = target(label, format!("id:{}-label", self.press.id));
         let item = h_flex()
             .id(self.press.id.clone())
             .relative()
@@ -90,7 +92,7 @@ impl RenderOnce for NavItem {
             .child(label.child(self.label.clone()))
             .children(key)
             .children(mark.take_if(|_| count.is_none()))
-            .when(!panel, |item| item.pr(S).aria_selected(open))
+            .when(!panel, |item| item.aria_selected(open))
             .when(panel, |item| super::expanded(item, &self.label, open));
         let item = if waiting {
             self.press.name = format!("{} (waiting)", self.label).into();

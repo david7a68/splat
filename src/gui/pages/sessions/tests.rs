@@ -583,12 +583,16 @@ fn discarded_npc_layout() {
             let frame = shell.expect_unclipped("Note text");
             let note = note_handle(shell);
             let editor = shell.inspect(|cx| note.scroll(cx).bounds());
-            assert!(shell.expect_unclipped(undo).top() >= editor.bottom());
-            shell.click("Hide NPC reminder");
+            let button = shell.expect_unclipped(undo);
+            assert!(
+                button.right() <= editor.left(),
+                "{button:?} over {editor:?}"
+            );
+            shell.click("Hide result");
             shell.expect_no_target(undo, "the receipt is hidden");
             assert_eq!(shell.expect_unclipped("Note text"), frame);
             let restored = shell.inspect(|cx| note.scroll(cx).bounds());
-            assert!(restored.size.height > editor.size.height);
+            assert_eq!(restored, editor, "hiding a result moves no text");
             shell.click("Note text");
             shell.press("ctrl-end enter");
             shell.type_text("/");
@@ -605,7 +609,7 @@ fn discarded_npc_layout() {
             shell.capture_step("session-commands__name");
             shell.press("escape");
             assert!(note_words(shell).ends_with("/org"));
-            shell.click(undo);
+            shell.click_through(&["Recent actions", undo]);
             shell.expect_unclipped("NPC name");
             shell.press("escape");
             shell.click("Hide NPC reminder");
@@ -3196,12 +3200,18 @@ fn an_npc_card_survives_a_crash_and_a_discard() {
     shell.click("Discard");
     let undo = "Undo discard of Nessa Grey";
     shell.expect_unclipped(undo);
+    let note = note_handle(&mut shell);
+    let editor = shell.inspect(|cx| note.scroll(cx).bounds());
+    shell.click("Note text");
+    shell.wait(std::time::Duration::from_secs(9));
+    shell.expect_no_target(undo, "the result expired");
+    assert_eq!(editor, shell.inspect(|cx| note.scroll(cx).bounds()));
     let first = shell.selected_session();
     new_session(&mut shell, "Evening tide");
     shell.expect_no_target(undo, "the other session has no discarded NPC");
     shell.expect_no_target("Resume NPC", "and no card");
     shell.open_session(first);
-    shell.click(undo);
+    shell.click_through(&["Recent actions", undo]);
     shell.expect_contains("Will save NPCs/Nessa Grey.md");
 }
 

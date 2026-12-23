@@ -816,7 +816,7 @@ pub(crate) fn pin_footer(
             kit::results::report(
                 cx,
                 *id,
-                kit::Message::new(kit::Tone::Info, words.clone()),
+                || kit::Message::new(kit::Tone::Info, words.clone()),
                 false,
             );
             return None;
