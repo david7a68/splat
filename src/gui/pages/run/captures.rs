@@ -870,6 +870,8 @@ fn fight_layouts() {
             ("Cinder Wolf 5", &["Exhaustion (3)"]),
             ("Cinder Wolf 6", &["Hunter’s Mark 1 round"]),
             ("Cinder Wolf 7", &["Poisoned"]),
+            ("Cinder Wolf 8", &["Restrained", "Poisoned"]),
+            ("Cinder Wolf 9", &[long, "Prone"]),
         ] {
             for state in states {
                 give(shell, name, state);
@@ -942,6 +944,24 @@ fn fight_layouts() {
         let due = shell.target_starting("Roll the concentration save of Cinder Wolf 6");
         shell.expect_unclipped(&*due);
         shell.capture_step("fight-phases__17-target-with-a-save");
+        // The last condition shows, or a count says that there is more: also beside a result.
+        dice(shell, &[14]);
+        on_run(shell, |run| {
+            run.target(index_in(run, "Cinder Wolf 9"), None);
+        });
+        for (name, last) in [("Cinder Wolf 8", "Poisoned"), ("Cinder Wolf 9", "Prone")] {
+            shell.scroll_into_view(name);
+            let count = format!("Read all conditions for {name}");
+            if shell.has_target(&count) {
+                shell.expect_unclipped(&*count);
+                continue;
+            }
+            let row = shell.expect_unclipped(name);
+            let mut words = shell.texts().into_iter();
+            let shown = words.any(|(words, at)| words.trim() == last && row.contains(&at.center()));
+            assert!(shown, "{name} hides {last} and does not say so");
+        }
+        shell.capture_step("fight-phases__18-two-conditions");
         shell.click("Stop");
         // A step for two creatures names neither of them as the one.
         let hit = Command::Damage(index(shell, "Cinder Wolf 7"), 3);
