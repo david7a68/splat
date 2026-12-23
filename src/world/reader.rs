@@ -17,7 +17,7 @@ pub enum Nav {
     Show(Uuid),
 }
 
-/// A written change of one note, with the notes made for its new links.
+/// A written change of one note, with the notes made for its links.
 #[derive(Clone)]
 pub struct Change {
     pub campaign: Uuid,
@@ -359,7 +359,7 @@ fn object(campaign: Uuid, note: Uuid, part: &str) -> String {
     format!("{campaign}/{note}/{part}")
 }
 
-const NOT_SHOWN: &str = "The note changed. Choose it again.";
+pub(super) const NOT_SHOWN: &str = "The note changed. Choose it again.";
 const TAKEN: &str = "New unsaved words are here now. Save or discard them first.";
 
 impl Reader {
@@ -714,12 +714,11 @@ impl Reader {
                     let index = reader.index.as_ref().ok_or(NOT_SHOWN)?;
                     let fresh = files::fresh(&reader.texts, index)?;
                     for made in &change.created {
-                        let host = (change.path.as_str(), change.undo.replaced());
                         Target::made(made, &fresh)?.unused(
                             &campaign,
                             &fresh,
                             &reader.texts,
-                            Some(host),
+                            Some(&change.path),
                             None,
                         )?;
                     }
@@ -974,14 +973,8 @@ impl Reader {
             let stored = edit::stored_value(&index, value.clone());
             let (before, after) = set_value(&index, now, key, &value, stored, stamp.as_deref())?;
             if let Some(plan) = plan {
-                if !list && before.as_ref() != reader_field(entry, key) {
+                if held(&Entry::parse(&entry.path, now)?, key) != held(entry, key) {
                     return Err(crate::library::NOTE_CHANGED.into());
-                }
-                if after.is_none() {
-                    let path = &entry.path;
-                    return Err(format!(
-                        "{path} already holds that value. Nothing was made."
-                    ));
                 }
                 made = Some(plan.make(&texts, &campaign)?);
             }
@@ -1102,9 +1095,7 @@ impl Reader {
                 self.change(key, Some(link), None, None)
             }
             PickAct::Clear => self.change(key, None, None, None),
-            PickAct::Create(new) => self
-                .plan_creation(key, &new)
-                .and_then(|(link, plan)| self.change(key, Some(link), None, Some(plan))),
+            PickAct::Create(new) => self.create(key, new),
         };
         if let Err(why) = done {
             self.acts.refuse(why);
@@ -1125,28 +1116,31 @@ impl Reader {
         }
     }
 
-    fn plan_creation(
-        &self,
-        key: &str,
-        creation: &FieldCreation,
-    ) -> Result<(Value, PlannedNote), String> {
+    /// Makes the note that the value names. A link that finds it as it stands keeps its words, and
+    /// then only the new file is written.
+    fn create(&mut self, key: &str, new: FieldCreation) -> Result<(), String> {
         let (campaign, index, at) = self.shown().ok_or(NOT_SHOWN)?;
-        let mut above = creation.place.filter(|_| key == "in");
-        while let Some(id) = above {
-            if id == index.items[at].entry.id || index.in_place_loop(id) {
-                return Err("This would create a place loop. Choose another place.".into());
-            }
-            above = index.place_of(id).map(|at| index.items[at].entry.id);
+        let entry = &index.items[at].entry;
+        let (link, plan) = PlannedNote::of(&campaign, &index, (entry.id, key), new)?;
+        if let Some(link) = link {
+            return self.change(key, Some(link.into()), None, Some(plan));
         }
-        let place = creation
-            .place
-            .map(|parent| {
-                SuggestedPlace::picked(&index, parent)
-                    .and_then(|place| place.checked_link(&campaign, &index))
-                    .ok_or("The place changed. Choose a place again.")
-            })
-            .transpose()?;
-        PlannedNote::of(&campaign, &index, &creation.name, &creation.kind, place)
+        let now = self.texts.whole(&campaign, &entry.path, entry.id)?;
+        if held(&Entry::parse(&entry.path, &now)?, key) != held(entry, key) {
+            return Err(crate::library::NOTE_CHANGED.into());
+        }
+        let made = plan.make(&self.texts, &campaign)?;
+        let change = Change {
+            campaign: campaign.id,
+            path: entry.path.clone(),
+            undo: WriteUndo::unchanged(campaign.path.join(&entry.path), now),
+            word: format!("Created “{}”. Saved in {}.", made.name, made.relative),
+            label: format!("Undo create {}", made.name),
+            created: vec![made],
+        };
+        self.record(&campaign, entry.id, change);
+        self.picker = None;
+        Ok(())
     }
 }
 
@@ -1847,21 +1841,20 @@ impl Reader {
         }
     }
 
-    pub fn press_fight(&mut self) {
-        let Some((_, index, at)) = self.shown() else {
-            return;
-        };
+    /// Adds what is shown to the open fight. The answer is the fight to start when none is open.
+    pub fn press_fight(&mut self) -> Option<StartFight> {
+        let (_, index, at) = self.shown()?;
         let item = &index.items[at];
-        let Some(fight) = self.title_facts(item, &index).fight else {
-            return;
-        };
+        let fight = self.title_facts(item, &index).fight?;
         if self.sides.is_none() {
-            self.asks.push(Ask::StartFight(fight));
-        } else if let Some(add) = fight.addition(item.entry.id) {
+            return Some(fight);
+        }
+        if let Some(add) = fight.addition(item.entry.id) {
             self.asks.push(Ask::AddToFight(add));
         } else {
             self.adding = Some(self.new_join(item, &index));
         }
+        None
     }
 
     fn new_join(&self, item: &Item, index: &ContentIndex) -> Adding {

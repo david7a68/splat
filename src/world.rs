@@ -5,6 +5,9 @@ pub mod attach;
 pub mod canvas;
 #[path = "world/checks.rs"]
 pub mod checks;
+#[path = "world/creation.rs"]
+mod creation;
+pub use creation::*;
 #[path = "world/details.rs"]
 mod details;
 pub use details::*;
@@ -1002,6 +1005,16 @@ impl WorldType {
     pub fn is_none(&self) -> bool {
         self.0.is_empty()
     }
+
+    /// Why a note cannot keep this type: the check of the saved format.
+    pub fn problem(&self) -> Option<String> {
+        (!self.is_none() && !splat::content::formats::type_word(self.as_str())).then(|| {
+            format!(
+                "“{}” cannot be a type. Start with a letter. Use at most 40 letters, numbers, spaces, - or _.",
+                self.as_str()
+            )
+        })
+    }
 }
 
 pub fn type_group(kind: &WorldType) -> String {
@@ -1504,9 +1517,9 @@ pub fn entry_path_problem(index: &ContentIndex, relative: &str) -> Option<String
     if let Some(problem) = invalid_entry_path(relative, campaign, &folder) {
         return Some(problem);
     }
-    index
-        .campaign_file(campaign.id, relative)
-        .map(|_| format!("{relative}{TAKEN_ENTRY_NAME}"))
+    let unread = index.broken_world.iter().any(|(path, _)| path == relative);
+    (unread || index.campaign_file(campaign.id, relative).is_some())
+        .then(|| format!("{relative}{TAKEN_ENTRY_NAME}"))
 }
 
 pub fn npc_destination(index: Option<&ContentIndex>, name: &str) -> Result<String, String> {
@@ -1514,11 +1527,15 @@ pub fn npc_destination(index: Option<&ContentIndex>, name: &str) -> Result<Strin
         return Err(EMPTY_ENTRY_NAME.to_owned());
     }
     let index = index.ok_or_else(|| "The campaign’s notes are still loading.".to_owned())?;
-    let relative = new_entry_path(Some(index), name, &WorldType::NPC);
-    match entry_path_problem(index, &relative) {
-        Some(reason) => Err(reason),
-        None => Ok(relative),
-    }
+    destination(index, name, &WorldType::NPC)
+}
+
+/// The file of a new note, or why there can be none.
+pub fn destination(index: &ContentIndex, name: &str, kind: &WorldType) -> Result<String, String> {
+    let relative = new_entry_path(Some(index), name, kind);
+    let problem = kind.problem();
+    let problem = problem.or_else(|| entry_path_problem(index, &relative));
+    problem.map_or(Ok(relative), Err)
 }
 
 pub fn planned_entry(
@@ -1530,6 +1547,9 @@ pub fn planned_entry(
     let name = name.trim();
     if name.is_empty() {
         return Err(EMPTY_ENTRY_NAME.to_owned());
+    }
+    if let Some(problem) = kind.problem() {
+        return Err(problem);
     }
     let relative = new_entry_path(index, name, kind);
     let folder =
@@ -1771,64 +1791,6 @@ fn picked_link(index: &ContentIndex, at: usize, multiple: bool) -> Value {
         link
     } else {
         entry.id.to_string().into()
-    }
-}
-
-fn new_note_link(index: &ContentIndex, name: &str, relative: &str) -> Result<String, String> {
-    let name = name.trim();
-    let stem = sessions::file_safe(name);
-    let taken =
-        index.has_file_named(&stem) || !matches!(index.resolve_link(name, None), Go::Missing(_));
-    if stem == name && !taken && !name.contains(['#', '|', '[', ']', '^']) {
-        return Ok(format!("[[{name}]]"));
-    }
-    let path = relative.trim_end_matches(".md");
-    if path.contains(['#', '|', '[', ']', '^']) {
-        return Err(format!(
-            "A link cannot name {relative}, because its path has #, |, [, ] or ^. Nothing was made."
-        ));
-    }
-    let shown: String = name
-        .chars()
-        .filter(|c| !matches!(c, '|' | '[' | ']'))
-        .collect();
-    Ok(format!("[[{path}|{shown}]]"))
-}
-
-struct PlannedNote {
-    relative: String,
-    name: String,
-    kind: WorldType,
-    place: Option<Value>,
-}
-
-impl PlannedNote {
-    fn of(
-        campaign: &Campaign,
-        index: &ContentIndex,
-        name: &str,
-        kind: &WorldType,
-        place: Option<Value>,
-    ) -> Result<(Value, Self), String> {
-        let relative = planned_entry(campaign, Some(index), name, kind)?;
-        let link = new_note_link(index, name, &relative)?.into();
-        let (name, kind) = (name.to_owned(), kind.clone());
-        Ok((
-            link,
-            Self {
-                relative,
-                name,
-                kind,
-                place,
-            },
-        ))
-    }
-
-    fn make(self, texts: &texts::Texts, campaign: &Campaign) -> Result<MadeNote, String> {
-        let place = self.place.map(|place| ("in", place));
-        let made = create_at(campaign, self.relative, place, &self.name, &self.kind, "")?;
-        texts.file_written(&campaign.path.join(&made.relative));
-        Ok(made)
     }
 }
 

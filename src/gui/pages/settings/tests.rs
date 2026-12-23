@@ -73,8 +73,9 @@ fn switcher_and_folder_locks_name_the_available_exit() {
     let manifest = other.path.join("Campaign.md");
     let words = std::fs::read_to_string(&manifest).unwrap();
     std::fs::write(&manifest, words.replace(&other.name, "Renamed outside")).unwrap();
-    shell.reload_from_disk();
+    let answer = shell.reload_from_disk();
     let held = format!("Splat did not read the list of campaigns. {reason} Then reload again.");
+    assert_eq!(answer, held);
     shell.accessible("Status", &held);
     let name_and_link = |shell: &mut Shell| {
         let other = shell.read_app(|app| app.campaigns.all()[1].clone());
@@ -89,7 +90,7 @@ fn switcher_and_folder_locks_name_the_available_exit() {
         cx.notify();
     });
     let free = "Splat did not read the list of campaigns. Reload again.";
-    shell.settle();
+    assert_eq!(shell.reload_line(), free, "the fight holds nothing now");
     shell.accessible("Status", free);
     let waits = name_and_link(&mut shell).1;
     assert_eq!(waits, link, "the link waits for the press");

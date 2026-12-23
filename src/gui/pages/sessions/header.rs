@@ -101,10 +101,8 @@ pub(super) fn render(
     let form = sessions.gv_form_heading();
     let editing = !templates && sessions.gv_editing_details();
     let locked = sessions.gv_locked();
-    let browsing = !templates
-        && !folder_missing
-        && (form.is_none() || editing)
-        && !sessions.gv_notes().is_empty();
+    let browsing =
+        !templates && !folder_missing && (form.is_none() || editing) && !super::none_yet(sessions);
     let selected = sessions.gv_selected_note();
     let selected = selected.map(|note| (note.id, note.label()));
     let id = selected.as_ref().map(|(id, _)| *id);
@@ -162,7 +160,7 @@ pub(super) fn render(
         return kit::page_header("Templates", context, actions).into_any_element();
     }
     if let Some(id) = id.filter(|_| can_play) {
-        actions.extend(planner::play_controls(root, id, compact, window, cx));
+        actions.extend(planner::play_controls(root, id, compact, cx));
     }
     actions.extend(record);
     let editable = id.filter(|_| browsing);

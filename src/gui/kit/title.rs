@@ -344,12 +344,17 @@ pub fn header(heading: Div, actions: Vec<Action>) -> Div {
         .gap_y(XS)
         .child(heading);
     if !actions.is_empty() {
-        let actions = actions.into_iter().map(|action| action.0);
-        let group = wrapping_row().flex_none().max_w_full();
-        let group = group.gap(px(design::ACTION_GAP)).children(actions);
-        row = row.gap_x(L).child(group);
+        row = row.gap_x(L).child(action_group(actions));
     }
     ruled(row)
+}
+
+pub fn action_group(actions: Vec<Action>) -> Div {
+    wrapping_row()
+        .flex_none()
+        .max_w_full()
+        .gap(px(design::ACTION_GAP))
+        .children(actions.into_iter().map(|action| action.0))
 }
 
 pub fn page_header(

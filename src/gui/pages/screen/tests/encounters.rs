@@ -167,6 +167,285 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
     shell.expect_unclipped(in_table(TILE, "Open Session"));
 }
 
+/// From where the DM can start a fight on the DM screen: three acts of the tile, the bar, its menu
+/// and a reader in Lookup.
+const WAYS: [&str; 6] = ["Continue", "Start", "Resume", "bar", "menu", "Lookup"];
+
+fn fight_by(shell: &mut Shell, way: &str) {
+    match way {
+        "bar" => shell.click("id:play-resume"),
+        "menu" => {
+            shell.click("More actions for this session");
+            let resume = shell.target_starting("Resume fight · ");
+            shell.click(&*resume);
+        }
+        "Lookup" => {
+            let wolf = crate::fixtures::module_entry_id("cinder_wolf");
+            shell.update_and_notify(|root| root.app.lookup.open_id(wolf));
+            shell.settle();
+            shell.click("Start a fight with Cinder Wolf");
+        }
+        act => {
+            let press = shell.target_starting(&format!("{act} fight for "));
+            shell.click(&*press);
+        }
+    }
+}
+
+/// Only the fight of the plan is paused, so the bar resumes it.
+fn one_paused(shell: &mut Shell) {
+    shell.update_and_notify(|root| {
+        let runs = root.app.encounters.saved_runs();
+        let mut runs = runs.iter();
+        let other = runs.find(|run| run.encounter == crate::fixtures::RUN_ARENA);
+        fs::remove_file(&other.unwrap().path).unwrap();
+        read_runs(root);
+    });
+}
+
+fn read_runs(root: &mut SplatRoot) {
+    let campaign = root.app.campaigns.active_campaign().unwrap();
+    let modules = root.app.campaigns.modules().to_vec();
+    root.app.encounters.refresh_now(&campaign, &modules);
+}
+
+fn pause(shell: &mut Shell) {
+    shell.update_and_notify(|root| {
+        let campaign = root.app.campaigns.active_campaign().unwrap();
+        root.app.close_shown_run(&campaign);
+    });
+    shell.click("DM screen");
+}
+
+/// The table of a fight that starts on the DM screen: from where, by the state of play. The
+/// session of the screen goes in play with it, at the section of the screen. When one of the two
+/// cannot start, neither does, and the footer says why.
+#[test]
+fn a_fight_from_the_screen_takes_its_session_in_play() {
+    const NAME: &str = "screen-fight-plays";
+    let started = "Play of “Session 1: Ash on the Road” started.";
+    let earlier = "Play this session to write here.";
+    let now = |shell: &mut Shell| (shell.page(), shell.explicit_play());
+    for (at, way) in WAYS.into_iter().enumerate() {
+        let name = format!("{NAME}-{at}");
+        let mut shell = tonight(&name, SIZES[usize::from(way != "menu")]);
+        change_note_outside(&mut shell, |_, file| {
+            file.replacen(
+                "## What happened\n",
+                "## What happened\n\nThe ropes were cut.\n",
+                1,
+            )
+        });
+        one_paused(&mut shell);
+        let session = shell.selected_session();
+        let path = session_file(&mut shell);
+        // Session 1 waits after a restart, and a sync brought a newer one.
+        let (newer, other) = synced_session(&mut shell);
+        let mut shell = shell.reopen(&name);
+        let look = |shell: &mut Shell| {
+            shell.update_and_notify(|root| root.app.sessions.open(newer));
+            shell.click("DM screen");
+        };
+        look(&mut shell);
+        shell.expect_contains("The ropes were cut.");
+        let (away, twin) = (path.with_extension("away"), path.with_file_name("Twin.md"));
+        let gone = "Splat cannot find this note.";
+        if at == 0 {
+            // The tiles have read the file that goes, and the Session page has the other note.
+            fs::rename(&path, &away).unwrap();
+            shell.refresh_sessions();
+            shell.expect_painted("The session note is missing", "the tiles");
+            shell.expect_absent("The ropes were cut.", "a file that is gone has no words");
+            shell.expect_no_target("Open note", "no words, no way to them");
+            shell.click("id:play-repair");
+            let shown = (shell.page(), shell.selected_session());
+            assert_eq!(shown, (Page::Sessions, session), "not the other note");
+            shell.expect_contains(gone);
+            shell.capture("screen-fight-plays__04-open-session__1920x1080");
+            fs::rename(&away, &path).unwrap();
+            shell.refresh_sessions();
+        }
+
+        // Splat reads no session file while a form is open: the press finds what a sync did.
+        shell.click_through(&["Session", "New session"]);
+        shell.type_in("Session title", "The mill");
+        shell.click("DM screen");
+        let refuses = |shell: &mut Shell, why: &str| {
+            let waits = play_places(shell);
+            assert!(waits[0].is_none() && waits[1].is_some());
+            fight_by(shell, way);
+            assert_eq!(shell.page(), Page::Screen, "{way}: {why}");
+            assert_eq!(play_places(shell), waits, "{way}: {why}");
+            assert!(
+                !shell.read_app(|app| app.encounters.has_run()),
+                "{way}: {why}"
+            );
+            let says = footer_words(shell);
+            assert!(says.contains(why), "{way}: {says}");
+            let form = shell.read_app(|app| app.sessions.gv_form_open());
+            assert!(form, "{way}: {why}");
+        };
+        fs::rename(&path, &away).unwrap();
+        refuses(&mut shell, &format!("The fight did not start. {gone}"));
+        shell.expect_painted(gone, "the bar says why too");
+        shell.expect_tile_text(TILE, "The session note is missing", "and the tile");
+        if way == "Resume" {
+            shell.capture("screen-fight-plays__02-missing__1920x1080");
+        }
+        fs::rename(&away, &path).unwrap();
+        shell.refresh_sessions();
+        shell.expect_contains("The ropes were cut.");
+        fs::copy(&path, &twin).unwrap();
+        refuses(&mut shell, "Two files claim this session");
+        if way == "Resume" {
+            shell.capture("screen-fight-plays__03-two-files__1920x1080");
+        }
+        fs::remove_file(&twin).unwrap();
+        shell.refresh_sessions();
+        if ["Resume", "bar", "menu"].contains(&way) {
+            let run = shell.read_app(|app| app.encounters.paused_run().unwrap().path.clone());
+            let bytes = fs::read(&run).unwrap();
+            fs::remove_file(&run).unwrap();
+            refuses(&mut shell, "Splat cannot find");
+            fs::write(&run, bytes).unwrap();
+            shell.update_and_notify(read_runs);
+        }
+
+        // The other session is open in Prep, and the DM looks at a later section of this one.
+        look(&mut shell);
+        shell.click_through(&["id:play-current", "Open threads"]);
+        shell.press("alt-5 enter");
+        assert!(footer_words(&mut shell).contains(earlier));
+        fight_by(&mut shell, way);
+        assert_eq!(now(&mut shell), (Page::Run, session), "{way}");
+        shell.expect_words(started);
+        if way == "Lookup" {
+            shell.capture("screen-fight-plays__01-run__1920x1080");
+        }
+        let place = shell.read_app(|app| app.sessions.live_place()?.section.clone());
+        let place = place.map(|section| section.words);
+        assert_eq!(
+            place.as_deref(),
+            Some("Open threads"),
+            "{way}: saved at once"
+        );
+        shell.update_and_notify(|root| {
+            let run = root.app.encounters.run_mut().unwrap();
+            if matches!(run.state().phase, crate::encounter_run::Phase::Setup) {
+                begin(run);
+            }
+        });
+        let owner = shell.read_app(|app| {
+            let run = app.encounters.run().unwrap().id();
+            app.timeline.run_session(run)
+        });
+        assert_eq!(owner, session, "{way}: the session of the fight");
+        shell.click("DM screen");
+        shell.expect_absent(started, "the line ends with the page");
+        shell.expect_absent(earlier, "and the refusal before it");
+        shell.expect_bounds("Current scene · Open threads", "the look before play stays");
+        if ["bar", "menu", "Lookup"].contains(&way) {
+            pause(&mut shell);
+            fight_by(&mut shell, way);
+            assert_eq!(now(&mut shell), (Page::Run, session), "{way} in play");
+            shell.expect_absent(started, "play goes on");
+        }
+        if at == 0 {
+            // In play there is no offer to resume, and the page still names the session.
+            shell.click("Session");
+            shell.update_and_notify(|root| root.app.sessions.open(newer));
+            fs::rename(&path, &away).unwrap();
+            for only in [false, true] {
+                if only {
+                    fs::remove_file(&other).unwrap();
+                }
+                shell.refresh_sessions();
+                shell.click("DM screen");
+                click_in(&mut shell, TILE, "Open Session");
+                let shown = (shell.page(), shell.selected_session());
+                assert_eq!(shown, (Page::Sessions, session), "in play too");
+                let lost = "Splat cannot find the note of “Session 1: Ash on the Road”.";
+                shell.expect_contains(lost);
+                shell.expect_unclipped("New session");
+                shell.capture(match only {
+                    false => "screen-fight-plays__05-in-play__1920x1080",
+                    true => "screen-fight-plays__06-only-session__1920x1080",
+                });
+            }
+        }
+    }
+
+    let mut shell = Shell::sized(NAME, Seed::Groups, SIZES[1].0, SIZES[1].1);
+    one_paused(&mut shell);
+    shell.click("DM screen");
+    for way in ["bar", "Lookup"] {
+        fight_by(&mut shell, way);
+        assert_eq!(now(&mut shell), (Page::Run, None), "{way} with no session");
+        shell.expect_absent("Play of “", "no play starts");
+        pause(&mut shell);
+    }
+}
+
+/// Continue fight asks the Timeline. While the Timeline cannot answer, the fight stays ended and
+/// no play starts.
+#[test]
+fn a_fight_that_stays_ended_starts_no_play() {
+    let mut shell = tonight("screen-fight-ended", SIZES[1]);
+    let session = shell.selected_session();
+    fight_by(&mut shell, "Continue");
+    let fight = shell.update(|root, _, _| {
+        let run = root.app.encounters.run_mut().unwrap();
+        while run.state().round < 2 {
+            run.next_turn();
+        }
+        run.apply(Command::End("Party won".into())).unwrap();
+        run.id()
+    });
+    pause(&mut shell);
+    shell.click_through(&["End play", "DM screen"]);
+    let file = shell.read_app(|app| app.timeline.path().unwrap().to_owned());
+    let text = fs::read_to_string(&file).unwrap();
+    shell.update_app(|app| {
+        let id = app.timeline.events()[0].id.clone();
+        let words = "The cult fled.";
+        app.timeline
+            .edit_event(&id, |event| event.notes = words.into());
+    });
+    fs::write(&file, format!("{text}\nA line of another app.\n")).unwrap();
+    let why = "Settle it on the Timeline page";
+    for when in ["the press finds the change", "the tile knows it"] {
+        shell.click_through(&["Session", "DM screen"]);
+        shell.expect_absent(why, "no answer from before");
+        if when == "the tile knows it" {
+            let press = shell.target_starting("Continue fight for ");
+            let at = shell.expect_unclipped(&*press).center();
+            shell.hint_at(at, why);
+        }
+        fight_by(&mut shell, "Continue");
+        assert_eq!(shell.page(), Page::Screen, "{when}");
+        assert!(!shell.read_app(|app| app.encounters.has_run()), "{when}");
+        assert_eq!(play_places(&mut shell), [None, None], "{when}");
+        let says = footer_words(&mut shell);
+        assert!(says.contains(why), "{when}: {says}");
+    }
+    shell.capture("screen-fight-ended__01-timeline__1920x1080");
+    shell.click_through(&["Session", "Resume play"]);
+    assert_eq!(shell.explicit_play(), session, "End play keeps its Undo");
+    shell.click_through(&["End play", "DM screen"]);
+
+    shell.update_app(|app| app.timeline.reload());
+    fight_by(&mut shell, "Continue");
+    assert_eq!((shell.page(), shell.explicit_play()), (Page::Run, session));
+    let state =
+        |shell: &mut Shell| shell.read_run(|run| (run.id(), run.ended(), run.state().round));
+    let on = (fight, false, 2);
+    assert_eq!(state(&mut shell), on, "the same fight goes on in its round");
+    shell.click_through(&["End fight…", "id:run-end-confirm"]);
+    assert_eq!(state(&mut shell), (fight, true, 2));
+    shell.click("Undo: end fight");
+    assert_eq!(state(&mut shell), on, "End has its own Undo");
+}
+
 #[test]
 fn a_group_joins_the_open_fight_and_the_keyboard_keeps_its_line() {
     let mut shell = tonight("screen-group-joins", SIZES[0]);
