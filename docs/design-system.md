@@ -3296,9 +3296,8 @@ most 40% of its height. Earlier additions fold together.
 else to the open details form, else to the note. A built-in template is read-only until **Customize** copies it into the campaign. A
 changed built-in offers **Go back to built-in** in place of **Delete**; both have an Undo. **New template** asks
 for a name, shows the file's path, and starts with the title line only. A template shows its placeholders as
-written. The **Insert** menu puts one at the caret: `{{title}}`, `{{date}}`, `{{date:YYYY-MM-DD}}` or `{{time}}`.
-Only sessions also fill `{{number}}` and `{{campaign}}`. One line above the editor says which new notes start from
-the template. A template that cannot be read names its file and offers **Try again**; it still takes the place
+written: `{{title}}`, `{{date}}`, `{{date:YYYY-MM-DD}}` and `{{time}}`. Only sessions also fill `{{number}}` and
+`{{campaign}}`. A template that cannot be read names its file and offers **Try again**; it still takes the place
 of its built-in.
 
 ### Links in a note

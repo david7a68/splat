@@ -231,25 +231,6 @@ fn template_editor(
             toggle.focus(window, cx);
             toggle.toggle_source(window, cx);
         });
-    let mut insert = kit::MenuButton::new(
-        "template-insert",
-        kit::Button::quiet("template-insert-button", "Insert"),
-    )
-    .heading("Splat fills these in the new note");
-    let only_session = !crate::sessions::world_template(&name);
-    for (label, words, filled) in [
-        ("Title", "{{title}}", true),
-        ("Session number", "{{number}}", only_session),
-        ("Date", "{{date}}", true),
-        ("Date, year first", "{{date:YYYY-MM-DD}}", true),
-        ("Time", "{{time}}", true),
-        ("Campaign name", "{{campaign}}", only_session),
-    ] {
-        let note = handle.clone();
-        let item = kit::MenuItem::new(label).detail(words);
-        let item = item.on_click(move |_, window, cx| note.insert(words, window, cx));
-        insert = if filled { insert.item(item) } else { insert };
-    }
     let delete = kit::Button::quiet("template-delete", delete_word(&name)).on_click(kit::clicked(
         cx,
         move |root| {
@@ -257,8 +238,7 @@ fn template_editor(
             root.app.sessions.gv_delete_template(&name, seen)
         },
     ));
-    let line = line.flex_wrap().child(status);
-    let line = line.child(insert).child(source).child(delete);
+    let line = line.flex_wrap().child(status).child(source).child(delete);
     let (edited, stepped) = (path.clone(), path.clone());
     let (on_edit, on_step) = (cx.weak_entity(), cx.weak_entity());
     let host = crate::gui::links::Host::Template(path.clone());

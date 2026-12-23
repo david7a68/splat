@@ -1124,13 +1124,6 @@ fn a_template_conflict_is_its_own() {
     shell.type_text("Go on. ");
     let words = |app: &crate::Splat| app.sessions.editor_draft(true).unwrap().body.to_string();
     assert!(shell.read_app(words).contains("Go on. "));
-    let before = shell.read_app(words);
-    shell.click("id:template-insert-button");
-    shell.capture("session-notes__30-template-insert__1200x800");
-    shell.click("Session number");
-    shell.type_text("!");
-    let after = shell.read_app(words);
-    assert!(after.contains("Go on. {{number}}!"), "{before:?} {after:?}");
     shell.click("Notes changed");
     let note = note_words(&mut shell);
     shell.click("Copy my draft");
