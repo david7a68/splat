@@ -361,32 +361,41 @@ impl Run {
         let label = format!("D&D Beyond values for {who}");
         self.state.last_change = Some(label.clone());
         let step = Step::between(before, self.state.clone());
-        self.undone.clear();
-        // The DM's answer to a conflict is what the action waits for.
-        let waiting = self.waiting.take();
-        self.push_step(Step { label, ..step });
-        self.waiting = waiting;
+        self.push_step(label, step);
         self.dock.offer = None;
     }
 
-    /// End the steps that touched these rows. A step ends as a whole, and so does an older one
-    /// on another part of it: its rows, or the turns and their order.
-    pub(super) fn end_steps(&mut self, mut rows: BTreeSet<usize>) -> usize {
-        self.undone.clear();
-        let (mut ended, mut turns, mut phase) = (Vec::new(), false, false);
+    /// Follow dependencies in the order of each key. Undo loses earlier steps on
+    /// the same rows or turns. Redo loses later steps that needed a removed step.
+    pub(super) fn end_steps(&mut self, rows: BTreeSet<usize>) -> usize {
+        let mut undone = self.steps.split_off(self.step_count());
         self.steps.reverse();
-        self.steps.retain(|step| {
-            let own = step.rows.keys().any(|row| rows.contains(row));
-            let ends = phase || own || turns && step.turns();
-            if ends {
-                rows.extend(step.rows.keys());
-                turns |= step.turns();
-                phase |= step.rest[0].phase != step.rest[1].phase;
-                ended.insert(0, step.label.clone());
-            }
-            !ends
-        });
+        let mut ended = Vec::new();
+        for steps in [&mut self.steps, &mut undone] {
+            let (mut rows, mut turns, mut phase) = (rows.clone(), false, false);
+            let mut missing_lines = 0;
+            steps.retain_mut(|step| {
+                if !step.live() {
+                    return false;
+                }
+                let own = step.rows.keys().any(|row| rows.contains(row));
+                if phase || own || turns && step.turns() {
+                    rows.extend(step.rows.keys());
+                    turns |= step.turns();
+                    phase |= step.rest[0].phase != step.rest[1].phase;
+                    if step.applied() {
+                        ended.insert(0, step.words.clone());
+                    } else {
+                        missing_lines += step.log.1.len();
+                    }
+                    return false;
+                }
+                step.log.0 -= missing_lines;
+                true
+            });
+        }
         self.steps.reverse();
+        self.steps.extend(undone);
         if !ended.is_empty() {
             let line = format!("Sheet update removed Undo steps: {}.", ended.join("; "));
             self.state.log.push(line);

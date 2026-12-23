@@ -338,9 +338,6 @@ fn a_change_belongs_to_its_campaign_and_the_last_one_has_the_undo() {
     (desk.reader).follow_index(Some(&other), Some(&index), false);
     assert_eq!(desk.undo().unwrap_err(), "No Undo.");
     assert_eq!((copy.read(HOB), desk.read(HOB)), (written.clone(), written));
-    desk.load();
-    desk.undo().unwrap();
-    assert_eq!(desk.read(HOB), first, "its campaign has the Undo again");
 }
 
 #[test]
@@ -865,6 +862,64 @@ fn a_file_goes_only_as_the_dm_saw_it_and_comes_back_whole() {
     }
     desk.undo_file().unwrap();
     assert_eq!(desk.read(HOB), raw);
+}
+
+#[test]
+fn canvas_writes_keep_the_source_of_untouched_items() {
+    const MAP: &str = "Canvases/Map.canvas";
+    let plugin = r#"{ "depth" : 1.00, "name" : "\u0074ide" }"#;
+    let a = r#"{ "id":"a", "type":"file", "file":"Bank.md","x":1,"y":0,"width":90,"height":80,"plugin":PLUGIN }"#.replace("PLUGIN", plugin);
+    let b = r#"{ "id":"b", "type":"file", "file":"NPCs\/Hob.md","x":1,"y":0,"width":90,"height":80,"plugin":PLUGIN }"#.replace("PLUGIN", plugin);
+    let text =
+        r#"{ "id":"t","type":"text","text":"\u0054ide","x":0,"y":1,"width":90,"height":60 }"#;
+    let arrow = r#"{ "id":"ab","fromNode":"a","toNode":"b","label":"\u0054ide","plugin":PLUGIN }"#
+        .replace("PLUGIN", plugin);
+    let original = format!(r#"{{"nodes":[{a},{b},{text}],"edges":[{arrow}],"extra":{plugin}}}"#);
+    for (act, keep_a, keep_b) in [
+        ("move", false, true),
+        ("new note", true, true),
+        ("new arrow", true, true),
+        ("remove", true, true),
+        ("remove and rename", false, false),
+        ("reconnect", false, true),
+        ("rename", true, false),
+    ] {
+        let mut desk = Desk::hob(&[(MAP, &original)]);
+        let mut board = crate::canvas::Board::open(desk.dir.path(), "Map").unwrap();
+        match act {
+            "move" => board.move_card("a", 200, 300).unwrap(),
+            "new note" => {
+                board.add("Quay.md", None, 0, 1, 90, 80).unwrap();
+            }
+            "new arrow" => board.connect("b", "a", "New").unwrap(),
+            "reconnect" => board.reconnect("a", "Quay.md", None).unwrap(),
+            "rename" => desk.rename(HOB, "Rook", true).unwrap(),
+            _ => {
+                board.remove_card("a").unwrap();
+                let undo = board.wrote.take().unwrap().act;
+                if act == "remove and rename" {
+                    desk.rename(HOB, "Rook", true).unwrap();
+                    let before = desk.read(MAP);
+                    assert!(
+                        undo.undo().is_err() && desk.read(MAP) == before,
+                        "a World rename stops file Undo"
+                    );
+                } else {
+                    undo.undo().unwrap();
+                }
+            }
+        }
+        let saved = desk.read(MAP);
+        let removed = act == "remove and rename";
+        assert!(
+            saved.contains(text)
+                && saved.contains(&arrow) != removed
+                && saved.contains(&a) == keep_a
+                && saved.contains(&b) == keep_b
+                && saved.matches(plugin).count() == if removed { 2 } else { 4 },
+            "each untouched item keeps its source after {act}: {saved}"
+        );
+    }
 }
 
 #[test]

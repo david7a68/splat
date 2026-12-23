@@ -99,12 +99,11 @@ creatures in one fight) is exempt, and needs no test for it.
 - **No earlier version is a reference.** Splat was once drawn with another UI library. That is history, not
   a bar. Say what a missing feature is by what the DM needs, and write no name, comment, test or doc that
   points at the earlier app.
-- **Undo.** In a text field, Ctrl+Z and Ctrl+Shift+Z step through that field's own edits while it is open;
-  a write by the app into the field ends that history. An action on an object (delete, move, apply,
-  discard) leaves a result with Undo: one per object, for its last action, until the next action on it, a
-  change of it, or the end of the session. Undo puts back the object's exact words, and refuses with its
-  reason when the object changed since. A change to another object in the same file (another event in
-  `Timeline.md`) leaves it. An action that has no Undo asks before it acts.
+- **Undo.** Ctrl+Z takes back the latest action across pages. Ctrl+Shift+Z puts it back. A focused text field
+  and a running fight keep their own histories. If the page or panel is hidden, name the change before
+  acting on a second press. An Undo button takes back the named action. Preserve unrelated changes and
+  the DM’s exact words. Refuse with a reason when that is unsafe. The history ends when the campaign
+  changes or closes. Ask first for an action that has no Undo.
 
 ## Saved formats
 
@@ -154,10 +153,11 @@ Apply the rules below to the code and checks your trace reaches.
   acts differently. Use each capture name once, so no capture overwrites another.
   Use [the capture review tool](docs/development.md#review-captures-together) for labeled sheets,
   clipping reports and changed regions. Use `shell.expect_unclipped(name)` to check a whole control.
-- **A proof must be able to fail.** Break the code once and see each new check go red; say so in the PR. Do the
-  same for an existing check when you edit its setup. A check that also passes on the old code proves nothing.
-  Watch for a filtered assertion that passes on an empty match, an assertion that reads state before
-  `settle()` lets the change land, and a fixture changed so that a check passes.
+- **A test must be able to fail.** For a bug fix, run the new and changed tests once on the old product code.
+  At least one must fail, at an assertion about the bug; name it in the PR. Plant no other faults. Read each
+  new check, and each one whose setup you edited, and ask which fault would leave it green. Watch for a
+  filtered assertion that passes on an empty match, an assertion that reads state before `settle()` lets the
+  change land, and a fixture changed so that a check passes.
 - **Extend a test before you add one.** When an existing test has the same setup, add the case or the
   assertion there.
 - **A gate gets weaker only on purpose.** Delete or loosen an assertion, add `#[ignore]`, or move a check to

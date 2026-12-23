@@ -49,7 +49,7 @@ pub(super) fn render(
     root.app
         .sessions
         .gv_init_panel(triple || width >= reader * 2. + theme::PANEL_MIN_WIDTH / 2.);
-    let (panel, shown) = root.app.sessions.gv_left_panel();
+    let (panel, shown) = super::beside_draft(&root.app.sessions);
     let expanded = root.app.sessions.agenda_open();
     let narrow = width < theme::PANEL_MIN_WIDTH * 2. + S + L;
     let temporary_list = shown && panel == Panel::List && narrow;
@@ -72,9 +72,9 @@ pub(super) fn render(
     let aside = shown && !stacked;
     let offset = if aside { left_width + L } else { px(0.) };
     let available = width - offset;
-    let spare = (available - LIST_MEASURE - L).min(LIST_MEASURE);
+    let spare = available - LIST_MEASURE - L;
     let beside = expanded && !paired && !canvas && spare >= READER_MEASURE;
-    let start = offset + if beside { spare + L } else { px(0.) };
+    let start = offset + if beside { READER_MEASURE + L } else { px(0.) };
     let edge = width - start;
     let last = with_plan(root, |sessions, _, book, plan| {
         sessions.gv_last_time(book, plan)
@@ -86,8 +86,8 @@ pub(super) fn render(
             sessions.gv_plan_count(book, plan, index.as_deref())
         })
         .unwrap_or_default();
-        kit::FoldHeading::new("draft-events", "Plan", expanded)
-            .child(kit::text::group_label("Plan", count))
+        kit::FoldHeading::new("draft-events", "Events", expanded)
+            .child(kit::text::group_label("Events", count))
             .on_toggle(cx.listener(move |root, _, _, cx| {
                 if temporary_list && !expanded {
                     root.app.sessions.gv_hide_panel();
@@ -112,7 +112,7 @@ pub(super) fn render(
         .child(super::form::metadata(root, date, cx));
     let top = kit::v_flex().flex_none().w_full().child(toolbar);
     let content_width = if stacked { edge } else { left_width - S };
-    let plan_width = if beside { spare } else { edge };
+    let plan_width = if beside { READER_MEASURE } else { edge };
     let columns = super::Columns {
         first: if aside { content_width } else { plan_width },
         draft: start..width,
@@ -148,7 +148,7 @@ pub(super) fn render(
     if beside {
         body = body.child(
             kit::v_flex()
-                .w(spare)
+                .w(READER_MEASURE)
                 .flex_none()
                 .h_full()
                 .relative()
@@ -182,9 +182,8 @@ pub(super) fn render(
         .child(draft)
         .note_column();
     let body = body.child(draft);
-    let scope = kit::UndoScope::new("session");
-    let footer = messages(root, &scope, window, cx);
-    let pane = kit::Pane::editor("session", &scope, top.pb(S), body).messages(footer);
+    let footer = messages(root, window, cx);
+    let pane = kit::Pane::editor("session", top.pb(S), body).messages(footer);
     (pane.into_any_element(), columns)
 }
 
@@ -224,12 +223,7 @@ fn source_word(editor: &kit::NoteHandle, cx: &gpui::App) -> &'static str {
     }
 }
 
-fn messages(
-    root: &mut SplatRoot,
-    scope: &kit::UndoScope,
-    window: &Window,
-    cx: &mut Context<SplatRoot>,
-) -> Vec<AnyElement> {
+fn messages(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
     let group_open = root.app.encounters.group_open_in_plan();
     let sessions = &mut root.app.sessions;
     let recording = kit::menu::is_open(&RECORD_POPUP.into(), window, cx);
@@ -255,14 +249,13 @@ fn messages(
     let plan = sessions.agenda_open();
     let mut rows = Vec::new();
     if !plan || sessions.gv_editing_group_here(group_open) {
-        rows = super::acts(root, "session-acts", scope, cx);
+        rows = super::acts(root, "session-acts", cx);
     }
     let standing = dated.into_iter().chain(elsewhere);
     rows.extend(standing.map(IntoElement::into_any_element));
     let act = root.app.sessions.event_act.filter(|_| !plan);
     rows.extend(timeline::acts(
         "session-timeline-acts",
-        scope,
         act.and_then(|id| root.app.timeline.act(id)),
         cx,
     ));
@@ -626,10 +619,9 @@ fn gone(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         .children(status);
     let has_draft = root.app.sessions.gv_has_draft();
     let editor = has_draft.then(|| super::note::render(root, NoteView::Page, window, cx).0);
-    let scope = kit::UndoScope::new("session-gone");
-    let footer = super::acts(root, "session-gone-acts", &scope, cx);
+    let footer = super::acts(root, "session-gone-acts", cx);
     let header = kit::h_flex().min_h(Density::Scan.control()).child(title);
     let body = div().size_full().children(editor);
-    let pane = kit::Pane::editor("session-gone", &scope, header, body);
+    let pane = kit::Pane::editor("session-gone", header, body);
     pane.messages(footer).into_any_element()
 }

@@ -47,8 +47,6 @@ pub(super) fn render(
     let fight = matches!(panel, Panel::Log | Panel::Encounter | Panel::Groups);
     let index = match panel {
         Panel::Reference => run.panel_row(),
-        Panel::Conditions => run.key_row(),
-        Panel::Record => run.page.record.unwrap_or(run.page.selected),
         _ => run.page.selected,
     };
     let Some(p) = run.rows().get(index) else {
@@ -84,15 +82,7 @@ pub(super) fn render(
             }
             top = top.child(action_status(run, actions, cx));
         }
-        let other = index != run.page.selected;
         top = match panel {
-            Panel::Record if other => {
-                top.child(heading(panel, format!("Correct {}", p.shown_name()), cx))
-            }
-            Panel::Conditions if other => {
-                let words = format!("Conditions for {}", p.shown_name());
-                top.child(kit::text(Type::Heading, colors().text, words))
-            }
             Panel::Reference | Panel::Conditions => top,
             _ => top.child(heading(panel, fight_title(panel).to_owned(), cx)),
         };
@@ -145,7 +135,7 @@ pub(super) fn render(
             super::footer::notes("run-reference-footer", run.snapshot_note(index), cx)
         }
         Panel::Record => sync_editor::result(sync_editor::Host::Run(index), sync, cx),
-        Panel::Groups => super::added(root, "run-arrivals-footer", "run", &super::page_scope(), cx),
+        Panel::Groups => super::added(root, "run-arrivals-footer", "run", cx),
         _ => Vec::new(),
     };
     let row = if fight {
@@ -353,11 +343,7 @@ fn linked_sheet(
         max_hp: p.max_hp,
         temporary_hp: p.temporary_hp,
         conditions: p.conditions.clone(),
-        death_saves: splat::character::DeathSaves {
-            successes: u64::from(p.successes),
-            failures: u64::from(p.failures),
-        },
-        death_saves_shown: p.shows_death_saves(),
+        death_saves: (!p.shows_death_saves()).then(|| (p.successes.into(), p.failures.into())),
     };
     let known = || kit::Status::of(&crate::party::connection(run.connected));
     let state = run.row_sync_word(index);
@@ -725,7 +711,7 @@ fn log_line(line: &str) -> gpui::Div {
 }
 
 pub(super) fn prep(
-    root: &SplatRoot,
+    _root: &SplatRoot,
     run: &Run,
     scroll: &gpui::ScrollHandle,
     cx: &mut Context<SplatRoot>,
@@ -734,12 +720,6 @@ pub(super) fn prep(
     let source = run.source;
     let edit = kit::Button::quiet("run-edit-encounter", "Open in Encounters")
         .hint("Edit the encounter. Press Alt+Left to return to the fight.")
-        .blocked(
-            root.app
-                .encounters
-                .first_unsaved()
-                .map(crate::design::Unsaved::reason),
-        )
         .on_click(kit::clicked(cx, move |root| {
             root.app.edit_run_encounter(source);
         }));

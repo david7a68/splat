@@ -36,7 +36,7 @@ pub enum Ask {
     Join(Join),
     SceneLog(SceneLog),
     /// Add a saved encounter or group to the plan that asked for it.
-    PlanLink(Result<String, String>),
+    PlanLink(Uuid, Result<String, String>),
     /// The old name and the new one.
     GroupRenamed(String, String),
     NpcMade(Campaign, MadeNote),
@@ -53,11 +53,13 @@ pub enum Ask {
     RunGroup(String),
 }
 
+/// A line for the Log of `entry` from a task of a session’s note.
+#[derive(Clone)]
 pub struct SceneLog {
     pub entry: Uuid,
     pub name: String,
     pub words: String,
-    pub session: Option<SceneSession>,
+    pub session: SceneSession,
 }
 
 /// A file to repair in the Library, and the link in it that is wrong.

@@ -1290,7 +1290,7 @@ fn world_writing_survives_detours() {
     for (keys, words) in [
         ("alt-right alt-left", " One."),
         ("ctrl-k escape", " Two."),
-        ("ctrl-k ctrl-k", " Three."),
+        ("ctrl-k ctrl-k escape", " Three."),
         ("ctrl-n escape", " Four."),
         ("ctrl-alt-4 ctrl-alt-5", " Five."),
     ] {
@@ -1583,6 +1583,19 @@ fn world_text_is_written_where_it_is_read() {
     shell.click("Text");
     shell.press("ctrl-z ctrl-s");
     expect_disk(&path, &logged, "6: Ctrl+Z does not take back the Log line");
+
+    shell.type_text(" Old draft.");
+    let updated = logged.replace("Typed once.", "Edited outside.");
+    std::fs::write(&path, &updated).unwrap();
+    shell.press("ctrl-s");
+    shell.click("Use disk version");
+    shell.click("Text");
+    shell.press("ctrl-end");
+    shell.type_text(" Keep this.");
+    shell.update(|root, window, cx| window.focus(&root.focus, cx));
+    shell.press("ctrl-z");
+    shell.expect_contains("The earlier draft is no longer available.");
+    assert!(draft(&mut shell, iselle).is_some_and(|s| s.ends_with(" Keep this.")));
 }
 
 #[test]
@@ -3635,8 +3648,12 @@ fn world_file_commands() {
     shell.expect_unclipped(undo);
     let next = note_id(shell, "Guard 01");
     assert_eq!(shell.selected_world_note(), Some(next));
-    shell.click(undo);
-    assert_eq!(std::fs::read(&path).unwrap(), before);
+    shell.press("ctrl-z");
+    assert_eq!(
+        std::fs::read(&path).ok(),
+        Some(before),
+        "the deleted note returns"
+    );
     assert_eq!(shell.selected_world_note(), Some(id));
     shell.click_through(&["New ▾", "Note…"]);
     shell.type_text("Ash");

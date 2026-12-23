@@ -206,7 +206,7 @@ pub(super) fn live(
         .density(Density::Glance)
         .blocked(nobody.then_some(NOBODY_PRESENT));
     if !run.page.lookup_open && width >= px(theme::RUN_COMPACT.max_width) {
-        next = next.key("N");
+        next = next.key("Ctrl+Enter");
     }
     let room = width
         - next.width(window)
@@ -336,14 +336,12 @@ pub(super) fn history(run: &Run, density: Density, cx: &mut Context<SplatRoot>) 
     let button = kit::Button::secondary("run-undo", label.clone())
         .fit()
         .density(density)
-        .hint(if running {
-            format!("{label} (U)")
+        .hint(if running && run.next_action(false).is_some() {
+            format!("{label} (Ctrl+Z)")
         } else {
             label
         });
-    let undo = kit::Undo::new(
-        &super::page_scope(),
-        None,
+    let undo = kit::undo_button(
         button,
         super::on_run_plain(cx, move |run| {
             run.undo();
@@ -354,15 +352,18 @@ pub(super) fn history(run: &Run, density: Density, cx: &mut Context<SplatRoot>) 
             }
         }),
     )
-    .fixed_width()
-    .blocked((run.step_count() == 0).then_some("Nothing to undo."));
+    .blocked(run.last_step().is_none().then_some("Nothing to undo."));
     let redo = run.redo_label();
     let name = redo.clone().unwrap_or_else(|| "Redo".to_owned());
     let redo = kit::Button::secondary("run-redo", "Redo")
         .icon(icons::REDO)
         .density(density)
         .blocked(redo.is_none().then_some("Undo a step to redo it."))
-        .hint(format!("{name} (Ctrl+Shift+Z)"))
+        .hint(if running && run.next_action(true).is_some() {
+            format!("{name} (Ctrl+Shift+Z)")
+        } else {
+            name.clone()
+        })
         .name(name)
         .on_click(on_run(cx, |run| {
             run.redo();

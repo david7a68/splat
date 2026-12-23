@@ -43,6 +43,7 @@ pub mod key {
         TEMPLATE_BODY = "template-body";
         TIMELINE_FAILED = "timeline-failed";
         TRACKER_CHOICES = "tracker-choices";
+        TRACKER_FORMS = "tracker-forms";
         WORLD_ANSWER = "world-answer";
         WORLD_ANSWERS_KEPT = "world-answers-kept";
         WORLD_FORM = "world-form";
@@ -57,7 +58,7 @@ pub mod key {
     pub(super) fn known(key: &str) -> bool {
         let mut parts = key.rsplit('/');
         let (last, group) = (parts.next().unwrap_or_default(), parts.next());
-        let field = matches!(last, "note" | "effect" | "arrival" | "outcome");
+        let field = matches!(last, "amount" | "note" | "effect" | "arrival" | "outcome");
         let slot = last.parse::<u64>().is_ok();
         ALL.contains(&key)
             || field && key.starts_with("run/")

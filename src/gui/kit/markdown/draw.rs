@@ -2,8 +2,10 @@
 use super::parse::{Block, Control, Embedded, FoldMark, FoldOf, Mode, Paragraph, Words};
 use super::rows::Row;
 use super::source::Look;
+use super::{
+    DrawnTask, Hole, Markdown, Prepared, TaskAct, fold_name, placed, section_fold_name, select,
+};
 use super::{FOCUSED, SECTION_RULE_GAP, SectionLook, child, parse, rows, source, table, viewer};
-use super::{Hole, Markdown, Prepared, TaskAct, fold_name, placed, section_fold_name, select};
 use super::{follow, task_name, words};
 use crate::gui::icons;
 use crate::gui::kit::focus::{self, Ring};
@@ -108,6 +110,10 @@ pub(super) fn runs(looks: &[(Range<usize>, parse::Look)]) -> Vec<TextRun> {
 }
 
 impl Draw {
+    fn link_stops(&self) -> bool {
+        self.doc.in_row || self.doc.column.is_some()
+    }
+
     pub fn part(&self, name: impl Into<String>) -> ElementId {
         child(&self.doc.id, name.into())
     }
@@ -148,7 +154,7 @@ impl Draw {
         let doc = &self.doc;
         let repair = doc.on_missing_link.is_some();
         let shown = |link: &parse::Link| repair || !matches!(link.target, LinkTarget::Missing(_));
-        let linked = |links: &[parse::Link]| doc.column.is_some() && links.iter().any(shown);
+        let linked = |links: &[parse::Link]| self.link_stops() && links.iter().any(shown);
         let stops = |block: &Block| match block {
             Block::Paragraph(p) => {
                 let task = doc.on_task_press.is_some() && p.task_source.is_some();
@@ -248,9 +254,8 @@ impl Draw {
                 self.source_block(at, muted(parse::COMMENT_MARK.to_owned()))
             }
             Block::Paragraph(p) => {
-                let spaced = !written
-                    && !matches!(self.doc.mode, Mode::Row { .. })
-                    && (self.doc.mode != Mode::Dense || at + 1 != self.blocks.len());
+                let spaced =
+                    !written && (self.doc.mode != Mode::Dense || at + 1 != self.blocks.len());
                 self.measured(v_flex())
                     .when(p.code_block, |body| {
                         body.rounded(RADIUS_CONTROL)
@@ -392,9 +397,6 @@ impl Draw {
             .on_click(move |_, window, cx| edit(range.clone(), window, cx))
         });
         let (file, caption) = match &embed.shown {
-            Embedded::Summary(words) => {
-                return kit::secondary_text(words.clone()).into_any_element();
-            }
             Embedded::Fault(words) => {
                 return kit::Message::new(kit::Tone::Warning, words.clone())
                     .small()
@@ -568,15 +570,48 @@ impl Draw {
                 .children(record)
                 .children(self.task_box(paragraph, window, cx))
         });
-        let room = match self.doc.mode {
-            Mode::Row { .. } => px(0.0),
-            _ => XL * paragraph.depth as f32,
-        };
+        let room = XL * paragraph.depth as f32;
         let lead = flex_row().flex_none().min_w(room).justify_end();
         flex_row()
             .child(lead.children(mark))
             .child(div().flex_1().min_w_0().child(words))
+            .children(self.task_end(at, paragraph, window, cx))
             .into_any_element()
+    }
+
+    /// It takes the height of the line, so a tick moves no row.
+    fn task_end(
+        &self,
+        at: usize,
+        paragraph: &Paragraph,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<impl IntoElement> {
+        let super::View::Formatted(visual) = &self.doc.view else {
+            return None;
+        };
+        let (end, done) = visual.task_end.as_ref().zip(paragraph.task)?;
+        let start = self.source[at].as_ref()?.range.start;
+        let words = &paragraph.words.written();
+        let leads = |link: &parse::Link| {
+            let to = follow::destination(&self.doc, &link.target, cx)?;
+            Some((link.range.clone(), to))
+        };
+        let links = paragraph.links.iter().filter_map(leads).collect();
+        let task = DrawnTask {
+            start,
+            done,
+            words,
+            links,
+            focus: self.focus("task-end", start, words, window, cx),
+        };
+        let end = end(&task, window, cx)?;
+        let place = flex_row().flex_none().items_center().pl(S);
+        let place = place.h(paragraph.words.line);
+        Some(match end {
+            super::AtEnd::Control(end) => source::control(place.child(end), self.presses.as_ref()),
+            super::AtEnd::Room(width) => place.child(div().w(width)),
+        })
     }
 
     fn words(
@@ -675,12 +710,9 @@ impl Draw {
             cx,
         );
         let ring = focus.is_focused(window) && window.last_input_was_keyboard();
-        let due = doc.column.is_some() && focus::due(&focus, window, cx);
+        let due = self.link_stops() && focus::due(&focus, window, cx);
         let name = follow::accessible_name(doc, &words, &target);
-        let to = match &doc.destinations {
-            Some(resolve) => resolve(&target, doc.file.as_ref(), cx),
-            None => follow::destination(doc, &target),
-        };
+        let to = follow::destination(doc, &target, cx);
         let link_id = self.part(format!("card-{control}"));
         let card = to.clone().map(|to| {
             let to = link_card::Subject::Link(to);
@@ -729,6 +761,9 @@ impl Draw {
                     .h(height)
                     .cursor_pointer()
                     .on_click(pressed(move |window, cx| press(window, cx)));
+                if draw.doc.in_row {
+                    element = kit::link::in_row(element);
+                }
                 if let Some(presses) = editable {
                     let (presses, focus) = (presses.clone(), focus.clone());
                     element = element.child(kit::on_paint(move |bounds, _, _| {
@@ -743,6 +778,9 @@ impl Draw {
                 }
                 element = source::control(element, presses);
                 if let Some((to, _)) = &card {
+                    if let link_card::Subject::Link(destination) = to {
+                        element = kit::link::middle_click(element, destination.clone());
+                    }
                     element = link_card::hook(element, link_id.clone(), id, to.clone());
                 } else if let Some(tip) = follow::hint(&target) {
                     element = element.tooltip(kit::tooltip::tip(tip.into()));
@@ -757,7 +795,7 @@ impl Draw {
                         roll_link::modes(element, link_id.clone(), ask.clone(), focus, inspired);
                 }
                 // Tab reaches a link only where it can come into view.
-                if draw.doc.column.is_some() {
+                if draw.link_stops() {
                     element = focus::tab_stop_due(element, &focus, Ring::None, due);
                 }
                 element = element

@@ -135,11 +135,10 @@ fn each_link_of_the_plan_is_read_one_way() {
     fights[4].path = "Twin.md".into();
     fights[5].path = "South/Twin.md".into();
     let targets = targets(&fights, &[group("Ash Pack"), group("Île")]);
-    let done = format!("- [x] [[Captain Varra]] {MARK} Bring silver weapons.");
     for (plan, expected) in [
         (
             "- [[Wolf Pack]]\n- [[wolf pack|the wolves]] again\n- [x] [[Bridge Ambush]]\n- ~~[[Shrine]]~~\n- [ ] Warn [[Hobb]] of the [[Shrine]]\n- [ ] Scout the [[Shrine]] first\n",
-            "Wolf Pack, Wolf Pack, Bridge Ambush, Shrine, scene Warn Hobb of the Shrine, scene Scout the Shrine first",
+            "Wolf Pack, Wolf Pack, Bridge Ambush, Shrine",
         ),
         (
             "- [ ] [[Encounters/Bridge Ambush|the bridge]] Bring silver.\n- [ ] [[encounters/shrine.md]]\n- [ ] [[élan|Ambush]]\n- [[South/Twin.md|at dawn]]\n",
@@ -150,31 +149,19 @@ fn each_link_of_the_plan_is_read_one_way() {
             "```\n[[Ash Pack]]\n- [[Wolf Pack]]\n```\n- [[île]]\n",
             "group Île",
         ),
-        (
-            "- [ ] Cross\n  - at dawn\n- [ ] Cross\n",
-            "scene Cross · 1 of 2, scene Cross · 2 of 2",
-        ),
-        (
-            &format!("{done}\n"),
-            "scene Captain Varra  Bring silver weapons.",
-        ),
+        ("- [ ] Meet the [[Ash Pack]]\n", "group Ash Pack"),
     ] {
         let rows = read(&format!("## Plan for tonight\n\n{plan}"), &targets);
         let shown = rows.list.iter().map(|row| match row.what {
-            What::Scene(_) => format!("scene {}", row.name),
             What::Group(_) => format!("group {}", row.name),
             What::Fight(..) => row.name.clone(),
             What::Many(..) => format!("many {}", row.name),
         });
         assert_eq!(shown.collect::<Vec<_>>().join(", "), expected);
-        if let What::Scene(scene) = &rows.list[0].what
-            && scene.task.line == done
-        {
-            assert_eq!(scene.log_words(), "Bring silver weapons.");
-        }
     }
     // Search reads the words with no mark, and follows the file and the open draft.
-    let mut page = Page::new(&["", &format!("{done}\n")]);
+    let done = format!("- [x] [[Captain Varra]] {MARK} Bring silver weapons.\n");
+    let mut page = Page::new(&["", &done]);
     let (book, mut lookup, mut seen) = (Book::default(), crate::lookup::Lookup::default(), None);
     let mut found = |page: &mut Page, words: &str| {
         page.it.follow_written(&book, &mut lookup, &mut seen);
@@ -188,10 +175,16 @@ fn each_link_of_the_plan_is_read_one_way() {
     found(&mut page, "Bring iron weapons.");
     page.it.gv_note_set("New words only in the draft.");
     found(&mut page, "New words only in the draft.");
-    let two = "## Plan for tonight\n- [[wolf pack]]\n- [[Île]]\n";
-    let rows = read(two, &targets);
-    let asked = ["WOLF PACK", "île", "Shrine", "Ravens"].map(|name| rows.plans(name));
+    // A group that only the rest of the note links is not planned, in the plan and in a fight.
+    let two = "- [[wolf pack]]\n- [[Île]]\n## What happened\n- [[Ash Pack]]\n";
+    let mut page = Page::new(&[two]);
+    let rows = read(page.words(), &targets);
+    let asked = ["WOLF PACK", "île", "Ash Pack", "Ravens"].map(|name| rows.plans(name));
     assert_eq!(asked, [Some(true), Some(true), Some(false), None]);
+    let files = Revised::new(()).revision();
+    let groups = page.it.tonight_groups(files, || targets.clone());
+    let planned: Vec<_> = groups.iter().copied().collect();
+    assert_eq!(planned, [targets.one_group("île").unwrap()]);
 }
 
 #[test]
@@ -201,7 +194,7 @@ fn a_removed_row_takes_its_own_words_and_undo_gives_them_back() {
     Arc::get_mut(&mut twin).unwrap().path = "South/Twins.md".into();
     let targets = targets(&fights, &[group("Ash Pack"), group("Twins"), twin]);
     let marked = format!("- [[Bridge]] {MARK} Bring silver.\n");
-    let [line, meet, cross] = ["- [[Bridge]]\n", "Meet [[Bridge|her]].\n", "- [ ] Cross\n"];
+    let [line, meet] = ["- [[Bridge]]\n", "Meet [[Bridge|her]].\n"];
     let two = [line, meet].concat();
     let task = "- [ ] [[Bridge]]\n";
     let again = format!("{task}- [x] [[Bridge|Again]]\n");
@@ -220,7 +213,6 @@ fn a_removed_row_takes_its_own_words_and_undo_gives_them_back() {
         ("Meet [[Ash Pack|them]] late.\n", 0, "Meet them late.\n"),
         ("[x] [[Bridge|West]]\n", 0, "[x] West\n"),
         (&format!("- [[Twins]]\n{task}"), 0, task),
-        (&format!("{cross}  - at dawn\n{cross}"), 0, cross),
     ] {
         let mut page = Page::new(&[&format!("{plan}## Notes\n- [[Bridge]]\n- [[Ash Pack]]\n")]);
         let (before, words) = (page.file(0), page.words().to_owned());
@@ -230,21 +222,13 @@ fn a_removed_row_takes_its_own_words_and_undo_gives_them_back() {
         assert_eq!(page.undo("Removed “"), None);
         assert_eq!(page.file(0), before, "{plan}");
 
-        // The row's line, or a line under it, changes after it was drawn: its words stay.
-        let nested = words.replace("at dawn", "at noon");
+        // The row's line changes after it was drawn: its words stay.
         let lines = words.split_inclusive('\n');
         let changed: String = lines.map(|line| format!("> {line}")).collect();
-        for changed in [&nested, &changed].into_iter().filter(|now| **now != words) {
-            page.it.gv_note_set(changed);
-            page.it.remove_row(&rows.list[at]);
-            assert!(page.refusal().contains("was not removed."), "{plan}");
-            assert_eq!(page.words(), changed);
-        }
-        if let What::Scene(scene) = &rows.list[at].what {
-            page.it.tick(&scene.task);
-            assert!(page.refusal().contains("was not changed."));
-            assert_eq!(page.words(), changed);
-        }
+        page.it.gv_note_set(&changed);
+        page.it.remove_row(&rows.list[at]);
+        assert!(page.refusal().contains("was not removed."), "{plan}");
+        assert_eq!(page.words(), changed);
     }
 }
 
@@ -378,6 +362,14 @@ fn a_check_plans_its_fight_before_the_first_one_to_come() {
         assert_eq!(road.page.undo("to the plan"), None);
         assert_eq!(road.page.file(0), before);
     }
+    // The note has no plan section: the act makes one and says so.
+    let mut road = Road::new("");
+    let own = road.page.file(0).replace("Plan for tonight", "On the road");
+    road.page.write(0, &own);
+    road.plan("Shrine").unwrap();
+    let said = "to the plan. Splat added the section “Plan for tonight”.";
+    assert_eq!(road.page.undo(said), None);
+    assert_eq!(road.page.file(0), own);
     // A long rest names the paused fight, which keeps its HP.
     let mut road = Road::new("");
     let paused = SavedRunInfo {
@@ -899,6 +891,7 @@ fn the_players_of_a_played_fight_follow_the_party_bar() {
         hp: Some(1),
         max_hp: Some(2),
         temporary_hp: 0,
+        death_saves: (0, 0),
         conditions: Vec::new(),
         present: true,
         concentration: false,

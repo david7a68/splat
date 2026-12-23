@@ -109,8 +109,15 @@ a table a person writes.
 
 A **house rule note** is a `rule` entry with `implementation: splat:house_rules`. It reuses the Library's
 Rules section and **Copy to…**, and the document stays one document. A world note becomes a house rule note when it has
-these properties and a folded Splat data callout at its end, and it is then put in play. **Make a house rule note** in
-Trackers and in **Campaign → Rules and runs** writes one with an example tracker and puts it in play.
+these properties and a folded Splat data callout at its end, and it is then put in play. **New tracker** in
+Trackers writes to a campaign house rule note in play. If there is none, Splat makes one and puts it in play.
+**Make a house rule note** in **Campaign → Rules and runs** starts one with an example tracker.
+
+When the YAML block that holds the trackers contains a comment, use **Open note** to change
+definitions. Splat leaves the block untouched, including on Undo. Otherwise a tracker owns the
+lines from its key up to the next key, including any blank lines. Editing rewrites just that tracker
+and keeps unknown fields. Undo of a deletion puts the original lines above the next surviving
+tracker or at the end of the list.
 
 ````markdown
 ---
@@ -332,8 +339,8 @@ row shows no time.
   so no entry is left naming a notice that is gone. A delete that takes the changes of other acts asks first. It
   writes nothing when the entry changed or is gone on disk. Its Undo puts each entry back after the entry it
   followed, so acts made since keep their places. Neither reverses later spending that relied on the old value.
-- **The `U` key** is the run's Undo and never takes back a tracker change. Beside Trackers the run's letter keys are
-  off, as beside any Lookup view.
+- **Ctrl+Z in a fight** is the run's Undo and never takes back a tracker change. Beside Trackers the run's letter
+  keys are off, as beside any Lookup view. A digit goes to Amount.
 - **Repair.** A row for an unknown tracker or word stays in the file and shows in a problems list. The DM fixes
   it with find and replace, because the keys are plain words. The Trackers view lists every problem at the end of
   its scroll area; a house rule note's reader lists its own: a definition that cannot be used, and a value below
@@ -440,16 +447,17 @@ must not change this clock.
 
 | Event | What it does to the clock |
 |---|---|
-| First `Day` | Starts the clock at Day 1, 00:00. Durations before it do not count |
-| Later `Day` | Moves to the next day boundary, always. So forgotten durations cannot make the day count drift |
+| First `Day` | Starts Day 1. Durations before it do not count |
+| Later `Day` | Marks the day just reached if a duration ended at midnight. Otherwise starts the next day |
 | Long rest, short rest | Adds its `duration`, or 8 hours or 1 hour if that is empty |
 | Any other event | Adds its `duration`, if it has one |
 
 - **Reading `duration`.** It stays a text field. Splat reads a number, or `a` or `an`, and `minute`, `hour`, `day`, `week`,
   `month` or `year`, singular or plural. It adds exact durations and shows whole hours, so three 20-minute events make one hour. If it
   cannot read the text, such as "a few hours", the clock does not move and the row says so.
-- **Do not double count.** A duration moves the clock, so a Travel of "1 day" followed by `Day` is Day 3. Each row shows
-  its day, an event's panel shows when it starts, and the list says where the story is now.
+- **Day and time.** Each heading starts a day without a stated hour. Count elapsed time from the start of the
+  day. After a duration, show the time too. Travel of "1 day" from Day 1 ends at Day 2, 00:00. The next
+  heading marks Day 2. Another heading starts Day 3.
 - **Shorter time** stays where it already works: rounds in a run, and the race clock as a tracker. A run does not move
   the clock, because a fight is minutes.
 - **If `Timeline.md` cannot be read,** or a Timeline edit waits while its file changed, no day notice shows and an act

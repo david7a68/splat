@@ -185,12 +185,6 @@ impl Encounter {
         worst(groups.chain(own))
     }
 
-    /// The first group with changes and without creatures: a fight cannot use it.
-    pub(super) fn empty_group(&self) -> Option<String> {
-        let empty = |group: &&Doc<Team>| group.rows.is_empty() && group.dirty();
-        self.groups.iter().find(empty).map(add_creature)
-    }
-
     fn own_fault(&self, snapshot: &Snapshot) -> Result<(), Fault> {
         if let Some(fault) = self.unfinished(snapshot) {
             return Err(fault);
@@ -435,6 +429,9 @@ impl<M: Kind> Doc<M> {
     pub(super) fn unfinished(&self, snapshot: &Snapshot) -> Option<Fault> {
         let (key, field) = self.half_typed()?.rsplit_once(':')?;
         let what: Cow<str> = match field {
+            line if line.starts_with("loot line ") => {
+                "Finish or remove the loot line first.".into()
+            }
             "loot" | "quantity" => "Finish or clear the pending loot first.".into(),
             "effect" => "Add or clear the pending effect first.".into(),
             "side" | "changed side" => "Finish or clear the side name first.".into(),

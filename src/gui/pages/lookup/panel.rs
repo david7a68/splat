@@ -72,13 +72,17 @@ pub(crate) fn view(
     let form = root.app.page == crate::Page::Screen && root.pages.screen.form.is_some();
     let lookup = &mut root.app.lookup;
     let query = lookup.refresh_matches();
-    let focus = if form {
+    let mut focus = if form {
         SearchFocus::Keep
     } else {
         std::mem::take(&mut lookup.focus_search)
     };
-    if focus == SearchFocus::Reader && owns_keys {
-        super::focus_reader(root, window, cx);
+    if focus == SearchFocus::Reader {
+        focus = if owns_keys {
+            super::focus_shown(root, window, cx)
+        } else {
+            SearchFocus::Keep
+        };
     }
     let page = match host {
         Host::Panel => RESULTS_LISTED,
@@ -144,7 +148,6 @@ pub(crate) fn view(
     }
     column = column.children(kit::acts(
         "lookup-npc-result",
-        &root.pages.lookup.undo_scope(),
         lookup.acts.newest_first(),
         cx,
         |root| &mut root.app.lookup,
@@ -166,6 +169,8 @@ pub(crate) fn view(
         }))]));
     }
     let has_words = !lookup.query().is_empty();
+    // An entry that a link opened has nothing to do with the words.
+    let creates = has_words && (lookup.here.highlight.is_some() || !lookup.offers_results());
     if lookup.search_pending() {
         column = column.child(kit::searching());
     } else if lookup.results_shown() {
@@ -178,12 +183,13 @@ pub(crate) fn view(
     } else if !has_words && !on_card {
         column = column.children(recent(root, window, cx));
     }
-    if has_words {
+    if creates {
         column = column.children(creation(root, window, cx));
     }
     let rest = div().flex_1().min_h_0();
     if on_card {
-        let card = card(root, generated_focused(window), cx);
+        let name = focus == SearchFocus::Reader;
+        let card = card(root, (generated_focused(window), name), cx);
         return column
             .child(rest.key_context(GENERATED).child(card))
             .into_any_element();
@@ -308,12 +314,6 @@ fn search_line(
         Host::Panel => filters::Host::Lookup,
         Host::Tile { .. } => filters::Host::Tile,
     };
-    let empty = lookup.query().is_empty();
-    let name = if reads && empty {
-        "Clear entry"
-    } else {
-        "Clear"
-    };
     let field = TextField::search_for(
         host.id("search"),
         lookup.query().to_owned(),
@@ -323,10 +323,8 @@ fn search_line(
         |root, words| root.app.lookup.set_query(words),
     )
     .focus_selected(focus == SearchFocus::Selected)
-    .clearable("lookup-search-clear", name)
-    .when(reads || !empty, |field| {
-        field.on_clear(kit::on_act(cx, |root| root.app.lookup.clear_search()))
-    })
+    .clearable("lookup-search-clear", "Clear")
+    .keeps_on_escape()
     .on_enter(kit::on_window_act(cx, |root, window, cx| {
         if root.app.lookup.accept_search() {
             super::focus_reader(root, window, cx);
@@ -771,7 +769,11 @@ fn creation(
     })
 }
 
-fn card(root: &SplatRoot, shortcut: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn card(
+    root: &SplatRoot,
+    (shortcut, focus_name): (bool, bool),
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let lookup = &root.app.lookup;
     let (Some(held), Some(index)) = (lookup.generated_card(), lookup.index()) else {
         return div().into_any_element();
@@ -796,7 +798,11 @@ fn card(root: &SplatRoot, shortcut: bool, cx: &mut Context<SplatRoot>) -> AnyEle
         app.lookup.save_generated(&mut app.world_page.files);
     };
     let parts = kit::npc_card::npc_parts(
-        ("lookup-npc-name".into(), "lookup-npc-reroll".into()),
+        (
+            "lookup-npc-name".into(),
+            "lookup-npc-reroll".into(),
+            focus_name,
+        ),
         &held.npc,
         &destination,
         kit::on_edit(cx, |root, words: &str| {

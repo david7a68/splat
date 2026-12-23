@@ -7,15 +7,13 @@ use gpui::{Context, KeyDownEvent, Window};
 
 kit::key_table::actions! {
     pub(super) RunKey, KEYS {
-        Next [Chord::Plain("n")] => "Next turn",
+        Next [Chord::Ctrl("enter")] => "Next turn",
         Enter [Chord::Plain("enter")] =>
             "Damage the targets by the amount. +5 heals, \u{2212}7 damages, =20 sets HP. With an action armed and no amount, use it once. Shift+F10 repeats an attack from the row menu",
         Heal [Chord::Shift("enter")] => "Heal the targets by the amount",
-        TempHp [Chord::Plain("t")] => "Replace temporary HP with the amount",
+        TempHp [Chord::Alt("t")] => "Replace temporary HP with the amount",
         TypeAmount [Chord::Digit, Chord::Plain("+"), Chord::Plain("-"), Chord::Plain("\u{2212}"), Chord::Plain("=")] => "Type the amount",
         FocusAmount [Chord::Plain("a")] => "Focus the amount",
-        Undo [Chord::Plain("u"), Chord::Ctrl("z")] => "Undo a fight step. In Amount use U. Ctrl+Z edits the field",
-        Redo [Chord::CtrlShift("z")] => "Redo the step Undo took back",
         Select [Chord::Plain("up"), Chord::Plain("down")] => "Select another row",
         KeyboardRow [Chord::Ctrl("up"), Chord::Ctrl("down")] =>
             "Move the keyboard\u{2019}s row and keep the targets",
@@ -24,12 +22,13 @@ kit::key_table::actions! {
         Half [Chord::Plain("h")] => "Half damage for the target, rounded down",
         RowMenu [Chord::Shift("f10"), Chord::Plain("menu")] => "The row\u{2019}s menu, including repeat attacks and saves",
         Escape [Chord::Plain("escape")] =>
-            "Clear Amount, close Conditions, stop the armed action or return to the current turn",
-        Conditions [Chord::Plain("c")] => "Conditions for the keyboard row. Move with arrows or type the first letter",
-        Concentration [Chord::Shift("c")] => "Mark or clear concentration",
-        Cast [Chord::Plain("s")] =>
-            "Cast a concentration spell that rolls nothing from the stat block; again for the next",
-        Absent [Chord::Shift("a")] => "Mark absent or present",
+            "Leave the amount on its row, close Conditions, stop the armed action or return to the current turn",
+        Conditions [Chord::Plain("c")] =>
+            "Conditions for the keyboard row. Move with arrows or type the first letters. Enter changes one and closes, Space keeps them open",
+        Concentration [Chord::Alt("c")] => "Mark or clear concentration",
+        Cast [Chord::Alt("s")] =>
+            "Cast the keyboard row\u{2019}s concentration spell that rolls nothing; again for the next",
+        Absent [Chord::Alt("a")] => "Mark absent or present",
         Effect [Chord::Plain("e")] => "Effect on the keyboard row",
         HitOffer [Chord::Plain("i")] => "If it hits: put the offered damage in the amount",
         Arm [Chord::CtrlDigit] => "Arm an action; Enter or a click uses it on a row; Escape stops",
@@ -42,13 +41,17 @@ kit::key_table::actions! {
 
 pub(crate) fn sections() -> Vec<kit::key_table::Section> {
     vec![kit::key_table::Section::new("In a fight", KEYS).note(
-        "Use letters in the roster or Amount. When Notes is open, typing in the page goes to Notes.",
+        "A letter alone never changes the fight. A digit goes to Amount, also from Conditions and Lookup. Undo edits Amount first. When Notes is open, words that you type in the page go to Notes.",
     )]
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Place {
-    FieldOrSide,
+    /// A field of the fight, or Lookup and Notes beside it. `digits`: it takes no words now.
+    Other {
+        beside: bool,
+        digits: bool,
+    },
     Amount,
     Roster,
     Control,
@@ -98,12 +101,15 @@ fn take_key(
     if beside && stack.iter().any(|context| context.contains("RunPage")) {
         return;
     }
-    let place = if beside {
-        Place::FieldOrSide
-    } else if stack.iter().any(|context| context.contains("RunAmount")) {
+    let within = |name| stack.iter().any(|context| context.contains(name));
+    let typing = kit::field::typing(window);
+    let place = if within("RunAmount") {
         Place::Amount
-    } else if kit::field::typing(window) {
-        Place::FieldOrSide
+    } else if beside || typing {
+        Place::Other {
+            beside,
+            digits: !typing || within("RunEffectEmpty"),
+        }
     } else if root.focus.is_focused(window)
         || root
             .pages
@@ -129,6 +135,11 @@ fn take_key(
         }
         _ => &keys.key,
     };
+    // Amount holds a number: a letter that is no command does nothing there.
+    let letter = |typed: &String| typed.chars().all(char::is_alphabetic);
+    if place == Place::Amount && keys.key_char.as_ref().is_some_and(letter) {
+        cx.stop_propagation();
+    }
     let Some(action) = kit::key_table::find(KEYS, key, modifiers, ctrl) else {
         return;
     };
@@ -138,13 +149,16 @@ fn take_key(
         cx.notify();
         return;
     }
+    if action == RunKey::Next && event.is_held {
+        return cx.stop_propagation();
+    }
     let free = matches!(place, Place::Roster | Place::Amount);
     if action == RunKey::AddToFight && run.takes_arrivals() {
         super::arrivals::open(root, window, cx);
         cx.stop_propagation();
         return;
     }
-    let menu = action == RunKey::RowMenu && place != Place::FieldOrSide && !run.ended();
+    let menu = action == RunKey::RowMenu && !matches!(place, Place::Other { .. }) && !run.ended();
     if menu && let Some(p) = run.rows().get(run.key_row()) {
         let id = if run.state().phase == Phase::Setup {
             let mut rows = stack.iter().rev();
@@ -162,13 +176,14 @@ fn take_key(
 }
 
 fn take(run: &mut Run, action: RunKey, key: &str, place: Place, free: bool) -> bool {
-    let ended = matches!(run.state().phase, Phase::Ended { .. });
     let setup = run.state().phase == Phase::Setup;
     if setup && action == RunKey::RollNpcs {
         run.roll_npcs(run.initiative().grouping);
         return true;
     }
-    if place == Place::FieldOrSide {
+    if let Place::Other { beside, digits } = place
+        && !(action == RunKey::Next && !beside || action == RunKey::TypeAmount && digits)
+    {
         return false;
     }
     let letter = key.len() == 1 && key.chars().all(|c| c.is_ascii_alphabetic());
@@ -181,10 +196,6 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place, free: bool) -> b
     }
     if action == RunKey::Escape && run.page.panel == Panel::Groups && !run.page.hide_panel {
         run.close_arrivals();
-        return true;
-    }
-    if (setup || ended) && action == RunKey::Redo {
-        run.redo();
         return true;
     }
     if run.state().phase != Phase::Running {
@@ -205,7 +216,7 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place, free: bool) -> b
                 run.page.show(Panel::Reference);
                 run.follow_with_keyboard();
             } else if place == Place::Amount && !run.amount().is_empty() {
-                run.edit_amount(String::new());
+                run.leave_amount();
             } else if run.page.panel == Panel::Conditions
                 || (run.armed().is_none() && run.page.panel != Panel::Reference)
             {
@@ -229,8 +240,6 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place, free: bool) -> b
                 run.arm_by_number(number);
             }
         }
-        RunKey::Undo => run.undo(),
-        RunKey::Redo => run.redo(),
         RunKey::Next => run.next_turn(),
         RunKey::Select => run.step_selection(if key == "up" { -1 } else { 1 }),
         RunKey::KeyboardRow => run.step_key_row(if key == "up" { -1 } else { 1 }),
@@ -239,20 +248,12 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place, free: bool) -> b
         RunKey::Target if free => run.toggle_key_row_target(),
         RunKey::Half => run.toggle_half(run.key_row()),
         RunKey::FocusAmount => run.page.focus = Some(FocusTarget::Amount),
-        RunKey::TypeAmount if place != Place::Amount => {
-            let words = if key.chars().all(|c| c.is_ascii_digit()) {
-                format!("{}{key}", run.amount())
-            } else {
-                key.to_owned()
-            };
-            run.edit_amount(words);
-            run.page.focus = Some(FocusTarget::Amount);
-        }
+        RunKey::TypeAmount if place != Place::Amount => run.type_amount(key),
         RunKey::Conditions => run.conditions_for(run.key_row()),
         RunKey::Effect => run.effect_for(run.key_row()),
         RunKey::TempHp => run.use_amount(Some(Act::TempHp)),
         RunKey::Concentration => run.toggle_concentration(run.key_row()),
-        RunKey::Cast => return run.cast_next(),
+        RunKey::Cast => return run.cast_next(run.key_row()),
         RunKey::Absent => run.toggle_presence(run.key_row()),
         RunKey::HitOffer if run.hit_offer().is_some() => run.take_hit_offer(),
         _ => return false,

@@ -70,7 +70,7 @@ in the builder to find a shared group. **Add** uses all members who can join
 now. **For later** copies a group for this fight only. If a member cannot
 join, repair the group before copying it.
 
-- Select **New group** in Encounters, or in the Session plan under **Group**. Add creatures and set their counts and changes.
+- Select **New group** in Encounters, or on Session in **Events** under **Group**. Add creatures and set their counts and changes.
 - Use **Belongs to** to assign the group to one encounter or make it available
   to any encounter. A group added to the plan stays linked there.
 - If some members are missing or invalid, the group names each of them with the reason and a
@@ -120,11 +120,16 @@ Moving the current participant takes effect after **Next turn**.
 - Select a row, type the final amount and press Enter to apply damage.
   **Heal** and **Temp HP** are beside it. A sign says what Enter does: `+5`
   heals 5, `-7` deals 7 and `=20` sets current HP to 20. A sum such as `3+4`
-  deals its total. Ctrl+click adds or removes a target. You can type the
-  amount before you choose the targets. A rolled amount stays with its original targets.
-  **Next turn** clears Amount and the targets.
+  deals its total. Ctrl+click adds or removes a target.
   If a change fails, Splat keeps the amount and targets and says why.
-  Use a row's half mark to round its damage down for a save.
+- A number that you do not apply waits for you. If you select another row or go
+  to the next turn, the row shows **Apply 8 damage** and a message below the
+  list says for whom it is. Select **Apply** or **Drop** there, or use the
+  row menu. The number also waits when you pause the fight. If you stop a spell
+  while a save is open, the row shows **Save needed: 9 damage**. Select it to
+  choose full or half damage, or to drop it. If you typed the number before you
+  chose a target, select the target, then **Put 9 damage in Amount**.
+- Use a row's half mark to round its damage down for a save.
 - For a saving throw, click each target or use Ctrl+Up or Ctrl+Down and Space.
   You can include the caster. Click again to remove a target.
   Select **Roll damage** to see each target's share. A successful save can
@@ -173,25 +178,25 @@ Moving the current participant takes effect after **Next turn**.
 - **Copy log** in the Log tab copies the whole log, oldest first, as text.
 - Enter a dice expression such as `2d6 + 3` in **Dice**, then select **Roll**.
   Beside Lookup or Notes, Ctrl+Shift+D opens Dice when space is short.
-  The result goes in the log. Undo applies to the preceding change. The roll
-  stays in the log.
+  The roll stays in the log and ends Redo across pages. Undo applies to the preceding change.
 
 You resolve attacks, damage modifiers, condition effects, Concentration,
 death and recovery. Splat records your decisions.
 
 Press F1 to see the shortcuts for the fight. Use letter shortcuts in the roster
-or Amount. When Notes is open, letters typed there go to the note, including
-Shift+C and Shift+A. In Lookup, letters have no effect on combat. Enter in
+or Amount. When Notes is open, letters typed there go to the note. In Lookup,
+letters have no effect on combat. A digit goes to Amount from the roster,
+from Conditions, and from Lookup when no field has the keyboard. Enter in
 Dice rolls again, even when Amount still contains a number.
 
 | Key | Command |
 | --- | --- |
-| N | Next turn |
+| Ctrl+Enter | Next turn |
 | Enter or Shift+Enter | Damage or heal by the typed amount; a sign or `=` decides. With an action armed and no amount, Enter uses it on the keyboard's row |
-| T | Replace temporary HP with the amount |
+| Alt+T | Replace temporary HP with the amount |
 | A | Focus the amount |
-| 0 to 9, +, −, - or = | Type an amount from the roster. A sign starts a new amount. |
-| U or Ctrl+Z | Undo |
+| 0 to 9, +, −, - or = | Type an amount. A sign starts a new amount. A digit takes the place of a rolled amount. |
+| Ctrl+Z | Undo. After you type in Amount, it edits the field |
 | Ctrl+Shift+Z | Redo the step Undo took back |
 | Up or Down | Select another row |
 | Ctrl+Up or Ctrl+Down | Move the keyboard's row and keep the targets |
@@ -199,17 +204,17 @@ Dice rolls again, even when Amount still contains a number.
 | H | Switch that target between half and full damage |
 | Shift+F10 or Menu | The row's menu |
 | Shift+click | With an action armed, roll with advantage |
-| Escape | Stop the armed action, or select the current turn |
-| C | Conditions, with the keyboard there |
-| Shift+C | Mark or clear concentration on the keyboard's row |
-| S | Cast the next concentration spell that needs no roll |
-| Shift+A | Mark the keyboard's row absent or present |
+| Escape | Leave the amount on its row, close Conditions, stop the armed action, or select the current turn |
+| C | Conditions, with the keyboard there. Type the first letters, such as `pr`. Enter changes one and closes, Space keeps them open |
+| Alt+C | Mark or clear concentration on the keyboard's row |
+| Alt+S | Cast the next concentration spell of the keyboard's row that needs no roll |
+| Alt+A | Mark the keyboard's row absent or present |
 | E | Effect |
 | I | Put the offered damage (**10 damage if it hits**) in Amount |
 | Ctrl+1 to 9 | Arm an action. On a linked sheet, Tab to any attack and press Enter or Space. |
 | Ctrl+G | Add to fight |
 | Ctrl+R | Before combat: roll NPC initiative |
-| Ctrl+K | Open Lookup, or move into it; from inside, close it |
+| Ctrl+K | Search in Lookup, from every place. Escape closes it |
 | Ctrl+J | Toggle Notes |
 | Ctrl+T | Toggle Trackers |
 
@@ -253,10 +258,10 @@ Undo removes a group as one step.
   In the results, select a linked reward to open the item in Lookup.
   **Close fight** returns to the page where you opened the fight.
 - Select a fight in **History** to see the final state. Choose **Log and rewards**
-  to review the saved XP and loot, or follow **Whole run** from the Session plan.
+  to review the saved XP and loot, or follow **Whole run** from **Events** on Session.
   Use **Copy rewards** here or after you end a fight to copy XP and loot without changing a note.
   If the fight has no session, choose **Open in Timeline** to assign one.
-- To record the award from the results, History or the Session plan, check the destination and
+- To record the award from the results, History or **Events** on Session, check the destination and
   **Include XP**, then select **Add rewards**. If the fight spans game nights,
   use **Choose session** first. Later rolls leave the note unchanged.
   **Undo** on the result removes just that award.
@@ -340,9 +345,8 @@ work. If you continue the fight, sync resumes if it was on.
 - On the first read after starting, reconnecting or reopening Splat, an
   unchanged run value takes the sheet value. When you changed a value and
   the sheet differs, open the conflict and choose which value to keep.
-- A sheet change to HP or conditions can remove Undo steps for that character.
-  If one of them changed the turn, an initiative total, the turn order or who
-  is present, the older steps that did so go too.
+- A sheet change to HP or conditions can remove Undo and Redo steps for that character.
+  Steps that depend on the same change also go. Other characters keep their steps.
   The log names removed steps when an earlier action can no longer be undone.
 - If the connection ends, **Unsent sheet changes** marks pending changes. Wait for sync
   before closing, or turn it off to cancel queued work. Requests already

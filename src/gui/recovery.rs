@@ -71,6 +71,19 @@ impl SplatRoot {
         let changed = app.recovery.follow(&app.ui_store, campaign.as_ref());
         if changed {
             app.library.release_forms();
+            let id = app.campaigns.active_id();
+            app.library.acts.campaign(id);
+            app.world_page.acts.campaign(id);
+            self.pages.world.threads.acts.campaign(id);
+            app.party.reader.inventory.acts.campaign(id);
+            app.processing.acts.campaign(id);
+            app.encounters.acts.campaign(id);
+            app.encounters.settings_acts().campaign(id);
+            app.encounters.open.row_acts.clear();
+            if let Some(run) = app.encounters.run_mut() {
+                run.added.clear();
+            }
+            app.tracker_forms.release();
         }
         let library = app.library.loaded.is_some() && !app.library.loading();
         let ready = (library, app.encounters.is_read());

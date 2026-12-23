@@ -16,7 +16,8 @@ Enter the shell before running Cargo, including `cargo metadata`. Nix checks the
 GPUI crate and the pinned GPUI Kit archive against their SHA-256 hashes and links the patched copies
 under `.devenv/`. The [GPUI patch](../nix/gpui.patch) lets a highlight set a font family,
 exposes the headless platform callbacks below and lets a test window attach a renderer
-before its first screenshot. The [GPUI Kit patch](../nix/gpui-base.patch)
+before its first screenshot. A list made with `ListState::new_with_height_hint` reuses the
+initial height estimates on resize until a reset or splice changes its rows. The [GPUI Kit patch](../nix/gpui-base.patch)
 uses those same families when it measures line breaks. It also exposes Kit's word, line, drag
 and caret functions so the note editor can use them across blocks. It keeps clicks and drags in a
 text area on whole character boundaries. It passes a field’s warning to the accessible description
@@ -109,8 +110,8 @@ devenv shell -- cargo run --locked -p splat-content-ui --bin dump-creatures -- a
 
 ### Red runs
 
-A red run proves a changed assertion can detect its fault. Commit the working source.
-Make the fault on a scratch edit, save it with `git diff > mutant.diff`, then undo that
+A PR needs no red runs. Use one when you want to know if a test catches one certain fault.
+Commit the working source. Make the fault on a scratch edit, save it with `git diff > mutant.diff`, then undo that
 edit. Run one Rust test under the usual build lease. With offload use
 `offload.sh slot -- scripts/red_run.py …` so the command can use this checkout's Git data.
 
@@ -140,8 +141,10 @@ patch digest, source trees, executables and exit codes. The label defaults to th
 
 On a verified offload run the scheduler compares the input digests before the command.
 The shell checks the listed files against the checkout's Cargo cache. It discards workspace
-outputs if a file disappeared, a changed input has an old timestamp, or the cache lacks a
-record. Use the checkout's default target directory. Test both checks with
+outputs if a changed input has an old timestamp or the cache lacks a record, and adds a line
+with the time and the reason to `target/.splat-cleans.log`. Cargo finds a deleted file by its
+name, so a build script must name each file it reads, not only the folder. Use the checkout's
+default target directory. Test both checks with
 `devenv shell -- python3 scripts/test_red_run.py`.
 
 ## Build layout
@@ -271,7 +274,7 @@ page's sides. `rail_width` and `side_width` are the shell's columns in this fram
 the rail or panel tokens: the DM can drag both. The touchpad speed (Settings → Campaigns and account →
 Touchpad) scales every touchpad scroll in the window (`gui::touchpad`), so a page does nothing for it.
 
-On Session, `PanelState` tracks the left panel and `Agenda` tracks **Plan**
+On Session, `PanelState` tracks the left panel and `Agenda` tracks **Events**
 in the draft. The list and title picker both use `choose_draft` so changing notes keeps
 the list open. Every view uses the same left column and splitter. The two full
 editors use separate handles (`NoteView::Left` and `NoteView::Page`) for the same
@@ -379,7 +382,7 @@ window to clear the samples. You can leave Splat running.
 
 - **Controls** shows actions, fields, choices, pickers, menus, messages, Undo and a dialog.
   Try Tab, Space and Escape. The action label shows which sample you pressed.
-  Press Ctrl+Z after a press in one of the two panes: it undoes that pane's action.
+  Try the Undo buttons for Ash and Rook. Each button identifies its own action.
 - **List and editor** lets you search, choose a session with the arrows and Enter, edit its
   Markdown and move the splitter.
 

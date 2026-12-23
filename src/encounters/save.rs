@@ -61,7 +61,7 @@ impl Doc<Team> {
 
     fn deletion(&self, campaign: &Campaign, files: &disk::Files<'_>) -> Result<Change, String> {
         let others = files.claiming(self.id).iter();
-        if let Some(other) = others.copied().find(|path| *path != self.path) {
+        if let Some(other) = others.map(String::as_str).find(|path| *path != self.path) {
             let name = &self.name;
             return Err(format!(
                 "{other} uses the identity of {name}. Reload before deleting it."
@@ -89,6 +89,9 @@ impl Encounter {
         let files = disk::Files::new(root, snapshot)?;
         self.doc.check_disk(&files)?;
         if self.baseline.is_none() {
+            if let Some(path) = files.claiming(self.id).first() {
+                return Err(format!("{path} already uses this encounter’s identity."));
+            }
             let folder = snapshot.options.encounter_folder.as_str();
             let folder = CombatFolder::Encounters.note_directory(campaign, folder)?;
             self.path = note_path_for(root, &folder, &self.name, &BTreeSet::new())?;
@@ -130,11 +133,6 @@ impl Encounter {
             }
         }
         self.deleted.clear();
-        let own = self.id;
-        self.groups.retain(|group| group.belongs_to(own));
-        if self.target().is_none() {
-            self.add_to = None;
-        }
         Ok(act)
     }
 }
@@ -202,9 +200,9 @@ impl Encounters {
         };
         if done {
             self.asks.push(Ask::CampaignWritten);
-            self.open.row_acts.clear();
+            self.open.row_acts.saved();
             if self.open.in_plan {
-                self.show(Open::default());
+                self.leave();
             }
         }
         done
@@ -219,6 +217,18 @@ impl Encounters {
             return Err(None);
         }
         draft.save(&campaign, snapshot)?;
+        // Save fixed the file print. Move rolls with a group leaving this editor.
+        let own = draft.id;
+        draft.groups.retain_mut(|group| {
+            if group.belongs_to(own) {
+                return true;
+            }
+            open::keep_list(&mut self.rolls, group.lists());
+            false
+        });
+        if draft.target().is_none() {
+            draft.add_to = None;
+        }
         let entry = draft.entry()?;
         let row = snapshot.template(entry, Some(&draft.source));
         snapshot.templates.put(row);
@@ -228,9 +238,11 @@ impl Encounters {
         {
             run.autosave();
         }
-        if std::mem::take(&mut self.open.plan_on_save) {
+        if std::mem::take(&mut self.open.plan_on_save)
+            && let Some(session) = self.open.from_session
+        {
             self.asks
-                .push(Ask::PlanLink(file_link(&draft.path, &draft.name)));
+                .push(Ask::PlanLink(session, file_link(&draft.path, &draft.name)));
         }
         Ok(())
     }
@@ -256,9 +268,16 @@ impl Encounters {
             vec![group.change(&campaign, Some(&text))?],
         )?;
         group.is_saved(text);
+        // Only the next campaign read puts the saved group on the list.
+        self.reading.want();
         let (id, name) = (group.id, group.title().to_owned());
-        if new && self.open.in_plan && group.for_any() {
-            self.asks.push(Ask::PlanLink(file_link(&group.path, &name)));
+        if new
+            && self.open.in_plan
+            && group.for_any()
+            && let Some(session) = self.open.from_session
+        {
+            self.asks
+                .push(Ask::PlanLink(session, file_link(&group.path, &name)));
         } else if group.for_any()
             && let Some(old) = was.filter(|old| *old != name)
             && !snapshot.encounter_names.taken(&old, id)
@@ -278,6 +297,13 @@ impl Encounters {
         let own = own.filter_map(|draft| Some((draft.id, draft.disk_view(snapshot)?)));
         let groups = self.all_groups();
         own.chain(groups.filter_map(|group| Some((group.id, group.disk_view(snapshot)?))))
+            .map(|(id, mut view)| {
+                view.error = self
+                    .save_error()
+                    .filter(|why| !view.facts.iter().any(|fact| fact == why))
+                    .map(str::to_owned);
+                (id, view)
+            })
             .collect()
     }
 
@@ -292,14 +318,27 @@ impl Encounters {
             }
             return;
         }
-        let own = self.open.draft.as_mut().filter(|draft| draft.id == id);
-        let kept = match own {
-            Some(draft) => draft.keep_mine(),
-            None => self.group_mut(id).is_some_and(Doc::keep_mine),
-        };
-        if kept {
-            self.save();
+        self.keep_rolls(Some(id));
+        match self.keep_mine(id) {
+            Ok(true) => {
+                self.save();
+            }
+            Ok(false) => {}
+            Err(why) => self.open.saved = Some(Err(why)),
         }
+        self.take_rolls();
+    }
+
+    fn keep_mine(&mut self, id: Uuid) -> Result<bool, String> {
+        let (campaign, _) = self.read_now()?;
+        let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
+        let files = disk::Files::new(&campaign.path, snapshot)?;
+        let links = &snapshot.group_links;
+        if let Some(draft) = self.open.draft.as_mut().filter(|draft| draft.id == id) {
+            return draft.keep_mine(&files, links);
+        }
+        let group = self.open.all_groups_mut().find(|group| group.id == id);
+        group.map_or(Ok(false), |group| group.keep_mine(&files, links))
     }
 
     /// Read one group of the open encounter again. The other edits stay.
@@ -314,7 +353,13 @@ impl Encounters {
         let again = (!gone)
             .then(|| Doc::open_group(&active.path, &groups[at].path, self.snapshot.as_ref()))
             .transpose()?;
-        let read = again.as_ref().map(|group| group.key);
+        let seen = |group: &Doc<Team>| {
+            (
+                group.path.clone(),
+                crate::file_batch::Print::of(group.source.as_bytes()),
+            )
+        };
+        let read = again.as_ref().map(seen);
         let old = groups.splice(at..=at, again).next();
         let name = old.as_ref().map_or("", |old| &old.name);
         let (words, undo) = discarded(name, gone);
@@ -323,7 +368,7 @@ impl Encounters {
         self.row_done(Table::Roster, &object, words, undo, move |world| {
             let groups = &mut world.open.draft.as_mut()?.groups;
             let now = groups.iter().position(|group| group.id == id);
-            let same = now.map(|at| groups[at].key) == read;
+            let same = now.map(|at| seen(&groups[at])) == read;
             if !same || now.is_some_and(|at| groups[at].dirty()) {
                 return None;
             }

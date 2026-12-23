@@ -22,7 +22,7 @@ kit::key_table::actions! {
     pub(crate) AppKey, APP_KEYS {
         Keys [Chord::Plain("f1")] => "Show or hide these keys",
         Lookup [Chord::Ctrl("k")] =>
-            "Open or focus Lookup. Press again to close the panel. The Lookup tile stays open. \
+            "Search in Lookup, from every place. Escape closes the panel. \
              In a note, link selected words or change a link",
         Notes [Chord::Ctrl("j")] =>
             "Open or close Notes. On Session, go to What happened in the current session. Alt+Left goes back",
@@ -43,7 +43,8 @@ kit::key_table::actions! {
         PreviousTab [Chord::CtrlShift("tab")] => "Go to the previous tab",
         Escape [Chord::Plain("escape")] =>
             "Close the menu or dialog. Leave the active edit before closing a side panel",
-        Undo [Chord::Ctrl("z")] => "Undo typing or the latest action in this pane",
+        Undo [Chord::Ctrl("z")] => "Undo typing, a fight step or the last action",
+        Redo [Chord::CtrlShift("z")] => "Redo the last step taken back",
         Settings [Chord::Ctrl(",")] => "Open Settings",
         FullScreen [Chord::Plain("f11")] => "Enter or leave full screen",
         Quit [Chord::Ctrl("q")] =>
@@ -79,6 +80,7 @@ struct OpenPage(Page);
 const ORDERED: &[Chord] = &[
     Chord::Plain("escape"),
     Chord::Ctrl("z"),
+    Chord::CtrlShift("z"),
     Chord::Ctrl("tab"),
     Chord::CtrlShift("tab"),
 ];
@@ -94,7 +96,7 @@ pub(crate) fn is(key: AppKey, event: &gpui::KeyDownEvent, cx: &App) -> bool {
 fn bound(key: AppKey) -> Vec<Bound> {
     let (root, lookup) = (Some("SplatRoot"), Some("Lookup"));
     match key {
-        AppKey::Undo => Vec::new(),
+        AppKey::Undo | AppKey::Redo => Vec::new(),
         AppKey::Back => vec![
             (Box::new(places::Back), root),
             (Box::new(pages::lookup::Back), lookup),
@@ -402,7 +404,7 @@ mod tests {
             Page::Screen => &["On the DM screen", "In a tile", "In Arrange"],
             Page::Library => &["In the Library list", "In the Library"],
             Page::Timeline => &["On Timeline", "In event details", "In the event list"],
-            Page::Sessions => &["On the Session page", "On a row of the plan", "In a list"],
+            Page::Sessions => &["On the Session page", "On a row of Events", "In a list"],
             Page::Encounters => &["On Encounters", "In a roster or group", "In a list"],
             Page::World => &["On World", "In a list"],
             Page::Party => &["On Party", "In a list"],

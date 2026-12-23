@@ -225,13 +225,7 @@ impl Host {
                 Page::Timeline
             }
             Self::Encounter(id) => {
-                if let Some(active) = app.campaigns.active_campaign() {
-                    if app.encounters.group_name(*id).is_some() {
-                        app.encounters.return_to_group(*id, &active);
-                    } else {
-                        let _ = app.encounters.edit_from_plan(*id, None, &active);
-                    }
-                }
+                app.encounters.return_to(Some(*id));
                 Page::Encounters
             }
         };

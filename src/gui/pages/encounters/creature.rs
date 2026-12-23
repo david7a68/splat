@@ -208,6 +208,11 @@ pub(super) fn disk(
         );
     let mut block = kit::v_flex()
         .gap(S)
+        .children(
+            disk.error
+                .as_ref()
+                .map(|error| kit::Message::new(kit::Tone::Error, error.clone())),
+        )
         .children(facts.iter().map(warn))
         .child(choices);
     if !disk.differences.is_empty() {
@@ -225,9 +230,10 @@ pub(super) fn disk(
         block = block.child(kit::v_flex().pt(S).child(title).children(rows));
     }
     if let Some((_, text)) = &disk.disk {
-        let both = (disk.draft.clone(), text.clone());
+        block = block.children(disk.effect.clone().map(kit::body_text));
         let comparison = name_id(format!("{id}-comparison"));
-        let comparison = kit::DraftComparison::new(comparison, both.0, both.1)
+        let comparison = kit::DraftComparison::new(comparison, disk.draft.clone(), text.clone())
+            .file_first()
             .compare(DiskView::compare)
             .source();
         let section =

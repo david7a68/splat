@@ -15,9 +15,6 @@ pub struct NotePreview {
 #[derive(Clone, Debug)]
 pub enum PreviewContent {
     Header,
-    Hidden,
-    EmptySection,
-    Summary(String),
     Warning(String),
     Embed {
         from: EmbedFrom,
@@ -68,6 +65,30 @@ fn new_thought(words: &str, edit: &Edit) -> Option<Edit> {
     })
 }
 
+/// Find the same task even if earlier lines moved. Neither a repeated heading nor a
+/// second copy of the task (checked or unchecked) identifies one line.
+fn scene_task_line(
+    headings: &crate::sessions::Headings<'_>,
+    scene: &str,
+    expected: &str,
+    other: &str,
+) -> Option<usize> {
+    use crate::sessions::Kind;
+    let mut sections = headings.sections(scene);
+    let section = sections.next()?;
+    if sections.next().is_some() {
+        return None;
+    }
+    let mut tasks = headings
+        .blocks(section.words)
+        .take_while(|block| block.kind != Kind::Heading)
+        .filter(
+            |block| matches!(block.kind, Kind::Words(line) if line == expected || line == other),
+        );
+    let task = tasks.next()?;
+    (task.kind == Kind::Words(expected) && tasks.next().is_none()).then_some(task.number)
+}
+
 impl Sessions {
     pub(super) fn draft_owner(&self) -> Option<(Uuid, BodyRevision)> {
         Some((self.selected?, self.draft.as_ref()?.body.snapshot().load))
@@ -91,6 +112,14 @@ impl Sessions {
     }
 
     pub fn gv_show_in_note(&mut self, at: usize) {
+        self.show_added(at);
+        if self.caret_to_show.is_some() {
+            self.refocus_note = true;
+        }
+    }
+
+    /// The note brings the line that an act added into view. The keyboard stays at the act.
+    pub(super) fn show_added(&mut self, at: usize) {
         let Some(session) = self.selected else {
             return;
         };
@@ -99,9 +128,6 @@ impl Sessions {
             .as_ref()
             .and_then(|draft| draft.body.place_now(at..at))
             .map(|place| (session, place));
-        if self.caret_to_show.is_some() {
-            self.refocus_note = true;
-        }
     }
 
     pub fn gv_cancel_note_jump(&mut self) {
@@ -116,6 +142,45 @@ impl Sessions {
 
     pub fn gv_note_snapshot(&self) -> Option<Snapshot> {
         Some(self.draft.as_ref()?.body.snapshot())
+    }
+
+    pub fn scene_task(&self, session: Uuid) -> Option<&design::acts::Act<Self>> {
+        self.acts.of(format!("scene-task:{session}"))
+    }
+
+    pub fn ticked_scene(&mut self, session: Uuid, at: usize, before: &Snapshot, after: &Snapshot) {
+        let headings = before.headings();
+        let Some(scene) = headings.iter().rfind(|heading| heading.lines.end <= at) else {
+            return;
+        };
+        let scene = scene.words.clone();
+        let number = before.words[..at].matches('\n').count();
+        let (Some(back), Some(expected)) = (
+            before.words.lines().nth(number),
+            after.words.lines().nth(number),
+        ) else {
+            return;
+        };
+        let (mut back, mut expected) = (back.to_owned(), expected.to_owned());
+        let task = plain_links(crate::sessions::bare(&expected));
+        let unique = scene_task_line(&headings, &scene, &back, &expected) == Some(number);
+        self.acts.swap(
+            format!("scene-task:{session}"),
+            format!("Changed task “{task}” in “{scene}”."),
+            format!("Undo task “{task}” in “{scene}”"),
+            move |sessions| {
+                sessions.with_note(session, |draft| {
+                    draft.apply(session, |body| {
+                        let line = scene_task_line(&crate::sessions::headings(body), &scene, &expected, &back);
+                        line.filter(|_| unique)
+                            .and_then(|line| crate::sessions::change_line(body, line, &expected, &back))
+                            .ok_or_else(|| ActFault::Why("The scene or task changed or has a copy. Check the note first.".into()))
+                    })
+                }).map_err(|fault| fault.words().to_owned())?;
+                std::mem::swap(&mut back, &mut expected);
+                Ok(())
+            },
+        );
     }
 
     pub fn gv_played_snapshot(&mut self, played: Uuid) -> Option<Snapshot> {
@@ -299,28 +364,45 @@ impl Sessions {
 
     pub(super) fn insert_line(
         &mut self,
-        words: String,
         undo: String,
-        insert: impl FnOnce(&mut String) -> Result<(), NotShown>,
+        insert: impl FnOnce(&mut String) -> Result<String, NotShown>,
     ) -> Result<(), String> {
         let (Some(draft), Some(session)) = (&mut self.draft, self.selected) else {
             return Err("Open a session first, then add it.".to_owned());
         };
+        let mut said = String::new();
         let act = draft.insert(session, |body| {
             let mut body = body.to_owned();
-            insert(&mut body)?;
+            said = insert(&mut body)?;
             Ok(body)
         });
-        self.note_done(words, undo, act.map_err(|fault| fault.words().to_owned())?);
+        self.note_done(said, undo, act.map_err(|fault| fault.words().to_owned())?);
+        Ok(())
+    }
+
+    /// A line for the plan, shown in the note. The result says when the plan section is new.
+    pub(super) fn insert_planned(
+        &mut self,
+        said: String,
+        undo: String,
+        insert: impl FnOnce(&mut String) -> Result<std::ops::Range<usize>, NotShown>,
+    ) -> Result<(), String> {
+        let mut at = 0;
+        self.insert_line(undo, |body| {
+            let said = said_of_plan(body, said);
+            at = insert(body)?.end;
+            Ok(said)
+        })?;
+        self.show_added(at);
         Ok(())
     }
 
     pub fn add_to_note(&mut self, words: &str, name: String) -> bool {
         let mut end = 0;
         let said = format!("Added “{name}” to the notes.");
-        let added = self.insert_line(said, format!("Undo add {name}"), |body| {
+        let added = self.insert_line(format!("Undo add {name}"), |body| {
             end = insert_in_note(body, words);
-            Ok(())
+            Ok(said)
         });
         match added {
             Ok(()) => self.gv_show_in_note(end),
@@ -353,10 +435,10 @@ impl Sessions {
     pub fn add_link_to_plan(&mut self, link: &str) -> Result<(), String> {
         let (line, name) = (format!("- {link}"), plain_links(link));
         let said = format!("Added “{name}” to the plan.");
-        self.insert_line(said, format!("Undo add {name}"), |body| {
+        self.insert_planned(said, format!("Undo add {name}"), |body| {
             insert_in_plan(body, &line)
         })?;
-        self.reveal_added();
+        self.scenes.reveal = Some(plan::Reveal::Added);
         Ok(())
     }
 

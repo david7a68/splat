@@ -154,7 +154,7 @@ fn undo_delete(t: &mut Trackers, label: &str) -> Option<String> {
 
 fn roll_on(t: &mut Trackers, row: &view::DueRow, table: usize, automatic: bool, book: &Book) {
     let (notice, roll) = (&row.notice, &row.rolls[table]);
-    t.roll(notice, roll, automatic, &HERE, clock(book));
+    t.roll(notice, roll, automatic, clock(book));
 }
 
 fn entry(t: &Trackers, key: &str, at: usize) -> Entry {
@@ -217,7 +217,7 @@ fn a_race_runs_between_fights() {
     roll_on(t, &row, 1, false, &race.timeline);
     assert!(said(t).starts_with("Rolled 8 on Wandering, 0:00 to 0:39: Two Sand Wraiths"));
     roll(t, 1);
-    t.press_done(&row.notice, &[], &HERE, clock_now(&mut race.timeline));
+    t.press_done(&row.notice, &[], clock_now(&mut race.timeline));
     assert_eq!((said(t).as_str(), t.due()), ("Bell is done.", 0));
 
     // A line has its own value and its own notice.
@@ -253,14 +253,12 @@ fn a_race_runs_between_fights() {
     assert_eq!(undo_act(t, "Undo delete Souls in the jar"), None);
     assert_eq!(value(t, "souls", None), 5);
 
-    // `min` stops a press and a typed value; the field keeps the number. Ctrl+Z stays where the
-    // last act was.
+    // The minimum stops a press or a typed value. The field keeps the number.
     let gift = t.quick_actions.iter();
     let mut gift = gift.filter(|action| action.reference.label == "Throw a gift");
     let gift = gift.next().unwrap().reference.clone();
     let (grid, tile) = ("table".into(), "quick".into());
     t.press_quick(&gift, &AskedIn::Tile { grid, tile });
-    assert_eq!(t.pressed_in, HERE);
     let words = "Nothing was recorded for Throw a gift. Crowd Favor cannot go below 0.";
     assert_eq!(said(t), words);
     type_value(t, "favor", None, "-2");
@@ -321,7 +319,7 @@ fn day_marks_follow_the_campaigns_day_count() {
     let (day_three, wagon) = (fs::read(&file).unwrap(), race.trackers.due_rows[0].clone());
     fs::write(&file, day_one).unwrap();
     let now = clock_now(&mut race.timeline);
-    race.trackers.press_done(&wagon.notice, &[], &HERE, now);
+    race.trackers.press_done(&wagon.notice, &[], now);
     let words = "Nothing was recorded for Supply wagon, Day 3. The campaign day changed.";
     assert!(said(&race.trackers).starts_with(words));
     assert_eq!((race.trackers.due(), race.file().as_str()), (0, ""));
@@ -336,7 +334,7 @@ fn day_marks_follow_the_campaigns_day_count() {
     let wagon = t.due_rows[0].clone();
     let ticks: Vec<_> = wagon.checks.iter().map(|(_, tick)| tick.clone()).collect();
     t.set_ticked(&ticks[0], false);
-    t.press_done(&wagon.notice, &ticks, &HERE, clock_now(&mut race.timeline));
+    t.press_done(&wagon.notice, &ticks, clock_now(&mut race.timeline));
     assert_eq!(value(t, "seals", Some("Party")), 2);
     let month = |t: &Trackers| {
         let mut rows = t.due_rows.iter();
@@ -348,7 +346,6 @@ fn day_marks_follow_the_campaigns_day_count() {
     t.press_done(
         &row.notice,
         &[row.checks[0].1.clone()],
-        &HERE,
         clock_now(&mut race.timeline),
     );
     assert_eq!(
@@ -372,7 +369,6 @@ fn day_marks_follow_the_campaigns_day_count() {
     t.end(
         &old.notice,
         Act::DismissAll { drawn: &old.notice },
-        &HERE,
         clock_now(&mut race.timeline),
     );
     assert!(said(t).starts_with("Nothing was recorded for End of month"));
@@ -380,7 +376,6 @@ fn day_marks_follow_the_campaigns_day_count() {
     t.end(
         &all,
         Act::DismissAll { drawn: &all },
-        &HERE,
         clock_now(&mut race.timeline),
     );
     assert_eq!(said(t), "End of month is dismissed for 3 days.");
@@ -409,7 +404,6 @@ fn day_marks_follow_the_campaigns_day_count() {
     t.end(
         &old.notice,
         Act::Dismiss { drawn: &old.notice },
-        &HERE,
         clock_now(&mut race.timeline),
     );
     assert!(said(t).ends_with("so the campaign day is not known."));
@@ -536,12 +530,9 @@ fn each_write_path_of_the_ledger_holds() {
     assert_eq!(t.ledger.changes[0].id, "c-0b51de00");
     assert_eq!(value(t, "favor", None), 1);
 
-    // Undo: an unrelated act stays. A campaign switch keeps the Undo.
+    // Undo leaves an unrelated act.
     press(t, "favor", None, "Crowd loves it");
     press(t, "race_clock", None, "Enter room");
-    poll(t, None, None, Some(TONIGHT), &race.timeline);
-    assert!(race.trackers.acts.is_empty());
-    race.poll();
     assert_eq!(undo_act(&mut race.trackers, "Crowd loves it"), None);
     assert_eq!(value(&race.trackers, "favor", None), 1);
     assert_eq!(value(&race.trackers, "race_clock", None), 10);
@@ -672,7 +663,7 @@ fn a_deletion_takes_the_notices_it_raised_and_its_undo_only_its_own() {
     let why = undo_act(t, "Enter room");
     let words = "Undo or delete “Wandering, 0:00 to 0:39 roll” first.";
     assert_eq!(why.as_deref(), Some(words));
-    t.press_done(&bell.notice, &[], &HERE, clock_now(&mut race.timeline));
+    t.press_done(&bell.notice, &[], clock_now(&mut race.timeline));
     let first = entry(t, "race_clock", 0);
     assert!(delete(t, &first).ends_with(words));
     let kept = t.ledger.clone();
@@ -754,7 +745,6 @@ fn an_unticked_change_stays_with_its_notice_through_a_restart() {
     race.trackers.end(
         &wagon,
         Act::Dismiss { drawn: &wagon },
-        &HERE,
         clock_now(&mut race.timeline),
     );
     race.trackers.recover(&mut drafts);
@@ -767,7 +757,7 @@ fn an_unticked_change_stays_with_its_notice_through_a_restart() {
     assert!(!race.trackers.ticked(&two.1) && !asks(&race.trackers));
     let now = clock_now(&mut race.timeline);
     race.trackers
-        .end(&wagon, Act::Dismiss { drawn: &wagon }, &HERE, now);
+        .end(&wagon, Act::Dismiss { drawn: &wagon }, now);
     race.trackers = Trackers::with_ids(crate::hermetic::new_uuid);
     race.poll();
     let t = &mut race.trackers;

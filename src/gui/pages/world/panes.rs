@@ -68,7 +68,7 @@ fn pane(
     footer: Vec<AnyElement>,
     body: impl IntoElement,
 ) -> AnyElement {
-    let pane = kit::Pane::form(id, &super::detail_scope()).messages(footer);
+    let pane = kit::Pane::form(id).messages(footer);
     pane.child(div().w_full().pl(theme::S).child(body))
         .into_any_element()
 }
@@ -285,7 +285,7 @@ fn card_view(
     });
     let template = crate::world::template_hint(index, &WorldType::NPC);
     let parts = kit::npc_card::npc_parts(
-        ("world-npc-name".into(), "world-npc-reroll".into()),
+        ("world-npc-name".into(), "world-npc-reroll".into(), false),
         &card.npc,
         &destination,
         on_words(cx, |root, words| {
@@ -465,7 +465,7 @@ fn repair(
         .ml(theme::S)
         .mr(theme::SCROLL_BAR_WIDTH)
         .child(editor);
-    kit::Pane::form("world-repair", &super::detail_scope())
+    kit::Pane::form("world-repair")
         .fixed()
         .child(
             kit::v_flex()

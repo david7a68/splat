@@ -1,4 +1,5 @@
 //! A fight: its participants and turn, its file, its Undo, and what the DM typed for it.
+use crate::design::ResultOrder;
 use crate::state_context::StateContext;
 #[path = "encounter_run/ad_hoc.rs"]
 pub mod ad_hoc;
@@ -40,6 +41,7 @@ pub use splat_campaign::encounter_run::{FightSummary, fight_summary, party_at_en
 use splat_campaign::encounter_run::{Recovery, SheetShadow, read_saved_bytes};
 pub use splat_campaign::encounter_run::{is_player, party_member};
 use step::Step;
+type RunStep = crate::design::acts::Step<Step>;
 pub use sync::PartySync;
 use sync::{apply_sheet_values, recognized_condition, remote_identity};
 
@@ -125,6 +127,7 @@ impl Run {
     }
 
     pub fn ask_end(&mut self) {
+        self.leave_amount();
         self.open_dialog(Dialog::End);
     }
 
@@ -196,6 +199,7 @@ pub enum FocusTarget {
     Begin,
     Roster,
     Amount,
+    TypeAmount,
     Outcome,
     Side,
     Arrival(ad_hoc::ArrivalFocus),
@@ -241,9 +245,7 @@ pub struct Run {
     storage: Option<Storage>,
     unsaved: bool,
     fault: Option<Fault>,
-    steps: Vec<Step>,
-    undone: Vec<Step>,
-    next_step: u64,
+    steps: Vec<RunStep>,
     pub added: crate::design::Acts<Run>,
     dm_steps: usize,
     revision: Revised<u64>,
@@ -275,6 +277,9 @@ pub struct Run {
     /// The last roll with no target: of the row with this key, or of the dice field.
     standalone: Option<(Option<String>, crate::rolls::Rolled)>,
     typed: BTreeMap<(String, Field), String>,
+    /// Each number that is not applied: the one in Amount and those that wait.
+    numbers: Vec<dock::Number>,
+    next_number: u64,
     pub effect_refused: Option<(String, String)>,
     pub dice: String,
     pub dice_error: Option<String>,
@@ -346,6 +351,8 @@ pub(crate) fn continue_blocked(
 #[derive(Clone, Debug)]
 pub enum Draft {
     Row(String, Panel, Option<RowFocus>),
+    /// A number with no target.
+    Amount,
     Creature,
     Outcome,
 }
@@ -458,7 +465,9 @@ impl Run {
             let sync = self.syncs.get(&index);
             let rest = sync.is_some_and(|sync| sync.preparing_rest());
             let (note, effect) = (Some(RowFocus::Note), Some(RowFocus::OtherEffect));
+            let waits = !self.waits_for(Some(&p.key)).is_empty();
             for (_, what, panel, field) in [
+                (waits, "amount", Panel::Reference, None),
                 (typed(Field::Note), "DM note", Panel::Record, note),
                 (typed(Field::Effect), "effect", Panel::Conditions, effect),
                 (rest, "rest", Panel::Record, None),
@@ -469,6 +478,9 @@ impl Run {
                 let words = format!("{what} for {}", p.shown_name());
                 drafts.push((words, Draft::Row(p.key.clone(), panel, field)));
             }
+        }
+        if self.untargeted().is_some() {
+            drafts.push(("amount with no target".to_owned(), Draft::Amount));
         }
         if self.ad_hoc.has_input() {
             let form = &self.ad_hoc;
@@ -512,6 +524,7 @@ impl Run {
         }
         self.page.wants_side_closed = true;
         match draft {
+            Draft::Amount => self.page.show(Panel::Reference),
             Draft::Creature => self.show_arrivals(),
             Draft::Outcome if self.state.phase == Phase::Running => self.open_dialog(Dialog::End),
             Draft::Outcome => {}
@@ -695,7 +708,7 @@ impl Run {
 
     /// The result of the last step, for the page `from` that made it.
     pub fn say_added(&mut self, from: &'static str) {
-        let (Some(step), Some(mut line)) = (self.steps.last(), self.state.log.last().cloned())
+        let (Some(step), Some(mut line)) = (self.next_step(false), self.state.log.last().cloned())
         else {
             return;
         };
@@ -721,12 +734,14 @@ impl Run {
             (first, before, format!("Move {who} before {other}"))
         });
         let label = self.undo_label();
-        self.added.done(from, line, label, move |run: &mut Run| {
-            if run.steps.last().map(|step| step.id) != Some(id) {
-                return Err("The fight changed after this.".into());
-            }
-            run.travel(false)
-        });
+        // Travel clears this result. The run keeps the reverse step.
+        self.added
+            .swap_at(id, from, line, label, move |run: &mut Run| {
+                if run.next_step(false).map(|step| step.id) != Some(id) {
+                    return Err("The fight changed after this.".into());
+                }
+                run.travel(id)
+            });
         if let Some((first, before, label)) = tie {
             self.added.offer(label, move |run: &mut Run| {
                 run.arrives(from, Command::MoveArrivalBefore(first, before));
@@ -824,10 +839,19 @@ impl Run {
             let words = self.typed.get(&(p.key.clone(), Field::Effect));
             let words = words.filter(|words| !words.is_empty());
             claim.changes(drafts, words.is_some(), || words);
+            let (claim, saved) = drafts.claim(&self.draft_editor, field("amount"));
+            let key = p.key.clone();
+            self.recover_numbers(Some(&key), saved.unwrap_or_default());
+            let waits = self.waits_for(Some(&key));
+            claim.changes(drafts, !waits.is_empty(), || waits);
             if let Some(sync) = self.syncs.get_mut(&index) {
                 sync.recover_rest(drafts, &row);
             }
         }
+        let (claim, saved) = drafts.claim(&self.draft_editor, key::run(&owner, "amount"));
+        self.recover_numbers(None, saved.unwrap_or_default());
+        let free = self.waits_for(None);
+        claim.changes(drafts, !free.is_empty(), || free);
         let arrival = key::run(&owner, "arrival");
         let saved = !self.unsaved;
         self.ad_hoc
@@ -873,6 +897,8 @@ impl Run {
     }
 
     fn follow_turn(&mut self) {
+        self.leave_amount();
+        self.waiting = None;
         if let Some(current) = self.current() {
             self.page.follow_turn(current);
         }
@@ -1513,7 +1539,11 @@ mod tests {
 
     /// The names of the run's Undo steps, oldest first.
     fn step_labels(run: &Run) -> Vec<&str> {
-        run.steps.iter().map(|step| step.label.as_str()).collect()
+        run.steps
+            .iter()
+            .filter(|s| s.applied())
+            .map(|step| step.words.as_str())
+            .collect()
     }
 
     fn health(run: &Run, row: usize) -> Hp {
@@ -1764,7 +1794,9 @@ mod tests {
         run.undo();
         assert_eq!(health(&run, 0), whole, "Undo takes back the damage");
         assert!(run.state().log.contains(&line), "the roll stays in the Log");
+        let before = ResultOrder::latest();
         run.roll_dice("1d6").unwrap();
+        assert!(ResultOrder::latest() > before && run.redo_label().is_none());
         assert!(run.last_log().ends_with("= 5."), "the dice go on");
         let log = run.log_len();
         assert!(run.roll_dice("1d").is_err());
@@ -2818,6 +2850,23 @@ mod tests {
     /// Act 1, act 2 on the same value, then Undo: never an older sheet's value.
     #[test]
     fn a_sheet_update_ends_the_steps_that_touched_its_row() {
+        let (mut run, _, max) = matched_with_sheet(5);
+        for row in [0, 0, 0, 1] {
+            run.play(Command::Damage(row, 1));
+        }
+        let hit = run.last_log().clone();
+        let hp = health(&run, 1);
+        for _ in 0..4 {
+            run.undo();
+        }
+        let at = run.log_len();
+        read_sheet(&mut run, max, 8);
+        run.redo();
+        assert_eq!(run.row(0).hp(), Some(max - 8));
+        assert_eq!(health(&run, 1), hp);
+        assert_eq!(run.state().log[at], hit);
+        assert!(run.redo_label().is_none());
+
         let dir = tempfile::tempdir().unwrap();
         let (mut run, name, max) = matched_with_sheet(5);
         run.play(Command::Damage(1, 1));
@@ -2869,7 +2918,6 @@ mod tests {
             ((Some(max - 12), 0), (Some(13), 0))
         );
         assert_eq!((run.state().round, run.current()), turn);
-        run.undone.clear();
         // The Log keeps the order of what stays: the ended note, then the roll.
         run.play(Command::Note(2, "Erase me".into()));
         run.play(Command::Note(0, "Keep me".into()));
@@ -3825,6 +3873,161 @@ mod tests {
     }
 
     #[test]
+    fn keys_and_buttons_name_the_change_they_move() {
+        use crate::design::{Acts, ResultOrder, acts};
+        #[derive(Default)]
+        struct Page {
+            acts: Acts<Self>,
+            value: bool,
+            pending: Option<ResultOrder>,
+        }
+        impl Page {
+            fn take(&mut self, id: ResultOrder) {
+                assert_eq!(acts::undo(self, |p| &mut p.acts, id), None);
+                if let Some(id) = self.pending.take() {
+                    for redo in [false, true] {
+                        assert_ne!(self.acts.next(redo).map(|s| s.id), Some(id));
+                    }
+                    self.value = !self.value;
+                    assert!(self.acts.answered(id, None));
+                }
+            }
+        }
+        struct Desk {
+            run: Run,
+            here: Page,
+            other: Page,
+        }
+        impl Desk {
+            fn state(&self) -> (serde_json::Value, bool) {
+                (json(&self.run), self.here.value)
+            }
+            #[track_caller]
+            fn key(&mut self, redo: bool, name: Option<&str>) {
+                let choices = [
+                    self.here.acts.next(redo),
+                    self.other.acts.next(redo),
+                    self.run.next_action(redo),
+                ];
+                let next = choices.into_iter().flatten().max_by_key(|s| s.order);
+                assert_eq!(next.as_ref().map(|s| s.label.as_str()), name);
+                if let Some(s) = next {
+                    match s.owner.as_str() {
+                        "day" => self.other.take(s.id),
+                        "" => assert_eq!(self.run.take_action(s.id), None),
+                        _ => self.here.take(s.id),
+                    }
+                }
+            }
+        }
+        enum Action {
+            Swap,
+            Once,
+            Late,
+            Fight(Command),
+        }
+        use Action::*;
+        let loot = Command::Loot(vec![loot::LootRoll {
+            place: loot::place("encounter", 1),
+            owner: "Ambush".into(),
+            roll: gems("gems", None, "Ruby"),
+            times: 1,
+        }]);
+        for (name, action) in [
+            ("set", Swap),
+            ("remove", Once),
+            ("next turn", Fight(Command::Next)),
+            ("5 damage to Guard 2", Fight(Command::Damage(1, 5))),
+            ("loot roll on gems", Fight(loot)),
+            ("count", Late),
+        ] {
+            let mut run = started();
+            if matches!(action, Fight(Command::Loot(_))) {
+                run.play(Command::End("Won".into()));
+            }
+            run.steps.clear();
+            let mut desk = Desk {
+                run,
+                here: Page::default(),
+                other: Page::default(),
+            };
+            let button = format!("Undo: {name}");
+            let redo = (!matches!(action, Once)).then_some(name);
+            let late = matches!(action, Late);
+            let apply = |desk: &mut Desk| {
+                if let Fight(cmd) = &action {
+                    return desk.run.play(cmd.clone());
+                }
+                let page = &mut desk.here;
+                page.value = true;
+                let id = ResultOrder::step();
+                let change = move |p: &mut Page| {
+                    if late {
+                        p.acts.wait(id);
+                        p.pending = Some(id);
+                    } else {
+                        p.value = !p.value;
+                    }
+                    Ok(())
+                };
+                if redo.is_some() {
+                    page.acts.swap_at(id, name, name, &button, change);
+                } else {
+                    page.acts.done_at(id, name, name, &button, change);
+                }
+            };
+            let before = desk.state();
+            apply(&mut desk);
+            let after = desk.state();
+            assert_ne!(before, after, "{name}");
+            desk.key(false, Some(name));
+            assert_eq!(desk.state(), before);
+            desk.key(true, redo);
+            if redo.is_none() {
+                assert_eq!(desk.state(), before);
+                apply(&mut desk);
+            }
+            assert_eq!(desk.state(), after);
+            for branch in [false, true] {
+                desk.other.value = true;
+                desk.other.acts.swap("day", "day", "Undo day", |p| {
+                    p.value = !p.value;
+                    Ok(())
+                });
+                if matches!(action, Fight(_)) {
+                    assert_eq!(desk.run.undo_label(), button);
+                    desk.run.undo();
+                } else {
+                    let act = desk.here.acts.of(name).unwrap();
+                    assert_eq!(act.undo.as_ref(), Some(&button));
+                    desk.here.take(act.id);
+                }
+                assert!(desk.state() == before && desk.other.value);
+                if branch {
+                    apply(&mut desk);
+                    assert_eq!(desk.state(), after);
+                    desk.key(false, Some(name));
+                    assert!(desk.state() == before && desk.other.value);
+                }
+                desk.key(true, redo);
+                assert_eq!(&desk.state(), if redo.is_some() { &after } else { &before });
+                assert!(desk.other.value);
+                // A restored step keeps its original place relative to the other page.
+                if branch && redo.is_some() {
+                    desk.key(false, Some(name));
+                    assert!(desk.state() == before && desk.other.value);
+                }
+                let saved = desk.state();
+                desk.key(false, Some("day"));
+                assert!(!desk.other.value && desk.state() == saved);
+                if redo.is_none() && !branch {
+                    apply(&mut desk);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn loot_rolls_after_the_end_and_keeps_each_lines_results_apart() {
         let dir = tempfile::tempdir().unwrap();
         let mut run = run();
@@ -4243,6 +4446,20 @@ mod tests {
             ("Ashori Deepcut", "Guard")
         );
         assert!(p.named_stat_block() && !p.stat_changes());
+        // An NPC with the numbers of a hero, by hand or linked, is no second player.
+        for fields in [&["splat_party", "splat_character"][..], &["splat_external"]] {
+            let mut hero = creature();
+            for field in fields {
+                hero.fields.insert((*field).into(), "dndbeyond:1".into());
+            }
+            run.add_entry_to_fight(Arc::new(hero), Some(&npc)).unwrap();
+            let p = run.rows().last().unwrap();
+            assert_eq!(
+                (is_player(p), p.max_hp),
+                (false, run.row(3).max_hp),
+                "{fields:?}"
+            );
+        }
     }
 
     #[test]

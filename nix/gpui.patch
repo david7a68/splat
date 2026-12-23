@@ -88,7 +88,7 @@
  edition = "2024"
  name = "gpui"
 -version = "0.3.0"
-+version = "0.3.0+splat.1"
++version = "0.3.0+splat.2"
  build = "build.rs"
  publish = true
 --- a/src/platform/test/window.rs
@@ -138,3 +138,59 @@
 +
      /// Renders the current frame's scene to a texture and returns the pixel data as an RGBA image.
      /// This does not present the frame to screen - useful for visual testing where we want
+--- a/src/elements/list.rs
++++ b/src/elements/list.rs
+@@ -63,4 +63,5 @@
+     last_padding: Option<Edges<Pixels>>,
+     items: SumTree<ListItem>,
++    resize_hints: Option<SumTree<ListItem>>,
+     scroll_anchor: Option<ScrollAnchor>,
+     alignment: ListAlignment,
+@@ -309,8 +310,20 @@
+     /// that the list doesn't flicker or pop in when scrolling.
+     pub fn new(item_count: usize, alignment: ListAlignment, overdraw: Pixels) -> Self {
++        Self::new_with_height_hint(item_count, alignment, overdraw, None)
++    }
++
++    /// Restore the initial estimates on resize until a reset or splice changes the rows.
++    pub fn new_with_height_hint(
++        item_count: usize,
++        alignment: ListAlignment,
++        overdraw: Pixels,
++        height: Option<Pixels>,
++    ) -> Self {
++        let items = Self::unmeasured_items(item_count, height.map(|h| size(px(0.), h)));
+         Self(Rc::new(RefCell::new(StateInner {
+             last_layout_bounds: None,
+             last_padding: None,
+-            items: Self::unmeasured_items(item_count, None),
++            resize_hints: height.map(|_| items.clone()),
++            items,
+             scroll_anchor: None,
+             alignment,
+@@ -384,4 +397,5 @@
+         state.set_scroll_anchor(None);
+         state.scrollbar_drag_start_height = None;
++        state.resize_hints = None;
+         state.items = Self::unmeasured_items(count, size_hint);
+     }
+@@ -498,4 +512,5 @@
+         let state = &mut *self.0.borrow_mut();
+
++        state.resize_hints = None;
+         let mut spliced_count = 0;
+         let replacements = focus_handles.into_iter().map(|focus_handle| {
+@@ -1552,5 +1567,5 @@
+             .is_none_or(|width| width != bounds.size.width - padding.along(Axis::Horizontal))
+         {
+-            let new_items = SumTree::from_iter(
++            let new_items = state.resize_hints.clone().unwrap_or_else(|| SumTree::from_iter(
+                 state.items.iter().map(|item| ListItem::Unmeasured {
+                     size_hint: None,
+@@ -1558,5 +1573,5 @@
+                 }),
+                 (),
+-            );
++            ));
+
+             state.items = new_items;

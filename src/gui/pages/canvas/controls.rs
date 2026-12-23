@@ -1,7 +1,7 @@
 //! The controls above a canvas, its short forms and its results.
 use super::{Field, Form, Mode, Subject, board, properties, selected, title};
 use crate::design::memo::Revision;
-use crate::gui::theme::{Density, FORM_WIDTH, S, XS};
+use crate::gui::theme::{CONTROL_HEIGHT, Density, FORM_WIDTH, S, XS};
 use crate::gui::{SplatRoot, icons, kit};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Pixels, Styled, Window, div, px};
 use splat_content::matching::choices::ChoiceList;
@@ -98,27 +98,40 @@ fn cancel(id: &'static str, cx: &Context<SplatRoot>) -> kit::Button {
     button.on_click(kit::clicked(cx, super::cancel))
 }
 
-/// A button, or its icon alone where the row is `narrow`.
-fn small_button(
-    (id, icon, words): (&'static str, &'static str, &'static str),
-    hint: impl Into<gpui::SharedString>,
-    (narrow, on): (bool, Option<bool>),
-    act: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
-) -> AnyElement {
-    if narrow {
-        let button = kit::IconButton::new(id, icon, words);
-        let button = match on {
-            Some(on) => button.selected(on),
-            None => button,
-        };
-        return button.hint(hint).on_click(act).into_any_element();
-    }
-    let button = kit::Button::quiet(id, words).compact().hint(hint);
-    let button = match on {
-        Some(on) => button.icon(icon).selected(on),
-        None => button,
+fn zoom(scale: f32, cx: &Context<SplatRoot>) -> impl IntoElement {
+    use super::viewport::Zoom;
+    let click = |act| {
+        kit::clicked(cx, move |root: &mut SplatRoot| {
+            root.pages.canvas.viewport().zoom(act, None)
+        })
     };
-    button.on_click(act).into_any_element()
+    let less = kit::IconButton::new("canvas-less", icons::SUBTRACT, "Zoom out")
+        .hint("Zoom out · Ctrl+−")
+        .on_click(click(Zoom::By(0.8)));
+    let percent = if scale < 0.01 {
+        "<1%".to_owned()
+    } else {
+        format!("{:.0}%", scale * 100.)
+    };
+    let actual = kit::Button::quiet("canvas-actual", percent.clone())
+        .name(format!("Actual size · {percent}"))
+        .compact()
+        .reserve_label("100%")
+        .hint("Return to 100% · Ctrl+0")
+        .on_click(click(Zoom::Actual));
+    let more = kit::IconButton::new("canvas-more-zoom", icons::ADD, "Zoom in")
+        .hint("Zoom in · Ctrl++")
+        .on_click(click(Zoom::By(1.25)));
+    let fit = kit::Button::quiet("canvas-fit", "Fit")
+        .compact()
+        .hint("Fit the canvas · Shift+1")
+        .on_click(click(Zoom::Fit));
+    kit::h_flex()
+        .flex_none()
+        .child(less)
+        .child(actual)
+        .child(more)
+        .child(fit)
 }
 
 fn submit(root: &mut SplatRoot) {
@@ -204,28 +217,22 @@ pub(super) fn remove(root: &mut SplatRoot, id: &str, revision: Revision) {
     if !super::at_revision(root, revision) {
         return;
     }
+    let name = title(root, id);
     let state = &mut root.pages.canvas;
-    let mut ends = match &state.mode {
-        Mode::Form(Form {
-            field: Field::Arrow { from, to, .. },
-            ..
-        }) => from == id || to == id,
-        Mode::Search(super::Placement::Reconnect(card), _) => card == id,
-        _ => false,
-    };
-    let Some(tab) = state.tab() else { return };
-    let next = super::viewport::neighbour(&tab.board, id, None);
-    let other = tab.selection.clone().filter(|selected| selected != id);
-    ends |= other.is_none();
-    if state.change(|board| board.remove_card(id)).is_none() {
-        return;
-    }
-    match other {
-        _ if ends => state.select(next),
-        Some(other) if matches!(state.mode, Mode::Browse | Mode::Editing(_)) => {
-            state.reading().return_to(&other);
+    let removed = state.change(|board| {
+        let count = board.remove_card(id)?;
+        if let Some(wrote) = &mut board.wrote {
+            wrote.words = match count {
+                0 => format!("Removed “{name}”."),
+                1 => format!("Removed “{name}” and 1 arrow."),
+                n => format!("Removed “{name}” and {n} arrows."),
+            };
+            wrote.undo = format!("Undo remove “{name}”");
         }
-        _ => {}
+        Ok(())
+    });
+    if removed.is_some() {
+        state.select(None);
     }
 }
 
@@ -274,6 +281,7 @@ pub(super) fn card_menu(
     menu: gpui::ElementId,
     id: &str,
     revision: Revision,
+    actions: impl Iterator<Item = kit::MenuItem>,
     cx: &Context<SplatRoot>,
 ) -> kit::LayerMenu {
     let mut layer = kit::LayerMenu::new(menu);
@@ -295,6 +303,9 @@ pub(super) fn card_menu(
             None => item.blocked(Some("Reconnect the note first.")),
         });
     }
+    for action in actions {
+        layer = layer.item(action);
+    }
     let id = id.to_owned();
     let click = kit::clicked(cx, move |root| remove(root, &id, revision));
     let remove = kit::MenuItem::new(REMOVE).removal().rule_before();
@@ -310,10 +321,10 @@ pub(super) fn draw_arrow(
 ) {
     let state = &mut root.pages.canvas;
     let Some(tab) = state.tab_mut() else { return };
-    if tab.board.card(id).is_none() || tab.board.cards().len() < 2 {
+    if !tab.board.card(id).is_some_and(crate::canvas::Card::note) || tab.board.cards().len() < 2 {
         return;
     }
-    tab.selection = Some(id.to_owned());
+    tab.selection = Some(super::Selection::new(id.to_owned()));
     state.reset();
     state.mode = Mode::Target;
     if keyboard {
@@ -357,51 +368,36 @@ fn card_picker(root: &SplatRoot, picking: bool, cx: &mut Context<SplatRoot>) -> 
         })
 }
 
-fn card_controls(
-    root: &mut SplatRoot,
-    width: Pixels,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+fn card_controls(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRoot>) -> AnyElement {
     let picking = super::connect_mode(root);
     let searching = matches!(root.pages.canvas.mode, Mode::Search(..));
-    let overview = matches!(root.pages.canvas.mode, Mode::Overview(_));
     let add = if searching {
         kit::Button::quiet("canvas-cancel", "Cancel")
             .icon(icons::CLOSE)
             .reserve_label("Add note")
             .on_click(kit::clicked(cx, super::cancel))
     } else {
-        let focus = kit::focus::own_stop(&"canvas-add".into(), window, cx);
-        if root.pages.canvas.reading().take_add() {
-            window.focus(&focus, cx);
-        }
         kit::Button::quiet("canvas-add", "Add note")
-            .track(&focus)
             .reserve_label("Cancel")
             .icon(icons::ADD)
             .hint("Double-click empty space to choose where the card goes.")
             .on_click(kit::clicked(cx, super::add_note))
     };
     let mut row = kit::wrapping_row().gap_x(S).gap_y(XS).flex_none();
+    // In a narrow Session column, selecting a card must not push the board down.
+    if width < px(420.) {
+        row = row.min_h(CONTROL_HEIGHT * 2. + XS);
+    }
     row = row.child(add.compact());
     let tab = root.pages.canvas.tab();
     let Some(tab) = tab.filter(|tab| !tab.board.cards().is_empty()) else {
         return row.into_any_element();
     };
-    let toggle = kit::clicked(cx, |root: &mut SplatRoot| {
-        if matches!(root.pages.canvas.mode, Mode::Overview(_)) {
-            super::cancel(root);
-        } else {
-            root.pages.canvas.reset();
-            root.pages.canvas.mode = Mode::Overview(Box::default());
-        }
-    });
-    let hint = "See the layout. Choose a card to read it.";
-    let words = ("canvas-overview", icons::SCREEN, "Overview");
-    let toggle = small_button(words, hint, (width < px(320.), Some(overview)), toggle);
-    row = row.child(card_picker(root, picking, cx)).child(toggle);
-    let id = tab.selection.clone().filter(|_| !overview && !searching);
+    row = row.child(card_picker(root, picking, cx));
+    let id = tab
+        .selected()
+        .filter(|id| !searching && tab.board.card(id).is_some_and(crate::canvas::Card::note))
+        .map(str::to_owned);
     let Some(id) = id else {
         return row.into_any_element();
     };
@@ -415,9 +411,14 @@ fn card_controls(
             .cut()
             .hint("Show the selected card")
             .on_click(kit::clicked(cx, move |root| {
-                root.pages.canvas.reading().return_to(&shown);
+                root.pages.canvas.viewport().return_to(&shown);
             }));
-        row = row.child(div().max_w(width).min_w_0().child(link));
+        row = row.child(
+            div()
+                .max_w((width - px(470.)).max(px(64.)))
+                .min_w_0()
+                .child(link),
+        );
     }
     let arrow = if picking {
         kit::Button::quiet("canvas-arrow-cancel", "Cancel")
@@ -440,9 +441,15 @@ fn card_controls(
     let revision = tab.board.revision();
     let hint = format!("Remove {name} and its arrows. Keep the note.");
     let click = kit::clicked(cx, move |root| remove(root, &id, revision));
-    let words = ("canvas-remove", icons::REMOVE, REMOVE);
-    let remove = small_button(words, hint, (width < px(600.), None), click);
-    row.child(remove).into_any_element()
+    if width < px(600.) {
+        let remove = kit::IconButton::new("canvas-remove", icons::REMOVE, REMOVE);
+        row.child(remove.hint(hint).on_click(click))
+            .into_any_element()
+    } else {
+        let remove = kit::Button::quiet("canvas-remove", REMOVE).compact();
+        row.child(remove.hint(hint).on_click(click))
+            .into_any_element()
+    }
 }
 
 fn destination(
@@ -507,18 +514,25 @@ pub(super) fn render(
     }
     let mut head = kit::h_flex().gap(XS).flex_none();
     let icon = Density::Read.control();
+    let narrow = width < px(320.);
+    let space = if narrow { width } else { width - px(164.) };
     let new = kit::Button::quiet("canvas-new", "New canvas")
         .icon(icons::ADD)
         .compact()
         .on_click(kit::clicked(cx, new_canvas));
     head = if root.pages.canvas.names.is_empty() {
         head.child(new)
-    } else if width < px(288.) {
+    } else if space < px(288.) {
         let new = kit::IconButton::new("canvas-new", icons::ADD, "New canvas");
-        head.child(tabs(root, width - icon * 2. - S * 2., window, cx))
-            .child(new.on_click(kit::clicked(cx, new_canvas)))
+        head.child(tabs(
+            root,
+            (space - icon * 2. - S * 2.).max(px(64.)),
+            window,
+            cx,
+        ))
+        .child(new.on_click(kit::clicked(cx, new_canvas)))
     } else {
-        let space = (width - new.width(window) - icon - S * 2.).max(px(80.));
+        let space = (space - new.width(window) - icon - S * 2.).max(px(80.));
         head.child(tabs(root, space, window, cx)).child(new)
     };
     let reload = kit::clicked(cx, |root: &mut SplatRoot| root.pages.canvas.reload());
@@ -547,16 +561,19 @@ pub(super) fn render(
     if kit::menu::is_open(&CARDS.into(), window, cx) {
         index_cards(root);
     }
-    let cards = card_controls(root, width, window, cx);
-    let controls = kit::v_flex().gap(XS).flex_none().child(head.child(menu));
+    let cards = card_controls(root, width, cx);
+    let scale = root.pages.canvas.viewport().scale();
+    let controls = kit::v_flex().gap(XS).flex_none();
+    let head = head.child(menu);
+    let controls = if narrow {
+        controls.child(head).child(zoom(scale, cx))
+    } else {
+        controls.child(head.child(div().flex_1()).child(zoom(scale, cx)))
+    };
     controls.child(cards).into_any_element()
 }
 
-pub(super) fn footer(
-    root: &mut SplatRoot,
-    scope: &kit::UndoScope,
-    cx: &mut Context<SplatRoot>,
-) -> Vec<AnyElement> {
+pub(super) fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
     let state = &root.pages.canvas;
     let faults = [&state.read_error, &state.error].into_iter().flatten();
     let faults = faults.map(|why| (kit::Tone::Error, why.clone()));
@@ -564,31 +581,23 @@ pub(super) fn footer(
     let warning = warning.map(|words| (kit::Tone::Warning, words.to_owned()));
     let line = |(tone, words)| kit::Message::new(tone, words).small().into_any_element();
     let mut lines: Vec<_> = faults.chain(warning).map(line).collect();
-    let here = state.tab();
-    let here = here.filter(|tab| tab.acted == Some(tab.board.revision()));
-    let here = here.map(super::Tab::key);
-    let open: Vec<_> = state.active.open.values().map(super::Tab::key).collect();
-    let acts = (state.active.acts)
-        .shown(|owner| here.as_deref() == Some(owner) || !open.iter().any(|key| key == owner));
+    let acts = state.active.acts.shown(state.shown_owners());
     lines.extend(kit::acts(
         "canvas-acts",
-        scope,
         acts,
         cx,
         |root| &mut root.pages.canvas,
         |state| &mut state.active.acts,
     ));
     if let Some(id) = selected(root).map(str::to_owned) {
-        lines.extend(properties::result(root, &id, scope, cx));
+        lines.extend(properties::result(root, &id, cx));
         let note = root
             .app
             .lookup
             .index()
             .and_then(|index| Some(index.items[super::resolved(root, &id)?].entry.id));
         let host = crate::gui::pages::world::reader::Host::World;
-        lines.extend(crate::gui::pages::world::note_acts(
-            root, host, note, scope, cx,
-        ));
+        lines.extend(crate::gui::pages::world::note_acts(root, host, note, cx));
     }
     lines
 }

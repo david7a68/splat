@@ -1167,6 +1167,29 @@ fn back_and_forward_return_to_what_was_on_screen() {
         (place(&lookup).as_str(), lookup.query()),
         ("Qorvax Landing", "qorvax landing")
     );
+    // A link that searches is a step of its own, and the first search comes back whole.
+    lookup.search_for("bay");
+    lookup.go(Step::Back);
+    lookup.refresh_matches();
+    assert_eq!(
+        (
+            place(&lookup).as_str(),
+            lookup.query(),
+            lookup.here.highlight
+        ),
+        ("Qorvax Landing", "qorvax landing", Some(0))
+    );
+    // Each step has the words that stood beside it, also when a link opened its entry.
+    lookup.set_query("bay");
+    lookup.open_position(qorvax);
+    lookup.set_query("veldrin");
+    for (entry, row) in [("Qorvax", None), ("Bay", Some(0))] {
+        lookup.go(Step::Back);
+        lookup.refresh_matches();
+        let seen = (place(&lookup), lookup.query(), lookup.here.highlight);
+        assert_eq!(seen, (entry.to_owned(), "bay", row));
+    }
+    lookup.set_query("qorvax landing");
     // An empty field ends the search, so the next one is a step of its own.
     lookup.set_query("");
     lookup.set_query("veldrin");
@@ -1258,6 +1281,7 @@ fn a_late_answer_opens_only_what_the_dm_still_asks_for() {
     ] {
         lookup.open = true;
         lookup.open_position(bay);
+        lookup.set_query("");
         lookup.set_query("wheel 7");
         assert!(!lookup.accept_search());
         match end {
@@ -1291,9 +1315,21 @@ fn a_late_answer_opens_only_what_the_dm_still_asks_for() {
         Showing::Entry(bay),
         "an entry opened meanwhile stays"
     );
-    lookup.set_query("wheel");
-    lookup.clear_search();
-    assert!(!lookup.search_pending() && lookup.showing() == Showing::Nothing);
+    lookup.set_query("wheel 9");
+    lookup.set_query("");
+    assert!(!lookup.search_pending() && lookup.showing() == Showing::Entry(bay));
+    lookup.set_query("wheel 9");
+    answer(&mut lookup);
+    let best = lookup.showing();
+    assert!(matches!(best, Showing::Written(_)));
+    lookup.open_position(bay);
+    lookup.search_for("wheel 9");
+    answer(&mut lookup);
+    assert_eq!(lookup.showing(), best, "the words beside a linked entry");
+    lookup.close_results();
+    lookup.set_written(Vec::new());
+    lookup.refresh_matches();
+    assert!(lookup.results_shown(), "the open note is gone");
 }
 
 #[test]
@@ -1446,10 +1482,4 @@ fn an_unsaved_npc_survives_a_restart_in_its_own_campaign() {
     second.edit_generated(|card| card.npc.name = "???".into());
     second.save_generated(&mut Default::default());
     assert!(second.npc.is_some() && second.here.create_error.is_some());
-    second.discard_generated();
-    for (open, waits) in [(None, true), (Some(campaign.id), false)] {
-        second.leave_campaign(open);
-        let hidden = second.acts.is_empty();
-        assert_eq!(hidden, waits, "the discarded NPC belongs to its campaign");
-    }
 }

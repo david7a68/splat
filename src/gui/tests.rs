@@ -14,6 +14,31 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 impl Shell {
+    pub(crate) fn add_day_to_undo(&mut self) -> String {
+        self.update_app(|app| {
+            let event = app.timeline.add(crate::timeline::Kind::Day, None);
+            app.timeline
+                .record_added(&event, None, &app.encounters.saved_runs());
+            event
+        })
+    }
+
+    #[track_caller]
+    pub(crate) fn undo_hidden_write(&mut self, event: &str, page: &str) {
+        let back = self.page();
+        self.click("id:nav-Timeline");
+        self.press("ctrl-z");
+        self.expect_contains(&format!("{page} · "));
+        self.expect_contains("Press again to undo.");
+        assert_eq!(self.page(), Page::Timeline);
+        assert!(self.read_app(
+            |app| !app.campaign_content.applying() && !app.party.reader.inventory.writing()
+        ));
+        self.press("ctrl-z");
+        assert_eq!(self.page(), back);
+        assert!(self.read_app(|app| app.timeline.position(event).is_some()));
+    }
+
     pub(crate) fn expect_primary(&mut self, label: &str) {
         self.settle();
         let primaries: Vec<_> = kit::probe::names()
@@ -207,7 +232,7 @@ fn each_page_says_what_it_is_for() {
         let new_world = format!("New {}", super::icons::DOWN);
         for (page, first, primary) in [
             (Page::Sessions, "id:session-empty-new", "New session…"),
-            (Page::Timeline, "Start with day 1", "Day 1"),
+            (Page::Timeline, "Start Day 1", "Start Day 1"),
             (Page::World, "id:world-empty-new-0", new_world.as_str()),
         ] {
             says(&mut shell, page, first);
@@ -482,8 +507,11 @@ fn the_global_keys_open_and_close_panels() {
     let form = |shell: &mut Shell| shell.read_app(|app| app.library.form);
     shell.press("ctrl-k ctrl-n");
     assert!(form(&mut shell) == crate::library::Form::Closed);
-    shell.press("ctrl-k ctrl-n");
+    shell.press("escape ctrl-n");
     assert!(form(&mut shell) == crate::library::Form::Entry);
+    shell.press("ctrl-k escape");
+    let kept = form(&mut shell) == crate::library::Form::Entry;
+    assert!(kept && !shell.lookup_open(), "Escape beside a form");
     shell.click("Session");
     shell.press("ctrl-n");
     shell.expect_unclipped("Session title");
@@ -636,12 +664,6 @@ fn the_switcher_lists_and_changes_the_campaign() {
     shell.replace_in("Campaign name", "Second draft");
     shell.click("Discard");
     let emberfall = switch(&mut shell, EMBERFALL);
-    // Undo belongs to Quiet Harbor's details and leaves Emberfall open.
-    shell.click(undo);
-    assert_eq!(name(&mut shell), "Second draft");
-    assert!(shell.read_app(|app| app.campaigns.editing() == Some(harbor)));
-    assert_eq!(shell.campaign().id, emberfall);
-    shell.click("Discard");
     data.active_campaign_id = Some(emberfall);
     assert_eq!(read(&settings), data);
     shell.click_through(&["id:active-campaign", "Close campaign"]);
@@ -653,7 +675,24 @@ fn the_switcher_lists_and_changes_the_campaign() {
 fn each_campaign_keeps_its_own_drafts() {
     let mut shell = Shell::sized("gpui-switcher", Seed::Campaign, 960., 1080.);
     let emberfall = shell.campaign().id;
+    super::pages::encounters::tests::ready(&mut shell);
+    shell.type_in("New encounter", "The crossing");
+    shell.click("Back to encounters");
+    shell.update_and_notify(|root| root.checkpoint());
+    shell.click_through(&["id:active-campaign", "Close campaign"]);
+    assert_eq!(shell.read_app(|app| app.campaigns.active_id()), None);
+    assert!(!locked(&mut shell));
     let harbor = switch(&mut shell, HARBOR);
+    assert_ne!(harbor, emberfall);
+    assert_eq!(switch(&mut shell, EMBERFALL), emberfall);
+    super::pages::encounters::tests::ready(&mut shell);
+    shell.click("Resume The crossing");
+    assert_eq!(
+        shell.read_app(|app| app.encounters.draft_name()).as_deref(),
+        Some("The crossing")
+    );
+    shell.click("Discard");
+    assert_eq!(switch(&mut shell, HARBOR), harbor);
     shell.click_through(&["Session", "New session"]);
     assert!(!locked(&mut shell), "an empty form holds nothing");
     shell.type_text("The winter court");
@@ -662,7 +701,7 @@ fn each_campaign_keeps_its_own_drafts() {
     shell.open_draft("New session");
     let title = shell.update_app(|app| app.sessions.form.clone().unwrap().title);
     assert_eq!(title, "The winter court");
-    shell.click_through(&["Create session", "Plan", "Add a scene"]);
+    shell.click_through(&["Create session", "Events", "Add a scene"]);
     assert!(!locked(&mut shell));
     shell.type_text("A warning");
     assert!(locked(&mut shell));
@@ -758,29 +797,8 @@ fn the_kit_parts_work() {
     shell.click("id:g-blocked");
     assert_eq!(pressed(&mut shell), "");
 
-    // Ctrl+Z belongs to the pane that has the keyboard or took the last press.
     shell.click("id:g-undo");
     assert_eq!(pressed(&mut shell), "undo-save");
-    shell.scroll_into_view("Undo remove Rook");
-    shell.click("id:g-in-rook");
-    pressed(&mut shell);
-    shell.press("ctrl-z");
-    assert_eq!(pressed(&mut shell), "undo-rook");
-    shell.scroll_into_view("Undo remove Ash");
-    let edit = shell.expect_bounds("id:g-in-ash", "Ash's button");
-    shell.click_at(point(edit.left() + px(4.), edit.bottom() + px(12.)));
-    shell.key_down("ctrl-z");
-    shell.key_down("ctrl-z");
-    shell.key_up("ctrl-z");
-    let once = "not Rook's newer one, and one time while the key is held";
-    assert_eq!(pressed(&mut shell), "undo-ash", "{once}");
-    shell.click("Name");
-    shell.press("ctrl-z");
-    shell.update(|root, window, cx| window.focus(&root.focus, cx));
-    shell.press("ctrl-z");
-    shell.click("id:g-menu-button");
-    shell.press("ctrl-z escape");
-    assert_eq!(pressed(&mut shell), "", "a field, no scope, an open menu");
 
     let name = |shell: &mut Shell| gallery(shell, |g| g.name.clone());
     shell.type_in("Name", "Ashen");
@@ -788,6 +806,10 @@ fn the_kit_parts_work() {
     gallery(&mut shell, |g| g.name = "Reset".into());
     shell.type_in("Name", "!");
     assert!(name(&mut shell).contains("Reset"));
+    shell.press("ctrl-z ctrl-z");
+    assert_eq!(name(&mut shell), "Reset", "Undo stops at the new name");
+    shell.press("ctrl-shift-z");
+    assert_eq!(name(&mut shell), "Reset!");
 
     // One menu at a time; a press outside only dismisses.
     let kind = |shell: &mut Shell| gallery(shell, |g| g.kind.unwrap().to_owned());
@@ -1001,7 +1023,7 @@ fn columns_keep_the_widths_the_dm_drags() {
 #[test]
 fn a_press_long_after_the_last_frame_keeps_its_undo() {
     let mut shell = Shell::new("gpui-still-press", Seed::Campaign);
-    shell.click_through(&["Timeline", "Start with day 1"]);
+    shell.click_through(&["Timeline", "Start Day 1"]);
     let undo = || {
         let names = kit::probe::names();
         names.iter().any(|n| n.starts_with("Undo add Long rest"))
@@ -1053,7 +1075,7 @@ fn ctrl_s_saves_only_the_page_shown() {
     let was = shell.campaign().id;
     shell.click("Active campaign: The Emberfall Marches");
     assert!(shell.shows_text(reason));
-    shell.expect_unclipped("Encounter draft");
+    shell.expect_unclipped("Encounter draft · Bridge Ambush");
     shell.capture("gpui-switcher-locked__01-reason__1200x800");
     shell.click("Close campaign");
     assert!(shell.campaign().id == was && shell.shows_text(reason));
@@ -1063,7 +1085,7 @@ fn ctrl_s_saves_only_the_page_shown() {
     assert!(shell.shows_text(reason) && shell.read_window(kit::menu::keyboard_inside));
     shell.click("Library draft");
     assert_eq!(shell.page(), Page::Library);
-    shell.click_through(&["id:active-campaign", "Encounter draft"]);
+    shell.click_through(&["id:active-campaign", "Encounter draft · Bridge Ambush"]);
     assert_eq!(shell.page(), Page::Encounters);
     // A menu or a field in Lookup keeps both page drafts untouched.
     shell.click("id:roster-menu:actor_wolf_1-button");

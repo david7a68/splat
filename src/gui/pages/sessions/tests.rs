@@ -167,10 +167,10 @@ pub(crate) fn external_sessions(shell: &mut Shell) -> tempfile::TempDir {
 }
 
 pub(crate) fn plan_travel_on_new_day(shell: &mut Shell) {
-    shell.click("Plan");
+    shell.click("Events");
     shell.click_through(&[
         "id:plan-add-more-button",
-        "Day",
+        "Start Day 1",
         "id:plan-add-more-button",
         "Travel",
     ]);
@@ -264,17 +264,20 @@ fn plain_evening_states() {
     let mut shell = Shell::new("plain-evening", Seed::Plain);
     shell.click("Session");
     expect_fights(&mut shell);
-    shell.expect_contains("2 scenes and 1 event, in the plan");
+    shell.expect_unclipped("Open task: Talk to Hobb the Miller about the ropes");
     shell.capture("plain-evening__01-session-tonight__1200x800");
-    shell.click_through(&["Plan", "Road to the ford"]);
+    shell.click_through(&["Events", "Road to the ford"]);
     let before = shell.expect_unclipped("Note text");
     assert!(before.size.height >= Type::Prose.line_px() * 10.);
     shell.capture("plain-evening__02-session-tonight: Travel row open__1200x800");
     shell.click("More note space");
     assert!(shell.expect_unclipped("Note text").size.height > before.size.height);
-    shell.click("More plan space");
+    shell.click("More event space");
     assert_eq!(shell.expect_unclipped("Note text"), before);
-    shell.click_through(&["Road to the ford", "Shrine of Cinders"]);
+    shell.click_through(&[
+        "Road to the ford",
+        "id:plan-row-- [[Shrine of Cinders]]-0-0",
+    ]);
     shell.capture("plain-evening__03-session-tonight: planned fight open__1200x800");
     // A played fight shows how it ended, and reads its file once.
     let last = shell.read_app(|app| {
@@ -380,7 +383,7 @@ fn carry_whole_scenes_and_open_threads() {
     );
     set_note(&mut shell, &words);
     new_session(&mut shell, "Night");
-    shell.click("Plan");
+    shell.click("Events");
     set_plan_text(&mut shell, "- [ ] Ask [[Rowan]]\n");
     shell.click_through(&["Carry over", "Play session"]);
     let thread = |shell: &mut Shell| {
@@ -392,7 +395,9 @@ fn carry_whole_scenes_and_open_threads() {
     };
     // A planned scene does not stand in for a World thread.
     assert_eq!(thread(&mut shell).unwrap().words, "Ask Rowan");
-    shell.click_through(&["End play", "Not done: Ask Rowan"]);
+    shell.click("End play");
+    let planned = "- [ ] Ask [[Rowan]]\n- [ ] Cross";
+    shell.replace_in_note(planned, &planned.replacen("[ ]", "[x]", 1));
     new_session(&mut shell, "Morning");
     shell.click_through(&["Carry over", "Play session"]);
     let body = note_words(&mut shell);
@@ -769,13 +774,13 @@ fn notebook_layout() {
             let needs = shell.read_window(|window, _| measure::width(window, Type::Small, cue));
             let shown = shell.text_bounds(|line| line == cue).unwrap().size.width;
             assert!(shown + px(1.) >= needs, "the date leaves room for the cue");
-            shell.click("Plan");
+            shell.click("Events");
             capture(shell, "events");
             let row = shell.expect_unclipped("Add a scene").center().y;
             for action in ["Add a fight", "Add a group", "Rest", "More to add"] {
                 assert_eq!(row, shell.expect_unclipped(action).center().y, "{action}");
             }
-            shell.click("Plan");
+            shell.click("Events");
             shell.choose_menu("Left panel view", "Editor");
             capture(shell, "editor");
             let left = shell.expect_unclipped("Left note text");
@@ -1351,7 +1356,7 @@ fn session_delete_and_undo() {
     use splat_campaign::file_batch::trash::{TestTrash, set_test_trash};
     let mut shell = Shell::new("session-delete", Seed::Campaign);
     new_session_on_page(&mut shell, "Ford");
-    shell.click("Plan");
+    shell.click("Events");
     shell.click_through(&["Rest", "Add long rest to Timeline"]);
     new_session(&mut shell, "Mill");
     new_session(&mut shell, "Gate");
@@ -1415,8 +1420,12 @@ fn session_delete_and_undo() {
     shell.click("Add a scene");
     shell.press("ctrl-a ctrl-c escape");
     assert_eq!(shell.clipboard_text().as_deref(), Some("Meet the ferryman"));
-    shell.click(undo_mill);
-    assert_eq!(read(&mill.path), mill_bytes);
+    shell.press("ctrl-z");
+    assert_eq!(
+        std::fs::read(&mill.path).ok(),
+        Some(mill_bytes.clone()),
+        "the deleted session returns"
+    );
     // Two files with one id: the question names both, and a stop half-way keeps its Undo.
     let copy = mill.path.with_file_name("Session 2 - Mill (copy).md");
     std::fs::write(&copy, &mill_bytes).unwrap();

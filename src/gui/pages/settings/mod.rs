@@ -81,19 +81,13 @@ fn session_action(root: &SplatRoot) -> &'static str {
     }
 }
 
-pub(crate) fn footer(
-    root: &SplatRoot,
-    scope: &kit::UndoScope,
-    list: bool,
-    cx: &mut Context<SplatRoot>,
-) -> Vec<AnyElement> {
+pub(crate) fn footer(root: &SplatRoot, list: bool, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
     let c = &root.app.campaigns;
     let mut lines = vec![];
     if list || c.editing_active() {
         if let Some(id) = c.editing() {
             lines.extend(kit::acts(
                 "details",
-                scope,
                 c.forms.shown(|owner| owner == id.to_string()),
                 cx,
                 |r| &mut r.app.campaigns,
@@ -110,7 +104,6 @@ pub(crate) fn footer(
     if list {
         lines.extend(kit::acts::guarded(
             "campaigns",
-            scope,
             c.acts.newest_first(),
             cx,
             |r| &mut r.app.campaigns,
@@ -147,7 +140,6 @@ pub(crate) fn footer(
     } else {
         lines.extend(kit::acts(
             "campaign-link",
-            scope,
             c.links
                 .shown(|owner| c.active_id().is_some_and(|id| owner == id.to_string())),
             cx,
@@ -166,13 +158,9 @@ pub(crate) fn render_account(
     let (_, session) = root.app.settings.campaign_session();
     let dialog = archives::dialog(root, window, cx).or_else(|| account::dialog(root, window, cx));
     let split = root.page_width(window, cx) >= (READER_MEASURE + SCROLL_BAR_WIDTH) * 2. + XL;
-    let scope = kit::UndoScope::new(match split {
-        true => "settings-campaigns",
-        false => "settings-narrow",
-    });
     let list = campaign_list::list(root, session, window, cx);
     let account = account::render(root, split, window, cx);
-    let results = footer(root, &scope, true, cx);
+    let results = footer(root, true, cx);
     let results = revealed(
         root,
         Reveal::CampaignResults,
@@ -184,11 +172,10 @@ pub(crate) fn render_account(
     );
     let campaigns = kit::v_flex().child(list).child(results);
     let account = kit::v_flex().child(account).child(about(root, cx));
-    let pane = kit::Pane::form("settings-campaigns", &scope).scroll(&root.pages.settings.scroll);
+    let pane = kit::Pane::form("settings-campaigns").scroll(&root.pages.settings.scroll);
     let body = if split {
-        let scope = kit::UndoScope::new("settings-account");
         let half = || div().flex_1().min_w_0().h_full();
-        let side = kit::Pane::form("settings-account", &scope).child(account);
+        let side = kit::Pane::form("settings-account").child(account);
         kit::flex_row()
             .size_full()
             .pt(L)

@@ -24,14 +24,13 @@ enum PopupMode {
 
 struct MenuRow {
     focus: FocusHandle,
-    first: Option<char>,
+    words: SharedString,
     bounds: Rc<Cell<gpui::Bounds<Pixels>>>,
 }
 
 #[derive(Default)]
 pub(super) struct OpenPopup {
     open: Option<ElementId>,
-    undo: Option<super::UndoScope>,
     opener: Option<FocusHandle>,
     focus_in: bool,
     mode: PopupMode,
@@ -135,10 +134,6 @@ pub fn is_open(id: &ElementId, window: &Window, cx: &App) -> bool {
 
 pub fn any_open(window: &Window, cx: &App) -> bool {
     open(window, cx).is_some()
-}
-
-pub(super) fn undo_scope(window: &Window, cx: &App) -> Option<super::UndoScope> {
-    open(window, cx)?.undo.clone()
 }
 
 pub fn open_popup(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) {
@@ -270,11 +265,14 @@ fn menu_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
         None => {
             // With no active row the walk starts at the first one.
             let from = at.unwrap_or((count * 2).saturating_sub(1));
-            match super::focus::type_ahead(keystroke, from, count, |i| rows[i].first) {
-                Some(next) if next != from => next,
-                Some(_) => return true,
-                None => return false,
+            let handles: Vec<_> = rows.iter().map(|row| row.focus.clone()).collect();
+            let words = |row: usize| &rows[row].words;
+            let typed = super::focus::type_ahead(keystroke, from, &handles, words, window, cx);
+            if typed {
+                state(window, cx).reveal = true;
+                window.refresh();
             }
+            return typed;
         }
     };
     window.focus(&rows[to].focus, cx);
@@ -642,7 +640,7 @@ impl MenuItem {
         }
         let keys = enabled.then(|| MenuRow {
             focus,
-            first: super::focus::initial(&self.label),
+            words: self.label.clone(),
             bounds,
         });
         #[cfg(test)]
@@ -724,7 +722,6 @@ type Content = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
 pub struct MenuButton {
     id: ElementId,
     trigger: MenuTrigger,
-    undo: Option<super::UndoScope>,
     field: Option<super::TextField>,
     heading: Option<SharedString>,
     items: Vec<MenuItem>,
@@ -744,7 +741,6 @@ impl MenuButton {
         Self {
             id: id.into(),
             trigger,
-            undo: None,
             field: None,
             heading: None,
             items: Vec::new(),
@@ -814,11 +810,6 @@ impl MenuButton {
         button
     }
 
-    pub fn undo_in(mut self, scope: super::UndoScope) -> Self {
-        self.undo = Some(scope);
-        self
-    }
-
     pub fn in_field(mut self, field: super::TextField) -> Self {
         self.field = Some(field);
         self.match_width = true;
@@ -868,7 +859,6 @@ impl RenderOnce for MenuButton {
         if let Some(make) = self.popover {
             return open_from(menu, &self.id, false, make(window, cx), window, cx);
         }
-        state(window, cx).undo = self.undo;
         let mut shown = self.items;
         shown.extend(self.made.into_iter().flat_map(|make| make()));
         let shown = items(&self.id, shown, window, cx);

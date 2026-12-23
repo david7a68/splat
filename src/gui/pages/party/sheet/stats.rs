@@ -1,20 +1,18 @@
-//! The checks, saves, skills and field notes that stay beside the sheet's pages. The Stat block
-//! owns spell slots.
+//! The checks, saves, skills and field notes that stay beside the sheet's pages.
 use super::*;
 use crate::gui::theme::{HAIRLINE_WIDTH, LINE_GAP};
 
-const SCORE: Pixels = px(42.);
-const CHECK: Pixels = px(44.);
-const SAVE: Pixels = px(36.);
+const SCORE: Pixels = px(46.);
+const CHECK: Pixels = px(48.);
+const SAVE: Pixels = px(38.);
 const BONUS: Pixels = px(32.);
 
 pub(super) struct Stats<'a> {
     pub record: &'a EntitySnapshot,
     pub key: &'static str,
     pub roller: Option<usize>,
-    pub live: Option<&'a LiveValues>,
+    pub death_saves: Option<String>,
     pub conditions: Vec<String>,
-    pub note: Option<String>,
     pub room: Pixels,
     pub compact: bool,
 }
@@ -22,6 +20,19 @@ pub(super) struct Stats<'a> {
 fn cell(width: Pixels, contents: impl IntoElement) -> gpui::Div {
     let cell = kit::h_flex().w(width).flex_none().justify_center();
     cell.child(contents)
+}
+
+fn label(name: &str) -> gpui::Div {
+    kit::text(Type::Body, colors().muted, format!("{name}:"))
+}
+
+/// Values that each stay whole when the line wraps. The first stays beside the label.
+fn values(name: &str, values: impl IntoIterator<Item = impl IntoElement>) -> gpui::Div {
+    let mut values = values.into_iter();
+    let first = kit::h_flex().gap(XS).child(label(name));
+    let first = first.children(values.next());
+    let line = kit::wrapping_row().w_full().gap_x(M);
+    line.child(first).children(values)
 }
 
 fn heading(title: &'static str, pitch: Pixels) -> gpui::Div {
@@ -158,46 +169,53 @@ impl Stats<'_> {
         kit::v_flex().child(header).children(rows)
     }
 
+    /// What the DM asks for most stands first: who notices, then what is left.
     fn facts(&self) -> gpui::Div {
+        use kit::fact::fact_line;
         let (record, character) = (self.record, &self.record.character);
         let gap = if self.compact { XS } else { M };
-        let two = |a: gpui::Div, b: gpui::Div| {
-            let row = kit::h_flex().gap(S);
-            row.child(a.flex_1().min_w_0()).child(b.flex_1().min_w_0())
+        let flow = |facts: Vec<gpui::Div>| {
+            let facts = facts.into_iter().map(|fact| fact.max_w_full());
+            kit::wrapping_row().gap_x(M).children(facts)
         };
-        let feet = |value: &dyn std::fmt::Display| format!("{value} ft");
+        let group = |title, facts: Vec<gpui::Div>| {
+            let title = kit::text(Type::Group, colors().stat_heading, title);
+            let title = title.mt(gap).pb(XS);
+            (!facts.is_empty()).then(|| kit::v_flex().child(title).child(flow(facts)))
+        };
+        let score = |name, key| format!("{name} {}", val(record, key));
+        let passive = [
+            score("Perception", "passive_perception"),
+            score("Insight", "passive_insight"),
+            score("Investigation", "passive_investigation"),
+        ];
+        let passive = values("Passive", passive.map(kit::body_text));
+        let feet = |value| format!("{value} ft");
         let speed = record
             .stat("speed_walking")
-            .map_or_else(|| "—".into(), |v| feet(&v));
-        let inspired = if record.initial.inspiration {
-            "Yes"
-        } else {
-            "No"
-        };
-        let group = |title| {
-            let title = kit::text(Type::Group, colors().stat_heading, title);
-            title.mt(gap).pb(XS)
-        };
-        let initiative = metric("Initiative", signed(record, "initiative"));
-        let proficiency = metric("Proficiency", signed(record, "proficiency_bonus"));
-        let saves = overview_death_saves(record, self.live);
-        let saves = saves.map(|saves| kit::fact::words("Death saves", [saves]));
+            .map_or_else(|| "—".into(), feet);
+        let speeds = record.definition.splat_stats.iter();
+        let speeds = speeds.filter_map(|(key, stat)| {
+            let mode = key
+                .strip_prefix("speed_")
+                .filter(|mode| *mode != "walking")?;
+            let mode = crate::design::reader::human_label(mode);
+            Some(fact_line(&mode, [feet(stat.value)]))
+        });
+        let inspired = ["No", "Yes"][usize::from(record.initial.inspiration)];
+        let mut basics = vec![
+            fact_line("Initiative", [signed(record, "initiative")]),
+            fact_line("Speed", [speed]),
+        ];
+        basics.extend(speeds);
+        basics.extend([
+            fact_line("Proficiency", [signed(record, "proficiency_bonus")]),
+            fact_line("Inspiration", [inspired]),
+        ]);
+        let saves = self.death_saves.as_ref();
+        let saves = saves.map(|saves| fact_line("Death saves", [saves]));
         let condition =
             |line: &String| kit::text(Type::Small, colors().participant.condition, line.clone());
-        let investigation = val(record, "passive_investigation");
-        let speeds = record
-            .definition
-            .splat_stats
-            .iter()
-            .filter_map(|(key, stat)| {
-                let mode = key
-                    .strip_prefix("speed_")
-                    .filter(|mode| *mode != "walking")?;
-                Some(metric(
-                    &crate::design::reader::human_label(mode),
-                    feet(&stat.value),
-                ))
-            });
         let defenses = [
             ("Resistance", &character.resistances),
             ("Immunity", &character.immunities),
@@ -208,62 +226,78 @@ impl Stats<'_> {
             .filter(|(_, values)| !values.is_empty());
         let defenses = defenses.map(|(label, values)| {
             let names: Vec<_> = values.iter().map(|value| text(&value["name"])).collect();
-            kit::fact::fact_line(label, [names.join(", ")])
+            fact_line(label, [names.join(", ")])
         });
         let senses = character.senses.iter().map(|sense| {
             let distance = text(&sense["distance"]);
-            let feet = distance
-                .strip_suffix(" ft.")
-                .map(|feet| format!("{feet} ft"));
-            metric(
-                text(&sense["name"]),
-                feet.unwrap_or_else(|| distance.to_owned()),
-            )
+            fact_line(text(&sense["name"]), [distance.trim_end_matches('.')])
         });
-        let spent = &record.initial.hit_dice_spent;
-        let level = character.level;
-        let left = spent
-            .values()
-            .fold(level, |left, used| left.saturating_sub(*used));
-        let count = |n: u64| i64::try_from(n).unwrap_or(i64::MAX);
-        let dice = (level > 0 && !spent.is_empty())
-            .then(|| resource("Hit Dice", Some(count(left)), count(level)));
-        let pools = record.definition.splat_resources.iter();
-        let pools = pools
-            .filter(|(_, pool)| !stat_block::is_slot(pool))
-            .map(|(key, pool)| {
-                resource(
-                    &pool.name,
-                    record.initial.resources.get(key).copied(),
-                    pool.max,
-                )
-            });
-        let resources: Vec<_> = dice.into_iter().chain(pools).collect();
-        let proficiencies = character.proficiencies.iter().filter_map(|group| {
-            let values = text(&group["values"]);
-            (!values.is_empty()).then(|| kit::fact::fact_line(text(&group["group"]), [values]))
+        let known = character.proficiencies.iter().filter_map(|group| {
+            let (group, values) = (text(&group["group"]), text(&group["values"]));
+            (!values.is_empty()).then(|| (group != "Languages", fact_line(group, [values])))
         });
-        let proficiencies: Vec<_> = proficiencies.collect();
+        let mut known: Vec<_> = known.collect();
+        known.sort_by_key(|(after, _)| *after);
+        let known = known.into_iter().map(|(_, line)| line).collect();
         kit::v_flex()
             .mt(gap)
             .border_t(HAIRLINE_WIDTH)
             .border_color(colors().rule)
             .pt(XS)
-            .child(two(initiative, metric("Speed", speed)))
-            .child(two(proficiency, metric("Inspiration", inspired)))
-            .children(saves.map(kit::secondary_text))
-            .children(self.note.clone().map(kit::secondary_text))
+            .child(passive)
+            .child(flow(basics))
+            .children(saves)
             .children(self.conditions.iter().map(condition))
-            .child(group("Defenses & senses"))
-            .child(metric("Passive Investigation", investigation))
-            .children(speeds)
-            .children(defenses)
-            .children(senses)
-            .children((!resources.is_empty()).then(|| group("Resources left")))
-            .children(resources)
-            .children((!proficiencies.is_empty()).then(|| group("Proficiencies & languages")))
-            .children(proficiencies)
+            .children(group("Resources left", self.resources()))
+            .children(group("Defenses & senses", defenses.chain(senses).collect()))
+            .children(group("Languages & proficiencies", known))
     }
+
+    fn resources(&self) -> Vec<gpui::Div> {
+        let record = self.record;
+        let pools = || record.definition.splat_resources.iter();
+        let slots = pools().filter(|(_, pool)| stat_block::is_slot(pool));
+        let slots: Vec<_> = slots
+            .map(|(key, pool)| {
+                let level = pool.level.map_or_else(String::new, ordinal);
+                stat_block::slots(self.id(key), record, &level, (key, pool))
+            })
+            .collect();
+        const SLOTS: &str = "Spell slots";
+        let slots = match slots.is_empty() {
+            true => casts_from_slots(record)
+                .then(|| kit::fact::fact_line(SLOTS, ["not read from the sheet"])),
+            false => Some(values(SLOTS, slots)),
+        };
+        let left = |name: &str, left, max| {
+            let row = kit::h_flex().gap(XS).child(label(name));
+            row.child(stat_block::left_of(left, max))
+        };
+        let spent = &record.initial.hit_dice_spent;
+        let level = record.character.level;
+        let unspent = spent
+            .values()
+            .fold(level, |left, used| left.saturating_sub(*used));
+        let count = |n: u64| i64::try_from(n).unwrap_or(i64::MAX);
+        let dice = (level > 0 && !spent.is_empty())
+            .then(|| left("Hit Dice", Some(count(unspent)), count(level)));
+        let pools = pools().filter(|(_, pool)| !stat_block::is_slot(pool));
+        let pools = pools.map(|(key, pool)| {
+            let now = record.initial.resources.get(key).copied();
+            left(&pool.name, now, pool.max)
+        });
+        slots.into_iter().chain(dice).chain(pools).collect()
+    }
+}
+
+fn ordinal(n: i64) -> String {
+    let end = match n {
+        1 => "st",
+        2 => "nd",
+        3 => "rd",
+        _ => "th",
+    };
+    format!("{n}{end}")
 }
 
 fn skill_ability(skill: &str) -> &'static str {
@@ -275,22 +309,4 @@ fn skill_ability(skill: &str) -> &'static str {
         "Deception" | "Intimidation" | "Performance" | "Persuasion" => "Cha",
         _ => "",
     }
-}
-
-fn metric(label: &str, words: impl Into<SharedString>) -> gpui::Div {
-    let words = kit::text(Type::Strong, colors().text, words).flex_none();
-    kit::fact::score_line(&format!("{label}:"), words, px(320.))
-}
-
-fn resource(name: &str, left: Option<i64>, max: i64) -> gpui::Div {
-    let marks = left.filter(|n| (1..=6).contains(&max) && (0..=max).contains(n));
-    let marks = marks.map(|n| stat_block::pips(n, max, colors().accent));
-    let words = crate::design::fraction(splat_party::party_bar::known(left), max);
-    let words = kit::text(Type::Strong, colors().text, words);
-    let left = kit::h_flex()
-        .flex_none()
-        .gap(XS)
-        .children(marks)
-        .child(words);
-    kit::fact::score_line(&format!("{name}:"), left, px(320.))
 }
