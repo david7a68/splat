@@ -817,7 +817,7 @@ impl Draw<'_> {
         items.push(
             kit::MenuItem::new("Delete event")
                 .removal()
-                .blocked(running.then_some("This fight is open. Close it first."))
+                .blocked(book.delete_blocked(&key))
                 .on_click(on(cx, move |sessions, book, _| {
                     sessions.remove_event(&gone, book)
                 })),

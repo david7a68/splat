@@ -144,6 +144,10 @@ pub fn added_message(label: &str, session: Option<&str>, restores: Option<Vec<St
     words
 }
 
+pub fn rest_blocked_by_run(open: bool) -> Option<&'static str> {
+    open.then_some("Close the open fight before a rest.")
+}
+
 fn new_id() -> String {
     let id = crate::hermetic::new_uuid().simple().to_string();
     format!("t-{}", &id[id.len() - 10..])
@@ -1388,6 +1392,9 @@ impl Book {
         self.swap_event(piece.event.id.clone(), words, label, move |book| {
             state = match &state {
                 Presence::Here(piece) => {
+                    if let Some(why) = book.delete_blocked(&piece.event.id) {
+                        return Err(why.into());
+                    }
                     let at = book.as_left(piece)?;
                     let removed = if added {
                         book.undo_add(at)?
@@ -1405,6 +1412,11 @@ impl Book {
                         || book.made_shape().markers.contains_key(&event.marker)
                     {
                         return Err(EVENT_CHANGED.into());
+                    }
+                    if event.restores
+                        && let Some(why) = rest_blocked_by_run(book.open_fight.is_some())
+                    {
+                        return Err(why.into());
                     }
                     let at = book.story.put_back(removed);
                     book.removed.remove(&event.id);
@@ -1501,6 +1513,14 @@ impl Book {
         Ok(())
     }
 
+    pub fn delete_blocked(&self, id: &str) -> Option<&'static str> {
+        if self.story.duplicates.contains(id) {
+            return Some("Two events in Timeline.md have this id. Nothing was deleted.");
+        }
+        let run = self.events[self.position(id)?].run;
+        (run.is_some() && run == self.open_id()).then_some("This fight is open. Close it first.")
+    }
+
     fn delete(&mut self, at: usize) -> Arc<formats::Removed> {
         let event = self.events.remove(at);
         let removed = Arc::new(self.story.remove(at, false));
@@ -1511,10 +1531,14 @@ impl Book {
     }
 
     /// `notes`: the session notes that link to the event.
-    pub fn remove(&mut self, id: &str, notes: &[(Uuid, String)]) {
+    pub fn remove(&mut self, id: &str, notes: &[(Uuid, String)]) -> bool {
         let Some(at) = self.position(id) else {
-            return;
+            return false;
         };
+        if let Some(why) = self.delete_blocked(id) {
+            self.acts.refuse(why);
+            return false;
+        }
         let label = self.label(at);
         let removed = self.delete(at);
         let event = &removed.piece.event;
@@ -1540,6 +1564,7 @@ impl Book {
                 book.asks.push(Ask::Session(note));
             });
         }
+        true
     }
 }
 
@@ -1962,11 +1987,38 @@ mod tests {
             "  - Place: Ford\n  - Restores: maybe",
         );
         assert_eq!(campaign.read(), expected, "an edit keeps the wrong words");
+        let why = "Two events in Timeline.md have this id. Nothing was deleted.";
+        assert!(!book.remove("t-ferry", &[]));
+        assert_eq!(book.acts.refusal(), Some(why));
         book.remove("t-camp", &[]);
         book.save();
         assert_eq!(undo(&mut book, "t-camp"), None);
         book.save();
         assert_eq!(campaign.read(), expected);
+
+        // A sync adds a second copy after the step was recorded.
+        for redo in [false, true] {
+            campaign.write(STORY);
+            let mut book = campaign.book();
+            if redo {
+                assert!(book.remove("t-ferry", &[]));
+                assert_eq!(undo(&mut book, "t-ferry"), None);
+            } else {
+                book.record_added("t-ferry", None, SavedRuns::none());
+            }
+            book.save();
+            let step = book.acts.next(redo).unwrap().id;
+            campaign.write(&text);
+            assert!(!book.undo(step));
+            let reason = book
+                .act(step)
+                .and_then(|act| act.refused.as_deref())
+                .or_else(|| book.acts.refusal());
+            assert_eq!(reason, Some(why));
+            assert_eq!(get(&book, "t-ferry").title, "Ferry");
+            book.save();
+            assert_eq!(campaign.read(), text);
+        }
     }
 
     #[test]
@@ -2404,7 +2456,7 @@ mod tests {
         type Act = fn(&mut Book);
         let acts: [Act; 4] = [
             |book| book.place("t-fight", Some("t-mill")).unwrap(),
-            |book| book.remove("t-fight", &[]),
+            |book| assert!(book.remove("t-fight", &[])),
             |book| book.set_kind("t-fight", Kind::Event),
             |book| book.set_session("t-fight", Some(Uuid::from_u128(4))),
         ];
@@ -2481,7 +2533,7 @@ mod tests {
                 let id = format!("t-{id}");
                 match after.map(|after| format!("t-{after}")) {
                     Some(after) => book.place(&id, Some(&after)).unwrap(),
-                    None => book.remove(&id, &[]),
+                    None => assert!(book.remove(&id, &[])),
                 }
             }
             let refused = undo(&mut book, &format!("t-{undone}"));

@@ -291,8 +291,8 @@ impl crate::Splat {
         let party = *who == Who::Party;
         let hold = if !self.party.has_members() {
             Some("No players in this campaign’s party yet.")
-        } else if self.encounters.has_run() {
-            Some(crate::encounters::REST_BLOCKED_BY_RUN)
+        } else if let Some(why) = crate::timeline::rest_blocked_by_run(self.encounters.has_run()) {
+            Some(why)
         } else if self.rests.waiting() {
             Some("Wait for D&D Beyond to answer the last rest.")
         } else if party && self.timeline.unreadable().is_some() {

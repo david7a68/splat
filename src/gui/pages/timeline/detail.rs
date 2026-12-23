@@ -109,7 +109,6 @@ fn header(
     root.pages.timeline.menu_focus = Some(menu_focus.clone());
     let book = &root.app.timeline;
     let (event, day) = (&book.events()[index], book.shape().days[index]);
-    let open_run = event.run.is_some() && event.run == book.open_id();
     let (copied, removed) = (id.to_owned(), id.to_owned());
     let more = kit::IconButton::more(more, &event.label(day)).track(&menu_focus);
     let menu = kit::MenuButton::icon(part(id, "menu"), more)
@@ -123,7 +122,7 @@ fn header(
         .item(
             kit::MenuItem::new("Delete event")
                 .removal()
-                .blocked(open_run.then_some("This fight is open. Close it first."))
+                .blocked(book.delete_blocked(id))
                 .on_click(cx.listener(move |root, _, window, cx| {
                     super::list::delete_event(root, &removed, window, cx);
                 })),

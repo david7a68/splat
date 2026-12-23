@@ -478,7 +478,10 @@ pub(super) fn delete_event(
 ) {
     let row = row_of(root, id);
     let app = &mut root.app;
-    app.timeline.remove(id, app.sessions.mentioning(id));
+    if !app.timeline.remove(id, app.sessions.mentioning(id)) {
+        cx.notify();
+        return;
+    }
     after_removal(root, id, row, window, cx);
 }
 
@@ -512,7 +515,6 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
     let rows = view(root);
     let (at, book) = (rows[row], &root.app.timeline);
     let (events, event) = (book.events(), &book.events()[at]);
-    let open_run = event.run.is_some() && event.run == book.open_id();
     let move_one = |up: bool, action, words| {
         let order = book.shape();
         let next = if up { at.checked_sub(1) } else { Some(at + 1) };
@@ -550,7 +552,7 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
             "Delete event",
             move |root: &mut SplatRoot, window, cx| delete_event(root, &removed, window, cx),
         )
-        .blocked(open_run.then_some("This fight is open. Close it first.")),
+        .blocked(book.delete_blocked(id)),
     ]
 }
 

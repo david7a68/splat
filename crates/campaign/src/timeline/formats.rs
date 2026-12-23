@@ -274,7 +274,7 @@ fn labelled(raw: &str) -> Option<(&str, &str, usize)> {
     Some((label, value.trim(), start))
 }
 
-fn rows(text: &str) -> (Vec<Row>, Vec<Flag>) {
+fn rows(text: &str) -> (Vec<Row>, Vec<Flag>, HashSet<String>) {
     let mut rows: Vec<Row> = Vec::new();
     let mut flags = Vec::new();
     let mut active = false;
@@ -366,6 +366,7 @@ fn rows(text: &str) -> (Vec<Row>, Vec<Flag>) {
         row.own(line, field);
     }
     let mut seen = HashSet::new();
+    let mut duplicates = HashSet::new();
     rows.retain_mut(|row| {
         if row.event.run.is_some() && row.event.kind != Kind::Encounter {
             let words = "This event links to a fight. Record a rest separately.";
@@ -377,11 +378,12 @@ fn rows(text: &str) -> (Vec<Row>, Vec<Flag>) {
         }
         let first = seen.insert(row.event.id.clone());
         if !first {
+            duplicates.insert(row.event.id.clone());
             flags.push(Flag::new(row.head.line, "Duplicate timeline id".into()));
         }
         first
     });
-    (rows, flags)
+    (rows, flags, duplicates)
 }
 
 fn resolve_links(rows: &mut [Row], sessions: &BTreeMap<Uuid, String>, flags: &mut Vec<Flag>) {
@@ -440,7 +442,7 @@ pub fn read(text: &str, sessions: Option<&BTreeMap<Uuid, String>>) -> Read {
     if !text.ends_with('\n') {
         text.to_mut().push('\n');
     }
-    let (mut rows, mut flags) = rows(&text);
+    let (mut rows, mut flags, duplicates) = rows(&text);
     if let Some(sessions) = sessions {
         resolve_links(&mut rows, sessions, &mut flags);
     }
@@ -465,6 +467,7 @@ pub fn read(text: &str, sessions: Option<&BTreeMap<Uuid, String>>) -> Read {
     flags.sort_by_key(|flag| flag.line);
     let mut starts = rows.iter().map(|row| row.range().start);
     let mut story = Story {
+        duplicates,
         pieces: Vec::new(),
         gaps: vec![text[..starts.next().unwrap_or(text.len())].to_owned()],
         saved: HashMap::new(),
@@ -501,6 +504,8 @@ pub struct Piece {
 #[derive(Clone, Debug)]
 pub struct Story {
     pub pieces: Vec<Piece>,
+    /// A second event with this id remains in the gaps.
+    pub duplicates: HashSet<String>,
     gaps: Vec<String>,
     saved: HashMap<String, Arc<str>>,
 }
@@ -520,6 +525,7 @@ impl Default for Story {
     fn default() -> Self {
         Self {
             pieces: Vec::new(),
+            duplicates: HashSet::new(),
             gaps: vec![format!(
                 "---\ntimeline_version: {VERSION}\n---\n\n# Timeline\n\nEdit this list in Obsidian or in Splat.\n\n"
             )],

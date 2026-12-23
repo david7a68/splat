@@ -895,8 +895,9 @@ impl Sessions {
     }
 
     pub fn remove_event(&mut self, id: &str, book: &mut Book) {
-        book.remove(id, self.mentioning(id));
-        self.scenes.open = None;
+        if book.remove(id, self.mentioning(id)) {
+            self.scenes.open = None;
+        }
     }
 
     /// The Scene field of `session`, and its words.

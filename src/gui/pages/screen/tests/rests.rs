@@ -175,12 +175,17 @@ fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
     );
     shell.click("Undo add Long rest");
     playing(&mut shell);
+    shell.show_page(Page::Timeline);
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("Close the open fight before a rest.");
+    assert_eq!(rests(&mut shell), 0, "Redo also checks the open fight");
+    shell.click("DM screen");
     shell.click(LONG);
     assert!(rests(&mut shell) == 0, "an open fight blocks a rest");
     let blocked = shell.update_app(|app| app.rest_blocker(&crate::rests::Who::Party));
     assert_eq!(
         blocked.as_deref(),
-        Some(crate::encounters::REST_BLOCKED_BY_RUN)
+        Some("Close the open fight before a rest.")
     );
 }
 

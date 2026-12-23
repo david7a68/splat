@@ -1493,6 +1493,19 @@ fn an_open_fight_links_to_its_run_and_a_crash_makes_no_second_event() {
     shell.click("Open the log");
     shell.expect_words(&entry);
     assert!(!shell.read_app(|app| app.encounters.has_run()));
+
+    shell.show_page(crate::Page::Timeline);
+    shell.click(&row(&fight));
+    shell.press("delete");
+    assert!(!ids(&mut shell).contains(&fight));
+    shell.press("ctrl-z ctrl-s");
+    assert_eq!(of_run(&mut shell).notes, "The ogre fled.");
+    crate::gui::pages::run::tests_open::open_saved(&mut shell, crate::fixtures::RUN);
+    shell.show_page(crate::Page::Timeline);
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("This fight is open. Close it first.");
+    assert_eq!(of_run(&mut shell).notes, "The ogre fled.");
+    assert_eq!(on_disk(&path, &fight).notes, "The ogre fled.");
 }
 
 #[test]
