@@ -1672,11 +1672,29 @@ fn nav_state() {
     shell.wait_until("the party is read", |root| {
         !root.app.party.reader.members.is_empty() && !root.app.party.reader.loading()
     });
-    shell.click_through(&["id:party-member-9100002", "Equipment"]);
-    let party = |root: &super::SplatRoot| {
-        let member = root.app.party.reader.selected.clone();
-        (member, root.pages.party.page)
+    let member = |root: &super::SplatRoot| root.app.party.current().map(|now| now.to_string());
+    // Beside Lookup the list shows. Back brings back the list, or the sheet that the DM opened.
+    let second = "id:party-member-9100002";
+    // Between the two the DM opens another member, so a step has something to put back.
+    shell.press("ctrl-k");
+    let first = shell.read(member);
+    shell.update_app(|app| app.sessions.party_bar = Some(true));
+    let back = |shell: &mut Shell, steps: usize| {
+        (0..steps).for_each(|_| shell.click("Go back"));
+        assert_eq!(shell.page(), Page::Party);
+        (shell.read(member), shell.has_target("Back to the party"))
     };
+    shell.click("Session");
+    shell.click_starting("Iselle Marrowind · HP ");
+    assert_eq!(back(&mut shell, 2), (first.clone(), false), "the list");
+    shell.expect_unclipped(second);
+    shell.click_through(&[second, "Session"]);
+    shell.click_starting("Brannoch Vale · HP ");
+    let opened = (Some("9100002".to_owned()), true);
+    assert_eq!(back(&mut shell, 2), opened, "the sheet");
+    shell.press("ctrl-k escape");
+    shell.click_through(&[second, "Equipment"]);
+    let party = |root: &super::SplatRoot| (member(root), root.pages.party.page);
     let before = shell.read(party);
     shell.click("Encounters");
     let paused = shell.read_app(|app| app.encounters.paused_run().unwrap().path.clone());
@@ -1692,6 +1710,25 @@ fn nav_state() {
     assert_eq!(shell.read(party), before);
     shell.click("Encounters");
     assert!(shell.encounter_editor_open());
+    // The place of a member who left the party takes no step, with the list or with the sheet.
+    shell.press("ctrl-k");
+    for id in ["9100002", "9100003"] {
+        shell.click_through(&["Settings", "Party"]);
+        if id == "9100002" {
+            shell.click("Back to the party");
+        } else {
+            shell.click(&format!("id:party-member-{id}"));
+        }
+        assert_eq!(shell.read(member).as_deref(), Some(id));
+        shell.click("Library");
+        shell.update_app(|app| {
+            let mut left = app.party.reader.members.clone();
+            left.retain(|member| member.id != id);
+            app.party.reader.simulate_roster(left);
+        });
+        shell.click("Go back");
+        assert_eq!(shell.page(), Page::Settings, "{id} left the party");
+    }
 }
 
 /// A list shows the same row at the same place after a visit, a sync and another campaign.

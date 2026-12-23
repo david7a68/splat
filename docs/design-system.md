@@ -430,7 +430,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Spell (`spell`) | `spell::parts(id, spell, mark)` for a reader, `spell::compact(id, spell, above, fight)` for a card, combat panel or character sheet, `spell::facts(spell, mark)` for the facts alone | The same labelled facts go above the description. Below them, `compact` puts school, components and classes on a muted line. In a fight, components stay with the casting facts, and school and classes come after the rules. Label the printed level of an upcast spell just above its description. Apply creature exceptions to the cast and keep the printed spell intact. Keep the imported description and casting facts for a character’s own spell. When only the sheet attack gives its range, use it on the card and in both open sheet views |
 | Rows (`list`) | `Row::new(id, name).height(px).grows().steady().selected(bool).unsaved(bool).bind(&keys, at, view).object(..).drags(..).on_click(f).child(..)`, `two_line_row(id, title, detail, selected)`, `list::two_lines(title, detail)`, `list::title(words, selected, terms)`, `list::detail(words, line)`; `selected_look(element)`, `selected_mark()`, `unsaved_mark(id)` | List rows with hover, selection and focus. `grows` makes `height` a minimum, for words that wrap. `steady` draws the focus ring inside the edge. `list::detail` draws the sign of a fault before its words |
 | Tree lists (`list`) | `TreeRow::Plain`, `TreeRow::Fold(Option<FoldHeading>)`, then `.show(width, depth, row)`, `.compact(row, depth)` or `.inset(depth)`; `tree_heading(title, count, first, fold)` | Use it with `Keys::tree(node, set_open)`. The arrow folds the branch and the name selects the row. Left and Right move between parent and child or fold and expand a branch. Pass the width clear of the scroll bar; the row receives the width left after the indent, arrow and gap. Siblings share one column, leaves included |
-| Key list (`key_list`) | `Keys::new(count, page, \|root\| &mut KeyList, \|root, row, window, cx\| ..)`, then `.rows(index, commands)` or `.indexed(index)`, `.toggle_on_space(f)`, `.start_at(id)`, `.opens_as_it_moves(total, f)`, `.tree(node, set_open)`, `.menus_on(\|id\| bool)`, `.no_menus()`; `RowCommand::keyed(RowAction, words, act)` or `::menu(words, act)`; draw with `.field(search_field, cx)` and `.list(..)`, `.fill(..)`, `.column(..)`, `.strip(..)` or `.measured(..)` | A link in a row takes the press with any modifiers. Ctrl+click on the row itself only opens beside. The list shows its active row when it takes the keyboard. Every list of a page, and a long list with a search. See [Key lists](#key-lists) |
+| Key list (`key_list`) | `Keys::new(count, page, \|root\| &mut KeyList, \|root, row, window, cx\| ..)` (the last one returns `false` when the page refused the pressed row), then `.rows(index, commands)` or `.indexed(index)`, `.toggle_on_space(f)`, `.start_at(id)`, `.opens_as_it_moves(total, f)`, `.tree(node, set_open)`, `.menus_on(\|id\| bool)`, `.no_menus()`; `RowCommand::keyed(RowAction, words, act)` or `::menu(words, act)`; draw with `.field(search_field, cx)` and `.list(..)`, `.fill(..)`, `.column(..)`, `.strip(..)` or `.measured(..)` | A link in a row takes the press with any modifiers. Ctrl+click on the row itself only opens beside. The list shows its active row when it takes the keyboard. Every list of a page, and a long list with a search. A list can be a `strip` at one width and a `fill` at another; its active row stays in view. See [Key lists](#key-lists) |
 | Virtual list (`virtual_list`) | `uniform_column(id, &UniformListScrollHandle, count, visible_rows(cx, \|root, at, window, cx\| Option<row>))`, `measured_column(id, &ListState, \|at, window, cx\| AnyElement)`, `placed_rows(..)` | A long list that builds only the rows in view, in a column that keeps its bar's lane. Use `uniform_column` when every row has one height and `measured_column` when rows have their own; `splice` the `ListState` when the rows change |
 | List place (`list_place`) | `root.pages.lists.keep(&PlaceKey, &handle, count, \|row\| Some(RowKey::of(&id)))` | The row at a list's top, kept by the window for each list, campaign and view ([Lists and rows](#lists-and-rows)). Use `measured(&key, &state, rebuilt, ids)` for a measured list. It reads the order only on a rebuild |
 | Key table (`key_table`) | `key_table::actions! { pub(super) Action, KEYS { Next [Chord::Ctrl("enter")] => "Next turn", } }` or `KeyRow::new(action, chords, words)`; `key_table::find(KEYS, key, modifiers, ctrl)` in a key listener, or `key_table::bindings(KEYS, \|action\| .., cx)` for GPUI actions; `Section::new(heading, KEYS)`, `::in_mode(heading, when, KEYS)` or `::in_field(heading, when, KEYS)` for the Keys panel | Keys as tables: each row is an action, its chords and its words. A key exists only as a row: the dispatch and the Keys panel read the same rows. The design lint refuses a `KeyBinding` made elsewhere (`key-by-hand`). `gui::keys` holds the common and navigation tables (`APP_KEYS`, `PAGE_KEYS`) and each page's sections. A test refuses one keystroke in two rows that are live together on a page (`key_table::clashes`). The app's Escape and Ctrl+Z rows give the order of every press of those keys (`Section::orders`), so one page row of such a key under them is no clash |
@@ -847,9 +847,14 @@ shows them. A page keeps no second active row or scroll for such a list.
 - When a list takes the keyboard, its active row comes into view. The wheel, a narrower pane or a save can
   have moved it away. A row that is whole in view does not move. A key also shows the row that it acts on.
   The frame of the list does this (`KeyList::enter`), so a page adds nothing.
-- `.start_at(id)` puts the first step at the open object. `.opens_as_it_moves(total, f)` opens each row
-  that the keys reach. Use `suggest` for a ranked default and `replace_results` when the source restores
-  the chosen row from new results. A resize that changes the column count keeps the active row in view.
+- The row with the ring takes Enter and Delete. A press and an arrow put the ring on their row, and the mark stays on
+  the open object. The page's `act` answers `false` when it refuses the pressed row (another form keeps its unsaved
+  values, or the file cannot be read). Only then does the keyboard go to the open object, when the list shows it, and
+  that row comes into view. A press on the open object is no refusal, also with unsaved values.
+- `.start_at(id)` names the open object: the first step enters the list there, and a refused press goes back there.
+  Give it the object that the pane shows, from the condition that the pane uses. `.opens_as_it_moves(total, f)`
+  opens each row that the keys reach. Use `suggest` for a ranked default and `replace_results` when the source
+  restores the chosen row from new results. A resize that changes the column count keeps the active row in view.
 - `Keys::rows` gives every object a menu, `.menus_on(|id| ..)` only some, and `.no_menus()` none.
   Use `indexed` when the list has no commands. One target decides which rows have the button and which
   object receives the command.
@@ -1120,6 +1125,8 @@ buttons step through the places the DM visited in this window.
   entry, event, sheet or inventory, or its Campaign, Settings or Encounters tab. The window records the place
   that it shows, so every way to move counts. Scrolling, moving the caret and a preview do not. One search in
   the Library is one visit while the DM types.
+- A place in Party has the current member, and whether the DM opened the sheet. Back opens no sheet that the DM
+  did not open: beside Lookup it brings back the list. When the member left the party, both are gone.
 - A step opens its place as a link does. Unsaved work stays, and its page says why it holds. A place whose
   item is gone is skipped with no message. In World, a session and Templates, the keyboard goes back to the
   field or the text that had it there, with the caret after the words of a field.
@@ -3689,6 +3696,11 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - The ribbon has one keyboard stop. Left and Right move, Home and End reach the ends, and Enter opens the member
   (`Keys::strip`). Scrolling alone keeps the open sheet. A choice from the picker, the party bar or the DM
   screen brings the card into view.
+- Below 720 px, for example beside Lookup, the members are a list (`Keys::fill`). Each is one row: who at the left,
+  and the card's numbers at the right. Up and Down move.
+- **One member is current** (`Party::current`): the one that is open, or was open last. It has the mark, the keys and
+  **Find member** start at it, and a wide page opens it by itself. When it leaves the party, its neighbour becomes current.
+  The form of a new character has no mark.
 - **Find member** searches name, class and conditions. It shows only when the page can hide a member: the ribbon
   has more cards than fit, or the page is below 720 px.
 - HP comes from the open fight first, then from the session's fights or its long rest, then from the sheet. The
@@ -3701,8 +3713,10 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   retry time after a failure. The state gives the connection, `Last read …` and the HP source in a fixed width, so
   a background read moves no control.
 - An empty party says `No characters yet` and offers `New character`, then the step to the sheets. Splat opens
-  the last character of each campaign again on this computer.
-- Below 720 px the open sheet, form or inventory takes the ribbon's place, with `Party` as the way back.
+  the last character of each campaign again on this computer. A linked character that the saved copy lacks
+  keeps its place until the roster comes and says who left.
+- Below 720 px the open sheet, form or inventory takes the list's place, with `Party` as the way back to
+  the list, never to another of them. The list then has the keyboard.
 - The page's one footer holds the results and faults of the page: a failed read, a sheet file with the DM's own
   edits (`Replace with D&D Beyond sheet` keeps that version as a copy, `Show file`), storage warnings, a
   character note that Splat cannot read, and each result with its Undo.
@@ -3788,9 +3802,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 
 ### Party inventory
 
-- **Party inventory** stands at the ribbon's right end while the campaign is linked and connected. It opens
-  beside the sheet when both fit, in place of the checks at a middle width, and in place of the sheet below 720
-  px. Escape and the button close it; the list keeps its filter, scroll and fold.
+- **Party inventory** stands at the ribbon's right end, or above the list below 720 px, while the campaign is
+  linked and connected. It opens beside the sheet when both fit, in place of the checks at a middle width, and in
+  place of the list below 720 px. Escape and the button close it; the inventory keeps its filter, scroll and fold.
 - The pane starts with its title and what the party carries (`88 stacks · 4 containers`), or `Add item` and the
   container that takes it. The search and `Add item…` follow on one line, at every size.
 - The list groups the stacks under **Loose items** and each container, with the count at the right. Left and

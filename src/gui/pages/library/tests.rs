@@ -1192,6 +1192,10 @@ fn library_file_fault() {
     let kept = shell.library_draft();
     shell.click("id:library-about");
     shell.expect_contains("to read the package details.");
+    shell.press("shift-tab tab");
+    let open = shell.expect_unclipped("id:library-section-0-0");
+    let ring = shell.expect_bounds("Keyboard row", "the keyboard is in the sections");
+    assert!(open.contains(&ring.center()), "it goes to the open section");
     search(&mut shell, "Cinder Wolf");
     shell.click(&row);
     shell.expect_contains("Lookup cannot read this file.");
