@@ -47,12 +47,7 @@ impl TileProse {
     }
 
     pub(crate) fn note(self, name: String, file: NoteFile) -> Self {
-        Self(
-            self.0
-                .entry(name)
-                .spelling(Default::default())
-                .document(file),
-        )
+        Self(self.0.entry(name).document(file))
     }
 
     pub(crate) fn find(self, handle: &crate::gui::kit::FindHandle) -> Self {

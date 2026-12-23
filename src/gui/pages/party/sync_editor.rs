@@ -1,5 +1,5 @@
 //! The rows that change one sheet's combat values, for the values on the Party page and the run's
-//! Correct tab.
+//! Edit tab.
 use crate::gui::kit::{self, Button, Checkbox, Stepper, stepper};
 use crate::gui::theme::{Density, L, READER_MEASURE, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons};
@@ -143,7 +143,7 @@ pub(super) fn state(sync: &CombatSync) -> kit::Status {
     }
 }
 
-/// The run's Correct tab. Its fight holds the HP, so the rows below the HP are the sheet's.
+/// The run's Edit tab. Its fight holds the HP, so the rows below the HP are the sheet's.
 pub(crate) fn panel(
     index: usize,
     sync: Option<&CombatSync>,

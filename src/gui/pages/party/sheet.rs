@@ -313,7 +313,7 @@ pub(super) fn view(
     let left = state.as_ref().map_or(room, |_| room - STATE_ROOM);
     let tight = tabs.width(window) > left;
     let tabs = if tight { tabs.small() } else { tabs };
-    let tabs = kit::h_flex()
+    let tabs = kit::pane_step::reader(kit::h_flex())
         .flex_none()
         .min_h(CONTROL_HEIGHT)
         .justify_between()
