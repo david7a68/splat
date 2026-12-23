@@ -157,9 +157,16 @@ impl Sessions {
             && let (Some(note), Some(draft)) = (self.gv_selected_note(), &self.draft)
         {
             let text = draft.body.as_str();
-            let body = without_own_heading(text, note, self.campaign_name());
-            if let Some(at) = excerpt_source(body, excerpt) {
-                self.gv_show_in_note(text.len() - body.len() + at);
+            // Lookup read the note under the name that the campaign had then: it kept the line with
+            // the date and the name, or left it out.
+            let named = |line| str::strip_prefix(line, &*note.date)?.strip_prefix(", ");
+            let names = [Some(""), text.lines().find_map(named)];
+            let found = names.into_iter().flatten().find_map(|name| {
+                let body = without_own_heading(text, note, name);
+                Some(text.len() - body.len() + excerpt_source(body, excerpt)?)
+            });
+            if let Some(at) = found {
+                self.gv_show_in_note(at);
             }
         }
     }

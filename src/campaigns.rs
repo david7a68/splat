@@ -68,8 +68,8 @@ impl AddAction {
     }
 }
 
-/// A campaign as Splat held it, and the other name that its file gives.
-type NewName = (Campaign, String);
+/// A campaign as Splat held it, the other name that its file gives, and the file with its words.
+type NewName = (Campaign, String, (String, String));
 
 #[derive(Default)]
 pub struct Campaigns {
@@ -781,9 +781,17 @@ impl Campaigns {
                     && let Some(saved) = data.campaigns.iter().find(|c| c.id == id)
                 {
                     self.start_edit(saved, false);
-                    self.fields.given.clone_from(&saved.name);
+                }
+                // The DM asked for the files: a typed name can take the place of theirs.
+                for saved in &data.campaigns {
+                    let owner = FormOwner::Details(saved.id);
+                    let open = (self.owner == owner).then_some(&mut self.fields);
+                    for fields in open.into_iter().chain(self.held.get_mut(&owner)) {
+                        fields.given.clone_from(&saved.name);
+                    }
                 }
                 self.replace_data(data);
+                self.switch_error = None;
                 self.error = None;
             }
             Err(error) => self.error = Some(error),
@@ -819,11 +827,12 @@ impl Campaigns {
             found.extend(answer.ok().flatten());
             waits
         });
-        for (then, name) in found {
+        for (then, name, words) in found {
             let mut data = self.data.clone();
             // A save since then has read the file itself.
             if let Some(campaign) = data.campaigns.iter_mut().find(|now| **now == then) {
                 campaign.name = name;
+                self.held_manifests.get_mut().insert(then.id, words);
                 self.replace_data(data);
             }
         }
@@ -902,11 +911,11 @@ impl Campaigns {
         let mut read = data.clone();
         self.read_manifests(&mut read);
         self.replace_data(if read.validate().is_ok() { read } else { data });
+        self.switch_error = None;
         self.error = None;
     }
 
     fn replace_data(&mut self, data: UserData) {
-        self.switch_error = None;
         if self.data.active_campaign_id != data.active_campaign_id {
             self.added = None;
             self.acts.clear();
@@ -1215,7 +1224,8 @@ fn other_name(campaign: Campaign, file: &str) -> Option<NewName> {
     let text = std::fs::read_to_string(campaign.path.join(file)).ok()?;
     let entry = splat::content::Entry::parse(file, &text).ok()?;
     let own = entry.kind == "campaign" && entry.id == campaign.id;
-    (own && entry.name != campaign.name).then(|| (campaign, entry.name.clone()))
+    let words = (file.to_owned(), text);
+    (own && entry.name != campaign.name).then(|| (campaign, entry.name.clone(), words))
 }
 
 fn discover_folder(path: &Path) -> Result<Option<Campaign>, String> {
@@ -1393,6 +1403,16 @@ mod tests {
         campaigns.reload_from_disk();
         campaigns.save_form().unwrap();
         assert_eq!(name(&campaigns), "My draft");
+        // The same reload counts for a form that is not on screen.
+        campaigns.start_edit(&campaigns.all()[0].clone(), false);
+        campaigns.set_form_name("Held draft");
+        campaigns.start_edit(&campaigns.all()[1].clone(), false);
+        let words = std::fs::read_to_string(&manifest).unwrap();
+        std::fs::write(&manifest, words.replace("My draft", "Outside")).unwrap();
+        campaigns.reload_from_disk();
+        campaigns.start_edit(&campaigns.all()[0].clone(), false);
+        campaigns.save_form().unwrap();
+        assert_eq!(name(&campaigns), "Held draft");
     }
     /// The window comes back after another program wrote the file of North.
     #[test]
@@ -1415,6 +1435,7 @@ mod tests {
             names.collect::<Vec<_>>().join(", ")
         };
         let ids = [0, 1].map(|at: usize| campaigns.all()[at].id);
+        campaigns.choose(Some(ids[0]));
         let folders = ["North", "South"].map(|name| dir.path().join(name));
         let [file, other] = folders.each_ref().map(|at| at.join("Campaign.md"));
         let words = std::fs::read_to_string(&file).unwrap();
@@ -1465,6 +1486,11 @@ mod tests {
         assert_eq!(campaigns.form_words().0, "Mine");
         assert!(campaigns.save_form().is_err());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), named("Fourth"));
+        // The copy that a repair writes holds the name too.
+        std::fs::remove_file(&file).unwrap();
+        let north = campaigns.all()[0].clone();
+        campaigns.write_campaign_again(&north).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), named("Fourth"));
 
         // A save during the read has the last word, and a fault waits for the reload.
         std::fs::write(&file, named("Fifth")).unwrap();
@@ -1473,6 +1499,7 @@ mod tests {
         campaigns.wait_for_names();
         campaigns.reload_from_disk();
         campaigns.save_form().unwrap();
+        assert!(campaigns.reading_names(), "the answer still waits");
         campaigns.poll_names(&ctx);
         assert_eq!(campaigns.all()[0].name, "Mine");
         std::fs::remove_file(&file).unwrap();
