@@ -2,6 +2,7 @@
 use super::super::start_fight;
 use super::super::tile::{Control, Room, RowAct, RowContent, RowControls, View};
 use crate::encounter_run::{RunGroup, RunTarget, Standing};
+use crate::encounters::ListAction;
 use crate::gui::pages::sessions::with_plan;
 use crate::gui::theme::{Density, MIN_TARGET, S, Type, TypeFace as _, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
@@ -182,9 +183,9 @@ impl Act {
 
     fn press(self, root: &mut SplatRoot) -> Result<(), String> {
         match self {
-            Self::Continue(run) => start_fight(root, PlanAct::ContinueFight(run)),
-            Self::Resume(run) => start_fight(root, PlanAct::Resume(run)),
-            Self::Start(path) => start_fight(root, PlanAct::StartFight(path)),
+            Self::Continue(run) => start_fight(root, ListAction::ContinueFight(run)),
+            Self::Resume(run) => start_fight(root, ListAction::Resume(run)),
+            Self::Start(path) => start_fight(root, ListAction::Run(path)),
             Self::Back(_) => {
                 root.app.plan_act(PlanAct::BackToRun);
                 Ok(())
@@ -209,7 +210,7 @@ fn edit_group(root: &mut SplatRoot, id: Uuid) -> Result<(), String> {
     if let Some(why) = blocked.flatten() {
         return Err(why);
     }
-    if root.app.sessions.gv_open_shown().is_some() {
+    if root.app.sessions.gv_go_to_shown() {
         let session = root.app.sessions.gv_selected();
         match root.app.encounters.open_group_in_plan(id, session) {
             PlanOpen::Opened => root.app.sessions.gv_group_opened(),
@@ -235,7 +236,7 @@ fn read(root: &mut SplatRoot, id: Option<Uuid>) {
 
 fn open_plan(root: &mut SplatRoot) {
     let sessions = &mut root.app.sessions;
-    if sessions.gv_open_shown().is_some() && !sessions.gv_locked() && !sessions.agenda_open() {
+    if sessions.gv_go_to_shown() && !sessions.gv_locked() && !sessions.agenda_open() {
         sessions.toggle_agenda();
     }
 }

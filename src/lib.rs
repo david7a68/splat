@@ -1265,36 +1265,42 @@ impl Splat {
         self.open_fight(|page, open| page.list_act(act, open));
     }
 
-    /// Opens a fight that the plan or a DM screen tile shows. A refusal shows on that page.
+    /// Opens a fight that the plan shows. The Session page says why it did not open.
     fn open_fight(
         &mut self,
         open: impl FnOnce(&mut encounters::Encounters, &persistence::Campaign),
     ) {
+        match self.fight_opened(open) {
+            Ok(()) => {}
+            Err(Some(why)) => self.sessions.fight_not_opened(why),
+            Err(None) => self.page = Page::Encounters,
+        }
+    }
+
+    /// A fight from the DM screen. The page that asked says why it did not start.
+    pub(crate) fn fight_from_screen(&mut self, act: encounters::ListAction) -> Result<(), String> {
+        let opened = self.fight_opened(|page, open| page.list_act(act, open));
+        opened.map_err(|why| why.unwrap_or_else(|| "The fight did not start.".to_owned()))
+    }
+
+    /// `Err`: the fight did not open, with the reason where there is one.
+    fn fight_opened(
+        &mut self,
+        open: impl FnOnce(&mut encounters::Encounters, &persistence::Campaign),
+    ) -> Result<(), Option<String>> {
         let Some(campaign) = self.campaigns.active_campaign() else {
-            return;
+            return Ok(());
         };
         open(&mut self.encounters, &campaign);
-        let started = self.encounters.go_to_run.is_some();
-        let why = match started {
-            true => None,
-            false => self.encounters.take_refusal(),
-        };
-        if !started && why.is_none() && self.encounters.editor_open() {
+        if self.encounters.go_to_run.is_some() {
+            return Ok(());
+        }
+        let why = self.encounters.take_refusal();
+        if why.is_none() && self.encounters.editor_open() {
             self.page = Page::Encounters;
-            return;
+            return Ok(());
         }
-        if self.page == Page::Screen {
-            if !started {
-                let words = why.unwrap_or_else(|| "The fight did not start.".to_owned());
-                self.screen.acts.refuse(words);
-            }
-            return;
-        }
-        match why {
-            Some(why) => self.sessions.fight_not_opened(why),
-            None if !started => self.page = Page::Encounters,
-            None => {}
-        }
+        Err(why)
     }
 
     /// Look at the campaign's files again at the next frame: another app can have written them.

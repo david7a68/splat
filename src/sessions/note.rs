@@ -1,6 +1,5 @@
 //! The open note: its focus, its caret, the edits of the page's editor, and the lines that
 //! other pages add to it.
-use super::play::OnScreen;
 use super::*;
 use crate::sessions::{NotShown, NoteView};
 use splat_content_ui::note_editor::{FreshLine, history::Change};
@@ -211,22 +210,24 @@ impl Sessions {
         let Played::Session(played) = self.played_session() else {
             return None;
         };
-        self.open_note(played)
+        if self.selected != Some(played) && !self.gv_locked() {
+            self.select(Some(played));
+        }
+        (self.selected == Some(played) && self.draft.is_some()).then_some(played)
     }
 
-    /// Open the session on the DM screen for the page that the DM goes to.
-    pub fn gv_open_shown(&mut self) -> Option<Uuid> {
-        match self.on_screen() {
-            OnScreen::Next(next) if !self.draft_held() => self.open_note(next),
-            _ => self.gv_open_played(),
+    /// Go from the DM screen to a session's note, in place of what the Session page showed. A form
+    /// with words stays a draft.
+    pub fn gv_go_to_note(&mut self, session: Uuid) -> bool {
+        if self.gv_note_of(session).is_some() && !self.draft_held() {
+            self.open(session);
         }
+        self.selected == Some(session) && self.draft.is_some()
     }
 
-    fn open_note(&mut self, session: Uuid) -> Option<Uuid> {
-        if self.selected != Some(session) && !self.gv_locked() {
-            self.select(Some(session));
-        }
-        (self.selected == Some(session) && self.draft.is_some()).then_some(session)
+    pub fn gv_go_to_shown(&mut self) -> bool {
+        let shown = self.on_screen().session();
+        shown.is_some_and(|session| self.gv_go_to_note(session))
     }
 
     pub fn gv_composing(&mut self, session: Option<Uuid>) {

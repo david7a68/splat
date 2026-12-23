@@ -5,14 +5,18 @@ use super::plan::action;
 use crate::gui::kit::{RowIds, note_outline::HeadingOrder};
 use crate::gui::kit::{list::TreeRow, title::Action};
 use crate::gui::{
-    SplatRoot, icons, kit,
+    SplatRoot, icons,
+    kit::{self, WithTooltip as _},
     theme::{self, Density, L, S, Type, XS, colors},
 };
 use crate::sessions::{
     self, HeadingKey, SharedHeadings,
     page::play::{OnScreen, PlayQuestion, Resume, Section},
 };
-use gpui::{AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div};
+use gpui::{
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement, Pixels, SharedString,
+    Styled, Window, div, px,
+};
 use splat_content_ui::note_editor::history::{self, BodyRevision, Snapshot};
 use std::{ops::Range, rc::Rc, sync::Arc};
 use uuid::Uuid;
@@ -32,6 +36,8 @@ pub(crate) struct State {
     chosen: Option<Scene>,
     /// The section in play. It stays after End play, for the next Play of its session.
     live: Option<Scene>,
+    /// The section that the DM took on the DM screen before play. Play starts with it.
+    preview: Option<Scene>,
     prep: Option<Uuid>,
     outline: kit::KeyList,
     model: Option<Rc<Outline>>,
@@ -57,7 +63,8 @@ impl State {
         if let Some(old) = &old
             && let Some(steps) = history::path(note, old.note.revision, None)
         {
-            for scene in [&mut self.chosen, &mut self.live].into_iter().flatten() {
+            let scenes = [&mut self.chosen, &mut self.live, &mut self.preview];
+            for scene in scenes.into_iter().flatten() {
                 let Some(at) = old.find(Some(scene)) else {
                     continue;
                 };
@@ -77,9 +84,11 @@ impl State {
     /// The section that the DM screen shows: the one that the DM took there, else the place of the
     /// last play, else the section that is open in Prep, else the first one.
     fn shown_section(&self, sessions: &sessions::page::Sessions, model: &Outline) -> Option<Scene> {
-        let live = self.live.as_ref();
-        if let Some(live) = live.filter(|live| live.session == model.session) {
-            return Some(live.clone());
+        let of = |scene: &&Scene| scene.session == model.session;
+        let preview = self.preview.as_ref().filter(|_| !sessions.back_in_play());
+        let taken = preview.filter(of).or(self.live.as_ref().filter(of));
+        if let Some(taken) = taken {
+            return Some(taken.clone());
         }
         let place = sessions.live_place().or(sessions.resume_offer());
         let section = place.filter(|place| place.session == model.session);
@@ -350,7 +359,8 @@ fn go(root: &mut SplatRoot, id: Uuid, show: bool, cx: &mut Context<SplatRoot>) {
     }
     if show {
         // Show in play explicitly replaces even this session's last section.
-        root.pages.sessions.planner.live = None;
+        let state = &mut root.pages.sessions.planner;
+        (state.live, state.preview) = (None, None);
     }
     enter_screen(root, id, cx);
 }
@@ -725,6 +735,7 @@ fn follow_section(
 ) -> (Rc<Outline>, Option<usize>) {
     let model = state.outline(id, note);
     state.live = state.shown_section(sessions, &model);
+    state.preview = None;
     let at = model.find(state.live.as_ref());
     if let Some(at) = at {
         let section = Section {
@@ -781,11 +792,13 @@ fn end_button(id: &'static str, root: &SplatRoot, cx: &Context<SplatRoot>) -> ki
     action(id, "End play")
         .hint("End play of the session and open its note")
         .blocked(root.app.sessions.play_lock())
-        .on_click(cx.listener(|root, _, _, cx| {
-            if root.app.sessions.gv_end_play() {
-                root.show_page(crate::Page::Sessions, cx);
-            }
-        }))
+        .on_click(cx.listener(|root, _, _, cx| end_play(root, cx)))
+}
+
+fn end_play(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
+    if root.app.sessions.gv_end_play() {
+        root.show_page(crate::Page::Sessions, cx);
+    }
 }
 
 /// The offer to go on with the session that was in play, in a place that would show its note.
@@ -882,9 +895,11 @@ fn section_menu(
     (title, label): (String, &str),
     cx: &Context<SplatRoot>,
 ) -> kit::MenuButton {
+    // A narrow bar cuts the name of the section.
+    let now = at.map(|_| format!("At “{title}”. ")).unwrap_or_default();
     let trigger = kit::Button::secondary("play-current", title)
         .icon(icons::DOWN)
-        .hint(format!("Choose a section in {label}"))
+        .hint(format!("{now}Choose a section in {label}"))
         .density(Density::Read)
         .fit();
     let host = cx.weak_entity();
@@ -895,7 +910,13 @@ fn section_menu(
                 let taken = host.update(cx, |root, cx| {
                     let now = root.app.sessions.gv_shown_snapshot(model.session);
                     if now.is_some_and(|now| now.revision == model.note.revision) {
-                        root.pages.sessions.planner.live = Some(model.scene(to));
+                        let playing = root.app.sessions.live_place().is_some();
+                        let state = &mut root.pages.sessions.planner;
+                        let took = Some(model.scene(to));
+                        match playing {
+                            true => state.live = took,
+                            false => state.preview = took,
+                        }
                         cx.notify();
                     }
                 });
@@ -912,21 +933,27 @@ fn section_menu(
     })
 }
 
+/// The page width at which the bar has room for each of its acts.
+const WIDE_BAR: Pixels = px(1000.);
+/// Under this width, beside a panel, the bar leaves out the date of the session.
+const DATED_BAR: Pixels = px(640.);
+
 /// The bar over the grid: the session that the DM screen shows, and how to start, resume or end
-/// its play. It has one height in each state, so no tile moves when play starts.
+/// its play. It is one line in each state, so no tile moves when play starts: the names give way,
+/// and a narrow bar has the lesser acts in its menu.
 pub(crate) fn play_bar(
     root: &mut SplatRoot,
-    compact: bool,
+    page: Pixels,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    let compact = page < WIDE_BAR;
     let on = root.app.sessions.on_screen();
     let Some(id) = on.session() else {
         let words = kit::text::one_line(Type::Strong, colors().text, NO_SESSION);
-        let new = new_session(root, cx);
-        let resume = resume_fight(root, cx);
-        let actions = resume.into_iter().chain([new]).map(Action::from).collect();
-        let bar = kit::wrapping_row().min_h(Density::Read.control());
-        return play_line(bar.child(words).child(at_end(actions)), None, cx);
+        let actions = resume_fight(root, cx).into_iter();
+        let actions = actions.chain([new_session(root, cx).into()]).collect();
+        let bar = kit::h_flex().min_h(Density::Read.control()).child(words);
+        return play_line(bar.child(at_end(actions)), [None, None], cx);
     };
     let playing = on == OnScreen::Playing(id);
     let sessions = &mut root.app.sessions;
@@ -950,78 +977,84 @@ pub(crate) fn play_bar(
             }
             root.show_page(crate::Page::Sessions, cx);
         }));
-    let mut bar = kit::button::inset_toolbar(prep).flex_wrap();
+    let mut bar = kit::button::inset_toolbar(prep);
     let current = live_outline(root).ok();
     let title = current
         .as_ref()
         .and_then(|(model, at)| Some(model.label((*at)?)));
     if title.as_deref() != Some(label.as_str()) {
         let words = kit::text::one_line(Type::Strong, colors().text, label.clone());
-        bar = bar.child(words.max_w(theme::LIST_MEASURE));
+        let words = words.id("play-session").min_w_0();
+        bar = bar.child(words.with_tooltip(label.clone()));
     }
+    let mut lost = None;
     if let Some((model, at)) = current.filter(|(model, _)| !model.headings.as_slice().is_empty()) {
-        if at.is_none() {
-            let why = "The last section is missing or its name is repeated.";
-            bar = bar.child(kit::secondary_text(why));
-        }
+        lost = at.is_none().then_some(LOST_SECTION);
         let title = title.unwrap_or_else(|| "Choose section".to_owned());
         let menu = section_menu(model, at, (title, &label), cx);
-        bar = bar.child(div().max_w(theme::LIST_MEASURE).child(menu));
+        bar = bar.child(div().min_w_0().child(menu));
     }
-    let notes = action("play-notes", "Notes")
-        .key("Ctrl+J")
-        .selected(root.app.sessions.notes_open)
-        .on_click(cx.listener(|root, _, window, cx| root.notes_key(window, cx)));
-    if !playing {
+    let mut actions = Vec::new();
+    if !compact {
+        let notes = action("play-notes", "Notes")
+            .key("Ctrl+J")
+            .selected(root.app.sessions.notes_open)
+            .on_click(cx.listener(|root, _, window, cx| root.notes_key(window, cx)));
+        actions.push(notes.into());
+        actions.extend(resume_fight(root, cx));
+    }
+    let mut blocked = None;
+    if playing {
+        let stop = root.app.sessions.recording().then(|| {
+            kit::Button::secondary("play-stop", "Stop recording")
+                .icon(icons::STOP_RECORDING)
+                .density(Density::Read)
+                .on_click(kit::clicked(cx, |root| {
+                    root.app.sessions.stop_recording(&root.ctx)
+                }))
+        });
+        actions.extend(stop.map(Action::from));
+        actions.push(end_button("play-end", root, cx).into());
+    } else {
         let waits = root.app.sessions.resume_offer().is_some();
         let stage = root.app.sessions.stage(id, &root.app.timeline);
         let stands = match (waits, stage) {
             (true, _) => Some("Last played".to_owned()),
+            (false, Some(stage)) if page < DATED_BAR => Some(stage.word().to_owned()),
             (false, Some(stage)) => Some([stage.word(), &date.unwrap_or_default()].join(" · ")),
             (false, None) => date,
         };
         bar = bar.children(stands.map(|words| kit::secondary_text(words).flex_none()));
-        let blocked = root.app.sessions.resume_blocked(id);
-        let fight = resume_fight(root, cx).filter(|_| !compact);
-        let first = [(!compact).then_some(notes), fight];
-        let mut actions: Vec<_> = first.into_iter().flatten().map(Action::from).collect();
-        actions.extend(play_controls(root, id, false, cx));
-        actions.push(more_menu(root, compact, cx).into());
-        return play_line(bar.child(at_end(actions)), blocked, cx);
+        blocked = root.app.sessions.resume_blocked(id);
+        // The act that starts play is the last one.
+        let mut controls = play_controls(root, id, false, cx);
+        let first = controls.len() - 1;
+        actions.extend(controls.drain(if compact { first.. } else { 0.. }));
     }
-    let stop = root.app.sessions.recording().then(|| {
-        kit::Button::secondary("play-stop", "Stop recording")
-            .icon(icons::STOP_RECORDING)
-            .density(Density::Read)
-            .on_click(kit::clicked(cx, |root| {
-                root.app.sessions.stop_recording(&root.ctx)
-            }))
-    });
-    // End play stays with the other live controls when a long section warning wraps.
-    let end = end_button("play-end", root, cx);
-    let actions = [Some(notes), resume_fight(root, cx), stop, Some(end)];
-    let actions = actions.into_iter().flatten().map(Action::from).collect();
-    play_line(bar.child(at_end(actions)), None, cx)
+    if compact || !playing {
+        actions.push(more_menu(root, playing, compact, cx).into());
+    }
+    play_line(bar.child(at_end(actions)), [lost, blocked], cx)
 }
 
+const LOST_SECTION: &str = "The last section is missing or its name is repeated.";
 pub(crate) const NO_SESSION: &str = "No session yet";
 pub(crate) const NO_NOTE: &str = "The session note is missing";
 
 fn at_end(actions: Vec<Action>) -> gpui::Div {
-    kit::title::action_group(actions)
-        .gap(S)
-        .ml_auto()
-        .justify_end()
+    kit::title::action_group(actions).gap(S).ml_auto()
 }
 
-/// Why play cannot start stands under the bar, with the way to the page that repairs it.
-fn play_line(bar: gpui::Div, blocked: Option<&'static str>, cx: &Context<SplatRoot>) -> AnyElement {
+/// Under the bar: the section that the note lost, then why play cannot start, with the way to the
+/// page that repairs it.
+fn play_line(
+    bar: gpui::Div,
+    [lost, blocked]: [Option<&'static str>; 2],
+    cx: &Context<SplatRoot>,
+) -> AnyElement {
     let blocked = blocked.map(|why| {
-        let open = kit::Link::new("play-repair", "Open Session").on_click(cx.listener(
-            |root, _, _, cx| {
-                root.show_page(crate::Page::Sessions, cx);
-            },
-        ));
+        let open = kit::Link::new("play-repair", "Open Session")
+            .on_click(cx.listener(|root, _, _, cx| show_session(root, cx)));
         let line = kit::wrapping_row().gap_x(S);
         line.child(kit::secondary_text(why)).child(open.small())
     });
@@ -1029,14 +1062,24 @@ fn play_line(bar: gpui::Div, blocked: Option<&'static str>, cx: &Context<SplatRo
         .flex_none()
         .pb(S)
         .child(bar)
+        .children(lost.map(kit::secondary_text))
         .children(blocked)
         .child(kit::rule())
         .into_any_element()
 }
 
-fn resume_fight(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<kit::Button> {
-    let paused = Paused::of(root)?;
-    Some(paused.button(cx).density(Density::Read))
+/// The Session page, at the note of the session on the DM screen.
+pub(crate) fn show_session(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
+    root.app.sessions.gv_go_to_shown();
+    root.show_page(crate::Page::Sessions, cx);
+}
+
+/// The most of a bar that the name of a fight takes. Its hint has the whole name.
+const FIGHT_WIDTH: Pixels = px(240.);
+
+fn resume_fight(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<Action> {
+    let button = Paused::of(root)?.button(cx).density(Density::Read);
+    Some(div().max_w(FIGHT_WIDTH).child(button).into())
 }
 
 fn new_session(root: &SplatRoot, cx: &Context<SplatRoot>) -> kit::Button {
@@ -1057,11 +1100,18 @@ fn start_new(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
 const OTHERS_WAIT: &str = "Other sessions wait until you choose what to keep.";
 
 /// What the bar has no room for, or what the DM needs less.
-fn more_menu(root: &mut SplatRoot, compact: bool, cx: &Context<SplatRoot>) -> kit::MenuButton {
-    let locked = root.app.sessions.gv_locked().then_some(OTHERS_WAIT);
-    let new = kit::MenuItem::new("New session…").blocked(locked);
-    let new = new.on_click(cx.listener(|root, _, _, cx| start_new(root, cx)));
-    let mut menu = kit::MenuButton::more("play-more", "play-more-button", "this session").item(new);
+fn more_menu(
+    root: &mut SplatRoot,
+    playing: bool,
+    compact: bool,
+    cx: &Context<SplatRoot>,
+) -> kit::MenuButton {
+    let mut menu = kit::MenuButton::more("play-more", "play-more-button", "this session");
+    if !playing {
+        let locked = root.app.sessions.gv_locked().then_some(OTHERS_WAIT);
+        let new = kit::MenuItem::new("New session…").blocked(locked);
+        menu = menu.item(new.on_click(cx.listener(|root, _, _, cx| start_new(root, cx))));
+    }
     let instead = root.app.sessions.gv_instead();
     if let Some((id, label)) = instead.and_then(|id| {
         let note = root.app.sessions.gv_note_of(id)?;
@@ -1072,6 +1122,10 @@ fn more_menu(root: &mut SplatRoot, compact: bool, cx: &Context<SplatRoot>) -> ki
         menu = menu.item(play.on_click(cx.listener(move |root, _, _, cx| go(root, id, false, cx))));
     }
     if compact {
+        if root.app.sessions.resume_offer().is_some() {
+            let end = kit::MenuItem::new("End play").blocked(root.app.sessions.play_lock());
+            menu = menu.item(end.on_click(cx.listener(|root, _, _, cx| end_play(root, cx))));
+        }
         if let Some(paused) = Paused::of(root) {
             let item = kit::MenuItem::new(paused.words).blocked(paused.blocked);
             menu = menu.item(item.on_click(Paused::press(paused.target, cx)));

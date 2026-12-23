@@ -3165,13 +3165,22 @@ one session that every tile reads:
 | State | Play bar | Tiles |
 | --- | --- | --- |
 | In play | **Prep**, the session, its section, **Notes**, a paused fight, **End play** | Read and write its note |
-| Not in play: the session whose play waits after a restart, else the one of today, else the newest | The same, with `Last played` or the session's word and date, then **Play session**, or **End play** and **Resume session**, and a `⋯` menu | Read its note. Enter in a section and a press on a task say why they do not write |
+| Not in play: the session whose play waits after a restart, else the one of today, else the newest | The same acts, with `Last played` or the session's word and date, then **Play session**, or **End play** and **Resume session**, and a `⋯` menu | Read its note. Enter in a section and a press on a task say why they do not write |
 | No session | `No session yet`, a paused fight, **New session** | The session tiles say `No session yet`. The others work |
 
 - `⋯` has **New session…**. While the play of one session waits, it also has **Play “…” instead** for the session
-  of today or the newest. Under 1,000 px of page width, **Notes** and the paused fight are in `⋯` before play.
-- When play cannot start, a line under the bar says why, with **Open Session**.
-- A fight that starts here before play puts the session of the bar in play first. The page of the fight says
+  of today or the newest.
+- The bar is one line in each state, so the names of the session and its section give way and show whole on hover.
+  Under 1,000 px of page width, `⋯` also has **Notes**, the paused fight and the **End play** of a session that
+  waits. It then shows in play too. Under 640 px, beside a panel, the bar leaves out the date.
+- When play cannot start, a line under the bar says why, with **Open Session**. A section that the note lost has a
+  line there too.
+- A section that the DM takes before play is a look: play starts with it. The Undo of **End play** goes back to the
+  section where play ended.
+- **Open note**, **Open Session** and the plan go to the note of the session in the bar, in place of what the Session
+  page showed. A form with words stays a draft.
+- A fight that starts here before play puts the session of the bar in play first. Splat reads the folder again at the
+  press. The page of the fight says
   `Play of “…” started.` When play cannot start, the fight does not start, and the result says why.
 - `Resume fight · <name>` is for one paused fight. `Paused fights (N)` opens the choice in Encounters. Resume runs
   the same checks as the plan and says why it refuses.

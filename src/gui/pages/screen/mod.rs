@@ -1,11 +1,11 @@
 //! The DM screen page: tiles on a grid of 12 columns, the band under them, and their keys.
 use crate::encounter_run::RunTarget;
+use crate::encounters::ListAction;
 use crate::gui::theme::{self, L, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::rests::AskedIn;
 use crate::screen::{self, Grid, Kind, Place, Rect, RowHeight, ShownGrid, TabKey, Tile, TileKey};
 use crate::screen::{Title, View, resolved::Resolved};
-use crate::sessions::page::PlanAct;
 use gpui::{
     AnyElement, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Pixels,
     ScrollHandle, StatefulInteractiveElement, Styled, Window, div, px,
@@ -615,13 +615,10 @@ fn measure_page(root: &SplatRoot) -> impl IntoElement + use<> {
     })
 }
 
-/// The page width at which the bar has room for each of its actions before play.
-const WIDE_BAR: Pixels = px(1000.);
-
 /// The bar over the grid. Arrange takes its height, so no tile moves when it begins.
 fn play_bar(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let compact = root.page_width(window, cx) < WIDE_BAR;
-    let bar = super::sessions::planner::play_bar(root, compact, cx);
+    let page = root.page_width(window, cx);
+    let bar = super::sessions::planner::play_bar(root, page, cx);
     let height = root.pages.screen.play_height.clone();
     let measure = kit::on_prepaint(move |bounds, _, _| height.set(bounds.size.height));
     let bar = div().relative().flex_none().child(bar);
@@ -630,22 +627,20 @@ fn play_bar(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) 
 
 /// A fight starts from this page. The session that the page shows goes in play first, and the
 /// page that opens says so.
-fn start_fight(root: &mut SplatRoot, act: PlanAct) -> Result<(), String> {
+fn start_fight(root: &mut SplatRoot, act: ListAction) -> Result<(), String> {
     let play = root.app.sessions.play_for_fight()?;
-    root.app.plan_act(act);
-    let refused = root.app.screen.acts.take_refusal();
-    let said = play.into_iter().chain(refused.clone());
-    let said = said.collect::<Vec<_>>().join(" ");
-    if refused.is_some() {
-        return Err(said);
-    }
+    let opened = root.app.fight_from_screen(act);
+    let Some(started) = play else {
+        return opened;
+    };
+    opened.map_err(|why| format!("{started} {why}"))?;
     let page = match root.app.page {
         crate::Page::Screen => crate::Page::Run,
         page => page,
     };
-    root.pages.screen.pinned = (!said.is_empty()).then(|| Pinned {
+    root.pages.screen.pinned = Some(Pinned {
         from: (page, root.app.screen.revision()),
-        chose: Some(said),
+        chose: Some(started),
     });
     Ok(())
 }
@@ -683,7 +678,7 @@ impl Paused {
     ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
         cx.listener(move |root, _, _, cx| match &target {
             Some(target) => {
-                let started = start_fight(root, PlanAct::Resume(target.clone()));
+                let started = start_fight(root, ListAction::Resume(target.clone()));
                 taken(root, started);
                 cx.notify();
             }

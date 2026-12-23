@@ -242,6 +242,8 @@ pub struct Sessions {
     /// Play that waited in a session that the DM deleted. The Undo of the delete takes it back,
     /// and play of another session ends it.
     deleted_play: Option<play::Resume>,
+    /// The Undo of End play put the session back in play.
+    back_in_play: bool,
     reopened_run: Option<play::ReopenedRun>,
     pub party_bar: Option<bool>,
     pub party_hidden: bool,

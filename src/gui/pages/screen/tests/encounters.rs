@@ -178,6 +178,9 @@ fn a_fight_from_the_screen_starts_play_first() {
         let session = shell.selected_session();
         shell.click_through(&["End play", "DM screen"]);
         assert_eq!(shell.explicit_play(), None);
+        shell.press("alt-5 enter");
+        let earlier = "Play this session to write here.";
+        assert!(footer_words(&mut shell).contains(earlier));
         let press = shell.target_starting(&format!("{way} fight for "));
         shell.click(&*press);
         let now = (shell.page(), shell.explicit_play());
@@ -188,29 +191,36 @@ fn a_fight_from_the_screen_starts_play_first() {
         }
         shell.click("DM screen");
         shell.expect_absent(started, "the line ends with the page");
+        shell.expect_absent(earlier, "and the refusal before it");
     }
 
     let mut shell = tonight(NAME, SIZES[1]);
     let path = session_file(&mut shell);
     let mut shell = shell.reopen(NAME);
+    let (away, twin) = (path.with_extension("away"), path.with_file_name("Twin.md"));
+    // Splat reads no session file while a form is open: the press finds what a sync did.
+    shell.click_through(&["Session", "New session"]);
+    shell.type_in("Session title", "The mill");
     shell.click("DM screen");
-    let away = path.with_extension("away");
+    let refuses = |shell: &mut Shell, why: &str| {
+        shell.click(&format!("Resume fight for {RUN}"));
+        assert_eq!((shell.page(), shell.explicit_play()), (Page::Screen, None));
+        assert!(!shell.read_app(|app| app.encounters.has_run()), "{why}");
+        let says = footer_words(shell);
+        let refused = says.contains("The fight did not start.") && says.contains(why);
+        assert!(refused, "{says}");
+        assert!(shell.read_app(|app| app.sessions.gv_form_open()), "{why}");
+    };
     fs::rename(&path, &away).unwrap();
-    shell.refresh_sessions();
-    shell.expect_painted("Splat cannot find this note.", "the bar says why");
-    shell.expect_tile_text(TILE, "The session note is missing", "the tile says so too");
+    let why = "Splat cannot find this note.";
+    refuses(&mut shell, why);
+    shell.expect_painted(why, "the bar says why too");
+    shell.expect_tile_text(TILE, "The session note is missing", "and the tile");
     shell.capture("screen-fight-plays__02-missing__1920x1080");
     fs::rename(&away, &path).unwrap();
-    fs::copy(&path, path.with_file_name("Twin.md")).unwrap();
     shell.refresh_sessions();
-    let why = "Two files claim this session";
-    shell.expect_painted(why, "the bar says why before the press");
-    shell.click(&format!("Resume fight for {RUN}"));
-    assert_eq!((shell.page(), shell.explicit_play()), (Page::Screen, None));
-    assert!(!shell.read_app(|app| app.encounters.has_run()), "{why}");
-    let says = footer_words(&mut shell);
-    let refused = says.contains("The fight did not start.") && says.contains(why);
-    assert!(refused, "{says}");
+    fs::copy(&path, &twin).unwrap();
+    refuses(&mut shell, "Two files claim this session");
     shell.capture("screen-fight-plays__03-two-files__1920x1080");
 }
 

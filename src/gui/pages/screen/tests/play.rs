@@ -91,6 +91,10 @@ fn the_page_in_each_state_of_play() {
     shell.click("DM screen");
     shell.expect_painted("Planned · 2025-12-24", "the state of the session");
     shell.capture("play-state__planned__960x1080");
+    shell.press("ctrl-j");
+    shell.expect_unclipped(play);
+    shell.capture("play-state__beside-notes__960x1080");
+    shell.press("ctrl-j");
     let party = shell.expect_unclipped("tile Party");
     shell.click(play);
     let now = shell.expect_unclipped("tile Party");
@@ -105,16 +109,29 @@ fn the_page_in_each_state_of_play() {
     shell.expect_words("Played");
     shell.expect_words("Play of “Session 1: Harbor raid” ended.");
     shell.capture("play-state__ended__960x1080");
+    // A look at another section before play does not change what the Undo gives back.
+    let look = ["DM screen", "id:play-current", "Secrets and clues"];
+    shell.click_through(&look);
+    shell.click("Session");
     shell.click("Resume play");
     assert_eq!((shell.page(), played(&mut shell)), (Page::Sessions, id));
     shell.click("Return to play");
-    let section = shell.read_app(|app| app.sessions.live_place().unwrap().section.clone());
-    assert_eq!(section.unwrap().words, "Open threads");
+    let section = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            app.sessions
+                .live_place()?
+                .section
+                .clone()
+                .map(|at| at.words)
+        })
+    };
+    assert_eq!(section(&mut shell).as_deref(), Some("Open threads"));
     shell.click("End play");
     assert_eq!((shell.page(), played(&mut shell)), (Page::Sessions, None));
 
     // It was played, and its date is past: both Play buttons ask.
-    shell.click_through(&["Rename session", play]);
+    shell.click_through(&look);
+    shell.click_through(&["Session", "Rename session", play]);
     shell.expect_contains("Its date is 2025-12-24.");
     shell.press("escape");
     shell.click_through(&["DM screen", play]);
@@ -133,6 +150,8 @@ fn the_page_in_each_state_of_play() {
     open(&mut shell, id);
     shell.click_through(&["Play session", "Play again"]);
     assert_eq!((shell.page(), played(&mut shell)), (Page::Screen, id));
+    let kept = section(&mut shell);
+    assert_eq!(kept.as_deref(), Some(look[2]), "play starts with that look");
     shell.click("End play");
     shell.expect_unclipped("Resume play");
     open(&mut shell, storm);
@@ -182,13 +201,14 @@ fn a_paused_fight_resumes_from_the_screen() {
     });
     shell.click("DM screen");
     shell.expect_painted("Keep the lantern.", "the draft survives");
-    shell.click("Resume fight");
+    shell.choose_menu("More actions for this session", &resume);
     let open = shell.read_run(|run| run.path().map(ToOwned::to_owned));
     assert_eq!((shell.page(), open), (Page::Run, Some(path)));
 
     let mut shell = Shell::sized("resume-pick", Seed::LargeRosters, 960., 1080.);
     new_session_on_page(&mut shell, "The ferry");
-    shell.click_through(&["Play session", "Paused fights (3)"]);
+    shell.click("Play session");
+    shell.choose_menu("More actions for this session", "Paused fights (3)");
     assert_eq!(shell.page(), Page::Encounters);
     assert!(!shell.read_app(|app| app.encounters.has_run()));
 }
@@ -452,16 +472,26 @@ fn a_narrow_room_pans_and_shows_the_focused_tile() {
 fn starter_grid_layout() {
     let views = crate::gui::harness::layouts("screen-starter", Seed::Campaign, |shell| {
         let places = |shell: &mut Shell| {
-            ["Party", "Current section", "What happened", "Lookup"].map(|name| tile(shell, name))
+            let names = ["Party", "Fights and groups", "Current section"];
+            let names = names.into_iter().chain(["What happened", "Lookup"]);
+            names.map(|name| tile(shell, name)).collect::<Vec<_>>()
         };
-        planned_harbour(shell);
+        let title = "The long night at the harbour of the Burning Shrine";
+        planned_harbour(shell, title, "At the pier below the old lighthouse");
         shell.click("DM screen");
         for name in ["Prep", "Play session", "More actions for this session"] {
             shell.expect_unclipped(name);
         }
         shell.capture_layout("screen-planned");
         let before = places(shell);
+        // The Notes panel leaves the least room for the page.
+        shell.press("ctrl-j");
+        let beside = places(shell);
         shell.click("Play session");
+        assert_eq!(shell.explicit_play(), shell.selected_session());
+        assert_eq!(places(shell), beside, "play moves no tile beside a panel");
+        shell.press("ctrl-j");
+        shell.expect_unclipped("End play");
         shell.capture_layout("screen-starter");
         assert_eq!(places(shell), before, "play moves no tile");
         let party = tile(shell, "Party");

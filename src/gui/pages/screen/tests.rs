@@ -139,14 +139,14 @@ fn synced_session(shell: &mut Shell) -> (uuid::Uuid, std::path::PathBuf) {
 
 /// A session in play whose note has a long log.
 fn harbour(shell: &mut Shell) {
-    planned_harbour(shell);
+    planned_harbour(shell, "The harbour", "At the pier");
     shell.click("Play session");
 }
 
-fn planned_harbour(shell: &mut Shell) {
-    crate::gui::pages::sessions::tests::new_session_on_page(shell, "The harbour");
+fn planned_harbour(shell: &mut Shell, title: &str, scene: &str) {
+    crate::gui::pages::sessions::tests::new_session_on_page(shell, title);
     let log = "The ferryman saw the bell tower fall, but the road is clear. ".repeat(20);
-    let note = format!("## At the pier\n\nThe tide is turning.\n\n## What happened\n\n{log}\n");
+    let note = format!("## {scene}\n\nThe tide is turning.\n\n## What happened\n\n{log}\n");
     shell.update_app(|app| app.sessions.gv_note_set(&note));
 }
 

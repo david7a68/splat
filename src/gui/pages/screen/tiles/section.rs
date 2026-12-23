@@ -794,9 +794,9 @@ fn open_note(
         if let Some((session, source)) = session {
             let (found, _) = found(root, &from, &section.heading, &source, cx);
             let sessions = &mut root.app.sessions;
-            let open = sessions.gv_selected() == Some(session)
-                || sessions.gv_open_shown() == Some(session);
-            if let (true, Found::Words(range)) = (open, found) {
+            if sessions.gv_go_to_note(session)
+                && let Found::Words(range) = found
+            {
                 sessions.gv_show_in_note(range.start);
             }
             root.show_page(crate::Page::Sessions, cx);
@@ -954,8 +954,11 @@ pub(super) fn shown_session(room: &mut Room) -> Result<Uuid, View> {
     })
 }
 
-pub(super) fn open_session(room: &Room) -> Option<AnyElement> {
-    room.page_link("Open Session", crate::Page::Sessions)
+fn open_session(room: &Room) -> Option<AnyElement> {
+    let open = room.link("open-page", "Open Session", |root, _, cx| {
+        planner::show_session(root, cx);
+    });
+    (!room.arranging).then(|| open.into_any_element())
 }
 
 /// A saved path can differ in case or extension, so the link uses the file the index found.

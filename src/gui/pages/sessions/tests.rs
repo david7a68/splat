@@ -2850,11 +2850,17 @@ fn each_way_in_shows_the_session_that_waits() {
         if state == "Templates" && way == "id:nav-Session" {
             shell.click("Sessions");
         }
-        let now = match way {
-            "DM screen" => shell.update_app(|app| app.sessions.on_screen().session()),
-            _ => shell.selected_session(),
-        };
-        assert_eq!(now, shown);
+        if way == "DM screen" {
+            let name = match shown == harbor {
+                true => "Session 1: Harbor",
+                false => "Session 2: Mill",
+            };
+            let mut top = shell.texts().into_iter();
+            let words = top.any(|(words, at)| at.top() < px(32.) && words.starts_with(name));
+            assert!(words || shell.has_target(name), "the bar names {name}");
+        } else {
+            assert_eq!(shell.selected_session(), shown);
+        }
         assert_eq!(shell.has_target(resume), waits);
         let says = shell.has_text(|words| words.contains("Splat cannot find this note."));
         assert_eq!(says, gone);

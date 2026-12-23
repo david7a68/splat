@@ -95,6 +95,7 @@ impl Sessions {
         let Some(campaign) = &self.campaign else {
             return;
         };
+        self.back_in_play = false;
         let next = choice.as_ref().map(|place| place.session);
         let last = match choice {
             Some(resume) => {
@@ -337,6 +338,8 @@ impl Sessions {
         let OnScreen::Next(id) = self.on_screen() else {
             return Ok(None);
         };
+        // An open form keeps the folder unread, and a sync can change it at any time.
+        self.refresh();
         let blocked = self.play_blocked(Some(id));
         if let Some(why) = blocked.or_else(|| self.note_blocked(id)) {
             return Err(format!("The fight did not start. {why}"));
@@ -398,11 +401,20 @@ impl Sessions {
                 self.select(self.opens_with());
             }
             let words = format!("Play of “{label}” ended.");
-            let undo = move |sessions: &mut Self| sessions.play_at(&place);
+            let undo = move |sessions: &mut Self| {
+                sessions.play_at(&place)?;
+                sessions.back_in_play = true;
+                Ok(())
+            };
             self.acts.done(PLAY, words, "Resume play", undo);
             self.acts.owned_by(super::files::EACH_PAGE);
         }
         true
+    }
+
+    /// Play goes on from where it ended, whatever the DM looked at since.
+    pub fn back_in_play(&self) -> bool {
+        self.back_in_play
     }
 
     pub fn gv_explicit_play(&mut self) -> Option<Uuid> {
