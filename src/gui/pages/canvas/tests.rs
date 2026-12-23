@@ -2375,6 +2375,35 @@ fn a_canvas_is_renamed_and_removed_with_undo() {
     let original = read(&mut shell, BOARD);
     let note = read(&mut shell, MARA);
     shell.click("Card Mara Venn");
+    // Five separate releases make five steps, with one result on the canvas.
+    let mut positions = vec![original.clone()];
+    for x in 1..=5 {
+        shell.press("right");
+        assert_eq!(board(&mut shell).card("mara").unwrap().x, 16 * x);
+        positions.push(read(&mut shell, BOARD));
+    }
+    shell.expect_no_target("1 older result", "one result for this board");
+    shell.click("Undo move card");
+    assert_eq!(read(&mut shell, BOARD), positions[4]);
+    for (key, steps) in [
+        ("ctrl-z", vec![3, 2, 1, 0]),
+        ("ctrl-shift-z", vec![1, 2, 3, 4, 5]),
+    ] {
+        for step in steps {
+            shell.press(key);
+            assert_eq!(read(&mut shell, BOARD), positions[step], "{key} to {step}");
+        }
+    }
+    shell.click("Party");
+    shell.press("ctrl-z");
+    shell.expect_contains("Press again to undo.");
+    assert_eq!(read(&mut shell, BOARD), positions[5]);
+    shell.press("ctrl-z");
+    assert_eq!(read(&mut shell, BOARD), positions[4]);
+    shell.click("World");
+    shell.press("ctrl-z ctrl-z ctrl-z ctrl-z");
+    assert_eq!(read(&mut shell, BOARD), original);
+    shell.click("Card Mara Venn");
     shell.choose_menu("More actions for Low water", "Rename canvas…");
     shell.replace_in("Canvas name", "High?water/");
     shell.press("enter");
@@ -2392,6 +2421,10 @@ fn a_canvas_is_renamed_and_removed_with_undo() {
     shell.click_starting("Undo rename");
     assert_eq!(read(&mut shell, BOARD), original);
     let path = shell.campaign().path.join(BOARD);
+    shell.press("ctrl-shift-z");
+    shell.expect_unclipped("More actions for High water");
+    assert!(!path.exists() && read(&mut shell, "Canvases/High water.canvas") == original);
+    shell.press("ctrl-z");
     shell.choose_menu("More actions for Low water", "Remove canvas");
     assert!(!path.exists() && read(&mut shell, MARA) == note);
     shell.click_starting("Undo remove");
@@ -2508,6 +2541,12 @@ fn an_arrow_label_is_never_written_over_an_outside_change() {
             shell.press("enter");
             shell.expect_no_target("Resume label", "a new canvas has no labels");
             shell.click_starting("Undo create");
+            shell.press("ctrl-z");
+            shell.click("Resume label");
+            shell.press("ctrl-a ctrl-c");
+            shell.expect_clipboard("At sunrise", "the old canvas keeps its own label");
+            shell.press("escape ctrl-shift-z");
+            assert!(!shell.campaign().path.join(copy).exists());
             continue;
         }
         if reuse == "outside" {
