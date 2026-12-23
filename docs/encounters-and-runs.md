@@ -149,6 +149,14 @@ Moving the current participant takes effect after **Next turn**.
 - Right-click a participant or press Shift+F10 to open the row menu. Use
   **Mark absent** to skip their turns and **Mark present** to resume them. If it
   is their turn, the turn goes to the next participant.
+- To take a creature out of the fight, choose **Remove from fight** in the row
+  menu, or press Delete with the keyboard on the row. In a fight, use Tab to go
+  from the amount to the list. The row goes, and the Log keeps its lines. Undo
+  brings it back with its conditions and effects. If a note, a D&D Beyond
+  change or, in a fight, a number still waits for the creature, Splat says what
+  to finish first. Loot that you rolled for the creature stays in the rewards.
+  The last creature that can take a turn stays: end the fight, or mark another
+  one present.
 - Select **Conditions** to set official conditions. Select a condition's
   name on the row to open its rule. Use **Correct** for HP and initiative
   corrections, notes or sync. At zero HP, party members can record death
@@ -219,6 +227,7 @@ Dice rolls again, even when Amount still contains a number.
 | Alt+C | Mark or clear concentration on the keyboard's row |
 | Alt+S | Cast the next concentration spell of the keyboard's row that needs no roll |
 | Alt+A | Mark the keyboard's row absent or present. For a monster at 0 HP: skip or keep its turns |
+| Delete | Remove the keyboard's row from the fight, when the keyboard is in the list |
 | E | Effect |
 | I or M | Make the attack a hit or a miss. Its damage goes with it |
 | Ctrl+1 to 9 | Arm an action for one use. On a linked sheet, Tab to any attack and press Enter or Space. |

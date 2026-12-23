@@ -2609,11 +2609,22 @@ selects its row. A roll's result goes under the states when the row is 52 px or 
 **Row menu.** The button, a right-click and Shift+F10 open one menu. The key first brings the row into view. The
 menu starts with what the armed action, a question, a reroll, a defence, a due save, a number not applied or a
 counter offers for this row, each under a heading. Then `Conditions`, `Correct`, `Tag`, concentration, the row's
-turns and `Read <condition>`.
+turns, `Read <condition>` and `Remove from fight`.
 
 - **The row's turns** (`Run::turns_action`, Alt+A). `Mark absent` or `Mark present`. For a monster at 0 HP,
   `Keep its turns` or `Skip its turns`. The campaign's rule makes the first choice when the monster dies, in the
   same step as the damage. When the row that has the turn becomes absent, the turn goes on in the same step.
+- **Remove from fight** (Delete on a row of the list, in Setup and in the fight, and never in a field). The row goes
+  with its effects, and Undo brings all of it back. The Log keeps its lines, and an effect that it gave to another row
+  stays. Refuse it only for a thing that would be lost: a number, words or a sheet change that waits for the row
+  (`Run::still_waits`). The reason names the thing and what ends it: `Apply or clear 7 damage for Wolf 3 first.` The
+  fight also keeps the last row that can take a turn, whoever has the turn. A row that left acts nowhere
+  (`Run::row_of`), and its own timers stand still. In Setup a number stops nothing, because no row shows it: it goes
+  and comes with its creature. Only the row that left stops being a target, also when the turn leaves with it. A
+  number in Amount stays with the targets that are left. An armed action ends with its actor or its last target. The
+  keyboard always goes to the next row on screen, so the same keys take the next one out. When the chosen row leaves
+  and no target is left, the creature that has the turn is chosen, and in Setup the keyboard's row. A hero who comes
+  back without HP (`Add to fight`) comes back absent, so that `Correct` has a row.
 
 **Setup.** Each row has the name, `Roll` for an NPC, the initiative field, the two arrows for a tie, the place,
 `Here` and the menu on one line. The second line gives the tag, side, HP, AC, PP and states, and `Shared roll`
@@ -2625,7 +2636,7 @@ when several present rows have one roll. Keep every slot when it is empty, so no
 - Show the places only when every present row has a total. The arrows change the order of rows with one total,
   unless the campaign keeps the roster's order for ties. The ready line names who goes first and each tie of
   different rolls (`Same total: Guard 1 before Guard 3`).
-- The row menu has `Correct`, `Heal`, `Tag`, `NPC` and the three roll modes. For an NPC,
+- The row menu has `Correct`, `Heal`, `Tag`, `NPC`, the three roll modes and `Remove from fight`. For an NPC,
   `Every row of this creature` chooses `Roll initiative` or `Initiative score (11)`, and `Average HP (33)` or
   `Rolled HP (4d8 + 4)`, as one step for all rows of that stat block.
 - `Heal` opens Correct with the keyboard in the field. It is for a heal before combat, up to the maximum, as one
