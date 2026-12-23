@@ -273,6 +273,10 @@ fn a_fight_from_the_screen_takes_its_session_in_play() {
     for (at, way) in WAYS.into_iter().enumerate() {
         let name = format!("{NAME}-{at}");
         let mut shell = tonight(&name, SIZES[usize::from(way != "menu")]);
+        if way == "bar" {
+            // A line for one more fight than the evening has.
+            add_to_plan(&mut shell, &[RUN]);
+        }
         change_note_outside(&mut shell, |_, file| {
             file.replacen(
                 "## What happened\n",

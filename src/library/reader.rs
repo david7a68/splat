@@ -461,7 +461,8 @@ pub fn roster_body<'a>(
     };
     let group_side = group.and_then(|group| group["side"].as_str());
     // Each side with its lines: the creature, its AC and HP, and how many there are.
-    let mut sides: Vec<(&str, Vec<([String; 3], u64)>)> = Vec::new();
+    type Line = ([String; 3], u64);
+    let mut sides: Vec<(&str, Vec<Line>)> = Vec::new();
     for slot in roster.as_sequence()? {
         let side = slot["side"].as_str().or(group_side)?.trim();
         let changes = Overrides::parse(slot["overrides"].as_mapping().unwrap_or(&Mapping::new()));

@@ -44,8 +44,7 @@ fn play_shows_the_party_and_the_fight() {
     shell.click("id:screen-table-5:fight-view-open-fight");
     assert_eq!(shell.page(), Page::Run, "Back to fight");
     shell.click("DM screen");
-    let summary = shell.target_starting("turn of ");
-    let summary = shell.expect_unclipped(&*summary).center();
+    let summary = shell.expect_unclipped("turn of Cinder Wolf 2").center();
     assert!(fight.contains(&summary));
     shell.click_at(summary);
     assert_eq!(shell.page(), Page::Run, "the summary opens the fight");
@@ -230,9 +229,11 @@ fn a_paused_fight_resumes_from_the_screen() {
     shell.press("escape");
     shell.click("Play session");
     shell.expect_no_target("Paused fights (3)", "old fights stay in Encounters");
+    shell.resize(SIZES[0].0, SIZES[0].1);
     shell.click(menu);
     assert!(!shell.has_target(names[0].as_str()), "in the menu too");
     shell.press("escape");
+    shell.resize(SIZES[1].0, SIZES[1].1);
     let none = "No upcoming fights or groups.";
     shell.expect_tile_text("fights-and-groups", none, "the empty state");
     shell.expect_unclipped(in_table("fights-and-groups", "Open Session"));
