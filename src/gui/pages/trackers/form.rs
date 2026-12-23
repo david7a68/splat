@@ -76,7 +76,11 @@ pub(super) fn menu(
         let key = key.to_owned();
         kit::clicked(cx, move |root| {
             match root.app.edit_tracker(note, &key, delete) {
-                Err(error) => root.app.tracker_forms.acts.refuse(error),
+                Err(error) => {
+                    let acts = &mut root.app.tracker_forms.acts;
+                    acts.refuse(error);
+                    acts.offer("Open note", move |app| app.lookup.open_id(note));
+                }
                 Ok(()) if delete => focus(root, next.clone()),
                 Ok(()) => opened(root),
             }
@@ -118,6 +122,9 @@ fn close(root: &mut SplatRoot) {
 }
 
 fn save(root: &mut SplatRoot) {
+    if root.app.tracker_forms.blocked().is_some() {
+        return;
+    }
     match root.app.save_tracker() {
         Err(error) => {
             root.app.tracker_forms.error = root.app.tracker_comment().or(Some((error, None)))
@@ -197,13 +204,12 @@ pub(crate) fn dialog(
     if let Some((message, note)) = &forms.error {
         dialog = dialog.child(warning(message.clone()));
         if let Some(note) = *note {
-            let open = kit::Button::quiet("tracker-open-note", "Open note").on_click(kit::clicked(
-                cx,
-                move |root| {
+            let open = kit::Button::primary("tracker-open-note", "Open note").on_click(
+                kit::clicked(cx, move |root| {
                     close(root);
                     root.app.lookup.open_id(note);
-                },
-            ));
+                }),
+            );
             dialog = dialog.action(open);
         }
     }
@@ -212,7 +218,9 @@ pub(crate) fn dialog(
         .on_save(kit::on_act(cx, save))
         .action(kit::Button::quiet("tracker-close", "Close").on_click(kit::clicked(cx, close)))
         .action(
-            kit::Button::primary("tracker-save", "Save tracker").on_click(kit::clicked(cx, save)),
+            kit::Button::primary_when(forms.blocked().is_none(), "tracker-save", "Save tracker")
+                .blocked(forms.blocked().map(str::to_owned))
+                .on_click(kit::clicked(cx, save)),
         );
     if form.dirty() {
         dialog = dialog.action(

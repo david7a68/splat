@@ -63,6 +63,13 @@ pub struct Form {
 }
 
 impl Forms {
+    pub fn blocked(&self) -> Option<&str> {
+        match &self.error {
+            Some((why, Some(_))) => Some(why),
+            _ => None,
+        }
+    }
+
     pub fn release(&mut self) {
         *self = Self {
             acts: std::mem::take(&mut self.acts),
@@ -132,6 +139,14 @@ impl Forms {
             "Discarded the tracker draft.",
             "Undo discard tracker draft",
             move |app| {
+                if let Some((note, _)) = form.original {
+                    app.tracker_forms.acts.offer_on(
+                        format!("draft-{}", form.owner()),
+                        "Open note",
+                        move |app| app.lookup.open_id(note),
+                    );
+                    check_owner(&app.checked_rules()?, note, &form.key)?;
+                }
                 let forms = &mut app.tracker_forms;
                 if forms
                     .drafts
@@ -296,6 +311,18 @@ impl Form {
     }
 }
 
+fn check_owner(rules: &Rules, note: Uuid, key: &str) -> Result<(), String> {
+    if rules
+        .trackers
+        .iter()
+        .any(|t| t.key == key && t.note == note && t.def.is_ok())
+    {
+        Ok(())
+    } else {
+        Err(CHANGED.into())
+    }
+}
+
 fn check_removal(mut rules: Rules, key: &str) -> Result<(), String> {
     rules.trackers.retain(|t| t.key != key);
     for tracker in &rules.trackers {
@@ -432,13 +459,7 @@ impl Splat {
             validate_definition(&def, &rules)
         };
         let (note, before, after, made) = if let Some((id, original)) = &form.original {
-            if !rules
-                .trackers
-                .iter()
-                .any(|t| t.key == key && t.note == *id && t.def.is_ok())
-            {
-                return Err(CHANGED.into());
-            }
+            check_owner(&rules, *id, &key)?;
             let members = self.members(*id, &key)?;
             let Some(before) = members.piece.as_ref().filter(|p| &p.raw == original) else {
                 return Err(format!(
@@ -503,6 +524,11 @@ impl Splat {
         self.tracker_forms
             .acts
             .done(format!("{note}/{key}"), message, undo, move |app| {
+                app.tracker_forms
+                    .acts
+                    .offer_on(format!("{note}/{key}"), "Open note", move |app| {
+                        app.lookup.open_id(note)
+                    });
                 app.tracker_forms.require_no_draft(note, &key)?;
                 let members = app.members(note, &key)?;
                 members.editable()?;

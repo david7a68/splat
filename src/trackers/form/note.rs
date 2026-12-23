@@ -13,6 +13,20 @@ fn indent(line: &str) -> usize {
     line.len() - line.trim_start().len()
 }
 
+// Every # in the source must belong to a YAML key or value.
+fn hashes(value: &Value) -> usize {
+    match value {
+        Value::String(s) => s.matches('#').count(),
+        Value::Sequence(list) => list.iter().map(hashes).sum(),
+        Value::Mapping(map) => map
+            .iter()
+            .map(|(key, value)| hashes(key) + hashes(value))
+            .sum(),
+        Value::Tagged(tag) => hashes(&tag.value),
+        _ => 0,
+    }
+}
+
 fn block(lines: &[&str], key: &str) -> Option<Range<usize>> {
     let width = indent(lines.iter().find(|line| data(line))?);
     let start = lines.iter().position(|line| {
@@ -74,6 +88,7 @@ pub(super) struct Members {
     baseline: String,
     pub entry: Entry,
     fence: DataFence,
+    comments: bool,
     first: usize,
     prefix: String,
     group: Range<usize>,
@@ -118,12 +133,11 @@ impl Members {
         };
         let row =
             block(&lines[group.clone()], key).map(|r| group.start + r.start..group.start + r.end);
-        let trackers = entry
-            .fields
-            .get("splat_members")
-            .and_then(|m| m.get("trackers"))
-            .and_then(Value::as_mapping)
-            .ok_or(UNSAFE)?;
+        let members = entry.fields.get("splat_members").ok_or(UNSAFE)?;
+        let trackers = members.get("trackers").ok_or(UNSAFE)?;
+        let block = if separate { trackers } else { members };
+        let comments = fence.code.matches('#').count() != hashes(block);
+        let trackers = trackers.as_mapping().ok_or(UNSAFE)?;
         let piece = match (&row, trackers.get(key)) {
             (Some(range), Some(value)) => {
                 let keys = trackers.keys().filter_map(Value::as_str);
@@ -151,6 +165,7 @@ impl Members {
             baseline,
             entry,
             fence,
+            comments,
             first,
             prefix,
             group,
@@ -160,7 +175,7 @@ impl Members {
     }
 
     pub fn editable(&self) -> Result<(), String> {
-        if !formats::comments(&self.fence.code).is_empty() {
+        if self.comments {
             return Err(format!(
                 "{} has comments in its tracker data. Change the tracker in the note so the comments stay in place.",
                 self.entry.path

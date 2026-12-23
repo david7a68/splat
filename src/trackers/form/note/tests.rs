@@ -183,12 +183,23 @@ fn comments_leave_the_whole_block_to_the_note() {
     let edited = member.edit(food, &[("quick", Some(buttons))]).unwrap();
     open(food).write(food, Some(&edited)).unwrap();
     assert_eq!(open(food).piece.unwrap().value, edited.value);
+    assert_eq!(
+        read(),
+        format!(
+            "{start}> trackers:\n>   food:\n>     name: Rations\n>     quick:\n>     - label: Find\n>       add: 1\n>     - label: Eat\n>       add: -1\n>     goal: 10\n>   fire: {{name: Torches}}\n{end}"
+        )
+    );
     open(food).write(food, Some(&member)).unwrap();
     assert_eq!(read(), original);
-    for at in 0..=rows.len() {
+    let comments = (0..=rows.len()).map(|at| {
         let mut lines = rows.to_vec();
         lines.insert(at, ">   # Eat at camp");
-        let note = format!("{start}{}\n{end}", lines.join("\n"));
+        format!("{start}{}\n{end}", lines.join("\n"))
+    });
+    for note in comments.chain([
+        original.replace("name: Rations", "name: \"Rations\"# Eat at camp"),
+        original.replace("Torches}", "Torches}# Burn at night"),
+    ]) {
         for (key, replacement) in [
             (food, None),
             (food, Some(&edited)),
@@ -202,7 +213,7 @@ fn comments_leave_the_whole_block_to_the_note() {
         }
         assert!(open("new").insert("new", &member.value).unwrap().is_err());
         assert_eq!(read(), note);
-        let gone = note.replace(">   fire: {name: Torches}\n", "");
+        let gone = note.replace(">   fire: {name: Torches}", ">   ");
         fs::write(&file, &gone).unwrap();
         let fire = Piece::new("fire", mapping([("name", "Torches".into())]), ">   ").unwrap();
         assert!(open("fire").write("fire", Some(&fire)).is_err());

@@ -1576,7 +1576,8 @@ reminder. Use a campaign house rule note in play, or make one and put it in play
 menu with `Edit tracker…`, `Open note` and `Delete tracker`. Keep advanced rules in the note. Show unfinished
 drafts above the trackers. A draft blocks Delete and Undo for its own note and tracker key.
 If the tracker data block has a YAML comment, leave the whole block alone on create, edit, delete
-and Undo. Name the file and offer `Open note` as soon as the form opens.
+and Undo. Name the file, block `Save tracker` and make `Open note` the main action as soon as
+the form opens. Offer the same link when Delete or Undo cannot change the block.
 With notes but none in play, also offer `Campaign → Rules and runs`.
 When `Campaign.md` or `Trackers.md` cannot be read, name the file, show no tracker and offer `Try again` and
 `Show file` for the second.

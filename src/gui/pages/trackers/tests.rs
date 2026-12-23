@@ -348,9 +348,15 @@ fn change_a_tracker() {
         shell.press("escape");
         shell.click(undo);
         shell.expect_contains("Finish or discard the tracker draft first.");
+        shell.expect_unclipped("Open note");
         assert_eq!(fs::read_to_string(&note).unwrap(), original);
         shell.click("Draft · Patrols");
         shell.click("Discard draft");
+        if name == "Suspicion" {
+            shell.click_through(&["1 older result", undo, "Undo discard tracker draft"]);
+            shell.expect_contains("The house rules changed.");
+            shell.expect_no_target("Draft · Patrols", "the tracker no longer exists");
+        }
     }
     let mut shell = Shell::new("tracker-changes", Seed::Campaign);
     crate::gui::pages::encounters::tests::ready(&mut shell);
@@ -375,7 +381,12 @@ fn change_a_tracker() {
     fs::write(&note, &commented).unwrap();
     shell.choose_menu("More actions for Suspicion", "Edit tracker…");
     shell.expect_contains("House rules.md has comments");
-    shell.press("escape");
+    shell.click("id:tracker-open-note");
+    assert_eq!(shell.lookup_entry_name().as_deref(), Some("House rules"));
+    shell.press("ctrl-t");
+    shell.choose_menu("More actions for Suspicion", "Delete tracker");
+    shell.expect_contains("House rules.md has comments");
+    shell.expect_unclipped("Open note");
     shell.click("New tracker");
     shell.expect_contains("House rules.md has comments");
     shell.type_text("Rations");
