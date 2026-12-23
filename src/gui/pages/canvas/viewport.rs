@@ -48,8 +48,8 @@ enum Hand {
 
 /// Only direct navigation may move the view: a pan, zoom, an explicit jump
 /// or opening the selected card on the other page.
-/// Placing a new card needs a jump only if none of it is on screen. Selection,
-/// focus, editing and writes (including Undo) never ask to scroll.
+/// Finishing text returns to its card. Placing a note needs a jump only if
+/// none of it is on screen. Selection and Undo never ask to scroll.
 #[derive(Clone)]
 enum Reveal {
     Jump(String),
@@ -99,15 +99,16 @@ impl Pull {
     }
 
     fn search(&self, root: &mut SplatRoot, at: Option<(i32, i32)>) {
+        let shifted = root
+            .pages
+            .canvas
+            .proposal()
+            .map(|(_, by)| by)
+            .unwrap_or_default();
         root.pages.canvas.select(Some(self.source.id.clone()));
         let site = match at {
             Some(at) => Site { at, pan: None },
-            None => root
-                .pages
-                .canvas
-                .tab_mut()
-                .unwrap()
-                .suggest(Point::default()),
+            None => root.pages.canvas.tab_mut().unwrap().suggest(shifted),
         };
         super::search(
             root,
@@ -449,7 +450,7 @@ key_table::actions! {
 pub(crate) fn key_section() -> key_table::Section {
     let place = "the card title has the keyboard";
     key_table::Section::in_mode("On a canvas card", place, CARD_KEYS).note(
-        "Enter edits the note, opens a short card in World or reconnects a missing note. Tab into long text to scroll it. On an arrow, Space selects, Enter edits the label and Delete removes the selected arrow. Escape returns to the title or cancels a move. Shift+click or Shift+drag on empty space selects several cards. Ctrl+A selects all note cards. Drag empty space to pan. Ctrl+wheel or pinch to zoom. Ctrl++ and Ctrl+− zoom. Ctrl+0 restores 100%. Shift+1 fits the board.",
+        "Enter edits the note, opens a short card in World or reconnects a missing note. Tab into long text to scroll it. On an arrow, Space selects, Enter edits the label and Delete removes the selected arrow. Escape returns to the title or cancels a move. Shift+click or Shift+drag on empty space selects several cards. Ctrl+A selects note and text cards. T adds text. Ctrl+V pastes a text card. Shift+F10 on the board opens Add text and Add note here. Drag empty space to pan. Ctrl+wheel or pinch to zoom. Ctrl++ and Ctrl+− zoom. Ctrl+0 restores 100%. Shift+1 fits the board.",
     )
 }
 
@@ -511,7 +512,7 @@ fn card_key_down(
     if !matches!(action, CardKey::Neighbour)
         && !super::board(root)
             .and_then(|board| board.card(id))
-            .is_some_and(Card::note)
+            .is_some_and(Card::editable)
     {
         return false;
     }
@@ -634,6 +635,7 @@ fn card_click(
     cx: &Context<SplatRoot>,
 ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
     let click = drawn.card.id.clone();
+    let text = matches!(drawn.card.content, Content::Text(_));
     let open_note = super::Subject::current(root, &click).filter(|_| drawn.compact);
     cx.listener(move |root, event: &gpui::ClickEvent, window, cx| {
         let enter = matches!(event, gpui::ClickEvent::Keyboard(key)
@@ -644,6 +646,8 @@ fn card_click(
             toggle(root, &click);
         } else if !enter && event.click_count() < 2 {
             root.pages.canvas.select(Some(click.clone()));
+        } else if text {
+            root.pages.canvas.open_text(&click);
         } else if let Some(owner) = &open_note {
             owner.open(root, window, cx);
         } else if super::resolved(root, &click).is_some() {
@@ -950,9 +954,19 @@ fn with_menu(
     let open = kit::menu::is_open(&menu, window, cx).then(|| {
         let at = root.pages.canvas.viewport().menu_at;
         let revision = layout.revision;
-        let actions = note_actions(root, drawn, revision, cx)
-            .into_iter()
-            .map(|(item, _)| item);
+        let actions = if drawn.card.note() {
+            note_actions(root, drawn, revision, cx)
+                .into_iter()
+                .map(|(item, _)| item)
+                .collect()
+        } else {
+            let card = id.clone();
+            vec![
+                kit::MenuItem::new("Edit text").on_click(seen(cx, revision, move |root| {
+                    root.pages.canvas.open_text(&card)
+                })),
+            ]
+        };
         let scroll = &root.pages.canvas.tab().unwrap().view.scroll;
         let view = Bounds::new(Point::default() - scroll.offset(), layout.room);
         let r = layout.rect(drawn.card);
@@ -979,7 +993,7 @@ fn with_menu(
                 }
                 pull.search(root, None);
             }));
-        let actions = actions.chain([linked]);
+        let actions = actions.into_iter().chain([linked]);
         let mut seen = std::collections::HashMap::new();
         let arrows = super::board(root)
             .into_iter()
@@ -1093,8 +1107,8 @@ fn imported(
         id: id.clone(),
     };
     let frame = frame.on_key_down(card_keys(key, cx));
-    let handle = named("import", id);
-    let focus = if choosing {
+    let handle = named(if card.editable() { "header" } else { "import" }, id);
+    let focus = if choosing || card.editable() {
         kit::focus::own_stop(&handle, window, cx)
     } else {
         kit::focus::own_handle(&handle, window, cx)
@@ -1171,7 +1185,16 @@ fn render_card(
         frame = frame.occlude();
     }
     let shown = || kit::reveal::reveal(kit::reveal::Align::Least);
+    if card.editable() && !connecting {
+        frame = with_menu(root, frame, &drawn, layout, rect.origin, window, cx);
+        if !drawn.editing {
+            frame = draggable(frame, card, layout, cx);
+        }
+    }
     if !card.note() {
+        if card.editable() && !connecting {
+            frame = frame.on_click(card_click(root, &drawn, None, cx));
+        }
         return imported(
             root,
             frame.children(reveal.then(shown)),
@@ -1190,12 +1213,6 @@ fn render_card(
     if drawn.compact && drawn.editing {
         super::cancel(root);
         drawn.editing = false;
-    }
-    if !connecting {
-        frame = with_menu(root, frame, &drawn, layout, rect.origin, window, cx);
-        if !drawn.editing {
-            frame = draggable(frame, card, layout, cx);
-        }
     }
     if drawn.chosen {
         let group = kit::focus::own_handle(&named("card", id), window, cx);
@@ -1271,7 +1288,11 @@ fn render_card(
     frame.into_any_element()
 }
 
+const ADD_MENU: &str = "canvas-add-here";
+
 fn background(
+    root: &SplatRoot,
+    window: &Window,
     hand: Rc<Cell<Option<Hand>>>,
     layout: Rc<geometry::Layout>,
     lines: Rc<Vec<arrows::Line>>,
@@ -1284,6 +1305,33 @@ fn background(
         }
         arrows::hit(&lines, root.pages.canvas.viewport().point(at)).map(|i| lines[i].index())
     };
+    let menu = kit::menu::is_open(&ADD_MENU.into(), window, cx).then(|| {
+        let at = root.pages.canvas.tab().unwrap().view.menu_at;
+        let location = layout.position(at);
+        let text =
+            kit::MenuItem::new("Add text").on_click(cx.listener(move |root, _, window, cx| {
+                root.pages.canvas.add_text(
+                    Site {
+                        at: location,
+                        pan: None,
+                    },
+                    String::new(),
+                    window,
+                );
+                cx.notify();
+            }));
+        let note = kit::MenuItem::new("Add note here…").on_click(seen(cx, revision, move |root| {
+            let site = Site {
+                at: location,
+                pan: None,
+            };
+            super::search(root, Placement::Add { site, from: None });
+        }));
+        kit::LayerMenu::new(ADD_MENU.into())
+            .item(text)
+            .item(note)
+            .at(at)
+    });
     let right = on_line.clone();
     let context = cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
         if let Some(index) = right(root, event.position) {
@@ -1295,6 +1343,11 @@ fn background(
                 window,
                 cx,
             );
+        } else if matches!(root.pages.canvas.mode, Mode::Browse) {
+            let state = root.pages.canvas.viewport();
+            state.menu_at = state.point(event.position);
+            kit::menu::open_popup(ADD_MENU, window, cx);
+            cx.stop_propagation();
         }
     });
     let press_line = on_line.clone();
@@ -1317,7 +1370,10 @@ fn background(
                 Hand::Pan(event.position)
             },
         ));
-        if matches!(root.pages.canvas.mode, Mode::Form(_) | Mode::Label) {
+        if matches!(
+            root.pages.canvas.mode,
+            Mode::Form(_) | Mode::Label | Mode::Text(_)
+        ) {
             super::cancel(root);
             cx.notify();
         }
@@ -1346,7 +1402,11 @@ fn background(
                 _ => None,
             };
             let site = Site { at: layout.position(point), pan: None };
-            super::search(root, Placement::Add { site, from });
+            if state.adding() {
+                super::search(root, Placement::Add { site, from });
+            } else {
+                state.add_text(site, String::new(), window);
+            }
             cx.notify();
         } else if matches!(state.mode, Mode::Browse) {
             state.select(None);
@@ -1383,6 +1443,7 @@ fn background(
     });
     div()
         .id("canvas-background")
+        .children(menu)
         .on_mouse_down(MouseButton::Right, context)
         .absolute()
         .inset_0()
@@ -1556,13 +1617,13 @@ pub(super) fn render(
         }
     }
     let board = super::board(root).unwrap();
-    let empty = board.cards().is_empty() && !matches!(root.pages.canvas.mode, Mode::Search(..));
+    let empty = board.cards().is_empty() && matches!(root.pages.canvas.mode, Mode::Browse);
     let state = root.pages.canvas.viewport();
     if room.width == Pixels::ZERO {
         state.reveal = request.clone();
     }
     let mut arrows = Some(arrows::paint(lines.clone(), source.is_some()));
-    let start = "Double-click here or choose Add note to start.";
+    let start = "Double-click to add text or choose Add note.";
     let selection = match hand.get() {
         Some(Hand::Box(start)) => {
             let rect = state.box_at(start, window.mouse_position());
@@ -1589,7 +1650,7 @@ pub(super) fn render(
         .bottom(-view.origin.y.ceil())
         .min_w(layout.extent.width)
         .min_h(layout.extent.height)
-        .child(background(hand, layout.clone(), lines, cx))
+        .child(background(root, window, hand, layout.clone(), lines, cx))
         .children(empty.then(|| {
             kit::v_flex()
                 .absolute()
@@ -1608,6 +1669,9 @@ pub(super) fn render(
             plane = plane.children(arrows.take());
         }
         for card in cards.iter().filter(|c| is_group(c) == groups) {
+            if matches!(&root.pages.canvas.mode,Mode::Text(v) if v.card.id==card.id) {
+                continue;
+            }
             let reveal = reveal == Some(&card.id);
             plane = plane
                 .child(render_card(root, card, &layout, reveal, window, cx))
@@ -1713,6 +1777,44 @@ pub(super) fn render(
         .on_key_down(
             cx.listener(move |root, event: &gpui::KeyDownEvent, window, cx| {
                 let key = &event.keystroke;
+                if !event.is_held
+                    && !kit::field::typing(window)
+                    && !root.modal_open(window, cx)
+                    && !cx.has_active_drag()
+                    && matches!(root.pages.canvas.mode, Mode::Browse)
+                    && root.pages.canvas.editor().is_none()
+                {
+                    let menu = board_focus.is_focused(window)
+                        && matches!(card_key(event, cx), Some(CardKey::Menu));
+                    let paste = key.key == "v"
+                        && (key.modifiers.control || key.modifiers.secondary(cx))
+                        && !key.modifiers.shift
+                        && !key.modifiers.alt;
+                    if menu || paste || key.key == "t" && !key.modifiers.modified() {
+                        if menu {
+                            let state = root.pages.canvas.viewport();
+                            state.menu_at = state.point(state.scroll.bounds().center());
+                            kit::menu::open_popup(ADD_MENU, window, cx);
+                        } else {
+                            let words = if paste {
+                                cx.read_from_clipboard()
+                                    .and_then(|i| i.text())
+                                    .filter(|s| !s.is_empty())
+                            } else {
+                                Some(String::new())
+                            };
+                            if let Some(words) = words
+                                && let Some(tab) = root.pages.canvas.tab_mut()
+                            {
+                                let site = tab.suggest(Default::default());
+                                root.pages.canvas.add_text(site, words, window);
+                            }
+                        }
+                        cx.stop_propagation();
+                        cx.notify();
+                        return;
+                    }
+                }
                 if key.key == "a"
                     && (key.modifiers.control || key.modifiers.secondary(cx))
                     && !key.modifiers.shift
@@ -1772,6 +1874,40 @@ fn floating(
         let raised = raised.left(rect.left()).top(rect.top());
         raised.w(rect.size.width).occlude().p(S)
     };
+    if let Some((at, editor)) = super::text::editor(root, window, cx)
+        && let Mode::Text(v) = &root.pages.canvas.mode
+    {
+        let mut room = view;
+        room.size.height -= Density::Read.control() + XS;
+        let (rect, _) = layout.overlay(room, Some(at), v.size);
+        let done = kit::Button::secondary("canvas-text-done", "Done")
+            .density(Density::Read)
+            .on_click(kit::clicked(cx, super::cancel));
+        let left = rect.left().min(view.size.width - S - done.width(window));
+        let field = kit::menu::raised()
+            .absolute()
+            .occlude()
+            .left(rect.left())
+            .top(rect.top())
+            .w(rect.size.width)
+            .h(rect.size.height)
+            .border(theme::FOCUS_WIDTH)
+            .border_color(colors().accent)
+            .child(editor);
+        let actions = kit::button::flush_line([done])
+            .absolute()
+            .occlude()
+            .left(left)
+            .top(rect.bottom() + XS);
+        return Some(
+            div()
+                .absolute()
+                .inset_0()
+                .child(field)
+                .child(actions)
+                .into_any_element(),
+        );
+    }
     if let Mode::Search(placement) = &root.pages.canvas.mode {
         let position = match placement {
             Placement::Add { site, .. } => Some(site.at),

@@ -527,7 +527,7 @@ pub(super) fn bare_line(words: &str, at: usize) -> bool {
 
 /// Puts `text` after `lead` in place of whole `lines`, with the caret before it. A blank line parts
 /// it from the words above and below, which would take it in.
-fn plain_lines(words: &str, lines: Range<usize>, lead: &str, text: &str) -> Rewrite {
+pub(super) fn plain_lines(words: &str, lines: Range<usize>, lead: &str, text: &str) -> Rewrite {
     let blank = lead.trim_end();
     let (mut lead, mut trail) = (lead.to_owned(), String::new());
     if lines.start > 0 && !bare_line(words, lines.start - 1) {

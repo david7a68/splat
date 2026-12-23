@@ -295,7 +295,7 @@ fn tab_hidden(root: &mut SplatRoot, key: &TabKey) {
     root.app.trackers.tiles_hidden(&gone);
     root.app.rests.end_asks(|asked| match asked {
         AskedIn::Tile { grid, tile } => gone(grid, tile),
-        AskedIn::Plan(_) => false,
+        AskedIn::Plan(_) | AskedIn::Party => false,
     });
 }
 

@@ -1558,6 +1558,17 @@ fn a_part_of_a_note_keeps_the_rest() {
     );
     bench.press("ctrl-z");
     bench.expect_words(words);
+    // The line under a table that ends the part is in the part.
+    let table = "## Open\n\n| Post |\n| --- |\n| East |";
+    bench.load(&format!("{table}\n## Loot"));
+    bench.select(0..0, false);
+    let east = bench.cell_at("East");
+    bench.click_at(east);
+    bench.press("enter enter");
+    bench.type_text("Gold.");
+    bench.expect_words(&format!("{table}\n\nGold.\n\n## Loot"));
+    let gold = bench.of("Gold.");
+    assert!(place(&bench, &bench.note, gold).is_some() && !bench.painted("Loot"));
     // A block that Splat writes is one line with its name; the keys go over it.
     let mut bench = Bench::new("note-managed");
     let data = "Lead.\n\n> [!note]- Splat data\n> hp: 3\n\nLast.";
@@ -1930,7 +1941,14 @@ fn the_link_picker() {
     for (before, typed, keys, after) in [
         ("Met ‸", "[[cinder wolf", "enter", "Met [[Cinder Wolf]]‸"),
         ("Met ‸", "[[dust", "enter", "Met [[Dust]]‸"),
-        ("Met ‸", "[[bran", "enter", "Met [[bran‸"),
+        ("Met ‸", "[[bran", "enter", "Met [[Folk/Bran|Bran]]‸"),
+        // The first row is active before a letter is typed: the link nearest before the caret.
+        (
+            "By [[Dust]] and [[Verori]] ‸, not [[Dust Hollow]]",
+            "[[",
+            "enter",
+            "By [[Dust]] and [[Verori]] [[Verori]]‸, not [[Dust Hollow]]",
+        ),
         (
             "Met ‸",
             "[[dust#road|the trail",
@@ -1974,23 +1992,19 @@ fn the_link_picker() {
             bench.expect(&typed);
         }
     }
+    bench.set("By [[Dust]] and [[Verori]] ‸, not [[Dust Hollow]]");
+    bench.type_text("[[");
+    bench.capture("note-editor__16-notes-of-tonight__1200x800");
     // Two notes of one name say their folders, and the arrows choose.
     bench.set("Met ‸");
     bench.type_text("[[bran");
     bench.capture("note-editor__05-link-picker__1200x800");
     let names = kit::probe::names();
-    for folder in ["Folk/Bran.md", "Places/Bran.md"] {
-        assert!(
-            names.iter().any(|name| name.ends_with(folder)),
-            "{folder} in {names:?}"
-        );
+    for row in ["Bran · Folk", "Bran · Places"] {
+        assert!(names.iter().any(|name| name == row), "{row} in {names:?}");
     }
-    bench.press("down down enter");
-    let words = bench.words();
-    assert!(
-        ["Met [[Folk/Bran|Bran]]", "Met [[Places/Bran|Bran]]"].contains(&&*words),
-        "{words}"
-    );
+    bench.press("down enter");
+    bench.expect("Met [[Places/Bran|Bran]]‸");
     // Ctrl+K, or `[[` typed over words: the selected words are the link's label. Over a link,
     // Ctrl+K changes the target only.
     for (before, search, after) in [
@@ -2332,14 +2346,63 @@ fn tables_by_the_keys() {
         ),
         (
             table,
+            "tab",
+            "| Post | Watch |\n| --- | --- |\n| East | Late |\n| ‸ |  |",
+        ),
+        (
+            table,
             "enter",
-            "| Post | Watch |\n| --- | --- |\n| East | L‸ate |",
+            "| Post | Watch |\n| --- | --- |\n| East | Late |\n|  | ‸ |",
+        ),
+        ("| Po‸st |\n| --- |", "enter", "| Post |\n| --- |\n| ‸ |"),
+        (
+            "> | Post |\n> | --- |\n> | La‸te |",
+            "enter",
+            "> | Post |\n> | --- |\n> | Late |\n> | ‸ |",
         ),
     ]);
+    // A short row in the middle ends at its last cell.
+    bench.set("‸Dusk\n\n| A | B |\n| --- | --- |\n| C |\n| D | E |");
+    let short = bench.cell_at("C");
+    bench.click_at(short);
+    bench.press("tab");
+    assert_eq!(bench.cell(), Some((2, 0)));
+    // Up, Down and Enter stop at the last cell of the short row.
+    for (from, key) in [("B", "down"), ("B", "enter"), ("E", "up")] {
+        let from = bench.cell_at(from);
+        bench.click_at(from);
+        bench.press(key);
+        assert_eq!(bench.cell(), Some((1, 0)), "{key}");
+    }
+    // Enter in an empty last row ends the table: the next words are a paragraph under it, in the
+    // same quote or item.
+    let plain = table.replace('‸', "");
+    let [quote, item] = ["> ", "  "].map(|lead| plain.replace('\n', &format!("\n{lead}")));
+    for (above, below, typed) in [
+        (plain.clone(), "", "\n\nGold."),
+        (plain.clone(), "\n", "\n\nGold.\n"),
+        (plain.clone(), "\n\nAt dawn", "\n\nGold.\n\nAt dawn"),
+        (plain.clone(), "\n# Dawn", "\n\nGold.\n\n# Dawn"),
+        (format!("> {quote}"), "", "\n>\n> Gold."),
+        (format!("- Elm\n\n  {item}"), "", "\n\n  Gold."),
+    ] {
+        let words = format!("Dusk\n\n{above}{below}");
+        let after = format!("Dusk\n\n{above}{typed}");
+        bench.set(&format!("‸{words}"));
+        let late = bench.cell_at("Late");
+        bench.click_at(late);
+        bench.press("enter enter");
+        bench.type_text("Gold.");
+        bench.expect_words(&after);
+        bench.press("ctrl-z ctrl-z");
+        assert_eq!(bench.cell(), Some((2, 1)), "one step gives the row back");
+        bench.press("ctrl-y");
+        bench.type_text("Gold.");
+        bench.expect_words(&after);
+        bench.press("ctrl-z ctrl-z ctrl-z");
+        bench.expect_words(&words);
+    }
     // What cannot be done says why.
-    bench.set(table);
-    bench.press("enter");
-    assert!(bench.shows_text("Ctrl+Alt+Down adds a row."));
     bench.set("‸Before\n\n| Post | Watch |\n| --- | --- |\n| East |");
     let post = bench.cell_at("Post");
     bench.click_at(post);
@@ -2410,6 +2473,23 @@ fn tables_by_the_mouse() {
     bench.press("ctrl-b");
     bench.expect_words(&words.replace("gate | Bell", "**gate** | Bell"));
     bench.press("ctrl-z");
+    // A right click opens its cell, and the one menu there has the clipboard too.
+    let first = bench.text_bounds(|drawn| drawn == "First");
+    let first = first.expect("the first cell");
+    let first = point(first.left() + px(12.), first.center().y);
+    let right = pointer::click(first, MouseButton::Right, Modifiers::default(), 1);
+    bench.pointer_batch(right.into());
+    assert_eq!(bench.cell(), Some((1, 0)));
+    let (word, caret) = (bench.of("First"), bench.selection().start);
+    assert!(word < caret && caret < word + "First".len());
+    bench.expect_unclipped("Delete row");
+    bench.update(|_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string("Gold".into())));
+    bench.click("Paste");
+    let (before, after) = words.split_at(caret);
+    bench.expect_words(&format!("{before}Gold{after}"));
+    assert_eq!(bench.cell(), Some((1, 0)));
+    bench.press("ctrl-z");
+    bench.expect_words(words);
     // The menu of a cell: each act is one step.
     for (action, gone, stays) in [
         ("Delete row", "First", "Second"),

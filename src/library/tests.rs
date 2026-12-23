@@ -1629,3 +1629,57 @@ fn the_index_finds_what_a_read_of_every_note_finds() {
     }
     assert!(lines.contains("Ability Modifier · Rule · D20 Tests › Ability Checks"));
 }
+
+#[test]
+fn a_row_names_the_end_of_its_folder_that_no_other_file_has() {
+    let campaign = Campaign::local(Uuid::new_v4(), "Marches", "/marches");
+    let cases: [&[(&str, &str)]; 6] = [
+        &[
+            ("Reach/East/Ada.md", "East/"),
+            ("Reach/West/Ada.md", "West/"),
+        ],
+        &[
+            ("Far/North/Old/Ada.md", "…/North/Old/"),
+            ("Far/South/Old/Ada.md", "…/South/Old/"),
+        ],
+        &[
+            ("East/Ada.md", "East/"),
+            ("Reach/East/Ada.md", "Reach/East/"),
+        ],
+        &[("Ada.md", "Main folder/"), ("Reach/Ada.md", "Reach/")],
+        &[
+            ("Reach/Ada.md", "Reach/Ada.md"),
+            ("Reach/Ada 2.md", "Ada 2.md"),
+            ("West/Ada.md", "West/"),
+        ],
+        &[("Reach/Ada.md", "")],
+    ];
+    for case in cases {
+        let note = |(path, _): &(&str, &str)| {
+            Note::read(Owner::Campaign(campaign.clone()), path, rule("Ada"))
+        };
+        let mut loaded = Loaded::fixture(case.iter().map(note).collect());
+        let folder = |loaded: &Loaded, at| {
+            let place = (Scope::Uses, Section::Rules);
+            let line = loaded.row_line(at, (place, None), None);
+            line.folder.unwrap_or_default()
+        };
+        for (at, (path, end)) in case.iter().enumerate() {
+            assert_eq!(folder(&loaded, at), *end, "{path}");
+        }
+        // A new file changes the ends once. The next draws compare no notes.
+        let compared = || view::entry_work_done()[view::EntryWork::Compare as usize];
+        let before = compared();
+        assert!(before > 0);
+        assert_eq!(folder(&loaded, 0), case[0].1);
+        assert_eq!(compared(), before);
+        let path = format!("Second/{}", case[0].0);
+        let second = loaded.push(note(&(&path, "")));
+        let end = folder(&loaded, second);
+        assert!(
+            end.starts_with("Second/") || end.starts_with("…/Second/"),
+            "{end}"
+        );
+        assert_ne!(folder(&loaded, 0), end);
+    }
+}
