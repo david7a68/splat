@@ -149,7 +149,9 @@ pub(super) fn changed_name(overrides: &Mapping) -> Option<&str> {
 }
 
 pub(super) fn link_name(link: &str) -> Option<String> {
-    let name = crate::sessions::plain_links(link).trim().to_owned();
+    let name = crate::sessions::plain_links(list_formats::package_label(link).unwrap_or(link))
+        .trim()
+        .to_owned();
     (!name.is_empty() && Uuid::parse_str(&name).is_err() && !content::resource_key(&name))
         .then_some(name)
 }
@@ -536,7 +538,24 @@ impl<M: Kind> Doc<M> {
 
     pub(super) fn is_saved(&mut self, text: String) {
         self.source.clone_from(&text);
-        self.parsed.take();
+        // Resolving a creature can change its path. Keep the written reference
+        // on its row, without replacing editor keys or half-typed fields.
+        let parsed = Entry::parse(&self.path, &text);
+        let rows = if M::WHAT == "group" {
+            "members"
+        } else {
+            "roster"
+        };
+        if let Ok(entry) = &parsed
+            && let Some(written) = entry.fields[M::FIELD][rows].as_sequence()
+        {
+            for (row, file) in self.now.rows.iter_mut().zip(written) {
+                if let Ok(creature) = serde_yaml_ng::from_value(file["creature"].clone()) {
+                    row.creature = creature;
+                }
+            }
+        }
+        self.parsed = OnceCell::from(parsed);
         self.baseline = Some(text);
         self.saved = self.now.clone();
         self.saved_notes = self.notes.as_str().to_owned();
