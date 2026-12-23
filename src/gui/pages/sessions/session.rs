@@ -182,7 +182,7 @@ pub(super) fn render(
         .child(draft)
         .note_column();
     let body = body.child(draft);
-    let scope = kit::UndoScope::new("session");
+    let scope = super::page_scope();
     let footer = messages(root, &scope, cx);
     let pane = kit::Pane::editor("session", &scope, top.pb(S), body).messages(footer);
     (pane.into_any_element(), columns)
@@ -238,11 +238,8 @@ fn messages(
         )
     });
     let plan = sessions.agenda_open();
-    let mut rows = Vec::new();
-    if !plan || sessions.gv_editing_group_here(group_open) {
-        rows = super::acts(root, "session-acts", scope, cx);
-    }
-    rows.extend(elsewhere.map(IntoElement::into_any_element));
+    let elsewhere = elsewhere.map(IntoElement::into_any_element);
+    let mut rows = Vec::from_iter(elsewhere);
     let act = root.app.sessions.event_act.filter(|_| !plan);
     rows.extend(timeline::acts(
         "session-timeline-acts",
@@ -601,13 +598,11 @@ fn gone(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         .gap(L)
         .flex_1()
         .children(name.map(|name| kit::text(Type::Title, c.text, name)))
-        .children(status);
+        .children(status)
+        .children(super::planner::resume_message(root, cx));
     let has_draft = root.app.sessions.gv_has_draft();
     let editor = has_draft.then(|| super::note::render(root, NoteView::Page, window, cx).0);
-    let scope = kit::UndoScope::new("session-gone");
-    let footer = super::acts(root, "session-gone-acts", &scope, cx);
     let header = kit::h_flex().min_h(Density::Scan.control()).child(title);
     let body = div().size_full().children(editor);
-    let pane = kit::Pane::editor("session-gone", &scope, header, body);
-    pane.messages(footer).into_any_element()
+    kit::Pane::editor("session-gone", &super::page_scope(), header, body).into_any_element()
 }

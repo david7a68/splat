@@ -729,7 +729,12 @@ fn follow_section(
 fn resume(root: &mut SplatRoot, offer: &Resume, cx: &mut Context<SplatRoot>) {
     cx.notify();
     let sessions = &mut root.app.sessions;
-    if !sessions.resume_play(offer) {
+    if let Err(why) = sessions.resume_play(offer) {
+        sessions.acts.refuse(why);
+        // The Session page and the Notes panel show the reason.
+        if !sessions.notes_open {
+            root.show_page(crate::Page::Sessions, cx);
+        }
         return;
     }
     let state = &mut root.pages.sessions.planner;
@@ -801,6 +806,18 @@ pub(crate) fn resume_offer(
         blocked,
         buttons.map(|button| button.density(density)),
     ))
+}
+
+/// The offer in a place that would show the note.
+pub(super) fn resume_message(
+    root: &mut SplatRoot,
+    cx: &mut Context<SplatRoot>,
+) -> Option<kit::Message> {
+    let (words, blocked, buttons) = resume_offer(root, false, cx)?;
+    let words = [Some(&*words), blocked].into_iter().flatten();
+    let words = words.collect::<Vec<_>>().join(" ");
+    let message = kit::Message::new(kit::Tone::Info, words);
+    Some(buttons.into_iter().fold(message, kit::Message::action))
 }
 
 fn resume_prompt(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {

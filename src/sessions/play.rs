@@ -2,6 +2,8 @@
 //! A saved place never starts play. Only the DM can accept it.
 use super::{Book, EventTarget, FolderFault, Sessions};
 use serde::{Deserialize, Serialize};
+use splat_content_ui::note_draft::Refused;
+use splat_content_ui::note_template::Date;
 use uuid::Uuid;
 
 /// The form in the UI state.
@@ -54,7 +56,7 @@ pub struct Section {
 }
 
 impl Sessions {
-    fn place(&self) -> Option<&Resume> {
+    pub(super) fn place(&self) -> Option<&Resume> {
         let place = self.places.get(&self.campaign.as_ref()?.id)?;
         Some(&place.resume)
     }
@@ -191,6 +193,14 @@ impl Sessions {
         self.place().filter(|_| self.explicit_play().is_none())
     }
 
+    /// The session that the pages show until the DM opens one. Play that waits comes first, also
+    /// when its file is gone.
+    pub(super) fn opens_with(&self) -> Option<Uuid> {
+        let waits = self.resume_offer().map(|place| place.session);
+        let first = || self.notes.first().map(|note| note.id);
+        waits.or_else(|| self.current()).or_else(first)
+    }
+
     pub fn keep_section(&mut self, session: Uuid, section: Section) {
         if self.explicit_play() == Some(session)
             && let Some(campaign) = &self.campaign
@@ -210,15 +220,20 @@ impl Sessions {
             return Some(Stage::Played);
         }
         let at = self.place_of(id).filter(|_| written.is_some())?;
-        let to_come = crate::hermetic::today() <= self.notes[at].date;
-        (at == 0 || to_come).then_some(Stage::Planned)
+        (at == 0 || self.past_date(at) == Some(false)).then_some(Stage::Planned)
+    }
+
+    /// `None`: the note has no date that Splat can read.
+    fn past_date(&self, at: usize) -> Option<bool> {
+        let date = &self.notes[at].date;
+        Date::parse(date).map(|_| *date < crate::hermetic::today())
     }
 
     /// The date of a session that was played, when it is not in play and the date is past.
     pub fn played_on(&self, id: Uuid, book: &Book) -> Option<&str> {
-        let date = &self.notes[self.place_of(id)?].date;
-        let past = *date < crate::hermetic::today();
-        (past && self.stage(id, book) == Some(Stage::Played)).then_some(date)
+        let at = self.place_of(id)?;
+        let asks = self.past_date(at) == Some(true) && self.stage(id, book) == Some(Stage::Played);
+        asks.then_some(&self.notes[at].date)
     }
 
     pub fn play_question(&self, id: Uuid, book: &Book) -> Option<PlayQuestion> {
@@ -248,11 +263,11 @@ impl Sessions {
         .then_some("Splat cannot read this note. Check the Session page.")
     }
 
-    pub fn resume_play(&mut self, offer: &Resume) -> bool {
+    /// Why play did not go on, for the page to say.
+    pub fn resume_play(&mut self, offer: &Resume) -> Result<(), String> {
         if self.resume_offer() != Some(offer) {
-            return false;
+            return Err("This play ended or moved to another session.".to_owned());
         }
-        let id = offer.session;
         if self.form.is_some() {
             self.refresh();
         } else {
@@ -260,21 +275,29 @@ impl Sessions {
         }
         // Resume in the Notes panel goes on in that panel.
         let notes = self.notes_open;
-        let resumed = self.resume_blocked(id).is_none() && self.play_at(offer);
+        let resumed = self.play_at(offer);
         self.notes_open = notes;
         self.fresh_focus_in_panel();
         resumed
     }
 
-    fn play_at(&mut self, place: &Resume) -> bool {
+    fn play_at(&mut self, place: &Resume) -> Result<(), String> {
+        const NOT_OPEN: &str = "Splat could not open this session.";
         let id = place.session;
+        if let Some(reason) = self.resume_blocked(id) {
+            return Err(reason.to_owned());
+        }
         self.select(Some(id));
-        self.selected == Some(id)
-            && self
-                .draft
-                .as_mut()
-                .is_some_and(|draft| draft.check_for_act(id).is_ok())
-            && self.begin_play(id, place.section.clone())
+        let draft = self.draft.as_mut().filter(|_| self.selected == Some(id));
+        let ready = draft.ok_or(NOT_OPEN)?.check_for_act(id);
+        ready.map_err(|why| match why {
+            Refused::Missing(_) => {
+                "The file of this session moved. Close its form, then resume again.".to_owned()
+            }
+            why => why.words(),
+        })?;
+        let played = self.begin_play(id, place.section.clone());
+        played.then_some(()).ok_or_else(|| NOT_OPEN.to_owned())
     }
 
     pub fn gv_start_play(&mut self, id: Uuid) -> bool {
@@ -282,8 +305,8 @@ impl Sessions {
     }
 
     /// Play ends, also play that waits for the DM after a restart. The session opens where it can.
-    /// The result stands on the page that is open then, with an Undo that plays the session again
-    /// from the same place.
+    /// The result has an Undo that plays the session again from the same place. It belongs to the
+    /// page, so each session and view shows it until play starts again.
     pub fn gv_end_play(&mut self) -> bool {
         if self.play_lock().is_some() {
             return false;
@@ -295,17 +318,13 @@ impl Sessions {
             let label = self.label_of(id).unwrap_or_else(|| place.label.clone());
             if self.place_of(id).is_some() {
                 self.open(id);
+            } else if self.draft.is_none() {
+                self.select(self.opens_with());
             }
             let words = format!("Play of “{label}” ended.");
-            self.acts.done(PLAY, words, "Resume play", move |sessions| {
-                match sessions.resume_blocked(id) {
-                    Some(reason) => Err(reason.to_owned()),
-                    None if sessions.play_at(&place) => Ok(()),
-                    None => Err("Splat could not open this session.".to_owned()),
-                }
-            });
-            self.acts
-                .owned_by(self.selected.unwrap_or(super::files::EACH_PAGE));
+            let undo = move |sessions: &mut Self| sessions.play_at(&place);
+            self.acts.done(PLAY, words, "Resume play", undo);
+            self.acts.owned_by(super::files::EACH_PAGE);
         }
         true
     }

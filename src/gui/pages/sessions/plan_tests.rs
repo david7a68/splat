@@ -911,8 +911,7 @@ fn plan_add_menu_layout() {
             shell.click("Remove from plan");
             let undo = shell.expect_unclipped("Undo remove Bridge Ambush");
             let after = shell.expect_unclipped("Note text");
-            assert!(undo.bottom() <= after.top());
-            assert!(after.top() <= main.top() + crate::gui::theme::S);
+            assert!(after.bottom() <= undo.top() && after.top() <= main.top());
             main.size
         },
     );

@@ -374,6 +374,7 @@ impl Sessions {
         if campaign.is_none() || drafts.campaign() != campaign {
             return;
         }
+        let before = (self.selected, self.form.is_some());
         type Lines = (Option<(Uuid, String)>, BTreeMap<Uuid, String>);
         let (scenes, work) = drafts.claim::<Lines>(&self.draft_editor, DraftKind::SESSION_SCENES);
         if let Some((active, mut others)) = work {
@@ -401,11 +402,35 @@ impl Sessions {
         }
         self.recover_note(drafts, &folder);
         self.recover_template(drafts, &folder.join(super::super::TEMPLATES));
+        if before != (self.selected, self.form.is_some()) {
+            self.show_play_that_waits();
+        }
         let form = self.form.as_ref().filter(|form| form.changed());
         let any = form.is_some() || !self.other_forms.is_empty();
         session.changes(drafts, any, || (form, &self.other_forms));
         let lines = self.scene_drafts.backup();
         scenes.changes(drafts, lines.is_some(), || lines);
+    }
+
+    /// Play that waits shows before the recovered work. The work stays with its own session, and a
+    /// line leads to the form.
+    fn show_play_that_waits(&mut self) {
+        let Some(waits) = self.resume_offer().map(|place| place.session) else {
+            return;
+        };
+        let gone = self.place_of(waits).is_none();
+        if let Some(form) = (self.form).take_if(|form| gone || form.owner() != Some(waits)) {
+            let owner = form.owner();
+            self.acts
+                .say(form_key(owner), form.close_line(&form.label()));
+            self.acts.owned_by(super::files::EACH_PAGE);
+            self.acts.offer("Continue editing", move |sessions| {
+                sessions.keep_editing(CloseWork::Form(owner));
+                sessions.asks.push(Ask::SessionsPage);
+            });
+            self.other_forms.push(form);
+        }
+        self.select(Some(waits));
     }
 
     fn recover_note(&mut self, drafts: &mut splat_content::recovery::Drafts, folder: &Path) {

@@ -72,10 +72,6 @@ fn id(words: impl std::fmt::Display) -> ElementId {
     ElementId::Name(SharedString::from(words.to_string()))
 }
 
-fn plan_scope() -> kit::UndoScope {
-    kit::UndoScope::new("session-plan")
-}
-
 type Press = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 fn go(cx: &Context<SplatRoot>, to: PlanAct) -> Press {
@@ -137,7 +133,7 @@ pub(super) fn render(
     let group_open = root.app.encounters.group_open_in_plan();
     if root.app.sessions.gv_editing_group_here(group_open) {
         let editor = crate::gui::pages::encounters::render_group_in_plan(root, window, cx);
-        let section = plan_scope().surface(div()).flex().flex_col();
+        let section = super::page_scope().surface(kit::v_flex());
         return section
             .h(limit(false).unwrap_or(theme::FORM_WIDTH))
             .child(div().flex_1().min_h_0().child(editor));
@@ -154,7 +150,7 @@ pub(super) fn render(
     let footer = footer(root, cx);
     let played = root.app.plan_in_play();
     let rests = played.map(|id| {
-        crate::gui::pages::party::rest_lines(root, &AskedIn::Plan(id), &plan_scope(), cx)
+        crate::gui::pages::party::rest_lines(root, &AskedIn::Plan(id), &super::page_scope(), cx)
     });
     let rests: Vec<_> = rests.into_iter().flatten().map(|(_, line)| line).collect();
 
@@ -214,10 +210,7 @@ pub(super) fn render(
         .tracked(&scroll);
     let footer =
         (!footer.is_empty()).then(|| kit::v_flex().flex_none().gap(S).pt(S).children(footer));
-    let section = plan_scope()
-        .surface(div())
-        .flex()
-        .flex_col()
+    let section = kit::v_flex()
         .child(header.flex_none())
         .child(column)
         .children(footer);
@@ -228,7 +221,7 @@ pub(super) fn render(
 }
 
 fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
-    let scope = plan_scope();
+    let scope = super::page_scope();
     let group_open = root.app.encounters.group_open_in_plan();
     let sessions = &mut root.app.sessions;
     let session = sessions.gv_selected();
@@ -247,7 +240,6 @@ fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> 
         let message = kit::Message::new(kit::Tone::Info, words).action(open);
         footer.push(message.into_any_element());
     }
-    footer.extend(super::acts(root, "session-plan-acts", &scope, cx));
     if root.app.sessions.group_session == session {
         footer.extend(kit::acts(
             "plan-group-discard",

@@ -352,8 +352,16 @@ impl Sessions {
             }
             return;
         }
+        let gone = self.gv_selected_note().is_none();
         self.refresh();
-        let (Some(id), Some(draft)) = (self.selected, &self.draft) else {
+        let Some(id) = self.selected else {
+            return;
+        };
+        let Some(draft) = &self.draft else {
+            // Its file came back.
+            if gone && self.place_of(id).is_some() {
+                self.select(Some(id));
+            }
             return;
         };
         if draft.unsaved() || draft.dropped.is_some() {
@@ -362,7 +370,7 @@ impl Sessions {
         let from = draft.path.clone();
         let Some(note) = self.notes.iter().find(|note| note.id == id) else {
             self.draft = None;
-            self.select(self.notes.first().map(|note| note.id));
+            self.select(self.opens_with());
             return;
         };
         if note.path != from && !self.draft_held() {
@@ -419,10 +427,7 @@ impl Sessions {
         self.refresh();
         self.target(EventTarget::Latest);
         self.notices.clear();
-        let waits = self.resume_offer().map(|place| place.session);
-        let waits = waits.filter(|id| self.place_of(*id).is_some());
-        let first = self.notes.first().map(|note| note.id);
-        self.select(waits.or(self.current()).or(first));
+        self.select(self.opens_with());
     }
 
     pub fn refresh(&mut self) {
@@ -1057,12 +1062,16 @@ mod tests {
         let written = note("2025-10-02", "They crossed.");
         let recorded = note("2025-10-03", "");
         let fought = note("2025-10-04", "");
+        let by_hand = note("2025-10-05", "");
+        let undated = note("", "They crossed.");
+        let someday = note("someday", "They crossed.");
         let broken = note("2026-01-01", "They crossed.");
         let tonight = note("2026-01-01", "They crossed.");
         let [today, later, newest] =
             ["2026-01-01", "2026-02-01", "2025-10-09"].map(|date| note(date, ""));
         let event = book.add(Kind::Event, Some(fought));
         book.edit_event(&event, |event| event.run = Some(Uuid::nil()));
+        let fight = book.add(Kind::Encounter, Some(by_hand));
         sessions.refresh();
         let path = |sessions: &mut Sessions, id| sessions.gv_note_of(id).unwrap().path.clone();
         fs::write(path(&mut sessions, broken), [0xff]).unwrap();
@@ -1076,6 +1085,9 @@ mod tests {
             (written, Some(Played), true),
             (recorded, Some(Played), true),
             (fought, Some(Played), true),
+            (by_hand, Some(Played), true),
+            (undated, Some(Played), false),
+            (someday, Some(Played), false),
             (broken, None, false),
             (tonight, Some(Played), false),
             (today, Some(Planned), false),
@@ -1087,6 +1099,15 @@ mod tests {
             let question = sessions.play_question(session, &book);
             assert_eq!(question.is_some(), asks, "{note}");
         }
+        // The fight that the DM recorded goes to another session, and back.
+        let fought = |sessions: &Sessions, book: &Book| {
+            [by_hand, newest].map(|id| sessions.stage(id, book) == Some(Played))
+        };
+        book.set_session(&fight, Some(newest));
+        assert_eq!(fought(&sessions, &book), [false, true]);
+        let act = book.acts.newest_first().next().unwrap().id;
+        assert!(book.undo(act));
+        assert_eq!(fought(&sessions, &book), [true, false]);
         let ended = |sessions: &Sessions, id: Uuid| {
             let words = format!("Play of “{}” ended.", sessions.label_of(id).unwrap());
             sessions.acts_here().any(|act| act.words == words)

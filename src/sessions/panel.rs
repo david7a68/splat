@@ -38,9 +38,14 @@ impl Notebook {
 }
 
 pub enum NotesPanel {
+    /// Play waits for the DM: no other session shows.
+    Waits,
     NoSession,
     NoCurrent,
-    Note { title: String, date: Option<String> },
+    Note {
+        title: String,
+        date: Option<String>,
+    },
 }
 
 impl Sessions {
@@ -155,6 +160,9 @@ impl Sessions {
     }
 
     pub fn gv_panel(&self) -> NotesPanel {
+        if self.resume_offer().is_some() {
+            return NotesPanel::Waits;
+        }
         if self.selected.is_none() && self.notes.is_empty() {
             return NotesPanel::NoSession;
         }

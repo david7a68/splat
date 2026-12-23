@@ -16,7 +16,7 @@ pub(super) fn render(
     let narrow = width < super::TWO_COLUMNS_FROM;
     let template = root.app.sessions.open_template();
     if narrow && root.app.sessions.templates_list_only {
-        return list(root, true, cx);
+        return list(root, cx);
     }
     let editor = editor(root, template, window, cx);
     if narrow {
@@ -32,7 +32,7 @@ pub(super) fn render(
             .child(div().flex_1().min_h_0().child(editor))
             .into_any_element();
     }
-    let list = list(root, false, cx);
+    let list = list(root, cx);
     let widths = super::LIST_MIN..super::LIST_MAX;
     let size = kit::EdgeColumn::list(kit::edge::TEMPLATES, super::LIST_WIDTH, widths);
     kit::ListDetail::new("template-columns", size, list)
@@ -48,7 +48,7 @@ fn delete_word(name: &str) -> &'static str {
     }
 }
 
-fn list(root: &mut SplatRoot, alone: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn list(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let sessions = &root.app.sessions;
     let chosen = sessions.template.clone();
     let chosen = chosen.filter(|_| !sessions.gv_new_template_open());
@@ -114,19 +114,13 @@ fn list(root: &mut SplatRoot, alone: bool, cx: &mut Context<SplatRoot>) -> AnyEl
         range.filter_map(row).collect::<Vec<_>>()
     };
     let list = keys.fill("template-list", "Templates", root, cx.processor(draw), cx);
-    let scope = kit::UndoScope::new("template-list");
-    let footer = match alone {
-        true => super::acts(root, "template-list-acts", &scope, cx),
-        false => Vec::new(),
-    };
     let back = kit::Button::quiet("templates-back", "Sessions")
         .icon(icons::HISTORY_BACK)
         .on_click(kit::clicked(cx, |root| root.app.sessions.gv_show_notes()));
-    kit::Pane::form("template-list", &scope)
+    kit::Pane::form("template-list", &super::page_scope())
         .fixed()
         .header(kit::button::inset_toolbar(back).pb(S))
         .child(div().flex_1().min_h_0().child(list))
-        .messages(footer)
         .into_any_element()
 }
 
@@ -150,7 +144,7 @@ fn editor(
 ) -> AnyElement {
     let new_form = root.app.sessions.gv_new_template_name().map(str::to_owned);
     let focus = std::mem::take(&mut root.pages.sessions.focus_template);
-    let scope = kit::UndoScope::new("template");
+    let scope = super::page_scope();
     let pane = if let Some(name) = new_form {
         let owns_save = super::form::owns_save(root);
         kit::Pane::form("template", &scope).child(new_template(name, focus, owns_save, cx))
@@ -204,8 +198,7 @@ fn editor(
     } else {
         kit::Pane::form("template", &scope)
     };
-    let footer = super::acts(root, "template-acts", &scope, cx);
-    pane.messages(footer).into_any_element()
+    pane.into_any_element()
 }
 
 fn template_editor(

@@ -323,6 +323,8 @@ impl Shape {
             shape.at.insert(event.id.clone(), at);
             if let Some(run) = event.run {
                 shape.runs.entry(run).or_default().push(at);
+            }
+            if event.run.is_some() || event.kind == Kind::Encounter {
                 shape.fought.extend(event.sessions());
             }
             if !event.marker.is_empty() {
@@ -343,7 +345,7 @@ impl Shape {
         self.sessions.get(&session).map_or(&[], Vec::as_slice)
     }
 
-    /// An event of the session is a fight.
+    /// An event of the session is a fight, also one that the DM recorded by hand.
     pub fn fought(&self, session: Uuid) -> bool {
         self.fought.contains(&Some(session))
     }

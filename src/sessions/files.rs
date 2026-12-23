@@ -91,13 +91,16 @@ impl Sessions {
         }
     }
 
-    /// The results of the open session, or of the templates.
+    /// The results of the page, and those of the open session or of the templates.
     pub fn acts_here(&self) -> impl Iterator<Item = &design::acts::Act<Self>> {
         let templates = self.on_templates();
         let owners = [EACH_PAGE, self.selected.unwrap_or(EACH_PAGE)].map(|id| id.to_string());
-        self.acts.shown(move |owner| match templates {
-            true => owner.starts_with("template:"),
-            false => owners.iter().any(|own| own == owner),
+        self.acts.shown(move |owner| {
+            owner == owners[0]
+                || match templates {
+                    true => owner.starts_with("template:"),
+                    false => owner == owners[1],
+                }
         })
     }
 
@@ -419,7 +422,9 @@ impl Sessions {
             self.selected = None;
             self.scenes = Default::default();
             self.refresh();
-            if self.explicit_play() == Some(id) && self.gv_note_of(id).is_none() {
+            // Also play that waits for the DM: no session is left to resume.
+            let played = self.place().is_some_and(|place| place.session == id);
+            if played && self.gv_note_of(id).is_none() {
                 self.gv_end_play();
             }
             self.select(next);
@@ -789,7 +794,7 @@ impl Sessions {
         self.template_draft = None;
         self.template = None;
         self.refresh();
-        self.select(self.notes.first().map(|note| note.id));
+        self.select(self.opens_with());
         if act == FolderAct::Move
             && let Some(moved) = now
         {
