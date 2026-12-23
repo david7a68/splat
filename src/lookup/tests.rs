@@ -1482,10 +1482,4 @@ fn an_unsaved_npc_survives_a_restart_in_its_own_campaign() {
     second.edit_generated(|card| card.npc.name = "???".into());
     second.save_generated(&mut Default::default());
     assert!(second.npc.is_some() && second.here.create_error.is_some());
-    second.discard_generated();
-    for (open, waits) in [(None, true), (Some(campaign.id), false)] {
-        second.leave_campaign(open);
-        let hidden = second.acts.is_empty();
-        assert_eq!(hidden, waits, "the discarded NPC belongs to its campaign");
-    }
 }

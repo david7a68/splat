@@ -100,6 +100,7 @@ fn leave(trail: &mut Trail<Place>, place: Place) {
 pub(crate) struct Places {
     trail: Trail<Place>,
     here: Option<Place>,
+    following: bool,
 }
 
 impl Places {
@@ -142,6 +143,11 @@ impl Places {
         here.is_some_and(|here| matches!(here.item, Item::Sheet(_)))
     }
 
+    /// Until another press, a reveal or a change of owner belongs to the history step.
+    pub(crate) fn pressed(&mut self) {
+        self.following = false;
+    }
+
     pub(crate) fn observe(&mut self, app: &Splat) {
         let Some(now) = app.place() else {
             return;
@@ -159,7 +165,7 @@ impl Places {
                         && now.item.page() == Page::Library
                         && matches!(&here.item, Item::Library(place) if place.preview)
             };
-            if !now.is_some_and(replaced) {
+            if !self.following && !now.is_some_and(replaced) {
                 leave(&mut self.trail, here);
             }
         }
@@ -202,7 +208,9 @@ impl Places {
             return false;
         };
         let page = app.page;
-        if !app.open_place(target) {
+        let opened = app.open_place(target);
+        self.following = true;
+        if !opened {
             // A draft holds its page on another item. Stop at the visit that shows now.
             let mut passed = self.trail.ahead(step).take(offset);
             match passed.position(|place| page != app.page && app.shows(place)) {
@@ -236,7 +244,11 @@ impl Place {
                 app.campaigns.active_campaign()?.dndbeyond_campaign_id?;
                 name("Party inventory")
             }
-            Item::Group(_) | Item::Encounter(_) if !app.encounters.is_read() => name(""),
+            Item::Group(_) | Item::Encounter(_)
+                if !app.encounters.is_read() || app.encounters.busy() =>
+            {
+                name("")
+            }
             Item::Group(id) => name(app.encounters.group_name(*id)?),
             Item::Encounter(id) => name(app.encounters.encounter_name(*id)?),
             Item::World(_) if self.card.is_some() => name(""),
@@ -332,6 +344,17 @@ impl Splat {
         true
     }
 
+    /// A return to the list visits the tab that holds the requested row.
+    pub(crate) fn reveal_encounter(&mut self) {
+        use crate::encounters::Reveal;
+        self.encounter_section = match self.encounters.reveal {
+            Some(Reveal::Note(_, section)) => section,
+            Some(Reveal::Run(_)) => EncounterSection::History,
+            None => return,
+        };
+        self.encounter_search_origin = None;
+    }
+
     fn current_item(&self) -> Item {
         let Some(page) = self.content_page() else {
             return Item::Page(self.page);
@@ -399,10 +422,7 @@ impl Splat {
                     self.party.reader.inventory.close();
                     true
                 }
-                Page::Encounters => match self.campaigns.active_campaign() {
-                    Some(active) => self.encounters.return_to(None, &active),
-                    None => true,
-                },
+                Page::Encounters => self.encounters.return_to(None),
                 _ => true,
             },
             Item::World(at) => {
@@ -421,16 +441,9 @@ impl Splat {
                 true
             }
             Item::Tab(tab) => self.open_tab(*tab),
-            Item::Group(id) => self
-                .campaigns
-                .active_campaign()
-                .is_some_and(|active| self.encounters.return_to_group(*id, &active)),
+            Item::Group(id) | Item::Encounter(id) => self.encounters.return_to(Some(*id)),
             Item::Ledger(section) => {
-                if let Some(active) = self.campaigns.active_campaign()
-                    && !self.encounters.return_to(None, &active)
-                {
-                    return false;
-                }
+                self.encounters.return_to(None);
                 self.encounter_search_origin = None;
                 self.encounter_section = *section;
                 true
@@ -444,10 +457,6 @@ impl Splat {
                 self.party_sheet_open = self.party.by_hand.form.is_none();
                 true
             }
-            Item::Encounter(id) => match self.campaigns.active_campaign() {
-                Some(active) => self.encounters.return_to(Some(*id), &active),
-                None => false,
-            },
             Item::Library(at) => self.library.open_place(at),
         }
     }

@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 #[derive(Default)]
 pub(super) struct State {
-    reader: Option<Box<Reader>>,
+    pub(super) reader: Option<Box<Reader>>,
     writes: splat_campaign::changes::FileWrites,
 }
 
@@ -73,7 +73,6 @@ fn choose(
 pub(super) fn result(
     root: &mut SplatRoot,
     card: &str,
-    scope: &kit::UndoScope,
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
     let (Some((campaign, index)), Some(at)) = (world::world(root), super::resolved(root, card))
@@ -88,7 +87,7 @@ pub(super) fn result(
     let changed = std::mem::take(&mut reader.reload);
     let open = Some(item.entry.id);
     let acts = (reader.acts).shown(|owner| reader.shows_act(owner, open));
-    let lines = kit::acts("canvas-place-result", scope, acts, cx, own, |reader| {
+    let lines = kit::acts("canvas-place-result", acts, cx, own, |reader| {
         &mut reader.acts
     });
     root.app.world_page.reload.add(changed);

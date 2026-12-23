@@ -13,6 +13,9 @@ use splat_party::party_sync::Reader;
 pub(super) const WARNING: &str =
     "This changes the party inventory on D&D Beyond. You cannot undo it in Splat.";
 
+/// The key context of the pane.
+pub(super) const PANE: &str = "PartyInventory";
+
 #[derive(Default)]
 pub(crate) struct State {
     /// On screen: true in the place of the sheet, false beside it.
@@ -103,11 +106,7 @@ pub(crate) fn escape(
     true
 }
 
-pub(super) fn footer(
-    root: &SplatRoot,
-    scope: &kit::UndoScope,
-    cx: &Context<SplatRoot>,
-) -> Vec<AnyElement> {
+pub(super) fn footer(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
     let inv = &root.app.party.reader.inventory;
     let shown = root.pages.party.inventory.shown.is_some();
     let error = inv.error.as_ref().filter(|_| shown);
@@ -118,7 +117,6 @@ pub(super) fn footer(
         .collect();
     lines.extend(kit::acts(
         "inventory-acts",
-        scope,
         inv.acts.newest_first(),
         cx,
         |root| &mut root.app.party.reader.inventory,
@@ -208,6 +206,7 @@ pub(super) fn pane(
             .no_menus();
     }
     let mut pane = kit::v_flex()
+        .key_context(PANE)
         .size_full()
         .max_w(LIST_MEASURE)
         .gap(S)

@@ -287,5 +287,5 @@ The Splat content reader displays named imported inventory tables without the
 storage keys and UUID columns. Those columns remain in Markdown source because
 they carry the inventory schema. Tables without item names retain all columns.
 The Party viewer groups spells by level, keeps casting details visible under each
-name, and opens full descriptions on demand. Source and conversion details remain
-under **Technical details**.
+name, and opens full descriptions on demand. **Copy sheet details** in a member's row
+menu gives the source and conversion details.

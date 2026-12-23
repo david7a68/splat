@@ -23,6 +23,7 @@ const RATING: Pixels = px(88.0);
 pub(crate) struct State {
     pub(crate) search: String,
     pub(crate) keys: kit::KeyList,
+    pub(super) here: bool,
     pub(crate) column: Option<Column>,
     /// The row that each section returns to.
     chosen: [Option<String>; 3],
@@ -61,10 +62,12 @@ pub(crate) enum Line {
 impl Column {
     fn new(ledger: Arc<Ledger>, words: String, mut section: Section, jump: bool) -> Self {
         let mut runs = Vec::new();
+        let mut drafts = Vec::new();
         let mut unread = Vec::new();
         let mut sections = [Vec::new(), Vec::new(), Vec::new()];
         for at in ledger.find(&words) {
             match ledger.rows[at].kind {
+                RowKind::Draft { group, .. } => drafts.push((at, usize::from(group))),
                 RowKind::Run { .. } => runs.push(at),
                 RowKind::Unread(_) => unread.push(at),
                 RowKind::Ready { .. } => sections[0].push(at),
@@ -72,7 +75,8 @@ impl Column {
                 RowKind::Past { .. } => sections[2].push(at),
             }
         }
-        let counts = [0, 1, 2].map(|at| sections[at].len());
+        let counts = [0, 1, 2]
+            .map(|at| sections[at].len() + drafts.iter().filter(|(_, tab)| *tab == at).count());
         if jump && counts[section as usize] == 0 {
             let found = SECTIONS.into_iter().find(|tab| counts[*tab as usize] > 0);
             section = found.unwrap_or(section);
@@ -87,6 +91,12 @@ impl Column {
         if !ledger.issues.is_empty() {
             lines.push(Line::Issues);
         }
+        lines.extend(
+            drafts
+                .into_iter()
+                .filter(|(_, tab)| *tab == section as usize)
+                .map(|(at, _)| Line::Row(at)),
+        );
         if !runs.is_empty() || !unread.is_empty() || ledger.runs_unread.is_some() {
             let order = ledger.runs_order.map(|order| format!(" · {order}"));
             let title = format!("In progress{}", order.unwrap_or_default());
@@ -97,13 +107,13 @@ impl Column {
         }
         let rows = &sections[section as usize];
         let searched = !words.trim().is_empty();
-        if rows.is_empty() {
+        if counts[section as usize] == 0 {
             lines.extend(
                 nothing(&ledger, section, searched)
                     .into_iter()
                     .map(Line::Words),
             );
-        } else if section != Section::History {
+        } else if !rows.is_empty() && section != Section::History {
             lines.push(Line::Columns);
         }
         for set in rows.chunk_by(|a, b| ledger.rows[*a].under == ledger.rows[*b].under) {
@@ -269,16 +279,15 @@ pub(super) fn render(
         }
         Body::Ledger(ledger) => ledger_body(root, ledger, window, cx),
     };
-    let scope = kit::UndoScope::new("encounters-list");
     let folder = root.app.encounters.run_folder_fault().map(|words| {
         let edit = kit::Button::quiet("edit-run-folder", "Edit run folder");
         let edit = edit.on_click(app_act(cx, |app| app.edit_run_folder()));
         let message = kit::Message::new(kit::Tone::Warning, words);
         message.action(edit).into_any_element()
     });
-    let mut lines = results("encounters-list-footer", &scope, root, cx);
+    let mut lines = results("encounters-list-footer", root, cx);
     lines.extend(folder);
-    let pane = kit::Pane::form("encounters-list", &scope)
+    let pane = kit::Pane::form("encounters-list")
         .child(content)
         .messages(lines);
     let pane = if fixed { pane.fixed() } else { pane };
@@ -308,16 +317,21 @@ fn ledger_body(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let reveal = root.app.encounters.reveal_run.take();
-    let mut wanted = reveal.map(|path| format!("run:{}", path.display()));
+    use crate::encounters::Reveal;
+    let mut wanted = match root.app.encounters.reveal.take() {
+        Some(Reveal::Note(id, _)) => ledger.note(id).map(|row| row.id.clone()),
+        Some(Reveal::Run(path)) => {
+            let key = format!("run:{}", path.display());
+            root.pages.encounters.list.details.show_log(&key);
+            Some(key)
+        }
+        None => None,
+    };
     if let Some(id) = &wanted {
-        root.app.encounter_search_origin = None;
-        root.app.encounter_section = Section::History;
         let found = ledger.find(&root.pages.encounters.list.search);
         if !found.iter().any(|at| ledger.rows[*at].id == *id) {
             root.pages.encounters.list.search.clear();
         }
-        root.pages.encounters.list.details.show_log(id);
     }
     let state = &mut root.pages.encounters.list;
     let words = state.search.clone();
@@ -354,6 +368,7 @@ fn ledger_body(
     }
     let column = state.column.as_ref().expect("made above");
     let section = column.section;
+    let focus = !state.here || wanted.is_some();
     let searched = was.is_some() && typed && !words.trim().is_empty();
     if !searched && was.is_none_or(|(old, _, typed)| typed || old != section) {
         let chosen = state.chosen[section as usize].clone();
@@ -372,15 +387,7 @@ fn ledger_body(
     let to = wanted.and_then(|id| column.index.row_of(&id));
     let (first, counts, paused) = (column.first, column.counts, column.paused.clone());
     let keys = keys(count);
-    if let Some(at) = to {
-        keys.set_active(root, at);
-    } else if searched {
-        // New words choose their first match, for Enter and for the pane beside the list.
-        root.pages.encounters.list.keys.reset();
-        keys.suggest(root, first, true);
-    } else if let Some(at) = first.filter(|_| keys.active(root).is_none()) {
-        keys.set_active(root, at);
-    }
+
     let room = root.pages.encounters.room.get();
     let width = room.unwrap_or_else(|| root.page_width(window, cx));
     let most = (width - PANEL_MIN_WIDTH)
@@ -401,6 +408,19 @@ fn ledger_body(
     };
     let name = "Encounters, groups and fights";
     let rows = keys.measured("encounters-ledger", name, root, &list, draw, cx);
+    if let Some(at) = to {
+        keys.set_active(root, at);
+    } else if searched {
+        // New words choose their first match, for Enter and for the pane beside the list.
+        root.pages.encounters.list.keys.reset();
+        keys.suggest(root, first, true);
+    } else if let Some(at) = first.filter(|_| keys.active(root).is_none()) {
+        keys.set_active(root, at);
+    }
+    if focus {
+        root.pages.encounters.list.here = true;
+        root.pages.encounters.list.keys.focus(window, cx);
+    }
     let active = keys.active(root);
     let state = &mut root.pages.encounters.list;
     let ledger = state
@@ -501,7 +521,7 @@ fn command(item: &RowItem) -> kit::RowCommand<SplatRoot> {
     } else {
         kit::RowCommand::menu(item.words, act)
     };
-    command.blocked(item.blocked)
+    command.blocked(item.blocked.clone())
 }
 
 pub(super) fn key_words(key: ItemKey) -> String {
@@ -516,7 +536,7 @@ pub(super) fn menu(id: String, row: &ListRow, shown: &[&str], cx: &mut Context<S
     let items = row.items.iter().filter(|item| !shown.contains(&item.words));
     let items = items.enumerate().map(|(at, item)| {
         let menu = kit::MenuItem::new(item.words)
-            .blocked(item.blocked)
+            .blocked(item.blocked.clone())
             .on_click(act(cx, item.action.clone()));
         let menu = match item.key {
             Some(key) => menu.key(key_words(key)),
@@ -605,12 +625,11 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
     let c = colors();
     let keys = keys(column.lines.len());
     let chosen = root.pages.encounters.list.keys.active(column.lines.len()) == Some(at);
-    let icon =
-        |id: String, icon, words: String, blocked: Option<&'static str>, action, cx: &mut _| {
-            kit::IconButton::new(name_id(id), icon, words)
-                .blocked(blocked)
-                .on_click(act(cx, action))
-        };
+    let icon = |id: String, icon, words: String, blocked: Option<String>, action, cx: &mut _| {
+        kit::IconButton::new(name_id(id), icon, words)
+            .blocked(blocked)
+            .on_click(act(cx, action))
+    };
     let number = |words: Option<&str>, width| {
         let words = words.unwrap_or("—").to_owned();
         kit::text(Type::Body, c.muted, words)
@@ -625,6 +644,13 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
     let (mut content, mut below) = (Vec::new(), None);
     match &row.kind {
         RowKind::Unread(_) => {}
+        RowKind::Draft { id, .. } => {
+            content.push(facts.child(small(&row.detail)).into_any_element());
+            let resume = kit::Button::quiet(name_id(format!("resume-draft:{id}")), "Resume")
+                .name(format!("Resume {}", row.name))
+                .on_click(act(cx, ListAction::Draft(*id)));
+            content.push(resume.into_any_element());
+        }
         RowKind::Run { encounter, .. } => {
             let detail = detail_line(&row.detail, true);
             let detail = detail
@@ -652,7 +678,6 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
             budgets,
             xp,
             difficulty,
-            start_blocked,
             planned,
             ..
         } => {
@@ -678,7 +703,7 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
             let words = format!("Start fight for {}", row.name);
             let start = ListAction::Run(path.to_owned());
             let id = format!("ready-start:{path}");
-            let start = icon(id, icons::RUN, words, *start_blocked, start, cx);
+            let start = icon(id, icons::RUN, words, row.start_blocked(), start, cx);
             let words = format!("Edit {}", row.name);
             let edit = ListAction::Edit(path.to_owned());
             let edit = icon(format!("edit:{path}"), icons::EDIT, words, None, edit, cx);
@@ -689,7 +714,6 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
             xp,
             members,
             summary,
-            blocked,
             warning,
             ..
         } => {
@@ -708,13 +732,15 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
             let words = format!("Edit group {}", row.name);
             let edit = ListAction::OpenGroup(path.to_owned());
             let id = format!("edit-group:{path}");
-            content.push(icon(id, icons::EDIT, words, *blocked, edit, cx).into_any_element());
+            content.push(icon(id, icons::EDIT, words, None, edit, cx).into_any_element());
         }
         RowKind::Past { .. } => {
             content.push(facts.child(small(&row.detail)).into_any_element());
         }
     }
-    content.push(menu(format!("menu:{path}"), row, &[], cx).into_any_element());
+    if !matches!(row.kind, RowKind::Draft { .. }) {
+        content.push(menu(format!("menu:{path}"), row, &[], cx).into_any_element());
+    }
     if let Some(below) = below {
         let line = kit::h_flex().gap(S).w_full().children(content);
         content = vec![

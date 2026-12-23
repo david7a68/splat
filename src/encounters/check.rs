@@ -185,12 +185,6 @@ impl Encounter {
         worst(groups.chain(own))
     }
 
-    /// The first group with changes and without creatures: a fight cannot use it.
-    pub(super) fn empty_group(&self) -> Option<String> {
-        let empty = |group: &&Doc<Team>| group.rows.is_empty() && group.dirty();
-        self.groups.iter().find(empty).map(add_creature)
-    }
-
     fn own_fault(&self, snapshot: &Snapshot) -> Result<(), Fault> {
         if let Some(fault) = self.unfinished(snapshot) {
             return Err(fault);
