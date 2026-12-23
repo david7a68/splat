@@ -3523,8 +3523,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 
 ### Tile tabs
 
-- One tab gives the tile its title. Several share the title line, and a long name shortens before a short one.
-  The count of new rolls has its place beside **Rolls** at all times while all names fit.
+- One tab gives the tile its title. Several share the title line. A name shortens only when the line has no room
+  for all of them, and a long one before a short one. The count of new rolls has its place beside **Rolls** at all
+  times.
   The active tab has the accent underline and the strip's one Tab stop; Left and Right switch from there, and
   Ctrl+Tab and Ctrl+Shift+Tab anywhere in the tile. `N more` lists every tab when some are hidden.
 - **Add tab** offers **Entry** and **Section** first, then each kind, and last the kinds that the grid has. When

@@ -14,7 +14,6 @@ use std::{rc::Rc, sync::Arc};
 use uuid::Uuid;
 
 const NOTHING_LEFT: &str = "No upcoming fights or groups.";
-const NAME_LEAST: f32 = 96.0;
 
 pub(super) fn view(room: &mut Room) -> View {
     let index = room.root.app.lookup.index();
@@ -46,28 +45,29 @@ pub(super) fn view(room: &mut Room) -> View {
     }
     let run = room.root.app.encounters.run();
     let run = run.map(|run| (run.id(), crate::gui::pages::run::back_label(run)));
-    let button = kit::Button::quiet("measure", "Continue fight").density(Density::Read);
-    let beside = px(NAME_LEAST) + S * 3.0 + button.width(room.window);
-    let below = room.narrow() || room.content_width() < beside;
+    let buttons = coming
+        .iter()
+        .map(|row| button(room, row, blocked.as_deref(), run));
+    let buttons = Vec::from_iter(buttons);
+    let below = room.narrow();
     let under = if below {
         Density::Read.control()
     } else {
         px(0.)
     };
     let height = MIN_TARGET + Type::Small.line_px() + XS * 2.0 + under;
-    let more = |row: &Coming| {
-        let act = kit::Button::quiet("measure", Act::of(row, run).word()).density(Density::Read);
-        let act = if below {
+    let more = |(row, button): (&Coming, &Control)| {
+        let beside = if below {
             px(0.)
         } else {
-            act.width(room.window)
+            button.width(room.window)
         };
         let words = row.second().unwrap_or_default();
         let words = kit::measure::width(room.window, Type::Small, &words);
-        words > room.content_width() - act - S * 4.0
+        words > room.content_width() - beside - S * 4.0
     };
     // A long second line takes one line more while the tile has the room for each of them.
-    let mut two: Vec<_> = coming.iter().map(more).collect();
+    let mut two = Vec::from_iter(coming.iter().zip(&buttons).map(more));
     let lines = two.iter().filter(|two| **two).count() as f32;
     if height * coming.len() as f32 + Type::Small.line_px() * lines > room.body_height {
         two.fill(false);
@@ -88,12 +88,7 @@ pub(super) fn view(room: &mut Room) -> View {
     View::body(
         room.rows(None, items, None, |room, at, controls| RowContent {
             below,
-            ..row(
-                room,
-                &coming[at],
-                (blocked.as_deref(), run, two[at]),
-                controls,
-            )
+            ..row(room, &coming[at], buttons[at].clone(), two[at], controls)
         }),
     )
 }
@@ -286,10 +281,46 @@ fn open_plan(root: &mut SplatRoot) {
     }
 }
 
+fn press(act: Act, held: Option<String>) -> RowAct {
+    Rc::new(move |root, _, _| {
+        let done = match &held {
+            Some(why) => Err(why.clone()),
+            None => act.clone().press(root),
+        };
+        super::super::taken(root, done);
+    })
+}
+
+/// The button of a row. A blocked one has an icon and says why.
+fn button(
+    room: &Room,
+    row: &Coming,
+    blocked: Option<&str>,
+    run: Option<(Uuid, &'static str)>,
+) -> Control {
+    let act = Act::of(row, run);
+    let encounters = &room.root.app.encounters;
+    let held = match (&row.what, &act) {
+        (ComingWhat::Fight(id, ..), Act::Start(_)) => encounters.fight_blocked(*id, None),
+        (ComingWhat::Fight(id, ..), Act::Resume(target)) => {
+            encounters.fight_blocked(*id, Some(target))
+        }
+        (_, Act::Continue(_)) => blocked.map(str::to_owned),
+        _ => None,
+    };
+    let word = act.word();
+    Control {
+        icon: held.as_ref().map(|_| icons::READ_ONLY),
+        hint: held.as_ref().map(|why| format!("{word} · {why}")),
+        ..Control::new(word, format!("{word} for {}", row.name), press(act, held))
+    }
+}
+
 fn row(
     room: &Room,
     row: &Coming,
-    (blocked, run, two): (Option<&str>, Option<(Uuid, &'static str)>, bool),
+    button: Control,
+    two: bool,
     controls: &RowControls,
 ) -> RowContent {
     let c = colors();
@@ -345,27 +376,6 @@ fn row(
     let title = div().w_full().min_w_0().overflow_hidden().child(title);
     let content = kit::v_flex().w_full().min_w_0().child(title).child(second);
 
-    let act = Act::of(row, run);
-    let held = match (&row.what, &act) {
-        (ComingWhat::Fight(id, ..), Act::Start(_)) => {
-            room.root.app.encounters.fight_blocked(*id, None)
-        }
-        (ComingWhat::Fight(id, ..), Act::Resume(target)) => {
-            room.root.app.encounters.fight_blocked(*id, Some(target))
-        }
-        (_, Act::Continue(_)) => blocked.map(str::to_owned),
-        _ => None,
-    };
-    let word = act.word();
-    let press = |act: Act, held: Option<String>| -> RowAct {
-        Rc::new(move |root, _, _| {
-            let done = match &held {
-                Some(why) => Err(why.clone()),
-                None => act.clone().press(root),
-            };
-            super::super::taken(root, done);
-        })
-    };
     let menu = match &row.what {
         ComingWhat::Group(group, true) => {
             let edit = Act::Group(group.id);
@@ -376,11 +386,6 @@ fn row(
     let hover = match &row.what {
         ComingWhat::Many(paths) => Some(format!("{}\n{}", many(paths), paths.join("\n"))),
         _ => None,
-    };
-    let button = Control {
-        icon: held.as_ref().map(|_| icons::READ_ONLY),
-        hint: held.as_ref().map(|why| format!("{word} · {why}")),
-        ..Control::new(word, format!("{word} for {name}"), press(act, held))
     };
     RowContent {
         hover,

@@ -207,6 +207,7 @@ pub(super) fn render(
     let focus = root.pages.screen.tile(key, cx).focus.clone();
     let focused = focus.contains_focused(window, cx);
     let has_strip = tile.tabs.len() > 1;
+    let tab_names = has_strip.then(|| tabs::Names::of(root, tile, window));
     let title = match kind.filter(|_| !has_strip) {
         Some(kind) => super::live_title(root, kind),
         None => tile.title(),
@@ -219,10 +220,8 @@ pub(super) fn render(
     };
     let compact = line < tabs::minimum_width() + CONTROL * 5.0;
     // The names come first: the tab's menu has the settings too.
-    let names = match has_strip {
-        true => tabs::whole_width(root, tile, window),
-        false => title_width,
-    };
+    let names = tab_names.as_ref();
+    let names = names.map_or(title_width, tabs::Names::width);
     let settings = active.as_ref().filter(|(_, kind)| {
         let fits = !has_strip || line >= names + CONTROL * 4.;
         !arranging && !temporary && matches!(kind, Kind::Section(_)) && fits
@@ -298,7 +297,8 @@ pub(super) fn render(
         view.actions.clear();
     } else if temporary {
     } else if let Some((tab, _)) = &active {
-        let (menu, hides_tabs) = tabs::tab_actions(root, tab, tile, compact, cx);
+        let (menu, hides_tabs) =
+            tabs::tab_actions(root, tab, (tile, tab_names.as_ref()), compact, cx);
         quiet.extend(settings);
         if hides_tabs {
             &mut controls
@@ -320,12 +320,10 @@ pub(super) fn render(
 
     let (heading, overlay) = if let Some((field, results)) = picker {
         (field, results)
-    } else if has_strip {
-        let room = line - CONTROL - settings_room;
-        (
-            tabs::strip(root, key, tile, (room, arranging), window, cx),
-            None,
-        )
+    } else if let Some(names) = &tab_names {
+        let room = (line - CONTROL - settings_room, arranging);
+        let strip = tabs::strip(root, key, (tile, names), room, window, cx);
+        (strip, None)
     } else {
         let taken = (kit::IconButton::SIZE + XS) * (quiet.len() + view.actions.len()) as f32;
         let words = shown_title(root, kind, &title, slot.headings, line - taken, window);
@@ -574,6 +572,7 @@ pub(crate) fn scope(key: &TabKey) -> kit::PaneStop {
 
 pub(super) type RowAct = Rc<dyn Fn(&mut SplatRoot, &mut Window, &mut Context<SplatRoot>)>;
 
+#[derive(Clone)]
 pub(super) struct Control {
     pub label: String,
     pub name: String,
@@ -599,14 +598,19 @@ impl Control {
         }
     }
 
+    fn button(&self, id: ElementId) -> kit::Button {
+        let button = kit::Button::quiet(id, self.label.clone()).density(Density::Read);
+        self.icon.into_iter().fold(button, kit::Button::icon)
+    }
+
+    pub fn width(&self, window: &Window) -> Pixels {
+        self.button("measure".into()).width(window)
+    }
+
     fn draw(self, id: ElementId, focus: &FocusHandle, room: &Room) -> kit::Button {
-        let button = kit::Button::quiet(id, self.label)
-            .name(self.name)
-            .focus_handle(focus)
-            .blocked(self.blocked)
-            .density(Density::Read)
-            .on_click(press(self.act, room));
-        let button = self.icon.into_iter().fold(button, kit::Button::icon);
+        let button = self.button(id).name(self.name).focus_handle(focus);
+        let button = button.blocked(self.blocked);
+        let button = button.on_click(press(self.act, room));
         self.hint.into_iter().fold(button, kit::Button::hint)
     }
 }

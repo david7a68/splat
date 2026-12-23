@@ -1828,6 +1828,8 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
             temps(shell);
             shown(shell)
         });
+        // The tile of four columns has room for the word.
+        shell.expect_words("+5 temp");
         [bar, small, tile]
     };
     let sizes = crate::gui::harness::layouts("party-bar-narrow", Seed::Campaign, steps);

@@ -273,8 +273,7 @@ pub(crate) fn parts(
         });
     let portrait = || kit::portrait(glance.portrait.as_deref(), &glance.name, PORTRAIT);
     let temp = || {
-        let words = kit::hp::temp_words(glance.temp, step.state_word);
-        let words = kit::text(Type::Small, c.hp.temp, words).flex_none();
+        let words = kit::hp::temp(glance.temp, step.state_word);
         kit::target(words, format!("{} temporary HP", glance.name))
     };
     Parts {

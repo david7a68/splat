@@ -228,7 +228,7 @@ fn plan_add_reveals_its_row() {
     shell.click_through(&["Add a fight", "Shrine of Cinders"]);
     shell.expect_unclipped("More actions for Shrine of Cinders");
     shell.expect_unclipped("Undo add Shrine of Cinders");
-    assert!(shell.has_text(|words| words.starts_with("XP 400 · ")));
+    assert!(shell.has_text(|words| words.starts_with("XP 400 · Low (")));
     shell.click_through(&["More actions for Shrine of Cinders", "Edit encounter"]);
     shell.update_and_notify(|root| root.app.encounters.set_count("actor_cultist_1", &Ok(3)));
     shell.click("Back to session");
@@ -237,13 +237,13 @@ fn plan_add_reveals_its_row() {
     };
     assert!(row(
         &mut shell,
-        "Draft · XP 800 · ",
+        "Draft · XP 800 · Low (",
         ") · 4 × Ember Cultist"
     ));
     shell.click_through(&["More actions for Shrine of Cinders", "Edit encounter"]);
     shell.update_and_notify(|root| root.app.encounters.set_count("actor_cultist_1", &Ok(1)));
     shell.click("Back to session");
-    assert!(row(&mut shell, "XP 400 · ", ") · 2 × Ember Cultist"));
+    assert!(row(&mut shell, "XP 400 · Low (", ") · 2 × Ember Cultist"));
     let note = shell.expect_unclipped("Note text");
     let rules = probe::find_all("Plan row rule");
     assert!(!rules.is_empty() && rules.iter().all(|rule| rule.right() == note.right()));

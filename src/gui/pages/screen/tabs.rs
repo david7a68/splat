@@ -11,7 +11,8 @@ use gpui::{
 use kit::WithTooltip as _;
 use std::{cell::Cell, rc::Rc};
 
-const TAB_MOST: Pixels = px(160.0);
+/// The most that a name takes in a line that scrolls.
+const NAME_MOST: Pixels = px(160.0);
 /// The place of the count of new rolls.
 const MARK: Pixels = px(crate::design::ICON_SLOT + crate::design::XS);
 
@@ -158,7 +159,7 @@ pub(super) fn remove_item(
 pub(super) fn tab_actions(
     root: &mut SplatRoot,
     key: &TabKey,
-    tile: &Tile,
+    (tile, names): (&Tile, Option<&Names>),
     compact: bool,
     cx: &mut Context<SplatRoot>,
 ) -> (AnyElement, bool) {
@@ -182,12 +183,13 @@ pub(super) fn tab_actions(
             .name(label)
             .hint(format!("{hidden} more tabs and tab actions"));
         let mut menu = kit::MenuButton::new(menu_id, button);
-        for (tab, (_, full)) in tile.tabs.iter().zip(super::tab_names(root, &tile.tabs)) {
+        let names = names.into_iter().flat_map(|names| &names.words);
+        for (tab, (_, full)) in tile.tabs.iter().zip(names) {
             let target = key.tile.with(&tab.id);
             let show = on_grid(cx, &key.tile.grid, false, move |root, window, cx| {
                 choose(root, &target, window, cx);
             });
-            let item = kit::MenuItem::keyed(format!("show-{}", tab.id), full);
+            let item = kit::MenuItem::keyed(format!("show-{}", tab.id), full.clone());
             menu = menu.item(item.checked(tab.id == key.tab).on_click(show));
         }
         menu
@@ -337,29 +339,47 @@ pub(super) fn minimum_width() -> Pixels {
     kit::IconButton::SIZE * 3.0 + MIN_TARGET + S + XS
 }
 
-/// The width of each tab with its whole name. `mark` is the place of the count of new rolls.
-fn whole_widths(
-    root: &SplatRoot,
-    tile: &Tile,
-    (padding, mark): (Pixels, Pixels),
-    window: &Window,
-) -> Vec<Pixels> {
-    let names = super::tab_names(root, &tile.tabs).into_iter();
-    let widths = names.zip(&tile.tabs).map(|((name, _), tab)| {
-        let name = super::tile::title_width(window, &name).min(TAB_MOST);
-        let mark = if tab.kind == Kind::Rolls {
-            mark
-        } else {
-            px(0.)
-        };
-        (name + mark + padding * 2.).max(MIN_TARGET)
-    });
-    widths.collect()
+/// The names of a tile's tabs in this frame, and the width of each whole name.
+pub(super) struct Names {
+    words: Vec<(String, String)>,
+    widths: Vec<Pixels>,
+    marks: Pixels,
 }
 
-pub(super) fn whole_width(root: &SplatRoot, tile: &Tile, window: &Window) -> Pixels {
-    let widths = whole_widths(root, tile, (XS, MARK), window);
-    widths.into_iter().sum()
+impl Names {
+    pub fn of(root: &SplatRoot, tile: &Tile, window: &Window) -> Self {
+        let words = super::tab_names(root, &tile.tabs);
+        let names = words.iter();
+        let widths = names.map(|(name, _)| super::tile::title_width(window, name));
+        Self {
+            widths: widths.collect(),
+            marks: tile.tabs.iter().map(mark).sum(),
+            words,
+        }
+    }
+
+    fn padded(&self, padding: Pixels) -> Vec<Pixels> {
+        let widths = self.widths.iter();
+        let widths = widths.map(|width| (*width + padding * 2.).max(MIN_TARGET));
+        widths.collect()
+    }
+
+    /// The line that shows each name whole.
+    fn whole(&self, padding: Pixels) -> Pixels {
+        self.padded(padding).into_iter().sum::<Pixels>() + self.marks
+    }
+
+    pub fn width(&self) -> Pixels {
+        self.whole(XS)
+    }
+}
+
+/// The count of new rolls has its place at all times, so a roll moves no tab.
+fn mark(tab: &Tab) -> Pixels {
+    match tab.kind {
+        Kind::Rolls => MARK,
+        _ => px(0.),
+    }
 }
 
 /// The most that one tab takes, so that all tabs fit. A long name gives way before a short one.
@@ -379,12 +399,11 @@ fn most_width(mut widths: Vec<Pixels>, mut room: Pixels) -> Pixels {
 pub(super) fn strip(
     root: &mut SplatRoot,
     key: &TileKey,
-    tile: &Tile,
+    (tile, names): (&Tile, &Names),
     (width, arranging): (Pixels, bool),
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let names = super::tab_names(root, &tile.tabs);
     let shown = super::selected(root, key, tile).map(|tab| tab.id.clone());
     let shown = shown.unwrap_or_default();
     let count = tile.tabs.len();
@@ -394,18 +413,13 @@ pub(super) fn strip(
         .filter(|now| *now > px(0.))
         .unwrap_or(width);
     let control = kit::IconButton::SIZE;
-    // While all names fit, the count of new rolls has its place at all times, so it moves no tab.
-    let news = !arranging && root.app.party.reader.rolls.unread() > 0;
-    let marked = news || whole_width(root, tile, window) <= width;
-    let mark = if marked { MARK } else { px(0.) };
-    let marks = tile.tabs.iter().filter(|tab| tab.kind == Kind::Rolls);
-    let marks = mark * marks.count() as f32;
-    let share = (width - marks) / count.max(1) as f32;
-    let fits = count <= 4 && share >= MIN_TARGET + S * 2.;
-    let least = control * 2. + MIN_TARGET + S * 2. + XS + marks;
+    let share = (width - names.marks) / count.max(1) as f32;
+    let fits = names.whole(XS) <= width || count <= 4 && share >= MIN_TARGET + S * 2.;
+    let least = control * 2. + MIN_TARGET + S * 2. + XS + names.marks;
     let arrows = !fits && width >= least;
-    let padding = if fits && share < TAB_MOST { XS } else { S };
-    let widths = whole_widths(root, tile, (padding, mark), window);
+    let close = fits && (share < NAME_MOST || names.whole(S) > width);
+    let padding = if close { XS } else { S };
+    let widths = names.padded(padding);
     let state = &mut root.pages.screen.tile(key, cx).tabs;
     if fits {
         handle.set_offset(Default::default());
@@ -421,19 +435,19 @@ pub(super) fn strip(
     }
     let whole = whole_tabs(&handle, count);
     let most = match fits {
-        true => most_width(widths.clone(), width),
-        false if arrows => width - control * 2.,
-        false => width,
+        true => most_width(widths.clone(), width - names.marks),
+        false if arrows => (width - control * 2.).min(NAME_MOST + padding * 2.),
+        false => width.min(NAME_MOST + padding * 2.),
     };
     let row = kit::h_flex().id(id(key, "tabs")).flex_1().min_w_0();
     let mut row = row.overflow_x_scroll().track_scroll(&handle);
-    for (at, (tab, names)) in tile.tabs.iter().zip(names).enumerate() {
+    for (at, (tab, names)) in tile.tabs.iter().zip(&names.words).enumerate() {
         let chosen = tab.id == shown;
-        let drawn = one_tab(root, key, tab, names, (chosen, marked), arranging, cx)
+        let drawn = one_tab(root, key, tab, names, chosen, arranging, cx)
             .pl(if at == 0 { XS } else { padding })
             .pr(padding)
             .min_w(MIN_TARGET)
-            .max_w(most)
+            .max_w(most + mark(tab))
             .when(!fits || widths[at] <= most, |tab| tab.flex_none())
             .when(!whole[at], |tab| tab.invisible());
         if !chosen {
@@ -513,22 +527,22 @@ fn one_tab(
     root: &SplatRoot,
     key: &TileKey,
     tab: &Tab,
-    (name, full): (String, String),
-    (chosen, marked): (bool, bool),
+    (name, full): &(String, String),
+    chosen: bool,
     arranging: bool,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Stateful<gpui::Div> {
     let c = colors();
-    let rolls = !arranging && tab.kind == Kind::Rolls;
-    let unread = rolls.then(|| root.app.party.reader.rolls.unread());
+    let rolls = tab.kind == Kind::Rolls;
+    let unread = (rolls && !arranging).then(|| root.app.party.reader.rolls.unread());
     let unread = unread.unwrap_or(0);
     let ink = match (unread, chosen) {
         (1.., _) => c.accent,
         (_, true) => c.text,
         _ => c.muted,
     };
-    let words = super::tile::title_words(&name, ink);
-    let mark = (rolls && marked).then(|| {
+    let words = super::tile::title_words(name, ink);
+    let mark = rolls.then(|| {
         let count = (unread > 0).then(|| kit::text(Type::Numeral, ink, unread.to_string()));
         let slot = kit::h_flex().flex_none().w(theme::ICON_SLOT);
         slot.justify_center().children(count)
@@ -541,13 +555,13 @@ fn one_tab(
         .role(gpui::Role::Tab)
         .aria_label(full.clone())
         .aria_selected(chosen)
-        .child(div().min_w_0().max_w(TAB_MOST).child(words))
+        .child(div().min_w_0().child(words))
         .children(mark)
         .when(unread > 0, |tab| {
             tab.aria_description(format!("{unread} new"))
         })
         .with_tooltip(match unread {
-            0 => full,
+            0 => full.clone(),
             count => format!("{name} · {count} new"),
         });
     let drawn = kit::target(drawn, format!("tab {name}"));
