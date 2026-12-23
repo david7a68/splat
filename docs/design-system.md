@@ -916,9 +916,9 @@ other actions, such as `Update N links`. Closing a message leaves its step avail
 **Undo.** The button says `Undo`. Its name and hint give the full action, such as `Undo delete Ash Wolf`.
 A button takes back its named step. Ctrl+Shift+Z restores that step, if it supports Redo. Ctrl+Z
 takes back the newest change that still applies. A scene task names its scene. Check that one scene
-and one task still match. A step that fails leaves the key order.
-Keep the reason with the result and its Undo until dismissed. Check the object, dependencies and drafts
-before writing. Keep later words. An action with no Undo asks first.
+and one task still match. A refused or locked step leaves the key order. Give the reason.
+A refused Undo keeps its button for another try. A refused Redo leaves only the reason.
+Check the object, dependencies and drafts before writing. Keep later words. An action with no Undo asks first.
 
 **Ctrl+Z** takes back the latest action across all pages. **Ctrl+Shift+Z** restores the last step
 taken back, in its original place. Only a new action ends Redo. For a hidden change, press once

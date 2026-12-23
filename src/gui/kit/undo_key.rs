@@ -347,11 +347,11 @@ impl SplatRoot {
                 self.app.open_campaign(CampaignTab::Packages)
             }
             CampaignList => {
-                if let Some(reason) = pages::settings::campaign_list::list_lock(self) {
-                    return Some(reason.into());
-                }
-                if !self.can_leave_campaign() {
-                    return None;
+                let lock = pages::settings::campaign_list::list_lock(self);
+                if lock.is_some() || !self.can_leave_campaign() {
+                    let reason = lock.or_else(|| self.app.blocked_switch())?;
+                    self.app.campaigns.acts.blocked(id, reason);
+                    return (!here).then(|| reason.into());
                 }
             }
             On(World) | Thread | WorldNote | NoteFile | Lookup | LookupNote | Board | Property => {
@@ -367,7 +367,7 @@ impl SplatRoot {
         let Command::Take(_, why) = command else {
             unreachable!()
         };
-        // A visible owner already shows the reason beside its retry button.
+        // A visible owner already shows the reason.
         why.filter(|_| !site.location(self, &step).1)
     }
 }

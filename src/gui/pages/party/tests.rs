@@ -1863,6 +1863,18 @@ fn shared_inventory_changes() {
     shell.click("Undo set Hempen rope");
     count_goes(&mut shell, "Set Hempen rope in Loose items to 5.");
     assert_eq!(shell.read_app(first), 5, "Undo puts the count back");
+    // A failed Redo says why. It cannot return as a button after a new act.
+    let fail = shell.update_app(|app| app.party.reader.inventory.hold_refresh());
+    shell.press("ctrl-shift-z");
+    assert!(shell.read_app(|app| app.party.reader.inventory.writing()));
+    fail();
+    shell.settle();
+    shell.expect_contains("Lost connection.");
+    shell.click("Refresh party");
+    shell.settle();
+    shell.add_day_to_undo();
+    shell.expect_no_target("Undo set Hempen rope", "the count already went back");
+    assert_eq!(shell.read_app(first), 5);
     // A tracker press between the count and its reply comes back first.
     shell.press("ctrl-t");
     shell.update_app(|app| {

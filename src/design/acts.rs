@@ -78,7 +78,7 @@ impl<T> Step<T> {
         }
     }
 
-    fn live(&self) -> bool {
+    pub fn live(&self) -> bool {
         self.applied() || self.order() > ResultOrder::latest()
     }
 
@@ -368,7 +368,7 @@ impl<W: ?Sized> Acts<W> {
         self.here
             .iter()
             .rev()
-            .filter(|a| a.waiting.is_none() && (a.refused.is_some() || !a.replaced && a.applied()))
+            .filter(|a| a.applied() && a.waiting.is_none() && (a.refused.is_some() || !a.replaced))
     }
 
     pub fn of(&self, object: impl ToString) -> Option<&Act<W>> {
@@ -399,6 +399,25 @@ impl<W: ?Sized> Acts<W> {
         act.applied()
     }
 
+    /// Only a change that still stands can offer another Undo.
+    pub fn blocked(&mut self, id: ResultOrder, why: impl Into<String>) {
+        let Some(at) = self.here.iter().position(|a| a.id == id) else {
+            return;
+        };
+        let act = &mut self.here[at];
+        if act.applied() {
+            act.waiting = None;
+            act.refused = Some(why.into());
+            act.dismissed = false;
+        } else {
+            let owner = self.here.remove(at).change.owner;
+            self.refuse(why);
+            if let Some(owner) = owner {
+                self.owned_by(owner);
+            }
+        }
+    }
+
     pub fn answered(&mut self, id: ResultOrder, why: Option<String>) -> bool {
         let Some(act) = self.here.iter_mut().find(|a| a.id == id) else {
             return false;
@@ -407,8 +426,7 @@ impl<W: ?Sized> Acts<W> {
             return false;
         };
         if let Some(why) = why {
-            act.refused = Some(why);
-            act.dismissed = false;
+            self.blocked(id, why);
         } else if act.kind == Kind::Swap {
             act.move_at(when);
         } else {
@@ -418,8 +436,7 @@ impl<W: ?Sized> Acts<W> {
     }
 
     pub fn next(&mut self, redo: bool) -> Option<Choice> {
-        self.here
-            .retain(|a| a.refused.is_some() || a.waiting.is_some() || a.live());
+        self.here.retain(|a| a.waiting.is_some() || a.live());
         let steps = self
             .here
             .iter()
@@ -453,10 +470,8 @@ pub fn undo<W: ?Sized>(
     };
     let act = &mut acts.here[at];
     act.run = Some(run);
-    act.refused = why.clone();
-    if why.is_some() {
-        act.waiting = None;
-        act.dismissed = false;
+    if let Some(why) = &why {
+        acts.blocked(id, why);
     } else if act.waiting.is_none() {
         if act.kind == Kind::Swap {
             act.moved();
@@ -505,6 +520,8 @@ mod tests {
             Swap,
             Once,
             Refuse,
+            RefuseRedo,
+            Locked,
             Late,
             Fight,
         }
@@ -532,11 +549,11 @@ mod tests {
                 Vec::<Entry>::new(),
             );
             for at in 0..60 {
-                let press = draw(14);
+                let press = draw(17);
                 let store = draw(2);
                 match press {
-                    0..=4 => {
-                        let action = [Swap, Once, Refuse, Late, Fight][press];
+                    0..=6 => {
+                        let action = [Swap, Once, Refuse, Late, Fight, RefuseRedo, Locked][press];
                         let id = ResultOrder::step();
                         let words = at.to_string();
                         let acts = &mut desk.stores[store];
@@ -547,10 +564,12 @@ mod tests {
                         } else if action == Once {
                             acts.done_at(id, at, words, "Undo", |_| Ok(()));
                         } else {
+                            let mut back = false;
                             acts.swap_at(id, at, words, "Undo", move |d| {
-                                if action == Refuse {
+                                if action == Refuse || action == RefuseRedo && back {
                                     return Err("Changed.".into());
                                 }
+                                back = true;
                                 if action == Late {
                                     d.stores[store].wait(id);
                                 }
@@ -565,11 +584,16 @@ mod tests {
                         });
                         undone.clear();
                     }
-                    5..=10 => {
-                        let redo = matches!(press, 7 | 8);
+                    7 => {
+                        // A dice roll has no Undo.
+                        ResultOrder::step();
+                        undone.clear();
+                    }
+                    8..=13 => {
+                        let redo = matches!(press, 10 | 11);
                         let list = if redo { &mut undone } else { &mut done };
                         let mut available = list.iter().copied().filter(|e| !pending.contains(e));
-                        let target = if press >= 9 {
+                        let target = if press >= 12 {
                             let last = list.iter().rfind(|e| e.action == Fight);
                             let buttons =
                                 available.filter(|e| e.action != Fight || Some(e) == last);
@@ -583,32 +607,50 @@ mod tests {
                             if e.action == Fight {
                                 let step = desk.fight.iter_mut().find(|s| s.id == e.id).unwrap();
                                 step.moved();
+                            } else if e.action == Locked {
+                                let acts = &mut desk.stores[e.store];
+                                acts.blocked(e.id, "Locked.");
+                                let act = acts.of(e.at).unwrap();
+                                assert!(act.undo.is_some() && act.refused.is_some());
                             } else {
                                 let why = undo(&mut desk, |d| &mut d.stores[e.store], e.id);
-                                assert_eq!(why.is_some(), e.action == Refuse);
+                                assert_eq!(
+                                    why.is_some(),
+                                    e.action == Refuse || e.action == RefuseRedo && redo
+                                );
                             }
                             if e.action == Late {
                                 pending.push(e);
                             }
-                            if redo {
+                            if redo && e.action == RefuseRedo {
+                                let acts = &desk.stores[e.store];
+                                assert_eq!(acts.refusal(), Some("Changed."));
+                                assert!(acts.of(e.at).is_none());
+                            } else if redo {
                                 done.insert(done.partition_point(|v| v.at < e.at), e);
-                            } else if !matches!(e.action, Once | Refuse) {
+                            } else if !matches!(e.action, Once | Refuse | Locked) {
                                 undone.push(e);
                             }
                         }
                     }
-                    11 | 12 if !pending.is_empty() => {
+                    14 | 15 if !pending.is_empty() => {
                         let e = pending.remove(draw(pending.len()));
-                        let failed = press == 12;
+                        let failed = press == 15;
                         assert!(
                             desk.stores[e.store].answered(e.id, failed.then(|| "Failed.".into()))
                         );
                         if failed {
+                            let acts = &desk.stores[e.store];
+                            if let Some(act) = acts.of(e.at) {
+                                assert!(act.applied() && act.refused.is_some());
+                            } else {
+                                assert_eq!(acts.refusal(), Some("Failed."));
+                            }
                             done.retain(|v| *v != e);
                             undone.retain(|v| *v != e);
                         }
                     }
-                    13 => {
+                    16 => {
                         desk.stores[store].clear();
                         for list in [&mut done, &mut undone, &mut pending] {
                             list.retain(|v| v.action == Fight || v.store != store);
