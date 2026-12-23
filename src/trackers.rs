@@ -609,7 +609,9 @@ impl Trackers {
     /// A changed value is an edit. An action still needs Enter. A refused
     /// write waits for an explicit retry, even when the panel closes.
     pub fn blur_asking(&mut self, from: &AskedIn) {
-        let Some(asking) = self.asking(from) else { return };
+        let Some(asking) = self.asking(from) else {
+            return;
+        };
         if !matches!(asking.state, view::InputState::Editing) {
             return;
         }

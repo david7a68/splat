@@ -398,7 +398,11 @@ fn due_heading(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<gpui::Div> {
             .hint(words.clone())
             .on_click(kit::clicked(cx, move |root| show(root, Some(id.clone()))));
         line = line
-            .child(kit::text::one_line(Type::Body, colors().text, words).min_w_0().flex_1())
+            .child(
+                kit::text::one_line(Type::Body, colors().text, words)
+                    .min_w_0()
+                    .flex_1(),
+            )
             .child(show);
     }
     Some(line.child(kit::on_paint(move |_, window, _| {
@@ -1002,7 +1006,14 @@ impl View<'_> {
                 let field = number_field(id, ask, cx).focus(self.focus_field);
                 let width = width.unwrap_or_default();
                 let words = &reference.label;
-                return amount_in_place(window, words, field, width, ask.invalid(), self.focus_field);
+                return amount_in_place(
+                    window,
+                    words,
+                    field,
+                    width,
+                    ask.invalid(),
+                    self.focus_field,
+                );
             }
             let focus = self.state.stop(&id, window, cx);
             let button = kit::Button::secondary(id, label)
@@ -1037,7 +1048,12 @@ fn number_field(id: ElementId, ask: &Asking, cx: &Context<SplatRoot>) -> kit::Te
             root.app.trackers.end_asking(&HERE, false)
         }))
         .on_blur(kit::on_act(cx, move |root| {
-            if root.app.trackers.asking(&HERE).is_some_and(|ask| ask.asked == owner) {
+            if root
+                .app
+                .trackers
+                .asking(&HERE)
+                .is_some_and(|ask| ask.asked == owner)
+            {
                 keep_place(root).blur_asking(&HERE);
             }
         }))

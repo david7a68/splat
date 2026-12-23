@@ -505,6 +505,9 @@ fn trackers_in_the_lookup_tile_and_the_timeline_result() {
     let none = file.find(r#"{ "id": "none""#).unwrap();
     write_screen(&mut shell, &format!("{}{lookup} ] }} ] }}", &file[..none]));
     shell.press("ctrl-t");
+    shell.click("History of Elapsed race time");
+    shell.press("escape");
+    expect_focus(&mut shell, "History of Elapsed race time");
     shell.click(Query::under("trackers-scroll", "Cistern or Sands"));
     shell.click("Show notice");
     expect_focus(&mut shell, "Roll Rival Track");

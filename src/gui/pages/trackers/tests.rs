@@ -666,6 +666,42 @@ fn quick_actions_amounts_and_values() {
     assert!(!left.contains("Crowd loves it") && events(&mut shell) == count);
     shell.expect_bounds("Add to Timeline", "the act can be added again");
     assert_eq!(value(&mut shell, "favor", None), 1);
+
+    // Leaving an edited value records it once. A closed panel still has global Undo.
+    let field = "Set value: Crowd Favor";
+    for leave in ["tab", "click", "ctrl-t", "close", "ctrl-k"] {
+        press_in_view(&mut shell, field);
+        shell.type_text("7");
+        match leave {
+            "click" => shell.click("Find a tracker"),
+            "close" => shell.click("Close Trackers panel"),
+            _ => shell.press(leave),
+        }
+        assert_eq!(value(&mut shell, "favor", None), 7, "{leave}");
+        assert_eq!(typed(&mut shell), None);
+        if shell.trackers_open() {
+            shell.click("Undo: Crowd Favor change");
+        } else {
+            if leave == "ctrl-k" {
+                shell.press("escape");
+            }
+            shell.press("ctrl-z ctrl-z");
+            shell.press("ctrl-t");
+        }
+        assert_eq!(value(&mut shell, "favor", None), 1, "{leave}");
+    }
+    let before = fs::read(&ledger).unwrap();
+    press_in_view(&mut shell, field);
+    shell.type_text("7x");
+    shell.press("tab");
+    shell.expect_contains("Type a whole number");
+    assert_eq!(typed(&mut shell).as_deref(), Some("7x"));
+    shell.press("escape");
+    assert_eq!(typed(&mut shell), None);
+    press_in_view(&mut shell, field);
+    shell.type_text("8");
+    shell.press("escape");
+    assert_eq!(fs::read(&ledger).unwrap(), before);
 }
 
 /// A notice: its jump, its rolls, its changes, Done and Undo, at the smallest window.
@@ -682,6 +718,12 @@ fn a_notice_from_its_mark_to_done() {
     for name in ["Undo: Cistern or Sands", "Show notice", "Add to Timeline"] {
         shell.expect_unclipped(name);
     }
+    shell.expect_unclipped("id:trackers-show-due");
+    shell.expect_contains("Bell is due");
+    shell.capture("trackers__hidden-bell__960x640");
+    shell.press("ctrl-t ctrl-t");
+    shell.expect_unclipped("Roll Rival Track");
+    shell.expect_no_target("id:trackers-show-due", "the Bell is in view");
     shell.click("Show notice");
     expect_focus(&mut shell, "Roll Rival Track");
     shell.capture("trackers__03-trackers-a-notice__960x640");
@@ -736,6 +778,10 @@ fn a_notice_from_its_mark_to_done() {
     expect_focus(&mut shell, "Find a tracker");
     shell.click("Undo: Bell done");
     assert_eq!(shell.due_count(), 1);
+    shell.type_in("Find a tracker", "favor");
+    shell.expect_no_target("Roll Rival Track", "the filter hides the Bell");
+    shell.click("id:trackers-show-due");
+    expect_focus(&mut shell, "Roll Rival Track");
 
     // Two tables with one heading: each button names its place and its die.
     let root = shell.campaign().path;
@@ -787,6 +833,12 @@ fn histories_in_the_readers() {
     shell.click("Undo delete Take seal: Keyring +1");
     assert_eq!(value(&mut shell, "seals", Some("Keyring")), 1);
     shell.click("id:lookup-back");
+    expect_focus(&mut shell, "History of Seals");
+    shell.press("enter");
+    shell.click("id:tracker-history-c-01de5ea1-more");
+    shell.press("escape");
+    assert!(!shell.trackers_open(), "the menu took the first Escape");
+    shell.press("escape");
     expect_focus(&mut shell, "History of Seals");
     shell.press("enter");
 
@@ -905,6 +957,8 @@ fn tracker_panel_layout() {
             shell.expect_unclipped("Set value: Rations");
             shell.expect_unclipped("History of Rations");
             press_in_place(shell, "Buy", 1);
+            shell.expect_unclipped("id:trackers-show-due");
+            shell.capture_step("tracker-panel__hidden");
             press_in_place(shell, "Eat", 0);
             press_in_place(shell, "Buy", 1);
             let undone = shell.expect_bounds("Buy", "before Undo").top();
