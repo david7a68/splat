@@ -39,7 +39,7 @@ def prepare(root, listing):
 
     # Cargo trusts mtimes relative to its outputs, not to the previous check.
     # An input can even change between that check and the end of a build.
-    # A deleted input needs no rule: Cargo rebuilds what read the file or its folder.
+    # A deleted input needs no rule: Cargo misses each file that a build named.
     reason = None
     if not previous:
         reason = "no record"

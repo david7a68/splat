@@ -109,7 +109,10 @@ class Proof(unittest.TestCase):
 ''')
         (self.root / "build.rs").write_text('''fn main() {
     println!("cargo:rerun-if-changed=notes");
-    println!("cargo:rustc-env=NOTES={}", std::fs::read_dir("notes").unwrap().count());
+    let notes = std::fs::read_dir("notes").unwrap().map(|note| {
+        println!("cargo:rerun-if-changed={}", note.unwrap().path().display());
+    });
+    println!("cargo:rustc-env=NOTES={}", notes.count());
 }
 ''')
         (self.root / "notes").mkdir()
@@ -121,7 +124,11 @@ class Proof(unittest.TestCase):
         def run(notes, status=0, delete=None):
             if delete:
                 files.remove(delete)
-                (self.root / delete).unlink()
+                path = self.root / delete
+                folder = path.parent.stat()
+                path.unlink()
+                # `rsync -a --delete` restores a folder with its old time.
+                os.utime(path.parent, ns=(folder.st_atime_ns, folder.st_mtime_ns))
             listing = self.root / "target.files"
             listing.write_bytes(b"".join(name.encode() + b"\0" for name in files))
             prepare(self.root, listing)
