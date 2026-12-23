@@ -818,23 +818,23 @@ fn setup_starts_round_one_and_undo_brings_it_back() {
     shell.expect_bounds(&here, "Undo brings the row back");
     shell.expect_bounds(&format!("PARTICIPANTS {count}"), "with its place");
     // Shift+F10 again opens the menu of the next row on screen, not of the chosen one and not of
-    // the next one by initiative.
+    // the next one by initiative: here the last on screen goes first.
     let all = drawn(&mut shell, "Here: ");
-    let turns = shell.read_run(|run| {
-        let order = run.state().order.iter();
-        Vec::from_iter(order.map(|row| run.rows()[*row].name.clone()))
+    on_run(&mut shell, |run| {
+        for row in 0..count {
+            run.run_command(Command::Initiative(row, Some(row as i64)));
+        }
+        assert!(run.state().order.iter().copied().eq((0..count).rev()));
     });
-    assert_ne!(all, turns);
-    let at = all.iter().position(|name| *name == npc).unwrap();
     let mut left = all.clone();
-    shell.click(&format!("Initiative for {npc}"));
+    shell.click(&format!("Initiative for {}", all[1]));
     shell.press("tab");
     for step in 0..2 {
         shell.press("shift-f10 end enter");
-        left.remove(at.min(left.len() - 1));
+        left.remove(1);
         assert_eq!(drawn(&mut shell, "Here: "), left, "removal {step}");
     }
-    shell.press("ctrl-z ctrl-z");
+    on_run(&mut shell, |run| (0..count + 2).for_each(|_| run.undo()));
     assert_eq!(drawn(&mut shell, "Here: "), all);
     shell.right_click(&npc);
     shell.click(&format!("Initiative score ({score})"));
