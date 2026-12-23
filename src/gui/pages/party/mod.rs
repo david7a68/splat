@@ -19,13 +19,14 @@ use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, Window, div, px,
 };
 use splat_campaign::encounter_run::FightRow;
+use splat_party::combat_sync::editor::Editor;
 use splat_party::party::Member as PartyMember;
 use splat_party::party_bar::{Glance, HpFrom, Measured, common_source};
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 use uuid::Uuid;
 
-pub(crate) use by_hand::save_key;
+pub(crate) use by_hand::{escape_new, save_key};
 pub(crate) use inventory::escape;
 pub(crate) use rest::lines as rest_lines;
 
@@ -34,6 +35,7 @@ pub struct State {
     reviewing: bool,
     fight: Revised<FightParty>,
     glances: std::cell::RefCell<Memo<Stamp, Read>>,
+    last_read: sheet::Kept<Option<Arc<Editor>>>,
     measured: Memo<Stamp, Arc<Vec<Measured>>>,
     focus_name: bool,
     pub(crate) page: usize,
@@ -145,6 +147,12 @@ pub(crate) fn review_changes(root: &mut SplatRoot) {
     root.pages.party.reviewing = true;
 }
 
+fn connect(id: &'static str, cx: &Context<SplatRoot>) -> Link {
+    Link::new(id, "Connect D&D Beyond")
+        .hint("Open Settings to connect. Press Alt+Left to return to Party.")
+        .on_click(kit::clicked(cx, |root| root.app.open_sign_in()))
+}
+
 /// The step that brings the sheets: connect, then link, then read.
 fn read_sheets(
     root: &SplatRoot,
@@ -153,10 +161,7 @@ fn read_sheets(
     cx: &Context<SplatRoot>,
 ) -> AnyElement {
     if !connected {
-        return Link::new("party-connect", "Connect D&D Beyond")
-            .hint("Open Settings to connect. Press Alt+Left to return to Party.")
-            .on_click(kit::clicked(cx, |root| root.app.open_sign_in()))
-            .into_any_element();
+        return connect("party-connect", cx).into_any_element();
     }
     if !linked {
         return Link::new("party-link", "Open Link and folder")
@@ -172,6 +177,7 @@ fn read_sheets(
         .on_click(kit::clicked(cx, |root| {
             if let Some(session) = root.app.settings.campaign_session().1 {
                 root.app.party.reader.refresh_by_hand(session, &root.ctx);
+                root.app.party.check_current();
             }
         }))
         .into_any_element()
@@ -460,6 +466,8 @@ fn stats_width(room: Pixels) -> Pixels {
     (room * 0.45).clamp(px(384.), px(608.))
 }
 
+const NO_CHARACTERS: &str = "No characters yet";
+
 fn empty_page(
     root: &SplatRoot,
     connected: bool,
@@ -472,7 +480,7 @@ fn empty_page(
     } else if linked && reader.error.is_some() {
         "Could not read the party"
     } else {
-        "No characters yet"
+        NO_CHARACTERS
     };
     let steps = kit::empty::steps([new_character("party-empty-add", true, cx)]);
     let inventory = (connected && linked).then(|| {
@@ -503,9 +511,6 @@ fn body(
         party.by_hand.open(id);
     }
     let empty = !party.has_members();
-    if empty && let Some(form) = by_hand::pane(root, cx) {
-        return form;
-    }
     let missing = splat_party_page::missing_runs(&root.app.party).map(kit::help);
     let page = kit::v_flex().size_full().children(missing);
     let rest = || div().flex_1().min_h_0();

@@ -50,7 +50,7 @@ fn the_editor_lists_every_value_the_panel_steps() {
     assert_eq!(life_step(&editor, "Maximum HP modifier").value, 0);
     assert_eq!(
         section(&editor, "section-limited")[0].1[0].note.as_deref(),
-        Some("2 of 3 left")
+        Some("of 3 left")
     );
     assert_eq!(editor.exhaustion.as_ref().map(|s| s.value), Some(2));
     let slots = &section(&editor, "section-slots")[0].1;
@@ -59,24 +59,26 @@ fn the_editor_lists_every_value_the_panel_steps() {
         1,
         "only a spent level is known without a capacity"
     );
-    assert_eq!(slots[0].note.as_deref(), Some("Limit unknown"));
+    assert_eq!(slots[0].value, 1);
+    assert_eq!(slots[0].note.as_deref(), Some("spent, limit unknown"));
     assert_eq!(section(&editor, "section-currency")[0].1.len(), 5);
     let (_, wand) = &section(&editor, "section-inventory")[0];
     assert_eq!(
         wand.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
-        ["Wand of Web quantity", "Wand of Web charges spent"]
+        ["Wand of Web quantity", "Wand of Web charges"]
     );
-    assert_eq!(wand[1].note.as_deref(), Some("of 3"));
+    assert_eq!(wand[1].note.as_deref(), Some("of 3 left"));
     assert_eq!(
         section(&editor, "section-companions")[0].1[0]
             .note
             .as_deref(),
-        Some("Stat block average 5 HP")
+        Some("of 5 HP on average")
     );
 }
 
+/// The DM reads and sets what is left. The sheet gets what is spent.
 #[test]
-fn editable_slots_follow_the_sheet_pools() {
+fn every_limited_count_is_what_is_left() {
     let mut sync = read(true);
     let mut record = crate::test_support::sheets::HEROES[0].snapshot().unwrap();
     for (name, max) in [
@@ -97,18 +99,26 @@ fn editable_slots_follow_the_sheet_pools() {
     let editor = sync.editor().unwrap();
     let slots = &section(&editor, "section-slots")[0].1;
     assert_eq!(slots.len(), 3);
-    for (step, (label, max, left)) in slots.iter().zip([
+    let uses = &section(&editor, "section-limited")[0].1;
+    let charges = &section(&editor, "section-inventory")[0].1[1..];
+    let steps = slots.iter().chain(uses).chain(charges);
+    let known = [
         ("Spell slots, level 1", 4, 3),
         ("Spell slots, level 2", 2, 2),
         ("Pact slots, level 3", 1, 1),
-    ]) {
-        assert_eq!(step.label, label);
-        assert_eq!(step.range, 0..=max);
-        assert_eq!(step.note, Some(format!("{left} of {max} left")));
-        sync.step(step, 99);
+        ("Second Wind", 3, 2),
+        ("Charges", 3, 2),
+    ];
+    assert_eq!(steps.clone().count(), known.len());
+    for (step, (label, max, left)) in steps.zip(known) {
+        assert_eq!((step.label.as_str(), step.value), (label, left));
+        assert_eq!(step.range, 0..=max, "{label}");
+        assert_eq!(step.note, Some(format!("of {max} left")));
+        for (asked, left) in [(max + 9, max), (0, 0), (1, 1)] {
+            sync.step(step, asked);
+            assert_eq!(sync.values()[&step.key][step.field], max - left, "{label}");
+        }
     }
-    assert_eq!(sync.values()["slots"]["level1"], 4);
-    assert_eq!(sync.values()["pact"]["level3"], 1);
 }
 
 #[test]

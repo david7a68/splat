@@ -329,6 +329,16 @@ impl CombatSync {
         (!edits.values.is_empty()).then_some(edits)
     }
 
+    /// The unsent values, a line for each.
+    pub(crate) fn unsent_lines(&self) -> Option<Vec<String>> {
+        let (edits, sheet) = (self.sheet_edits()?, self.remote.as_ref()?);
+        let line = |(key, value): (&String, &Value)| {
+            let change = describe_change(sheet, key, Some(value), sheet.groups.get(key));
+            format!("{}: {change}", self.group_name(key))
+        };
+        Some(edits.values.iter().map(line).collect())
+    }
+
     pub(crate) fn restore_edits(&mut self, edits: SheetEdits) {
         let base = self.remote.get_or_insert_with(|| Remote {
             max_hp: edits.max_hp,
@@ -700,7 +710,8 @@ impl CombatSync {
     }
 
     pub fn conflict_rows(&self) -> Vec<ConflictRow> {
-        let max = self.max_hp().unwrap_or(0);
+        let unread = Remote::default();
+        let remote = self.remote.as_ref().unwrap_or(&unread);
         let waits = self.busy() || self.error.is_some();
         let busy = waits.then_some(WAIT_FOR_READ);
         let read_only = self.read_only();
@@ -712,8 +723,8 @@ impl CombatSync {
                     key: key.clone(),
                     title: format!("{} conflict", self.group_name(key)),
                     message: message.clone(),
-                    splat: describe_change(key, splat, sheet, max),
-                    beyond: describe_change(key, sheet, splat, max),
+                    splat: describe_change(remote, key, splat, sheet),
+                    beyond: describe_change(remote, key, sheet, splat),
                     keep: if read_only {
                         "Keep Splat’s value here"
                     } else {

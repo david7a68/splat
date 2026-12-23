@@ -224,17 +224,15 @@ a house rule note in play cannot be read. Otherwise show the Due count in the ic
 hint. The count is a separate button, `First due notice`. Press it to show the first notice.
 The Trackers label opens or closes the panel, as Ctrl+T does, even when a notice is due.
 
-On a Party sheet, show the latest check or attack in the space for the class line.
-In the rail, follow the selected character until another reader roll or a
-change of page or campaign. Keep each character’s result with that sheet. In other readers outside a fight,
-show the dice and total beside
-the pressed number until the next press. Keep the number under the pointer or keyboard in place.
+In a reader or on a Party sheet, outside a fight, show the total with its dice beside
+the pressed number until the next press (`13 to hit · d20 7 + 6`). An action tile on a sheet does the same.
+Keep the control under the pointer or keyboard in place.
 Keep the result in the rail’s status area. Name the entry with `Roll`. Let the name wrap and
 include it in the hint. Below the name,
 show the total and what it was for, and open the full roll on a click or Enter. The result belongs
 to the last press on this page. It ends on the next reader number or action tile roll, or a change
 of page or campaign. Use the current entry, the note’s file name or `Note` for unnamed text.
-Action tiles show the last roll for that file or linked character in this window and campaign.
+Action tiles show the last roll for that file in this window and campaign.
 Library, Lookup and pinned readers share the result for the same file. A new roll from its text,
 numbers or tiles replaces only that result. Show it under an action only while the roll definition
 matches. Only the participant’s Run controls write to the fight’s Log.
@@ -382,7 +380,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | --- | --- | --- |
 | Action handler | `on_act(cx, change)`, `clicked(cx, change)`, `on_edit(cx, change)`, `on_window_act(cx, act)` | Use `on_act` for Enter or Escape, `clicked` for a button and `on_edit` for a value. Each requests a frame. Use `on_window_act` to move focus or handle a key that can do nothing. Its handler calls `cx.notify()` when needed |
 | Results (`acts`) | `acts(id, acts, cx, world, store)`, `acts::guarded(…, Guard { blocked, allow })` | The lines of an `Acts` store. `guarded` also blocks each Undo, or leaves out some objects. See [Messages and results](#messages-and-results) |
-| Save row (`acts`) | `SaveBar::new(id, label, &Save).key(bool).local_draft().on_save(f).on_discard(f).on_cancel(f)` | The state, Discard or Cancel, and Save. See [The save row](#the-save-row) |
+| Save row (`acts`) | `SaveBar::new(id, label, &Save).key(bool).local_draft().steady(bool).on_save(f).on_discard(f).on_cancel(f)` | The state, Discard or Cancel, and Save. See [The save row](#the-save-row) |
 | Text (`text`) | `text(Type, Hsla, words)`, `body_text(words)`, `secondary_text(words)`, `text::one_line(Type, Hsla, words)`, `text::lines(Type, Hsla, words, n)`, `text::path_line(Type, Hsla, path)`, `text::as_written(Type, Hsla, words)`, `text::with_strong(words, ranges)`, `text::run_in(name, note, words)`, `text::parted(Type, Hsla, words, parts)`, `marked(Type, Hsla, words, terms)`, `icon(glyph, Type, Hsla)`, `rule()`, `gap(px)` | `lines` cuts the last line with `…`. `path_line` cuts a path at its start. `as_written` keeps the DM's own words out of capitals. `run_in` starts a text with its strong name, as a book prints a trait. `parted` gives parts of a line their own look. `marked` shows the search terms |
 | Headings (`text`) | `group_heading(title, count, first)`, `text::group_label(words, count)`, `label(words, count)`, `heading(Type, title, first)`, `ruled_heading(title, first)`, `text::stat_heading(title)` | Use `group_heading` for a group, `group_label` on an existing line and `label` for compact captions and column headings in tracked capitals. `heading` takes the rank: `Section`, `Heading` for a panel or `Display` for an object’s name |
 | Measure (`measure`) | `measure::width(window, Type, words)`, `exact_width(window, Type, words)`, `icon_width(window, Type, glyph)`, `digit_width(window, Type)` | The widest line before wrapping |
@@ -419,7 +417,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | HP (`hp`) | `hp::readout(hp, max)`, `hp::readout_in_slot(hp, max, slot)`, `hp::bar(hp, max, temp, width)`, `hp::word(hp, max)`, `hp::temp(temp)`, `hp::hp_color(HpState)`, `hp::current_color(HpState)`, `hp::current_type(hp, max)`, `hp::emphasize(HpState)` | `readout_in_slot` takes the measured width of the maximum. The run uses the same `emphasize` rule at its own scale. Colour is never the only sign |
 | Fact (`fact`) | `fact::fact_line(label, values)`, `fact::secondary_line(label, values)`, `fact::secondary_summary(words)`, `fact::words(label, values)` | `Label: a · b` with a muted label, on its own line (no line ends at a dot). In a compact summary, keep the first word of each value with its label and each quantity with its unit |
 | Portrait (`portrait`) | `portrait(Option<&Path>, name, size)` | A round picture, or the name's initial on a quiet disc |
-| Action tile (`action_tile`) | `action_tile::tile(id, Roll, Option<&FindHandle>)` for a reader, `action_tile::spell(id, view, SpellHost::{Sheet(open), Reader(find)}, toggle, rolls, track)`, `spell_heading(name, level)`, `spell_reader(heading, words)`, `Tile::take_keyboard(bool)` | A spell shows its name on up to two lines, then compact facts, with no icon, and its card until the description opens. A press on the name or facts reads it. Each effect has its own `Roll` or `Preview roll` row. Both targets take Tab, Enter and Space. The open tile has the selected fill and the mark at its left. On a sheet, put `spell_reader` directly below the tiles that opened it. `take_keyboard` gives a tile the keyboard when its text closes. Reserve the accent edge and stronger name for an armed action or roll preview |
+| Action tile (`action_tile`) | `action_tile::tile(id, Roll, Option<&FindHandle>)` for a reader, `action_tile::spell(id, view, SpellHost::{Sheet(open), Reader(find)}, toggle, rolls, track)`, `spell_heading(name, level)`, `spell_reader(heading, words)`, `Tile::take_keyboard(bool)` | A spell shows its name on up to two lines, then compact facts, with no icon, and its card until the description opens. A press on the name or facts reads it. Each effect has its own `Roll` or `Preview roll` row. Both targets take Tab, Enter and Space. The open tile has the selected fill and the mark at its left. On a sheet, put `spell_reader` directly below the tiles that opened it. `take_keyboard` gives a tile the keyboard when its text closes. Reserve the accent edge and stronger name for an armed action or roll preview. A roll with no file keeps no preview: its answer stands beside the tile until the next press (`Ask::answers`) |
 | Roll number (`roll_link`) | `RollNumber::new(id, words, Type, RollLink, RollSource).row(label, detail, column).roller(Option<row>)`, `roll_link::button(button, ask, inspired)` | A number that rolls. It keeps its underline and the reader’s Tab stop. Enter, Space or a click rolls it through the same request as a Markdown dice link. Right-click or Shift+F10 chooses the d20 mode on a tile, a number, an inline dice link or a compact attack. With `roller` it rolls for that run row, else it previews |
 | Spell (`spell`) | `spell::parts(id, spell, mark)` for a reader, `spell::compact(id, spell, above, fight)` for a card, combat panel or character sheet, `spell::facts(spell, mark)` for the facts alone | The same labelled facts go above the description. Below them, `compact` puts school, components and classes on a muted line. In a fight, components stay with the casting facts, and school and classes come after the rules. Label the printed level of an upcast spell just above its description. Apply creature exceptions to the cast and keep the printed spell intact. Keep the imported description and casting facts for a character’s own spell. When only the sheet attack gives its range, use it on the card and in both open sheet views |
 | Rows (`list`) | `Row::new(id, name).height(px).grows().steady().selected(bool).unsaved(bool).bind(&keys, at, view).object(..).drags(..).on_click(f).child(..)`, `two_line_row(id, title, detail, selected)`, `list::two_lines(title, detail)`, `list::title(words, selected, terms)`, `list::detail(words, line)`; `selected_look(element)`, `selected_mark()`, `unsaved_mark(id)` | List rows with hover, selection and focus. `grows` makes `height` a minimum, for words that wrap. `steady` draws the focus ring inside the edge. `list::detail` draws the sign of a fault before its words |
@@ -1112,7 +1110,7 @@ right.
   on another page that names its work keeps its subject (the rail's `Notes not saved`).
 - Save waits, in this order, for the DM's choice about a changed file, for something outside the draft, for a
   change, and for a value that is wrong. The reason is on a line under the row. `No changes to save.` is only
-  a hint.
+  a hint. Where the fields stand directly below, `steady(true)` keeps the room of that line.
 - `Cannot save yet` shows only for a draft with changes.
 - With no changes, a form that closes shows `Cancel` in the place of `Discard`. When the file has changed, there is
   no Discard: the DM chooses a version.
@@ -3429,8 +3427,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - **Find member** searches name, class and conditions. It shows only when the page can hide a member: the ribbon
   has more cards than fit, or the page is below 720 px.
 - HP comes from the open fight first, then from the session's fights or its long rest, then from the sheet. The
-  header's state names the source of most members once, when it is not the sheets. A card names a source only
-  when that member's differs (`Glance::mark_sources`). Sync edits the sheet's own value.
+  header's state names the source of most members once, when it is not the sheets, and the one member that differs
+  (`After the long rest, except Ana`). A card names a source only when that member's differs
+  (`Glance::mark_sources`). Sync edits the sheet's own value.
 - The row menu of a linked member has `Copy sheet details`: what the import made of the sheet, for a report. The
   page shows none of it.
 - The header has the `Combat sync` switch, one button for the next step to the sheets, `New character` and the
@@ -3458,7 +3457,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   the sheet.
 - **Resources left** counts what is left, never what is spent, with the spell slots first: up to six marks,
   filled for what is left, and the number (`3/4`). Say `not read from the sheet` when a class gives spells of a
-  level and the sheet gives no slots.
+  level and the sheet gives no slots. When a long rest in Splat gives the HP and the sheet does not know it, one
+  line under the group gives the sheet's HP and says that such a rest fills only HP (`Party::rest_note`).
 - The tabs at the right are **Stat block**, **Equipment**, **Background** and **Sync**. Keep a text filter above
   the scroll on Stat block and Equipment.
 - **Stat block** has Actions, Spellcasting and Traits. It fills up to four columns of at least 360 px
@@ -3481,14 +3481,16 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   filter, and so does a sheet with no spells (`sheet::offered`).
 - The search and the rule for an action compare `plain_words`: no capitals, a line break as a space, and no
   punctuation or bracket around a word. A number, its sign and dice stay whole.
-- The latest roll takes the class line's place and has its dice in hover. It moves nothing.
-- The run shows the same pages in its panel (`page_body`), with the row's live values and its own rolls. See
+- The run shows the same pages under the same names in its panel (`page_body`), with the row's live values and
+  its own rolls. See
   [Header and selected participant](#header-and-selected-participant).
 
 ### Characters made by hand
 
 - The form has Name, Level, Class, Armor class, Maximum HP, Initiative modifier, the three passive scores and
-  **Guest**. It uses [the save row](#the-save-row) and Ctrl+S. The first wrong value shows under the row. A
+  **Guest**. It uses [the save row](#the-save-row) and Ctrl+S. The first wrong value shows under the row, on a
+  line that is there from the start (`SaveBar::steady`), so no field moves. A value that is still missing shows
+  only after a Save (`ByHand::bar_state`). Escape leaves a new form with no words in it, as `Cancel` does. A
   guest counts toward encounter budgets until removed.
 - A form with changes keeps its place: opening another member or New character says
   `Save or discard this character first.` Its words survive a close or crash.
@@ -3509,9 +3511,14 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - The header's switch starts and stops sync for all linked sheets of the campaign on this computer. Each fight
   has its own setting. A stop with work outstanding asks first and names the characters: Splat keeps the
   changes, cancels a rest that has not gone, and asks about the values when sync starts again.
-- The Sync tab shows the read state with `Read now`, conflicts, hit points, `Rests and recovery`, then sections
+- The Sync tab shows the read state, conflicts, hit points, `Rests and recovery`, then sections
   for conditions, spell slots, limited uses, coins and items. A valid number goes when the DM presses Enter or
-  leaves the field; a wrong one stays with its correction. With sync off the tab says how to turn it on.
+  leaves the field; a wrong one stays with its correction. A slot, a use and a charge count what is left, as the
+  sheet beside them does (`Remote::most`).
+- With sync off, without a connection and before the first read, the tab shows the values of the last read with
+  its age and the step that lets the DM change them (`LastRead`). It leaves out a zero that says nothing.
+- `Refresh party` reads the sheets and the open sheet's combat values. In the run, where the header has no such
+  button, the panel has `Refresh sheet`.
 - A conflict shows both values with `Use D&D Beyond’s value` and `Send Splat’s value`, or
   `Keep Splat’s value here` when the sheet cannot take it. A value that D&D Beyond sends in a wrong form has no
   control and is named.

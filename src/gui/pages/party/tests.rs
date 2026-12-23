@@ -19,11 +19,6 @@ pub(crate) fn tab_to_entry(shell: &mut Shell, name: &str) {
     assert_eq!(bounds.intersect(&view), bounds, "the entry is visible");
 }
 
-fn selected_sheet(root: &crate::gui::SplatRoot) -> crate::rolls::RollSource {
-    let party = &root.app.party;
-    crate::rolls::RollSource::sheet(party.sheet(party.selected_sheet().unwrap()).unwrap())
-}
-
 impl Shell {
     #[track_caller]
     fn expect_member(&mut self, id: &str, reason: &str) {
@@ -149,7 +144,7 @@ fn list_and_sheet() {
         if tab == "Stat block" {
             tab_to_entry(&mut shell, "Dagger");
             shell.press("enter");
-            shell.expect_target("Sheet roll", "attacks answer under the sheet name");
+            shell.expect_unclipped("Roll result");
             shell.expect_unclipped("id:rail-preview");
             shell.capture("party__04b-attack-preview__1200x800");
         }
@@ -263,6 +258,11 @@ fn fill_party(shell: &mut Shell, count: usize) {
 fn full_ribbon(shell: &mut Shell) {
     shell.open_linked_party();
     fill_party(shell, 80);
+    spend_wizard(shell);
+    shell.click_starting("Iselle Marrowind · ");
+}
+
+fn spend_wizard(shell: &mut Shell) {
     shell.read_changed("9100002", |wizard| {
         for (level, left, max) in [(1, 3, 4), (2, 0, 3), (3, 2, 2)] {
             let key = format!("spell_slots_{level}");
@@ -278,8 +278,16 @@ fn full_ribbon(shell: &mut Shell) {
             );
             wizard.initial.resources.insert(key, left);
         }
+        let raw = wizard.source.raw.as_object_mut().unwrap();
+        raw.extend([
+            ("removedHitPoints".into(), 11.into()),
+            ("temporaryHitPoints".into(), 0.into()),
+            (
+                "spellSlots".into(),
+                serde_json::json!([{"level": 1, "used": 1}, {"level": 2, "used": 3}]),
+            ),
+        ]);
     });
-    shell.click_starting("Iselle Marrowind · ");
 }
 
 /// The sheet at the six sizes: the ribbon, the scores, the skills in reading order, the
@@ -375,7 +383,26 @@ fn linked_sheet_layout() {
                     shell.capture_step(&format!("party-sheet-{}__layout", tab.to_lowercase()));
                 }
             }
-            (view.size, shell.whole_rows("party-member-"), whole)
+            let cards = shell.whole_rows("party-member-");
+            // Without a connection Sync keeps the values of the last read.
+            shell.update_app(|app| {
+                app.settings
+                    .simulate(crate::settings::Account::NotConnected)
+            });
+            shell.click("Sync");
+            spend_wizard(shell);
+            shell.expect_words("Read 3 h ago.");
+            shell.expect_unclipped("id:party-sync-connect");
+            for words in [
+                "Current HP: 27 of 38",
+                "Spell slots, level 1: 3 of 4 left",
+                "Spell slots, level 2: 0 of 3 left",
+            ] {
+                shell.expect_words(words);
+            }
+            shell.expect_no_target("Decrease Current HP", "nothing to change offline");
+            shell.capture_step("party-sheet-sync__layout");
+            (view.size, cards, whole)
         });
     assert!(
         views.minimum.0.height < views.compact.0.height
@@ -769,27 +796,15 @@ fn sheet_entries_keep_their_owner_and_keyboard() {
         [first, second].map(|id| format!("id:party-member-{id}"))
     });
     shell.click_through(&[&first, "Stat block", "Dagger"]);
-    let dagger = shell
-        .attack_preview("Dagger")
-        .expect("the first sheet rolled");
-    shell.click(&second);
-    assert_eq!(
-        shell.attack_preview("Dagger"),
-        None,
-        "the second sheet has not rolled"
-    );
-    shell.expect_no_target("id:rail-preview", "the unrolled sheet has no rail result");
-    shell.click("Dagger");
-    let other = shell
-        .attack_preview("Dagger")
-        .expect("the second sheet rolled");
-    assert_ne!(dagger, other);
-    shell.click(&first);
-    shell.expect_unclipped(&dagger);
+    shell.expect_unclipped("Roll result");
+    shell.expect_words("Elf · Wizard · Level 6");
     shell.capture("party-disclosures__03-first-dagger__1200x800");
     shell.click(&second);
-    shell.expect_unclipped(&other);
-    shell.capture("party-disclosures__04-second-dagger__1200x800");
+    shell.expect_no_target("Roll result", "the second sheet has not rolled");
+    shell.click("Dagger");
+    shell.expect_unclipped("Roll result");
+    shell.press("escape");
+    shell.expect_no_target("Roll result", "Escape ends the answer");
 }
 
 /// A campaign with no D&D Beyond link has a party made by hand. `New character…` opens a
@@ -806,8 +821,25 @@ fn a_party_made_by_hand() {
     shell.expect_words("No characters yet");
     shell.capture("party__12-no-party-yet__960x640");
     shell.block_campaign_drafts();
+    let form = |shell: &mut Shell| {
+        ["Name", "Level", "Passive insight"].map(|name| {
+            let field = Query::under("party-hand-scroll:new", name);
+            shell.expect_bounds(field, "the form")
+        })
+    };
+    shell.press("ctrl-n");
+    let place = form(&mut shell);
+    shell.press("escape");
+    shell.expect_words("No characters yet");
     shell.press("ctrl-n");
     shell.type_text("Ana Brightwater");
+    let why = "Enter armor class.";
+    assert!(!shell.shows_text(why), "the DM still fills in the form");
+    assert_eq!(form(&mut shell), place, "the first letter");
+    shell.press("ctrl-s");
+    shell.expect_words(why);
+    assert_eq!(form(&mut shell), place, "a Save that needs a value");
+    shell.press("escape");
     assert_eq!(
         shell.read_app(|app| app.party.by_hand.form.as_ref().unwrap().form.name.clone()),
         "Ana Brightwater"
@@ -827,7 +859,9 @@ fn a_party_made_by_hand() {
     }
     shell.click("Guest");
     shell.capture("party__13-new-character__960x640");
+    let name = shell.expect_bounds("Name", "before the first save");
     shell.press("ctrl-s");
+    assert_eq!(shell.expect_bounds("Name", "after it"), name);
     let root = shell.campaign().path;
     let file = root.join("Characters/Ana Brightwater.md");
     assert!(file.exists(), "Ctrl+S writes the note");
@@ -1163,12 +1197,11 @@ fn party_sync_editor() {
     assert!(!waiting(&mut shell), "a review sends nothing");
     read_sheet(&mut shell);
     shell.expect_words("Connected · Last read 3 h ago");
-    shell.expect_no_target("Spell slots spent", "this fighter has no spell slots");
+    shell.expect_no_target("Spell slots", "this fighter has no spell slots");
     shell.capture("signed-in__07-party-sync-editable__960x640");
     // A read, its reply and a failed read leave every control in its place.
     let controls = |shell: &mut Shell| {
         [
-            "Read now",
             "Decrease Current HP",
             "Increase Temporary HP",
             "Combat sync",
@@ -1195,7 +1228,11 @@ fn party_sync_editor() {
     shell.expect_words("Sync error");
     assert!(!shell.shows_text("No reply from this sheet."));
     shell.click(&format!("id:party-member-{}", owner.character));
-    shell.click("Read now");
+    let waits =
+        |shell: &mut Shell| shell.read_app(|app| app.party.combat().unwrap().retry_in().is_some());
+    assert!(waits(&mut shell));
+    shell.click("Refresh party");
+    assert!(!waits(&mut shell), "Refresh reads the open sheet at once");
     read_sheet(&mut shell);
     assert!(!shell.shows_text("No reply from this sheet."));
     // A rest whose reply is lost is never sent again.
@@ -1435,7 +1472,8 @@ fn party_sync_editor_edits() {
     assert_eq!(values(&mut shell, "currency", "gp"), 145);
     shell.click(&first);
     assert_eq!(values(&mut shell, "currency", "gp"), 144);
-    shell.click("Increase Wand of Web charges spent");
+    shell.expect_words("of 3 left");
+    shell.click("Decrease Wand of Web charges");
     assert_eq!(values(&mut shell, "item/4", "charges"), 2);
     // A rest waits until the changes reach D&D Beyond.
     shell.click("Short rest…");
@@ -1454,6 +1492,7 @@ fn party_sync_editor_edits() {
         shell.wait(std::time::Duration::from_millis(100));
         assert!(shell.read_app(|app| app.party.combat().is_some_and(|sync| !sync.enabled)));
         shell.expect_no_target("Decrease Current HP", "a check does not enable edits");
+        shell.expect_words("Read 3 h ago. Turn on Combat sync to change these values.");
     }
     assert_eq!(values(&mut shell, "hp", "removedHitPoints"), 5);
     assert_eq!(values(&mut shell, "currency", "gp"), 144);
@@ -1710,8 +1749,6 @@ fn party_sheet_campaigns() {
 #[test]
 fn sheet_numbers_roll() {
     use crate::gui::kit::probe;
-    use splat::content::dice_text::{D20, RollLink};
-
     let mut shell = party("party-rolls");
     let (check, bonus) = shell.read_app(|app| {
         let sheet = app
@@ -1727,16 +1764,14 @@ fn sheet_numbers_roll() {
     shell.right_click(&number);
     shell.expect_unclipped("Roll with advantage");
     shell.press("escape");
-    shell.expect_no_target("Sheet roll", "closing the mode menu keeps the dice still");
+    shell.expect_no_target("Roll result", "closing the mode menu keeps the dice still");
     shell.click_at(score.center());
-    let strength = RollLink::d20(D20::Check, check, "Strength");
-    let rolled = shell
-        .read(|root| {
-            crate::rolls::plain::preview_words(&root.ctx, &selected_sheet(root), &[&strength])
-        })
-        .expect("pressing the score previews Strength");
-    shell.expect_unclipped("Sheet roll");
-    assert!(shell.shows_text(&rolled[0]));
+    shell.expect_unclipped("Roll result");
+    assert!(
+        shell.has_text(|words| words.contains(" · d20 ")),
+        "the dice"
+    );
+    shell.expect_words("Dwarf · Fighter · Level 6");
     shell.capture("party-rolls__02-check__1200x800");
     shell.click("id:rail-preview");
     assert!(shell.has_text(|words| words.contains("Strength check")));
@@ -1756,12 +1791,7 @@ fn sheet_numbers_roll() {
         .expect("Tab reaches Survival");
     assert_eq!(bounds.intersect(&view), bounds, "Tab shows the whole roll");
     shell.press("enter");
-    let link = RollLink::d20(D20::Skill, bonus, "Survival");
-    let result = shell
-        .read(|root| crate::rolls::plain::preview_words(&root.ctx, &selected_sheet(root), &[&link]))
-        .expect("Enter previews Survival");
-    assert!(!result.is_empty());
-    shell.expect_unclipped("Sheet roll");
+    shell.expect_unclipped("Roll result");
     shell.capture("party-rolls__03-skill__960x640");
 }
 

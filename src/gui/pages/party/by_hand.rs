@@ -1,7 +1,9 @@
 //! The form of a party member made by hand.
 use crate::gui::theme::{self, Density, M, S, Type, XS, colors};
 use crate::gui::{SplatRoot, kit};
-use gpui::{AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, div, px};
+use gpui::{
+    AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, Window, div, px,
+};
 use splat_party::members::{Draft, Field, Form, OnDisk, SAVE_OR_DISCARD};
 
 pub(super) fn add(root: &mut SplatRoot) {
@@ -12,11 +14,36 @@ pub(super) fn add(root: &mut SplatRoot) {
 }
 
 pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
-    let save = root.app.party.by_hand.save_state();
-    if !root.pages.party.reviewing && save.is_some_and(|save| save.can_save()) {
+    if !root.pages.party.reviewing {
         root.app.party.by_hand.save();
         cx.notify();
     }
+}
+
+fn cancel(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
+    root.app.party.by_hand.cancel();
+    if root.app.party.has_members() {
+        root.pages.party.members.focus(window, cx);
+    } else {
+        window.focus(&root.focus, cx);
+    }
+    cx.notify();
+}
+
+/// Escape leaves the form of a new character that has no words yet.
+pub(crate) fn escape_new(
+    root: &mut SplatRoot,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> bool {
+    let form = root.app.party.by_hand.form.as_ref();
+    let empty = form.is_some_and(|form| form.id().is_none() && !form.dirty());
+    let here = root.app.page == crate::Page::Party && !root.pages.party.reviewing;
+    let leaves = empty && here && root.focus.contains_focused(window, cx);
+    if leaves {
+        cancel(root, window, cx);
+    }
+    leaves
 }
 
 fn named(part: &str, key: &str) -> ElementId {
@@ -25,16 +52,17 @@ fn named(part: &str, key: &str) -> ElementId {
 
 pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     let draft = root.app.party.by_hand.form.clone()?;
-    let save = root.app.party.by_hand.save_state()?;
+    let save = root.app.party.by_hand.bar_state()?;
     let new = draft.of.is_none();
     let key = draft.key();
     let focus_name = std::mem::take(&mut root.pages.party.focus_name) && new;
     let bar = kit::SaveBar::new("party-hand", "Save character", &save)
         .key(root.pages.save.on_page())
+        .steady(true)
         .on_save(kit::clicked(cx, |root| root.app.party.by_hand.save()))
         .on_discard(kit::clicked(cx, |root| root.app.party.by_hand.discard()));
     let bar = if new {
-        bar.on_cancel(kit::clicked(cx, |root| root.app.party.by_hand.cancel()))
+        bar.on_cancel(cx.listener(|root, _, window, cx| cancel(root, window, cx)))
     } else {
         bar
     };

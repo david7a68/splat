@@ -1,11 +1,11 @@
 //! The values of a sheet that the DM steps and ticks, and the rests they send.
 use super::{
-    ActionState, COINS, CONDITIONS, CombatSync, HitDice, MAX_HP_BONUS, READ_ONLY, SheetAction,
-    WAIT_FOR_READ,
+    ActionState, COINS, CONDITIONS, CombatSync, EntitySnapshot, HitDice, MAX_HP_BONUS, READ_ONLY,
+    Remote, SheetAction, WAIT_FOR_READ,
 };
 use serde_json::Value;
 use splat_content::recovery;
-use std::{ops::RangeInclusive, time::Instant};
+use std::{ops::RangeInclusive, sync::Arc, time::Instant};
 
 const MAX_COUNT: i64 = 1_000_000;
 const SLOTS: [&str; 9] = [
@@ -38,14 +38,27 @@ pub struct Editor {
     pub sections: Vec<Section>,
 }
 
+/// The values of the last read, for a place that can only show them.
+pub fn as_read(record: Arc<EntitySnapshot>) -> Option<Editor> {
+    let raw = &record.source.raw;
+    let id = raw["id"].as_u64()?;
+    let mut sheet = Remote::from_raw(id, record.stat("max_hp")?, raw).ok()?;
+    sheet.record = Some(record);
+    let read = CombatSync {
+        desired: sheet.groups.clone(),
+        remote: Some(sheet),
+        fresh: true,
+        ..CombatSync::default()
+    };
+    read.editor()
+}
+
 impl CombatSync {
     fn number(&self, key: &str, field: &str) -> Option<i64> {
         let value = self.desired.get(key)?.get(field)?.as_i64().unwrap_or(0);
-        Some(match (key, field) {
-            // The sheet keeps the damage. The DM reads HP.
-            ("hp", "removedHitPoints") => (self.max_hp()? - value).max(0),
-            _ => value,
-        })
+        let most = self.sheet()?.most(key, field);
+        // A sheet can say that more is gone than there is.
+        Some(most.map_or(value, |most| (most - value).max(0)))
     }
 
     fn plain(
@@ -66,19 +79,22 @@ impl CombatSync {
         })
     }
 
+    /// Uses, slots or charges: what is left, or what is spent when the sheet names no limit.
+    fn left(&self, key: &str, field: &'static str, label: &str, limit: i64) -> Option<Step> {
+        let most = self.sheet()?.most(key, field);
+        let step = self.plain(key, field, label, 0..=most.unwrap_or(limit))?;
+        let note = most.map_or("spent, limit unknown".to_owned(), |n| {
+            format!("of {n} left")
+        });
+        Some(Step {
+            note: Some(note),
+            ..step
+        })
+    }
+
     pub fn editor(&self) -> Option<Editor> {
         let sheet = self.sheet()?;
         let max_hp = sheet.max_hp;
-        let pool = |name: &str| {
-            let record = sheet.record.as_ref()?;
-            record.definition.splat_resources.get(name)
-        };
-        let left = |value: i64, max: Option<i64>| {
-            Some(max.map_or_else(
-                || "Limit unknown".to_owned(),
-                |max| format!("{} of {max} left", (max - value).max(0)),
-            ))
-        };
         let life = [
             ("hp", "removedHitPoints", "Current HP", 0..=max_hp),
             ("hp", "temporaryHitPoints", "Temporary HP", 0..=MAX_HP_BONUS),
@@ -99,24 +115,15 @@ impl CombatSync {
         })
         .collect();
         let mut slots = Vec::new();
-        for (key, resource, label) in [
-            ("slots", "spell_slots", "Spell slots"),
-            ("pact", "pact_slots", "Pact slots"),
-        ] {
+        for (key, label) in [("slots", "Spell slots"), ("pact", "Pact slots")] {
             for (level, field) in (1..).zip(SLOTS) {
-                let max = pool(&format!("{resource}_{level}")).map(|pool| pool.max);
-                let words = format!("{label}, level {level}");
-                let Some(mut step) = self.plain(key, field, &words, 0..=max.unwrap_or(99)) else {
-                    continue;
-                };
+                let step = self.left(key, field, &format!("{label}, level {level}"), 99);
                 // The sheet pads every group. A level counts when it has a pool or a spent slot.
-                if max.is_some()
-                    || step.value > 0
-                    || self.sheet_value(key).is_some_and(|group| group[field] != 0)
-                {
-                    step.note = left(step.value, max);
-                    slots.push(step);
-                }
+                slots.extend(step.filter(|step| {
+                    sheet.most(key, field).is_some()
+                        || step.value > 0
+                        || self.sheet_value(key).is_some_and(|group| group[field] != 0)
+                }));
             }
         }
         let named = |prefix: &'static str| {
@@ -125,57 +132,45 @@ impl CombatSync {
                 .filter(move |(key, _)| key.starts_with(prefix) && self.desired.contains_key(*key))
         };
         let limited = named("limited/")
-            .filter_map(|(key, label)| {
-                let mut step = self.plain(key, "uses", label, 0..=MAX_COUNT)?;
-                let id = key.rsplit('/').next()?;
-                let max = pool(&format!("feature_{id}")).filter(|pool| pool.name == *label);
-                let max = max.map(|pool| pool.max).or(sheet.limits.get(key).copied());
-                step.note = left(step.value, max);
-                Some(step)
-            })
+            .filter_map(|(key, label)| self.left(key, "uses", label, MAX_COUNT))
             .collect();
         let coins = COINS
             .iter()
             .filter_map(|(field, _, name)| self.plain("currency", field, name, 0..=MAX_COUNT))
             .collect();
-        let things = |prefix, fields: [(&'static str, &str, RangeInclusive<i64>, &str); 2]| {
-            named(prefix)
-                .map(|(key, name)| {
-                    let steps = fields.iter().filter_map(|(field, label, range, note)| {
-                        let mut step = self.plain(key, field, label, range.clone())?;
-                        step.name = format!("{name} {}", label.to_lowercase());
-                        let max = sheet.limits.get(key).filter(|_| !note.is_empty());
-                        step.note = max.map(|max| note.replace('#', &max.to_string()));
-                        Some(step)
-                    });
-                    (name.clone(), steps.collect())
-                })
-                .collect::<Vec<_>>()
+        let things = |prefix, steps: &dyn Fn(&str) -> [Option<Step>; 2]| {
+            let named = named(prefix).map(|(key, name)| {
+                let steps = steps(key).into_iter().flatten().map(|step| Step {
+                    name: format!("{name} {}", step.label.to_lowercase()),
+                    ..step
+                });
+                (name.clone(), steps.collect())
+            });
+            named.collect::<Vec<_>>()
         };
-        let items = things(
-            "item/",
+        let items = things("item/", &|key| {
             [
-                ("quantity", "Quantity", 1..=MAX_COUNT, ""),
-                ("charges", "Charges spent", 0..=MAX_COUNT, "of #"),
-            ],
-        );
-        let companions = things(
-            "creature/",
+                self.plain(key, "quantity", "Quantity", 1..=MAX_COUNT),
+                self.left(key, "charges", "Charges", MAX_COUNT),
+            ]
+        });
+        let companions = things("creature/", &|key| {
+            let hurt = self.plain(key, "removedHitPoints", "Damage taken", 0..=MAX_COUNT);
+            let average = sheet.limits.get(key);
+            let average = average.map(|hp| format!("of {hp} HP on average"));
             [
-                (
-                    "removedHitPoints",
-                    "Damage taken",
-                    0..=MAX_COUNT,
-                    "Stat block average # HP",
-                ),
-                ("temporaryHitPoints", "Temporary HP", 0..=MAX_HP_BONUS, ""),
-            ],
-        );
+                hurt.map(|step| Step {
+                    note: average,
+                    ..step
+                }),
+                self.plain(key, "temporaryHitPoints", "Temporary HP", 0..=MAX_HP_BONUS),
+            ]
+        });
         let one_list = |steps: Vec<Step>| vec![(String::new(), steps)];
         let inventory = format!("Inventory · {} items", items.len());
         let sections = [
-            ("section-slots", "Spell slots spent", one_list(slots)),
-            ("section-limited", "Limited uses spent", one_list(limited)),
+            ("section-slots", "Spell slots", one_list(slots)),
+            ("section-limited", "Limited uses", one_list(limited)),
             ("section-currency", "Coins", one_list(coins)),
             ("section-inventory", &inventory, items),
             ("section-companions", "Companions and summons", companions),
@@ -240,12 +235,10 @@ impl CombatSync {
         let (low, high) = step.range.clone().into_inner();
         let value = value.clamp(low.min(shown), high.max(shown));
         if value != shown {
-            let hp = step.key == "hp" && step.field == "removedHitPoints";
-            let value = if hp {
-                self.max_hp().unwrap_or(0) - value
-            } else {
-                value
-            };
+            let most = self
+                .sheet()
+                .and_then(|sheet| sheet.most(&step.key, step.field));
+            let value = most.map_or(value, |most| most - value);
             self.edit(&step.key, step.field, Some(value.into()));
         }
     }

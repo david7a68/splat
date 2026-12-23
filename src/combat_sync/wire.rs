@@ -1,6 +1,6 @@
 //! What combat sync says to D&D Beyond: absolute values under source identities, each write
 //! confirmed by a fresh read of the sheet.
-use super::{SheetAction, SheetEdits};
+use super::SheetAction;
 use crate::auth::Session;
 use reqwest::{Method, blocking::Client};
 use serde_json::{Map, Value, json};
@@ -144,6 +144,38 @@ impl Remote {
             }
         }
         Ok(sheet)
+    }
+
+    /// The most of a thing that the sheet counts by what is gone. The DM reads and sets what is
+    /// left of it.
+    pub fn most(&self, key: &str, field: &str) -> Option<i64> {
+        let pool = |name: String| {
+            let record = self.record.as_ref()?;
+            record.definition.splat_resources.get(&name)
+        };
+        let level = field.trim_start_matches("level");
+        let pool = match (key, field) {
+            ("hp", "removedHitPoints") => return Some(self.max_hp),
+            ("slots", _) => pool(format!("spell_slots_{level}")),
+            ("pact", _) => pool(format!("pact_slots_{level}")),
+            (_, "uses") => {
+                let feature = pool(format!("feature_{}", key.rsplit('/').next()?));
+                feature.filter(|pool| self.labels.get(key) == Some(&pool.name))
+            }
+            (_, "charges") => None,
+            _ => return None,
+        };
+        pool.map(|pool| pool.max)
+            .or_else(|| self.limits.get(key).copied())
+    }
+
+    /// `3 of 4 left`, or what is spent when the sheet names no limit.
+    fn left(&self, key: &str, field: &str, spent: &Value) -> String {
+        let spent = spent.as_i64().unwrap_or(0);
+        match self.most(key, field) {
+            Some(most) => format!("{} of {most} left", (most - spent).max(0)),
+            None => format!("{spent} spent"),
+        }
     }
 
     fn limited_uses(&mut self, value: &Value) {
@@ -687,26 +719,11 @@ pub(super) fn sent_once(answer: Result<(Outcome, Result<(), String>), String>) -
     }
 }
 
-impl SheetEdits {
-    pub(crate) fn descriptions(&self) -> Vec<String> {
-        self.values
-            .iter()
-            .map(|(key, value)| {
-                let label = self
-                    .names
-                    .get(key)
-                    .map_or_else(|| group_label(key), String::as_str);
-                format!("{label}: {}", describe(key, Some(value), self.max_hp))
-            })
-            .collect()
-    }
-}
-
 pub(super) fn current_hp(hp: &Value, max_hp: i64) -> i64 {
     (max_hp - hp["removedHitPoints"].as_i64().unwrap_or(0)).max(0)
 }
 
-pub(super) fn describe(key: &str, value: Option<&Value>, max_hp: i64) -> String {
+fn describe(sheet: &Remote, key: &str, value: Option<&Value>) -> String {
     let Some(value) = value else {
         return "Unavailable".into();
     };
@@ -718,7 +735,7 @@ pub(super) fn describe(key: &str, value: Option<&Value>, max_hp: i64) -> String 
     match key {
         "hp" => format!(
             "{} HP, {} temporary HP",
-            super::fraction(current_hp(value, max_hp), max_hp),
+            super::fraction(current_hp(value, sheet.max_hp), sheet.max_hp),
             value["temporaryHitPoints"]
         ),
         "death" => format!(
@@ -736,8 +753,9 @@ pub(super) fn describe(key: &str, value: Option<&Value>, max_hp: i64) -> String 
         ),
         "slots" | "pact" => joined(
             fields()
-                .map(|(level, count)| {
-                    format!("Level {}: {count} spent", level.trim_start_matches("level"))
+                .map(|(field, spent)| {
+                    let level = field.trim_start_matches("level");
+                    format!("Level {level}: {}", sheet.left(key, field, spent))
                 })
                 .collect(),
         ),
@@ -754,23 +772,26 @@ pub(super) fn describe(key: &str, value: Option<&Value>, max_hp: i64) -> String 
                 .collect(),
         ),
         key if key.starts_with("item/") => match value.get("charges") {
-            Some(charges) => format!("Quantity {}, {charges} charges spent", value["quantity"]),
+            Some(spent) => {
+                let left = sheet.left(key, "charges", spent);
+                format!("Quantity {}, charges {left}", value["quantity"])
+            }
             None => format!("Quantity {}", value["quantity"]),
         },
         key if key.starts_with("creature/") => format!(
             "{} damage taken, {} temporary HP",
             value["removedHitPoints"], value["temporaryHitPoints"]
         ),
-        _ => format!("{} uses spent", value["uses"]),
+        _ => sheet.left(key, "uses", &value["uses"]),
     }
 }
 
-/// `describe` for one side of a conflict: of slots and coins, only the ones that differ.
+/// One side of a difference: of slots and coins, only the ones that differ.
 pub(super) fn describe_change(
+    sheet: &Remote,
     key: &str,
     value: Option<&Value>,
     other: Option<&Value>,
-    max_hp: i64,
 ) -> String {
     if matches!(key, "slots" | "pact" | "currency")
         && let (Some(Value::Object(fields)), Some(other)) = (value, other)
@@ -778,10 +799,10 @@ pub(super) fn describe_change(
         let mut changed = fields.clone();
         changed.retain(|field, count| other.get(field) != Some(count));
         if !changed.is_empty() {
-            return describe(key, Some(&changed.into()), max_hp);
+            return describe(sheet, key, Some(&changed.into()));
         }
     }
-    describe(key, value, max_hp)
+    describe(sheet, key, value)
 }
 
 pub(super) fn group_label(key: &str) -> &str {

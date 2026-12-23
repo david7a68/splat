@@ -173,6 +173,10 @@ fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
         files(),
         [before.replace("- [ ] Long", "- [x] Long"), unread]
     );
+    shell.click("Party");
+    shell.expect_words("From the sheet, which says 58/62 HP. A long rest in Splat fills only HP.");
+    shell.capture("screen-rest-one__02-party__1920x1080");
+    shell.click("DM screen");
     shell.click("Undo add Long rest");
     playing(&mut shell);
     shell.click(LONG);

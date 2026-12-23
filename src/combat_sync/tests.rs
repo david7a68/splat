@@ -264,7 +264,7 @@ fn party_delivers_delayed_replies_to_their_own_sheets() {
         assert_eq!(party.pending_sheets().count(), 2);
 
         // Keep in Splat only. Whether the next read runs automatically
-        // or by Read now, permission alone cannot send the edit.
+        // or by a refresh, permission alone cannot send the edit.
         party.choose(b.to_owned());
         let owner = party.selected_owner().unwrap();
         let sync = party.editor_mut(owner).unwrap();
@@ -369,7 +369,7 @@ fn hp_exchange_reads_before_sending_and_confirms_with_a_fresh_sheet() {
         };
     for (name, baseline, target, forced, read) in [
         ("first sync", None, edit, false, &last),
-        ("Read now", known, edit, true, &last),
+        ("Refresh", known, edit, true, &last),
         ("regained permission", Some(&denied), edit, false, &last),
         ("inbound HP only", known, none, false, &external),
     ] {
@@ -614,7 +614,7 @@ fn a_read_with_nothing_to_send_does_not_hold_a_close_and_a_write_does() {
         sync.desired = sent.clone();
         sync.check_now();
         sync.dispatch(|_, _| mpsc::channel().1);
-        assert!(!sync.writing(), "Read now cannot send edits");
+        assert!(!sync.writing(), "a refresh cannot send edits");
         let asks = unfinished(std::iter::once(("Mira".into(), &sync)));
         assert_eq!(asks.unwrap(), [unsent("Mira")]);
         sync.blocked = ["hp", "slots"]
@@ -696,15 +696,25 @@ fn refresh_preserves_unsent_edits_and_blocks_external_conflicts() {
     let row = &sync.conflict_rows()[0];
     assert_eq!(row.beyond, "18/30 HP, 3 temporary HP");
     assert_eq!(row.splat, "18/30 HP, 5 temporary HP");
-    assert_eq!(
-        describe_change(
+    let mut sheet = full_remote(true);
+    sheet.limits.insert("limited/1/2".into(), 3);
+    for (key, value, words) in [
+        (
             "slots",
-            Some(&json!({"level1": 1, "level2": 3})),
-            Some(&json!({"level1": 1, "level2": 0})),
-            0
+            json!({"level1": 1, "level2": 3}),
+            "Level 2: 3 spent",
         ),
-        "Level 2: 3 spent"
-    );
+        ("limited/1/2", json!({"uses": 1}), "2 of 3 left"),
+        (
+            "item/8",
+            json!({"quantity": 1, "charges": 3}),
+            "Quantity 1, charges 4 of 7 left",
+        ),
+    ] {
+        let other = json!({"level1": 1, "level2": 0});
+        let shown = describe_change(&sheet, key, Some(&value), Some(&other));
+        assert_eq!(shown, words, "{key}");
+    }
 }
 fn full_remote(can_edit: bool) -> Remote {
     Remote::from_raw(123, 30, &full_sheet(can_edit)).unwrap()

@@ -212,9 +212,7 @@ fn push_with_result(out: &mut Out<'_>, row: gpui::Div, id: &gpui::ElementId, chi
                     })
                 },
             ));
-        } else if out.text.rolls.sheet_id().is_none()
-            && let Some(parts) = plain::preview_parts(ctx, &out.text.rolls, &links)
-        {
+        } else if let Some(parts) = plain::preview_parts(ctx, &out.text.rolls, &links) {
             block = block.child(preview_line(parts));
         }
     }

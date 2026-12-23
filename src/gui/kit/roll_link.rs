@@ -264,8 +264,7 @@ impl RollNumber {
         ctx: Option<&StateContext>,
     ) -> gpui::Stateful<gpui::Div> {
         let c = colors();
-        let on_sheet = self.entry.sheet_id().is_some() && self.roller.is_none();
-        let answer = result(ctx.filter(|_| !on_sheet), keyboard);
+        let answer = result(ctx, keyboard);
         let mut hint = rolls::hint(&self.link);
         let name = format!("{} {}", rolls::link_label(&self.link), self.words);
         let ask = rolls::Ask {

@@ -206,6 +206,11 @@ impl Form {
         })
     }
 
+    fn misses_a_value(&self) -> bool {
+        let empty = |(field, _): (Field, String)| self.value(field).trim().is_empty();
+        self.check().is_err_and(empty)
+    }
+
     pub fn check(&self) -> Result<Facts, (Field, String)> {
         if self.name.trim().is_empty() {
             return Err((Field::Name, "Enter a name.".into()));
@@ -477,6 +482,9 @@ pub struct Draft {
     pub error: Option<String>,
     #[serde(skip)]
     written: bool,
+    /// The DM asked to save it while a value was missing.
+    #[serde(skip)]
+    tried: bool,
 }
 
 impl Draft {
@@ -636,6 +644,15 @@ impl ByHand {
             saved: draft.written,
             ..Save::default()
         })
+    }
+
+    /// The words of the save bar. A form that the DM still fills in names a missing value only after
+    /// a Save that needs it.
+    pub fn bar_state(&self) -> Option<Save<'static>> {
+        let (draft, save) = (self.form.as_ref()?, self.save_state()?);
+        let quiet = !draft.tried && draft.form.misses_a_value();
+        let wrong = save.wrong.filter(|_| !quiet);
+        Some(Save { wrong, ..save })
     }
 
     pub fn may_leave(&mut self) -> bool {
@@ -799,6 +816,9 @@ impl ByHand {
             return;
         };
         if !self.save_state().is_some_and(|save| save.can_save()) {
+            if let Some(draft) = &mut self.form {
+                draft.tried = true;
+            }
             return;
         }
         let Some(draft) = &mut self.form else { return };

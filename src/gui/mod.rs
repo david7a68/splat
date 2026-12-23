@@ -369,7 +369,7 @@ impl SplatRoot {
         }
         app.add_tracker_act_to_timeline();
         app.route_rolls(ctx);
-        let preview = app.number_preview().map(|roll| roll.detail.as_str());
+        let preview = app.number_preview().map(|roll| roll.answer.as_str());
         let run = app.encounters.run().filter(|_| app.page == Page::Run);
         kit::roll_link::show(ctx, preview, run.and_then(|run| run.card_roll()));
         app.route(ctx);
@@ -642,6 +642,9 @@ impl SplatRoot {
             Some(left) => !left,
             None => self.page_field_beside_panel(window, cx),
         };
+        if pages::party::escape_new(self, window, cx) {
+            return true;
+        }
         if edits {
             return false;
         }

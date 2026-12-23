@@ -236,7 +236,7 @@ fn statuses(
             .when_some(hint, |line, hint| line.hint(hint));
         faults = faults.child(line.on_click(clicked(cx, move |root| open(root))));
     }
-    let roll = app.rail_roll(&root.ctx);
+    let roll = app.number_preview().cloned();
     if let Some(word) = word {
         facts = facts.child(drafts(root, word, window, cx));
     }
