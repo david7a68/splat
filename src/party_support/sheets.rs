@@ -412,13 +412,22 @@ impl Party {
     /// Follows the members as they come and go. When the roster says that the chosen one left, the
     /// neighbour takes their place. The cache can lack a member, so it writes nothing.
     fn follow_members(&mut self) {
-        let (Some(local), Some(now)) = (self.campaign, self.current()) else {
+        let Some(local) = self.campaign else {
+            return;
+        };
+        let chosen = self.current.get(&local);
+        let here = chosen.is_some_and(|id| self.everyone().any(|member| member.is(id)));
+        // A form that the page opened by itself gives its place to the chosen member.
+        let form = self.by_hand.form.as_ref().filter(|form| !form.dirty());
+        let form = form.and_then(|form| form.id());
+        if here && form.is_some_and(|id| chosen != Some(&id.to_string())) {
+            self.by_hand.form = None;
+        }
+        let Some(now) = self.current() else {
             return;
         };
         let row = self.everyone().position(|member| member == now);
         let (id, sheet) = (now.to_string(), matches!(now, Member::Sheet(_)));
-        let chosen = self.current.get(&local);
-        let here = chosen.is_some_and(|id| self.everyone().any(|member| member.is(id)));
         self.row = row.unwrap_or(self.row);
         if sheet {
             self.reader.keep_fresh(id.clone());

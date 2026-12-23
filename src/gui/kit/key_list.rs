@@ -740,9 +740,10 @@ impl<V: 'static> Keys<V> {
     fn act_on(&self, view: &mut V, row: usize, window: &mut Window, cx: &mut Context<V>) {
         self.set_active(view, row);
         if !(self.act)(view, row, window, cx) {
+            // While the list hides the open object, the pressed row keeps only the keyboard's place.
             let open = self.open_row(view);
             let id = self.start.clone().filter(|_| open.is_some());
-            (self.owner)(view).replace_results(open, id, false);
+            (self.owner)(view).replace_results(Some(open.unwrap_or(row)), id, true);
         }
     }
 

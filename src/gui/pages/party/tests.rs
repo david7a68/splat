@@ -251,6 +251,28 @@ fn list_and_sheet() {
     });
     shell.wait_until("the replacement roster", sheet_ready);
     shell.expect_member(&members[0], "the remembered character left this party");
+    // With no sheet in the cache the page opens the form of a member made by hand. That is no
+    // choice of the DM, so the saved member comes back with the roster. A changed form is one.
+    shell.new_member("Ana Hand", "15", "22");
+    shell.press("ctrl-s");
+    let ana = shell.read_app(|app| app.party.by_hand.members()[0].id.to_string());
+    shell.click(&format!("id:party-member-{}", members[0]));
+    let all = shell.read_app(|app| app.party.reader.members.clone());
+    for (changes, open) in [(false, &members[0]), (true, &ana)] {
+        cache.save_roster(campaign, remote, &[]).unwrap();
+        shell = shell.reopen("party");
+        shell.expect_member(&ana, "the only member that Splat has");
+        shell.expect_bounds("Level", "the page opened the form");
+        if changes {
+            shell.replace_in("Level", "4");
+        }
+        let all = all.clone();
+        shell.update_app(|app| app.party.reader.simulate_roster(all));
+        if changes {
+            shell.click("Discard");
+        }
+        shell.expect_member(open, &format!("the roster comes, changes: {changes}"));
+    }
 }
 
 fn fill_party(shell: &mut Shell, count: usize) {
@@ -593,6 +615,17 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
     shell.click("Clear sheet search");
     shell.click_through(&["Ashfall", "Read in Lookup"]);
     assert_eq!(shell.lookup_entry_name().as_deref(), Some("Ashfall"));
+    // A press that the page refuses brings the row of the open member back into view.
+    shell.press("ctrl-k escape");
+    shell.new_member("Ana Hand", "15", "22");
+    shell.press("ctrl-s");
+    shell.replace_in("Level", "4");
+    focus_ribbon(&mut shell);
+    shell.press("home enter");
+    let ana = shell.read_app(|app| app.party.by_hand.members()[0].id.to_string());
+    shell.expect_member(&ana, "the unsaved level holds the form");
+    let ring = shell.expect_unclipped("Keyboard row");
+    assert!(card(&mut shell, &ana).contains(&ring.center()));
 
     // A quiet frame and a key build the members in view and measure none.
     let costs = |count: usize| {
@@ -2097,25 +2130,32 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
             tile(&mut shell, cols, 6);
             shown(&mut shell)
         });
-        // In a short tile the rows can scroll: the first player's values, and whether the last shows.
+        // In a short tile the rows can scroll: the values of the first player, and the whole rows.
         tile(&mut shell, 2, 2);
         let short = STATS.map(|stat| shell.bounds(&format!("Brannoch Vale {stat}")));
-        let last = shell.shows_text("+3");
-        ([small, tall], (short.iter().flatten().count(), last))
+        let values = short.iter().flatten().count();
+        (
+            [small, tall],
+            (
+                short[0].is_some(),
+                values,
+                shell.whole_rows("screen-row-press-table-"),
+            ),
+        )
     });
     for at in [0, 1] {
         let counts = widths.map(|(counts, _)| counts[at]);
         assert!(counts.is_sorted(), "a wider tile lost values: {counts:?}");
     }
     let short = widths.map(|(_, short)| short);
-    let kept = |wide: &[(usize, bool)]| {
-        let [(before, _), (after, every)] = wide else {
+    let kept = |wide: &[(bool, usize, usize)]| {
+        let [(pp, before, _), (still, after, rows)] = wide else {
             unreachable!()
         };
-        (*before).min(1) <= *after && (before <= after || *every)
+        pp <= still && (before <= after || *rows == PLAYERS.len())
     };
     assert!(
-        short.windows(2).all(kept) && short[3].0 > 0 && short[7].1,
+        short.windows(2).all(kept) && short[3].0 && short[7].2 == PLAYERS.len(),
         "a wider short tile keeps passive Perception, and gives up others only for a player: {short:?}"
     );
     let sizes = [sizes.minimum, sizes.compact, sizes.desktop, sizes.full_4k];

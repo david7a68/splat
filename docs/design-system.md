@@ -817,9 +817,11 @@ shows them. A page keeps no second active row or scroll for such a list.
   have moved it away. A row that is whole in view does not move. A key also shows the row that it acts on.
   The frame of the list does this (`KeyList::enter`), so a page adds nothing.
 - The active row follows what the page does. The page's `act` answers one question: is the pressed row the one that
-  acts go to now? A press on the open object is, also with unsaved values. When the page refuses (another form keeps
-  its unsaved values, or the file cannot be read), the keyboard goes to the open object, the row with the mark. An
-  arrow moves only the keyboard: the row with the ring takes Enter and Delete, and the mark stays on the open object.
+  acts go to now? A press on the open object is, also with unsaved values. So is a row on which Enter can do nothing.
+  When the page refuses (another form keeps its unsaved values, or the file cannot be read), the keyboard goes to the
+  open object, the row with the mark, and that row comes into view. While a search or a fold hides it, the pressed row
+  keeps the keyboard: an arrow goes on from there, and Delete does nothing. An arrow moves only the keyboard: the row
+  with the ring takes Enter and Delete, and the mark stays on the open object.
 - `.start_at(id)` puts the first step at the open object. `.opens_as_it_moves(total, f)` opens each row
   that the keys reach. Use `suggest` for a ranked default and `replace_results` when the source restores
   the chosen row from new results. A resize that changes the column count keeps the active row in view.

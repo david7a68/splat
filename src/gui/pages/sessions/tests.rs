@@ -1357,6 +1357,25 @@ fn the_list_finds_and_opens_sessions() {
     shell.click("Cancel");
     shell.press("ctrl-\\");
     shell.expect_no_target(field, "the list folds");
+    // The open session waits for a choice, and the search hides it. A refused Enter leaves the
+    // keyboard at its row, and Down goes on from there.
+    shell.press("ctrl-\\");
+    set_note(&mut shell, "Mist.");
+    write(71, 70, "Session 70 (copy).md", "Another version.");
+    shell.press("ctrl-s");
+    shell.type_in(field, "Lantern");
+    let row = format!("id:session-row-{copy}");
+    shell.expect_no_target(&row, "the search hides the open session");
+    shell.press("down down enter");
+    assert_eq!(
+        shell.selected_session(),
+        Some(copy),
+        "the choice comes first"
+    );
+    let active = |root: &crate::gui::SplatRoot| root.pages.sessions.list_keys.active(60);
+    assert_eq!(shell.read(active), Some(1));
+    shell.press("down");
+    assert_eq!(shell.read(active), Some(2));
 }
 
 /// Undo of a delete puts back the exact bytes. A file that a sync changed stays.

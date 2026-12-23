@@ -133,6 +133,24 @@ fn a_draft_resumes_its_fight_and_waits_for_another() {
     assert_eq!(files(), before);
     shell.expect_contains("Keep one file for this fight.");
     shell.capture("encounter-drafts__duplicate-save__1200x800");
+    // Enter can do nothing on that fight. Its row still has the keyboard, and Delete is for it.
+    let encounters = shell.read_app(|app| app.encounters.saved_names());
+    shell.press("home down");
+    let active = |shell: &mut Shell| {
+        shell.read(|root| {
+            let list = &root.pages.encounters.list;
+            let column = list.column.as_ref().unwrap();
+            let at = list.keys.active(column.lines.len()).unwrap();
+            column.row(at).unwrap().id.clone()
+        })
+    };
+    let fight = active(&mut shell);
+    assert!(fight.starts_with("run:"), "{fight}");
+    shell.press("enter");
+    assert_eq!(active(&mut shell), fight, "the pressed row");
+    shell.press("delete");
+    let left = shell.read_app(|app| app.encounters.saved_names());
+    assert_eq!(left, encounters, "Delete takes no other row");
 
     let mut shell = Shell::new("another-draft-start", Seed::Campaign);
     ready(&mut shell);
