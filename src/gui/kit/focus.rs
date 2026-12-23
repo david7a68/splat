@@ -9,16 +9,12 @@ use std::time::{Duration, Instant};
 /// Letters that follow each other within this time are one word.
 const WORD: Duration = Duration::from_secs(1);
 
-/// Letters that find a row, while the keyboard stays on the row that they found. A choice, a move
-/// or another list ends the word.
+/// Letters that find a row. `note_focus` ends the word when the keyboard leaves the row that they
+/// found, or when the DM uses the mouse. Any other key in the list ends it too.
 struct Word {
     letters: String,
     until: Instant,
     on: Option<WeakFocusHandle>,
-}
-
-pub(super) fn end_word(window: &Window, cx: &mut App) {
-    super::layer::of(window, cx).focus.word = None;
 }
 
 /// Goes to the row whose words start with the letters typed now. One letter again and again goes
@@ -39,10 +35,7 @@ pub(crate) fn type_ahead<S: AsRef<str>>(
     };
     let letter: String = typed.to_lowercase().collect();
     let now = cx.background_executor().now();
-    let here = window.focused(cx).map(|focus| focus.downgrade());
-    let before = kept.filter(|word| now < word.until && word.on == here);
-    let before = before.map(|word| word.letters);
-    let before = before.filter(|word| *word != letter);
+    let before = kept.filter(|word| now < word.until && word.letters != letter);
     let count = rows.len();
     let find = |typed: &str, from: usize| {
         let starts = |&row: &usize| {
@@ -54,7 +47,7 @@ pub(crate) fn type_ahead<S: AsRef<str>>(
             .map(|step| (at + step) % count)
             .find(starts)
     };
-    let word = before.map(|word| word + &letter);
+    let word = before.map(|word| word.letters + &letter);
     let whole = word.and_then(|word| Some((find(&word, 0)?, word)));
     let (row, letters) = whole.unwrap_or_else(|| (find(&letter, 1).unwrap_or(at), letter));
     if let Some(row) = rows.get(row) {

@@ -2668,7 +2668,7 @@ mod tests {
         );
         // Redo takes back only its own number: the changed one waits, with each row's share.
         run.redo();
-        let waits = [1, 2].map(|row| run.unapplied(row).unwrap());
+        let waits = [1, 2].map(|row| run.unapplied(row).unwrap_or_default());
         assert_eq!(
             (run.hps(), waits),
             (applied, ["7 damage", "14 damage"].map(String::from))
