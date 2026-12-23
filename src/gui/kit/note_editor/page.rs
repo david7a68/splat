@@ -30,6 +30,10 @@ impl Page {
         self.place.max(px(0.))
     }
 
+    pub fn text_top(&self) -> Pixels {
+        self.start + self.drawn
+    }
+
     pub fn least_height(&self, view: Pixels) -> Pixels {
         match self.roomy {
             true => view - self.place.min(px(0.)),

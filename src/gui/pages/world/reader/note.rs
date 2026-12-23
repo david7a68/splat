@@ -167,20 +167,12 @@ impl RenderOnce for NoteSections {
             .jump_in(&self.scroll)
             .find(&self.find)
             .on_note(move |note, window, cx| on_note(note, window, cx));
-        let look = kit::markdown::SectionLook::Note;
         match self.host {
             Host::Pane { landing, .. } => column
-                .child(
-                    markdown
-                        .sections(look, false)
-                        .lands(&landing)
-                        .excerpt(excerpt.as_ref()),
-                )
+                .child(markdown.lands(&landing).excerpt(excerpt.as_ref()))
                 .into_any_element(),
             Host::Tile { on_named } => kit::TileProse::show(
-                markdown
-                    .sections(look, true)
-                    .on_named(move |words, window, cx| on_named(words, window, cx)),
+                markdown.on_named(move |words, window, cx| on_named(words, window, cx)),
             ),
         }
     }

@@ -4,6 +4,7 @@ mod draw;
 mod follow;
 pub(crate) mod found;
 mod jump;
+mod page;
 mod parse;
 mod placed;
 mod previews;
@@ -22,8 +23,8 @@ pub(crate) use card::{CardHits, card};
 pub(crate) use found::Match;
 pub(crate) use jump::Excerpt;
 pub use jump::{Landing, PaneJump};
-pub use parse::SectionLook;
-pub(crate) use parse::{heading_type, relative_note};
+pub(crate) use page::heading_type;
+pub(crate) use parse::relative_note;
 pub(crate) use previews::{AtEnd, DrawnTask, Preview, PreviewContent, Previews, TaskEnd, Visual};
 pub(crate) use roll::{ADD_TO_ROLL_TABLES, ROLL_RESULT, TABLE, YOUR_ROLL};
 #[cfg(test)]
@@ -37,7 +38,7 @@ pub(crate) use viewer::{framed_image, picture};
 use super::find::{FindHandle, Found, Marks, Query, Replacer};
 use super::v_flex;
 use crate::design::memo::{Revised, Revision};
-use crate::gui::theme::{LINE_GAP, READER_MEASURE};
+use crate::gui::theme::{LINE_GAP, NOTE_MEASURE, READER_MEASURE};
 use crate::lookup::card::Destination;
 use crate::lookup::{ContentIndex, NoteFile};
 pub use crate::markdown_view::LinkTarget;
@@ -76,7 +77,6 @@ pub(crate) type OnHeadingFold = Rc<dyn Fn(usize, bool, &mut Window, &mut App)>;
 pub(crate) type OnOpenFolds = Rc<dyn Fn(Vec<usize>, &mut Window, &mut App)>;
 
 pub(crate) const FOCUSED: &str = "Focus: ";
-pub(crate) const SECTION_RULE_GAP: Pixels = px(3.0);
 
 /// A press on a task box: the byte of its `[` and the state it was drawn in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -132,11 +132,10 @@ impl DerefMut for Markdown {
 pub struct Options {
     mode: Mode,
     entries: bool,
-    sections: Option<parse::Sections>,
+    sections: Option<bool>,
     measure: Option<Pixels>,
     wide_tables: bool,
     in_row: bool,
-    unruled: bool,
     file: Option<NoteFile>,
     rolls: Option<Uuid>,
     on_link: Option<OnLink>,
@@ -156,6 +155,7 @@ pub struct Options {
     selection: Vec<Range<usize>>,
     start: usize,
     end: Option<usize>,
+    writing: Option<usize>,
     view: View,
     probe: Option<SourceProbe>,
     column: Option<ScrollHandle>,
@@ -256,6 +256,14 @@ impl SourceProbe {
         self.ask(source::Presses::document_extent)
     }
 
+    pub(crate) fn open_row(&self) -> Option<Range<Pixels>> {
+        self.ask(source::Presses::open_row)
+    }
+
+    pub(crate) fn apart(&self, open: &Range<usize>) -> Option<Pixels> {
+        self.ask(|presses| presses.apart(open))
+    }
+
     /// Nothing is held. The note editor still calls it.
     pub(crate) fn let_go(&self, _: &mut App) {}
 
@@ -353,14 +361,11 @@ impl Markdown {
         /// Draw from this byte on. The whole source still parses.
         start(usize),
         end(usize),
+        /// The empty line that the next words go on.
+        writing(usize),
         managed(Managed),
         entry(text),
         replace(Replacer),
-    }
-
-    pub(super) fn unruled_headings(mut self) -> Self {
-        self.unruled = true;
-        self
     }
 
     pub fn document(mut self, file: impl Into<Option<NoteFile>>) -> Self {
@@ -426,7 +431,7 @@ impl Markdown {
 
     pub(crate) fn read_note(mut self) -> Self {
         self.view = View::Note;
-        self.unruled_headings()
+        self.prose_width(NOTE_MEASURE)
     }
 
     pub fn written(self) -> Self {
@@ -441,8 +446,8 @@ impl Markdown {
         self
     }
 
-    pub fn sections(mut self, look: SectionLook, at_top: bool) -> Self {
-        self.sections = Some(parse::Sections { look, at_top });
+    pub fn sections(mut self, at_top: bool) -> Self {
+        self.sections = Some(at_top);
         self
     }
 
@@ -548,7 +553,8 @@ struct Key {
     mode: Mode,
     source: parse::Source,
     managed: bool,
-    sections: Option<parse::Sections>,
+    sections: Option<bool>,
+    writing: Option<usize>,
     fold_headings: bool,
     file: Option<NoteFile>,
     chain: Vec<Uuid>,
@@ -656,6 +662,7 @@ impl Markdown {
             source,
             managed: self.managed.is_some(),
             sections: self.sections,
+            writing: self.writing,
             fold_headings: self.heading_folds.is_some(),
             file: self.file.clone(),
             chain: self.chain.clone(),
@@ -687,6 +694,7 @@ impl Markdown {
                 fold_headings: key.fold_headings,
                 embeds: embeds.then_some(self.chain.as_slice()),
                 previews: key.previews.as_ref(),
+                writing: self.writing,
             },
         );
         let selectable = self.view.is_reader() && self.mode != Mode::Card;
@@ -895,18 +903,18 @@ fn height_keys(
 ) -> Vec<u64> {
     let key = |row: &Row| {
         let mut key = std::hash::DefaultHasher::new();
-        (row.quotes, row.blocks.end == blocks.len()).hash(&mut key);
+        (&row.quotes, row.titled, row.blocks.end == blocks.len()).hash(&mut key);
         for at in row.blocks.clone() {
             std::mem::discriminant(&blocks[at]).hash(&mut key);
             let lines = sources[at].as_ref().map(|source| source.lines.len());
             lines.hash(&mut key);
             match &blocks[at] {
-                Block::Gap(gap) => gap.hash(&mut key),
+                Block::Gap(space) | Block::Blank(space) => space.hash(&mut key),
                 Block::Paragraph(p) => {
                     let words = p.lead.iter().chain([&p.words]);
                     words.for_each(|words| words.hash_height(&mut key));
                     (p.depth, p.fold.is_some(), p.code_block).hash(&mut key);
-                    (p.after, p.size).hash(&mut key);
+                    (p.before, p.after, p.size).hash(&mut key);
                 }
                 Block::Section { title, first, .. } => (title, first).hash(&mut key),
                 Block::Figures(figures, _) => {
@@ -1049,11 +1057,7 @@ impl RenderOnce for Markdown {
                     _ => None,
                 }
             }),
-            spacing: match self.mode {
-                Mode::Dense => px(3.0),
-                Mode::Tile => px(0.0),
-                Mode::Reader | Mode::Compact | Mode::Card => LINE_GAP,
-            },
+            spacing: line_gap(self.mode),
             prose_measure: self.measure.filter(|_| self.wide_tables),
             table_width,
             reader: crate::state_context::Key::new("gpui_reader")
@@ -1157,6 +1161,14 @@ impl RenderOnce for Markdown {
             document = document.child(viewer::viewer(id, &viewing, close, window, cx));
         }
         document
+    }
+}
+
+const fn line_gap(mode: Mode) -> Pixels {
+    match mode {
+        Mode::Dense => px(3.0),
+        Mode::Tile => px(0.0),
+        Mode::Reader | Mode::Compact | Mode::Card => LINE_GAP,
     }
 }
 
