@@ -1087,6 +1087,10 @@ impl ChoiceFrame {
             Some(words) => (words, c.text),
             None => (self.placeholder.clone(), c.faint),
         };
+        // A label that adds to the choice says it all: the hint and a screen reader have it whole.
+        let adds = |label: &SharedString| label.contains(&*words);
+        let whole = self.trigger_label.clone().filter(adds);
+        let whole = whole.unwrap_or_else(|| words.clone());
         let value = div()
             .when(!title, |text| text.flex_1())
             .min_w_0()
@@ -1123,7 +1127,9 @@ impl ChoiceFrame {
             } else {
                 c.field_border
             })
-            .when_some(self.words, |trigger, words| trigger.aria_value(words))
+            .when(self.words.is_some(), |trigger| {
+                trigger.aria_value(whole.clone())
+            })
             .aria_placeholder(self.placeholder)
             .child(target(value, format!("{} value", self.name)))
             .child(super::icon(
@@ -1137,10 +1143,10 @@ impl ChoiceFrame {
             false => target(trigger, format!("{} (locked)", self.name)),
         };
         let hint = match (self.blocked, self.shortcut) {
-            (Some(reason), _) if clipped => Some(format!("{words} · {reason}").into()),
+            (Some(reason), _) if clipped => Some(format!("{whole} · {reason}").into()),
             (Some(reason), _) => Some(reason),
-            (None, Some(chord)) => Some(format!("{words} ({chord})").into()),
-            (None, None) => clipped.then_some(words),
+            (None, Some(chord)) => Some(format!("{whole} ({chord})").into()),
+            (None, None) => clipped.then_some(whole),
         };
         let id = self.id.clone();
         let press = super::button::Press {

@@ -726,6 +726,11 @@ fn the_pages_share_one_header() {
             ] {
                 shell.show_page(page);
                 header(shell, page.name(), first);
+                if page == Page::Library {
+                    let line = shell.expect_unclipped("Page header");
+                    let scope = shell.expect_unclipped("id:library-scope");
+                    assert!(line.contains(&scope.origin) && line.contains(&scope.bottom_right()));
+                }
                 if lookup {
                     let slug = page.name().to_lowercase();
                     shell.capture_layout(&format!("gpui-header-{slug}"));

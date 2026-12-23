@@ -115,6 +115,7 @@ fn library_search_layout() {
         reader: gpui::Bounds<gpui::Pixels>,
         table: Option<gpui::Bounds<gpui::Pixels>>,
         last_paragraph: Option<gpui::Bounds<gpui::Pixels>>,
+        cut: bool,
     }
     let views = crate::gui::harness::layout(
         "library-search",
@@ -140,7 +141,8 @@ fn library_search_layout() {
                 "the first step without a campaign"
             );
             let first = shell.target_starting("Dragon Orb · ");
-            let results = Results {
+            let mut results = Results {
+                cut: false,
                 rows: shell.whole_rows("library-row-"),
                 width: shell.expect_unclipped(&first).size.width,
                 reader: shell.read(|root| root.pages.library.scroll.bounds()),
@@ -158,6 +160,33 @@ fn library_search_layout() {
             let now = shell.expect_unclipped(&now).top();
             assert_eq!(now, top, "the count adds no line");
             shell.capture_step("library-search__hidden");
+            // Beside Lookup the closed menu can cut a long section. Its hint has the count too.
+            let choose = |shell: &mut Shell, section| {
+                shell.update_and_notify(|root| root.app.library.choose_section(section));
+            };
+            choose(shell, crate::library::Section::Characters);
+            shell.press("ctrl-k");
+            if shell.bounds("column library_sections").is_none() {
+                let words = crate::gui::kit::probe::unique_name(|name| {
+                    let count = name.strip_prefix("Character options ");
+                    count.is_some_and(|count| count.parse::<usize>().is_ok())
+                });
+                let words = words.expect("the closed menu counts its entries");
+                let room = shell.expect_unclipped("Section value").size.width;
+                results.cut = shell.read_window(|window, _| {
+                    let small = crate::gui::theme::Type::Small;
+                    crate::gui::kit::measure::width(window, small, &words) > room
+                });
+                shell.screen_reader();
+                let menu = shell.accessible("ComboBox", "Section");
+                assert_eq!(
+                    (&menu["value"], &menu["description"]),
+                    (&words.clone().into(), &words.into())
+                );
+            }
+            shell.capture_step("library-search__long-section");
+            shell.press("escape");
+            choose(shell, crate::library::Section::Items);
             shell.click("id:library-show-hidden");
             shell.click("Filter entries");
             shell.capture_step("library-search__filters");
@@ -200,6 +229,10 @@ fn library_search_layout() {
             && views.tall.rows > views.desktop.rows
             && views.full_4k.rows >= views.tall.rows,
         "a taller Library shows more whole results: {views:?}"
+    );
+    assert!(
+        views.minimum.cut,
+        "the longest section does not fit beside Lookup"
     );
     assert!(
         views.desktop.width > views.narrow.width
@@ -3990,6 +4023,7 @@ fn reader_more_follows_the_open_file() {
             let art = shell.expect_unclipped("Ember Cultist");
             let title = shell.text_bounds(|text| text == "Ember Cultist").unwrap();
             assert!(art.right() - title.left() <= crate::gui::theme::READER_MEASURE);
+            shell.expect_unclipped("id:library-scope");
             shell.capture(&format!("library-more__02-beside-lookup__{w}x{h}"));
             assert!(sections.is_some() && shell.has_target("column library_sections"));
             editor_beside_lookup(&mut shell, &mut previous_editor);
