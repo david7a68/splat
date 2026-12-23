@@ -935,8 +935,7 @@ fn fight_layouts() {
                     next.size.width >= wide(Type::Name, small, &line) - px(1.0),
                     "who is next keeps its size: {next:?}"
                 );
-                let base =
-                    |ty: Type, size: f32| kit::measure::baseline(window, ty) * (size / ty.size());
+                let base = |ty: Type, size: f32| measure::baseline_at(window, ty, px(size));
                 let turn = words[0].y + base(Type::Title, size);
                 let next = words[1].y + base(Type::Name, small);
                 assert!(
