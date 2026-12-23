@@ -362,7 +362,7 @@ fn unfinished_work_follows_its_editor() {
     shell.expect_unclipped("Resume Ashfall Crossing");
 }
 
-/// The start of a row's name, the field that shows its work, and the DM's words in it.
+/// The words of a row, the field that shows its work, and the DM's words in it.
 type Row<'a> = (&'a str, &'a str, &'a str);
 
 /// Press each row, forwards and then backwards, so that each row comes after two different ones.
@@ -370,30 +370,26 @@ type Row<'a> = (&'a str, &'a str, &'a str);
 #[track_caller]
 pub(crate) fn rows_open_their_work(shell: &mut Shell, rows: &[Row]) {
     shell.update_and_notify(|root| root.checkpoint());
-    let names = shell.update(|root, _, _| {
+    let mut shown = shell.update(|root, _, _| {
         let mut works = root.unsaved_work();
         works.retain(Work::waits);
         works.iter().map(Work::label).collect::<Vec<_>>()
     });
-    let named = |start: &str| {
-        let mut found = names.iter().filter(|name| name.starts_with(start));
-        let name = found.next();
-        let name = name.unwrap_or_else(|| panic!("no row {start:?} in {names:?}"));
-        assert_eq!(found.next(), None, "{start:?} names one row");
-        name.as_str()
-    };
-    assert_eq!(names.len(), rows.len(), "a row has no case: {names:#?}");
+    let mut expected: Vec<_> = rows.iter().map(|(name, ..)| (*name).to_owned()).collect();
+    shown.sort();
+    expected.sort();
+    assert_eq!(shown, expected, "the rows of the menu");
     let forwards = rows.iter().map(|row| (row, false));
     let backwards = rows.iter().rev().map(|row| (row, true));
-    for (&(start, field, words), close) in forwards.chain(backwards) {
+    for (&(row, field, words), close) in forwards.chain(backwards) {
         shell.update_app(|app| app.lookup.close());
-        shell.open_draft(named(start));
+        shell.open_draft(row);
         shell.expect_unclipped(field);
         if !words.is_empty() {
             shell.click(field);
             shell.press("ctrl-a ctrl-c");
             let shown = shell.clipboard_text().unwrap_or_default();
-            assert!(shown.contains(words), "{start}: {shown:?} is not {words:?}");
+            assert!(shown.contains(words), "{row}: {shown:?} is not {words:?}");
         }
         // A dialog or a picker over the page takes the next press. Escape drops the words of a
         // tile's form, and keeps all others.
@@ -435,7 +431,7 @@ fn each_row_opens_its_own_work() {
     });
     shell.type_in("id:session_folder", " more");
     open_saved(shell, RUN);
-    shell.click_through(&["Ember Cultist", "Correct"]);
+    shell.click_through(&["Ember Cultist", "Edit"]);
     shell.type_in("DM note", "Watch the door");
     shell.click("Pause fight");
     shell.show_page(Page::Encounters);
@@ -547,7 +543,7 @@ fn each_row_opens_its_own_work() {
         run.unwrap().path.clone()
     });
     let resume = format!("id:resume:{}", paused.display());
-    let fight = format!("{RUN} · Paused fight");
+    let fight = format!("{RUN} · Paused fight · Encounters");
     shell.show_page(Page::Timeline);
     rows_open_their_work(
         shell,
@@ -559,7 +555,11 @@ fn each_row_opens_its_own_work() {
                 "Sources/Weather",
             ),
             ("Ember cat · Library", "Entry name", "Ember cat"),
-            ("Copy · ", "Copy name", "Long winter"),
+            (
+                "Copy · Winter.md → Choose a destination · Library",
+                "Copy name",
+                "Long winter",
+            ),
             ("Winter Gate · Encounters", "Encounter name", "Winter Gate"),
             (&fight, &resume, ""),
             (
@@ -571,20 +571,28 @@ fn each_row_opens_its_own_work() {
             ("The toll bridge · Session", SCENE, "The toll bridge"),
             ("The cold ford · Session", SCENE, "The cold ford"),
             ("Gamma · Session", "Session title", "Gamma"),
-            ("NPC", "Resume NPC", ""),
+            ("NPC · Birch · Session 2: Beta · Session", "Resume NPC", ""),
             (
-                "Session 2: Beta · Details",
+                "Session 2: Beta · Details · Session",
                 "Session title",
                 "Beta at night",
             ),
-            ("Location name", "Location name", "The Three Crows"),
+            (
+                "Location name · The Three Crows · Line 19 · Session 2: Beta · Session",
+                "Location name",
+                "The Three Crows",
+            ),
             ("Mill Camp · World", "Relationships", "Trades with"),
             ("The guild · World", "Name", "The guild"),
             ("Reed Ferry · World", "Relationships", "Docks by"),
             ("Ford.md · World", "Repair text", "Work in progress"),
             ("Osric · World", "NPC name", "Osric"),
-            ("Unfinished", "Your answer to When?", "At dawn"),
-            ("Thread · Ira", "Thread", "Ira owes a chart."),
+            (
+                "Unfinished answers · World",
+                "Your answer to When?",
+                "At dawn",
+            ),
+            ("Thread · Ira · World", "Thread", "Ira owes a chart."),
             ("Taryn · Party", "Name", "Taryn"),
             ("Ira · Lookup", "Relationships", "Waits for"),
             ("Maren · Lookup", "NPC name", "Maren"),
@@ -600,23 +608,36 @@ fn each_row_opens_its_own_work() {
                 "",
             ),
             (
-                "Table · New section tile",
+                "Table · New section tile · DM screen",
                 "id:screen-section-heading",
                 "Night watch",
             ),
         ],
     );
     // The fight goes on with the DM's words.
-    let fight = shell.update(|root, _, _| {
-        let mut works = root.unsaved_work().into_iter();
-        works
-            .find(|work| work.name.ends_with(" · Paused fight"))
-            .unwrap()
-    });
-    shell.open_draft(&fight.name);
+    shell.open_draft(&fight);
     shell.click(&*resume);
-    shell.click_through(&["Ember Cultist", "Correct"]);
+    shell.click_through(&["Ember Cultist", "Edit"]);
     shell.click("DM note");
     shell.press("ctrl-a ctrl-c");
     shell.expect_clipboard("Watch the door", "the words of the fight");
+}
+
+/// The work holds its campaign, so it has a row also when the DM has cleared its name.
+#[test]
+fn an_npc_without_a_name_has_a_row() {
+    for place in ["World", "Lookup"] {
+        let mut shell = Shell::new("npc-without-a-name", Seed::Campaign);
+        if place == "World" {
+            shell.show_page(Page::World);
+            shell.click_through(&["New ▾", "Generate NPC"]);
+        } else {
+            shell.click_through(&["Lookup", "Generate NPC"]);
+        }
+        shell.replace_in("NPC name", "");
+        assert!(shell.read_app(|app| app.blocked_switch().is_some()));
+        shell.show_page(Page::Timeline);
+        let row = format!("New NPC · {place}");
+        rows_open_their_work(&mut shell, &[(&row, "NPC name", "")]);
+    }
 }

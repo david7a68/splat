@@ -821,14 +821,21 @@ impl ProcessingSettings {
         }
     }
 
-    /// Asks before any write that would replace a saved key.
-    fn save_form(&mut self, repair: bool) {
+    /// The saved keys that a save now replaces, or nothing while a question or a key holds the save.
+    fn replaced_keys(&self) -> Option<Vec<KeyRow>> {
         if self.question.is_some() || self.key_wait().is_some() {
-            return;
+            return None;
         }
         let pasted = SLOTS.into_iter().filter(|slot| self.pasted_key(*slot));
         let replaced = pasted.filter_map(|slot| self.shown_key(slot));
-        let keys: Vec<_> = replaced.map(|key| self.key_row(key)).collect();
+        Some(replaced.map(|key| self.key_row(key)).collect())
+    }
+
+    /// Asks before any write that would replace a saved key.
+    fn save_form(&mut self, repair: bool) {
+        let Some(keys) = self.replaced_keys() else {
+            return;
+        };
         if keys.is_empty() {
             self.commit(repair);
         } else {
@@ -1224,14 +1231,14 @@ impl ProcessingSettings {
 
     /// A pasted key that takes the place of a saved one needs an answer first.
     pub fn can_save_on_close(&self) -> bool {
-        let mut slots = SLOTS.into_iter();
-        let replaces = slots.any(|slot| self.pasted_key(slot) && self.shown_key(slot).is_some());
-        !replaces && self.save_state().can_save()
+        self.save_state().can_save() && self.replaced_keys().is_some_and(|keys| keys.is_empty())
     }
 
     /// The keys go to the password manager after this.
     pub fn save_for_close(&mut self) -> bool {
-        self.save_settings();
+        if self.can_save_on_close() {
+            self.save_form(false);
+        }
         !self.settings_unsaved()
     }
 
@@ -1239,6 +1246,12 @@ impl ProcessingSettings {
         if self.changing_keys() {
             return Some("Closing now may interrupt saving or removing an API key.".into());
         }
+        let names = self.unsaved_keys();
+        (!names.is_empty()).then(|| format!("{} will be lost on close.", names.join(", ")))
+    }
+
+    /// The keys that no password manager has.
+    pub fn unsaved_keys(&self) -> Vec<String> {
         let mut names = Vec::new();
         for slot in SLOTS {
             let keys = &self.keys[slot as usize];
@@ -1253,7 +1266,7 @@ impl ProcessingSettings {
             );
         }
         names.dedup();
-        (!names.is_empty()).then(|| format!("{} will be lost on close.", names.join(", ")))
+        names
     }
 
     pub fn problem(&self, plan: AudioPlan) -> Option<SettingsLink> {

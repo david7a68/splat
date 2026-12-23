@@ -413,13 +413,20 @@ impl SplatRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.app.close_state == CloseState::AfterKeys {
+        if let CloseState::AfterKeys(asked) = &mut self.app.close_state {
             if self.app.processing.changing_keys() {
                 self.ctx.request_repaint();
                 return false;
             }
+            let mut saved = std::mem::take(asked);
+            let left = self.app.processing.unsaved_keys();
+            saved.retain(|name| !left.contains(name));
             self.app.close_state = CloseState::Open;
-            return self.should_close(window, cx);
+            let closes = self.should_close(window, cx);
+            if let CloseState::Prompt(names) = &mut self.app.close_state {
+                *names = saved;
+            }
+            return closes;
         }
         let CloseState::AfterApply(accepted) = &self.app.close_state else {
             return false;
@@ -1001,7 +1008,7 @@ impl SplatRoot {
             copy.then(|| pages::library::render_copy_dialog(self, window, cx)),
             match self.app.close_state {
                 CloseState::AfterApply(_) => Some(close::waiting_for_apply(window, cx)),
-                CloseState::AfterKeys => Some(close::waiting_for_keys(window, cx)),
+                CloseState::AfterKeys(_) => Some(close::waiting_for_keys(window, cx)),
                 CloseState::Prompt(_) => Some(close::prompt(self, window, cx)),
                 CloseState::Open => None,
             },

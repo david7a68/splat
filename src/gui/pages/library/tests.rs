@@ -4363,7 +4363,7 @@ fn a_waiting_source_can_be_copied_and_retired_while_another_is_open() {
     shell.show_page(Page::Timeline);
     let mut shell = shell.restart("waiting-source", Exit::Crash);
     assert!(shell.read_app(|app| app.library.loaded.is_none()));
-    shell.open_draft("Ashen Marches · Rules/Ash Exposure.md");
+    shell.open_draft("Ashen Marches · Rules/Ash Exposure.md · Library");
     assert_eq!(shell.page(), Page::Library);
     loaded(&mut shell);
     assert_eq!(shell.library_draft(), draft);

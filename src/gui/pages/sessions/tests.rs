@@ -1260,7 +1260,7 @@ fn resume_the_chosen_session_form() {
     let path = shell.read_app(|app| app.ui_store.draft_path(app.campaigns.active_id()).unwrap());
     std::fs::remove_dir(path).unwrap();
     shell.update_and_notify(|root| root.checkpoint());
-    shell.open_draft("Session 1: Mill · Details");
+    shell.open_draft("Session 1: Mill · Details · Session");
     assert_eq!(form(&mut shell), ("Mill".into(), "2026-05-01".into()));
     shell.open_draft("Towers · Session");
     assert_eq!(form(&mut shell).0, "Towers");

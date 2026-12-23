@@ -1592,6 +1592,11 @@ fn plan_group_assembly() {
         shell.read_app(|app| app.encounters.draft_name()).as_deref(),
         Some("Grey Pack")
     );
+    // The row names the page that it opens: the plan, while the group is open there.
+    shell.show_page(Page::Timeline);
+    shell.open_draft("Grey Pack · Session");
+    assert!(shell.page() == Page::Sessions && is_open(shell));
+    shell.expect_unclipped("Group name");
     // The row of the scene opens its field in the place of the group, which waits.
     shell.open_draft("The toll bridge · Session");
     shell.click("Plan a scene: words, a person or a place");
@@ -1599,6 +1604,7 @@ fn plan_group_assembly() {
     shell.expect_clipboard("The toll bridge", "the scene is on screen");
     shell.press("ctrl-a backspace escape");
     shell.open_draft("Grey Pack · Encounters");
+    assert_eq!(shell.page(), Page::Encounters);
     shell.click("Group name");
     shell.press("ctrl-a ctrl-c");
     shell.expect_clipboard("Grey Pack", "the group waited");

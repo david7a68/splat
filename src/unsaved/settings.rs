@@ -61,6 +61,9 @@ impl SettingsForm {
     }
 }
 
+/// The row of all keys that are not saved.
+pub(crate) const API_KEY: &str = "api-key";
+
 pub(super) fn work(app: &Splat, rows: &mut Vec<Work>) {
     if let Some(line) = app.processing.key_close_warning() {
         let open = |root: &mut crate::gui::SplatRoot| {
@@ -72,7 +75,7 @@ pub(super) fn work(app: &Splat, rows: &mut Vec<Work>) {
         rows.push(Work {
             line,
             save: Some(Save::Recording),
-            ..Work::new("api-key", "API key", "Settings", open)
+            ..Work::new(API_KEY, "API key", "Settings", open)
         });
     }
     let forms = SettingsForm::ALL

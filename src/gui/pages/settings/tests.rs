@@ -662,6 +662,20 @@ fn a_pasted_key_is_saved_on_close() {
         shell.type_in("Transcript and summary API key", "text-fixture");
         shell.update_app(|app| app.processing.lock_keyring(refused.then_some(Llm)));
         let keys = shell.read_app(|app| app.processing.key_count(Llm));
+        if refused {
+            // A question holds the save, so the prompt offers none.
+            shell.click("Discard");
+            assert!(!shell.close_window());
+            shell.expect_no_target("Save and close", "the DM has not answered");
+            shell.click("id:close-stay");
+            shell.click("Keep the changes");
+            // The way back leads to the field, from any page.
+            shell.type_in("Speech API key", "speech-fixture");
+            shell.show_page(Page::Timeline);
+            shell.press("ctrl-q");
+            shell.click("id:close-stay");
+            shell.expect_focus("Speech API key");
+        }
         shell.press("ctrl-q");
         if refused {
             shell.capture("settings-key-close__01-prompt__1200x800");
@@ -669,10 +683,13 @@ fn a_pasted_key_is_saved_on_close() {
             assert!(shell.poll_until(200, |shell| {
                 shell.read_app(|app| matches!(app.close_state, CloseState::Prompt(_)))
             }));
-            shell.expect_contains("will be lost on close.");
+            // It says what the password manager took, and what it did not.
+            shell.expect_words("Transcript and summary key (Anthropic) will be lost on close.");
+            shell.expect_words("Saved “Speech key (OpenAI)”.");
             shell.expect_no_target("Save and close", "the form has nothing more to save");
+            shell.show_page(Page::Timeline);
             shell.click("id:close-stay");
-            shell.expect_unclipped("Transcript and summary API key");
+            shell.expect_focus("Transcript and summary API key");
             assert_eq!(keys(), 0);
             continue;
         }

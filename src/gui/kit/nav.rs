@@ -92,6 +92,9 @@ impl RenderOnce for NavItem {
             Some(_) => (None, key),
         };
         let label = div().flex_1().min_w_0().ty(ty).truncate();
+        // A test compares these places while a count or a key beside them changes.
+        let icon = super::target(icon, format!("icon of {}", self.label));
+        let label = super::target(label, format!("word of {}", self.label));
         let item = h_flex()
             .id(self.press.id.clone())
             .relative()

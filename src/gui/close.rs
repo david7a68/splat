@@ -213,6 +213,7 @@ fn save_and_close(
     if root.app.campaign_content.applying() {
         return;
     }
+    let keys = root.app.processing.unsaved_keys();
     if !root.app.save_for_close(shown) {
         root.checkpoint();
         let left = root.unsaved_items();
@@ -221,7 +222,11 @@ fn save_and_close(
             saved.extend(shown.iter().filter(gone).map(|work| work.name.clone()));
         }
     } else if root.app.processing.changing_keys() {
-        root.app.close_state = CloseState::AfterKeys;
+        let works = shown
+            .iter()
+            .filter(|work| work.key != crate::unsaved::API_KEY);
+        let works = works.map(|work| work.name.clone());
+        root.app.close_state = CloseState::AfterKeys(works.chain(keys).collect());
         root.ctx.request_repaint();
     } else if root.should_close(window, cx) {
         window.remove_window();

@@ -1242,16 +1242,16 @@ fn text_that_saves_itself_lets_the_campaign_go() {
     use super::pages::sessions::tests::{new_session_on_page, session_file};
     use crate::unsaved::tests::rows_open_their_work;
     const WORDS: &str = "The tide is late.";
-    // Each place, the field that its row opens, and the words in it.
+    // Each place, its row, the field that the row opens, and the words in it.
     let places = [
-        ("note", "Note text", WORDS),
-        ("template", "Template text", WORDS),
-        ("event", "id:timeline-copy-draft", ""),
-        ("World text", "Text", WORDS),
-        ("World field", "Occupation", "Boatman"),
-        ("Lookup text", "Text", WORDS),
+        ("note", ("Session 1 - Camp · Session", "Note text", WORDS)),
+        ("template", ("Journey · Templates", "Template text", WORDS)),
+        ("event", ("Timeline", "id:timeline-copy-draft", "")),
+        ("World text", ("Ira · World", "Text", WORDS)),
+        ("World field", ("Ira · World", "Occupation", "Boatman")),
+        ("Lookup text", ("Ira · Lookup", "Text", WORDS)),
     ];
-    for ((place, field, shown), synced) in places
+    for ((place, row), synced) in places
         .into_iter()
         .flat_map(|place| [(place, false), (place, true)])
     {
@@ -1344,7 +1344,7 @@ fn text_that_saves_itself_lets_the_campaign_go() {
         assert!(shell.rail_warns(), "{place}: the line warns");
         // The row leads back to the DM's words from another page.
         shell.show_page(Page::Library);
-        rows_open_their_work(&mut shell, &[("", field, shown)]);
+        rows_open_their_work(&mut shell, &[row]);
         if place == "event" {
             // The Timeline has no field: its page offers the words beside the file.
             shell.click("id:timeline-copy-draft");

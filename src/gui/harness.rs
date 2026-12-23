@@ -1246,13 +1246,11 @@ impl Shell {
         }
     }
 
-    /// Goes to a draft by its row in the rail's menu, or by the start of it.
+    /// Goes to a draft by its row in the rail's menu: its name and its page.
     #[track_caller]
-    pub(crate) fn open_draft(&mut self, name: &str) {
+    pub(crate) fn open_draft(&mut self, row: &str) {
         self.update_and_notify(super::SplatRoot::checkpoint);
-        self.click("id:rail-saved-drafts-trigger");
-        let row = self.target_starting(Query::menu(name));
-        self.click(Query::menu(&row));
+        self.choose_menu("id:rail-saved-drafts-trigger", row);
     }
 
     pub(crate) fn choose_menu(&mut self, trigger: &str, item: &str) {

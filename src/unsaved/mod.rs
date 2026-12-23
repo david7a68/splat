@@ -12,7 +12,7 @@ use crate::{
     Page, PageTab, SettingsTab, Splat, StateContext,
     encounter_run::{Participant, Phase},
 };
-pub(crate) use settings::SettingsForm;
+pub(crate) use settings::{API_KEY, SettingsForm};
 use splat_content::recovery::key;
 use splat_party::combat_sync::{SyncState, UNSENT_SHEET_CHANGES};
 use std::rc::Rc;
@@ -373,6 +373,7 @@ impl Splat {
             });
         }
         let mut npc = |name: Option<&str>, place, draft, open: fn(&mut SplatRoot)| {
+            let name = name.map(|name| crate::design::short_name(name, "New NPC"));
             rows.extend(name.map(|name| Work {
                 line: format!("The generated NPC “{name}” is not saved."),
                 draft,
@@ -452,17 +453,21 @@ impl Splat {
             };
             let shown = Some(name.trim()).filter(|name| !name.is_empty());
             let shown = shown.unwrap_or(unnamed);
+            let in_plan = page.open.id() == Some(id)
+                && page.group_open_in_plan()
+                && self.sessions.group_session.is_some();
+            let home = if in_plan {
+                Page::Sessions
+            } else {
+                Page::Encounters
+            };
             let open = move |root: &mut SplatRoot| {
                 let app = &mut root.app;
-                if app.encounters.open.id() == Some(id)
-                    && app.encounters.group_open_in_plan()
-                    && app.sessions.group_session.is_some()
-                {
-                    app.page = Page::Sessions;
+                app.page = home;
+                if home == Page::Sessions {
                     app.sessions.show_group_plan();
                 } else {
                     app.encounters.resume_draft(id);
-                    app.page = Page::Encounters;
                     app.encounters.refocus_draft();
                 }
             };
@@ -471,12 +476,7 @@ impl Splat {
                 line: format!("{kind} “{name}” has unsaved changes."),
                 draft: key::ENCOUNTERS,
                 lock: Lock::Copy,
-                ..Work::new(
-                    format!("encounter:{id}"),
-                    shown,
-                    Page::Encounters.name(),
-                    open,
-                )
+                ..Work::new(format!("encounter:{id}"), shown, home.name(), open)
             });
         }
         let Some(run) = page.run() else {
