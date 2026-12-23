@@ -162,14 +162,15 @@ impl Run {
         }
     }
 
-    /// Where the keyboard goes when the fight becomes `next`: its row, else the next one of the
-    /// list that stays, else the one before.
-    pub(super) fn keyboard_in(&self, next: &State) -> usize {
+    /// Where the keyboard goes when a row leaves in `next`: its row, else the next one of the
+    /// list that stays, else the one before. None: no row leaves.
+    pub(super) fn keyboard_in(&self, next: &State) -> Option<usize> {
         let order = self.state.listed();
+        order.iter().find(|row| !next.has(**row))?;
         let at = order.iter().position(|row| *row == self.key_row());
         let (before, after) = order.split_at(at.unwrap_or_default());
         let mut near = after.iter().chain(before.iter().rev());
-        *near.find(|row| next.has(**row)).unwrap_or(&next.order[0])
+        near.find(|row| next.has(**row)).copied()
     }
 
     fn beside_in_order(&self, row: usize, delta: isize) -> Option<usize> {

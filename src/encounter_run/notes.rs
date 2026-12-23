@@ -70,7 +70,9 @@ impl Run {
         }
         if let Some(words) = self.unapplied_note() {
             let mut note = Note::new(Tone::Warning, words);
-            if self.waits().any(|number| number.row.is_some()) {
+            let on_a_row =
+                |it: &super::dock::Number| it.row.is_some() && !self.left_with_its_row(it);
+            if self.waits().any(on_a_row) {
                 note = note.choice("Apply", Fix::Unapplied(true));
             }
             if let Some(number) = self.untargeted() {

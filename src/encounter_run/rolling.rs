@@ -182,6 +182,27 @@ impl Cast {
         rows.chain(dock.armed.iter().map(|armed| armed.actor))
     }
 
+    /// The action without the rows that left. None: its actor or its last target is gone.
+    fn without_those_that_left(mut self, here: &BTreeSet<usize>) -> Option<Self> {
+        let dock = &mut self.dock;
+        dock.saves.retain(|row, _| here.contains(row));
+        dock.badges.retain(|row, _| here.contains(row));
+        dock.shares.retain(|row, _| here.contains(row));
+        self.also.retain(|row| here.contains(row));
+        if !here.contains(&self.selected) {
+            self.selected = self.also.pop_first()?;
+        }
+        if let Some(armed) = &mut dock.armed {
+            let rolled =
+                |stage: &Stage| matches!(stage, Stage::Rolled(it) if !here.contains(&it.row));
+            if rolled(&armed.stage) {
+                armed.stage = Stage::Aim;
+            }
+            return here.contains(&armed.actor).then_some(self);
+        }
+        Some(self)
+    }
+
     pub(super) fn is_of(&self, id: u64) -> bool {
         self.dock.armed.as_ref().is_some_and(|armed| armed.id == id)
     }
@@ -1645,6 +1666,26 @@ impl Run {
         self.clear_targets();
     }
 
+    /// Only the rows that left stop being targets, also of an action that was put aside.
+    pub(super) fn drop_targets_that_left(&mut self, here: &BTreeSet<usize>) {
+        // The damage of the action went with an arrival, so another roll would deal it twice.
+        let split = |cast: &Cast| {
+            let mut own = self.numbers.iter().filter(|number| cast.is_of(number.id));
+            own.any(|number| self.left_with_its_row(number))
+        };
+        let stays = |cast: Cast| cast.without_those_that_left(here).filter(|it| !split(it));
+        let waiting = self.waiting.clone().and_then(stays);
+        let now = stays(self.cast_now());
+        self.waiting = waiting;
+        let Some(cast) = now else {
+            return self.end_action();
+        };
+        (self.dock, self.page.also) = (cast.dock, cast.also);
+        if cast.selected != self.page.selected {
+            self.page.select_row(cast.selected);
+        }
+    }
+
     pub(super) fn end_action(&mut self) {
         self.leave_amount();
         if let Some(armed) = self.armed() {
@@ -1808,16 +1849,53 @@ mod tests {
     }
 
     /// The keyboard goes to the next row, or from the last one to the row before. An action goes with
-    /// its actor or its target, also one that the DM put aside.
+    /// its actor or its last target, also one that the DM put aside.
     #[test]
     fn nothing_acts_for_a_creature_that_left() {
-        let mut run = started();
-        run.select(0);
-        for (leaves, keyboard) in [(1, 2), (2, 1)] {
-            run.set_key_row(leaves);
-            run.remove_row(leaves);
-            assert_eq!((run.page.selected, run.key_row()), (0, keyboard));
-            run.undo();
+        // The same keys again take the next row on screen out, whatever is chosen or armed.
+        // The rows that leave are the chosen one, one more target, and one that has the turn.
+        for (armed, chosen, also, turn) in [
+            (false, 1, None, 0),
+            (false, 1, Some(2), 0),
+            (true, 1, Some(2), 0),
+            (false, 2, None, 0),
+            (false, 2, Some(1), 0),
+            (false, 2, None, 2),
+        ] {
+            let case = format!("armed {armed}, {chosen} and {also:?}, turn {turn}");
+            let mut run = started();
+            run.play(Command::Join(guard_group("Late", 2), Some(5), Joins::Group));
+            (0..turn).for_each(|_| run.play(Command::Next));
+            run.select(chosen);
+            if armed {
+                run.use_link(breath());
+                run.add_save_target(chosen);
+            }
+            also.into_iter().for_each(|row| match armed {
+                true => run.add_save_target(row),
+                false => run.toggle_target(row),
+            });
+            run.set_key_row(2);
+            let mut stay = vec![0, 1, 2, 3, 4];
+            for (leaves, keyboard) in [(2, 3), (3, 4), (4, 1)] {
+                assert_eq!(run.key_row(), leaves, "{case}");
+                run.remove_row(run.key_row());
+                stay.retain(|row| *row != leaves);
+                assert_eq!(run.state().order, stay, "{case}");
+                assert_eq!(run.key_row(), keyboard, "{case}");
+                // Another chosen row stays chosen, and the action with it.
+                let left = if chosen == 2 && also.is_none() {
+                    run.current().unwrap()
+                } else {
+                    1
+                };
+                assert_eq!(
+                    (run.page.selected, run.targets()),
+                    (left, vec![left]),
+                    "{case}"
+                );
+                assert_eq!(run.armed().is_some(), armed, "{case}");
+            }
         }
         for leaves in [ACTOR, 2] {
             for aside in [false, true] {

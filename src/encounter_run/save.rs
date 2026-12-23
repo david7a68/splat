@@ -1,6 +1,5 @@
 //! The run's file, its steps, and Undo and Redo.
 use super::*;
-use crate::combat_sync::CombatSync;
 use splat_campaign::file_batch::{self, Print, Refusal};
 
 pub(super) struct Storage {
@@ -418,7 +417,6 @@ impl Run {
         } else {
             self.steps.insert(at, step);
         }
-        self.forget_removed_participants(keyboard);
         let untouched = self.page.follows_turn
             && self.armed().is_none()
             && self.amount().is_empty()
@@ -427,6 +425,7 @@ impl Run {
         if starts_turn && (forward || (untouched && !started)) {
             self.follow_turn();
         }
+        self.forget_removed_participants(keyboard);
         self.error = None;
         Ok(())
     }
@@ -453,14 +452,17 @@ impl Run {
     pub(super) fn still_waits(&self, next: &State) -> Option<String> {
         // An arrival that Undo takes away goes with its numbers and its words, but not with a
         // change that the sheet did not get.
-        let sheet_waits = |row: &usize| self.syncs.get(row).is_some_and(CombatSync::pending_work);
         let arrival = |row: &usize| *row >= next.participants.len();
-        let stays = |row: &usize| next.has(*row) || (arrival(row) && !sheet_waits(row));
+        let stays = |row: &usize| next.has(*row) || (arrival(row) && !self.sheet_waits(*row));
         let row = *self.state.order.iter().find(|row| !stays(row))?;
         let p = &self.rows()[row];
         let mut numbers = self.waits_for(Some(&p.key));
         let open = self.shares_to_leave();
         numbers.extend(open.iter().filter(|it| it.row.as_ref() == Some(&p.key)));
+        // Setup shows no number. One that is left from the fight goes and comes with its creature.
+        if self.state.phase == Phase::Setup {
+            numbers.clear();
+        }
         let typed = |field| {
             self.typed(&p.key, field)
                 .is_some_and(|it| !it.trim().is_empty())
@@ -474,7 +476,7 @@ impl Run {
             "Add or clear the effect".into()
         } else if sync.is_some_and(|sync| sync.preparing_rest()) {
             "Take or cancel the rest".into()
-        } else if sync.is_some_and(CombatSync::pending_work) {
+        } else if self.sheet_waits(row) {
             "Send or settle the D&D Beyond changes".into()
         } else {
             return None;
@@ -482,9 +484,10 @@ impl Run {
         Some(format!("{what} for {} first.", p.shown_name()))
     }
 
-    /// The keyboard goes to the row `keyboard` when its own row left. When the chosen row left,
-    /// the creature that has the turn is chosen.
-    pub(super) fn forget_removed_participants(&mut self, keyboard: usize) {
+    /// The page forgets the rows that left, and the keyboard goes to the row `keyboard`. None: no
+    /// row left.
+    pub(super) fn forget_removed_participants(&mut self, keyboard: Option<usize>) {
+        let Some(keyboard) = keyboard else { return };
         let here: BTreeSet<usize> = self.state.order.iter().copied().collect();
         let keys: BTreeSet<String> = self.state.here().map(|(_, p)| p.key.clone()).collect();
         self.page.effect_open.take_if(|key| !keys.contains(key));
@@ -496,19 +499,11 @@ impl Run {
         self.page.live_initiative.take_if(|row| !here.contains(row));
         self.sheet_for.take_if(|row| !here.contains(row));
         self.sheet_inspiration.retain(|row, _| here.contains(row));
-        let gone = |cast: &rolling::Cast| cast.rows().any(|row| !here.contains(&row));
-        self.waiting.take_if(|cast| gone(cast));
-        if gone(&self.cast_now()) {
-            self.end_action();
+        self.drop_targets_that_left(&here);
+        if !here.contains(&self.page.selected) {
             self.page.select_row(self.current().unwrap_or(keyboard));
-        } else if self
-            .page
-            .keyboard_row
-            .as_ref()
-            .is_some_and(|key| !keys.contains(key))
-        {
-            self.set_key_row(keyboard);
         }
+        self.set_key_row(keyboard);
     }
 
     pub fn step_count(&self) -> usize {

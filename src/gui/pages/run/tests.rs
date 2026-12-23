@@ -826,12 +826,19 @@ fn setup_starts_round_one_and_undo_brings_it_back() {
         }
         assert!(run.state().order.iter().copied().eq((0..count).rev()));
     });
+    // The sheet has not got the healed HP of this one, so it stays.
+    shell.right_click(PLAYER);
+    shell.click(Query::menu("Remove from fight"));
+    shell.expect_words(&format!(
+        "Send or settle the D&D Beyond changes for {PLAYER} first."
+    ));
+    assert_eq!(drawn(&mut shell, "Here: "), all);
     let mut left = all.clone();
-    shell.click(&format!("Initiative for {}", all[1]));
+    shell.click(&format!("Initiative for {}", all[2]));
     shell.press("tab");
     for step in 0..2 {
         shell.press("shift-f10 end enter");
-        left.remove(1);
+        left.remove(2);
         assert_eq!(drawn(&mut shell, "Here: "), left, "removal {step}");
     }
     on_run(&mut shell, |run| (0..count + 2).for_each(|_| run.undo()));

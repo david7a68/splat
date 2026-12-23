@@ -581,7 +581,8 @@ impl Run {
 
     fn carry_hp(&mut self, carry: Option<&Carry>) -> Vec<(usize, Participant)> {
         let mut rows = Vec::new();
-        for row in &mut self.carried.rows {
+        let here = |row: &&mut CarriedRow| self.state.has(row.index);
+        for row in self.carried.rows.iter_mut().filter(here) {
             let mut p = on_sheet(&self.state.participants[row.index], row.sheet);
             if let Some(carry) = carry {
                 p.carry_over(carry);
@@ -656,7 +657,8 @@ impl Run {
     fn back_to_sheets(&self) -> Vec<(usize, Participant)> {
         let rows = self.carried.rows.iter().filter(|row| {
             let reading = self.syncs.get(&row.index).is_some_and(|sync| sync.ready());
-            row.now != row.sheet && hp_of(&self.rows()[row.index]) == row.now && !reading
+            let own = row.now != row.sheet && hp_of(&self.rows()[row.index]) == row.now;
+            own && !reading && self.state.has(row.index)
         });
         rows.map(|row| (row.index, on_sheet(&self.rows()[row.index], row.sheet)))
             .collect()
@@ -1137,10 +1139,11 @@ impl Run {
         run.keep_party_synced = saved.keep_party_synced;
         run.page.scroll = true;
         let state = &run.state;
+        let first = state.here().next().map_or(0, |(row, _)| row);
         let (panel, row) = match state.phase {
-            Phase::Setup => (Panel::Encounter, 0),
+            Phase::Setup => (Panel::Encounter, first),
             Phase::Running => (Panel::Reference, state.order[state.cursor]),
-            Phase::Ended { .. } => (Panel::Log, 0),
+            Phase::Ended { .. } => (Panel::Log, first),
         };
         run.page.select_row(row);
         run.page.show(panel);
@@ -1185,7 +1188,7 @@ impl Run {
             .storage
             .as_ref()
             .and_then(|file| file.baseline.as_ref());
-        let unsent = self.unsent_players().filter(|_| self.keep_party_synced);
+        let unsent = self.state.here().filter(|(row, _)| self.sheet_waits(*row));
         SavedRunInfo {
             id: Some(self.id),
             source: self.source,
@@ -2277,8 +2280,16 @@ mod tests {
     #[test]
     fn a_removed_creature_leaves_the_fight_and_undo_brings_all_of_it_back() {
         type Case = (&'static str, bool, fn(&mut Run), usize, [usize; 2], usize);
-        let cases: [Case; 8] = [
+        let cases: [Case; 9] = [
             ("in Setup", false, |_| {}, 1, [0, 2], 2),
+            (
+                "in Setup, the first of the file",
+                false,
+                |_| {},
+                0,
+                [1, 2],
+                1,
+            ),
             ("another one", true, |_| {}, 1, [0, 2], 0),
             ("the one on turn", true, |_| {}, 0, [1, 2], 1),
             (
@@ -2343,14 +2354,28 @@ mod tests {
             let next = current + 1;
             let dazed = format!("Dazed 1 round, start of Guard {next}’s turn");
             run.play(Command::Condition(row, dazed));
+            // What that start moves on a row that stays still moves.
+            let slowed = format!("Slowed 9 rounds, start of Guard {next}’s turn");
+            run.play(Command::Condition(current, slowed));
             run.select(row);
             let (before, log) = (json(&run), run.log_len());
+            let on_turn = run.current() == Some(row);
+            let round = run.state().round + u64::from(on_turn && current < row);
+            let slowed = if on_turn { "Slowed 8" } else { "Slowed 9" };
             let gone = |run: &Run| {
                 let state = run.state();
                 assert_eq!(state.order, order, "{case}");
                 let turn = starts.then_some(current);
-                assert_eq!(run.current(), turn, "{case}");
-                assert!(state.here().all(|(other, _)| other != row), "{case}");
+                assert_eq!((run.current(), state.round), (turn, round), "{case}");
+                let here: Vec<_> = state.here().map(|(row, _)| row).collect();
+                let mut stay = order;
+                stay.sort_unstable();
+                assert_eq!(here, stay, "{case}");
+                assert_eq!(
+                    *run.row(current).conditions.last().unwrap(),
+                    *slowed,
+                    "{case}"
+                );
                 assert!(run.state().has(run.key_row()), "{case}");
                 assert_ne!(run.page.selected, row, "{case}");
                 assert_eq!(run.rows().len(), 3, "the other rows keep their numbers");
@@ -2531,6 +2556,20 @@ mod tests {
             }
         }
 
+        // Setup shows no number, so none stops the removal there. It comes back with its creature.
+        let mut run = started();
+        run.select(1);
+        run.edit_amount("7".into());
+        run.undo();
+        run.remove_row(1);
+        assert!(run.error.is_none() && !run.state().has(1));
+        run.play(Command::Begin);
+        assert_eq!(run.unapplied_note(), None);
+        run.undo();
+        run.undo();
+        run.play(Command::Begin);
+        assert_eq!(run.unapplied(1).unwrap(), "7 damage");
+
         // Undo of an arrival takes its row away too.
         let mut run = started();
         run.play(Command::Join(guard_group("Late", 1), Some(5), Joins::Group));
@@ -2628,7 +2667,7 @@ mod tests {
         for (total, turns) in cases {
             old.play(Command::Initiative(1, Some(total)));
             for turn in turns {
-                old.play(Command::Next);
+                next_turns(&mut old, 1);
                 assert_eq!(*old.last_log(), format!("Round 1: {turn}"), "to {total}");
             }
             (0..=turns.len()).for_each(|_| old.undo());
@@ -3275,6 +3314,10 @@ mod tests {
                     if reopened {
                         run = close_and_reopen(&mut run, campaign);
                     }
+                    if hit > 0 && matches!(way, Restarted) {
+                        let refused = run.apply(Command::Remove(0)).unwrap_err();
+                        assert!(refused.starts_with("Send or settle"), "{case}: {refused}");
+                    }
                     let steps = run.step_count();
                     first_sync(&mut run, max, sheet);
                     assert_eq!(run.row(0).hp(), Some(max - left), "{case}");
@@ -3695,9 +3738,9 @@ mod tests {
         // One who leaves takes the HP of this fight to the next one.
         run.syncs.clear();
         let party = |run: &Run| splat_campaign::encounter_run::party_hp(run.state());
-        let hp = party(&run);
+        let hp = run.row(0).max_hp.unwrap() - 5;
         run.play(Command::Remove(0));
-        assert!(!hp.is_empty() && party(&run) == hp);
+        assert_eq!(Vec::from_iter(party(&run).into_values()), [(hp, 0)]);
     }
 
     #[test]
@@ -4017,7 +4060,7 @@ mod tests {
         // A (1) or on the turn of B (2). The totals are those of each turn of round 1, and of the
         // first one of round 2.
         type Case<'a> = (usize, Vec<Command>, &'a [i64]);
-        let cases: [Case; 22] = [
+        let cases: [Case; 24] = [
             (1, vec![], &[25, 20, 15, 10, 25]),
             // The creature that has the turn goes down, up, or both.
             (1, vec![a(22)], &[25, 20, 15, 10, 22]),
@@ -4040,6 +4083,9 @@ mod tests {
             (2, vec![late(17), gone(4)], &[25, 20, 15, 10, 25]),
             (2, vec![b(5), late(22)], &[25, 20, 22, 15, 10, 5, 25]),
             (2, vec![b(5), late(22), gone(4)], &[25, 20, 15, 10, 5, 25]),
+            // One leaves the fight.
+            (2, vec![b(12), Command::Remove(1)], &[25, 20, 15, 10, 25]),
+            (1, vec![Command::Remove(1)], &[25, 15, 10, 25]),
             // The one that has the turn stops.
             (2, vec![b(12), gone(1)], &[25, 20, 15, 10, 25]),
             (2, vec![dies(1)], &[25, 20, 15, 10, 25]),
@@ -4394,11 +4440,41 @@ mod tests {
         assert_eq!(run.undo_label(), "Undo: HP from the sheets");
         run.undo();
         assert_eq!(health(&run, 0), (Some(7), 2));
+        // Nor do the sheets and another session change a hero who left.
+        run.play(Command::Remove(0));
+        let steps = run.step_count();
+        run.fix(Fix::UseSheets);
+        run.switch_setup_session(Some(&rest));
+        assert_eq!((health(&run, 0), run.step_count()), ((Some(7), 2), steps));
+        run.undo();
+        run.switch_setup_session(Some(&last_fight));
         // A value that the DM gave is no longer the session's to change.
         run.play(Command::Damage(0, 1));
         let given = health(&run, 0);
         run.switch_setup_session(Some(&rest));
         assert_eq!(health(&run, 0), given);
+    }
+
+    /// Without HP the hero cannot fight. The row comes back absent, so that Correct can set it.
+    #[test]
+    fn a_hero_who_left_without_hp_comes_back_as_a_row_to_correct() {
+        let id = Uuid::new_v4();
+        let rows = rows_of([hero(id), creature(), creature()]);
+        let mut run = Run::new(Uuid::new_v4(), "Next".into(), rows, String::new()).unwrap();
+        run.party = Some(Arc::new(vec![known(hero(id))]));
+        run.play(Command::Health(0, None, None));
+        run.play(Command::Remove(0));
+        begin(&mut run);
+        run.member_joins(id, None);
+        let refused = run.error.clone().unwrap();
+        assert!(
+            refused.contains("Set current and maximum HP in Correct first."),
+            "{refused}"
+        );
+        assert!(run.state().has(0) && !run.row(0).present);
+        run.play(Command::Health(0, Some(9), Some(41)));
+        run.member_joins(id, None);
+        assert!(run.error.is_none() && run.row(0).present);
     }
 
     /// The writer reads the file again at the press, and a refusal keeps the typed total.
@@ -4822,12 +4898,18 @@ mod tests {
         run.undo();
         assert_eq!(json(&run), ended);
         assert_eq!(run.undo_label(), "Undo: 2 loot rolls on gems");
-        // A dead creature that leaves the fight still gives its loot and its XP.
-        let rewards = run.rewards();
+        // A dead creature that leaves the fight still gives its loot and its XP. One that stood
+        // gives what the DM rolled for it, and not its item.
+        run.play(Command::Loot(vec![roll("slot2", 1, 1, "Sapphire")]));
+        let loot = run.rewards().loot;
+        assert!(loot.contains(&"Sapphire".into()) && !loot.contains(&"Silver comb".into()));
         run.play(Command::Continue);
-        run.play(Command::Remove(1));
+        for row in [1, 2] {
+            run.play(Command::Remove(row));
+        }
         run.play(Command::End(String::new()));
-        assert_eq!(run.rewards(), rewards);
+        assert_eq!(run.rewards().loot, loot);
+        assert_eq!(run.rewards().downed.len(), 1);
         assert!(run.undo_continues() && run.last_log() == "Ended in round 1.");
     }
 

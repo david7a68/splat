@@ -200,7 +200,7 @@ mod tests {
         assert!(run.page.inline_total(1));
         for (rows, open) in [(2, Some(1)), (1, None)] {
             run.fixture_state().order.retain(|row| *row < rows);
-            run.forget_removed_participants(0);
+            run.forget_removed_participants(Some(0));
             assert_eq!(
                 (run.page.live_initiative, run.page.focus.is_some()),
                 (open, open.is_some())

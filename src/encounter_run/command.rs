@@ -190,7 +190,6 @@ impl Run {
         let rolled = label.starts_with(RECHARGE_STEP);
         let started = before.phase == Phase::Running;
         let replaced = cast.is_some();
-        let removed = next.order.len() < before.order.len();
         let keyboard = self.keyboard_in(&next);
         let step = Step::between(before, next.clone());
         self.install(next);
@@ -219,9 +218,7 @@ impl Run {
         if starts_turn {
             self.follow_turn();
         }
-        if removed {
-            self.forget_removed_participants(keyboard);
-        }
+        self.forget_removed_participants(keyboard);
         Ok(())
     }
 
@@ -519,7 +516,7 @@ fn participant(state: &mut State, command: Command, ties: bool) -> Result<Did, S
             let word = if present { "present" } else { "absent" };
             let last = present && !setup && p.initiative.is_none();
             let last = last.then_some(" with no initiative: last in the order until you set it");
-            if present && !state.has(index) {
+            if !state.has(index) {
                 state.enter(index, ties, waiting);
             }
             (
