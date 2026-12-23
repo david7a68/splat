@@ -406,7 +406,7 @@ pub(crate) fn render(
         );
     }
     if root.app.party.has_members() {
-        actions.push(rest::button(&mut root.app, cx).into());
+        actions.push(rest::button(&mut root.app, window, cx).into());
     }
     if reviewing || !empty {
         actions.push(read_sheets(root, connected, linked, cx).into());

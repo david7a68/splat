@@ -222,7 +222,7 @@ pub(super) fn tab_actions(
         menu = move_items(menu, key, tile, false, cx);
     }
     if kind == Kind::Party {
-        menu = super::tiles::party::rest_menu(menu, root, key, cx);
+        menu = super::tiles::party::rest_menu(menu, root, key, window, cx);
     }
     if let Some(settings) = SettingsKind::of(&kind) {
         let open = settings::on_settings(key, settings, cx);

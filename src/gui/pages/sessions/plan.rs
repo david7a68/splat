@@ -258,7 +258,6 @@ fn add_strip(
     let add = |kind| {
         cx.listener(move |root, _, window, cx| timeline::add_kind(root, kind, None, window, cx))
     };
-    let rest_blocked = root.app.plan_rest_blocker();
     let sends = root.app.rest_on_sheets(&Who::Party);
     let session = root.app.sessions.gv_selected();
     let play = format!("In play · {}", root.app.party_rest_goes());
@@ -267,6 +266,11 @@ fn add_strip(
         "plan-add-rest",
         button("plan-add-rest-button", "Rest", icon),
     );
+    // The reason needs each sheet, so a closed menu does not ask for it.
+    let rest_blocked = rests
+        .is_open(window, cx)
+        .then(|| root.app.plan_rest_blocker())
+        .flatten();
     for (part, heading) in ["Reminder in the plan", "Timeline only", &play]
         .into_iter()
         .enumerate()

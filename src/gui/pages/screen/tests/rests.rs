@@ -86,8 +86,14 @@ fn a_party_rest_asks_and_undo_takes_only_its_event() {
     let fault = format!("{name}’s sheet did not take the long rest: {REFUSED}");
     assert_eq!(painted(&mut shell).matches(&fault).count(), 1);
     shell.capture("screen-rests__02-result__1920x1080");
+    let took = format!(
+        "D&D Beyond took the long rest for {} of {sheets} sheets.",
+        sheets - 1
+    );
+    shell.expect_painted(&took, "the count");
     shell.click("Dismiss this message");
     shell.expect_absent(&fault, "the DM read it");
+    shell.expect_painted(&took, "the sheet that refused stays in the count");
     // A, an unrelated B, and Undo of A.
     let before = count(&mut shell, Event::Day);
     shell.update_and_notify(|root| {
@@ -97,10 +103,7 @@ fn a_party_rest_asks_and_undo_takes_only_its_event() {
     shell.click("Undo add Long rest");
     let now = (rests(&mut shell), count(&mut shell, Event::Day));
     assert_eq!(now, (0, before + 1));
-    shell.expect_painted(
-        "D&D Beyond took the long rest",
-        "what the sheets said stays",
-    );
+    shell.expect_painted(&took, "what the sheets said stays");
     // The DM writes in the event: its Undo ends.
     shell.click_through(&[LONG, "Take long rest"]);
     answer(&mut shell, None);
@@ -162,6 +165,13 @@ fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
     shell.expect_painted(stopped, "the reason");
     shell.expect_no_target("Take long rest", "only Cancel is left");
     shell.capture("screen-rest-one__03-stopped__1920x1080");
+    // The reason goes when it is no longer true. Until then it stays, and Cancel ends it.
+    shell.update_app(|app| app.party.reader.sheets = sheets.clone());
+    shell.expect_absent(stopped, "a sheet can take the rest again");
+    shell.click(LONG);
+    shell.update_app(|app| app.party.reader.sheets.clear());
+    shell.click("Take long rest");
+    shell.expect_painted(stopped, "the reason");
     shell.click("Cancel");
     shell.expect_absent(stopped, "Cancel");
     assert!(rests(&mut shell) == 0);

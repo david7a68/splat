@@ -686,11 +686,26 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
         };
         shell.press("home");
         let mut costs = vec![cost(&mut shell, None), cost(&mut shell, Some("right"))];
+        // How many sheets a quiet frame asks for.
+        let asked = |shell: &mut Shell| {
+            SHEETS_ASKED.set(0);
+            shell.update_and_notify(|_| {});
+            SHEETS_ASKED.get()
+        };
         shell.update_app(|app| {
             crate::gui::pages::sessions::tests::play_new_session(app);
             app.sessions.party_bar = Some(true);
+            assert_eq!(app.rest_blocker(&crate::rests::Who::Party), None);
         });
-        shell.click("Session");
+        // Only an open Rest menu asks each sheet if it can take the rest.
+        for menu in [&["Party", "Rest party"][..], &["Session", "Events", "Rest"]] {
+            let (menu, page) = menu.split_last().unwrap();
+            shell.click_through(page);
+            let closed = asked(&mut shell);
+            shell.click(menu);
+            assert_eq!(asked(&mut shell), closed + count, "{page:?}");
+            shell.press("escape");
+        }
         assert!((1..count).any(|n| shell.has_target(&format!("{n} more"))));
         costs.push(cost(&mut shell, None));
         shell.click("DM screen");
@@ -704,9 +719,7 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
         shell.expect_index();
         let last = shell.read_app(|app| app.party.sheet("9100005").unwrap().definition.clone());
         read(&mut shell, &last.splat_name);
-        SHEETS_ASKED.set(0);
-        shell.update_and_notify(|_| {});
-        costs.push(SHEETS_ASKED.get());
+        costs.push(asked(&mut shell));
         costs
     };
     let few = costs(8);
@@ -2544,7 +2557,9 @@ fn party_rest_from_the_header() {
     shell.wait_until("the party's sheets", |root| {
         let reader = &root.app.party.reader;
         let mut members = reader.members.iter();
-        !reader.loading() && members.all(|member| reader.sheets.contains_key(&member.id))
+        !reader.loading()
+            && members.len() == 5
+            && members.all(|member| reader.sheets.contains_key(&member.id))
     });
     const ASKS: &str = "Take a long rest for the party? It goes to 5 sheets on D&D Beyond, which \
         cannot undo it. Skip Ana Brightwater on D&D Beyond. Everyone starts the next fight at full HP in Splat.";

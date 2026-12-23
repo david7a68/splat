@@ -147,6 +147,10 @@ fn whose_sheets(who: &Who, names: &[String]) -> String {
     }
 }
 
+/// Why a sheet refused the rest, until the DM dismisses it. The refusal stays in the count.
+type Refused = Option<String>;
+type Answer = Option<Result<(), Refused>>;
+
 /// The last rest: its Timeline event and each sheet's answer (`None` until it comes).
 struct Rested {
     campaign: Uuid,
@@ -154,7 +158,7 @@ struct Rested {
     rest: Rest,
     who: Who,
     event: Option<ResultOrder>,
-    sheets: Vec<(Target, Option<Result<(), String>>)>,
+    sheets: Vec<(Target, Answer)>,
 }
 
 #[derive(Default)]
@@ -189,9 +193,10 @@ impl Rests {
     }
 
     pub(crate) fn dismiss_fault(&mut self) {
-        if let Some(done) = &mut self.done {
-            done.sheets
-                .retain(|(_, answer)| !matches!(answer, Some(Err(_))));
+        for (_, answer) in self.done.iter_mut().flat_map(|done| &mut done.sheets) {
+            if let Some(Err(why)) = answer {
+                *why = None;
+            }
         }
     }
 }
@@ -210,7 +215,7 @@ impl crate::Splat {
         let Some(done) = self.rests.done.as_ref().filter(here) else {
             return Said::default();
         };
-        let names = |which: fn(&Option<Result<(), String>>) -> bool| {
+        let names = |which: fn(&Answer) -> bool| {
             let sheets = done.sheets.iter().filter(|(_, answer)| which(answer));
             sheets
                 .map(|(sheet, _)| sheet.name.clone())
@@ -248,7 +253,7 @@ impl crate::Splat {
             words.push("Undo takes it off the Timeline only.".into());
         }
         let faults = done.sheets.iter().filter_map(|(sheet, answer)| {
-            let why = answer.as_ref()?.as_ref().err()?;
+            let why = answer.as_ref()?.as_ref().err()?.as_ref()?;
             Some(format!(
                 "{}’s sheet did not take the {rest}: {why}",
                 sheet.name
@@ -339,7 +344,7 @@ impl crate::Splat {
     }
 
     fn sheet_holds(&self, id: &str) -> Option<&'static str> {
-        let Some(sheet) = self.party.reader.sheets.get(id) else {
+        let Some(sheet) = self.party.sheet(id) else {
             return Some("Splat has not read it yet.");
         };
         let sync = self.party.combat_for(id);
@@ -452,7 +457,7 @@ impl crate::Splat {
                 }
                 (to, ..) => {
                     let why = to.as_ref().err().unwrap_or(&"Splat is not connected.");
-                    Some(Err(format!("{why} The rest did not go to it.")))
+                    Some(Err(Some(format!("{why} The rest did not go to it."))))
                 }
             };
             sheets.push((sheet, answer));
@@ -487,7 +492,8 @@ impl crate::Splat {
                 && self.campaign_id() == Some(ask.campaign)
                 && self.sessions.gv_played() == ask.session
                 && self.can_ask_in(&ask.asked_in);
-            if !holds {
+            let allowed = ask.refused.is_some() && self.rest_blocker(&ask.who).is_none();
+            if !holds || allowed {
                 self.rests.ask = None;
             }
         }
@@ -509,7 +515,7 @@ impl crate::Splat {
                 continue;
             };
             if let Some((_, answer)) = done.sheets.iter_mut().find(|(sheet, _)| sheet.id == id) {
-                *answer = Some(taken.clone());
+                *answer = Some(taken.clone().map_err(Some));
             }
             // The party's long rest is on the Timeline, which gives everyone's HP.
             let long = taken.is_ok() && done.rest == Rest::Long && done.who != Who::Party;

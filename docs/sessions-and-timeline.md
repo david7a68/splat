@@ -170,9 +170,9 @@ Open **Rest** in **Events**. Each part has a short and a long rest.
   event without that effect. This never changes sheets.
 - **In play** applies the rest to the session in play and adds its event. The heading says whether
   it also goes to D&D Beyond. A long rest starts the next fight at full HP. A short rest spends no
-  Hit Dice. The DM screen and **Party** offer the same actions. Before sending, Splat names the
-  characters whose sheets can take the rest. **Undo add Long rest** removes
-  the event and its HP ruling. D&D Beyond cannot undo a rest.
+  Hit Dice. The DM screen and **Party** offer the same actions. Before sending, Splat gives the
+  number of sheets that get the rest and names the characters that it skips. **Undo add Long rest**
+  removes the event and its HP ruling. D&D Beyond cannot undo a rest.
 
 To spend Hit Dice, use the character's **Sync** tab on **Party**. A confirmed
 long rest for one character from Party or the DM screen makes the next setup

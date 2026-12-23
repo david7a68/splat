@@ -5,12 +5,17 @@ use crate::gui::{SplatRoot, icons, kit};
 use crate::rests::{AskedIn, Rest, Who};
 use gpui::{AnyElement, App, ClickEvent, Context, IntoElement, SharedString, Window};
 
-/// The party's two rests. Each says where it goes, or why it cannot go.
+/// The party's two rests. Each says where it goes, or why it cannot go. The reason needs each
+/// sheet, so a closed menu has no items.
 pub(crate) fn menu<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(
     menu: kit::MenuButton,
     app: &mut crate::Splat,
+    (window, cx): (&Window, &App),
     take: impl Fn(Rest) -> F,
 ) -> kit::MenuButton {
+    if !menu.is_open(window, cx) {
+        return menu;
+    }
     let blocked = app.rest_blocker(&Who::Party);
     let sends = app.rest_on_sheets(&Who::Party);
     Rest::BOTH.into_iter().fold(menu, |menu, rest| {
@@ -22,12 +27,17 @@ pub(crate) fn menu<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(
     })
 }
 
-pub(super) fn button(app: &mut crate::Splat, cx: &Context<SplatRoot>) -> kit::MenuButton {
+pub(super) fn button(
+    app: &mut crate::Splat,
+    window: &Window,
+    cx: &Context<SplatRoot>,
+) -> kit::MenuButton {
     let button = kit::Button::quiet("party-rest-button", "Rest")
         .name("Rest party")
         .hint("Rest party")
         .icon(icons::LONG_REST);
-    menu(kit::MenuButton::new("party-rest", button), app, |rest| {
+    let button = kit::MenuButton::new("party-rest", button);
+    menu(button, app, (window, cx), |rest| {
         kit::clicked(cx, move |root: &mut SplatRoot| {
             root.app.ask_rest(rest, Who::Party, AskedIn::Party);
         })
