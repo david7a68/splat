@@ -772,8 +772,8 @@ fn with_folder(root: &SplatRoot, message: kit::Message) -> kit::Message {
     message.action(link.on_click(move |_, _, cx| cx.open_url(&url)))
 }
 
-fn page_scope() -> kit::UndoScope {
-    kit::UndoScope::new("screen-page")
+fn page_scope() -> kit::PaneStop {
+    kit::PaneStop::new("screen-page")
 }
 
 pub(crate) fn begin_results(root: &mut SplatRoot) {
@@ -786,26 +786,16 @@ pub(crate) fn embed(root: &mut SplatRoot, results: Vec<AnyElement>) {
 
 /// The result of a group that joined the fight from its tile.
 fn encounter_result(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
-    super::run::added(root, "screen-encounter-result", "plan", &page_scope(), cx)
+    super::run::added(root, "screen-encounter-result", "plan", cx)
 }
 
 fn tracker_results(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
-    let from = &root.app.trackers.pressed_in;
-    let mut tabs = (root.pages.screen.loaded.iter()).flat_map(|loaded| loaded.tabs.keys());
-    let scope = if *from == crate::trackers::view::AskedIn::Trackers {
-        root.pages.lookup.undo_scope()
-    } else if let Some(key) = tabs.find(|key| tiles::asked_in(key) == *from) {
-        tile::scope(key)
-    } else {
-        kit::UndoScope::new("screen-hidden-tracker")
-    };
-    super::trackers::results(root, &scope, cx)
+    super::trackers::results(root, cx)
 }
 
 fn screen_acts(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
     kit::acts(
         "screen-acts",
-        &page_scope(),
         root.app.screen.acts.newest_first(),
         cx,
         |root| &mut root.app.screen,

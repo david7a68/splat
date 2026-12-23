@@ -178,6 +178,7 @@ impl Encounters {
         let before = row.clone();
         edit(row);
         if *row != before {
+            self.open.row_acts.end_steps();
             self.row_changed(table, key);
             self.include_sides(&Sides::default());
         }
@@ -220,10 +221,14 @@ impl Encounters {
             },
         };
         let name = format!("{key}:{field}");
+        let changed = typed.get(&name) != words.as_ref();
         match words {
             Some(words) => typed.insert(name, words),
             None => typed.remove(&name),
         };
+        if changed {
+            self.open.row_acts.end_steps();
+        }
         if let Some(Table::Group(id)) = self.table_of(key) {
             self.settle_group(id);
         }

@@ -71,8 +71,8 @@ fn id(words: impl std::fmt::Display) -> ElementId {
     ElementId::Name(SharedString::from(words.to_string()))
 }
 
-fn plan_scope() -> kit::UndoScope {
-    kit::UndoScope::new("session-plan")
+fn plan_scope() -> kit::PaneStop {
+    kit::PaneStop::new("session-plan")
 }
 
 type Press = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -227,7 +227,6 @@ pub(super) fn render(
 }
 
 fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
-    let scope = plan_scope();
     let group_open = root.app.encounters.group_open_in_plan();
     let sessions = &mut root.app.sessions;
     let session = sessions.gv_selected();
@@ -246,11 +245,10 @@ fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> 
         let message = kit::Message::new(kit::Tone::Info, words).action(open);
         footer.push(message.into_any_element());
     }
-    footer.extend(super::acts(root, "session-plan-acts", &scope, cx));
+    footer.extend(super::acts(root, "session-plan-acts", cx));
     if root.app.sessions.group_session == session {
         footer.extend(kit::acts(
             "plan-group-discard",
-            &scope,
             root.app.encounters.group_discard_in_plan(),
             cx,
             |root| &mut root.app.encounters,
@@ -260,7 +258,6 @@ fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> 
     footer.extend(timeline::file_messages(root, cx));
     footer.extend(timeline::acts(
         "plan-timeline-acts",
-        &scope,
         root.app.timeline.acts_in(session),
         cx,
     ));

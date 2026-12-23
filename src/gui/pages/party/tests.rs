@@ -807,8 +807,12 @@ fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
     shell.expect_words("Deleted “Ana Brightwater”.");
     assert_eq!(typed(shell).as_deref(), Some("Bram Oakes"));
     shell.capture("party__20-deleted__960x640");
-    shell.click("Undo delete Ana Brightwater");
-    assert_eq!(std::fs::read(ana).unwrap(), ana_bytes, "the exact bytes");
+    shell.press("ctrl-z");
+    assert_eq!(
+        std::fs::read(ana).ok().as_ref(),
+        Some(&ana_bytes),
+        "the exact bytes"
+    );
     assert_eq!(typed(shell).as_deref(), Some("Bram Oakes"));
     shell.target_starting("Ana Brightwater · Guest · ");
     // Another note holds Ana now: her Undo would make two, so it waits and says why.

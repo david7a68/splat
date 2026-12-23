@@ -208,7 +208,7 @@ Use strong headings. At the default window size there is room for two columns.
 Balance the groups without splitting any group. Tab reaches `Report a problem` and
 `Copy system details` at the end. Enter and Space act only on a focused, visible control.
 Escape, F1 or a press outside closes
-the panel. Distinguish a Lookup panel from a tile, text Undo from the active pane's Undo, and
+the panel. Distinguish a Lookup panel from a tile, text Undo from the last action, and
 local drafts from work that needs a decision on close. In tables, Tab and Shift+Tab move between
 cells and Enter moves down.
 
@@ -264,7 +264,7 @@ Read the part's doc comment and its callers. See
 | --- | --- | --- |
 | Respond to a key or button | [`on_act`, `clicked` and `on_edit`](../src/gui/kit/mod.rs) update the view and request a frame. `on_window_act` gives the handler the window and context | What changes and, for `on_window_act`, when to request a frame |
 | Offer a first step in an empty pane | [Empty state](../src/gui/kit/empty.rs) fits each action to its label and gives forms the available width up to the reading measure | Supply the purpose, first action or form and any alternatives |
-| Say what an act did, with its Undo | [`kit::acts`](../src/gui/kit/acts.rs) draws the refusal, the newest result and the older ones of an `Acts` store | Name the object, the words and what Undo does. See [Messages and results](#messages-and-results) |
+| Say what an act did, with its Undo | [`kit::acts`](../src/gui/kit/acts.rs) draws the refusal, the newest result and the older ones of an `Acts` store | Use `Acts::swap` for a checked change and register the store in `kit::undo_key`. See [Messages and results](#messages-and-results) |
 | Save a draft | [`SaveBar`](../src/gui/kit/acts.rs) draws the state, Discard or Cancel, and Save | Fill a `design::Save`. See [The save row](#the-save-row) |
 | Resolve a changed file | [`Message::draft_choices`](../src/gui/kit/message.rs) orders the actions and asks before a write that has no Undo. [`DraftComparison`](../src/gui/kit/comparison.rs) aligns changed lines, scrolls to the selected group and copies either side | Supply the draft and the disk text, the risk of each choice and the checked writes |
 | Return from a form or panel | [`pane_step::Detour`](../src/gui/kit/pane_step.rs) remembers the control and checks that it is still on screen after closing | Identify the owner, the page and when the detour is open |
@@ -362,7 +362,7 @@ shows working controls, and a list with its editor, on sample data.
   saved column id, its natural width and limits. The kit owns the splitter, gutters and focus order.
   The detail gets the rest of the width. Use `inset_detail` when the form provides its own inset.
 - Use `Pane::form` for a scrolling form and `Pane::editor` for a header above an editor with its own
-  scroll. Give the pane the Undo scope for its content and the messages that belong to that scope.
+  scroll. A pane’s ID identifies its F6 stop.
 - Use `FormLayout` for groups of fields or settings. The page supplies each group in reading order.
   The kit decides when groups can stand side by side.
 - Give a message or dialog each action with `.action(control)`. Use `Button::destructive` for a
@@ -379,7 +379,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Part | Call | Use |
 | --- | --- | --- |
 | Action handler | `on_act(cx, change)`, `clicked(cx, change)`, `on_edit(cx, change)`, `on_window_act(cx, act)` | Use `on_act` for Enter or Escape, `clicked` for a button and `on_edit` for a value. Each requests a frame. Use `on_window_act` to move focus or handle a key that can do nothing. Its handler calls `cx.notify()` when needed |
-| Results (`acts`) | `acts(id, &scope, acts, cx, world, store)`, `acts::guarded(…, Guard { blocked, allow })` | The lines of an `Acts` store. `guarded` also blocks each Undo, or leaves out some objects. See [Messages and results](#messages-and-results) |
+| Results (`acts`) | `acts(id, acts, cx, world, store)`, `acts::guarded(…, Guard { blocked, allow })` | The lines of an `Acts` store. `guarded` also blocks each Undo, or leaves out some objects. See [Messages and results](#messages-and-results) |
 | Save row (`acts`) | `SaveBar::new(id, label, &Save).key(bool).local_draft().on_save(f).on_discard(f).on_cancel(f)` | The state, Discard or Cancel, and Save. See [The save row](#the-save-row) |
 | Text (`text`) | `text(Type, Hsla, words)`, `body_text(words)`, `secondary_text(words)`, `text::one_line(Type, Hsla, words)`, `text::lines(Type, Hsla, words, n)`, `text::path_line(Type, Hsla, path)`, `text::as_written(Type, Hsla, words)`, `text::with_strong(words, ranges)`, `marked(Type, Hsla, words, terms)`, `icon(glyph, Type, Hsla)`, `rule()`, `gap(px)` | `lines` cuts the last line with `…`. `path_line` cuts a path at its start. `as_written` keeps the DM's own words out of capitals. `marked` shows the search terms |
 | Headings (`text`) | `group_heading(title, count, first)`, `text::group_label(words, count)`, `label(words, count)`, `heading(Type, title, first)`, `ruled_heading(title, first)`, `text::stat_heading(title)` | Use `group_heading` for a group, `group_label` on an existing line and `label` for compact captions and column headings in tracked capitals. `heading` takes the rank: `Section`, `Heading` for a panel or `Display` for an object’s name |
@@ -399,7 +399,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Number (`stepper`) | `Stepper::new(id, name, value, range)`, then `.on_enter_or_leave(f)` or `.review(rejected, f)`; `.well(px).step(n).change().signed().beside().blocked(Option<reason>).on_escape(f)`; `stepper::well_for(window, digits)`, `stepper::digits(n)` | A value that the DM can change: `Decrease <name>`, a well to type in, `Increase <name>`. See [Editable numbers](#editable-numbers) |
 | Checkbox (`checkbox`) | `Checkbox::new(id, label, checked).mixed(bool).name(words).hint(words).blocked(..).focus_handle(&FocusHandle).on_click(f)`, `Switch::new(id, label, on).blocked(..).on_click(f)` | Yes/no settings. `mixed` draws a dash and reports a mixed state. Words that wrap stay inside the press target. A line that cannot be chosen shows its words alone, muted, in `Small`, with no box |
 | Tabs (`tabs`) | `Segmented::new(id, options, chosen).small().width(px).on_select(\|&usize, window, cx\|)`, `tabs::scope(element, row_id)`, `scope_with(element, "Context", row_id)` | Page tabs and small exclusive choices: words with an underline, no pill and no fill. Each segment is as wide as its words in their widest state (`Strong`), and its words start `S` from its left edge, so nothing moves when the choice changes. Tab stops once, on the chosen segment. There, Left and Right choose the segment before or after and wrap. Ctrl+Tab and Ctrl+Shift+Tab step the row of the innermost tabs scope on the keyboard's path: give the narrowest element that holds the row and its page the scope. A small exclusive choice gets no scope, because it heads nothing |
-| Menu (`menu`) | `MenuButton::new(id, Button)`, `::icon(id, IconButton)`, `::more(menu_id, trigger_id, subject)`, `::link(id, Link)`, `::status(id, StatusLink)`, then `.heading(words).item(MenuItem).items_when_open(f).match_width().in_field(TextField).undo_in(scope)`; `MenuItem::new(label)` or `::keyed(id, label)`, then `.icon(..).checked(bool).detail(words).key(words).rule_before().heading_before(words).blocked(Option<reason>).destructive().removal().on_click(f)` | `MenuItem::detail` is one muted `Small` line under the words that says what the choice is, read as part of its name; a blocked reason takes its place. `removal` puts the item last. `items_when_open` makes items from data only while the menu is open. `match_width` makes the menu at least as wide as its button. See [Menus, drop-downs and choices](#menus-drop-downs-and-choices) |
+| Menu (`menu`) | `MenuButton::new(id, Button)`, `::icon(id, IconButton)`, `::more(menu_id, trigger_id, subject)`, `::link(id, Link)`, `::status(id, StatusLink)`, then `.heading(words).item(MenuItem).items_when_open(f).match_width().in_field(TextField)`; `MenuItem::new(label)` or `::keyed(id, label)`, then `.icon(..).checked(bool).detail(words).key(words).rule_before().heading_before(words).blocked(Option<reason>).destructive().removal().on_click(f)` | `MenuItem::detail` is one muted `Small` line under the words that says what the choice is, read as part of its name; a blocked reason takes its place. `removal` puts the item last. `items_when_open` makes items from data only while the menu is open. `match_width` makes the menu at least as wide as its button. See [Menus, drop-downs and choices](#menus-drop-downs-and-choices) |
 | Popover (`menu`) | `MenuButton::popover(id, Button, content)`, `MenuButton::details(id, StatusLink, make)` | Content in a raised layer under a button or a status. As it opens, its first Tab stop takes the keyboard, unless its content takes it. Down and Up move between its Tab stops and wrap; with no other stop, they scroll it by a line. Page Up, Page Down, Home and End scroll it. A text field and a key list keep their own keys. Escape closes it and gives the keyboard back to its button |
 | Drop-down (`menu`) | `Dropdown::new(id, name, words, chosen)` or `Dropdown::keyed(id, name, rows, chosen)`, then `.placeholder(..).blocked(Option<reason>).blocked_choice(key, reason).group_at(n).command(MenuItem).trigger_label(key, label).one_line().small().width(px).density(..).focus(bool).on_select(\|&key, window, cx\|)` | Choose one value from a list that stays small (kinds, sides, a campaign's settings). Use fixed words as keys only for fixed app choices. For data, supply (key, words) pairs: the value, the keyboard and the press follow the key. Give equal package and campaign names distinct folder labels. A list that grows with the campaign uses `Picker`. The design lint counts each `Dropdown` whose choices come from data (`dropdown-from-data`): a new one is a reviewed raise that says what its list grows with. `small()` is only for the rail's campaign switcher |
 | Menu that code opens (`menu`) | `menu::open_popup(id, window, cx)`, then draw `LayerMenu::new(id).top(element).item(MenuItem)` or `menu::layer_for(&id, content, window, cx)` while `menu::is_open(&id, window, cx)`; `.at(point)` for a menu at the pointer; `menu::any_open`, `menu::close_open_popup` | A row's right-click menu, or a question after a roll. It has the kit's keys, outside press and Escape. `top` is a line over the choices |
@@ -426,15 +426,15 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Virtual list (`virtual_list`) | `uniform_column(id, &UniformListScrollHandle, count, visible_rows(cx, \|root, at, window, cx\| Option<row>))`, `measured_column(id, &ListState, \|at, window, cx\| AnyElement)`, `placed_rows(..)` | A long list that builds only the rows in view, in a column that keeps its bar's lane. Use `uniform_column` when every row has one height and `measured_column` when rows have their own; `splice` the `ListState` when the rows change |
 | List place (`list_place`) | `root.pages.lists.keep(&PlaceKey, &handle, count, \|row\| Some(RowKey::of(&id)))` | The row at a list's top, kept by the window for each list, campaign and view ([Lists and rows](#lists-and-rows)). A row's id is asked for only when the place needs it |
 | Key table (`key_table`) | `key_table::actions! { pub(super) Action, KEYS { Next [Chord::Plain("n")] => "Next turn", } }` or `KeyRow::new(action, chords, words)`; `key_table::find(KEYS, key, modifiers, ctrl)` in a key listener, or `key_table::bindings(KEYS, \|action\| .., cx)` for GPUI actions; `Section::new(heading, KEYS)`, `::in_mode(heading, when, KEYS)` or `::in_field(heading, when, KEYS)` for the Keys panel | Keys as tables: each row is an action, its chords and its words. A key exists only as a row: the dispatch and the Keys panel read the same rows. The design lint refuses a `KeyBinding` made elsewhere (`key-by-hand`). `gui::keys` holds the common and navigation tables (`APP_KEYS`, `PAGE_KEYS`) and each page's sections. A test refuses one keystroke in two rows that are live together on a page (`key_table::clashes`). The app's Escape and Ctrl+Z rows give the order of every press of those keys (`Section::orders`), so one page row of such a key under them is no clash |
-| Panes (`panes`) | `Pane::new(id)`, `Pane::form(id, &scope)` or `Pane::editor(id, &scope, header, body)`, then `.header(..).find(&handle, placeholder).footer(element).messages(lines).child(..)`; `.fit()`, `.fixed()`, `.scroll(&ScrollHandle)`, `.scroll_ruled(&ScrollHandle)`, `.note_column()`, `.inset()`, `.flush()`; `ListDetail::new(id, EdgeColumn, list).detail(reader)` | Task columns with splitters, and messages in the footer. `.fit()` is for a form above a separate reader. `.fixed()` is for a body that owns its scroll. `.note_column()` is for an editor that fills the width its neighbours leave. See [Panes and footers](#panes-and-footers) |
+| Panes (`panes`) | `Pane::new(id)`, `Pane::form(id)` or `Pane::editor(id, header, body)`, then `.header(..).find(&handle, placeholder).footer(element).messages(lines).child(..)`; `.fit()`, `.fixed()`, `.scroll(&ScrollHandle)`, `.scroll_ruled(&ScrollHandle)`, `.note_column()`, `.inset()`, `.flush()`; `ListDetail::new(id, EdgeColumn, list).detail(reader)` | Task columns with splitters, and messages in the footer. `.fit()` is for a form above a separate reader. `.fixed()` is for a body that owns its scroll. `.note_column()` is for an editor that fills the width its neighbours leave. See [Panes and footers](#panes-and-footers) |
 | Form layout (`panes`) | `FormLayout::new(width)`, then `.groups(first, second)`, `.groups_width()` for a fixed save row, `.with_instructions(fields, instructions)`; `FormLayout::pair(first, second)` | Use groups for a single scroll and pairs for related fields |
 | Edge column (`edge`) | `EdgeColumn::new(ColumnId, Side, natural, min..=max).page_keeps(px)`, `EdgeColumn::list(ColumnId, natural, min..max)`, `.width(room, cx)`, `.render(room, content, window, cx)` | A side column with a splitter on its inner edge. It follows the window until the edge moves, then keeps the DM's width after a restart. A saved column is the harness target `column <key>`. See [Columns and side panels](#columns-and-side-panels) |
-| Pane steps (`pane_step`) | `pane_step::stop(name, element)`, `Detour::show(owner, open, page, window, cx)` | F6 and Shift+F6 go through every `Pane`, every column of `ListDetail` and `EdgeColumn` and every Undo scope's surface, in the Tab order of their first stops. F6 gives back the control it left in a pane while that is still a Tab stop, else the pane's first stop, never a splitter. It waits while a raised layer shows. Call `Detour::show` on each draw, before the form takes focus; when the form closes, the keyboard goes back to its control. A changed owner ends the return |
+| Pane steps (`pane_step`) | `pane_step::stop(name, element)`, `Detour::show(owner, open, page, window, cx)` | F6 and Shift+F6 go through every `Pane`, every column of `ListDetail` and `EdgeColumn` and every `PaneStop` surface, in the Tab order of their first stops. F6 gives back the control it left in a pane while that is still a Tab stop, else the pane's first stop, never a splitter. It waits while a raised layer shows. Call `Detour::show` on each draw, before the form takes focus; when the form closes, the keyboard goes back to its control. A changed owner ends the return |
 | Page header (`title`) | `page_header(title, Option<context>, actions)`, `page_header_with(title, Option<element>, actions)`, `title::header(heading, actions)`, `title::reload(id, hint, action)` | The header includes the rule and `L` below it. See [Title lines](#title-lines) |
 | Scroll (`scroll`) | `scroll_column(id, content)`, then `.fit()`, `.reading()`, `.ruled(bool)`, `.tracked(&ScrollHandle)`; `scroll::sideways(id, content)` | Use `.fit().reading()` under a fixed heading for a short passage that can grow. The column keeps its bar's lane whether or not the bar shows, so nothing moves when the bar comes. The bar shows whenever the content runs past the column |
 | Reveal (`reveal`) | `reveal::revealed(element, Option<Align::{Least, Top}>)`, `reveal::reveal(align)`, `reveal::ask(bounds, align, window, cx)` | Bring a row into view, for one frame, in the kit scroll around it. See [Motion and scrolling](#motion-and-scrolling) |
 | Focus (`focus`) | `focus::tab_stop(element, &FocusHandle, Ring, window, cx)`, `focus::own_stop(&id, window, cx)`, `focus::type_ahead(..)`, `focus::initial(words)` | The one way to make a Tab stop: it draws the ring and brings the control into view |
-| Undo (`undo_key`) | `UndoScope::new(id)`, `scope.surface(element)`, `scope.surface_in(element, "Context")`; `Undo::new(&scope, order, Button::quiet(id, words), press).blocked(Option<reason>).fixed_width()` | The one Undo control: the Undo icon, its press by click, Enter or Space, and by Ctrl+Z where the keyboard shares its scope. `kit::acts` makes one for each result. See [Messages and results](#messages-and-results) |
+| Undo (`undo_key`) | `kit::acts`, `kit::undo_button(button, press)` | Each button names one change. The root reads the store table on a key press. See [Messages and results](#messages-and-results) |
 | Drag (`drag`) | `drag::source(element, Option<(Entry, Ghost)>)`, `drag::in_place(element, payload, start)`, `drag::target(element, accepts, mark, on_drop)`, `drag::target_with_feedback(element, mark, on_drop)` | Use a chip for a transfer. Use `in_place` when the source follows the pointer, as on a canvas or a column splitter |
 | Find (`find`) | `Pane::find(&handle, placeholder)` or `FindBar::new(id, &handle)`, with `Markdown::find` or `NoteEditor::find` | Share a `FindHandle` across the documents of one pane. The bar offers Match case and Whole word, and wraps in a narrow pane. In editable text it also offers Edit match and Replace, and says how many matches it skipped. After the last match of one document, Replace goes on to the next document |
 | Note editor (`note_editor`) | `NoteEditor::new(id, Snapshot, NoteLinks).handle(&NoteHandle).name(..).fill().rows(n).document(NoteFile).rolls_of(id).file(path).on_edit(f).on_step(f).on_move(f).on_note_link(f).on_table(f).scroll_in(&ScrollHandle).lands(&Landing).find(&FindHandle).entry(name).managed(..)` | Edit [formatted words in place](#notes-and-templates). The caller's draft owns the Markdown, revision and typing history. Each editor follows its snapshot by the logged changes. `on_edit` takes an edit to the draft and answers in the same call. `on_step` asks the draft to undo or redo. `rows(n)` gives the text a scrolling field of n lines. `scroll_in` puts the note in the caller's page: no box and no fill, its words at the page's text edge, and a focus ring around the words while it has the keyboard. `lands` lets the pane's typed jump to a heading land on the note. `managed` names the blocks the caller manages (a world entry's Splat data): Up and Down skip one, a press opens it whole, and it reads as one muted `Small` line. When the pane shrinks, the caret stays visible unless the DM scrolled away from it |
@@ -906,38 +906,25 @@ error turned straight into words (`raw-io-error`). Curly quotation marks go arou
 and an apostrophe is curly too (`straight-apostrophe`). File content, such as YAML and a prompt for a
 model, keeps straight marks.
 
-**Results.** Each page keeps the results of its acts in one `design::acts::Acts`, in memory. `kit::acts`
-draws them.
+**Results.** A page keeps its messages and steps in `design::acts::Acts`. `kit::acts` shows the latest result,
+with earlier ones under **N older results**. A refusal belongs to the open object. A result can offer
+other actions, such as `Update N links`. Closing a message leaves its step available from the keyboard.
 
-- An object has one result: that of its last act. The next act on it replaces the result, and any other
-  change of the object ends it (`changed`). A change to another object leaves it, also in the same file.
-- The newest result shows with its Undo. Earlier ones fold under `N older results`, newest first, each
-  with its own Undo.
-- `×` closes a line. A result with an Undo goes under the older results and keeps the Undo. A result
-  without one ends.
-- Results are kept per campaign, for this session of the app. They wait while another campaign is open and
-  come back with their own.
-- A refusal belongs to the object that was refused. It shows above the results and changes none of them.
-  It ends at the next act, or when the page opens another object.
-- A result can offer other acts beside its Undo (`offer`), such as `Update N links`.
+**Undo.** The button says `Undo`. Its name and hint give the full action, such as `Undo delete Ash Wolf`.
+A button takes back its own change, even out of order. A step that fails leaves the key order.
+Keep the reason with the result and its Undo until dismissed. Check the object, dependencies and drafts
+before writing. Keep later words. An action with no Undo asks first.
 
-**Undo.** The button says `Undo`. Its full label (`Undo delete Ash Wolf`) is its accessible name and its
-hint. Undo puts back the object's exact words. When the object changed since, Undo refuses, writes
-nothing, and keeps the reason on its result. While another draft holds the object, Undo is blocked with
-the reason. An act that has no Undo asks before it acts.
+**Ctrl+Z** takes back the latest action across all pages. **Ctrl+Shift+Z** puts it back. A new action
+ends Redo. If its page or panel is hidden, the first press names the action and page. Press again
+to act. Other input cancels this choice. Holding the key acts once. A text field, note editor or
+Find field keeps its own keys. So does a fight on the Run page. A dialog takes neither key.
 
-**Ctrl+Z.** Ctrl+Z presses the newest Undo that shares a `kit::UndoScope` with the keyboard, also when that
-Undo is scrolled out of view.
-
-- A pane, a side panel, a tile, the run strip or a form takes part through `UndoScope::surface`, and an Undo
-  takes its scope when it is made. No shared scope means no act.
-- With the keyboard on the page itself, the scope is the innermost surface that the last press landed in.
-- A text field, a note editor and an open find bar keep Ctrl+Z for their own edits. A dialog takes none. An
-  open menu gives the key only to a scope that it names (`MenuButton::undo_in`). The Run page claims the key
-  while the run runs, for the run's one Undo.
-- A held key acts once. The Undo that the key presses shows `Ctrl+Z` after its words.
-- Ctrl+Shift+Z does nothing here: no Undo leaves a Redo. The design lint finds the Undo icon anywhere else
-  (`undo-by-hand`).
+Call `Acts::swap` after a change. Capture the object, its old value and the expected new value.
+The closure checks and swaps the values on success. Use the same closure in both directions.
+Register each store and its page in `kit::undo_key`. Each keeps up to 100 steps until the campaign
+changes or closes. During conversion the one-way actions have no Redo. Those recorded by `done`
+end on `changed`. A `checked` action checks its own saved values and can follow another on the same object.
 
 **Choices.** Safe choices come first, then `L`, then the one that loses something, in red. A message has at
 most one losing choice. A choice names the object when two could be meant. Put what a choice does, or why

@@ -615,8 +615,8 @@ pub(super) fn current_scene(room: &mut Room) -> View {
                 NoteDraft::Session(session).stepped(root, true, cx);
             }
         });
-        let undo = kit::Undo::new(&tile::scope(&room.key), None, button, undo);
-        header = header.child(undo.fixed_width());
+        let undo = kit::undo_button(button, undo);
+        header = header.child(undo);
     }
     let mut column = kit::v_flex().gap(theme::XS).child(header).child(text);
     if let Some(reminder) = section.reminder {

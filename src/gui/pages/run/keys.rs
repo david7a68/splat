@@ -183,8 +183,12 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place, free: bool) -> b
         run.close_arrivals();
         return true;
     }
-    if (setup || ended) && action == RunKey::Redo {
-        run.redo();
+    if (setup || ended) && matches!(action, RunKey::Undo | RunKey::Redo) {
+        if action == RunKey::Undo {
+            run.undo();
+        } else {
+            run.redo();
+        }
         return true;
     }
     if run.state().phase != Phase::Running {

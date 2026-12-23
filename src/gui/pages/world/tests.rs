@@ -3635,8 +3635,12 @@ fn world_file_commands() {
     shell.expect_unclipped(undo);
     let next = note_id(shell, "Guard 01");
     assert_eq!(shell.selected_world_note(), Some(next));
-    shell.click(undo);
-    assert_eq!(std::fs::read(&path).unwrap(), before);
+    shell.press("ctrl-z");
+    assert_eq!(
+        std::fs::read(&path).ok(),
+        Some(before),
+        "the deleted note returns"
+    );
     assert_eq!(shell.selected_world_note(), Some(id));
     shell.click_through(&["New ▾", "Note…"]);
     shell.type_text("Ash");

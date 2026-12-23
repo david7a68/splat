@@ -27,7 +27,7 @@ fn tabs_are_added_moved_and_removed_and_undo_selects_once() {
     };
     pin(&mut shell);
     shell.capture("screen-tile-tabs__01-entry__960x1080");
-    shell.click("Undo pin “Gate Mechanics”");
+    shell.press("ctrl-z");
     shell.expect_tab_of("mixed", "Lookup", "Undo goes back to the tab before");
     pin(&mut shell);
     shell.click_through(&["tab Party", "Undo pin “Gate Mechanics”"]);

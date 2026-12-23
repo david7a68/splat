@@ -201,6 +201,7 @@ impl Encounters {
             self.recent.clear();
             self.rolls.clear();
             self.acts.campaign(Some(campaign.id));
+            self.settings.acts.clear();
             let settings = self.parked.remove(&campaign.id).unwrap_or_default();
             let kept = std::mem::replace(&mut self.settings, settings);
             if let Some(old) = &self.active {

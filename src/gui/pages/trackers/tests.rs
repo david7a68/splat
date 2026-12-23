@@ -243,7 +243,7 @@ fn the_first_house_rule() {
     assert_eq!(shell.page(), crate::Page::Campaign);
 }
 
-/// Acts with their results: each tracker line keeps its own last Undo.
+/// Each tracker press has its own Undo.
 #[test]
 fn quick_actions_amounts_and_values() {
     let mut shell = Shell::new("trackers-race", Seed::Campaign);
@@ -258,8 +258,13 @@ fn quick_actions_amounts_and_values() {
     assert!(!shell.trackers_open());
     shell.press("ctrl-t");
     expect_focus(&mut shell, "Enter room");
-    shell.press("ctrl-z");
-    assert_eq!(value(&mut shell, "race_clock", None), 0, "Ctrl+Z: its Undo");
+    shell.click("Enter room");
+    shell.press("ctrl-z ctrl-z");
+    assert_eq!(
+        value(&mut shell, "race_clock", None),
+        0,
+        "both tracker presses"
+    );
     // A sync gives the actions another order. Ctrl+T comes back to the action, not to its place.
     shell.press("ctrl-t");
     let words = fs::read_to_string(shell.campaign().path.join("Tournament.md")).unwrap();

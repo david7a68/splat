@@ -696,9 +696,7 @@ fn the_strip_runs_the_fight_from_other_pages() {
     let reminder = shell.read_run(|run| run.turn_reminders().unwrap().2);
     shell.expect_unclipped(&reminder);
     shell.capture("run-long-names__03-reminder-on-strip__1200x800");
-    shell.press("ctrl-z");
-    assert_eq!(turn(&mut shell).unwrap(), current);
-    shell.click_through(&["id:run-strip-next-turn", "id:run-strip-undo"]);
+    shell.click("id:run-strip-undo");
     assert_eq!(turn(&mut shell).unwrap(), current);
     assert!(shell.read_run(|run| !run.rows()[at].conditions.is_empty()));
     connected(&mut shell);

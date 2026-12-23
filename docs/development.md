@@ -377,7 +377,7 @@ window to clear the samples. You can leave Splat running.
 
 - **Controls** shows actions, fields, choices, pickers, menus, messages, Undo and a dialog.
   Try Tab, Space and Escape. The action label shows which sample you pressed.
-  Press Ctrl+Z after a press in one of the two panes: it undoes that pane's action.
+  Try the Undo buttons for Ash and Rook. Each button identifies its own action.
 - **List and editor** lets you search, choose a session with the arrows and Enter, edit its
   Markdown and move the splitter.
 

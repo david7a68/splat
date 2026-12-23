@@ -341,9 +341,7 @@ pub(super) fn history(run: &Run, density: Density, cx: &mut Context<SplatRoot>) 
         } else {
             label
         });
-    let undo = kit::Undo::new(
-        &super::page_scope(),
-        None,
+    let undo = kit::undo_button(
         button,
         super::on_run_plain(cx, move |run| {
             run.undo();
@@ -354,7 +352,6 @@ pub(super) fn history(run: &Run, density: Density, cx: &mut Context<SplatRoot>) 
             }
         }),
     )
-    .fixed_width()
     .blocked((run.step_count() == 0).then_some("Nothing to undo."));
     let redo = run.redo_label();
     let name = redo.clone().unwrap_or_else(|| "Redo".to_owned());

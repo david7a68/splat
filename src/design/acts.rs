@@ -1,15 +1,28 @@
-//! What an act left behind: its words and its Undo, one per object, kept in memory.
+//! What an act left behind: its words and its Undo, ordered across the stores of one campaign visit.
 use super::ResultOrder;
-use std::collections::HashMap;
 use std::rc::Rc;
 use uuid::Uuid;
 
-type UndoFn<W> = Rc<dyn Fn(&mut W) -> Result<(), String>>;
+type UndoFn<W> = Box<dyn FnMut(&mut W) -> Result<(), String>>;
 type OfferFn<W> = Rc<dyn Fn(&mut W)>;
 /// The one line for an act that did nothing.
 const REFUSED: &str = "\0refused";
 
-/// The last act on one object.
+#[derive(PartialEq)]
+enum Kind {
+    // These one-way callbacks rely on changed() to protect newer words.
+    UntilChanged,
+    Checked,
+    Swap,
+}
+
+#[derive(Default)]
+struct Ticket {
+    id: ResultOrder,
+    // The latest issued step when this ticket was taken back.
+    back: Option<ResultOrder>,
+}
+
 pub struct Act<W: ?Sized> {
     /// Later acts have larger ids, across all stores: Ctrl+Z takes the largest.
     pub id: ResultOrder,
@@ -23,18 +36,26 @@ pub struct Act<W: ?Sized> {
     pub refused: Option<String>,
     /// The DM closed it. Its Undo stays under the older results.
     pub dismissed: bool,
+    replaced: bool,
     /// More buttons beside Undo, by label.
     pub offers: Vec<(String, OfferFn<W>)>,
+    kind: Kind,
     run: Option<UndoFn<W>>,
+    back: Option<ResultOrder>,
+    // Taking this act back by button is itself an act, sharing the same swap.
+    button: Option<Ticket>,
 }
 
-/// The results of acts on the objects of `W`. A new act on an object replaces its result.
+/// Keep the result and its step together. Call swap once after a change. Capture the object
+/// and its old and expected values. Check before writing, then exchange those values on
+/// success. Register a new store in the window's table so both keys can reach it.
 pub struct Acts<W: ?Sized> {
     here: Vec<Act<W>>,
     campaign: Option<Uuid>,
-    /// The results of the campaigns that were open before.
-    others: HashMap<Option<Uuid>, Vec<Act<W>>>,
     open: String,
+    /// Survives even when the step ends before the next key press.
+    pub latest: ResultOrder,
+    ended: ResultOrder,
 }
 
 impl<W: ?Sized> Default for Acts<W> {
@@ -42,21 +63,18 @@ impl<W: ?Sized> Default for Acts<W> {
         Self {
             here: Vec::new(),
             campaign: None,
-            others: HashMap::new(),
             open: String::new(),
+            latest: ResultOrder::default(),
+            ended: ResultOrder::default(),
         }
     }
 }
 
 impl<W: ?Sized> Acts<W> {
-    /// This campaign is open now. Its results come back, and those of the last one wait.
     pub fn campaign(&mut self, id: Option<Uuid>) {
         if id != self.campaign {
-            self.take_refusal();
-            let back = self.others.remove(&id).unwrap_or_default();
-            let left = std::mem::replace(&mut self.here, back);
-            self.others
-                .insert(std::mem::replace(&mut self.campaign, id), left);
+            self.clear();
+            self.campaign = id;
         }
     }
 
@@ -79,45 +97,86 @@ impl<W: ?Sized> Acts<W> {
 
     /// A result with no Undo.
     pub fn say(&mut self, object: impl ToString, words: impl Into<String>) {
-        self.push(object.to_string(), words.into(), None, None);
+        self.push(object.to_string(), words.into(), Kind::UntilChanged, None);
     }
 
-    /// A result with an Undo. `undo` checks that the object still is as the act left it, and
-    /// answers why when it cannot put it back.
+    /// A one-way Undo that expires when the owner reports a change.
     pub fn done(
         &mut self,
         object: impl ToString,
         words: impl Into<String>,
         label: impl Into<String>,
-        undo: impl Fn(&mut W) -> Result<(), String> + 'static,
+        undo: impl FnMut(&mut W) -> Result<(), String> + 'static,
     ) {
         self.push(
             object.to_string(),
             words.into(),
-            Some(label.into()),
-            Some(Rc::new(undo)),
+            Kind::UntilChanged,
+            Some((label.into(), Box::new(undo))),
         );
+    }
+
+    /// A one-way Undo that checks its own payload even after a later act.
+    pub fn checked(
+        &mut self,
+        object: impl ToString,
+        words: impl Into<String>,
+        label: impl Into<String>,
+        undo: impl FnMut(&mut W) -> Result<(), String> + 'static,
+    ) {
+        self.done(object, words, label, undo);
+        self.here.last_mut().unwrap().kind = Kind::Checked;
+    }
+
+    pub fn swap(
+        &mut self,
+        object: impl ToString,
+        words: impl Into<String>,
+        label: impl Into<String>,
+        swap: impl FnMut(&mut W) -> Result<(), String> + 'static,
+    ) {
+        self.done(object, words, label, swap);
+        self.here.last_mut().unwrap().kind = Kind::Swap;
     }
 
     fn push(
         &mut self,
         object: String,
         words: String,
-        undo: Option<String>,
-        run: Option<UndoFn<W>>,
+        kind: Kind,
+        step: Option<(String, UndoFn<W>)>,
     ) {
         self.changed(&object);
         self.changed(REFUSED);
+        let id = ResultOrder::issue();
+        if step.is_some() {
+            self.latest = id;
+            if let Some((at, _)) = self
+                .here
+                .iter()
+                .enumerate()
+                .rev()
+                .filter(|(_, a)| a.run.is_some() && a.refused.is_none())
+                .nth(99)
+            {
+                self.here.remove(at);
+            }
+        }
+        let (undo, run) = step.unzip();
         self.here.push(Act {
-            id: ResultOrder::issue(),
+            id,
             owner: (object != REFUSED).then(|| object.clone()),
             object,
             words,
             undo,
             refused: None,
             dismissed: false,
+            replaced: false,
             offers: Vec::new(),
+            kind,
             run,
+            back: None,
+            button: None,
         });
     }
 
@@ -149,7 +208,7 @@ impl<W: ?Sized> Acts<W> {
         run: impl Fn(&mut W) + 'static,
     ) {
         let (object, label) = (object.to_string(), label.into());
-        if let Some(act) = self.here.iter_mut().find(|act| act.object == object) {
+        if let Some(act) = self.here.iter_mut().rev().find(|act| act.object == object) {
             act.offers.retain(|(other, _)| *other != label);
             act.offers.push((label, Rc::new(run)));
         }
@@ -158,7 +217,13 @@ impl<W: ?Sized> Acts<W> {
     /// The object changed by other means: its result ends.
     pub fn changed(&mut self, object: impl ToString) {
         let object = object.to_string();
-        self.here.retain(|act| act.object != object);
+        self.here.retain_mut(|act| {
+            if act.object != object {
+                return true;
+            }
+            act.replaced = true;
+            act.kind != Kind::UntilChanged
+        });
     }
 
     pub fn is_refusal(act: &Act<W>) -> bool {
@@ -179,7 +244,7 @@ impl<W: ?Sized> Acts<W> {
     pub fn dismiss(&mut self, id: ResultOrder) {
         self.here.retain_mut(|act| {
             act.dismissed |= act.id == id;
-            act.id != id || act.undo.is_some()
+            act.id != id || (act.undo.is_some() && act.refused.is_none())
         });
     }
 
@@ -189,37 +254,122 @@ impl<W: ?Sized> Acts<W> {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.here.is_empty()
+        self.newest_first().next().is_none()
     }
 
     pub fn newest_first(&self) -> impl Iterator<Item = &Act<W>> {
-        self.here.iter().rev()
+        self.here.iter().rev().filter(|a| {
+            a.refused.is_some()
+                || (!a.replaced
+                    && a.back.is_none()
+                    && a.button.as_ref().is_none_or(|b| b.back.is_some()))
+        })
     }
 
     pub fn of(&self, object: impl ToString) -> Option<&Act<W>> {
         let object = object.to_string();
-        self.here.iter().find(|act| act.object == object)
+        self.newest_first()
+            .find(|act| act.object == object && !act.dismissed)
+    }
+
+    /// An unrecorded edit ends keyboard travel past it. The owner still checks its buttons.
+    pub fn end_steps(&mut self) {
+        self.ended = ResultOrder::issue();
+        self.latest = self.ended;
+    }
+
+    pub fn remove_offer(&mut self, object: &str, label: &str) {
+        if let Some(act) = self.here.iter_mut().rev().find(|act| act.object == object) {
+            act.offers.retain(|(name, _)| name != label);
+        }
+    }
+
+    /// A new step in any store ends the old Redo branch, even if it has since gone.
+    pub fn next(&mut self, latest: ResultOrder, redo: bool) -> Option<(ResultOrder, &str)> {
+        self.here.retain_mut(|a| {
+            a.button
+                .take_if(|b| b.back.is_some_and(|last| last < latest));
+            a.refused.is_some() || a.back.is_none_or(|last| last >= latest)
+        });
+        let steps = self
+            .here
+            .iter()
+            .filter(|a| a.id > self.ended && a.refused.is_none())
+            .filter_map(|a| {
+                let words = a.undo.as_deref()?;
+                let id = match &a.button {
+                    Some(b) if b.back.is_none() => (!redo).then_some(b.id),
+                    Some(b) if redo && a.back.is_none() => Some(b.id),
+                    _ => (a.back.is_some() == redo).then_some(a.id),
+                };
+                id.map(|id| (id, if id == a.id { a.words.as_str() } else { words }))
+            });
+        if redo {
+            steps.min_by_key(|s| s.0)
+        } else {
+            steps.max_by_key(|s| s.0)
+        }
     }
 }
 
-/// Press the Undo of act `id`. The answer is why it did nothing: the result keeps it, or the
-/// page shows it when the result ended in the attempt.
+/// Press a result button, including an older one.
 pub fn undo<W: ?Sized>(
     world: &mut W,
     acts: impl Fn(&mut W) -> &mut Acts<W>,
     id: ResultOrder,
 ) -> Option<String> {
-    let act = acts(world).here.iter().find(|act| act.id == id)?;
-    let (run, owner) = (act.run.clone()?, act.owner.clone());
+    travel(world, acts, id, None)
+}
+
+/// The key supplies the latest step across all stores. The button supplies no ticket limit.
+pub fn travel<W: ?Sized>(
+    world: &mut W,
+    acts: impl Fn(&mut W) -> &mut Acts<W>,
+    id: ResultOrder,
+    latest: Option<ResultOrder>,
+) -> Option<String> {
+    let act = acts(world)
+        .here
+        .iter_mut()
+        .find(|a| a.id == id || a.button.as_ref().is_some_and(|b| b.id == id))?;
+    let swap = act.kind == Kind::Swap;
+    let (mut run, original, owner) = (act.run.take()?, act.id, act.owner.clone());
     let why = run(world).err();
     let acts = acts(world);
-    match (&why, acts.here.iter_mut().find(|act| act.id == id)) {
-        (None, _) => acts.here.retain(|act| act.id != id),
-        (Some(why), Some(act)) => act.refused = Some(why.clone()),
-        (Some(why), None) => {
+    if !swap && why.is_none() {
+        acts.latest = ResultOrder::issue();
+        acts.here.retain(|a| a.id != original);
+        return None;
+    }
+    let Some(at) = acts.here.iter().position(|a| a.id == original) else {
+        if let Some(why) = &why {
             acts.refuse(why);
             let refusal = acts.here.last_mut()?;
             (refusal.id, refusal.owner) = (id, owner);
+        }
+        return why;
+    };
+    let act = &mut acts.here[at];
+    act.run = Some(run);
+    act.refused = why.clone();
+    if why.is_some() {
+        act.dismissed = false;
+    } else if let Some(latest) = latest {
+        let back = match &mut act.button {
+            Some(b) if b.id == id => &mut b.back,
+            _ => &mut act.back,
+        };
+        *back = back.is_none().then_some(latest);
+    } else {
+        acts.latest = ResultOrder::issue();
+        // The button on a failed Redo or inverse retries the move back to applied.
+        if act.back.take().is_some() || act.button.as_ref().is_some_and(|b| b.back.is_none()) {
+            act.button = None;
+        } else {
+            act.button = Some(Ticket {
+                id: acts.latest,
+                back: None,
+            });
         }
     }
     why
@@ -252,7 +402,41 @@ mod tests {
     }
 
     #[test]
-    fn each_object_keeps_its_own_undo_until_it_changes_again() {
+    fn a_button_keeps_its_place_and_a_new_step_ends_redo() {
+        let mut w = World::default();
+        let mut record = |name: &'static str| {
+            w.names.push(name);
+            w.acts.swap(name, "", name, move |w| {
+                if w.names.contains(&name) {
+                    w.names.retain(|other| *other != name);
+                } else {
+                    w.names.push(name);
+                }
+                Ok(())
+            });
+        };
+        record("A");
+        record("B");
+        let a = w.acts.of("A").unwrap().id;
+        undo(&mut w, |w| &mut w.acts, a);
+        let mut states = Vec::new();
+        for redo in [false, false, false, true, true, true, false] {
+            let last = w.acts.latest;
+            if let Some((id, _)) = w.acts.next(last, redo) {
+                travel(&mut w, |w| &mut w.acts, id, Some(last));
+            }
+            states.push(w.names.concat());
+            w.acts.say("notice", "Ready.");
+        }
+        w.acts.done("C", "", "C", |_| Ok(()));
+        w.acts.changed("C");
+        let dead = w.acts.next(w.acts.latest, true).is_none();
+        let order = ["BA", "A", "", "A", "AB", "B", "BA"];
+        assert!(states == order && dead, "ticket order and dead Redo");
+    }
+
+    #[test]
+    fn one_way_results_and_refusals_belong_to_their_owner() {
         let mut world = World {
             names: vec!["Ash", "Bell"],
             ..Default::default()
@@ -284,25 +468,12 @@ mod tests {
         world.acts.changed("Bell");
         assert!(world.acts.is_empty());
 
-        // The results of a campaign wait while another is open.
-        let [first, second] = [1, 2].map(|id| Some(Uuid::from_u128(id)));
+        let first = Some(Uuid::from_u128(1));
         world.acts.campaign(first);
         remove(&mut world, "Ash");
-        let ash = world.acts.of("Ash").unwrap().id;
-        world.acts.refuse("Ash needs a name.");
-        world.acts.campaign(second);
-        assert!(world.acts.is_empty());
+        world.acts.campaign(None);
         world.acts.campaign(first);
-        assert_eq!(world.acts.refusal(), None, "a refusal ends with the visit");
-        // × ends plain words. It leaves an Undo with the older results.
-        world.acts.say("Bell", "Bell rang.");
-        for id in [world.acts.of("Bell").unwrap().id, ash] {
-            world.acts.dismiss(id);
-        }
-        let left: Vec<_> = world.acts.newest_first().collect();
-        assert!(left.len() == 1 && left[0].id == ash && left[0].dismissed);
-        let why = undo(&mut world, |world| &mut world.acts, ash);
-        assert_eq!((why, world.names.as_slice()), (None, &["Ash"][..]));
+        assert!(world.acts.is_empty());
 
         // The result ended in the attempt: the page of the object says why.
         world.acts.done("Bell", "Bell rang.", "Undo", |world| {

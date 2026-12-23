@@ -231,12 +231,11 @@ pub(super) fn view(
     } else if editing || !root.app.party.reader.loading() {
         body = body.child(kit::help(missing_sheet(connected)));
     }
-    let scope = kit::UndoScope::new("party-sheet");
     let results = owner.map_or_else(Vec::new, |owner| {
         let host = super::sync_editor::Host::Party(owner);
         super::sync_editor::result(host, sync, cx)
     });
-    let pane = kit::Pane::form(id(format!("party-sheet-{selected}-{page}")), &scope)
+    let pane = kit::Pane::form(id(format!("party-sheet-{selected}-{page}")))
         .child(body)
         .messages(results);
     let pane = div().flex_1().min_h_0().child(pane);

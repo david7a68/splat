@@ -12,7 +12,7 @@ use std::sync::Arc;
 mod checks;
 mod files;
 mod footer;
-pub(crate) use footer::note_acts;
+pub(crate) use footer::{note_acts, protect};
 mod list;
 mod mention;
 pub(crate) use mention::link_mention;
@@ -33,7 +33,7 @@ const LIST_RANGE: std::ops::Range<f32> = 190.0..480.0;
 pub struct State {
     pub(crate) scene: stories::Scene,
     list: list::ListCache,
-    threads: threads::Fields,
+    pub(crate) threads: threads::Fields,
     marker: Option<kit::Copied<uuid::Uuid>>,
     repair_editor: Option<(String, kit::EditorHandle)>,
     link_request: Option<LinkRequest>,
@@ -149,10 +149,6 @@ pub(crate) fn on_key(
     Box::new(move |window, cx| handler(&(), window, cx))
 }
 
-pub(super) fn detail_scope() -> kit::UndoScope {
-    kit::UndoScope::new("world-detail")
-}
-
 pub(crate) fn render(
     root: &mut SplatRoot,
     window: &mut Window,
@@ -243,11 +239,7 @@ pub(crate) fn render(
             return page.child(body).into_any_element();
         }
         return page
-            .child(
-                kit::Pane::form("world-empty", &detail_scope())
-                    .messages(footer)
-                    .child(body),
-            )
+            .child(kit::Pane::form("world-empty").messages(footer).child(body))
             .into_any_element();
     }
     let dialog = files::dialog(root, &index, window, cx);
@@ -263,7 +255,7 @@ pub(crate) fn render(
             "world-reading",
             pane,
             size,
-            kit::Pane::form(("world-context", at), &detail_scope()).child(connections),
+            kit::Pane::form(("world-context", at)).child(connections),
         )
         .into_any_element()
     } else {

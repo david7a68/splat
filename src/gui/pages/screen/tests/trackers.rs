@@ -74,13 +74,7 @@ fn a_quick_action_is_the_trackers_own_act() {
     let from_tile = newest(&mut shell);
     result_at_footer(&mut shell, "Undo: Enter room");
     shell.press("f6 ctrl-z");
-    assert_eq!(
-        clock(&mut shell),
-        10,
-        "Ctrl+Z in another tile is not this one's"
-    );
-    shell.press("alt-1 ctrl-z");
-    assert_eq!(clock(&mut shell), 0, "in the tile it is its Undo");
+    assert_eq!(clock(&mut shell), 0, "Undo from another tile");
     shell.press("ctrl-t");
     shell.click(Query::under("trackers-scroll", "Enter room"));
     assert_eq!(newest(&mut shell), from_tile, "one change from both places");
@@ -406,7 +400,7 @@ fn the_due_tile_is_the_trackers_due_list() {
             let trackers = &mut root.app.trackers;
             let first = trackers.due_rows[0].clone();
             let ticks: Vec<_> = first.checks.into_iter().map(|(_, tick)| tick).collect();
-            trackers.press_done(&first.notice, &ticks, &AskedIn::Trackers, now);
+            trackers.press_done(&first.notice, &ticks, now);
         });
     };
     finish_first(&mut shell);

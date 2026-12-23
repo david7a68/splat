@@ -175,6 +175,21 @@ fn the_kind_gives_the_usual_length_and_its_undo_keeps_a_typed_one() {
     shell.choose_menu("Kind of event", "Short rest");
     assert_eq!(events(&mut shell)[1].minutes(), 60);
     shell.expect_unclipped("Hint for How long: 1 hour");
+    shell.click("World");
+    shell.key_down("ctrl-z");
+    shell.key_down("ctrl-z");
+    shell.key_up("ctrl-z");
+    shell.capture("undo__timeline-from-world__1200x800");
+    let first = events(&mut shell)[1].minutes();
+    shell.press("ctrl-z");
+    let back = events(&mut shell)[1].minutes();
+    shell.press("ctrl-shift-z ctrl-shift-z");
+    assert_eq!(
+        [first, back, events(&mut shell)[1].minutes()],
+        [60, 480, 60],
+        "confirm each direction once"
+    );
+    shell.click("Timeline");
     shell.click("Undo change to Kind");
     assert_eq!(events(&mut shell)[1].minutes(), 480);
     shell.type_in("How long", "3 hours");

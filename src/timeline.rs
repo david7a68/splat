@@ -362,7 +362,7 @@ impl Book {
         let mut old = std::mem::take(self);
         let mut shelved = std::mem::take(&mut old.shelved);
         let (session_links, any) = (std::mem::take(&mut old.session_links), old.any.clone());
-        old.acts.take_refusal();
+        old.acts.clear();
         if let Some(path) = old.path.clone() {
             let kept = Self {
                 draft_editor: Default::default(),
@@ -1085,7 +1085,7 @@ impl Book {
         let id = event.id.clone();
         self.acted.insert(id.clone(), event);
         self.acts
-            .done(id.clone(), words, format!("Undo {label}"), move |book| {
+            .checked(id.clone(), words, format!("Undo {label}"), move |book| {
                 if !book.read_if_changed() || book.unreadable().is_some() {
                     return Err(FILE_CHANGED.into());
                 }
@@ -1111,17 +1111,29 @@ impl Book {
         label: impl Into<String>,
         change: impl FnOnce(&mut Event),
     ) {
-        let before = self.story.pieces[at].clone();
+        let mut before = self.story.pieces[at].clone();
         change(&mut self.events[at]);
         self.touch();
-        let after = self.story.pieces[at].clone();
-        let undo = move |book: &mut Self| {
-            let at = book.as_left(&after)?;
-            book.events[at] = before.event.clone();
-            book.story.pieces[at] = before.clone();
-            Ok(())
-        };
-        self.done(self.events[at].clone(), words.into(), label.into(), undo);
+        let mut after = self.story.pieces[at].clone();
+        let id = after.event.id.clone();
+        self.acted.insert(id.clone(), after.event.clone());
+        self.acts.swap(
+            id.clone(),
+            words,
+            format!("Undo {}", label.into()),
+            move |book| {
+                if !book.read_if_changed() || book.unreadable().is_some() {
+                    return Err(FILE_CHANGED.into());
+                }
+                let at = book.as_left(&after)?;
+                std::mem::swap(&mut before, &mut after);
+                book.events[at] = after.event.clone();
+                book.story.pieces[at] = after.clone();
+                book.touch();
+                book.undone = Some(id.clone());
+                Ok(())
+            },
+        );
     }
 
     pub fn undo(&mut self, id: ResultOrder) -> bool {
@@ -1557,13 +1569,6 @@ mod tests {
         book.act(act)?.refused.clone()
     }
 
-    /// Open another campaign, and come back.
-    fn visit(book: &mut Book, campaign: &Campaign, other: &Campaign) {
-        book.open(Some(other.0.path()));
-        assert!(book.acts.is_empty(), "a result belongs to its file");
-        book.open(Some(campaign.0.path()));
-    }
-
     /// What a restart finds of the unsaved words.
     fn restart(campaign: &Campaign, book: &mut Book, drafts: &mut Drafts) {
         book.recover(drafts);
@@ -1635,7 +1640,6 @@ mod tests {
         book.use_disk();
         assert_eq!(get(&book, "t-mill").title, "Old mill");
         assert!(!book.unsaved());
-        visit(&mut book, &campaign, &Campaign::new(Some(STORY)));
         assert_eq!(undo(&mut book, WHOLE_FILE), None);
         assert_eq!(*book.compared().unwrap().0, *draft);
         assert_eq!(campaign.read(), later, "Undo writes nothing");
@@ -2099,7 +2103,6 @@ mod tests {
         assert!(!book.unsaved(), "a refused move changes nothing");
 
         // Each act on A, then an edit of B, a sync of C, and the Undo of A.
-        let copy = Campaign::new(Some(STORY));
         type Act = fn(&mut Book);
         let acts: [Act; 4] = [
             |book| book.place("t-fight", Some("t-mill")).unwrap(),
@@ -2116,7 +2119,6 @@ mod tests {
             book.edit_event("t-ferry", |event| event.notes = "The bell rings.".into());
             book.save();
             campaign.replace("**Mill**", "**Windmill**");
-            visit(&mut book, &campaign, &copy);
             assert_eq!(undo(&mut book, "t-fight"), None);
             assert_eq!(book.undone.take().as_deref(), Some("t-fight"));
             book.save();
@@ -2128,7 +2130,7 @@ mod tests {
             act(&mut book);
             if book.position("t-fight").is_some() {
                 assert!(book.replace_text("t-fight", |event| &mut event.place, "", "Ford"));
-                assert!(book.acts.of("t-fight").is_none(), "an edit ends the Undo");
+                assert!(book.acts.of("t-fight").is_none(), "an edit ends the result");
             }
         }
         assert!(!book.replace_text("t-fight", |event| &mut event.place, "Stale", "New"));
@@ -2235,14 +2237,17 @@ mod tests {
             "no second one"
         );
 
-        // The read before the Undo finds the change and ends the result.
+        // The read before the Undo finds the change and leaves the reason on the result.
         book.set_kind("t-fight", Kind::Event);
         book.save();
         let act = book.acts.of("t-fight").unwrap().id;
         let newer = campaign.replace("**Bridge**", "**Tower**");
         assert!(!book.undo(act));
         assert_eq!(campaign.read(), newer);
-        assert!(book.acts.refusal().is_some(), "the page says why");
+        assert!(
+            book.act(act).is_some_and(|a| a.refused.is_some()),
+            "the result says why"
+        );
     }
 
     #[test]

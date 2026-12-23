@@ -277,11 +277,9 @@ fn a_session_draft_beside_the_canvas() {
     shell.update_and_notify(|root| root.app.campaigns.choose(Some(first)));
     shell.click("Session");
     shell.choose_menu("Left panel view", "Canvas");
-    shell.click_through(&["Card Mara Venn", "Undo move card"]);
-    assert_eq!(read(&mut shell, BOARD), original);
+    shell.click("Card Mara Venn");
+    shell.expect_no_target("Undo move card", "a new campaign visit");
     assert_eq!(read(&mut shell, MARA), home, "Place stays");
-    shell.click("Undo change to Place");
-    assert_eq!(read(&mut shell, MARA), edited);
 }
 
 #[test]

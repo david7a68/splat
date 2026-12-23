@@ -46,7 +46,7 @@ pub(crate) fn render_strip(
     let share = room / if tight { 10.0 } else { 4.0 };
     let refusal = run.error.clone().filter(|_| running);
     let line = |ty, color, words: String| kit::text::one_line(ty, color, words);
-    let scope = kit::UndoScope::new("run-strip");
+    let scope = kit::PaneStop::new("run-strip");
     let name = line(Type::Heading, c.text, run.name.clone());
     let turn = run.current_name().filter(|_| running).map(|turn| {
         let shown = measure::fit_name(window, Type::Name, &turn, share);
@@ -104,7 +104,7 @@ pub(crate) fn render_strip(
                 run.undo();
             }
         });
-        kit::Undo::new(&scope, None, button, press)
+        kit::undo_button(button, press)
     });
     let back = kit::Button::secondary("run-strip-back", back_label(run))
         .density(Density::Read)

@@ -622,13 +622,6 @@ fn a_new_entry_and_a_deleted_one_come_back_byte_for_byte() {
     assert!(bench.undo("Undo delete Oath").is_some());
     assert_eq!(fs::read(&file).unwrap(), b"A new file.");
     fs::remove_file(&file).unwrap();
-    // The words that only the Undo holds stay while another campaign is open.
-    let here = bench.campaign.id;
-    for campaign in [None, Some(here)] {
-        bench.campaigns.choose(campaign);
-        bench.frame();
-        assert_eq!(bench.undos().is_empty(), campaign.is_none());
-    }
     assert_eq!(bench.undo("Undo delete Oath"), None);
     assert_eq!(fs::read_to_string(&file).unwrap(), crlf);
     assert_eq!(bench.library.open_name(), Some("Oath"));
