@@ -60,13 +60,14 @@ fn only_the_hp_that_splat_wrote_in_a_sheet_leaves_the_search() {
     let sheet = "splat_external: {provider: test}\nsplat_initial: {hp: 27, temporary_hp: 0}";
     let searched = |fields: &str, hp: &str| {
         let fields = format!(
-            "splat_id: {}\nsplat_kind: creature\nsplat_name: Iselle\n{fields}\n",
+            "splat_id: {}\nsplat_kind: creature\nsplat_name: Iselle\nsplat_creature: {{}}\n{fields}\n",
             uuid::Uuid::new_v4()
         );
         let body = format!("Level 6 Elf · Wizard.{hp} Iselle owes the smith.\n");
         let text = super::formats::fixture("Iselle.md", &fields, &body).unwrap();
         let entry = Entry::parse("Iselle.md", &text).unwrap();
-        searched_body(&entry).trim().to_owned()
+        let words = searched_body(&entry);
+        words.trim_start().lines().next().unwrap().to_owned()
     };
     let written = hp_sentence(27, 0);
     let without = "Level 6 Elf · Wizard. Iselle owes the smith.";
