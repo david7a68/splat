@@ -3,7 +3,12 @@
 //! under it, and no other byte changes.
 use super::{Sessions, plan::Rows};
 use crate::{sessions::ActFault, timeline::Book};
-use std::{collections::HashMap, fmt, ops::Range, rc::Rc};
+use std::{
+    collections::{HashMap, HashSet},
+    fmt,
+    ops::Range,
+    rc::Rc,
+};
 use uuid::Uuid;
 
 /// A row that can move: an event, or an item by its words and how many equal items come before.
@@ -109,6 +114,52 @@ fn reorder(body: &str, items: &[&Item], order: &[usize]) -> Option<String> {
     Some(out.join("\n"))
 }
 
+/// The row and the rows it crossed, in their current order. The row moves
+/// from one end to the other. Rows elsewhere can change their order freely.
+struct Move {
+    rows: Vec<String>,
+    between: Vec<String>,
+    up: bool,
+}
+
+impl Move {
+    fn gaps(body: &str, rows: &[&Item]) -> Vec<String> {
+        let lines: Vec<_> = body.split('\n').collect();
+        rows.windows(2)
+            .map(|pair| {
+                let start = pair[0].at + 1 + pair[0].nested_lines();
+                lines[start..pair[1].at].join("\n")
+            })
+            .collect()
+    }
+
+    fn apply(&self, body: &str) -> Option<String> {
+        let lines: Vec<_> = body.split('\n').collect();
+        let wanted: HashSet<_> = self.rows.iter().collect();
+        let entries = crate::sessions::plan_entries_in(&crate::sessions::headings(body));
+        let rows: Vec<_> = entries
+            .iter()
+            .filter(|entry| is_item(lines[entry.at]))
+            .map(|entry| Item::read(&lines, entry.at))
+            .filter(|item| wanted.contains(&item.text))
+            .collect();
+        if rows.iter().map(|item| &item.text).ne(&self.rows) {
+            return None;
+        }
+        let rows: Vec<_> = rows.iter().collect();
+        if Self::gaps(body, &rows) != self.between {
+            return None;
+        }
+        let mut order: Vec<_> = (0..rows.len()).collect();
+        order.rotate_left(self.distance());
+        reorder(body, &rows, &order)
+    }
+
+    fn distance(&self) -> usize {
+        if self.up { self.rows.len() - 1 } else { 1 }
+    }
+}
+
 impl Sessions {
     /// Move the row at `from` of `ids` to the place of the row at `to`. `ids` are the rows of one
     /// kind as they were drawn. The keyboard follows the row.
@@ -149,15 +200,27 @@ impl Sessions {
         let moved = order.remove(from);
         order.insert(to, moved);
         let items: Vec<_> = items.into_iter().map(|(_, item)| item).collect();
-        let mut wrote = self
-            .write_note(session, |body| {
-                reorder(body, &items, &order).ok_or(ActFault::LineChanged)
-            })
-            .map_err(|fault| fault.words().to_owned())?;
+        let crossed = from.min(to)..=from.max(to);
+        let mut between = Vec::new();
+        self.write_note(session, |body| {
+            let text = reorder(body, &items, &order).ok_or(ActFault::LineChanged)?;
+            between = Move::gaps(body, &items[crossed.clone()]);
+            Ok(text)
+        })
+        .map_err(|fault| fault.words().to_owned())?;
+        let mut step = Move {
+            between,
+            rows: order[crossed]
+                .iter()
+                .map(|i| items[*i].text.clone())
+                .collect(),
+            up: to > from,
+        };
         let mut seen = HashMap::new();
         let ids = order[..=to].iter().map(|at| items[*at].id(&mut seen));
         let now = ids.last().ok_or(CHANGED)?;
         let way = if to < from { "up" } else { "down" };
+        let changed = format!("The plan row for “{name}” or its neighbour changed.");
         let (mut focus, mut next) = (row.clone(), now.clone());
         self.left().remove(&session.to_string());
         self.acts.swap(
@@ -165,7 +228,15 @@ impl Sessions {
             format!("Moved “{name}” {way}."),
             format!("Undo move {name}"),
             move |sessions| {
-                sessions.swap_note(&mut wrote)?;
+                sessions
+                    .write_note(session, |body| {
+                        step.apply(body)
+                            .ok_or_else(|| ActFault::Why(changed.clone()))
+                    })
+                    .map_err(|fault| fault.words().to_owned())?;
+                let distance = step.distance();
+                step.rows.rotate_left(distance);
+                step.up = !step.up;
                 if sessions.selected == Some(session) {
                     sessions.plan_row_focus = Some(focus.clone());
                 }

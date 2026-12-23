@@ -295,7 +295,7 @@ fn every_write_keeps_the_words_of_others_and_undo_gives_back_the_exact_bytes() {
 
         // A later paragraph stays through both directions of the change.
         write(&mut desk);
-        let added = "From another machine.\n";
+        let added = "\nFrom another machine.\n";
         let later = desk.read(HOB) + added;
         desk.put(HOB, &later);
         for (redo, expected) in [(false, back + added), (true, later)] {
@@ -361,118 +361,68 @@ fn a_change_belongs_to_its_campaign_and_the_last_one_has_the_undo_button() {
 #[test]
 fn later_words_meet_a_note_step_in_either_direction() {
     use InlineField::{Occupation, Status};
-    use Later::*;
-    #[derive(Clone, Copy, Debug)]
-    enum Later {
-        Typing,
-        Lookup(InlineField),
-        Outside,
-        Overlap,
-        Move,
-        Duplicate,
-        Replace,
-        Delete,
-    }
     const OTHER: &str = "NPCs/Old Hob.md";
-    for later in [
-        Typing,
-        Lookup(Occupation),
-        Outside,
-        Overlap,
-        Move,
-        Duplicate,
-        Replace,
-        Delete,
-        Lookup(Status),
-    ] {
-        for redo in [false, true] {
+    for redo in [false, true] {
+        let change = || {
             let mut desk = Desk::hob(&[]);
             WRITES[0].1(&mut desk);
             let written = desk.read(HOB);
             assert!(written.contains("missing"));
-            if redo {
-                assert_eq!(desk.key(false), None);
-            }
-            let (now, back) = if redo {
-                (hob(), written)
-            } else {
-                (written, hob())
-            };
-            if let Lookup(_) = later {
-                desk.put(HOB, &format!("{now}Later words.\n"));
-            }
+            if redo { assert_eq!(desk.key(false), None); }
+            desk.load();
+            (desk, if redo { written } else { hob() })
+        };
+        let (mut desk, back) = change();
+        let body = edit::editor_body(&desk.item(HOB).entry.body, "Hob");
+        desk.type_text(HOB, &format!("{body}At the gate.\n"));
+        assert_eq!(desk.key(redo), None);
+        assert_eq!(desk.read(HOB), back.clone() + "At the gate.\n");
+
+        for field in [Occupation, Status] {
+            let (mut desk, _) = change();
+            let now = desk.read(HOB) + "Later words.\n";
+            desk.put(HOB, &now);
             desk.load();
             let mut lookup = desk.lookup();
-            let path = desk.dir.path().join(HOB);
-            let expected = match later {
-                Typing => {
-                    let body = edit::editor_body(&desk.item(HOB).entry.body, "Hob");
-                    desk.type_text(HOB, &format!("{body}At the gate.\n"));
-                    Some(back + "At the gate.\n")
-                }
-                Lookup(field) => {
-                    lookup.press_change(field.key());
-                    lookup.set_field_text(field, "wounded");
-                    desk.reader.texts().set_drafts(lookup.draft_uses());
-                    (field != Status).then(|| back + "Later words.\n")
-                }
-                Outside => {
-                    desk.put(HOB, &now.replace("calm", "angry"));
-                    Some(back.replace("calm", "angry"))
-                }
-                Overlap => {
-                    desk.put(
-                        HOB,
-                        &now.replace(if redo { "alive" } else { "missing" }, "wounded"),
-                    );
-                    None
-                }
-                Move | Duplicate | Delete => {
-                    if !matches!(later, Delete) {
-                        desk.put(OTHER, &now);
-                    }
-                    if !matches!(later, Duplicate) {
-                        fs::remove_file(&path).unwrap();
-                    }
-                    desk.load();
-                    None
-                }
-                Replace => {
-                    desk.put(
-                        HOB,
-                        &now.replace(
-                            &Uuid::from_u128(1).to_string(),
-                            &Uuid::from_u128(2).to_string(),
-                        ),
-                    );
-                    None
-                }
-            };
-            let disk = || fs::read_to_string(&path).ok();
-            let before = disk();
+            lookup.press_change(field.key());
+            lookup.set_field_text(field, "wounded");
+            desk.reader.texts().set_drafts(lookup.draft_uses());
             let why = desk.key(redo);
-            match expected {
-                Some(words) => {
-                    assert_eq!(why, None, "{later:?}, redo {redo}");
-                    assert_eq!(desk.read(HOB), words);
-                }
-                None => {
-                    let why = why.expect("the step must be refused");
-                    assert!(why.contains(HOB), "{later:?}, redo {redo}: {why}");
-                    if let Lookup(Status) = later {
-                        assert!(why.contains("Status"));
-                    }
-                    assert_eq!(disk(), before);
-                }
+            if field == Status {
+                let why = why.unwrap();
+                assert!(why.contains(HOB) && why.contains("Status"));
+                assert_eq!(desk.read(HOB), now);
+            } else {
+                assert_eq!(why, None);
+                assert_eq!(desk.read(HOB), back.clone() + "Later words.\n");
             }
-            if matches!(later, Move | Duplicate) {
-                assert_eq!(desk.read(OTHER), now);
+            assert_eq!(lookup.field_words(field), Some("wounded"));
+            lookup.save_field(field);
+            assert!(desk.read(HOB).contains("wounded"));
+        }
+
+        let (mut desk, _) = change();
+        let now = desk.read(HOB);
+        desk.put(HOB, &now.replace("calm", "angry"));
+        assert_eq!(desk.key(redo), None);
+        assert_eq!(desk.read(HOB), back.replace("calm", "angry"));
+
+        let id = |n| Uuid::from_u128(n).to_string();
+        let overlap = now.replace(if redo { "alive" } else { "missing" }, "wounded");
+        let replaced = now.replace(&id(1), &id(2));
+        for (file, copy) in [(Some(&overlap), false), (Some(&replaced), false),
+            (None, true), (Some(&now), true), (None, false)] {
+            let (mut desk, _) = change();
+            let path = desk.dir.path().join(HOB);
+            if copy { desk.put(OTHER, &now); }
+            match file {
+                Some(words) => desk.put(HOB, words),
+                None => fs::remove_file(&path).unwrap(),
             }
-            if let Lookup(field) = later {
-                assert_eq!(lookup.field_words(field), Some("wounded"));
-                lookup.save_field(field);
-                assert!(desk.read(HOB).contains("wounded"));
-            }
+            desk.load();
+            assert!(desk.key(redo).unwrap().contains(HOB));
+            assert_eq!(fs::read_to_string(path).ok().as_ref(), file);
+            if copy { assert_eq!(desk.read(OTHER), now); }
         }
     }
 }
@@ -903,6 +853,19 @@ fn log_lines_keep_their_session_their_order_and_their_words() {
     desk.crash();
     desk.show(HOB);
     assert!(desk.reader.log_view(desk.item(HOB), &desk.index).is_none());
+
+    // The Log ends without a line break. Lookup writes another entry after World.
+    let mut book = Desk::hob(&[]);
+    let one = hob() + "\n- One.";
+    book.put(HOB, &one);
+    book.load();
+    WRITES[3].1(&mut book);
+    let mut next = book.lookup();
+    next.add_to_log();
+    next.set_log_words("Three.");
+    next.save_log();
+    book.undo().unwrap();
+    assert_eq!(book.read(HOB), format!("{one}\n- Three.\n"));
 
     // A press on the stamp takes the session and day of now, and one more press removes both.
     desk.reader.played = Some("[[Session 2]]".into());

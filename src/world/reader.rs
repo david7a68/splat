@@ -521,18 +521,11 @@ impl Reader {
     }
 
     /// Each of them: its note, the note's name and the words.
-    fn unsaved_words(&self) -> impl Iterator<Item = (Uuid, &str, &str, Option<InlineField>)> {
+    fn unsaved_words(&self) -> impl Iterator<Item = (Uuid, &str, &str)> {
         let (fields, logs) = self.dirty();
         fields
-            .map(|draft| {
-                (
-                    draft.note,
-                    draft.name.as_str(),
-                    draft.words.as_str(),
-                    Some(draft.field),
-                )
-            })
-            .chain(logs.map(|log| (log.note, log.name.as_str(), log.words.as_str(), None)))
+            .map(|draft| (draft.note, draft.name.as_str(), draft.words.as_str()))
+            .chain(logs.map(|log| (log.note, log.name.as_str(), log.words.as_str())))
     }
 
     pub fn unsaved(&self, id: Uuid) -> bool {
@@ -546,7 +539,7 @@ impl Reader {
     pub fn unsaved_edits_in(&self, place: texts::Place) -> Vec<(Uuid, String)> {
         let own = self
             .unsaved_words()
-            .map(|(id, name, ..)| (id, name.to_owned()));
+            .map(|(id, name, _)| (id, name.to_owned()));
         let mut names: Vec<_> = own.collect();
         if let Some(campaign) = &self.campaign {
             let texts = self.texts.waiting(campaign.id, place, |_| false);
@@ -559,13 +552,15 @@ impl Reader {
 
     /// The drafts here that may link a note, for a check before that note goes.
     pub fn draft_uses(&self) -> Vec<texts::DraftUse> {
-        let adding = self.adding.iter().map(|form| (form.entry, "", "", None));
-        self.unsaved_words()
-            .chain(adding)
-            .map(|(id, _, words, field)| texts::DraftUse {
-                field,
-                ..texts::DraftUse::of(self.index.as_deref(), Some(id), words)
+        let (fields, logs) = self.dirty();
+        let draft = |id, words: &str| texts::DraftUse::of(self.index.as_deref(), Some(id), words);
+        fields
+            .map(|d| texts::DraftUse {
+                field: Some(d.field),
+                ..draft(d.note, &d.words)
             })
+            .chain(logs.map(|log| draft(log.note, &log.words)))
+            .chain(self.adding.iter().map(|form| draft(form.entry, "")))
             .collect()
     }
 
@@ -683,8 +678,8 @@ impl Reader {
                     {
                         return Err(format!("{path} changed. Check the note first."));
                     }
-                    undo = reader.texts.swap(campaign, &path, note, &undo)?;
                     reader.reload.add(Changed::note(campaign.id, &path));
+                    undo = reader.texts.swap(campaign, &path, note, &undo)?;
                     Ok(())
                 });
             return object;

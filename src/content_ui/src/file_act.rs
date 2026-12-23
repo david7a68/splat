@@ -3,6 +3,7 @@ use crate::file_batch::{self, FileAct, Written};
 use crate::library::{ReadOnly, note_path};
 use crate::note_draft::not_saved_because;
 use splat_content::content::Entry;
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -56,12 +57,167 @@ impl WriteUndo {
     }
 }
 
-pub fn put_back(before: &str, after: &str, now: &str) -> Option<String> {
-    (after == now).then(|| before.to_owned())
+/// Prepare one complete change on the current note. Only its owner may commit it.
+pub fn put_back(before: &str, after: &str, now: &str) -> Result<String, String> {
+    let parts = [before, after, now].map(|s| splat_content::split_note(s).unwrap_or(("", s)));
+    let (head, body) = put_back_parts(parts)?;
+    Ok(head + &body)
 }
 
-pub(crate) fn put_back_parts([before, after, now]: [(&str, &str); 3]) -> Option<(String, String)> {
-    (after == now).then(|| (before.0.to_owned(), before.1.to_owned()))
+pub(crate) fn put_back_parts(parts: [(&str, &str); 3]) -> Result<(String, String), String> {
+    let heads = parts.map(|(head, _)| splat_content::normalise_line_endings(head));
+    let bodies = parts.map(|(_, body)| splat_content::normalise_line_endings(body));
+    let head = properties(heads.each_ref().map(|s| s.as_ref()))?;
+    let body = sections(bodies.each_ref().map(|s| s.as_ref()))?;
+    Ok((head, body))
+}
+
+fn properties([before, after, now]: [&str; 3]) -> Result<String, String> {
+    if after == now {
+        Ok(before.into())
+    } else if before == after {
+        Ok(now.into())
+    } else {
+        Err("The note’s properties changed.".into())
+    }
+}
+
+type Chain<'a> = Vec<(u8, &'a str)>;
+
+#[derive(Default, PartialEq)]
+struct Section<'a> {
+    chain: Chain<'a>,
+    blocks: Vec<&'a str>,
+}
+
+impl<'a> Section<'a> {
+    fn read(body: &'a str) -> Vec<Self> {
+        let body = body.strip_suffix('\n').unwrap_or(body);
+        let headings = crate::note_draft::headings::headings(body);
+        let mut sections = vec![Self::default()];
+        let mut chain = Chain::new();
+        let segments = crate::note_editor::segments(body);
+        for group in segments.chunk_by(|a, b| a.style_start == b.style_start) {
+            let at = group[0].text.start;
+            if body.is_empty() {
+                break;
+            }
+            let last = group.last().unwrap();
+            let gap = group.len() > 1 && last.kind == crate::note_editor::BlockKind::Blank;
+            let end = if gap {
+                last.text.start - 1
+            } else {
+                last.text.end
+            };
+            let text = &body[at..end];
+            if let Some(i) = headings.starting_at(at) {
+                let level = headings.as_slice()[i].level;
+                chain.retain(|(parent, _)| *parent < level);
+                chain.push((level, text));
+                sections.push(Self {
+                    chain: chain.clone(),
+                    blocks: Vec::new(),
+                });
+            }
+            let blocks = &mut sections.last_mut().unwrap().blocks;
+            blocks.push(text);
+            if gap {
+                blocks.push(&body[last.text.clone()]);
+            }
+        }
+        sections
+    }
+
+    /// Identify a whole block by its words and occurrence within this section.
+    fn apply(&mut self, old: &[&'a str], left: &[&str]) -> Option<()> {
+        let now = &mut self.blocks;
+        let first = old.iter().zip(left).take_while(|(a, b)| a == b).count();
+        let tail = old[first..]
+            .iter()
+            .rev()
+            .zip(left[first..].iter().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let removed = &left[first..left.len() - tail];
+        let restored = &old[first..old.len() - tail];
+        fn positions<'a>(blocks: &[&'a str]) -> HashMap<&'a str, Vec<usize>> {
+            let mut places = HashMap::new();
+            for (i, &text) in blocks.iter().enumerate() {
+                places.entry(text).or_insert_with(Vec::new).push(i);
+            }
+            places
+        }
+        let [then, here] = [left, now.as_slice()].map(positions);
+        let count = |words: &&str| then.get(words).map(Vec::len) == here.get(words).map(Vec::len);
+        if !removed.iter().chain(restored).all(count) {
+            return None;
+        }
+        let mut at = 0;
+        if first > 0 || !removed.is_empty() {
+            let offset = usize::from(removed.is_empty());
+            let i = first - offset;
+            let anchor = left[i];
+            if !count(&anchor) {
+                return None;
+            }
+            let nth = then[anchor].binary_search(&i).ok()?;
+            at = here[anchor][nth] + offset;
+        }
+        if now.get(at..at + removed.len())? != removed {
+            return None;
+        }
+        now.splice(at..at + removed.len(), restored.iter().copied());
+        Some(())
+    }
+}
+
+fn sections([before, after, now]: [&str; 3]) -> Result<String, String> {
+    if before == after {
+        return Ok(now.into());
+    }
+    let [old, left, mut current] = [before, after, now].map(Section::read);
+    let mut places = HashMap::new();
+    for (i, section) in current.iter().enumerate() {
+        places
+            .entry(section.chain.clone())
+            .and_modify(|at| *at = None)
+            .or_insert(Some(i));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for section in &left {
+        if !seen.insert(&section.chain) {
+            places.remove(&section.chain);
+        }
+    }
+    if old.len() != left.len() {
+        if after == now && places.len() == current.len() {
+            return Ok(before.into());
+        }
+        return Err("The note’s sections changed.".into());
+    }
+    let last_changed = left.last() != old.last() && left.last() == current.last();
+    for (old, left) in old.iter().zip(&left) {
+        if old.blocks == left.blocks {
+            continue;
+        }
+        let name = left
+            .chain
+            .last()
+            .map_or("the start of the note", |(_, s)| *s);
+        let at = places.get(&left.chain).copied().flatten();
+        at.and_then(|i| current[i].apply(&old.blocks, &left.blocks))
+            .ok_or_else(|| format!("The text in “{name}” changed."))?;
+    }
+    let mut blocks: Vec<_> = current.into_iter().flat_map(|s| s.blocks).collect();
+    let end = if after == now || last_changed {
+        before
+    } else {
+        now
+    };
+    if end.ends_with('\n') {
+        blocks.push("");
+    }
+    Ok(blocks.join("\n"))
 }
 
 #[derive(Debug)]

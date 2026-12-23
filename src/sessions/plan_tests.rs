@@ -187,6 +187,129 @@ fn each_link_of_the_plan_is_read_one_way() {
     assert_eq!(planned, [targets.one_group("île").unwrap()]);
 }
 
+/// The numbers are line identities. An outside edit changes those same identities in
+/// both orders. The oracle never searches for the words that Undo is meant to find.
+#[test]
+fn note_steps_keep_each_outside_line_at_its_own_place() {
+    let targets = targets(&["A", "B", "C"].map(fight), &[]);
+    let (mut applied, mut refused, mut other, mut kept) = (0, 0, 0, 0);
+    let mut seed = 8923_u32;
+    let mut pick = |n| {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed >> 12) as usize % n
+    };
+    for run in 0..200 {
+        let mut page = Page::new(&[""]);
+        let note = page.notes[0].id;
+        let id = format!("session_id: {note}");
+        let alias = if pick(2) == 0 { "- Fox" } else { "  - Fox" };
+        // Names in the bank can repeat. Only the number identifies the line.
+        let bank = "---|id|aliases:|alias|---|## Plan|- [[A]]|- [[B]]|- [[C]]|child|## Story|\
+                    At noon.|Meet Bram|## Debts|- Paid 5 gp.|## Log||- One.|tags:|- dock|\
+                    - Paid 5 gp.|Meet [[Bram]]|Bring silver.|- harbor|- Three.";
+        let mut lines: Vec<_> = bank.split('|').collect();
+        lines[1] = &id;
+        lines[3] = alias;
+        lines[9] = ["  - silver", "  - salt"][pick(2)];
+        let act = run % 5;
+        let newline = pick(2) == 0;
+        let crlf = pick(2) == 0;
+        let render = |order: &[usize], lines: &[&str], end: bool| {
+            let text = order
+                .iter()
+                .map(|&i| lines[i])
+                .collect::<Vec<_>>()
+                .join("\n");
+            text + if end { "\n" } else { "" }
+        };
+        let mut before: Vec<_> = (0..18).collect();
+        let mut after = before.clone();
+        page.write(0, &render(&before, &lines, newline));
+        page.it.draft.as_mut().unwrap().follow_disk();
+        let rows = Rc::new(read(page.words(), &targets));
+        if act == 3 {
+            let ids: Vec<_> = rows.list.iter().map(|r| r.id.clone().unwrap()).collect();
+            page.it
+                .move_row(&mut Book::default(), &rows, "A", &ids, (0, 2));
+            after[6..10].rotate_left(1);
+        } else if act == 4 {
+            page.it.remove_row(&rows.list[1]);
+            after.remove(7);
+        } else {
+            let draft = page.it.draft.as_mut().unwrap();
+            let undo = draft
+                .apply_with_properties(note, |file| {
+                    match act {
+                        0 => {
+                            after.push(20);
+                            crate::world::lines::add_log(file, "Paid 5 gp.")
+                        }
+                        1 => {
+                            after[12] = 21;
+                            Ok(file.replacen("Meet Bram", "Meet [[Bram]]", 1))
+                        }
+                        _ => {
+                            after.splice(4..4, [18, 19]);
+                            let tags = serde_yaml_ng::Value::Sequence(vec!["dock".into()]);
+                            crate::content::patch_fields(file, &[("tags", Some(tags))])
+                        }
+                    }
+                    .map_err(ActFault::Why)
+                })
+                .unwrap();
+            page.it
+                .note_done("Changed note".into(), "Undo change".into(), undo);
+        }
+        let end = newline || act == 0;
+        assert_eq!(page.file(0), render(&after, &lines, end), "act {act}");
+        let overlap = run < 5 || pick(3) == 0;
+        let mut back_end = newline;
+        if overlap {
+            match act {
+                0 => lines[20] = "- Paid 10 gp.",
+                1 => {
+                    lines[11] = "At dawn.";
+                    lines[21] = "Seek [[Bram]]";
+                }
+                2 => after.insert(6, 23),
+                3 if run == 3 || pick(2) == 0 => after.insert(10, 22),
+                3 => after.insert(7, 24),
+                _ => lines[6] = "- New neighbour",
+            }
+        } else if act == 0 && pick(2) == 0 {
+            after.push(24);
+            before.push(24);
+            back_end = true;
+        } else {
+            other += 1;
+            lines[14] = ["- More.", "- [[A]]", "- One.", "- Paid 10 gp."][pick(4)];
+        }
+        let outside = render(&after, &lines, end);
+        let separator = if crlf { "\r\n" } else { "\n" };
+        page.write(0, &outside.replace('\n', separator));
+        for redo in [false, true] {
+            let disk = page.file(0);
+            let ticket = page.it.acts.next(redo).unwrap().id;
+            if let Some(why) = acts::undo(&mut page.it, |s| &mut s.acts, ticket) {
+                assert_eq!(page.file(0), disk, "{why}");
+                refused += 1;
+                break;
+            }
+            assert!(!overlap, "act {act} replaced an outside edit");
+            let expected = if redo {
+                outside.clone()
+            } else {
+                render(&before, &lines, back_end)
+            };
+            assert_eq!(page.file(0), expected, "run {run}, redo {redo}");
+            applied += 1;
+            kept += usize::from(redo && !after.contains(&24));
+        }
+    }
+    println!("{applied} applied, {refused} refused, {kept} of {other} across sections");
+    assert!(refused > 0 && other > 0 && kept * 2 >= other);
+}
+
 #[test]
 fn a_removed_row_takes_its_own_words_and_undo_gives_them_back() {
     let fights = [fight("Bridge")];

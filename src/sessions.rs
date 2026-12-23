@@ -1563,10 +1563,7 @@ impl NoteUndo {
         } else if draft.state.is_conflict() || !draft.file_unchanged() {
             return Err(ActFault::Changed);
         }
-        let act = draft
-            .core
-            .undo_act(&self.act)
-            .ok_or(ActFault::LineChanged)?;
+        let act = draft.core.undo_act(&self.act).map_err(ActFault::Why)?;
         draft.dropped = None;
         if !waits {
             draft.save();

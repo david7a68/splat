@@ -94,21 +94,12 @@ pub struct TextView {
 /// Unsaved words outside the shared texts: the note that they belong to, and its file.
 pub struct DraftUse {
     pub note: Option<Uuid>,
-    pub(super) field: Option<super::InlineField>,
+    pub field: Option<super::InlineField>,
     pub path: String,
     pub words: String,
 }
 
 impl DraftUse {
-    pub fn file(path: String, words: String) -> Self {
-        Self {
-            note: None,
-            field: None,
-            path,
-            words,
-        }
-    }
-
     pub fn of(index: Option<&ContentIndex>, note: Option<Uuid>, words: &str) -> Self {
         let path = index.and_then(|index| Some(&index.items[index.position(note?)?].entry.path));
         Self {
@@ -936,7 +927,7 @@ impl Texts {
                 return Err(changed());
             }
             let back = crate::file_act::put_back(undo.replaced(), undo.written(), &now)
-                .ok_or_else(changed)?;
+                .map_err(|why| format!("{relative} changed. {why} Nothing was put back."))?;
             if file_id(relative, &back) != Some(note) || back == now {
                 return Err(changed());
             }

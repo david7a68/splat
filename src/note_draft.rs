@@ -642,7 +642,7 @@ impl<F: NoteFile> FileDraft<F> {
     }
 
     /// Put back just this act. The returned act can put it forward again.
-    pub fn undo_act(&mut self, act: &ActUndo) -> Option<ActUndo> {
+    pub fn undo_act(&mut self, act: &ActUndo) -> Result<ActUndo, String> {
         let (head, words) = file_act::put_back_parts([
             (&act.before.0, &act.before.1),
             (&act.after.0, &act.after.1),
@@ -654,9 +654,9 @@ impl<F: NoteFile> FileDraft<F> {
                 .note_id(&self.path, &self.file.join(&head, &words))
                 != Some(owner)
         {
-            return None;
+            return Err(OTHER_NOTE.into());
         }
-        Some(self.act(Some(head), &words, false))
+        Ok(self.act(Some(head), &words, false))
     }
 
     pub fn recreate(&mut self, owner: Option<Uuid>, head: &str) -> Result<(), Refusal> {
@@ -806,9 +806,9 @@ mod tests {
         let mut draft = Draft::of_text(Path::new("Road.md"), Plain, None, "One".into()).unwrap();
         let first = draft.act(None, "Two", false);
         let second = draft.act(None, "Three", false);
-        assert!(draft.undo_act(&first).is_none());
+        assert!(draft.undo_act(&first).is_err());
         assert_eq!(draft.body.as_str(), "Three");
-        assert!(draft.undo_act(&second).is_some() && draft.undo_act(&first).is_some());
+        assert!(draft.undo_act(&second).is_ok() && draft.undo_act(&first).is_ok());
         assert_eq!(draft.body.as_str(), "One");
     }
 }
