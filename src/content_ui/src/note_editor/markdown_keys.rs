@@ -14,14 +14,17 @@ pub enum MarkdownKey {
     Emphasis,
     Nest,
     Unnest,
+    /// Backspace at the first letter of an item.
+    Unmark,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Declared {
     /// Enter in a list item with words: a new item after it in the same list.
     NewItem,
-    /// Enter on an empty item: the item goes.
+    /// The item goes: its words and its own items stay, one level further out.
     ItemGone,
+    TaskGone,
     /// Enter on an empty nested item: it follows its parent item.
     ItemOut,
     /// Enter in a quote: a new line, or the end of the quote.
@@ -66,10 +69,7 @@ pub(super) fn propose(
     let selection = before.range();
     let style = matches!(key, MarkdownKey::Strong | MarkdownKey::Emphasis);
     if let Some(cell) = &cell
-        && (!style
-            || selection.is_empty()
-            || selection.start < cell.start
-            || selection.end > cell.end)
+        && (!style || selection.start < cell.start || selection.end > cell.end)
     {
         return None;
     }
@@ -80,6 +80,7 @@ pub(super) fn propose(
         MarkdownKey::Emphasis => toggle(&reading, selection, 1, cell.is_some())?,
         MarkdownKey::Nest => nest(&reading, selection, false)?,
         MarkdownKey::Unnest => nest(&reading, selection, true)?,
+        MarkdownKey::Unmark => unmark(&reading, selection)?,
     };
     if cell.is_some_and(|cell| range.start < cell.start || range.end > cell.end) {
         return None;
@@ -434,24 +435,26 @@ fn enter(reading: &Reading, selection: Range<usize>) -> Option<(Rewrite, Declare
     let node = &nodes[holder];
     let empty = |range: Range<usize>| words[range].trim().is_empty();
     if later.is_none() && empty(marks.end..selection.start) && empty(selection.end..end) {
-        let (text, declared) = if node.kind.quote() {
-            // Keep the item when the quote starts on its marker line.
-            let mut outer = reading
-                .around(holder)
-                .filter(|&i| nodes[i].kind.container());
-            let keep = outer
-                .next()
-                .is_some_and(|i| nodes[i].kind == ITEM && nodes[i].start >= start);
-            let kept = &words[start..if keep { node.start } else { start }];
-            (kept.to_owned(), Declared::QuoteLine)
-        } else if let Some(parent) = reading.parent_item(holder) {
+        if let Some(parent) = reading.parent_item(holder).filter(|_| node.kind == ITEM) {
             let task = marks.task.map_or("", |task| &words[task]);
-            (first_marks(parent)?.lead + task, Declared::ItemOut)
-        } else {
-            (String::new(), Declared::ItemGone)
+            let text = first_marks(parent)?.lead + task;
+            let caret = start + text.len();
+            return Some(((start..end, text, caret..caret), Declared::ItemOut));
+        }
+        let mut outer = reading
+            .around(holder)
+            .filter(|&i| nodes[i].kind.container());
+        let outer = outer.next().map(|i| &nodes[i]);
+        // A quote that starts on its item's marker line leaves the item.
+        if node.kind.quote() && outer.is_some_and(|item| item.kind == ITEM && item.start >= start) {
+            let (text, caret) = (words[start..node.start].to_owned(), node.start);
+            return Some(((start..end, text, caret..caret), Declared::QuoteLine));
+        }
+        let (quote, declared) = match node.kind {
+            ITEM => (quote_marks(&words[start..node.start]), Declared::ItemGone),
+            _ => ("", Declared::QuoteLine),
         };
-        let caret = start + text.len();
-        return Some(((start..end, text, caret..caret), declared));
+        return Some((plain_lines(words, start..end, quote, ""), declared));
     }
     let task = marks.task.as_ref();
     let task = task.map(|task| format!("[ ]{}", or_space(&words[task.start + 3..task.end])));
@@ -475,6 +478,75 @@ fn enter(reading: &Reading, selection: Range<usize>) -> Option<(Rewrite, Declare
         Declared::QuoteLine
     };
     Some(((from..selection.end, text, caret..caret), declared))
+}
+
+/// The marks of the quote around a list item, from what stands before its marker.
+fn quote_marks(lead: &str) -> &str {
+    let end = lead.rfind('>').map_or(0, |at| at + 1);
+    &lead[..end + usize::from(lead[end..].starts_with(' ') && end > 0)]
+}
+
+/// Whether the line at `at` holds no words. The marks of a quote are no words.
+pub(super) fn bare_line(words: &str, at: usize) -> bool {
+    let line = &words[line_start(words, at)..line_end(words, at)];
+    line.trim_matches([' ', '\t', '>']).is_empty()
+}
+
+/// Puts `text` in place of whole `lines`, with the caret before it. A blank line parts it from
+/// the words above and below, which would take it in.
+fn plain_lines(words: &str, lines: Range<usize>, quote: &str, text: &str) -> Rewrite {
+    let blank = quote.trim_end();
+    let (mut lead, mut trail) = (quote.to_owned(), String::new());
+    if lines.start > 0 && !bare_line(words, lines.start - 1) {
+        lead.insert_str(0, &format!("{blank}\n"));
+    }
+    if lines.end < words.len() && !bare_line(words, lines.end + 1) {
+        trail = format!("\n{blank}");
+    }
+    let caret = lines.start + lead.len();
+    (lines, format!("{lead}{text}{trail}"), caret..caret)
+}
+
+/// Takes the task box from the item at the caret. Then a nested item goes one level out, and
+/// another one becomes a paragraph.
+fn unmark(reading: &Reading, selection: Range<usize>) -> Option<(Rewrite, Declared)> {
+    let (words, at) = (reading.words, selection.start);
+    let line = reading.line(at);
+    let (item, marks) = reading.line_marks(line.clone())?;
+    let node = &reading.nodes[item];
+    if !selection.is_empty() || node.kind != ITEM || at != marks.end {
+        return None;
+    }
+    if let Some(Range { start, end }) = marks.task {
+        return Some((
+            (start..end, String::new(), start..start),
+            Declared::TaskGone,
+        ));
+    }
+    if reading.parent_item(item).is_some() {
+        return nest(reading, selection, true);
+    }
+    let lead = &words[line.start..node.start];
+    let (quote, last) = (quote_marks(lead), line_end(words, node.end));
+    let mut text = words[at..line.end].to_owned();
+    for line in words[line.end..last].split('\n').skip(1) {
+        let mut room = at - node.start;
+        let inside = line.strip_prefix(lead).unwrap_or(line);
+        let inside = inside.trim_start_matches(|c| {
+            let blank = room > 0 && matches!(c, ' ' | '\t');
+            room = if c == '\t' { 0 } else { room.saturating_sub(1) };
+            blank
+        });
+        text = [&text, "\n", quote, inside].concat();
+    }
+    let lines = line.start..last;
+    let made = if text.is_empty() {
+        let caret = lines.start + quote.len();
+        (lines, quote.to_owned(), caret..caret)
+    } else {
+        plain_lines(words, lines, quote, &text)
+    };
+    Some((made, Declared::ItemGone))
 }
 
 pub fn in_list_item(words: &str, selection: Range<usize>) -> bool {

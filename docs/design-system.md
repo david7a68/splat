@@ -1300,7 +1300,7 @@ heading is not there, or when the pane shows something else. The DM's own scroll
 | `.find(&handle)`, `.excerpt(excerpt)` | Find's marks; a passage that a result opened |
 | `.on_note(f)`, `.on_link(f)`, `.on_target(f)`, `.destinations(f)` | The page follows links, or says where they go |
 | `.on_task_press(f)` | A task box gives the caller its byte and the state that the DM saw |
-| `.selection(range)`, `.hole(range, element)`, `.start(at)`, `.end(at)` | Mark a range; put an element in place of rows; draw only a part of the source |
+| `.selection(range)`, `.hole(range, element, nested)`, `.start(at)`, `.end(at)` | Mark a range; put an element in place of rows; draw only a part of the source |
 | `.written()`, `.on_press_source(f)`, `.source_probe(&probe)` | Used by the note editor, which keeps the line breaks as typed and maps a point to a byte |
 
 **Entry view** (`pages::reader::entry::EntryView`) is the one reader of a content entry, for Library, Lookup, the
@@ -2680,14 +2680,23 @@ selection and the scroll position. Source has no previews; it uses the Reader's 
 
 - Up and Down go to the row that is drawn above or below and keep the x of the first key. Page Up and Page Down
   scroll and leave the caret. Ctrl+Home, Ctrl+End and Ctrl+A act on the whole note.
-- Enter in a list or a quote starts the next item with the same marks: the next number, an empty task box. On an
-  item with no words it takes the marks away, or moves the item one level out. Shift+Enter is always a plain
-  line break.
+- Formatted text has no place in front of the mark of an item: Home, Shift+Home and the arrows stop at its first
+  letter. In Source, Home goes in front of the mark.
+- Enter in a list or a quote starts the next item with the same marks: the next number, an empty task box. On a
+  line with no words it moves the item one level out, or ends the list or the quote and leaves a blank line.
+  Shift+Enter is always a plain line break.
+- Words typed on the line under a list, a quote or a table are a paragraph: a blank line goes in with the first
+  letter. A line that starts as a new item, quote or table row goes on with the block.
+- Backspace at the first letter of an item takes the task box away, then moves the item one level out, then makes
+  it a paragraph.
 - Tab and Shift+Tab in a list item move it one level in or out, with all that it holds. Elsewhere they move the
-  keyboard on. Escape, then Tab, leaves the note from a list too. Ctrl+] and Ctrl+[ also nest.
-- Ctrl+B and Ctrl+I put the style on the selected words or take it away. Without a selection they set the style
-  of the words typed next, and a hint shows it at the caret. When the words cannot take the style, the editor
-  says so.
+  keyboard on. Escape, then Tab, leaves the note from a list too. Ctrl+] and Ctrl+[ also nest. Where Markdown
+  cannot hold an empty item one level in, the editor draws it there and writes it with its first letter.
+- Ctrl+B and Ctrl+I put the style on the selected words or take it away. Without a selection they switch it on for
+  the words typed next, over spaces, until the same key, a caret move or Enter. A hint shows the style at the
+  caret before the first letter. When the words cannot take the style, the editor says so.
+- `*`, `_`, `` ` ``, `~`, `[`, `(` and `"` typed over words on one line go around them, and the words stay
+  selected. `[[` opens the link picker for them, as Ctrl+K does.
 - Ctrl+Z and Ctrl+Shift+Z step through the draft's edits over all blocks. A pause of 1.5 seconds, a space after
   80 bytes, or a paste starts a new step. An act of the app on the note ends that history.
 

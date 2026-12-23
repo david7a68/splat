@@ -552,7 +552,10 @@ impl Ed<'_, '_> {
         if pointer {
             self.cancel_pointer();
         }
-        self.dm(NoteModel::cancel_style);
+        self.dm(|model| {
+            model.cancel_style();
+            model.end_nested();
+        });
     }
 
     pub(super) fn area<R>(
@@ -595,6 +598,12 @@ impl Ed<'_, '_> {
             self.sync(None);
             return self.type_over(text.get(typed).unwrap_or_default());
         }
+        if replaced.as_ref().is_some_and(|range| !range.is_empty())
+            && let Some(mark) = text.get(typed)
+            && self.surround(mark)
+        {
+            return;
+        }
         match self.model.take_display(&text, selection, replaced) {
             Taken::Edited(edit) => {
                 self.seated = self.model.seat().map(|seat| (seat, self.model.revision()));
@@ -611,6 +620,22 @@ impl Ed<'_, '_> {
             }
             _ => {}
         }
+    }
+
+    /// A mark typed over selected words goes around them. `[[` links them, as Ctrl+K does.
+    fn surround(&mut self, mark: &str) -> bool {
+        let before = (self.model.revision(), self.model.selection());
+        let first = (mark == "[").then(|| self.model.unbracket()).flatten();
+        let links = first.is_some();
+        let Some(edit) = first.or_else(|| self.model.surround(mark)) else {
+            return false;
+        };
+        self.edits.push(edit);
+        self.show(before, None);
+        if links {
+            self.links_selection(false);
+        }
+        true
     }
 
     /// Words typed in a drag go over all that it selected.

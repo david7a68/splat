@@ -272,6 +272,36 @@ impl Projection {
                 .any(|c| c.start < range.end && range.start < c.end)
     }
 
+    /// The style at byte `at` of `source`, in stars: 2 for bold and 1 for italic.
+    pub(super) fn stars(&self, source: &str, at: usize) -> usize {
+        let around = self.pairs.iter().filter(|pair| {
+            source[pair.outer.start..].starts_with(['*', '_'])
+                && (pair.inner.start..=pair.inner.end).contains(&at)
+        });
+        around.fold(0, |stars, pair| {
+            stars | (pair.inner.start - pair.outer.start)
+        })
+    }
+
+    /// Whether a pair's last mark ends at `at`.
+    pub(super) fn closes(&self, at: usize) -> bool {
+        self.pairs.iter().any(|pair| pair.outer.end == at)
+    }
+
+    /// `range` with both marks of a pair or neither, and with all of a link that is its own name.
+    pub(super) fn whole(&self, mut range: Range<usize>) -> Range<usize> {
+        for Pair { outer, inner, link } in &self.pairs {
+            let meets = |part: Range<usize>| part.start < range.end && range.start < part.end;
+            if meets(outer.start..inner.start)
+                || meets(inner.end..outer.end)
+                || (link.is_some_and(implicit_target) && meets(inner.clone()))
+            {
+                range = range.start.min(outer.start)..range.end.max(outer.end);
+            }
+        }
+        range
+    }
+
     pub fn shown(&self, source: usize) -> usize {
         let i = self.gaps.partition_point(|g| g.bytes.start <= source);
         let at = self.gaps[..i].last().map_or(source, |gap| {

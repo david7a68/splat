@@ -202,6 +202,7 @@ impl View {
 struct Hole {
     range: Range<usize>,
     element: AnyElement,
+    nested: bool,
 }
 
 fn in_hole(range: &Range<usize>, at: usize) -> bool {
@@ -401,10 +402,14 @@ impl Markdown {
         self
     }
 
-    /// Draw `element` in place of the rows that start in `range`.
-    pub fn hole(mut self, range: Range<usize>, element: impl IntoElement) -> Self {
-        let element = element.into_any_element();
-        self.hole = Some(Hole { range, element });
+    /// Draw `element` in place of the rows that start in `range`. `nested`: draw its list mark one
+    /// level deeper than the words have it.
+    pub fn hole(mut self, range: Range<usize>, element: impl IntoElement, nested: bool) -> Self {
+        self.hole = Some(Hole {
+            range,
+            element: element.into_any_element(),
+            nested,
+        });
         self
     }
 

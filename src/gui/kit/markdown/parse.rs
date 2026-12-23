@@ -138,6 +138,20 @@ pub(crate) struct Paragraph {
     pub fold: Option<FoldMark>,
 }
 
+impl Paragraph {
+    /// Draws a list item as the first one of a list one level deeper.
+    pub fn nest(&mut self) {
+        self.depth += 1;
+        if let Some(lead) = &mut self.lead
+            && lead.text.starts_with(|first: char| first.is_ascii_digit())
+            && let [(range, _)] = &mut lead.looks[..]
+        {
+            lead.text = "1. ".to_owned();
+            *range = 0..lead.text.len();
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct FoldMark {
     pub control: Control,

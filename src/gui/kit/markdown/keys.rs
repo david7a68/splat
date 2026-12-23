@@ -150,7 +150,7 @@ fn same_but_declared(words: &str, proposal: &Proposal) -> Option<bool> {
     let above = |shown: &&Shown| shown.mark() && shown.at < selected.start;
     let items = before.iter().filter(above).count();
     let below = |shown: &&mut Shown| shown.at >= selected.start;
-    // The next items of this item's list may count so many more.
+    // The next items of this item's list may count one more, or be a list with their own numbers.
     let mut counts = None;
     match &proposal.declared {
         Declared::Style {
@@ -216,7 +216,7 @@ fn same_but_declared(words: &str, proposal: &Proposal) -> Option<bool> {
             if new != next {
                 return None;
             }
-            counts = Some((new.item, 1));
+            counts = Some((new.item, Some(1)));
             for shown in before.iter_mut().filter(below) {
                 shown.item = shown.item.map(|item| match item {
                     _ if item >= items => item + 1,
@@ -227,14 +227,23 @@ fn same_but_declared(words: &str, proposal: &Proposal) -> Option<bool> {
         }
         Declared::ItemGone => {
             let gone = items.checked_sub(1)?;
-            let mark = nth_mark(&before, gone).map(|at| before.remove(at))?;
-            if before.iter().any(|shown| shown.item == Some(gone)) {
-                return None;
+            let at = nth_mark(&before, gone)?;
+            let mark = before.remove(at);
+            let own = before[at..].iter_mut();
+            for shown in own.take_while(|shown| shown.depth > mark.depth) {
+                shown.depth -= 1;
+                if shown.item == Some(gone) {
+                    shown.item = mark.item;
+                }
             }
-            counts = Some((mark.item, -1));
+            counts = Some((mark.item, None));
             for item in before.iter_mut().filter_map(|shown| shown.item.as_mut()) {
                 *item -= usize::from(*item > gone);
             }
+        }
+        Declared::TaskGone => {
+            let at = nth_mark(&before, items.checked_sub(1)?)?;
+            before[at].char = '•';
         }
         Declared::ItemOut => {
             let own = items.checked_sub(1);
@@ -246,7 +255,7 @@ fn same_but_declared(words: &str, proposal: &Proposal) -> Option<bool> {
                 number: before[parent].number.map(|number| number + 1),
                 ..before[parent].clone()
             };
-            counts = Some((before[at].item, 1));
+            counts = Some((before[at].item, Some(1)));
             let marks = before.iter_mut().filter(below).filter(|shown| shown.mark());
             for mark in marks.filter(|mark| mark.item == list) {
                 mark.item = own;
@@ -258,7 +267,10 @@ fn same_but_declared(words: &str, proposal: &Proposal) -> Option<bool> {
         let next = counts.filter(|(list, _)| {
             a.mark() && a.at >= selected.start && a.item == *list && a.number != b.number
         });
-        let next = next.and_then(|(_, by)| a.number?.checked_add_signed(by));
+        let next = next.and_then(|(_, more)| match more {
+            Some(more) => a.number?.checked_add(more),
+            None => b.number,
+        });
         Shown {
             at: b.at,
             number: next.or(a.number),

@@ -40,8 +40,11 @@ impl Doc {
             self.hand(edit);
         }
         self.model.settle();
-        let new = self.words.as_str();
-        assert!(new.starts_with(&old[..seat.start]) && new.ends_with(&old[seat.end..]));
+        // Only the open block changes. A blank line can go in above its own line.
+        let (new, line) = (self.words.as_str(), line_start(&old, seat.start));
+        assert!(new.starts_with(&old[..line]) && new.ends_with(&old[seat.end..]));
+        let own = new[line..].trim_start_matches('\n');
+        assert!(own.starts_with(&old[line..seat.start]), "its mark stays");
     }
 
     pub fn type_words(&mut self, words: &str) {
@@ -246,13 +249,20 @@ fn typing_joins_until_the_dm_moves_or_starts_a_line() {
     // A formatting key waits for the words, which are one step with their marks.
     let before = (doc.words.to_string(), doc.model.selection());
     let made = doc.model.markdown_key(MarkdownKey::Strong, |_, _| true);
-    assert!(made.is_none());
-    for key in ["F", "é", "e"] {
+    assert!(made.is_some_and(|edit| edit.is_none()));
+    for key in ["F", "é", " ", "e"] {
         doc.type_words(key);
     }
-    assert_eq!(doc.words.as_str(), before.0.replace("h.", "h**Fée**."));
+    assert_eq!(doc.words.as_str(), before.0.replace("h.", "h**Fé e**."));
     assert!(doc.step(true));
     assert_eq!((doc.words.to_string(), doc.model.selection()), before);
+
+    // Words that start as a mark does leave the list with all their letters.
+    let mut listed = Doc::new("- Ash\n");
+    listed.model.set_selection(Selection::caret(6));
+    listed.type_words("-");
+    listed.type_words("5");
+    assert_eq!(listed.words.as_str(), "- Ash\n\n-5");
 
     // Long typing breaks between words, and a paste is a step of its own.
     let mut doc = Doc::new("Old");

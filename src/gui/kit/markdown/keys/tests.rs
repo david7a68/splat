@@ -1,6 +1,6 @@
 use super::*;
 use splat_content_ui::note_editor::markdown_keys::MarkdownKey::{
-    Emphasis, Enter, Nest, Strong, Unnest,
+    Emphasis, Enter, Nest, Strong, Unmark, Unnest,
 };
 use splat_content_ui::note_editor::markdown_keys::{MarkdownKey, link_over, markdown_key};
 
@@ -32,14 +32,15 @@ fn keys_change_only_what_they_say() {
         (Enter, "- [x] do‸ne", Some("- [x] do\n- [ ] ‸ne")),
         (Enter, "> > a‸\n> > b", Some("> > a\n> > ‸\n> > b")),
         (Enter, "- on«e tw»o", Some("- on\n- ‸o")),
-        (Enter, "- one\n- ‸\n- three", Some("- one\n‸\n- three")),
-        (Enter, "> quote\n> ‸", Some("> quote\n‸")),
+        (Enter, "- one\n- ‸\n- three", Some("- one\n\n‸\n\n- three")),
+        (Enter, "> quote\n> ‸", Some("> quote\n\n‸")),
         (Enter, "1. a\n   - b\n   - ‸", Some("1. a\n   - b\n2. ‸")),
         (Enter, "- > ‸", Some("- ‸")),
         (Enter, "- ash\n\t+ birch‸", Some("- ash\n\t+ birch\n\t+ ‸")),
         (Enter, "Pond\n- ‸fish", Some("Pond\n\n- \n- ‸fish")),
         (Enter, "- a\n\n  b‸", Some("- a\n\n  b\n- ‸")),
-        (Enter, "7. ‸\n1. Go south", None),
+        (Enter, "7. ‸\n1. Go south", Some("‸\n\n1. Go south")),
+        (Enter, "> - a\n> - ‸", Some("> - a\n>\n> ‸")),
         (Enter, "3) three‸\n4) four", Some("3) three\n4) ‸\n4) four")),
         (Enter, "- - ash‸\n\n\t* fir", None),
         (Enter, "- item\n  - ‸\n\n  tail", None),
@@ -54,6 +55,19 @@ fn keys_change_only_what_they_say() {
         (Nest, "- ash\n- bi‸rch", Some("- ash\n  - bi‸rch")),
         (Nest, "1. ash\n2. birch‸", Some("1. ash\n   1. birch‸")),
         (Unnest, "- ash\n  - birch‸", Some("- ash\n- birch‸")),
+        (Unmark, "1. [x] ‸ash", Some("1. ‸ash")),
+        (
+            Unmark,
+            "- ash\n  - ‸elm\n    - fir",
+            Some("- ash\n- ‸elm\n  - fir"),
+        ),
+        (
+            Unmark,
+            "> 3. ‸ash\n>    - elm\n> 4. fir",
+            Some("> ‸ash\n> - elm\n>\n> 4. fir"),
+        ),
+        (Unmark, "- a‸sh", None),
+        (Unmark, "‸ash", None),
         (
             Nest,
             "- one\n- two‸\n  <!-- a\n  b -->",

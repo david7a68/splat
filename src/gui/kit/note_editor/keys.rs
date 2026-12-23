@@ -27,13 +27,21 @@ pub(super) enum Reach {
     Line,
 }
 
+/// What a key does with the words that it goes over.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Over {
+    Move,
+    Select,
+    Delete,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Key {
     Menu,
     Table(Insert),
     Native,
-    /// Toward, how far, and whether it acts with words selected.
-    Edge(Toward, Reach, bool),
+    Edge(Toward, Reach, Over),
+    Backspace(Reach),
     LineStart,
     Vertical(Toward, bool),
     Step(bool),
@@ -70,6 +78,17 @@ impl Ed<'_, '_> {
         self.settle();
         self.pointer = Pointer::Idle;
         let cell = self.model.active_cell();
+        let out = matches!(
+            key,
+            Key::Backspace(_)
+                | Key::Tab(true)
+                | Key::Step(true)
+                | Key::Markdown(MarkdownKey::Enter | MarkdownKey::Unnest)
+        );
+        if out && self.dm(NoteModel::end_nested) {
+            self.cx.notify();
+            return true;
+        }
         match key {
             Key::Menu => {
                 if self.context_menu(None) {
@@ -97,11 +116,14 @@ impl Ed<'_, '_> {
                 self.dm(NoteModel::cancel_style);
                 false
             }
-            Key::Edge(toward, reach, selected) => {
-                self.dm(|model| edge(model, toward, reach, selected))
+            Key::Edge(toward, reach, over) => self.dm(|model| edge(model, toward, reach, over)),
+            Key::Backspace(reach) => {
+                let mark = self.dm(|model| model.at_mark());
+                (mark && self.markdown_key(MarkdownKey::Unmark))
+                    || self.dm(|model| edge(model, Toward::Start, reach, Over::Delete))
             }
             Key::LineStart => {
-                self.dm(NoteModel::widen_by_mark);
+                self.dm(|model| model.is_source() && model.widen_by_mark());
                 false
             }
             Key::Vertical(toward, false) if cell.is_some() => {
@@ -204,19 +226,18 @@ impl Ed<'_, '_> {
     fn markdown_key(&mut self, key: MarkdownKey) -> bool {
         let reader = KeyReader::of(self.cx);
         let (from, managed) = (self.host.links.from.clone(), self.host.managed);
-        let before = self.model.pending_style();
-        let edit = self.dm(|model| {
+        let made = self.dm(|model| {
             model.markdown_key(key, |words, proposal| {
                 reader.accepts(words, proposal, from.as_ref(), managed)
             })
         });
-        if matches!(key, MarkdownKey::Strong | MarkdownKey::Emphasis) {
-            if edit.is_none() && before == self.model.pending_style() {
-                self.say_at_caret(super::spelling::NO_STYLE);
-            }
-            self.cx.notify();
+        if made.is_none() && matches!(key, MarkdownKey::Strong | MarkdownKey::Emphasis) {
+            self.say_at_caret(super::spelling::NO_STYLE);
         }
-        self.edited(edit)
+        self.cx.notify();
+        let done = made.is_some();
+        self.edited(made.flatten());
+        done
     }
 
     /// `false`: the text area pastes the words.
@@ -516,7 +537,7 @@ fn hard_line(model: &NoteModel, toward: Toward) -> Option<NoteByte> {
 }
 
 /// Opens the block past the edge that a key acts over. `true`: the caret moved already.
-fn edge(model: &mut NoteModel, toward: Toward, reach: Reach, selected: bool) -> bool {
+fn edge(model: &mut NoteModel, toward: Toward, reach: Reach, over: Over) -> bool {
     if model.active_cell().is_some() {
         return false;
     }
@@ -543,7 +564,11 @@ fn edge(model: &mut NoteModel, toward: Toward, reach: Reach, selected: bool) -> 
         Toward::End => slice(view.text, head..view.text.len()),
     };
     let at_edge = beyond.is_empty() || (reach == Reach::Word && beyond.trim().is_empty());
+    let selected = over == Over::Select || (over == Over::Move && reach == Reach::Word);
     if at_edge && (selected || view.selection.range().is_empty()) {
+        if over == Over::Move && toward == Toward::Start && model.step_over_mark() {
+            return reach == Reach::Letter;
+        }
         if reach == Reach::Word {
             model.widen_to_words(toward);
         } else {
@@ -613,6 +638,7 @@ fn escape(state: &Entity<NoteState>, window: &mut Window, cx: &mut App) {
 }
 
 pub(super) fn keys(frame: Div, state: &Entity<NoteState>) -> Div {
+    use Over::{Delete, Move, Select};
     use Reach::{Letter, Line, Word};
     use Toward::{End, Start};
     use gpui_base::actions as base;
@@ -660,22 +686,23 @@ pub(super) fn keys(frame: Div, state: &Entity<NoteState>) -> Div {
             on_key(&enters, key, window, cx);
         });
     let frame = take::<super::TableMenu>(frame, state, Key::Menu);
-    let frame = take::<library::MoveLeft>(frame, state, Key::Edge(Start, Letter, false));
-    let frame = take::<library::MoveRight>(frame, state, Key::Edge(End, Letter, false));
-    let frame = take::<base::SelectLeft>(frame, state, Key::Edge(Start, Letter, true));
-    let frame = take::<base::SelectRight>(frame, state, Key::Edge(End, Letter, true));
-    let frame = take::<library::Backspace>(frame, state, Key::Edge(Start, Letter, false));
-    let frame = take::<library::Delete>(frame, state, Key::Edge(End, Letter, false));
-    let (line_back, line_on) = (Key::Edge(Start, Line, false), Key::Edge(End, Letter, false));
-    let frame = take::<library::DeleteToBeginningOfLine>(frame, state, line_back);
+    let frame = take::<library::MoveLeft>(frame, state, Key::Edge(Start, Letter, Move));
+    let frame = take::<library::MoveRight>(frame, state, Key::Edge(End, Letter, Move));
+    let frame = take::<base::SelectLeft>(frame, state, Key::Edge(Start, Letter, Select));
+    let frame = take::<base::SelectRight>(frame, state, Key::Edge(End, Letter, Select));
+    let frame = take::<library::Backspace>(frame, state, Key::Backspace(Letter));
+    let frame = take::<library::Delete>(frame, state, Key::Edge(End, Letter, Delete));
+    let line_on = Key::Edge(End, Letter, Delete);
+    let frame = take::<library::DeleteToBeginningOfLine>(frame, state, Key::Backspace(Line));
     let frame = take::<library::DeleteToEndOfLine>(frame, state, line_on);
-    let (word_back, word_on) = (Key::Edge(Start, Word, true), Key::Edge(End, Word, true));
+    let (word_back, word_on) = (Key::Edge(Start, Word, Move), Key::Edge(End, Word, Move));
     let frame = take::<library::MoveToPreviousWord>(frame, state, word_back);
     let frame = take::<library::MoveToNextWord>(frame, state, word_on);
+    let (word_back, word_on) = (Key::Edge(Start, Word, Select), Key::Edge(End, Word, Select));
     let frame = take::<library::SelectToPreviousWordStart>(frame, state, word_back);
     let frame = take::<library::SelectToNextWordEnd>(frame, state, word_on);
-    let (word_back, word_on) = (Key::Edge(Start, Word, false), Key::Edge(End, Word, false));
-    let frame = take::<library::DeleteToPreviousWordStart>(frame, state, word_back);
+    let word_on = Key::Edge(End, Word, Delete);
+    let frame = take::<library::DeleteToPreviousWordStart>(frame, state, Key::Backspace(Word));
     let frame = take::<library::DeleteToNextWordEnd>(frame, state, word_on);
     let frame = take::<library::MoveUp>(frame, state, Key::Vertical(Start, false));
     let frame = take::<library::MoveDown>(frame, state, Key::Vertical(End, false));
