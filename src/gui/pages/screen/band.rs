@@ -1,4 +1,5 @@
 //! The band under the grid: the grids' names, and the page's own buttons.
+use super::tiles::current;
 use crate::gui::theme::{self, Density, S, Type, TypeFace as _, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::screen::{self, Rect, ShownGrid};
@@ -67,6 +68,7 @@ pub(super) fn render(
     };
     let actions = actions
         .children(rolls.flatten())
+        .children(current_section(root, shown, cx))
         .child(super::arrange::arrange_button(root, cx));
     let band = band.child(start().child(name)).child(actions);
     if !compact {
@@ -82,6 +84,24 @@ pub(super) fn render(
     let words = format!("{direction}  Alt+Shift+wheel · Alt+Page Up / Page Down");
     let column = kit::v_flex().flex_none().child(kit::secondary_text(words));
     column.child(band).into_any_element()
+}
+
+/// The way to the section of play behind another tab. A grid without the tile has no offer.
+fn current_section(
+    root: &SplatRoot,
+    shown: &ShownGrid,
+    cx: &Context<SplatRoot>,
+) -> Option<kit::Button> {
+    let (tab, front) = current::tab(root, shown)?;
+    let hidden = !front && root.pages.screen.section.is_some();
+    let show = super::on_grid(cx, &shown.grid.id, false, move |root, window, cx| {
+        // The button goes, so the tile takes the keyboard.
+        if current::reveal(root, &tab, window, cx) {
+            super::tabs::focus(root, &tab.tile, window, cx);
+        }
+    });
+    let button = kit::Button::quiet("screen-show-section", "Show current section");
+    hidden.then(|| button.density(Density::Read).on_click(show))
 }
 
 pub(super) fn grid_name(shown: &ShownGrid, cx: &mut Context<SplatRoot>) -> AnyElement {

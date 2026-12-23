@@ -790,7 +790,7 @@ fn open_note(
             let sessions = &mut root.app.sessions;
             let opened = sessions.gv_go_to_note(session);
             if let (Ok(()), Found::Words(range)) = (opened, found) {
-                sessions.gv_show_in_note(range.start);
+                sessions.gv_write_under(range.start);
             }
             let opened = opened.map_err(str::to_owned);
             if super::super::taken(root, opened).is_some() {

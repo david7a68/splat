@@ -17,13 +17,23 @@ const HIDDEN: &str = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Tab
 
 const NOTE: &str = "# The crossing\n\nTwo boats.\n\n## Pier\n\nRowan waits.\n\n### Rowan\n\nTall.\n\n## Tower\n\nWatch the hill.\n\n## Open threads\n";
 
-/// Each section, and where Previous and Next go from it.
-const WAYS: [(&str, Option<&str>, Option<&str>); 5] = [
-    ("The crossing", None, Some("Pier")),
-    ("Pier", Some("The crossing"), Some("Tower")),
-    ("Rowan", Some("Pier"), Some("Tower")),
-    ("Tower", Some("Pier"), Some("Open threads")),
-    ("Open threads", Some("Tower"), None),
+/// Each section of a note, and where Previous and Next go from it. Only a title leads into itself.
+type Way = (&'static str, Option<&'static str>, Option<&'static str>);
+const WAYS: [(&str, &[Way]); 2] = [
+    (
+        NOTE,
+        &[
+            ("The crossing", None, Some("Pier")),
+            ("Pier", Some("The crossing"), Some("Tower")),
+            ("Rowan", Some("Pier"), Some("Tower")),
+            ("Tower", Some("Pier"), Some("Open threads")),
+            ("Open threads", Some("Tower"), None),
+        ],
+    ),
+    (
+        "## Pier\n\nRowan waits.\n\n#### Rowan\n\nTall.\n",
+        &[("Pier", None, None), ("Rowan", Some("Pier"), None)],
+    ),
 ];
 /// The name of a step, its key and its reason at the end of the note.
 const STEPS: [(&str, &str, &str); 2] = [
@@ -79,7 +89,14 @@ fn each_way_to_a_section_gives_one_answer() {
         if play == "in play" {
             shell.click("Play session");
         }
-        for (at, before, after) in WAYS {
+        let ways = WAYS
+            .iter()
+            .flat_map(|(note, ways)| ways.iter().map(move |way| (note, way)));
+        for (note, &(at, before, after)) in ways {
+            if session_words(shell) != *note {
+                take(shell, "slim", "Pier");
+                set_note(shell, note);
+            }
             for ((name, key, why), to) in STEPS.into_iter().zip([before, after]) {
                 for way in ["the button", "the menu", "the key"] {
                     let told = format!("{play}, {way}: {name} from {at}");
@@ -112,6 +129,8 @@ fn each_way_to_a_section_gives_one_answer() {
                 }
             }
         }
+        take(shell, "slim", "Pier");
+        set_note(shell, NOTE);
         // The button keeps the keyboard, also where it can go no further.
         take(shell, "slim", "Tower");
         tab_to(shell, "alt-1", "Next section");
@@ -120,7 +139,27 @@ fn each_way_to_a_section_gives_one_answer() {
         shell.expect_tile_text("wide", "Nothing under “Open threads” yet.", "no words");
         shell.press("shift-tab enter");
         expect_section(shell, "Tower", "the keyboard is still in the title line");
+        shell.press(STEPS[0].1);
+        shell.press("enter");
+        expect_section(shell, "The crossing", "also after a step by its key");
     }
+
+    // A sync puts two sections before the marked row of an open list. The row takes nothing else.
+    take(shell, "slim", "Tower");
+    click_in(shell, "wide", "Sections");
+    shell.press("down");
+    load_session(
+        shell,
+        &NOTE.replace("## Pier", "## Quay\n\n## Crane\n\n## Pier"),
+    );
+    shell.press("enter");
+    expect_section(shell, "Tower", "the marked row was Open threads");
+    let again = "The note changed. Choose the section again.";
+    assert!(footer_words(shell).contains(again));
+    click_in(shell, "wide", "Sections");
+    shell.expect_unclipped(Query::menu("Quay"));
+    shell.press("down enter");
+    expect_section(shell, "Open threads", "the list has the new words");
     shell.capture("section-tile__02-in-play__1200x800");
 }
 
@@ -150,10 +189,10 @@ fn a_step_shows_its_tile_and_enter_opens_the_note() {
     let session = shell.selected_session();
     shell.click("Play session");
     write_screen(shell, HIDDEN);
-    let (previous, next) = (STEPS[0].1, STEPS[1].1);
+    let (back, on) = (STEPS[0].1, STEPS[1].1);
     shell.press("alt-1");
     shell.expect_tab_of("pins", "Open threads", "another tab is in front");
-    shell.press(next);
+    shell.press(on);
     assert_eq!(section(shell).as_deref(), Some("Pier"));
     shell.expect_tab_of("pins", "Current section", "the tab comes in front");
     shell.expect_unclipped("tile Current section");
@@ -164,11 +203,11 @@ fn a_step_shows_its_tile_and_enter_opens_the_note() {
     shell.click("tab Open threads");
     shell.press("enter");
     super::sections::compose(shell, "pins", "に");
-    shell.press(next);
+    shell.press(on);
     shell.expect_tab_of("pins", "Open threads", "the word is not finished");
     assert_eq!(section(shell).as_deref(), Some("Pier"));
     super::sections::commit(shell, "pins", "日");
-    shell.press(next);
+    shell.press(on);
     shell.expect_tab_of("pins", "Current section", "the word is written");
     assert_eq!(section(shell).as_deref(), Some("Tower"));
     assert!(tile_has_keyboard(shell, "pins"), "not in the tab that went");
@@ -180,11 +219,74 @@ fn a_step_shows_its_tile_and_enter_opens_the_note() {
     shell.type_text("Fog. ");
     shell.expect_in_note("\n\nFog. Watch the hill.", "at the section");
 
-    // With no tile the keys say so. The section does not move where the DM cannot see it.
+    // A section with no words gets a line for them. The words never go into the next heading.
+    let (own, pinned) = (
+        ("Current section", "Open threads"),
+        ("Open threads", "Tower"),
+    );
+    let nested = (
+        "## Open threads\n### Rope\n\n## Tower\n",
+        "## Open threads\n\nFog.\n\n### Rope\n\n## Tower\n",
+    );
+    let next = (
+        "## Open threads\n## Tower\n",
+        "## Open threads\n\nFog.\n\n## Tower\n",
+    );
+    let last = (
+        "## Tower\n\n## Open threads",
+        "## Tower\n\n## Open threads\n\nFog.",
+    );
+    for ((tab, live), (note, written)) in
+        [(own, next), (own, nested), (own, last), (pinned, nested)]
+    {
+        shell.click("Return to play");
+        set_note(shell, NOTE);
+        shell.click("tab Current section");
+        take(shell, "pins", live);
+        shell.click(&*format!("tab {tab}"));
+        set_note(shell, note);
+        click_in(shell, "pins", "Open note");
+        assert_eq!(shell.page(), Page::Sessions, "{tab}");
+        shell.type_text("Fog.");
+        assert_eq!(session_words(shell), written, "{tab}");
+    }
+    set_note(shell, NOTE);
+
+    // Behind another tab the band has the way to it, and Show in play brings it in front.
+    let show = "Show current section";
     shell.click("Return to play");
+    shell.click("tab Open threads");
+    shell.expect_unclipped(show);
+    shell.capture("section-tile__04-hidden__1920x1080");
+    shell.click(show);
+    shell.expect_tab_of("pins", "Current section", "the band shows it");
+    assert!(tile_has_keyboard(shell, "pins"), "the button went");
+    shell.expect_no_target(show, "it is in front");
+
+    // A task goes with its section, and the keyboard goes to its tile.
+    set_note(shell, &NOTE.replace("Rowan waits.", "- [ ] Ring the bell"));
+    take(shell, "pins", "Pier");
+    tab_to(shell, "alt-2", "Open task: Ring the bell");
+    shell.press(on);
+    shell.expect_tile_text("pins", "Watch the hill.", "the step from the task");
+    assert!(tile_has_keyboard(shell, "pins"), "not the page");
+    shell.click("tab Open threads");
+    shell.click("Prep");
+    shell.choose_menu("Left panel view", "Outline");
+    shell.click_through(&["Pier", "Show in play"]);
+    shell.expect_tab_of("pins", "Current section", "Show in play shows it");
+    shell.expect_tile_text("pins", "Ring the bell", "the section of the act");
+    shell.expect_unclipped("tile Current section");
+    let none = "This grid has no Current section tile. Choose Arrange to add one.";
     write_screen(shell, TWO_GRIDS);
-    shell.press(previous);
-    let none = "This grid has no Current section tile.";
+    shell.expect_no_target(show, "the grid has no tile to show");
+    shell.click_through(&["Prep", "Tower", "Show in play"]);
+    assert!(footer_words(shell).contains(none), "how to see it");
+    shell.capture("section-tile__05-no-tile__1920x1080");
+    shell.update_and_notify(|root| _ = root.app.screen.acts.take_refusal());
+
+    // With no tile the keys say so. The section does not move where the DM cannot see it.
+    shell.press(back);
     assert!(footer_words(shell).contains(none));
     assert_eq!(section(shell).as_deref(), Some("Tower"));
 
@@ -201,4 +303,29 @@ fn a_step_shows_its_tile_and_enter_opens_the_note() {
     expect_section(shell, "Pier", "the only section");
     shell.press("alt-1 enter");
     assert_eq!(shell.page(), Page::Sessions);
+}
+
+/// Five tabs in the least width, where the strip scrolls.
+const STRIP: &str = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+    { "id": "pins", "col": 0, "row": 0, "cols": 3, "rows": 6, "tabs": [
+        { "id": "party", "kind": "party" }, { "id": "due", "kind": "due" }, { "id": "live", "kind": "current-scene" },
+        { "id": "fights", "kind": "encounters" }, { "id": "log", "kind": "section", "heading": "Open threads" }] } ] } ] }"#;
+
+#[test]
+fn a_longer_name_of_the_section_keeps_its_tab_in_view() {
+    let mut shell = at("section-strip", crate::gui::WINDOW_MIN_SIZE);
+    let shell = &mut shell;
+    new_session_on_page(shell, "The ferry");
+    set_note(
+        shell,
+        "# The crossing\n\n## Pier\n\n## The storehouse of the harbour guild\n",
+    );
+    shell.click("Play session");
+    write_screen(shell, STRIP);
+    for name in ["Pier", "The storehouse of the harbour guild"] {
+        shell.press(STEPS[1].1);
+        assert_eq!(section(shell).as_deref(), Some(name));
+        shell.expect_unclipped("tab Current section");
+    }
+    shell.capture("section-tile__06-strip__960x640");
 }

@@ -10,7 +10,7 @@ use crate::gui::{
     theme::{self, Density, L, S, Type, XS, colors},
 };
 use crate::sessions::{
-    self, HeadingKey, SharedHeadings,
+    self, Heading, HeadingKey, SharedHeadings,
     page::play::{OnScreen, PlayQuestion, Resume, Section},
 };
 use gpui::{
@@ -115,8 +115,33 @@ pub(crate) struct Outline {
     note: Snapshot,
     headings: SharedHeadings,
     order: HeadingOrder,
+    beside: Vec<Beside>,
     rows: Vec<Line>,
     index: Rc<kit::RowIndex>,
+}
+
+/// The nearest sections before and after a whole one, of the same or a higher level.
+#[derive(Clone, Copy, Default)]
+struct Beside {
+    before: Option<usize>,
+    after: Option<usize>,
+}
+
+fn beside(headings: &[Heading]) -> Vec<Beside> {
+    let mut beside = vec![Beside::default(); headings.len()];
+    // The sections that hold this place, the outermost first.
+    let mut open: Vec<usize> = Vec::new();
+    for (at, heading) in headings.iter().enumerate() {
+        while let Some(ended) = open.pop_if(|open| headings[*open].level > heading.level) {
+            beside[ended].after = Some(at);
+        }
+        beside[at].before = open.last().copied();
+        if let Some(ended) = open.pop_if(|open| headings[*open].level == heading.level) {
+            beside[ended].after = Some(at);
+        }
+        open.push(at);
+    }
+    beside
 }
 
 impl Outline {
@@ -140,6 +165,7 @@ impl Outline {
             session,
             note: note.clone(),
             order: HeadingOrder::new(&headings),
+            beside: beside(headings.as_slice()),
             index: Rc::new(kit::RowIndex::new(keys)),
             headings,
             rows,
@@ -148,7 +174,7 @@ impl Outline {
 
     fn section(&self, at: usize) -> &str {
         let start = self.headings.as_slice()[at].lines.start;
-        self.note.words[start..self.headings.section_end(at)].trim_end()
+        self.note.words[start..self.body(at).end].trim_end()
     }
 
     fn twins(&self, at: usize) -> &[usize] {
@@ -188,14 +214,10 @@ impl Outline {
 
     /// The words under the heading at `at`, with the sections in it.
     fn body(&self, at: usize) -> Range<usize> {
-        self.headings.as_slice()[at].lines.end..self.headings.section_end(at)
-    }
-
-    /// The start of these words, or the line for them.
-    fn first_word(&self, at: usize) -> usize {
-        let body = self.body(at);
-        let words = &self.note.words[body.clone()];
-        body.start + words.find(|one: char| !one.is_whitespace()).unwrap_or(0)
+        let headings = self.headings.as_slice();
+        let after = self.beside[at].after;
+        let end = after.map_or(self.note.words.len(), |next| headings[next].lines.start);
+        headings[at].lines.end..end
     }
 
     fn find(&self, scene: Option<&Scene>) -> Option<usize> {
@@ -236,35 +258,26 @@ impl Outline {
         (!twins.iter().any(taken)).then_some(now)
     }
 
-    /// The section before or after the whole one at `at`, so of the same or a higher level.
-    fn beside(&self, at: usize, up: bool) -> Option<usize> {
-        let headings = self.headings.as_slice();
-        match up {
-            true => {
-                let mut before = (0..at).rev();
-                before.find(|other| headings[*other].level <= headings[at].level)
-            }
-            false => self.headings.starting_at(self.headings.section_end(at)),
-        }
-    }
-
     /// The section beside the one at `at`, on the same level and under the same heading.
     fn sibling(&self, at: usize, up: bool) -> Option<usize> {
         let headings = self.headings.as_slice();
         let same = |other: &usize| headings[*other].level == headings[at].level;
-        self.beside(at, up).filter(same)
+        let Beside { before, after } = self.beside[at];
+        if up { before } else { after }.filter(same)
     }
 
     /// Where a step on the DM screen goes from the section at `at`, or why it goes nowhere.
     pub(crate) fn step(&self, at: usize, step: Step) -> Result<usize, &'static str> {
-        let beside = self.beside(at, step == Step::Previous);
+        let Beside { before, after } = self.beside[at];
         match step {
-            Step::Previous => beside.ok_or("This is the first section."),
+            Step::Previous => before.ok_or("This is the first section."),
             // The title of the note holds all of it, so the way on is into it.
             Step::Next => {
-                let into = at == 0 && self.headings.as_slice().len() > 1;
-                let into = into.then_some(1);
-                beside.or(into).ok_or("This is the last section.")
+                let headings = self.headings.as_slice();
+                let into = at == 0 && headings[at].level == 1 && headings.len() > 1;
+                after
+                    .or(into.then_some(1))
+                    .ok_or("This is the last section.")
             }
         }
     }
@@ -638,7 +651,10 @@ fn outline_actions(
     }
     if show {
         let show = kit::Button::secondary("outline-show", "Show in play").density(Density::Read);
-        actions.push(show.on_click(cx.listener(move |root, _, _, cx| go(root, id, true, cx))));
+        actions.push(show.on_click(cx.listener(move |root, _, window, cx| {
+            go(root, id, true, cx);
+            super::super::screen::show_section(root, window, cx);
+        })));
     }
     actions
 }
@@ -961,7 +977,7 @@ pub(crate) fn section_act(
         (Ok((model, at)), SectionAct::Open) => {
             let sessions = &mut root.app.sessions;
             sessions.gv_go_to_note(model.session)?;
-            sessions.gv_show_in_note(model.first_word(at));
+            sessions.gv_write_under(model.body(at).start);
             root.show_page(crate::Page::Sessions, cx);
             return Ok(());
         }

@@ -222,7 +222,8 @@ impl SplatRoot {
     ) -> Vec<gpui::Subscription> {
         let lost = cx.on_focus_lost(window, |root, window, cx| {
             let keeps = pages::lookup::keeps_lost_focus(root, window, cx)
-                .or_else(|| pages::canvas::board_focus(root));
+                .or_else(|| pages::canvas::board_focus(root))
+                .or_else(|| pages::screen::keeps_lost_focus(root));
             let to = keeps.unwrap_or_else(|| root.focus.clone());
             kit::menu::take_lost_focus(&to, window, cx);
         });

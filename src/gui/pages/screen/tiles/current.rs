@@ -1,7 +1,7 @@
 //! The Current section tile. It chooses, steps and opens the section of the session on the DM
 //! screen: [`planner::section_act`] is the one way for its buttons, its list, the keys and Enter.
 use super::super::tile::{Body, Room, View};
-use super::super::{current_tab, tabs, taken};
+use super::super::{selected, shown, tabs, taken};
 use super::section::{self, Reading};
 use crate::gui::pages::sessions::{
     self,
@@ -29,7 +29,17 @@ const STEPS: [(Step, &str, &str, &str); 2] = [
     ),
 ];
 const OPEN: &str = "Open note";
-const NO_TILE: &str = "This grid has no Current section tile.";
+const NO_TILE: &str = "This grid has no Current section tile. Choose Arrange to add one.";
+
+/// The rows of the list. An open list keeps them, so a change of the note moves no row under the
+/// DM: a row of older words refuses.
+#[derive(Clone)]
+pub(super) struct List {
+    outline: Rc<Outline>,
+    at: Option<usize>,
+    /// The other acts come first: the title line has no room for them.
+    acts: bool,
+}
 
 pub(super) fn view(room: &mut Room) -> View {
     let section = match planner::live_section(room.root, room.cx) {
@@ -41,7 +51,12 @@ pub(super) fn view(room: &mut Room) -> View {
                     let choose = kit::Button::secondary(choose, "Choose section");
                     let choose = choose.icon_after(icons::DOWN).density(Density::Read);
                     let menu = kit::MenuButton::new(room.id("sections"), choose);
-                    Some(list(&press(room), menu, outline, None, false))
+                    let list = List {
+                        outline: outline.clone(),
+                        at: None,
+                        acts: false,
+                    };
+                    Some(list.draw(room, menu))
                 }
                 LiveIssue::NoSession | LiveIssue::Note(_) => section::open_session(room),
             };
@@ -108,17 +123,22 @@ fn pressed(
 }
 
 /// The buttons of the title line. A tile with no room for them has their acts in the list.
-fn actions(room: &Room, section: &LiveSection) -> Vec<AnyElement> {
+fn actions(room: &mut Room, section: &LiveSection) -> Vec<AnyElement> {
     let (outline, at) = (&section.outline, section.at);
     let wide = room.spare >= super::super::tile::CONTROL * 4.;
     let button = kit::IconButton::new(room.id("sections-button"), icons::OUTLINE, "Sections");
     let button = button.hint("Choose a section of the session");
     let menu = kit::MenuButton::icon(room.id("sections"), button);
-    let press = press(room);
-    let list = list(&press, menu, outline, Some(at), !wide);
+    let list = List {
+        outline: outline.clone(),
+        at: Some(at),
+        acts: !wide,
+    };
+    let list = list.draw(room, menu);
     if !wide {
         return vec![list];
     }
+    let press = press(room);
     let [previous, next] = STEPS.map(|(step, icon, name, key)| {
         let button = kit::IconButton::new(room.id(name), icon, name);
         let button = match outline.step(at, step) {
@@ -134,25 +154,31 @@ fn actions(room: &Room, section: &LiveSection) -> Vec<AnyElement> {
     vec![previous, next, list, open.into_any_element()]
 }
 
-/// The list of the sections, after the other acts when it holds them.
-fn list(
-    press: &Press,
-    menu: kit::MenuButton,
-    outline: &Rc<Outline>,
-    at: Option<usize>,
-    acts: bool,
-) -> AnyElement {
-    let (press, outline) = (press.clone(), outline.clone());
-    let menu = menu.items_when_open(move || {
+impl List {
+    fn draw(self, room: &mut Room, menu: kit::MenuButton) -> AnyElement {
+        let open = kit::menu::is_open(&room.id("sections"), room.window, room.cx);
+        let kept = &mut room.state().kind.sections;
+        let list = match kept.take().filter(|_| open) {
+            Some(kept) => kept,
+            None => self,
+        };
+        *kept = open.then(|| list.clone());
+        let press = press(room);
+        menu.items_when_open(move || list.items(&press))
+            .into_any_element()
+    }
+
+    fn items(self, press: &Press) -> Vec<kit::MenuItem> {
+        let Self { outline, at, acts } = self;
         let mut items = Vec::new();
         if let Some(at) = at.filter(|_| acts) {
             items.extend(STEPS.map(|(step, _, name, key)| {
                 let why = outline.step(at, step).err();
                 let item = kit::MenuItem::new(name).key(key).blocked(why);
-                item.on_click(pressed(&press, SectionAct::Step(step)))
+                item.on_click(pressed(press, SectionAct::Step(step)))
             }));
             let open = kit::MenuItem::new(OPEN).key("Enter");
-            items.push(open.on_click(pressed(&press, SectionAct::Open)));
+            items.push(open.on_click(pressed(press, SectionAct::Open)));
         }
         for (to, label) in outline.labels().enumerate() {
             let item = kit::MenuItem::keyed(format!("section-{to}"), label);
@@ -162,11 +188,10 @@ fn list(
                 false => item,
             };
             let take = SectionAct::Take(outline.revision(), to);
-            items.push(item.on_click(pressed(&press, take)));
+            items.push(item.on_click(pressed(press, take)));
         }
         items
-    });
-    menu.into_any_element()
+    }
 }
 
 pub(super) fn key(root: &mut SplatRoot, key: &str, own: bool, cx: &mut Context<SplatRoot>) -> bool {
@@ -177,6 +202,41 @@ pub(super) fn key(root: &mut SplatRoot, key: &str, own: bool, cx: &mut Context<S
     opens
 }
 
+/// The tab with the section of play, and if it is in front of its tile. One in front comes first.
+pub(crate) fn tab(root: &SplatRoot, grid: &ShownGrid) -> Option<(TabKey, bool)> {
+    let is_reader = |kind: &Kind| *kind == Kind::CurrentScene;
+    let mut fronts = grid.tiles().into_iter().filter_map(|(key, tile)| {
+        let front = selected(root, &key, tile)?;
+        is_reader(&front.kind).then(|| key.with(&front.id))
+    });
+    let front = fronts.next().map(|key| (key, true));
+    front.or_else(|| Some((grid.first_tab(is_reader)?, false)))
+}
+
+/// Bring the tile with the section of play into view, with its tab in front.
+pub(crate) fn reveal(
+    root: &mut SplatRoot,
+    tab: &TabKey,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> bool {
+    let shown = tabs::show(root, tab, window, cx);
+    if shown {
+        root.pages.screen.grid(&tab.tile.grid).reveal = Some(tab.tile.tile.clone());
+    }
+    shown
+}
+
+/// **Show in play** on the Session page: the DM screen shows the section, or says how to.
+pub(crate) fn show_section(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
+    let shown = shown(root).filter(|_| root.app.page == crate::Page::Screen);
+    let Some(grid) = shown else { return };
+    match tab(root, &grid) {
+        Some((tab, _)) => _ = reveal(root, &tab, window, cx),
+        None => root.app.screen.acts.refuse(NO_TILE.to_owned()),
+    }
+}
+
 /// The keys of a step. The tile comes into view with its new section, and the keyboard stays.
 pub(crate) fn step(
     root: &mut SplatRoot,
@@ -185,24 +245,13 @@ pub(crate) fn step(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    let readers = grid.tiles().into_iter().flat_map(|(key, tile)| {
-        let tabs = tile
-            .tabs
-            .iter()
-            .filter(|tab| tab.kind == Kind::CurrentScene);
-        tabs.map(move |tab| key.with(&tab.id))
-    });
-    let readers: Vec<TabKey> = readers.collect();
-    let shows = |key: &&TabKey| current_tab(root, &key.tile).as_ref() == Some(*key);
-    let shown = readers.iter().find(shows);
-    let Some(tab) = shown.or(readers.first()) else {
+    let Some((tab, front)) = tab(root, grid) else {
         root.app.screen.acts.refuse(NO_TILE.to_owned());
         return;
     };
     // An input method that still composes a word holds its tab, and the section with it.
-    let stays = shown.is_none() && !tabs::can_leave(root, &tab.tile, window, cx);
+    let stays = !front && !tabs::can_leave(root, &tab.tile, window, cx);
     if !stays && act(root, SectionAct::Step(step), cx) {
-        tabs::show(root, tab, window, cx);
-        root.pages.screen.grid(&tab.tile.grid).reveal = Some(tab.tile.tile.clone());
+        reveal(root, &tab, window, cx);
     }
 }

@@ -23,7 +23,8 @@ pub(crate) struct State {
     width: Rc<Cell<Pixels>>,
     /// What `N more` takes from the line beyond the menu button of a line with room for all tabs.
     more: Pixels,
-    revealed: Option<(String, usize, Pixels)>,
+    /// The tab that the line showed last, where it ended and the width of the line.
+    revealed: Option<(String, Pixels, Pixels)>,
     pub(crate) search: Option<entries::Search>,
 }
 
@@ -44,7 +45,7 @@ pub(super) fn choose(
     shown
 }
 
-/// Put the tab in front. The keyboard stays where it is, but not in a tab that went.
+/// Put the tab in front. The keyboard stays where it is ([`super::keeps_lost_focus`]).
 pub(super) fn show(
     root: &mut SplatRoot,
     key: &TabKey,
@@ -59,10 +60,6 @@ pub(super) fn show(
             return false;
         }
         super::select_tab(root, &key.tile, Some(key.tab.clone()), window, cx);
-        let held = root.pages.screen.tile(&key.tile, cx).focus.clone();
-        if held.contains_focused(window, cx) {
-            window.focus(&held, cx);
-        }
     }
     true
 }
@@ -482,23 +479,23 @@ pub(super) fn strip(
     let padding = if close { XS } else { S };
     let widths = names.padded(padding);
     let state = &mut root.pages.screen.tile(key, cx).tabs;
-    if fits {
-        handle.set_offset(Default::default());
-        state.revealed = None;
-    } else {
-        let wanted = (shown.clone(), count, handle.bounds().size.width);
-        if state.revealed.as_ref() != Some(&wanted) {
-            if let Some(at) = tile.tabs.iter().position(|tab| tab.id == shown) {
-                handle.scroll_to_item(at);
-            }
-            state.revealed = Some(wanted);
-        }
-    }
-    let whole = whole_tabs(&handle, count);
     let most = match fits {
         true => most_width(widths.clone(), width - names.marks),
         false => NAME_MOST + padding * 2.,
     };
+    if fits {
+        handle.set_offset(Default::default());
+        state.revealed = None;
+    } else if let Some(at) = tile.tabs.iter().position(|tab| tab.id == shown) {
+        // The name of a section can change in its tab, and move the tabs after it.
+        let end = widths[..=at].iter().map(|width| (*width).min(most)).sum();
+        let wanted = (shown.clone(), end, handle.bounds().size.width);
+        if state.revealed.as_ref() != Some(&wanted) {
+            handle.scroll_to_item(at);
+            state.revealed = Some(wanted);
+        }
+    }
+    let whole = whole_tabs(&handle, count);
     // The strip shows a tab only when it is whole, with its count.
     let view = if arrows { width - control * 2. } else { width };
     let row = kit::h_flex().id(id(key, "tabs")).flex_1().min_w_0();

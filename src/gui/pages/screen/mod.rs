@@ -30,6 +30,7 @@ pub(crate) use tiles::party::shows_rest;
 mod viewport;
 pub(crate) use arrange::request_trackers;
 pub(crate) use keys::{key_down, save_key, sections as key_sections};
+pub(crate) use tiles::current::show_section;
 pub(crate) use tiles::lookup::take_keyboard as lookup_take_keyboard;
 
 #[cfg(test)]
@@ -86,6 +87,8 @@ pub struct State {
     pub(crate) offered: tiles::Offered,
     /// The section of play in this frame. It is the name of its tile.
     section: Option<String>,
+    /// The tile with the keyboard in this frame.
+    held: Option<TileKey>,
     pub(crate) composing: Option<tiles::Composing>,
 }
 
@@ -255,6 +258,15 @@ pub(crate) fn reveal_lookup(root: &mut SplatRoot) {
     {
         root.pages.screen.grid(&key.tile.grid).reveal = Some(key.tile.tile);
     }
+}
+
+/// What had the keyboard in a tile went, such as a task of the section before. The tile takes it.
+pub(crate) fn keeps_lost_focus(root: &SplatRoot) -> Option<FocusHandle> {
+    let state = &root.pages.screen;
+    let held = state.held.as_ref().filter(|_| !state.arranging)?;
+    let shows = root.app.page == crate::Page::Screen && shown(root)?.grid.id == held.grid;
+    root.app.screen.tile(held).filter(|_| shows)?;
+    Some(state.tile_if(held)?.focus.clone())
 }
 
 fn show_grid(root: &mut SplatRoot, campaign: Uuid, grid: &str) {
@@ -924,7 +936,9 @@ fn grid(
         let state = root.pages.screen.tile_if(key);
         state.is_some_and(|state| state.focus.contains_focused(window, cx))
     });
-    let focused = focused.map(|(_, tile)| tile.id.clone());
+    let focused = focused.map(|(key, _)| key.clone());
+    root.pages.screen.held = focused.clone();
+    let focused = focused.map(|key| key.tile);
     let panel_open = root.side_width(window, cx).is_some();
     let grid = root.pages.screen.grid(&shown.grid.id);
     let remember = grid.follow_panel(panel_open, width, focused);

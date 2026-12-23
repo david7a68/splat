@@ -3355,7 +3355,7 @@ one session that every tile reads:
 - An empty grid says `This grid has no tiles. Choose Arrange to add one.`
 - **The band.** One `Read` row at the page's bottom edge, outside the grid's scroll, holds the grid names, the
   latest D&D Beyond roll and `Arrange`. While the names need more than a third of the width, the current name
-  opens a menu instead. Number names that repeat (`2 · Table`) in the band, previews and pin destinations;
+  opens a menu instead. **Show current section** stands before `Arrange` while that tile is behind another tab. Number names that repeat (`2 · Table`) in the band, previews and pin destinations;
   Rename opens with the saved name.
 - **Preview.** Hover or keyboard focus on a grid name opens one raised preview above it: the grid's name in
   `Strong` and a hairline box for each tile, with the tile's title where a whole line fits. It draws no tile
@@ -3372,7 +3372,7 @@ write names its target and changes the newest valid layout; a target that is gon
 
 - **Play.** Tiles act. The DM can pin a reference, also beside a tile that gives it half of its place, and add or
   remove a tab. An empty tile offers `Remove empty tile`. A tile with content is moved, resized and removed in
-  Arrange.
+  Arrange. When the control with the keyboard goes from a tile, the tile has the keyboard.
 - **Arrange.** `Arrange` starts it; `Done`, Enter on a tile and Escape end it. Then the tile that had the
   keyboard last has it, else the first title in view, or `Arrange` in a grid with no tiles. It works without a
   session. Tiles show their content without live controls, links or editors, and Play's selection and scroll stay
@@ -3502,13 +3502,16 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   the sections and **Open note** stand in the title line. A tile with no room for them beside a name of 160 px has
   the list alone, with the other acts first in it. Ctrl+Shift+PageUp and Ctrl+Shift+PageDown step from each tile,
   and Enter opens the note at the section. Each way calls `planner::section_act`, which moves the section or says
-  why not.
+  why not. In a section with no words of its own, **Open note** makes a line for them, before the next heading.
 - **Next section** goes to the heading after the whole section, so to one of the same or a higher level: the
-  sections under it are on the screen already. From the title of the note it goes to the first section in it.
-  **Previous section** goes to the nearest heading before it of the same or a higher level. At an end the button
-  says so.
-- A step by key brings the tile into view, and its tab in front. The keyboard stays where it is. A grid with no such
-  tile says `This grid has no Current section tile.` and the section does not move.
+  sections under it are on the screen already. From the title of the note (`#`, its first heading) it goes to the
+  first section in it. **Previous section** goes to the nearest heading before it of the same or a higher level. At
+  an end the button says so.
+- An open list keeps its rows. When the note changes under it, a choice says `The note changed. Choose the section
+  again.`
+- A step by key, **Show in play** and **Show current section** in the band bring the tile into view, and its tab in
+  front. After a step the keyboard stays where it is. A grid with no such tile says `This grid has no Current section
+  tile. Choose Arrange to add one.`, and a step does not move the section.
 - **Show in play** and **Resume session** on the Session page set the section too. A section that the note lost, or
   whose name is repeated now, shows no words: the tile says so and offers **Choose section**.
 - It is read-only. A press on a task changes the draft of the session in play. The result in the screen footer has

@@ -1597,14 +1597,6 @@ pub(super) fn add_current_scene(shell: &mut Shell) {
     shell.expect_bounds("tile Current section", "the reader has its own tile");
 }
 
-/// The section in play, which is the name of its tile.
-#[track_caller]
-fn expect_live(shell: &mut Shell, name: &str) {
-    let live = shell.update(|root, _, _| crate::gui::pages::sessions::planner::section_name(root));
-    assert_eq!(live.as_deref(), Some(name));
-    shell.expect_words(name);
-}
-
 const SECTIONS: &str = "## Crossing\n\nMeet [[Rowan]] at the pier. %% [[Spy]] %%\n\n### Current\n\nSlow.\n\n## Tower\n\nWatch the hill.\n\n## What happened\n\n";
 
 /// The outline opens, adds and moves the sections of the note as text steps.
@@ -1737,9 +1729,9 @@ fn planner_and_play_keep_different_places() {
 
         // Another section in Prep does not move play. `Show in play` does.
         shell.click_through(&["Prep", "Tower", "Return to play"]);
-        expect_live(shell, "Crossing");
+        assert_eq!(shell.section_title(), "Crossing", "play stays");
         shell.click_through(&["Prep", "Show in play"]);
-        expect_live(shell, "Tower");
+        assert_eq!(shell.section_title(), "Tower", "play follows");
         // The live section stays itself through a rename and a move past its namesake.
         let twice = SECTIONS.replace("## What", "## Tower\n\nThe other hill.\n\n## What");
         for (words, live) in [
@@ -1750,7 +1742,7 @@ fn planner_and_play_keep_different_places() {
             shell.click("Prep");
             set_note(shell, &words);
             shell.click("Return to play");
-            expect_live(shell, live);
+            assert_eq!(shell.section_title(), live, "the live section");
             let shown = shell.has_text(|text| text.contains("Watch the hill"));
             assert!(shown, "{live}");
         }
@@ -1840,8 +1832,7 @@ fn storylines_from_a_session_task_and_at_the_table() {
         shell.play_action(width as u32, wax);
         shell.expect_bounds("Log and clear", "the Log in Lookup");
         shell.insert_text("The seal is intact.");
-        shell.expect_unclipped("tab Current section");
-        expect_live(shell, "Garden");
+        assert_eq!(shell.section_title(), "Garden", "beside Lookup");
         shell.capture(&format!("story-prep__03-lookup__{dims}"));
         shell.press("escape");
         shell.expect_unclipped("Discard Log line");

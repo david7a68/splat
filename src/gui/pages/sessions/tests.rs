@@ -101,6 +101,17 @@ impl Shell {
         assert!(note.contains(part), "{reason}: {part:?} in {note:?}");
     }
 
+    /// The name that the Current section tile paints as its title.
+    #[track_caller]
+    pub(crate) fn section_title(&mut self) -> String {
+        let tile = self.expect_bounds("tile Current section", "the tile");
+        let title = self.expect_unclipped("tab Current section");
+        assert!(tile.contains(&title.center()), "in its own tile");
+        let words = self.texts().into_iter();
+        let words = words.filter(|(_, at)| title.contains(&at.center()));
+        words.map(|(words, _)| words).collect()
+    }
+
     #[track_caller]
     fn expect_note_end(&mut self, end: &str, reason: &str) {
         let note = note_words(self);

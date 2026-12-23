@@ -2,7 +2,7 @@
 use super::*;
 use crate::encounter_run::{Command, Run};
 use crate::fixtures::{GROUP_GOBLINS, GROUP_RIVALS, RUN};
-use crate::gui::pages::sessions::{planner, with_plan};
+use crate::gui::pages::sessions::with_plan;
 
 const SHRINE: &str = "Shrine of Cinders";
 const TILE: &str = "fights-and-groups";
@@ -372,8 +372,7 @@ fn a_fight_from_the_screen_takes_its_session_in_play() {
         shell.click("DM screen");
         shell.expect_absent(started, "the line ends with the page");
         shell.expect_absent(earlier, "and the refusal before it");
-        let section = shell.update(|root, _, _| planner::section_name(root));
-        assert_eq!(section.as_deref(), Some("Open threads"), "the look stays");
+        assert_eq!(shell.section_title(), "Open threads", "the look stays");
         if ["bar", "menu", "Lookup"].contains(&way) {
             pause(&mut shell);
             fight_by(&mut shell, way);
