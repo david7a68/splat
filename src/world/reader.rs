@@ -713,7 +713,8 @@ impl Reader {
                     let index = reader.index.as_ref().ok_or(NOT_SHOWN)?;
                     let fresh = files::fresh(&reader.texts, index)?;
                     for made in &change.created {
-                        let host = (change.path.as_str(), change.undo.replaced());
+                        // The note as it was before had no need of the new one.
+                        let host = (change.path.as_str(), "");
                         Target::made(made, &fresh)?.unused(
                             &campaign,
                             &fresh,
@@ -1091,19 +1092,27 @@ impl Reader {
     }
 
     pub fn pick(&mut self, act: PickAct) {
-        let (Some((_, index, _)), Some(picker)) = (self.shown(), &self.picker) else {
+        let (Some((_, index, at)), Some(picker)) = (self.shown(), &self.picker) else {
             return;
         };
         let key = picker.key;
+        let held = reader_field(&index.items[at].entry, key).map_or(&[][..], |value| {
+            let list = value.as_sequence().map(Vec::as_slice);
+            list.unwrap_or(std::slice::from_ref(value))
+        });
         let done = match act {
             PickAct::Match(to) => {
                 let link = picked_link(&index, to, is_link_list(key));
                 self.change(key, Some(link), None, None)
             }
             PickAct::Clear => self.change(key, None, None, None),
-            PickAct::Create(new) => self
-                .plan_creation(key, &new)
-                .and_then(|(link, plan)| self.change(key, Some(link), None, Some(plan))),
+            PickAct::Create(new) => {
+                self.plan_creation(key, &new, held)
+                    .and_then(|(link, lost, plan)| {
+                        let lost = lost.map(|at| (held, at..at + 1));
+                        self.change(key, Some(link), lost, Some(plan))
+                    })
+            }
         };
         if let Err(why) = done {
             self.acts.refuse(why);
@@ -1128,7 +1137,8 @@ impl Reader {
         &self,
         key: &str,
         creation: &FieldCreation,
-    ) -> Result<(Value, PlannedNote), String> {
+        held: &[Value],
+    ) -> Result<(Value, Option<usize>, PlannedNote), String> {
         let (campaign, index, at) = self.shown().ok_or(NOT_SHOWN)?;
         let mut above = creation.place.filter(|_| key == "in");
         while let Some(id) = above {
@@ -1145,7 +1155,8 @@ impl Reader {
                     .ok_or("The place changed. Choose a place again.")
             })
             .transpose()?;
-        PlannedNote::of(&campaign, &index, &creation.name, &creation.kind, place)
+        let new = (key, &*creation.name, &creation.kind);
+        PlannedNote::of(&campaign, &index, new, held, place)
     }
 }
 

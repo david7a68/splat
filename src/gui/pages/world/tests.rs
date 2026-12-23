@@ -2062,6 +2062,8 @@ enum Says {
     Shows(&'static str),
     /// The command for a new note, with its path.
     Makes(&'static str),
+    /// The usual new note cannot have this file. A note of another type can.
+    Blocks(&'static str),
     /// The name is no choice, and this line says why.
     Line(&'static str),
 }
@@ -2085,18 +2087,25 @@ fn typed_names(
         let lines: Vec<_> = shell.visible_words().filter(line).collect();
         let row = |words: &str| Query::child(id.clone(), "list", words).starting();
         let made = row("Create location “").or_else(|| row("Create organization “"));
-        let (shows, makes, why) = match says {
-            Says::Shows(row) => (Some(row), None, vec![]),
-            Says::Makes(row) => (None, Some(row), vec![NO_MATCH]),
-            Says::Line(why) => (None, None, vec![why]),
+        let by_type = row("Create by type…").is_some();
+        let (makes, why, types) = match says {
+            Says::Shows(_) => (None, vec![], false),
+            Says::Makes(row) => (Some(row), vec![NO_MATCH], true),
+            Says::Blocks(why) => (None, vec![why], true),
+            Says::Line(why) => (None, vec![why], false),
         };
         assert_eq!(
-            (made.as_deref(), lines),
-            (makes, why.iter().map(ToString::to_string).collect()),
+            (made.as_deref(), lines, by_type),
+            (makes, why.iter().map(ToString::to_string).collect(), types),
             "{way}: {name}"
         );
-        assert_eq!(shows.and_then(row).as_deref(), shows, "{way}: {name}");
-        if let Says::Line(_) = says {
+        // The line names the note that is no choice.
+        let holder = why.first().and_then(|why| why.split(['“', '”']).nth(1));
+        assert_eq!(holder.and_then(row), None, "{way}: {name}");
+        if let Says::Shows(note) = says {
+            assert_eq!(row(note).as_deref(), Some(note), "{way}: {name}");
+        }
+        if let Says::Line(_) | Says::Blocks(_) = says {
             shell.press("enter");
             assert_eq!(
                 read_note(file),
@@ -2116,7 +2125,7 @@ fn typed_names(
 /// Each picker of a value has one answer to a name: its note, a new note, or why there is none.
 #[test]
 fn a_typed_name_has_one_answer_in_each_picker() {
-    use Says::{Line, Makes, Shows};
+    use Says::{Blocks, Line, Makes, Shows};
     const NONE: Says = Line("No choices match. Try fewer words.");
     const HAND: Says = Line("“Gilded Hand” is not a location. Its type is Organization.");
     const PLAIN: Says = Line("“Warehouse” has no type. Give it a type in World first.");
@@ -2136,11 +2145,19 @@ fn a_typed_name_has_one_answer_in_each_picker() {
         ),
         (
             "Quay",
-            Line("Locations/Quay.md already exists. Change the name, then try again."),
+            Blocks("Locations/Quay.md already exists. Change the name, then try again."),
+        ),
+        (
+            "Broken Ford",
+            Blocks("Locations/Broken Ford.md already exists. Change the name, then try again."),
+        ),
+        (
+            "Old Ford",
+            Makes("Create location “Old Ford” · Locations/Old Ford.md"),
         ),
         (
             "quay",
-            Line(
+            Blocks(
                 "A link cannot tell Locations/quay.md from another file of that name. Change the name, then try again.",
             ),
         ),
@@ -2168,14 +2185,22 @@ fn a_typed_name_has_one_answer_in_each_picker() {
     let hand = shell.world_entry("Organizations/Gilded Hand.md", "organization", "");
     let base = shell.campaign().path;
     std::fs::write(base.join("Warehouse.md"), "# Warehouse\n").unwrap();
+    let broken = "---\nsplat_kind: [\n---\n";
+    std::fs::write(base.join("Locations/Broken Ford.md"), broken).unwrap();
+    shell.world_entry("NPCs/Reed.md", "npc", "");
     let rook = shell.flat_note(
         "NPCs/Rook.md",
-        "splat_type: npc\nsplat_part_of: ['[[Gilded Hand]]']",
+        "splat_type: npc\nsplat_in: '[[Old Ford]]'\n\
+         splat_part_of: ['[[Night Ferry]]', '[[Gilded Hand]]']",
         "Keeps the yard.\n",
     );
     let file = base.join("NPCs/Rook.md");
+    let original = read_note(&file);
     shell.open_note(rook);
-    shell.choose_menu("Add field", "Place");
+    shell.choose_menu("Add field", "Home base");
+    shell.expect_no_target("Clear value", "there is no value");
+    shell.press("escape");
+    shell.click("Change Place");
     let heading = shell.unique_text(|words, _| words == "Your own types");
     let heading = heading.expect("the campaign's own types").1;
     let list = |name| Query::child("world-picker-in", "list", name);
@@ -2183,7 +2208,6 @@ fn a_typed_name_has_one_answer_in_each_picker() {
     let region = shell.expect_bounds(list("Long Marsh"), "a note of the campaign's own type");
     assert!(place.top() < heading.top() && heading.top() < region.top());
     assert!(list("Gilded Hand").starting().is_none() && list("Rook").starting().is_none());
-    shell.expect_no_target("Clear value", "there is no value");
     typed_names(
         &mut shell,
         ("World", "world-picker-in".into()),
@@ -2223,7 +2247,8 @@ fn a_typed_name_has_one_answer_in_each_picker() {
     shell.click("Add member");
     let member = [
         ("Harbor Gate", NONE),
-        ("rook", Shows("Rook")),
+        ("reed", Shows("Reed")),
+        ("rook", Line("“Rook” is linked here already.")),
         (
             "Emberfall",
             Line("“Emberfall” is not an NPC. Its type is Location."),
@@ -2258,13 +2283,58 @@ fn a_typed_name_has_one_answer_in_each_picker() {
 
     shell.show_page(Page::Sessions);
     look_up(&mut shell, "Rook");
-    shell.choose_menu("Add field", "Place");
+    shell.click("Change Place");
     typed_names(
         &mut shell,
         ("Lookup", "lookup-world-picker-in".into()),
         &file,
         PLACE,
     );
+    shell.press("escape");
+
+    // The form for another type has the same rule as the list.
+    shell.show_page(Page::World);
+    shell.open_note(rook);
+    shell.type_in("Change Place", "Quay");
+    shell.choose_menu("Create by type…", "Organization");
+    shell.expect_contains("A note of type Organization cannot be a place.");
+    shell.click("Create and link");
+    assert_eq!(read_note(&file), original);
+    assert!(!base.join("Organizations/Quay.md").exists());
+    shell.choose_menu("Choose linked type", "Another type…");
+    shell.insert_text("region");
+    shell.press("enter");
+    shell.click("Create and link");
+    assert!(read_note(&file).contains("splat_in: '[[Regions/Quay|Quay]]'"));
+    let quay = read_note(base.join("Regions/Quay.md"));
+    assert!(quay.contains("splat_type: region"), "{quay}");
+    shell.click("Undo change to Place");
+    assert_eq!(read_note(&file), original);
+
+    // A new note also ends a link that finds no note.
+    for (label, name, made) in [
+        ("Place", "Old Ford", "Locations/Old Ford"),
+        ("Member of", "Night Ferry", "Organizations/Night Ferry"),
+    ] {
+        shell.reload_index(Some(rook));
+        shell.click(&format!("Change {label}"));
+        if label == "Member of" {
+            shell.click(Query::menu("Add another…"));
+        }
+        shell.type_text(name);
+        shell.press("enter");
+        let saved = read_note(&file);
+        assert!(
+            saved.contains(&format!("'[[{made}]]'")) && !saved.contains(&format!("[[{name}]]")),
+            "the new link takes the place of the lost one: {saved}"
+        );
+        let made = base.join(format!("{made}.md"));
+        assert!(made.exists());
+        shell.click(&format!("Undo change to {label}"));
+        let words: Vec<_> = shell.visible_words().collect();
+        assert_eq!(read_note(&file), original, "{words:?}");
+        assert!(!made.exists(), "one Undo takes both back");
+    }
 }
 
 #[test]
@@ -2278,12 +2348,23 @@ fn world_escape_closes_a_picker() {
     );
     shell.world_entry("Locations/North/Gate House.md", "location", "");
     shell.world_entry("Locations/South/Gate House.md", "location", "");
+    shell.world_entry("Locations/Salt Pan.md", "location", "");
+    shell.world_entry("Regions/Salt Pan.md", "region", "");
+    let path = shell.campaign().path.join("NPCs/Rook.md");
     shell.open_note(rook);
     shell.show_note(rook);
+    // Two notes with one name wait for a choice, also in two parts of the list.
+    let original = read_note(&path);
+    shell.type_in("Change Place", "salt pan");
+    shell.press("enter");
+    assert_eq!(read_note(&path), original);
+    shell.press("enter");
+    let saved = read_note(&path);
+    assert!(saved.contains("[[Locations/Salt Pan"), "{saved}");
+    shell.reload_index(Some(rook));
     shell.click("Change Place");
     assert!(shell.read_app(|app| app.world_page.reader.picker.is_some()));
     shell.type_text("gate house");
-    let path = shell.campaign().path.join("NPCs/Rook.md");
     let original = std::fs::read(&path).unwrap();
     shell.press("enter");
     shell.settle();
@@ -2365,11 +2446,12 @@ fn world_escape_closes_a_picker() {
     let last = shell.expect_bounds("Place choices", "the places");
     let clear = shell.expect_unclipped("Clear value");
     assert!(clear.top() >= last.bottom(), "{clear:?} is under {last:?}");
+    let before = read_note(&path);
     shell.press("up enter");
     let saved = read_note(&path);
-    assert!(!saved.contains("Gate House]]'"), "{saved}");
+    assert!(!saved.contains("splat_in: '[["), "{saved}");
     shell.click("Undo change to Place");
-    assert!(read_note(&path).contains("Gate House]]'"));
+    assert_eq!(read_note(&path), before);
 }
 
 #[test]

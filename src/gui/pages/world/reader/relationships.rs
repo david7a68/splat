@@ -63,7 +63,8 @@ pub(super) fn preview(
             kit::Answer::Took
         },
     );
-    let destination = world::linked_destination(index, &creation.name, &creation.kind);
+    let destination = world::linked_destination(index, key, &creation.name, &creation.kind);
+    let destination = destination.map(|(path, _)| path);
     let words = format!("{} · {}", creation.name, world::type_label(&creation.kind));
     let exclude = if key == "in" { id } else { Uuid::nil() };
     let place = kit::world_type::place(
@@ -104,10 +105,7 @@ pub(super) fn add_member(
     guild: Uuid,
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement + use<> {
-    let people = ValueChoices {
-        key: "member",
-        leave_out: vec![guild],
-    };
+    let people = ValueChoices::new("member", [guild]);
     kit::Picker::new(host.id("world-add-member"), "Add member", people, cx)
         .placeholder("Add member")
         .search_name("Find an NPC")

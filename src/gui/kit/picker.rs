@@ -57,8 +57,9 @@ pub trait PickerSource<V>: 'static {
         None
     }
 
-    /// Why the typed name can be no choice, when no row shows it. With `creates`, also why no
-    /// new choice can have the name. The line takes the place of the command that makes one.
+    /// Why the typed name can be no choice, when no row shows it. With `creates`, also why the
+    /// usual new choice cannot have it. The line takes the place of the command that makes one. The
+    /// second way to create stays.
     fn unusable(
         &self,
         _view: &V,
@@ -399,12 +400,10 @@ struct Layout {
     matches: usize,
     /// The matches before the heading of the second part.
     first_part: Option<usize>,
-    made: usize,
+    made: &'static [Slot],
     /// The last row takes the value away. It stands under the list, which scrolls.
     removal: bool,
 }
-
-const MADE: [Slot; 2] = [Slot::Create, Slot::Alternate];
 
 impl Layout {
     fn new(clear: bool, create: bool, alternate: bool, matches: usize) -> Self {
@@ -412,7 +411,12 @@ impl Layout {
             lead: usize::from(clear),
             matches,
             first_part: None,
-            made: usize::from(create) + usize::from(create && alternate),
+            made: match (create, alternate) {
+                (true, true) => &[Slot::Create, Slot::Alternate],
+                (true, false) => &[Slot::Create],
+                (false, true) => &[Slot::Alternate],
+                (false, false) => &[],
+            },
             removal: false,
         }
     }
@@ -434,7 +438,7 @@ impl Layout {
 
     /// The rows of the list, without the removal under it.
     fn listed(&self) -> usize {
-        self.lead + self.matches + usize::from(self.first_part.is_some()) + self.made
+        self.lead + self.matches + usize::from(self.first_part.is_some()) + self.made.len()
     }
 
     fn count(&self) -> usize {
@@ -458,7 +462,7 @@ impl Layout {
         };
         match at.checked_sub(self.matches) {
             None => Some(Slot::Row(at)),
-            Some(at) => MADE[..self.made].get(at).copied(),
+            Some(at) => self.made.get(at).copied(),
         }
     }
 
@@ -466,8 +470,9 @@ impl Layout {
         let row = match slot {
             Slot::Clear => 0,
             Slot::Row(at) => self.lead + at,
-            Slot::Create => self.lead + self.matches,
-            Slot::Alternate => self.lead + self.matches + 1,
+            Slot::Create | Slot::Alternate => {
+                self.lead + self.matches + self.made.iter().position(|made| *made == slot)?
+            }
             Slot::Removal => return self.removal.then(|| self.listed()),
         };
         let row = row + usize::from(self.heading().is_some_and(|heading| heading <= row));
@@ -532,7 +537,7 @@ impl<V, S: PickerSource<V>> PickerState<V, S> {
         let layout = Layout::new(
             choices.clear.is_some() && !named,
             creates && unusable.is_none(),
-            choices.alternate.is_some(),
+            creates && choices.alternate.is_some(),
             source.count(&matches),
         )
         .second_part(source.second_part(&matches).map(|part| part.0))
@@ -1121,7 +1126,7 @@ mod tests {
             ),
             (
                 layout(true, false, true),
-                vec![Slot::Clear, Slot::Row(0), Slot::Row(1)],
+                vec![Slot::Clear, Slot::Row(0), Slot::Row(1), Slot::Alternate],
             ),
             (removal(1), vec![Slot::Row(0), Slot::Removal]),
             (removal(0), vec![Slot::Removal]),

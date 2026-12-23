@@ -563,7 +563,8 @@ layer. `Hosted` is the same list beside a field that the page owns.
   under the list, and it shows only while there is a value. Both show only while no words are typed.
 - With no match, say `No choices match. Try fewer words.` When a note has exactly the typed name and is no choice,
   say what it is: `“Emberfall” is not a location. Its type is Organization.` Offer no **Create** for a name that a
-  note has. When no note can have the name, the reason takes the place of **Create**.
+  note has. When the usual new note cannot have its file or its link, the reason takes the place of **Create**. The
+  second way to create stays, because a note of another type has another path.
 - Typing makes the first match active. `preselect` can make Create active, or wait for a choice when a
   typed name alone is not safe. Then Enter goes to the first match, and the next Enter picks it. Enter picks the
   active row, and the layer closes.
@@ -2034,13 +2035,15 @@ narrow pane has to wrap the open field:
 for Stat block, and locations for Place, Home base and the other places. The campaign's own types, such as `region`,
 come after the locations under **Your own types**. A value that takes a group has the organizations first, then the
 rest under **Other notes**. A search keeps the two parts. Enter takes no note of the first part while another
-note has a better name. **Clear value** comes last while there is a value.
+note has a better name or the same name. **Clear value** comes last while there is a value. **Add member** leaves out
+the members. A new note for a place has the same rule as the list: a location or a note of the campaign's own type.
 With words in the search, offer **Create** with the field's type, and **Create by type…** for another one. That
 form shows the path, the template and the place, and only **Create and link** writes. The button of a list opens
 a menu with **Add another…** and `Remove <name>` for each link. An open menu keeps each row with its link when
 the file changes the order. A write to a list keeps the raw text of the other
-links, and refuses when the list changed since the DM saw it. Refuse a place loop. The value, its Log line and
-the new note have one Undo.
+links, and refuses when the list changed since the DM saw it. Refuse a place loop. When the value has a link
+that finds no note, **Create** with that name makes the note and its link takes the place of the old one. The value, its
+Log line and the new note have one Undo.
 
 `part_of` is **Member of** on an NPC and **Part of** on other notes, also in the Log and in results. An
 organization shows **Add member** also with an empty list. It writes the NPC's Member of, and the result shows

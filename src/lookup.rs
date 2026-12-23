@@ -1929,11 +1929,7 @@ impl WorldLists {
         };
         let (places, locations) = first(&|kind| *kind == WorldType::LOCATION);
         let (groups, organizations) = first(&world::is_group);
-        let own = |kind: &WorldType| {
-            !kind.is_none() && kind.definition().is_none() && !world::is_group(kind)
-        };
-        let own = places[locations..].iter().filter(|&&at| own(&kind(at)));
-        let mut held = places[..locations].iter().chain(own).copied();
+        let can_hold = |at: &usize| world::can_be_place(&kind(*at));
         let list = |before: Option<&Arc<ChoiceList<Uuid>>>,
                     rows: &mut dyn Iterator<Item = usize>| {
             let rows = rows.map(|at| {
@@ -2003,7 +1999,10 @@ impl WorldLists {
                 &mut notes.iter().copied().filter(parent),
             ),
             places: Parted {
-                notes: list(before.map(|b| &b.places.notes), &mut held),
+                notes: list(
+                    before.map(|b| &b.places.notes),
+                    &mut places.iter().copied().filter(can_hold),
+                ),
                 first: locations,
             },
             groups: Parted {
