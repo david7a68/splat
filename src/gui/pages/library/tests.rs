@@ -1599,6 +1599,15 @@ fn a_new_entry_starts_from_its_section() {
         shell.read_app(|app| app.library.entry_draft()),
         "the form waits as a draft"
     );
+    // No row can take the keyboard, so it goes to the search.
+    search(&mut shell, "no such words");
+    shell.click("id:library-new");
+    shell.click("Folder");
+    shell.press("tab tab enter");
+    shell.expect_library_entry("Grey cloak");
+    shell.press("end");
+    shell.type_text("!");
+    assert_eq!(shell.library_search(), "no such words!");
 }
 
 /// Each kind has its own order, and a new order starts at its first row.
@@ -3107,7 +3116,7 @@ fn copy_review_layout() {
                 let before = buttons(shell);
                 shell.click("Copy name");
                 shell.press("ctrl-a backspace");
-                assert!(shell.read_app(|app| app.copy_dialog.as_ref().unwrap().error().is_some()));
+                assert!(shell.read_app(|app| app.copy_dialog.as_ref().unwrap().plan().is_none()));
                 assert_eq!(buttons(shell), before, "{capture}");
                 shell.capture_layout(capture);
                 shell.type_text("Orders for the Ford");
@@ -3460,13 +3469,18 @@ fn copy_to_two_folders() {
     open_row(&mut shell, "Aboleth · ");
     show_action(&mut shell, "Copy to…");
     shell.click("Copy to…");
+    wait_for_copy_plan(&mut shell);
     let root = shell.campaign().path;
     for folder in ["North", "South"] {
         if folder == "South" {
             shell.click("Show the original");
             reader_action(&mut shell, "Copy to…");
+            wait_for_copy_plan(&mut shell);
+            shell.replace_in("Folder", "Creature");
+            wait_for_copy_plan(&mut shell);
+            expect_a_taken_name(&mut shell, |shell| shell.replace_in("Folder", "North"));
+            shell.capture("copy-two-folders__00-taken__960x640");
         }
-        wait_for_copy_plan(&mut shell);
         shell.replace_in("Folder", folder);
         wait_for_copy_plan(&mut shell);
         shell.click("Copy");
@@ -3564,6 +3578,18 @@ fn expect_editor_keyboard(shell: &mut Shell) {
         let editor = &root.pages.library.editor.as_ref().unwrap().1;
         assert!(editor.focused(window, cx), "the keyboard is in the editor");
     });
+}
+
+/// A name that is taken moves no button, and asks for another word, not for another try.
+#[track_caller]
+pub(crate) fn expect_a_taken_name(shell: &mut Shell, type_it: impl Fn(&mut Shell)) {
+    let buttons =
+        |shell: &mut Shell| ["Cancel", "Copy"].map(|name| shell.expect_unclipped(name).center());
+    let before = buttons(shell);
+    type_it(shell);
+    shell.expect_words("A note already exists at this destination. Choose another name or folder.");
+    shell.expect_no_target("Try again", "another word is the next try");
+    assert_eq!(buttons(shell), before);
 }
 
 fn wait_for_copy(shell: &mut Shell) {

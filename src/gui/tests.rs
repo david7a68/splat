@@ -1226,6 +1226,9 @@ fn dialogs() {
         });
     };
     open_copy(&mut shell);
+    let saved =
+        |shell: &mut Shell| crate::unsaved::tests::checkpoint(shell, "library-copy").is_some();
+    assert!(!saved(&mut shell), "a dialog with no change is no draft");
     // The backdrop takes a press over the splitter under it.
     let list = shell.expect_bounds("column library_entries", "the list");
     shell.click_at(point(list.right(), list.bottom() - px(4.)));
@@ -1272,8 +1275,6 @@ fn dialogs() {
     shell.wait_until("the copy plan", |root| {
         root.app.copy_dialog.as_ref().unwrap().plan().is_some()
     });
-    let saved =
-        |shell: &mut Shell| crate::unsaved::tests::checkpoint(shell, "library-copy").is_some();
     let drafts = |shell: &mut Shell| {
         shell.update(|root, _, _| {
             let names = root.unsaved_work().into_iter().map(|work| work.name);
@@ -1286,7 +1287,7 @@ fn dialogs() {
     assert_eq!(checking, unchanged, "the check of the entry moves nothing");
     let none = Vec::<String>::new();
     assert_eq!(drafts(&mut shell), none);
-    assert!(!saved(&mut shell), "a dialog with no change is no draft");
+    assert!(!saved(&mut shell));
     shell.click("Copy name");
     shell.press("ctrl-f ctrl-a");
     shell.type_text("Watch Aboleth");
@@ -1299,8 +1300,15 @@ fn dialogs() {
     let clear = shell.expect_unclipped("Clear changes");
     assert_eq!(places(&mut shell), unchanged, "a name without the warning");
     shell.press("ctrl-a backspace");
-    shell.expect_unclipped("Try again");
+    shell.expect_words("Enter a note name without path separators or line breaks.");
     assert_eq!(places(&mut shell), unchanged, "a refused name");
+    let taken = shell.campaign().path.join("Creatures/Taken.md");
+    std::fs::create_dir_all(taken.parent().unwrap()).unwrap();
+    std::fs::write(&taken, "Words of the DM.").unwrap();
+    super::pages::library::tests::expect_a_taken_name(&mut shell, |shell| shell.type_text("Taken"));
+    shell.capture("dialogs__03a-copy-taken__1200x800");
+    std::fs::remove_file(&taken).unwrap();
+    shell.press("ctrl-a");
     shell.type_text("Watch Aboleth");
     assert!(clear.right() < unchanged[0].x);
     shell.capture("dialogs__03-copy-renamed__1200x800");

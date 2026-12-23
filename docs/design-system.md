@@ -1474,8 +1474,8 @@ others open to read.
 | A search or a filter | Opens. The list stays, and says `“<name>” is outside these results.` when it does not hold it |
 | An unsaved draft | The draft stays in the editor. A link opens in Lookup, a copy is only made, and Create waits |
 
-A copy waits to open while the Library reads its files again. When the DM opens another entry, asks for other
-rows or undoes the copy in that time, the copy stays closed.
+A copy waits to open while the Library reads its files again. When the DM opens another entry, a form or
+another campaign, asks for other rows or undoes the copy in that time, the copy stays closed.
 
 Back and Forward put back the file, the scope, the section with its order, the filters, the search and the
 place in the list.
@@ -1531,11 +1531,11 @@ Creature in a section with no kind of its own. The folder starts as the kind's o
 only that default. Suggest the folders before the DM types. `Choose for this campaign` starts on for a
 package, and its help says what it saves. When the campaign takes the whole package, say so in its place.
 Create waits while the name is wrong or its file is there: `<path> is already there.` That covers a file that
-the Library does not list. For an entry, `Open it` opens it, gives its row the keyboard and keeps the form as
-a draft. The form alone says why it waits: Enter adds no line to the page. When a draft blocks the form, name
-its entry and offer `Return to editor`. Discard names the new entry and leaves an Undo. Show `Created
-“<name>”.` with `Undo create <name>` in the entry's reader. A new creature starts in its empty Armor Class
-cell.
+the Library does not list. For an entry, `Open it` opens it and keeps the form as a draft. The keyboard goes to
+the entry's row, or to the search when the list does not hold it. The form alone says why it waits: Enter adds
+no line to the page. When a draft blocks the form, name its entry and offer `Return to editor`. Discard names
+the new entry and leaves an Undo. Show `Created “<name>”.` with `Undo create <name>` in the entry's reader. A
+new creature starts in its empty Armor Class cell.
 
 **Manage packages.** `Add folder` registers a folder. A folder with the id of a registered package is a
 copy: say so, ask for a new name, and offer `Register as a new package`. Its result offers `Use the copy in
@@ -1675,8 +1675,9 @@ write. The folder starts as the kind's own, as for a new entry, and holds each e
 along. It checks what the entry needs. A copy to a package takes the campaign's own entries along that it
 links to (`Also copies <entry>, because <source> links to it.`) and points the links at the copies. `Review
 files and fields` shows each file. The button says `Copy`, or `Copy <N> entries`. When another entry has the
-name, say what a name link will do. A destination that changed since the review is refused, and a failed check
-offers `Try again`.
+name, say what a name link will do. When a file has the name in that folder, say so: the next word is the
+second try. `Try again` is for a check or a write that failed. A destination that changed since the review is
+refused.
 
 `Cancel` and `Copy` stand at the right end and stay in place while the DM types, while the review waits and
 when Splat refuses a name: the dialog keeps the room of the warning and of the last review, and the button

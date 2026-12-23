@@ -2,8 +2,8 @@
 use crate::{
     campaigns::Campaigns,
     content_workspace::{
-        CampaignDocument, Catalogue, CopyPlan, CopySource, EntryUse, Made, WholePackages,
-        check_destination, note_id,
+        CampaignDocument, Catalogue, CopyPlan, CopyRefusal, CopySource, EntryUse, Made,
+        WholePackages, check_destination, note_id,
     },
     library::{OwnerKey, copy_folder, read_disk},
     lookup::EntryFile,
@@ -239,6 +239,9 @@ fn load(source: &CopySource, campaigns: &Campaigns, ctx: &StateContext) -> Loadi
 enum Review {
     Due,
     Ready,
+    /// The name or the folder needs another word.
+    Unfit(&'static str),
+    /// Splat could not check or write the copy.
     Refused(String),
 }
 
@@ -402,10 +405,14 @@ impl CopyDialog {
                     self.plan = Some(plan);
                     Review::Ready
                 }
-                Err(why) => Review::Refused(why),
+                Err(CopyRefusal::Words(why)) => Review::Unfit(why),
+                Err(CopyRefusal::Check(why)) => Review::Refused(why),
             };
         }
-        None
+        match self.review {
+            Review::Unfit(why) => Some(why),
+            _ => None,
+        }
     }
 
     /// The copy that the answers ask for.
@@ -418,6 +425,7 @@ impl CopyDialog {
         self.plan.as_ref()
     }
 
+    /// A failure that another try can end.
     pub fn error(&self) -> Option<&str> {
         match (&self.contents, &self.review) {
             (Loading::Failed(error), _) | (_, Review::Refused(error)) => Some(error),

@@ -159,12 +159,18 @@ impl Library {
         !self.package.path.is_empty() || self.package.creation.changed()
     }
 
+    /// The DM opens a form. An entry that waits for a load does not open over it.
+    fn show_form(&mut self, form: Form) {
+        self.wanted = None;
+        self.form = form;
+    }
+
     pub fn open_new_entry(&mut self) {
         self.use_reader();
         if self.form != Form::Entry && !self.new_entry.changed() {
             self.new_entry.set_kind(self.view.section.new_kind());
         }
-        self.form = Form::Entry;
+        self.show_form(Form::Entry);
         self.focus_new_name = true;
     }
 
@@ -386,7 +392,7 @@ impl Library {
     }
 
     pub fn open_package_form(&mut self, focus: PackageFocus) {
-        self.form = Form::Packages;
+        self.show_form(Form::Packages);
         self.focus_package = Some(focus);
     }
 

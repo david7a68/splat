@@ -30,6 +30,8 @@ pub struct State {
     pub(crate) added: Acts<SplatRoot>,
     added_to: Option<(Uuid, crate::design::ResultOrder)>,
     keys: kit::KeyList,
+    /// The keyboard goes to the row of the open entry, or to the search when no row has it.
+    to_list: bool,
     sections: kit::KeyList,
     scroll: ScrollHandle,
     /// Where each entry was read to, the newest last.

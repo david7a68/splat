@@ -128,6 +128,16 @@ impl Bench {
         draft
     }
 
+    fn source(&self, path: &str) -> CopySource {
+        let text = self.read(path);
+        CopySource {
+            entry: Entry::parse(path, &text).unwrap(),
+            text,
+            root: Some(self.module.path.clone()),
+            campaign: None,
+        }
+    }
+
     /// Copy the entry into the open campaign, as the dialog does.
     fn copy(&mut self, source: CopySource, name: &str) {
         let mut dialog = CopyDialog::new(source, &self.campaigns, &self.ctx);
@@ -139,7 +149,8 @@ impl Bench {
         }
         let copied = dialog.create(&self.campaigns).expect("the copy");
         let root = copied.root.clone();
-        self.library.copy_made(copied);
+        let campaign = self.campaigns.active_id();
+        self.library.copy_made(copied, campaign);
         self.library.refresh_destination(&root);
     }
 
@@ -554,7 +565,7 @@ fn a_link_or_the_history_opens_beside_a_draft() {
         assert_eq!(peek, Some(id), "the entry opens in Lookup");
         bench.library.take_peek();
     }
-    bench.library.edit_copy(id);
+    bench.library.edit_copy(id, Some(bench.campaign.id));
     bench.frame();
     assert_eq!(bench.library.draft_text(), draft);
     assert!(bench.refusal().is_some());
@@ -582,18 +593,7 @@ fn an_entry_that_the_list_did_not_open_follows_one_rule() {
         ),
         (
             "Copy",
-            |b| {
-                let entry = Entry::parse("Ash.md", &b.read("Ash.md")).unwrap();
-                let (text, root) = (b.read("Ash.md"), Some(b.module.path.clone()));
-                let campaign = None;
-                let source = CopySource {
-                    entry,
-                    text,
-                    root,
-                    campaign,
-                };
-                b.copy(source, "Cedar");
-            },
+            |b| b.copy(b.source("Ash.md"), "Cedar"),
             Some("Copied “Cedar” to Marches/Spells."),
         ),
         (
@@ -713,10 +713,27 @@ fn an_entry_that_the_list_did_not_open_follows_one_rule() {
 #[test]
 fn a_later_act_ends_the_copy_that_waits_for_its_load() {
     type Act = fn(&mut Bench);
-    let acts: [(&str, Act, &str); 4] = [
+    let acts: [(&str, Act, &str); 7] = [
         ("a row", |b| b.library.press(b.at("Birch.md")), "Birch"),
         ("the original", Bench::press_offer, "Ash"),
         ("a search", |b| b.library.set_search("birch"), "Birch"),
+        ("New entry", |b| b.library.open_new_entry(), "Ash"),
+        (
+            "Manage packages",
+            |b| b.library.toggle_package_form(),
+            "Ash",
+        ),
+        (
+            "another campaign",
+            |b| {
+                let path = b.dir.path().join("other");
+                let other = Campaign::local(Uuid::new_v4(), "Other", path);
+                fs::create_dir(&other.path).unwrap();
+                CampaignDocument::save_metadata(&other, None).unwrap();
+                b.campaigns.open_for_test(&other);
+            },
+            "",
+        ),
         (
             "Undo",
             |b| assert_eq!(b.undo("Undo copy Cedar to Marches/Rules"), None),
@@ -727,21 +744,26 @@ fn a_later_act_ends_the_copy_that_waits_for_its_load() {
         let mut bench = Bench::new(&["Ash", "Birch"]);
         bench.library.choose_scope(Scope::All);
         bench.open("Ash.md");
-        let source = CopySource {
-            entry: Entry::parse("Ash.md", &bench.read("Ash.md")).unwrap(),
-            text: bench.read("Ash.md"),
-            root: Some(bench.module.path.clone()),
-            campaign: None,
-        };
-        bench.copy(source, "Cedar");
+        bench.copy(bench.source("Ash.md"), "Cedar");
         bench.library.begin(&bench.ctx, &mut bench.campaigns);
         assert!(bench.library.loading(), "{act}");
         press(&mut bench);
+        let form = bench.library.form;
         bench.frame();
-        assert_eq!(bench.library.open_name(), Some(open), "{act}");
+        let name = bench.library.open_name();
+        assert_eq!(name.unwrap_or_default(), open, "{act}");
+        assert_eq!(bench.library.form, form, "{act}");
         assert!(!bench.library.source, "{act}: it opens to read");
         assert_eq!(bench.refusal(), None, "{act}");
     }
+
+    // After a restart the DM can make a copy before the Library was on screen.
+    let mut bench = Bench::new(&["Ash"]);
+    bench.library = Library::default();
+    bench.copy(bench.source("Ash.md"), "Cedar");
+    bench.frame();
+    assert_eq!(bench.library.open_name(), Some("Cedar"));
+    assert_eq!(bench.undos(), ["Undo copy Cedar to Marches/Rules"]);
 }
 
 #[test]

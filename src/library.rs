@@ -90,7 +90,10 @@ enum Wanted {
         file: EntryFile,
         find: Option<(SharedText, ReaderMatch)>,
     },
-    Edit(Uuid),
+    Edit {
+        campaign: Option<Uuid>,
+        id: Uuid,
+    },
     Repair(PathBuf),
 }
 
@@ -278,7 +281,8 @@ impl Library {
 
     /// Keep the result of a copy. The copy goes to the editor, with the original one press away. The
     /// editor stays as it is for a copy in another campaign and beside an unsaved draft.
-    pub fn copy_made(&mut self, copied: Copied) {
+    pub fn copy_made(&mut self, copied: Copied, campaign: Option<Uuid>) {
+        self.follow_campaign(campaign);
         let object = entry::file_object(&copied.path);
         let label = format!("Undo copy {} to {}", copied.name, copied.place);
         let original = copied.original.clone();
@@ -296,7 +300,7 @@ impl Library {
                     }
                 });
         }
-        self.edit_copy(copied.id);
+        self.edit_copy(copied.id, campaign);
     }
 
     pub fn copy_opened(&mut self) {
@@ -344,6 +348,16 @@ impl Library {
         }));
     }
 
+    fn follow_campaign(&mut self, id: Option<Uuid>) {
+        if self.campaign != id {
+            self.campaign = id;
+            self.acts.campaign(id);
+            if !self.dirty() {
+                self.set_loaded(None);
+            }
+        }
+    }
+
     /// The frame starts: take a finished load, start one that waits, and open what was asked for.
     pub fn begin(&mut self, ctx: &StateContext, campaigns: &mut Campaigns) {
         if self.ctx.is_none() {
@@ -351,13 +365,7 @@ impl Library {
         }
         let key = load_key(campaigns);
         let changed = self.load_key.as_ref().is_some_and(|known| *known != key);
-        if self.campaign != key.0 {
-            self.campaign = key.0;
-            self.acts.campaign(key.0);
-            if !self.dirty() {
-                self.set_loaded(None);
-            }
-        }
+        self.follow_campaign(key.0);
         if let Some(rx) = &self.pending {
             match rx.try_recv() {
                 Err(mpsc::TryRecvError::Empty) => {}
@@ -702,8 +710,8 @@ impl Library {
         }
     }
 
-    pub fn edit_copy(&mut self, id: Uuid) {
-        self.wanted = Some(Wanted::Edit(id));
+    pub fn edit_copy(&mut self, id: Uuid, campaign: Option<Uuid>) {
+        self.wanted = Some(Wanted::Edit { campaign, id });
     }
 
     /// Open a file at the line to repair. `link` names the link that leads nowhere.
@@ -737,10 +745,13 @@ impl Library {
                     .map(|(_, found)| (note.file(), found));
                 self.open_beside_search(at);
             }
-            Some(Wanted::Edit(_)) if dirty => self
+            Some(Wanted::Edit {
+                campaign: asked, ..
+            }) if asked != campaign => {}
+            Some(Wanted::Edit { .. }) if dirty => self
                 .acts
                 .refuse("Save or discard your changes before editing the note."),
-            Some(Wanted::Edit(id)) => match loaded.only_entry(id) {
+            Some(Wanted::Edit { id, .. }) => match loaded.only_entry(id) {
                 Some(at) => self.open_to_edit(at),
                 None => self
                     .acts

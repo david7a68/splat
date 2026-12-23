@@ -4,7 +4,7 @@ use crate::{
     campaigns::Campaigns,
     file_act::{Wrote, save_entry, writable},
     file_batch::{Change, FileAct},
-    library::{OwnerKey, note_path, note_text},
+    library::{OwnerKey, note_path, note_path_rule, note_text},
     persistence::{Campaign, Module},
 };
 use petgraph::graphmap::DiGraphMap;
@@ -2512,6 +2512,30 @@ pub struct SharedCopy {
 
 type SavedCopy = (Entry, FileAct<Option<String>, String>);
 
+/// Why Splat makes no plan for a copy.
+#[derive(Debug)]
+pub enum CopyRefusal {
+    /// The name or the folder needs another word.
+    Words(&'static str),
+    /// Splat could not check what the copy needs.
+    Check(String),
+}
+
+impl From<String> for CopyRefusal {
+    fn from(why: String) -> Self {
+        Self::Check(why)
+    }
+}
+
+impl From<CopyRefusal> for String {
+    fn from(refusal: CopyRefusal) -> Self {
+        match refusal {
+            CopyRefusal::Words(why) => why.into(),
+            CopyRefusal::Check(why) => why,
+        }
+    }
+}
+
 impl CopyPlan {
     fn requirements(entry: &Entry, catalogue: &Catalogue) -> Result<Vec<Reference>, String> {
         let mut entry = entry.clone();
@@ -2558,7 +2582,7 @@ impl CopyPlan {
         name: &str,
         folder: &str,
         catalogue: &Catalogue,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, CopyRefusal> {
         Self::check_name(&source.entry, name)?;
         let mut dependencies = BTreeSet::new();
         let mut queue = VecDeque::from([&source.entry]);
@@ -2625,7 +2649,7 @@ impl CopyPlan {
         folder: &str,
         catalogue: &Catalogue,
         copying: BTreeSet<Uuid>,
-    ) -> Result<(), String> {
+    ) -> Result<(), CopyRefusal> {
         let mut mapping = vec![(source, new_id)];
         for id in copying {
             let entry = &catalogue.entries[&id].entry;
@@ -2636,7 +2660,7 @@ impl CopyPlan {
                 .ancestors()
                 .any(|root| note_path(root, &entry.path).is_ok_and(|candidate| candidate == *path))
             {
-                return Err("Required note folder is missing".into());
+                return Err("Required note folder is missing".to_owned().into());
             }
             Self::check_name(entry, &entry.name)?;
             let (id, file) = Self::copy_file(entry, text, &self.root, &entry.name, folder)?;
@@ -2651,24 +2675,26 @@ impl CopyPlan {
         let mut paths = BTreeSet::from([&self.relative]);
         for file in &self.shared {
             if !paths.insert(&file.relative) {
-                return Err(
-                    "Two copies need the same file name. Rename a source note before sharing."
-                        .into(),
-                );
+                return Err(CopyRefusal::Words(
+                    "Two copies need the same file name. Rename a source note before sharing.",
+                ));
             }
         }
         Ok(())
     }
 
-    fn check_name(entry: &Entry, name: &str) -> Result<(), String> {
+    fn check_name(entry: &Entry, name: &str) -> Result<(), CopyRefusal> {
         if ["package", "campaign", "reference"].contains(&entry.kind.as_str()) {
-            return Err("Copy a content entry, not an owner manifest or source archive.".into());
+            let why = "Copy a content entry, not an owner manifest or source archive.";
+            return Err(why.to_owned().into());
         }
         if name.trim().is_empty()
             || name.contains(['/', '\\', '\n', '\r'])
             || [".", ".."].contains(&name)
         {
-            return Err("Enter a note name without path separators or line breaks.".into());
+            return Err(CopyRefusal::Words(
+                "Enter a note name without path separators or line breaks.",
+            ));
         }
         Ok(())
     }
@@ -2679,7 +2705,7 @@ impl CopyPlan {
         destination: &Path,
         name: &str,
         folder: &str,
-    ) -> Result<(Uuid, SharedCopy), String> {
+    ) -> Result<(Uuid, SharedCopy), CopyRefusal> {
         let (id, mut text) = fresh_copy(source_text, entry, name.trim())?;
         if entry
             .key
@@ -2696,11 +2722,13 @@ impl CopyPlan {
         } else {
             format!("{}/{}.md", folder.trim().trim_end_matches('/'), name.trim())
         };
-        let path = note_path(destination, &relative)?;
-        if path.exists() {
-            return Err(
-                "A note already exists at this destination. Choose another name or folder.".into(),
-            );
+        if let Some(rule) = note_path_rule(&relative) {
+            return Err(CopyRefusal::Words(rule));
+        }
+        if note_path(destination, &relative)?.exists() {
+            return Err(CopyRefusal::Words(
+                "A note already exists at this destination. Choose another name or folder.",
+            ));
         }
         let name = Entry::parse(&relative, &text)?.name.clone();
         Ok((
@@ -3280,6 +3308,19 @@ mod tests {
             fs::read_to_string(source_root.join(&dependency.path)).unwrap(),
             dependency_text
         );
+        for (name, folder) in [
+            ("Watch Orders", "Watch"),
+            ("Orders", "Watch"),
+            ("Captain Varra", "New"),
+            ("Orders", "../New"),
+            ("Orders/Watch", "New"),
+        ] {
+            let plan = CopyPlan::review(&source, &destination, None, name, folder, &catalogue);
+            assert!(
+                matches!(plan, Err(CopyRefusal::Words(_))),
+                "another word is the next try: {name} in {folder}"
+            );
+        }
         let other = destination.join("Other.md");
         fs::write(&other, "Other words").unwrap();
         let dependency_file = destination.join("Watch/Captain Varra.md");

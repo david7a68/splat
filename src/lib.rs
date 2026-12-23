@@ -869,7 +869,7 @@ impl Splat {
         };
         let root = copied.root.clone();
         self.copy_dialog = None;
-        self.library.copy_made(copied);
+        self.library.copy_made(copied, self.campaigns.active_id());
         self.page = Page::Library;
         self.folder_changed(&root);
     }
@@ -990,7 +990,7 @@ impl Splat {
             Ask::Rule(id) => {
                 if let Some(campaign) = active {
                     self.library.refresh_destination(&campaign.path);
-                    self.library.edit_copy(id);
+                    self.library.edit_copy(id, Some(campaign.id));
                     self.page = Page::Library;
                 }
             }
