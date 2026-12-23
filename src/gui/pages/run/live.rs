@@ -5,7 +5,7 @@ use crate::encounter_run::{FocusTarget, Panel};
 use crate::gui::{SplatRoot, kit, theme};
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, Window,
-    div, prelude::*, px,
+    div, px,
 };
 
 pub(super) fn render(
@@ -109,7 +109,7 @@ pub(crate) fn beside(
             .w(inner.min(px(420.0)))
             .p(theme::S)
             .child(dock::dice(run, cx));
-        kit::menu::layer_for(&id, roller, window, cx)
+        kit::menu::layer_for(&id, roller, window, cx).into_any_element()
     });
     let head = kit::v_flex()
         .id("run-beside")

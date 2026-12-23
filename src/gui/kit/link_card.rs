@@ -174,21 +174,11 @@ pub fn pin(link: ElementId, to: Subject, window: &mut Window, cx: &mut App) {
 
 /// The card that a press opened at this control.
 pub fn pinned(link: &ElementId, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    let own = |p: &Preview| p.pinned && p.link == *link;
     let cards = &mut layer::of(window, cx).cards;
-    let p = cards.active.as_ref()?;
-    if !p.pinned || p.link != *link {
-        return None;
-    }
-    cards.link_now = true;
-    let (to, scroll) = (p.to.clone(), p.shown()?.clone());
-    let card = p.card(cx)?;
-    let link = link.clone();
-    let shown = Shown {
-        card,
-        link,
-        to,
-        scroll,
-    };
+    let p = cards.active.as_ref().filter(|p| own(p))?;
+    let to = p.to.clone();
+    let shown = prepare(link, &to, false, window, cx)?;
     Some(layer(shown, None, false))
 }
 
