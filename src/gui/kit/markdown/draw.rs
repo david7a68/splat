@@ -916,10 +916,16 @@ impl Draw {
             nested,
         } = hole;
         let mut covered = rows::in_range(&self.rows, &range);
-        // An open item starts at its words; the row draws its mark.
-        let item = covered.start.checked_sub(1).and_then(|row| {
-            let starts = |at: &usize| matches!(&self.blocks[*at], Block::Paragraph(p) if p.words_at == Some(range.start));
-            Some((row, self.rows[row].blocks.clone().find(starts)?))
+        // An open item starts at its words, and the row draws its mark. The other words of an item
+        // have its depth too.
+        let (above, first) = (covered.start.checked_sub(1), covered.clone().next());
+        let item = above.into_iter().chain(first).find_map(|row| {
+            let opens = |at: &usize| match &self.blocks[*at] {
+                Block::Paragraph(p) if row < covered.start => p.words_at == Some(range.start),
+                Block::Paragraph(p) => p.lead.is_none() && p.depth > 0,
+                _ => false,
+            };
+            Some((row, self.rows[row].blocks.clone().find(opens)?))
         });
         if let Some((row, at)) = item
             && let Block::Paragraph(p) = &self.blocks[at]

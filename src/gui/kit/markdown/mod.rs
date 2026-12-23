@@ -260,6 +260,10 @@ impl SourceProbe {
         self.ask(source::Presses::open_row)
     }
 
+    pub(crate) fn apart(&self, open: &Range<usize>) -> Option<Pixels> {
+        self.ask(|presses| presses.apart(open))
+    }
+
     /// Nothing is held. The note editor still calls it.
     pub(crate) fn let_go(&self, _: &mut App) {}
 

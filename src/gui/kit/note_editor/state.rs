@@ -57,6 +57,9 @@ pub(super) struct Frame {
     pub ty: Type,
     pub line: Pixels,
     pub hole: Option<Range<usize>>,
+    /// The least height of the open text.
+    pub room: Option<Pixels>,
+    pub writing: Option<usize>,
     pub tables: table::Editor,
     pub headings: HeadingFolds,
 }
@@ -89,6 +92,8 @@ pub struct NoteState {
     pub(super) goal: Option<Goal>,
     pub(super) painted: Option<Stamped<(Option<Seat>, Option<Selection>)>>,
     pub(super) probe: SourceProbe,
+    /// The empty line that waits for words. The last frame before a press gives it.
+    writing: Option<Stamped<NoteByte>>,
     pub(super) scroll: ScrollHandle,
     pub(super) origin: Point<Pixels>,
     pub(super) drop_area: Bounds<Pixels>,
@@ -226,6 +231,7 @@ impl NoteState {
             goal: None,
             painted: None,
             probe: SourceProbe::default(),
+            writing: None,
             scroll: ScrollHandle::new(),
             origin: Point::default(),
             drop_area: Default::default(),
@@ -884,8 +890,16 @@ impl Ed<'_, '_> {
         });
         let headings = self.keep_folds(&given.snapshot);
         self.marks = Default::default();
+        // The rows keep their heights while the pointer is held, so a drag selects what it points at.
+        if !self.selecting() {
+            let line = self.model.writing_line();
+            self.writing = line.map(|line| self.model.stamp(line));
+        }
         let model = &self.model;
-        self.painted = Some(model.stamp((model.seat(), model.selection())));
+        let writing = self.writing.and_then(|line| model.carry(&line));
+        let now = model.stamp((model.seat(), model.selection()));
+        let last = self.s.painted.replace(now);
+        let same = last.is_some_and(|last| self.model.read(&last).is_some());
         let (hole, (ty, line)) = (self.hole(), self.seat_type());
         // The text area counts its rows in the font of its last layout: fit it once more after a
         // frame in a new font.
@@ -900,6 +914,12 @@ impl Ed<'_, '_> {
         let (state, drawn) = (self.cx.entity(), self.model.stamp(()));
         let active = self.model.active_cell();
         let rows = self.input.read(self.cx).display_map().display_row_count();
+        // Blocks that open together are the lines of one text. The text takes the height that the
+        // blocks have, so nothing below it moves.
+        let several = same && active.is_none() && self.model.seat_kind().is_none();
+        let room = hole.as_ref().filter(|_| several);
+        let room = room.and_then(|hole| self.probe.apart(hole));
+        let line = room.map_or(line, |room| (room / rows as f32).clamp(ty.size_px(), line));
         let tables = table::Editor {
             owner: (state.entity_id(), self.model.revision()),
             active,
@@ -913,6 +933,8 @@ impl Ed<'_, '_> {
             ty,
             line,
             hole,
+            room,
+            writing: writing.map(NoteByte::get),
             tables,
             headings,
         }

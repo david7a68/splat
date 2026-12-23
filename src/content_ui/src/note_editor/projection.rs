@@ -1,6 +1,6 @@
 //! The words that the open text area shows are the Markdown without its marks. A gap collapses marks
 //! to one caret stop, and a pair keeps two marks together when an edit crosses one of them.
-use super::{comments, floor_boundary, parse, replaced_text};
+use super::{comments, floor_boundary, line_end, line_start, parse, replaced_text};
 use pulldown_cmark::{Event, LinkType, Tag, TagEnd};
 use std::ops::Range;
 
@@ -140,6 +140,20 @@ impl Pair {
     }
 }
 
+/// The ranges in their order. Ranges that touch are one.
+fn joined(ranges: impl Iterator<Item = Range<usize>>) -> Vec<Range<usize>> {
+    let mut ranges: Vec<_> = ranges.collect();
+    ranges.sort_unstable_by_key(|range| range.start);
+    ranges.dedup_by(|next, last| {
+        let touch = next.start <= last.end;
+        if touch {
+            last.end = last.end.max(next.end);
+        }
+        touch
+    });
+    ranges
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Projection {
     text: String,
@@ -165,20 +179,7 @@ impl Projection {
         let local = |range: Range<usize>| {
             range.start.saturating_sub(start)..range.end.saturating_sub(start)
         };
-        let mut comments: Vec<_> = parsed
-            .comments
-            .into_iter()
-            .filter(inside)
-            .map(local)
-            .collect();
-        comments.sort_unstable_by_key(|range| range.start);
-        comments.dedup_by(|next, last| {
-            if next.start >= last.end {
-                return false;
-            }
-            last.end = last.end.max(next.end);
-            true
-        });
+        let comments = joined(parsed.comments.into_iter().filter(inside).map(local));
         // Nothing parsed inside a comment can own a second, independent mark.
         let overlaps = |r: &Range<usize>| {
             comments
@@ -198,14 +199,8 @@ impl Projection {
                 !overlaps(&(p.outer.start..p.inner.start)) && !overlaps(&(p.inner.end..p.outer.end))
             })
             .collect();
-        let mut prefixes: Vec<_> = parsed
-            .prefixes
-            .into_iter()
-            .filter(inside)
-            .map(local)
-            .filter(|r| !overlaps(r))
-            .collect();
-        prefixes.sort_unstable_by_key(|r| r.start);
+        let prefixes = parsed.prefixes.into_iter().filter(inside).map(local);
+        let prefixes = joined(prefixes.filter(|r| !overlaps(r)));
         let mut marks: Vec<_> = prefixes
             .iter()
             .chain(&comments)
@@ -379,7 +374,7 @@ impl Projection {
         if self.text.get(replaced.clone()) == Some(added) {
             return (range.clone(), source[range.clone()].to_owned(), range.end);
         }
-        // A joined line loses its quote and heading marks.
+        // A joined line loses its quote and heading marks and its indent.
         let left = if added.is_empty() {
             &source[..range.start]
         } else {
@@ -387,12 +382,8 @@ impl Projection {
         };
         if source[range.clone()].ends_with('\n') && !left.is_empty() && !left.ends_with('\n') {
             let first = self.prefixes.partition_point(|p| p.start < range.end);
-            for prefix in &self.prefixes[first..] {
-                if prefix.start != range.end {
-                    break;
-                }
-                range.end = prefix.end;
-            }
+            let prefix = self.prefixes.get(first).filter(|p| p.start == range.end);
+            range.end = prefix.map_or(range.end, |prefix| prefix.end);
         }
         let mut before = Vec::new();
         let mut after = Vec::new();
@@ -579,7 +570,7 @@ impl Marks {
         let mut marks = Self::default();
         let mut comments = comments::Marks::of(words);
         let mut inlines: Vec<Pair> = Vec::new();
-        let mut quoted_to = 0;
+        let (mut quoted_to, mut items) = (0, 0_usize);
         let mut table = false;
         let events = parse(words);
         if seat.is_none() {
@@ -640,7 +631,25 @@ impl Marks {
                 *inner = inner.start.min(range.start)..range.end;
             }
             let raw = &words[range.clone()];
+            // The depth of an item is the indent of its lines, so the blanks before them are a mark.
+            let first = match event {
+                Event::Start(Tag::Paragraph | Tag::Heading { .. }) => Some(range.start),
+                Event::SoftBreak | Event::HardBreak => {
+                    let next = words.get(line_end(words, range.start) + 1..);
+                    next.map(|next| words.len() - next.trim_start_matches([' ', '\t', '>']).len())
+                }
+                _ => None,
+            };
+            if let Some(first) = first.filter(|_| items > 0) {
+                let line = line_start(words, first);
+                let other = words[line..first].trim_matches([' ', '\t', '>']);
+                if other.is_empty() {
+                    marks.prefixes.push(line..first);
+                }
+            }
             match event {
+                Event::Start(Tag::Item) => items += 1,
+                Event::End(TagEnd::Item) => items = items.saturating_sub(1),
                 Event::Start(Tag::Heading { .. }) => {
                     let lead = raw.len() - raw.trim_start_matches('#').len();
                     let rest = raw[lead..].trim_start_matches([' ', '\t']);
@@ -825,6 +834,10 @@ mod tests {
             ("> *one*\n> ~~two~~ and `three`", 0, "one\ntwo and three"),
             ("- one\n    - *two*", 12, "two"),
             ("****", 0, "****"),
+            ("- Ash\n  oak\n  - Elm", 2, "Ash\noak\n  - Elm"),
+            ("- Ash\n\n  > oak\n  > elm", 7, "oak\nelm"),
+            ("> - Ash\n>\n>   oak\n>   elm", 10, "oak\nelm"),
+            ("Ash\n  oak", 0, "Ash\n  oak"),
             ("```\n**raw**\n```", 0, "```\n**raw**\n```"),
             ("| A |\n|---|\n| **raw** |", 0, "| A |\n|---|\n| **raw** |"),
         ] {

@@ -71,7 +71,7 @@ pub(crate) fn card(
             _ => {}
         }
     }
-    let mut column = kit::v_flex().w_full().gap(XS);
+    let mut column = kit::v_flex().w(width).gap(XS);
     let mut room = height;
     let mut rows = rows.into_iter().peekable();
     while let Some((role, mut text, map)) = rows.next() {

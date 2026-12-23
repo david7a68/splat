@@ -253,7 +253,13 @@ impl NoteEditor {
     }
 
     pub(super) fn in_tile(mut self, measure: Pixels) -> Self {
-        (self.in_tile, self.prose_measure) = (true, measure);
+        self.in_tile = true;
+        self.measure(measure)
+    }
+
+    /// The width of the lines, for a place that gives them another one than a note has.
+    pub(crate) fn measure(mut self, measure: Pixels) -> Self {
+        self.prose_measure = measure;
         self
     }
 
@@ -307,6 +313,7 @@ impl NoteEditor {
             .ty(frame.ty)
             .line_height(line)
             .text_color(colors().text)
+            .when_some(frame.room, Styled::min_h)
             .child(textarea)
             .child(super::on_paint(move |_, window, cx| {
                 marks.update(cx, |state, cx| state.paint_spelling(window, cx));
@@ -368,8 +375,8 @@ impl NoteEditor {
         let selection = model.drawn_selection();
         let Range { mut start, end } = editor.window();
         let body = self.visual.previews.as_ref().map(|items| items.body_start);
-        let mut shown = frame.hole.iter().chain(&selection);
-        if let Some(body) = body.filter(|body| shown.all(|part| part.start >= *body)) {
+        let open = frame.hole.as_ref().map_or(usize::MAX, |open| open.start);
+        if let Some(body) = body.filter(|body| open >= *body) {
             start = start.max(body);
         }
         let view = if model.is_source() {
@@ -442,7 +449,7 @@ impl NoteEditor {
             .selections(selection)
             .prose_width(self.prose_measure)
             .wide_tables();
-        if let Some(line) = model.writing_line() {
+        if let Some(line) = frame.writing {
             reader = reader.writing(line);
         }
         if let Some(landing) = &self.landing {
@@ -702,9 +709,11 @@ impl RenderOnce for NoteEditor {
             NOTE_EDITOR
         };
         let frame = if in_page || fill {
-            let inset = if fill { frame_inset() } else { px(0.) };
+            // The mark stands in the inset.
+            let own = !self.marked_by_caller;
+            let inset = if fill && own { frame_inset() } else { px(0.) };
             let marked = (keys && at_rest) || drop;
-            page_frame(marked && !self.marked_by_caller, inset)
+            page_frame(marked && own, inset)
         } else {
             field::frame(keys || drop, line, false)
                 .px(frame_inset() - HAIRLINE_WIDTH)

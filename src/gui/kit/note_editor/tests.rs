@@ -350,6 +350,9 @@ fn keys_edit_the_markdown_and_undo_in_one_step() {
         ("- [x] Count‸", "shift-enter", "- [x] Count\n‸"),
         ("Pond\n- ‸fish", "enter", "Pond\n\n- \n- ‸fish"),
         ("- First\n\n  second‸", "enter", "- First\n\n  second\n- ‸"),
+        // The indent of an item's line is no words: it goes with its line break.
+        ("- First\n\n  ‸second", "backspace", "- First\n‸  second"),
+        ("- First\n  ‸second", "backspace", "- First‸second"),
         ("- ash\n\t+ birch‸", "enter", "- ash\n\t+ birch\n\t+ ‸"),
         ("- > ‸", "enter", "- ‸"),
         ("> a‸\n> b", "enter", "> a\n> ‸\n> b"),
@@ -1132,6 +1135,15 @@ fn the_pointer_places_selects_and_drags() {
     let task = bench.expect_bounds("Open task: Elm grove", "the task's box");
     bench.click_at(point(task.center().x, task.top() + px(3.)));
     bench.expect("## Road\n‸\n- [x] Elm grove");
+    // The rows keep their heights until the release, also the line that an edit left empty.
+    bench.set("## Road\nx‸\n- Elm grove\n- Oak grove");
+    bench.press("backspace");
+    let (elm, grove, oak) = (bench.of("Elm"), bench.of("grove"), bench.of("Oak"));
+    let (from, to, row) = (bench.at(elm), bench.at(grove), bench.at(oak));
+    bench.hold_and_move(from, to);
+    assert_eq!((bench.selection(), bench.at(oak)), (elm..grove, row));
+    bench.release(to);
+    assert_eq!(bench.selection(), elm..grove);
 }
 
 #[test]
@@ -1337,14 +1349,19 @@ fn a_block_opens_in_place() {
     let words = format!(
         "{run}plain\n\n- [ ] {run}task\n  1. {run}nested\n     - {run}deep\n\n> {run}quoted\n>\n> - {run}listed\n\n> [!warning] Ice\n> {run}warned\n\n```\n{run}typed\n```\n\n## Road\n\nEnd."
     );
+    let more = format!("- Ash\n\n  {run}\n  below\n\n> - Elm\n>\n>   {run}also\n\nEnd.");
+    let cases = [
+        "plain", "task", "nested", "deep", "quoted", "listed", "warned", "typed",
+    ]
+    .map(|word| (&words, word))
+    .into_iter()
+    .chain(["below", "also"].map(|word| (&more, word)));
     for view in ["Formatted", "Source"] {
         bench.press("ctrl-e");
         for width in [1100., 480.] {
             bench.size.set((width, 1060.));
-            bench.load(&words);
-            for word in [
-                "plain", "task", "nested", "deep", "quoted", "listed", "warned", "typed",
-            ] {
+            for (words, word) in cases.clone() {
+                bench.load(words);
                 let (at, end) = (bench.of(word) + 1, bench.of("End."));
                 bench.select(end..end, false);
                 let was = (bench.at(at), bench.at(end));
@@ -1360,6 +1377,27 @@ fn a_block_opens_in_place() {
                     "{word} moves, {view} at {width}: {moved:?}"
                 );
             }
+        }
+    }
+    bench.press("ctrl-e");
+    // Blocks that a selection opens together take the height that they have, new words too.
+    for marked in [
+        "## Road\n‸\nElm grove\n\nEnd.",
+        "### R‸oad\n\nElm grove\n\nEnd.",
+        "## R‸oad\nElm grove\n\nEnd.",
+        "A‸sh\n\n# Road\n\n| A | B |\n| - | - |\n| C | D |\n\nElm grove\n\nEnd.",
+    ] {
+        bench.set(marked);
+        let (grove, end) = (bench.of("grove"), bench.of("End."));
+        let (from, to, row) = (bench.selection().start, bench.at(grove), bench.at(end));
+        bench.click_at_with(to, Modifiers::shift());
+        assert_eq!(bench.selection(), from..grove);
+        let opened = bench.at(end);
+        bench.press("delete");
+        bench.press("ctrl-z");
+        assert_eq!(bench.selection(), from..grove);
+        for now in [opened, bench.at(end)] {
+            assert!((now.y - row.y).abs() <= px(1.), "{marked:?} moves the end");
         }
     }
 }
@@ -2001,11 +2039,10 @@ fn tables_by_the_mouse() {
         (Some((1, 1)), dawn)
     );
     // A drag out of the open cell, to its side, goes to the end of the cell.
+    let (from, end) = (bench.selection().start, bench.of(" | Bell"));
     let side = bench.cell_at("Bell") - point(px(0.), px(6.));
     bench.drag(gate, side);
-    let (from, end) = (bench.of("gate |"), bench.of(" | Bell"));
-    let held = bench.selection();
-    assert!(from < held.start && held.end == end, "{held:?}");
+    assert!(from < end && bench.selection() == (from..end));
     bench.click_at_count(gate, 1);
     bench.click_at_count(gate, 2);
     bench.press("ctrl-b");
