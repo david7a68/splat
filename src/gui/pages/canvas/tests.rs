@@ -9,6 +9,7 @@ use crate::gui::pages::sessions::tests::{
 use crate::gui::theme::{
     Density, FOCUS_WIDTH, HAIRLINE_WIDTH, S, SCROLL_BAR_WIDTH, Type, TypeFace, XS,
 };
+use crate::world::files::{Note, Rename};
 use gpui::{point, px};
 use serde_json::json;
 use splat::character::stable_id;
@@ -2667,9 +2668,32 @@ fn an_arrow_label_is_never_written_over_an_outside_change() {
             let kept = changed && leave != "reload";
             assert_eq!(shell.has_target("Resume label"), kept, "{leave}");
             if kept {
-                shell.click("Resume label");
-                shell.press("ctrl-a ctrl-c");
-                shell.expect_clipboard(&words, leave);
+                // A rename of the note writes each canvas, so it waits for the label, also for one
+                // that is empty now.
+                let waits = format!("{BOARD} has unsaved words. Save or discard them first.");
+                for left in [&*words, ""] {
+                    let refused = shell.update(|root, _, _| {
+                        let mut labels = root.pages.canvas.label_uses();
+                        assert_eq!(labels.next().unwrap().words, format!("Goes home?\n{left}"));
+                        drop(labels);
+                        crate::gui::pages::world::protect(root);
+                        let index = root.app.lookup.index().unwrap();
+                        let note = Note::of(&index, stable_id(MARA)).unwrap();
+                        let words = "Mara Vane".into();
+                        let files = &mut root.app.world_page.files;
+                        files.rename = Some(Rename { note, words });
+                        files.submit_rename(false);
+                        files.rename = None;
+                        files.error.take()
+                    });
+                    assert_eq!(refused.as_ref(), Some(&waits), "{left}");
+                    shell.click("Resume label");
+                    if !left.is_empty() {
+                        shell.press("ctrl-a ctrl-c");
+                        shell.expect_clipboard(left, leave);
+                        shell.press("backspace escape");
+                    }
+                }
                 shell.click("Cancel");
             }
             assert_eq!(read(&mut shell, BOARD), original);

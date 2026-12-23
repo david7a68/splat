@@ -99,6 +99,10 @@ impl Input {
 pub(crate) struct Match {
     pub block: usize,
     pub place: Place,
+    /// Where its first letter stands in the source (`Map::start`). It tells a match from the others in
+    /// its row.
+    pub start: usize,
+    /// The place to scroll to. The cells of a row share it.
     pub anchor: usize,
     /// The bytes a replace changes. None when the source does not hold the words as drawn.
     pub source: Option<Range<usize>>,
@@ -108,21 +112,16 @@ impl Match {
     pub(in crate::gui::kit) fn new(
         block: usize,
         place: Place,
-        anchor: usize,
+        start: usize,
         source: Option<Range<usize>>,
     ) -> Self {
         Self {
             block,
             place,
-            anchor,
+            start,
+            anchor: start,
             source,
         }
-    }
-
-    /// Cells on one row share an anchor. This tells their matches apart.
-    pub(crate) fn start(&self) -> usize {
-        let source = self.source.as_ref();
-        source.map_or(self.anchor, |source| source.start)
     }
 }
 
@@ -134,21 +133,33 @@ pub(crate) enum Place {
     Source(Range<usize>),
 }
 
-/// The matches in drawn words, as shown bytes. A phrase is found across an icon.
+/// The matches in drawn words, as shown bytes. A phrase is found across an icon (`added`) and
+/// across the hair spaces of capitals. A space that keeps a measure together is a space.
+pub(in crate::gui::kit) fn in_words(
+    text: &str,
+    added: &[Range<usize>],
+    query: &Needle,
+) -> Vec<Range<usize>> {
+    if added.is_empty() && !text.contains(['\u{a0}', '\u{200a}']) {
+        return query.matches(text, 0..text.len());
+    }
+    let (mut plain, mut places) = (String::with_capacity(text.len()), Vec::new());
+    for (at, letter) in text.char_indices() {
+        if letter == '\u{200a}' || added.iter().any(|added| added.contains(&at)) {
+            continue;
+        }
+        plain.push(if letter == '\u{a0}' { ' ' } else { letter });
+        places.resize(plain.len(), at..at + letter.len_utf8());
+    }
+    let found = query.matches(&plain, 0..plain.len()).into_iter();
+    found
+        .map(|found| places[found.start].start..places[found.end - 1].end)
+        .collect()
+}
+
 fn searched(words: &Words, query: &Needle) -> Vec<Range<usize>> {
     let added: Vec<_> = words.source.additions().collect();
-    let mut text = words.text.clone();
-    for added in added.iter().rev() {
-        text.replace_range(added.clone(), "");
-    }
-    let shown = |at| {
-        let before = |at, added: &Range<usize>| if added.start <= at { added.len() } else { 0 };
-        added.iter().fold(at, |at, added| at + before(at, added))
-    };
-    let found = query.matches(&text, 0..text.len()).into_iter();
-    found
-        .map(|found| shown(found.start)..shown(found.end - 1) + 1)
-        .collect()
+    in_words(&words.text, &added, query)
 }
 
 pub(super) fn exact_source(
@@ -196,11 +207,11 @@ pub(super) fn matches(shown: &Shown<'_>, within: Range<usize>, query: &Needle) -
         .filter(|hole| cell.is_none() && hole.start < within.end && within.start < hole.end);
     let covered = hole.clone().unwrap_or(0..0);
     let inside = |at: usize| within.start <= at && at < within.end.max(within.start + 1);
-    let count = |words: &str| query.matches(words, 0..words.len()).len();
+    let count = |words: &str| in_words(words, &[], query).len();
     let input_matches = |found: &mut Vec<Match>, block, hole: Range<usize>| {
         for (range, source) in shown.in_input(&hole, &within, query) {
-            let anchor = range.start;
-            found.push(Match::new(block, Place::Source(range), anchor, source));
+            let start = range.start;
+            found.push(Match::new(block, Place::Source(range), start, source));
         }
     };
     for (at, block) in shown.blocks.iter().enumerate() {
@@ -220,17 +231,17 @@ pub(super) fn matches(shown: &Shown<'_>, within: Range<usize>, query: &Needle) -
             Block::Paragraph(paragraph) => {
                 let words = &paragraph.words;
                 for bytes in searched(words, query) {
-                    let anchor = words.source.at(bytes.start, false).filter(|at| inside(*at));
-                    let Some(anchor) = anchor else { continue };
+                    let start = words.source.start(bytes.start).filter(|at| inside(*at));
+                    let Some(start) = start else { continue };
                     let source =
                         exact_source(&words.source, &words.text, bytes.clone(), shown.source);
-                    found.push(Match::new(at, Place::Words(bytes), anchor, source));
+                    found.push(Match::new(at, Place::Words(bytes), start, source));
                 }
                 continue;
             }
             Block::Table(table) => {
                 let rows = source.rows.iter().enumerate();
-                for (row, start) in rows.filter(|(_, at)| inside(**at)) {
+                for (row, anchor) in rows.filter(|(_, at)| inside(**at)) {
                     for position in 0..table.columns {
                         let place = Place::Cell { row, position };
                         let open = cell.is_some_and(|cell| {
@@ -245,11 +256,14 @@ pub(super) fn matches(shown: &Shown<'_>, within: Range<usize>, query: &Needle) -
                         let Some(cell) = table.cell(row, position) else {
                             continue;
                         };
-                        let text = &cell.words.text;
-                        for bytes in query.matches(text, 0..text.len()) {
-                            let source =
-                                exact_source(&cell.words.source, text, bytes, shown.source);
-                            found.push(Match::new(at, place.clone(), *start, source));
+                        let (text, map) = (&cell.words.text, &cell.words.source);
+                        for bytes in in_words(text, &[], query) {
+                            let start = map.start(bytes.start).unwrap_or(*anchor);
+                            let source = exact_source(map, text, bytes, shown.source);
+                            found.push(Match {
+                                anchor: *anchor,
+                                ..Match::new(at, place.clone(), start, source)
+                            });
                         }
                     }
                 }

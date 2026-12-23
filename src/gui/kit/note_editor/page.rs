@@ -1,0 +1,184 @@
+//! The place of the text on screen. What stands above it can scroll with it as one page: then the
+//! line that the DM types or reads keeps its place while something above it changes its height.
+use super::state::{NoteState, Reveal, Target, target};
+use crate::gui::theme::{Type, TypeFace as _};
+use gpui::{App, Bounds, Pixels, Window, point, px};
+
+#[derive(Default)]
+pub(super) struct Page {
+    /// Where the page starts, from the top of the view. The line that the DM types can hold it at
+    /// a place that the page cannot scroll to: past its top or its end it has empty room then.
+    place: Pixels,
+    /// Only now the page can have such room: the note has the keyboard, or the DM presses
+    /// something above the text or has its menu open. Nothing moves away under a press.
+    roomy: bool,
+    pressed: bool,
+    /// The scroll and the lowest place without room, as the last frame left them.
+    left: Pixels,
+    lowest: Pixels,
+    /// The place that this frame draws, and where the text starts from there.
+    drawn: Pixels,
+    start: Pixels,
+    /// Something above the text asks to be in view.
+    asked: bool,
+    held: Option<Held>,
+}
+
+impl Page {
+    /// The empty room between the part above and the text.
+    pub fn room(&self) -> Pixels {
+        self.place.max(px(0.))
+    }
+
+    pub fn text_top(&self) -> Pixels {
+        self.start + self.drawn
+    }
+
+    pub fn least_height(&self, view: Pixels) -> Pixels {
+        match self.roomy {
+            true => view - self.place.min(px(0.)),
+            false => view,
+        }
+    }
+}
+
+/// The line that the DM types or reads, as the last frame drew it, from the start of the page.
+struct Held {
+    of: Target,
+    start: Pixels,
+    line: Option<(usize, Pixels)>,
+    typed: bool,
+    /// The start of the text was above the view.
+    reads: bool,
+}
+
+impl NoteState {
+    /// Before a frame: the DM scrolls no farther than the page goes.
+    pub(super) fn page_scrolled(&mut self, window: &Window, cx: &App) {
+        let (keys, scroll) = (self.owns_keys(window, cx), self.scroll.offset().y);
+        let menu = crate::gui::kit::menu::any_open(window, cx);
+        if let Some(page) = &mut self.page {
+            let (lowest, highest) = (page.lowest.min(page.place), page.room());
+            page.place = (page.place + scroll - page.left).clamp(lowest, highest);
+            page.roomy = keys || menu || page.pressed;
+            if !page.roomy {
+                page.place = page.place.min(px(0.));
+            }
+        }
+    }
+
+    /// A press of something above the text starts or ends. `true`: it changed.
+    pub(super) fn page_pressed(&mut self, down: bool) -> bool {
+        let page = self.page.as_mut();
+        page.is_some_and(|page| std::mem::replace(&mut page.pressed, down) != down)
+    }
+
+    /// Before the text is placed: what stands above it.
+    pub(super) fn page_placed(&mut self, above: Bounds<Pixels>, window: &Window, cx: &App) {
+        let scroll = self.scroll.offset().y;
+        if let Some(page) = &mut self.page {
+            page.drawn = scroll + page.room();
+            page.start = above.bottom() - page.drawn;
+            page.asked = crate::gui::kit::focus::page_asks_in(above, window, cx);
+        }
+    }
+
+    /// How far a change above it moved the line of the last frame. With the top of the text in view
+    /// and the keyboard elsewhere there is no such line: the top of the page stays.
+    fn moved(&self, page: &Page, typing: bool, cx: &App) -> Pixels {
+        let line = page.held.as_ref();
+        let Some(held) = line.filter(|held| held.reads || typing && held.typed) else {
+            return px(0.);
+        };
+        // An edit or a move of the caret changes the line itself, so only the start counts.
+        let line = held.line.filter(|_| held.of == target(&self.model));
+        let line = line.and_then(|(at, y)| Some(self.top_of(at, cx)? - page.drawn - y));
+        let by = line.unwrap_or(page.start - held.start);
+        if by.abs() > px(0.5) { by } else { px(0.) }
+    }
+
+    /// The caret's line while the DM types, else the first line in view. `by`: how far the next
+    /// frame draws the text from here.
+    fn line_in_use(&self, typing: bool, by: Pixels, cx: &App) -> (Option<(usize, Pixels)>, bool) {
+        let column = self.scroll.bounds();
+        let caret = self.caret_line(cx).filter(|caret| {
+            typing && caret.bottom() + by > column.top() && caret.top() + by < column.bottom()
+        });
+        let caret = caret.and_then(|_| Some(self.model.selection()?.head.get()));
+        match caret {
+            Some(at) => (self.top_of(at, cx).map(|y| (at, y)), true),
+            None => {
+                let line = self.line_in_view(|line| line, cx);
+                (line.map(|(at, below)| (at, column.top() + below)), false)
+            }
+        }
+    }
+
+    /// After a paint, scrolls the column to the place that was asked for, or so that the line that
+    /// the DM types or reads stays where it is. `true`: draw again.
+    pub(super) fn after_paint(&mut self, smaller: bool, window: &Window, cx: &App) -> bool {
+        let typing = self.page.is_some() && self.owns_keys(window, cx) && !self.selecting();
+        // On a page the DM can look at the plan with the caret out of view.
+        let smaller = smaller && (self.page.is_none() || typing);
+        let reveal = self.reveal.take().or(smaller.then_some(Reveal::Nearest));
+        let (column, offset) = (self.scroll.bounds(), self.scroll.offset());
+        let page = self.page.as_ref();
+        let room = page.map_or(px(0.), Page::room);
+        let drawn = page.map_or(offset.y, |page| page.drawn);
+        let asked = page.is_some_and(|page| page.asked);
+        // One act shows one thing: the part above, before the note.
+        let reveal = reveal.filter(|_| !asked);
+        if self.refit {
+            self.reveal = reveal;
+        }
+        let scrolls_to = (room - self.scroll.max_offset().y).min(px(0.));
+        let (mut lowest, mut highest) = (scrolls_to, px(0.));
+        let mut place = offset.y + room;
+        match (reveal, page) {
+            // In this frame the page is at a place that the DM asked for.
+            _ if asked || place != drawn => {}
+            (Some(Reveal::Keep(at, top)), _) => {
+                place += (self.top_of(at, cx)).map_or(px(0.), |now| column.top() + top - now);
+            }
+            (_, Some(page)) => {
+                place = page.place - self.moved(page, typing, cx);
+                if page.roomy {
+                    (lowest, highest) = (lowest.min(place), highest.max(place));
+                }
+            }
+            _ => {}
+        }
+        let caret = self.caret_line(cx).filter(|_| !self.model.holding());
+        if let (Some(Reveal::Nearest), Some(caret)) = (reveal, caret) {
+            let (line, by) = (Type::Prose.line_px(), place - drawn);
+            let over = column.top() - (caret.top() - line + by);
+            let under = caret.bottom() + line + by - column.bottom();
+            place += if over > px(0.) {
+                over
+            } else {
+                -under.max(px(0.))
+            };
+        }
+        let place = place.clamp(lowest, highest);
+        // The layout rounds, so a rest of less than a pixel is no move.
+        let far = |a: Pixels, b: Pixels| (a - b).abs() >= px(1.);
+        let scroll = place.min(px(0.));
+        let moves = far(scroll, offset.y) || far(place.max(px(0.)), room);
+        if moves {
+            self.scroll.set_offset(point(offset.x, scroll));
+        }
+        let (line, typed) = self.line_in_use(typing, place - drawn, cx);
+        let (of, left) = (target(&self.model), self.scroll.offset().y);
+        if let Some(page) = &mut self.page {
+            (page.place, page.left, page.lowest) = (place, left, scrolls_to);
+            page.held = Some(Held {
+                of,
+                start: page.start,
+                line: line.map(|(at, y)| (at, y - drawn)),
+                typed,
+                reads: page.start + place < column.top(),
+            });
+        }
+        moves
+    }
+}

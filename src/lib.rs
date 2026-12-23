@@ -832,16 +832,15 @@ impl Splat {
         }
     }
 
-    fn sheet_preview(&self, ctx: &StateContext) -> Option<rolls::NumberPreview> {
-        let record = self.party.sheet(self.party.selected_sheet()?)?;
-        rolls::RollSource::sheet_preview(ctx, record)
+    fn selected_record(&self) -> Option<&character::EntitySnapshot> {
+        self.party.sheet(self.party.selected_sheet()?)
     }
 
     fn rail_roll(&self, ctx: &StateContext) -> Option<rolls::NumberPreview> {
         self.rail_preview.as_ref()?;
         self.number_preview()
             .cloned()
-            .or_else(|| self.sheet_preview(ctx))
+            .or_else(|| rolls::RollSource::sheet_preview(ctx, self.selected_record()?))
     }
 
     /// A participant's own numbers use the run's dice and Log. Other rolls are previews.
@@ -862,7 +861,10 @@ impl Splat {
                 run.roll_link(ask);
                 None
             }
-            None => rolls::preview(ctx, &ask).map(|result| (campaign, result)),
+            None => {
+                let selected = self.selected_record().map(|r| r.definition.splat_id);
+                rolls::preview(ctx, &ask, selected).map(|result| (campaign, result))
+            }
         };
     }
 

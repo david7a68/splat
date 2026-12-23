@@ -703,6 +703,7 @@ impl Run {
             let theirs = theirs.filter_map(super::Condition::reminder);
             reminders.extend(theirs.map(|words| format!("{}: {words}", other.shown_name())));
         }
+        reminders.splice(0..0, self.state.said.iter().cloned());
         if reminders.is_empty() {
             return None;
         }

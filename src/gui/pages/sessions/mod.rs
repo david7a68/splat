@@ -85,6 +85,7 @@ pub(crate) fn init(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
 pub(crate) enum SessionKey {
     List,
     Panel,
+    Events,
     Draft,
     Compare,
     Older,
@@ -101,6 +102,11 @@ const KEYS: &[kit::KeyRow<SessionKey>] = &[
         SessionKey::Panel,
         &[kit::Chord::CtrlShift("\\")],
         "Show or hide the left panel",
+    ),
+    kit::KeyRow::new(
+        SessionKey::Events,
+        &[kit::Chord::CtrlShift("e")],
+        "Show or hide the events above the note",
     ),
     kit::KeyRow::new(
         SessionKey::Draft,

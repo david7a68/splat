@@ -212,6 +212,19 @@ pub(crate) struct Parts {
     pub hover: String,
 }
 
+/// Where a member's other numbers come from, and from when they are.
+pub(super) fn sheet_source(party: &splat_party::party::Party, glance: &Glance) -> Vec<String> {
+    if glance.by_hand {
+        return vec!["Made by hand".to_owned()];
+    }
+    let age = party.sheet(&glance.id).map_or_else(
+        || "No successful read yet".to_owned(),
+        |record| format!("Sheet last read {}", splat_party::party::record_age(record)),
+    );
+    let fault = party.sheet_fault(&glance.id).map(str::to_owned);
+    fault.into_iter().chain([age]).collect()
+}
+
 pub(crate) fn parts(
     glance: &Glance,
     step: Step,
@@ -220,16 +233,7 @@ pub(crate) fn parts(
 ) -> Parts {
     let c = colors();
     let mut facts = glance.facts();
-    if glance.by_hand {
-        facts.push("Made by hand".to_owned());
-    } else {
-        let age = party.sheet(&glance.id).map_or_else(
-            || "No successful read yet".to_owned(),
-            |record| format!("Sheet last read {}", splat_party::party::record_age(record)),
-        );
-        facts.extend(party.sheet_fault(&glance.id).map(str::to_owned));
-        facts.push(age);
-    }
+    facts.extend(sheet_source(party, glance));
     let name = match step.names {
         Names::Initial => &glance.short_name,
         Names::First => &glance.first_name,

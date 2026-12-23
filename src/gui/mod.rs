@@ -1016,6 +1016,7 @@ impl Render for SplatRoot {
         #[cfg(test)]
         harness::drew_frame();
         self.app.begin_draw();
+        pages::party::begin_draw(self);
         kit::find::begin_frame(window, cx);
         pages::screen::begin_results(self);
         let c = colors();

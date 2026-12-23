@@ -5,12 +5,12 @@ use super::parse::Mode;
 use super::rows::{self, Row};
 use super::source::Placement;
 use super::{Draw, Marks};
-use crate::gui::kit::{refresh_next_frame, v_flex};
+use crate::gui::kit::{find, refresh_next_frame, reveal, v_flex};
 use crate::gui::theme::{S, Type, TypeFace, colors};
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Display, Element, ElementId, FlexDirection,
-    GlobalElementId, InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, Style,
-    Styled, Window, fill, point, px, relative, size,
+    GlobalElementId, InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, Point,
+    Style, Styled, Window, fill, point, px, relative, size,
 };
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -276,6 +276,8 @@ pub(super) struct PlacedRows {
     pub key: MeasureKey,
     pub selection: Vec<Range<usize>>,
     pub marks: Option<Marks>,
+    /// The document is a part of a line of labels, which has the matches.
+    pub line: Option<find::InLine>,
     pub jump: Option<Jump>,
     pub focused: Option<usize>,
     pub on_width: OnWidth,
@@ -359,6 +361,9 @@ impl PlacedRows {
         // The embed's own reader reveals a match inside it.
         let marks = self.marks.as_ref().filter(|marks| marks.reveal);
         built.extend(marks.and_then(|marks| layout.slot_at(rows, marks.inner?)));
+        if self.line.is_some() {
+            built.extend(0..layout.slots.len());
+        }
         if let Some(jump) = &self.jump
             && matches!(jump.want, Target::Excerpt(_))
         {
@@ -367,11 +372,33 @@ impl PlacedRows {
         built
     }
 
-    fn reveal(&self, top: Pixels, layout: &Layout, window: &mut Window, cx: &App) {
+    /// The boxes of the matches that are drawn, and if each is of the current one.
+    fn found(&self, clip: Bounds<Pixels>, cx: &App) -> Vec<(Bounds<Pixels>, bool)> {
+        let mut boxes = Vec::new();
+        if let Some((presses, marks)) = self.draw.presses.as_ref().zip(self.marks.as_ref()) {
+            let mut mark = |at, bounds| boxes.push((bounds, marks.current == Some(at)));
+            presses.tint_found(&marks.found, clip, &mut mark);
+            if let Some(input) = &self.draw.doc.find_input {
+                input.tint(&marks.found, clip, cx, mark);
+            }
+        }
+        boxes
+    }
+
+    fn reveal(&self, bounds: Bounds<Pixels>, layout: &Layout, window: &mut Window, cx: &mut App) {
+        let (left, top) = (bounds.left(), bounds.top());
         let doc = &self.draw.doc;
         let marks = self.marks.as_ref().filter(|marks| marks.reveal);
-        let found = marks.and_then(|marks| marks.found.get(marks.current?));
-        let Some((find, found)) = doc.find.as_ref().zip(found) else {
+        let Some(found) = marks.and_then(|marks| marks.found.get(marks.current?)) else {
+            return;
+        };
+        let whole = self.found(bounds, cx).into_iter();
+        let whole = whole.filter_map(|(part, current)| current.then_some(part));
+        let whole = whole.reduce(|all, part| all.union(&part));
+        if let Some(line) = &self.line {
+            return line.shows(whole, window, cx);
+        }
+        let Some(find) = doc.find.as_ref() else {
             return;
         };
         let at = found.anchor;
@@ -379,16 +406,27 @@ impl PlacedRows {
         let presses = self.draw.presses.as_ref();
         let words = || presses.and_then(|presses| Some(presses.point_at_source(at)?.y));
         let row = || Some(top + layout.top_of(&self.draw.rows, at)?);
-        let Some(top) = input.or_else(words).or_else(row) else {
+        let (placed, line) = (input.or_else(words), Type::Prose.line_px());
+        let Some(top) = placed.or_else(row) else {
             return;
         };
+        let start = Bounds::new(point(left, top), size(line, line));
         let Some(column) = &doc.column else {
-            return find.revealed();
+            reveal::ask(whole.unwrap_or(start), reveal::Align::Least, window, cx);
+            // A row that is not drawn yet knows only where it starts.
+            if whole.or(placed.map(|_| start)).is_some() {
+                find.revealed();
+            }
+            return;
         };
-        let (line, view, offset) = (Type::Prose.line_px(), column.bounds(), column.offset());
-        let to = offset.y - (top - view.top() - view.size.height / 3.0);
+        let (view, offset) = (column.bounds(), column.offset());
+        let whole = whole.unwrap_or(start);
+        // One line of room above the match and below it.
+        let above = view.size.height - whole.size.height - line;
+        let above = above.min(view.size.height / 3.0).max(line);
+        let to = offset.y - (whole.top() - view.top() - above);
         let to = to.clamp(-column.max_offset().y, px(0.0));
-        let in_view = top >= view.top() + line && top + line * 2.0 <= view.bottom();
+        let in_view = whole.top() >= view.top() + line && whole.bottom() + line <= view.bottom();
         if in_view || (to - offset.y).abs() <= px(0.5) {
             return find.revealed();
         }
@@ -469,7 +507,7 @@ impl Element for PlacedRows {
                 None => self.row(&self.draw.rows[row], window, cx),
             };
             children.push(space(top - at, window, cx));
-            let id = element.request_layout(window, cx);
+            let id = find::apart(window, cx, |window, cx| element.request_layout(window, cx));
             children.push(id);
             flow.push((slot, id, element));
             at = layout.end(slot);
@@ -567,12 +605,15 @@ impl Element for PlacedRows {
             element.prepaint_at(point(bounds.left(), top + place.top), window, cx);
             elements.push(element);
         }
+        if let Some(line) = &self.line {
+            self.marks = line.marks();
+        }
         if complete {
             if !placement.settled {
                 refresh_next_frame(window);
             }
             self.land(top, &layout, above, window, cx);
-            self.reveal(top, &layout, window, cx);
+            self.reveal(bounds, &layout, window, cx);
         }
         if let Some(presses) = &self.draw.presses {
             presses.place(placement);
@@ -593,22 +634,8 @@ impl Element for PlacedRows {
         let (doc, c) = (&self.draw.doc, colors());
         let presses = self.draw.presses.as_ref();
         self.draw.grounds.paint(window);
-        if let Some((presses, marks)) = presses.zip(self.marks.as_ref()) {
-            let clip = window.content_mask().bounds;
-            let mut mark = |at: usize, bounds: Bounds<Pixels>| {
-                let current = marks.current == Some(at);
-                #[cfg(test)]
-                super::FOUND.with_borrow_mut(|found| found.push((bounds, current)));
-                window.paint_quad(fill(
-                    bounds,
-                    if current { c.found_current } else { c.found },
-                ));
-            };
-            presses.tint_found(&marks.found, clip, &mut mark);
-            if let Some(input) = &doc.find_input {
-                input.tint(&marks.found, clip, cx, mark);
-            }
-        }
+        let found = self.found(window.content_mask().bounds, cx);
+        find::tint(found.into_iter(), window);
         if let Some((presses, bytes)) = presses.zip(doc.passage.as_ref()) {
             let clip = window.content_mask().bounds;
             let input = doc.find_input.as_ref();

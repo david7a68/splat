@@ -92,6 +92,21 @@ pub fn fold(words: &str) -> String {
     words.to_lowercase()
 }
 
+/// A part of some words, and the words that take its place.
+pub type Edit = (std::ops::Range<usize>, String);
+
+/// The words after `edits`, which are in order and do not overlap.
+pub fn with_edits(words: &str, edits: &[Edit]) -> String {
+    let mut after = String::with_capacity(words.len());
+    let mut copied = 0;
+    for (at, new) in edits {
+        after.push_str(&words[copied..at.start]);
+        after.push_str(new);
+        copied = at.end;
+    }
+    after + &words[copied..]
+}
+
 pub fn same_name(left: &str, right: &str) -> bool {
     if left.is_ascii() && right.is_ascii() {
         left.eq_ignore_ascii_case(right)

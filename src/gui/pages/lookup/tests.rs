@@ -913,3 +913,149 @@ fn an_npc_joins_after_a_refused_save() {
     assert_eq!(joined(&mut shell, "Bridge Warden"), [Some(19)]);
     assert_eq!(std::fs::read_to_string(&note).unwrap(), linked);
 }
+
+pub(crate) fn read(shell: &mut Shell, name: &str) {
+    let id = shell.read_app(|app| {
+        let index = app.lookup.index().unwrap();
+        let mut items = index.items.iter();
+        let item = items.find(|item| item.entry.name == name).expect(name);
+        item.entry.id
+    });
+    shell.update_app(|app| {
+        app.lookup.open_id(id);
+        app.lookup.focus_search = crate::lookup::SearchFocus::Reader;
+    });
+    shell.settle();
+    assert_eq!(shell.lookup_entry_name().as_deref(), Some(name));
+}
+
+/// An action prints the paragraph of its note: the links in it open what they name, and a numbered
+/// action keeps its number.
+#[test]
+fn an_action_keeps_the_links_and_the_number_of_its_note() {
+    let mut shell = Shell::sized("lookup-action-words", Seed::Campaign, 1200., 800.);
+    let wolf = uuid::Uuid::from_u128(0x1ce);
+    let actions = "## Actions\n\nBite. *Melee Attack Roll:* +4, reach 5 ft. *Hit:* 7 (2d4 + 2) Piercing damage. See [[./ice_wolf|the wolf]].\n\n1. **Frost Ray.** *Dexterity Saving Throw:* DC 13. *Failure:* 9 (2d8) Cold damage.\n";
+    let handler = uuid::Uuid::from_u128(0x1cf);
+    for (file, id, name, body) in [
+        ("Creatures/ice_wolf.md", wolf, "Ice Wolf", ""),
+        (
+            "Creatures/Wolf Handler.md",
+            handler,
+            "Wolf Handler",
+            actions,
+        ),
+    ] {
+        let fields = format!(
+            "splat_id: {id}\nsplat_kind: creature\nsplat_name: {name}\nsplat_creature: {{size: medium, type: beast}}\nsplat_stats: {{max_hp: {{value: 22}}, armor_class: {{value: 13}}}}\n"
+        );
+        let body = format!("\n# {name}\n\n{body}");
+        let note = splat::content::formats::fixture(file, &fields, &body).unwrap();
+        let path = shell.campaign().path.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        splat_campaign::file_batch::outside::write(&path, note.as_bytes()).unwrap();
+    }
+    shell.show_page(Page::Sessions);
+    shell.press("ctrl-k");
+    shell.reload_index(None);
+    read(&mut shell, "Wolf Handler");
+    shell.click("the wolf");
+    let shown = shell.read_app(|app| app.lookup.current_id());
+    assert_eq!(shown, Some(wolf), "the link opens the note that it names");
+    read(&mut shell, "Wolf Handler");
+    shell.expect_words("1. Frost Ray");
+}
+
+/// A reader prints the whole rule of each action, with the numbers as rolls. A party member is
+/// the sheet with its present HP, never the words of the copy.
+#[test]
+fn whole_rules_and_party_member_layout() {
+    // Words that only one rule of the dragon has.
+    const RULES: [&str; 5] = [
+        "reach 10 ft.",
+        "60-foot-long",
+        "within 120 feet",
+        "uses Spellcasting to cast Fear",
+        "half its Speed",
+    ];
+    // A rule or a row is whole when its last line is above the foot of the panel.
+    let whole = |shell: &mut Shell, at: Option<gpui::Bounds<gpui::Pixels>>| {
+        let end = shell.size().height - gpui::px(16.0);
+        at.is_some_and(|at| at.bottom() <= end)
+    };
+    let views = crate::gui::harness::layouts("lookup-rules", Seed::Campaign, |shell| {
+        shell.wait_until("the party's sheets", |root| {
+            root.app.party.sheet("9100005").is_some() && root.app.party.sheet("9100003").is_some()
+        });
+        shell.show_page(Page::Sessions);
+        shell.press("ctrl-k");
+        shell.expect_index();
+        read(shell, "Adult Black Dragon");
+        shell.capture_step("lookup-rules__01-many-actions");
+        let rules = RULES.iter().filter(|words| {
+            let rule = shell.unique_text(|text, _| text.contains(*words));
+            whole(shell, rule.map(|(_, at)| at))
+        });
+        let rules = rules.count();
+        read(shell, "Archmage");
+        shell.capture_step("lookup-rules__02-spellcaster");
+        let title = shell.unique_text(|words, _| words == "Archmage");
+        let title = title.expect("the title").1.size.height;
+        assert!(title < gpui::px(40.), "the title has one line: {title:?}");
+        read(shell, "Aboleth");
+        shell.press("ctrl-f");
+        shell.type_text("grappled");
+        assert!(
+            shell.has_text(|text| text.contains("the Grappled condition (escape DC 14)")),
+            "Find shows the attack that has the word"
+        );
+        shell.capture_step("lookup-rules__03-find-in-an-action");
+        shell.press("escape");
+        // A line of facts is one text for Find, and its whole match comes into view.
+        let lines = [
+            "Senses Darkvision 120 ft.; Passive Perception 20",
+            "Skills History +12, Perception +10",
+        ];
+        let lines = std::collections::BTreeSet::from(lines.map(str::to_owned));
+        let (find, scroll) = shell.update(|root, _, _| {
+            let id = root.app.lookup.current_id().expect("an open entry");
+            let jump = &mut root.pages.lookup.jump;
+            (jump.find.clone(), jump.scroll(id))
+        });
+        let end = gpui::point(gpui::px(0.), -scroll.max_offset().y);
+        for from in [gpui::Point::default(), end] {
+            scroll.set_offset(from);
+            let lost = shell.not_found(&find, &scroll, &lines);
+            assert_eq!(lost, Vec::<String>::new(), "from {from:?}");
+            shell.expect_words("1 of 1");
+        }
+        shell.capture_step("lookup-rules__05-find-a-line-of-facts");
+        shell.press("escape");
+
+        read(shell, "Kestrel Dunmoor");
+        shell.expect_words("HP from the sheet · Sheet last read 3 h ago");
+        shell.expect_words("Sheet: Poisoned");
+        assert!(
+            !shell.has_text(|text| text.starts_with("HP:") || text == "HIT POINTS"),
+            "the copy's words stay out"
+        );
+        shell.capture_step("lookup-rules__04-hero");
+        let skills = (0..18).filter(|at| {
+            let row = shell.bounds(&format!("lookup-skill-row-{at}"));
+            whole(shell, row)
+        });
+        (rules, skills.count())
+    });
+    for (which, small, large) in [
+        ("height at 960", &views.minimum, &views.narrow),
+        ("height at 1920", &views.desktop, &views.tall),
+        ("width at 1080", &views.narrow, &views.desktop),
+        ("width at 2160", &views.tall, &views.full_4k),
+    ] {
+        let more = small.0 <= large.0 && small.1 <= large.1;
+        assert!(more, "{which}: {small:?} then {large:?}");
+    }
+    assert!(views.desktop.0 < views.tall.0, "height shows more rules");
+    assert!(views.narrow.1 < views.desktop.1, "width shows more skills");
+    assert_eq!((views.tall, views.full_4k), ((5, 18), (5, 18)));
+}

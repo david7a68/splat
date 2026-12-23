@@ -215,9 +215,9 @@ pub(super) fn tab_actions(
     if tile.tabs.len() > 1 {
         if compact
             && let Kind::Entry(pin) = &kind
-            && let Some(open) = entries::open_in_lookup(root, key, pin, cx)
+            && let Some((words, open)) = entries::open_out(root, key, pin, cx)
         {
-            menu = menu.item(kit::MenuItem::new("Open in Lookup").on_click(open));
+            menu = menu.item(kit::MenuItem::new(words).on_click(open));
         }
         menu = move_items(menu, key, tile, false, cx);
     }
