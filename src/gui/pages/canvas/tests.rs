@@ -1718,6 +1718,15 @@ fn back_and_forward_follow_the_cards() {
             assert_eq!(selected(shell).as_deref(), Some(id), "{why} in {page}");
         };
         shell.click("Paid? · Bridge toll");
+        use gpui::NavigationDirection::{Back, Forward};
+        for (title, way, id) in [
+            ("Card Bridge toll", Back, "mara"),
+            ("Card Mara Venn", Forward, "toll"),
+        ] {
+            let at = shell.expect_unclipped(title).center();
+            shell.button_at(at, gpui::MouseButton::Navigate(way), Default::default());
+            expect(&mut shell, id, "mouse side button over the card");
+        }
         shell.press("alt-left");
         expect(&mut shell, "mara", "Back");
         shell.press("alt-right");

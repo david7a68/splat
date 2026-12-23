@@ -83,17 +83,22 @@ pub(super) fn keyboard(root: &mut SplatRoot, window: &mut Window, cx: &mut Conte
 
 actions!(window_history, [Back, Forward]);
 
-/// The keys, and the mouse's side buttons. Over Lookup both are Lookup's own.
-pub(super) fn listeners(surface: Surface, cx: &mut Context<SplatRoot>) -> Surface {
-    let press = |step| {
-        cx.listener(move |root, _: &gpui::MouseDownEvent, window, cx| {
-            navigate(root, step, None, window, cx);
-        })
+/// On bubble, after Lookup has had the chance to take its own step.
+pub(super) fn side_button(
+    root: &mut SplatRoot,
+    way: &NavigationDirection,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    let step = match way {
+        NavigationDirection::Back => Step::Back,
+        NavigationDirection::Forward => Step::Forward,
     };
-    let (back, forward) = (press(Step::Back), press(Step::Forward));
+    navigate(root, step, None, window, cx);
+}
+
+pub(super) fn listeners(surface: Surface, cx: &mut Context<SplatRoot>) -> Surface {
     surface
-        .on_mouse_down(MouseButton::Navigate(NavigationDirection::Back), back)
-        .on_mouse_down(MouseButton::Navigate(NavigationDirection::Forward), forward)
         .on_action(cx.listener(|root, _: &Back, window, cx| {
             navigate(root, Step::Back, None, window, cx);
         }))
