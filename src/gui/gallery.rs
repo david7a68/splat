@@ -542,6 +542,7 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                 .child(kit::body_text(
                     "“Ash Exposure” in the Ashen Marches package has unsaved changes.",
                 ))
+                .lead(kit::Button::quiet("g-compare", "Compare").on_click(close("Compare")))
                 .action(
                     kit::Button::destructive("g-discard", "Close and lose changes")
                         .on_click(close("Discard")),

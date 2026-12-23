@@ -484,11 +484,15 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
         |root: &mut SplatRoot| &mut root.pages.encounters.list.keys,
         |root: &mut SplatRoot, at, _, cx| {
             let column = root.pages.encounters.list.column.as_ref();
-            let action = column.and_then(|column| column.row(at)?.enter.clone());
-            if let Some(action) = action {
+            let Some(row) = column.and_then(|column| column.row(at)) else {
+                return false;
+            };
+            // A fight that cannot resume has no action, and is still the row that Delete takes.
+            if let Some(action) = row.enter.clone() {
                 run(root, action);
                 cx.notify();
             }
+            true
         },
     )
     .rows(

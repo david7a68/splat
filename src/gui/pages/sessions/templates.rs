@@ -70,10 +70,9 @@ fn list(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         rows.len(),
         |root: &mut SplatRoot| &mut root.pages.sessions.template_keys,
         move |root: &mut SplatRoot, row, _, cx| {
-            if let Some((name, _)) = shown.get(row) {
-                root.app.sessions.gv_choose_template(name);
-                cx.notify();
-            }
+            cx.notify();
+            let name = shown.get(row).map(|(name, _)| name);
+            name.is_some_and(|name| root.app.sessions.gv_choose_template(name))
         },
     )
     .start_at(chosen.clone())

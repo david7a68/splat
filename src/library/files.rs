@@ -84,18 +84,25 @@ splat_stats: {initiative: {value: 0}, speed: {value: 30, unit: ft}, strength: {v
     format!("---\n{yaml}---\n\n# {name}\n\n{table}{body}")
 }
 
+/// The folder of a new note of a kind. A kind that the DM cannot choose for one can have none.
 pub fn kind_folder(kind: &str) -> &'static str {
-    match kind {
-        "creature" => "Creatures",
-        "spell" => "Spells",
-        "item" => "Items",
-        "effect" => "Effects",
-        _ => "Rules",
+    match Section::for_kind(kind) {
+        Section::Creatures => "Creatures",
+        Section::Spells => "Spells",
+        Section::Items => "Items",
+        Section::Rules if kind == "effect" => "Effects",
+        Section::Rules | Section::Glossary => "Rules",
+        _ => "",
     }
 }
 
-/// The folders under `root`, and the folder where new notes of the kind go.
-pub fn folder_choices(root: &Path, kind: Option<&str>) -> Vec<String> {
+/// The folder of a copy: the one where a new note of its kind goes.
+pub fn copy_folder(entry: &Entry) -> &'static str {
+    kind_folder(presentation::category(entry))
+}
+
+/// The folders under `root`, and the usual one of the new note.
+pub fn folder_choices(root: &Path, usual: &str) -> Vec<String> {
     fn visit(root: &Path, path: &Path, folders: &mut BTreeSet<String>) {
         for entry in fs::read_dir(path).into_iter().flatten().flatten() {
             let folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
@@ -107,11 +114,8 @@ pub fn folder_choices(root: &Path, kind: Option<&str>) -> Vec<String> {
             }
         }
     }
-    let mut folders: BTreeSet<_> = kind
-        .map(kind_folder)
-        .map(str::to_owned)
-        .into_iter()
-        .collect();
+    let usual = Some(usual).filter(|usual| !usual.is_empty());
+    let mut folders: BTreeSet<_> = usual.map(str::to_owned).into_iter().collect();
     visit(root, root, &mut folders);
     folders.into_iter().collect()
 }
