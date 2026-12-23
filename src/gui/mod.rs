@@ -639,6 +639,10 @@ impl SplatRoot {
         if edits {
             return false;
         }
+        if pages::party::escape_spell(self, window, cx) {
+            cx.notify();
+            return true;
+        }
         let run = self
             .app
             .encounters

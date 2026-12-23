@@ -991,8 +991,32 @@ fn a_linked_player_plays_from_the_sheet() {
     });
     shell.capture("run-sync-states__05-correct-sync-editor__1200x1600");
 
-    // The sheet rolls into the run's Log, by mouse and by key.
+    // The death saves are the fight's. At 0 HP they show once, above the sheet.
     shell.click("Close Correct");
+    on_run(&mut shell, |run| {
+        let sheet = std::sync::Arc::make_mut(run.sheet.as_mut().unwrap());
+        sheet.initial.death_saves = splat::character::DeathSaves {
+            successes: 2,
+            failures: 2,
+        };
+    });
+    let saves = |shell: &mut Shell| {
+        let words = shell.visible_words();
+        let words = words.map(|words| words.replace('\u{a0}', " "));
+        Vec::from_iter(words.filter(|words| words.starts_with("Death saves")))
+    };
+    assert_eq!(saves(&mut shell), [""; 0], "the fight has none marked");
+    play(&mut shell, Command::DeathSaves(row, 1, 2));
+    let marked = "Death saves: Successes 1 · Failures 2";
+    assert_eq!(saves(&mut shell), [marked]);
+    let max = Some(row_max(&mut shell));
+    play(&mut shell, Command::Health(row, Some(0), max));
+    assert_eq!(saves(&mut shell), ["Death saves"]);
+    shell.expect_unclipped("Increase Successes");
+    play(&mut shell, Command::Health(row, Some(before - 1), max));
+    assert_eq!(saves(&mut shell), [""; 0], "HP above 0 ends them");
+
+    // The sheet rolls into the run's Log, by mouse and by key.
     let check = shell.read_run(|run| run.sheet.as_ref().unwrap().stat("strength_modifier"));
     let lines = shell.read_run(Run::log_len);
     shell.click(&format!(

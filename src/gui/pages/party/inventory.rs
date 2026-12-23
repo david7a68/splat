@@ -13,6 +13,9 @@ use splat_party::party_sync::Reader;
 pub(super) const WARNING: &str =
     "This changes the party inventory on D&D Beyond. You cannot undo it in Splat.";
 
+/// The key context of the pane.
+pub(super) const PANE: &str = "PartyInventory";
+
 #[derive(Default)]
 pub(crate) struct State {
     /// On screen: true in the place of the sheet, false beside it.
@@ -208,6 +211,7 @@ pub(super) fn pane(
             .no_menus();
     }
     let mut pane = kit::v_flex()
+        .key_context(PANE)
         .size_full()
         .max_w(LIST_MEASURE)
         .gap(S)

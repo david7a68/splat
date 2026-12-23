@@ -382,7 +382,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Action handler | `on_act(cx, change)`, `clicked(cx, change)`, `on_edit(cx, change)`, `on_window_act(cx, act)` | Use `on_act` for Enter or Escape, `clicked` for a button and `on_edit` for a value. Each requests a frame. Use `on_window_act` to move focus or handle a key that can do nothing. Its handler calls `cx.notify()` when needed |
 | Results (`acts`) | `acts(id, &scope, acts, cx, world, store)`, `acts::guarded(…, Guard { blocked, allow })` | The lines of an `Acts` store. `guarded` also blocks each Undo, or leaves out some objects. See [Messages and results](#messages-and-results) |
 | Save row (`acts`) | `SaveBar::new(id, label, &Save).key(bool).local_draft().on_save(f).on_discard(f).on_cancel(f)` | The state, Discard or Cancel, and Save. See [The save row](#the-save-row) |
-| Text (`text`) | `text(Type, Hsla, words)`, `body_text(words)`, `secondary_text(words)`, `text::one_line(Type, Hsla, words)`, `text::lines(Type, Hsla, words, n)`, `text::path_line(Type, Hsla, path)`, `text::as_written(Type, Hsla, words)`, `text::with_strong(words, ranges)`, `marked(Type, Hsla, words, terms)`, `icon(glyph, Type, Hsla)`, `rule()`, `gap(px)` | `lines` cuts the last line with `…`. `path_line` cuts a path at its start. `as_written` keeps the DM's own words out of capitals. `marked` shows the search terms |
+| Text (`text`) | `text(Type, Hsla, words)`, `body_text(words)`, `secondary_text(words)`, `text::one_line(Type, Hsla, words)`, `text::lines(Type, Hsla, words, n)`, `text::path_line(Type, Hsla, path)`, `text::as_written(Type, Hsla, words)`, `text::with_strong(words, ranges)`, `text::run_in(name, note, words)`, `text::parted(Type, Hsla, words, parts)`, `marked(Type, Hsla, words, terms)`, `icon(glyph, Type, Hsla)`, `rule()`, `gap(px)` | `lines` cuts the last line with `…`. `path_line` cuts a path at its start. `as_written` keeps the DM's own words out of capitals. `run_in` starts a text with its strong name, as a book prints a trait. `parted` gives parts of a line their own look. `marked` shows the search terms |
 | Headings (`text`) | `group_heading(title, count, first)`, `text::group_label(words, count)`, `label(words, count)`, `heading(Type, title, first)`, `ruled_heading(title, first)`, `text::stat_heading(title)` | Use `group_heading` for a group, `group_label` on an existing line and `label` for compact captions and column headings in tracked capitals. `heading` takes the rank: `Section`, `Heading` for a panel or `Display` for an object’s name |
 | Measure (`measure`) | `measure::width(window, Type, words)`, `exact_width(window, Type, words)`, `icon_width(window, Type, glyph)`, `digit_width(window, Type)` | The widest line before wrapping |
 | Button (`button`) | `Button::{primary, secondary, quiet, destructive}(id, label)`, `Button::row_add(id)`, `Button::primary_when(bool, id, label)`, `Button::history(id, step, name)`, then `.icon(glyph)`, `.icon_after(glyph)`, `.name(words)`, `.hint(words)`, `.blocked(Option<reason>)`, `.selected(bool)`, `.copied(bool)`, `.key(words)`, `.key_when(words, shown)`, `.reserve_label(words)`, `.fit()`, `.compact()`, `.in_line()`, `.full_width()`, `.density(Density)`, `.focus_handle(&FocusHandle)`, `.on_click(f)` | One enabled primary per window. A dialog reserves it for its commit. Otherwise it is the first primary that the page draws. Other candidates use a secondary border. A primary's key matches the colour of its words. With `focus_handle` a button shows its focus ring whenever it has the keyboard, even when a click opened its dialog. A test finds it by its words, its `.name`, or `id:<id>` (`button::element_name`) |
@@ -399,7 +399,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Editor handle | `EditorHandle::new(placeholder, window, cx)`, `.words(cx)`, `.show_words(words, window, cx)`, `.caret(cx)`, `.set_caret(byte, cx)`, `.selection(cx)`, `.select(range, cx)`, `.focus(window, cx)`, `.bounds_at(byte, cx)` | An editor state that the page keeps, to read and place the caret and to write at it. `show_words` keeps the field's Undo history. `bounds_at` places a layer at a character |
 | Number (`stepper`) | `Stepper::new(id, name, value, range)`, then `.on_enter_or_leave(f)` or `.review(rejected, f)`; `.well(px).step(n).change().signed().beside().blocked(Option<reason>).on_escape(f)`; `stepper::well_for(window, digits)`, `stepper::digits(n)` | A change from the page replaces a valid number. The DM has `Decrease <name>`, a well to type in, `Increase <name>`. See [Editable numbers](#editable-numbers) |
 | Checkbox (`checkbox`) | `Checkbox::new(id, label, checked).mixed(bool).name(words).hint(words).blocked(..).focus_handle(&FocusHandle).on_click(f)`, `Switch::new(id, label, on).blocked(..).on_click(f)` | Yes/no settings. `mixed` draws a dash and reports a mixed state. Words that wrap stay inside the press target. A line that cannot be chosen shows its words alone, muted, in `Small`, with no box |
-| Tabs (`tabs`) | `Segmented::new(id, options, chosen).small().width(px).on_select(\|&usize, window, cx\|)`, `tabs::scope(element, row_id)`, `scope_with(element, "Context", row_id)` | Page tabs and small exclusive choices: words with an underline, no pill and no fill. Each segment is as wide as its words in their widest state (`Strong`), and its words start `S` from its left edge, so nothing moves when the choice changes. Tab stops once, on the chosen segment. There, Left and Right choose the segment before or after and wrap. Ctrl+Tab and Ctrl+Shift+Tab step the row of the innermost tabs scope on the keyboard's path: give the narrowest element that holds the row and its page the scope. A small exclusive choice gets no scope, because it heads nothing |
+| Tabs (`tabs`) | `Segmented::new(id, options, chosen).small().width(px).on_select(\|&usize, window, cx\|)`, `tabs::scope(element, row_id)`, `scope_with(element, "Context", row_id)` | Page tabs and small exclusive choices: words with an underline, no pill and no fill. Each segment is as wide as its words in their widest state (`Strong`), and its words start `S` from its left edge, so nothing moves when the choice changes. Tab stops once, on the chosen segment. When the segment with the keyboard goes, the chosen one takes the keyboard. There, Left and Right choose the segment before or after and wrap. Ctrl+Tab and Ctrl+Shift+Tab step the row of the innermost tabs scope on the keyboard's path: give the narrowest element that holds the row and its page the scope. A small exclusive choice gets no scope, because it heads nothing |
 | Menu (`menu`) | `MenuButton::new(id, Button)`, `::icon(id, IconButton)`, `::more(menu_id, trigger_id, subject)`, `::link(id, Link)`, `::status(id, StatusLink)`, then `.heading(words).item(MenuItem).items_when_open(f).match_width().in_field(TextField).undo_in(scope)`; `MenuItem::new(label)` or `::keyed(id, label)`, then `.icon(..).checked(bool).detail(words).key(words).rule_before().heading_before(words).blocked(Option<reason>).destructive().removal().on_click(f)` | `MenuItem::detail` is one muted `Small` line under the words that says what the choice is, read as part of its name; a blocked reason takes its place. `removal` puts the item last. `items_when_open` makes items from data only while the menu is open. `match_width` makes the menu at least as wide as its button. See [Menus, drop-downs and choices](#menus-drop-downs-and-choices) |
 | Popover (`menu`) | `MenuButton::popover(id, Button, content)`, `MenuButton::details(id, StatusLink, make)` | Content in a raised layer under a button or a status. As it opens, its first Tab stop takes the keyboard, unless its content takes it. Down and Up move between its Tab stops and wrap; with no other stop, they scroll it by a line. Page Up, Page Down, Home and End scroll it. A text field and a key list keep their own keys. Escape closes it and gives the keyboard back to its button |
 | Drop-down (`menu`) | `Dropdown::new(id, name, words, chosen)` or `Dropdown::keyed(id, name, rows, chosen)`, then `.placeholder(..).blocked(Option<reason>).blocked_choice(key, reason).group_at(n).command(MenuItem).trigger_label(key, label).one_line().small().width(px).density(..).focus(bool).on_select(\|&key, window, cx\|)` | Choose one value from a list that stays small (kinds, sides, a campaign's settings). Use fixed words as keys only for fixed app choices. For data, supply (key, words) pairs: the value, the keyboard and the press follow the key. Give equal package and campaign names distinct folder labels. A list that grows with the campaign uses `Picker`. The design lint counts each `Dropdown` whose choices come from data (`dropdown-from-data`): a new one is a reviewed raise that says what its list grows with. `small()` is only for the rail's campaign switcher |
@@ -416,9 +416,9 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Message (`message`) | `Message::new(Tone::{Info, Success, Warning, Error}, words).small().whole(id, words).detail(element).action(control).after(element).dismiss(control)`; for a changed file `.copy_draft(id, draft).draft_choices(keep, discard, DraftRisk, choose)` | `whole`: the words are a fitted form; the whole words are its name and hover. The kit aligns the first quiet action with the text when it wraps and keeps `L` after the words when it fits. `after` is for the reason an action is blocked. See [Messages and results](#messages-and-results) |
 | Status (`status`) | `Status::new(glyph, word, color).icon_color(c)`, `status(&Status)`, `searching()`, `status_link(id, Status).hint(..).on_click(f)` | Icon, word and colour; a status link's word is underlined. See [Status, HP and facts](#status-hp-and-facts) |
 | HP (`hp`) | `hp::readout(hp, max)`, `hp::readout_in_slot(hp, max, slot)`, `hp::bar(hp, max, temp, width)`, `hp::word(hp, max)`, `hp::temp(temp)`, `hp::hp_color(HpState)`, `hp::current_color(HpState)`, `hp::current_type(hp, max)`, `hp::emphasize(HpState)` | `readout_in_slot` takes the measured width of the maximum. The run uses the same `emphasize` rule at its own scale. Colour is never the only sign |
-| Fact (`fact`) | `fact::fact_line(label, values)`, `fact::secondary_line(label, values)`, `fact::secondary_summary(words)`, `fact::score_line(label, number, width)`, `fact::words(label, values)` | `Label: a · b` on its own line (no line ends at a dot). In a compact summary, keep the first word of each value with its label and each quantity with its unit |
+| Fact (`fact`) | `fact::fact_line(label, values)`, `fact::secondary_line(label, values)`, `fact::secondary_summary(words)`, `fact::words(label, values)` | `Label: a · b` with a muted label, on its own line (no line ends at a dot). In a compact summary, keep the first word of each value with its label and each quantity with its unit |
 | Portrait (`portrait`) | `portrait(Option<&Path>, name, size)` | A round picture, or the name's initial on a quiet disc |
-| Action tile (`action_tile`) | `action_tile::tile(id, Roll, Option<&FindHandle>)` for a reader, `action_tile::spell(id, view, SpellHost::{Sheet(open), Reader(find)}, toggle, rolls, track)`, `spell_heading(name, level)`, `spell_reader(id, heading, words)` | A spell shows its name on up to two lines, then compact facts, with no icon, and its card until the description opens. A press on the name or facts reads it. Each effect has its own `Roll` or `Preview roll` row. Both targets take Tab, Enter and Space. The open tile has the selected fill and the mark at its left. Give `spell_reader` a maximum height so only the text scrolls. Reserve the accent edge and stronger name for an armed action or roll preview |
+| Action tile (`action_tile`) | `action_tile::tile(id, Roll, Option<&FindHandle>)` for a reader, `action_tile::spell(id, view, SpellHost::{Sheet(open), Reader(find)}, toggle, rolls, track)`, `spell_heading(name, level)`, `spell_reader(heading, words)`, `Tile::take_keyboard(bool)` | A spell shows its name on up to two lines, then compact facts, with no icon, and its card until the description opens. A press on the name or facts reads it. Each effect has its own `Roll` or `Preview roll` row. Both targets take Tab, Enter and Space. The open tile has the selected fill and the mark at its left. On a sheet, put `spell_reader` directly below the tiles that opened it. `take_keyboard` gives a tile the keyboard when its text closes. Reserve the accent edge and stronger name for an armed action or roll preview |
 | Roll number (`roll_link`) | `RollNumber::new(id, words, Type, RollLink, RollSource).row(label, detail, column).roller(Option<row>)`, `roll_link::button(button, ask, inspired)` | A number that rolls. It keeps its underline and the reader’s Tab stop. Enter, Space or a click rolls it through the same request as a Markdown dice link. Right-click or Shift+F10 chooses the d20 mode on a tile, a number, an inline dice link or a compact attack. With `roller` it rolls for that run row, else it previews |
 | Spell (`spell`) | `spell::parts(id, spell, mark)` for a reader, `spell::compact(id, spell, above, fight)` for a card, combat panel or character sheet, `spell::facts(spell, mark)` for the facts alone | The same labelled facts go above the description. Below them, `compact` puts school, components and classes on a muted line. In a fight, components stay with the casting facts, and school and classes come after the rules. Label the printed level of an upcast spell just above its description. Apply creature exceptions to the cast and keep the printed spell intact. Keep the imported description and casting facts for a character’s own spell. When only the sheet attack gives its range, use it on the card and in both open sheet views |
 | Rows (`list`) | `Row::new(id, name).height(px).grows().steady().selected(bool).unsaved(bool).bind(&keys, at, view).object(..).drags(..).on_click(f).child(..)`, `two_line_row(id, title, detail, selected)`, `list::two_lines(title, detail)`, `list::title(words, selected, terms)`, `list::detail(words, line)`; `selected_look(element)`, `selected_mark()`, `unsaved_mark(id)` | List rows with hover, selection and focus. `grows` makes `height` a minimum, for words that wrap. `steady` draws the focus ring inside the edge. `list::detail` draws the sign of a fault before its words |
@@ -3381,20 +3381,24 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 
 ### Members
 
-- One horizontal ribbon under the header holds the members: portrait, name, class and level, HP with its bar and
-  state, temporary HP, AC, PP, Ins and DC. The conditions of the fight and of the sheet, `Guest`, `By hand` or a
-  sync state take the place of the class when they apply; hover and the accessible name give all of them. Use
-  `—` for a missing number.
+- One horizontal ribbon under the header holds the members: portrait, name, class and level (`Fighter 6`), HP
+  with its bar and state, temporary HP, AC, PP, Ins and DC. `Guest`, `By hand`, a sync state and the conditions that
+  hold now follow the class; hover and the accessible name give them in full, with the sheet's conditions during a
+  fight. Use `—` for a missing number.
 - The ribbon has one keyboard stop. Left and Right move, Home and End reach the ends, and Enter opens the member
   (`Keys::strip`). Scrolling alone keeps the open sheet. A choice from the picker, the party bar or the DM
   screen brings the card into view.
-- **Find member** searches name, class and conditions.
-- HP comes from the open fight first, then from the session's fights or its long rest, then from the sheet. Name
-  the source when it is not the sheet. Sync edits the sheet's own value.
+- **Find member** searches name, class and conditions. It shows only when the page can hide a member: the ribbon
+  has more cards than fit, or the page is below 720 px.
+- HP comes from the open fight first, then from the session's fights or its long rest, then from the sheet. The
+  header's state names the source of most members once, when it is not the sheets. A card names a source only
+  when that member's differs (`Glance::mark_sources`). Sync edits the sheet's own value.
+- The row menu of a linked member has `Copy sheet details`: what the import made of the sheet, for a report. The
+  page shows none of it.
 - The header has the `Combat sync` switch, one button for the next step to the sheets, `New character` and the
   state. The button is `Connect D&D Beyond`, `Open Link and folder` or `Refresh party`; the last waits with the
-  retry time after a failure. The state gives the connection and `Last read …` in a fixed width, so a background
-  read moves no control.
+  retry time after a failure. The state gives the connection, `Last read …` and the HP source in a fixed width, so
+  a background read moves no control.
 - An empty party says `No characters yet` and offers `New character`, then the step to the sheets. Splat opens
   the last character of each campaign again on this computer.
 - Below 720 px the open sheet, form or inventory takes the ribbon's place, with `Party` as the way back.
@@ -3405,24 +3409,39 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 ### The sheet
 
 - A sheet's labelled fact has one form, `Label: value`, with ` · ` between values. `kit::fact::fact_line` draws
-  it and keeps each dot with the word after it. `kit::fact::score_line` puts a short label beside one number.
-  The `fact-by-hand` lint finds local copies.
+  it with a muted label and keeps each dot with the word after it. The `fact-by-hand` lint finds local copies.
 - The checks stay at the left in their own scroll: six rows of abilities with score, check and save, then the
-  defenses, senses, resources and training, with the skills in one list beside them. A check, save or skill is a
-  `RollNumber`. Mark proficiency, expertise, half proficiency, advantage and disadvantage, with their full words
-  for the keyboard and hover.
-- The tabs at the right are **Stat block**, **Equipment**, **Features**, **Background** and **Sync**. Keep a
-  text filter above the scroll on all but Background and Sync.
-- **Stat block** has Actions, Spellcasting and Traits, side by side when both columns fit, then Technical
-  details, closed. Name each group in a gold heading. An attack is one `kit::action_tile`; an attack that
-  belongs to a spell shows with the spell. Group the spells by level beside their slot marks, filled for what is
-  left. Cantrips come first and spells without a level last.
+  facts, with the skills in one list beside them. A check, save or skill is a `RollNumber`. Mark proficiency,
+  expertise, half proficiency, advantage and disadvantage, with their full words for the keyboard and hover.
+- The facts start with the three passive scores, then initiative, speed, proficiency bonus and inspiration, then
+  **Resources left**, the defenses and senses, and the languages and training. Short facts stand in one line that
+  wraps. Death saves show at 0 HP or while one is marked, from the place that supplies the HP: the open fight or
+  the sheet.
+- **Resources left** counts what is left, never what is spent, with the spell slots first: up to six marks,
+  filled for what is left, and the number (`3/4`). Say `not read from the sheet` when a class gives spells of a
+  level and the sheet gives no slots.
+- The tabs at the right are **Stat block**, **Equipment**, **Background** and **Sync**. Keep a text filter above
+  the scroll on Stat block and Equipment.
+- **Stat block** has Actions, Spellcasting and Traits. It fills up to four columns of at least 360 px
+  (`stat_block::columns`). From two columns Equipment stands beside them, and from four Background too; a page
+  that stands there has no tab. A filter moves no column.
+- Name each group in a gold heading. An attack is one `kit::action_tile`; an attack that belongs to a spell shows
+  with the spell. An action or a trait is its text after its name (`text::run_in`). Leave out an action when
+  the trait of its name says its words, as one run of whole words (`plain_words`). A text over 420 characters
+  shows its start with `More`; a search shows it whole. Group the spells by level beside their slots. Cantrips
+  come first and spells without a level last.
 - A spell tile shows range, casting time, concentration and the other limits that the sheet gives. A press opens
-  the spell's text below the scroll, one for each character, with `Read in Lookup` when the library has the
-  spell. Show the sheet's own words and numbers; Splat works out no upcasting. Only an attack that the sheet
-  gives can roll.
-- The filter searches actions, spells and traits with their facts and text. **Filters** puts `Prepared`,
-  `Ritual` or `Concentration` before the words in the field, so one Clear ends both. A change of tab clears it.
+  the spell's text directly below the tiles of its level, one for each character, with `Read in Lookup` when the
+  library has the spell. Escape closes it and gives the tile the keyboard. Show the sheet's own words and
+  numbers; Splat works out no upcasting. Only an attack that the sheet gives can roll.
+- The filter searches the groups on the page with their facts and text. On a sheet with spells, **Filters**
+  chooses `Prepared`, `Ritual`, `Concentration` or another state of a spell. The words `Ritual: fire` do the same
+  from the field.
+- A sheet has one search field. Its words, its keyboard and the chosen filter stay when the tab or the width
+  changes; its hint names what the shown part finds. Typing chooses the page that shows. `All spells` ends the
+  filter, and so does a sheet with no spells (`sheet::offered`).
+- The search and the rule for an action compare `plain_words`: no capitals, a line break as a space, and no
+  punctuation or bracket around a word. A number, its sign and dice stay whole.
 - The latest roll takes the class line's place and has its dice in hover. It moves nothing.
 - The run shows the same pages in its panel (`page_body`), with the row's live values and its own rolls. See
   [Header and selected participant](#header-and-selected-participant).

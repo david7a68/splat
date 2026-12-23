@@ -146,7 +146,7 @@ are established. A placeholder spell name never becomes a free or verified cast.
 D&D Beyond stays the source of truth for an imported character. The check compares a
 sheet with what the SRD rules give for its classes, levels and choices. It reports
 differences and changes nothing. It reads the provider cache and the published sheet,
-so it adds no saved fields. It appears in Party under **Technical details**, and this
+so it adds no saved fields. **Copy sheet details** in a member's row menu gives it, and this
 command runs it on a cache folder without writing. It fails on a difference or a choice the
 rules do not allow. An unset choice is reported, but it is an incomplete sheet, not a failure:
 
