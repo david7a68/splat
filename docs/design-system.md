@@ -924,7 +924,6 @@ A later edit in the same paragraph, row or property stops the step. Keep each en
 heading, each list row with its children and each property with all its lines. If the place is
 unclear, leave the note alone and say why.
 Use `file_act::put_back` to prepare the text. Check every file before writing the batch.
-For a whole file, `FileAct::swap` checks its current bytes or absence in each direction.
 
 **Ctrl+Z** takes back the latest action across all pages. **Ctrl+Shift+Z** restores the last step
 taken back, in its original place. Only a new action ends Redo. For a hidden change, press once
