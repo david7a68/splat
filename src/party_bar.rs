@@ -185,7 +185,7 @@ pub struct Step {
 }
 
 /// From the fullest bar down: the stats go one by one to AC, then the portraits, AC, the whole
-/// names, and the word of the HP state. HP always stays.
+/// names, and the words of the HP state and of temporary HP. HP always stays.
 pub fn steps(most: usize) -> Vec<Step> {
     let step = |shown, portrait, names, state_word| Step {
         shown,
@@ -210,6 +210,7 @@ pub struct Measured {
     pub initial: Option<f32>,
     pub hp: f32,
     pub temp: Option<f32>,
+    pub short_temp: Option<f32>,
     pub full_word: Option<f32>,
     pub icon_word: Option<f32>,
     pub stats: Vec<f32>,
@@ -219,6 +220,11 @@ pub struct Measured {
 }
 
 impl Measured {
+    /// The temporary HP says `+5 temp` while the HP state has its word, else `+5`.
+    pub fn temp(&self, word: bool) -> Option<f32> {
+        if word { self.temp } else { self.short_temp }
+    }
+
     pub fn width(&self, step: Step) -> f32 {
         let name = match step.names {
             Names::First => self.first,
@@ -235,7 +241,7 @@ impl Measured {
             + after(design::XS, step.portrait.then_some(PORTRAIT))
             + after(design::S, name)
             + self.hp
-            + after(design::XS, self.temp)
+            + after(design::XS, self.temp(step.state_word))
             + after(design::S, word)
             + stats.map(|width| design::S + width).sum::<f32>()
     }
@@ -298,7 +304,6 @@ mod tests {
             first: Some(60.0),
             initial: Some(14.0),
             hp: 40.0,
-            temp: None,
             full_word: bloodied.then_some(50.0),
             icon_word: bloodied.then_some(12.0),
             // AC, PP, Ins, DC.

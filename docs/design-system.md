@@ -136,7 +136,7 @@ and `src/design/tokens.rs` tests the contrast pairs (text 4.5:1; large text and 
 | Destructive | `destructive` | The verb of the act that loses something |
 | Recording | `recording` | `Recording` with its time and a record icon, in the rail on every page |
 | Turn | `turn.current turn.next` | The word `Turn` and a bar; the word `Next` |
-| HP | `hp.healthy damaged bloodied zero temp unknown track` | Damaged HP uses the text colour and a part-filled bar; other numbers are tinted by state, with a bar under them, `Bloodied`, a neutral mark with `0 HP` (a skull would be a verdict, and death is the DM's ruling), `+5` with a shield and a strip above the bar, `?` |
+| HP | `hp.healthy damaged bloodied zero temp unknown track` | Damaged HP uses the text colour and a part-filled bar; other numbers are tinted by state, with a bar under them, `Bloodied`, a neutral mark with `0 HP` (a skull would be a verdict, and death is the DM's ruling), `+5 temp` and a strip above the bar (a shield is AC), `?` |
 | Participant | `participant.absent concentrating condition changed` | `Absent`, `Conc`, each condition by name, a neutral muted pencil and `Changed` |
 | Side | `side.party enemies other` | The side name, with a square, a diamond or a circle. No red and green |
 | Sync | `sync.off first_read matching pending conflict read_only error` | Icon and word in every case |
@@ -389,7 +389,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Action handler | `on_act(cx, change)`, `clicked(cx, change)`, `on_edit(cx, change)`, `on_window_act(cx, act)` | Use `on_act` for Enter or Escape, `clicked` for a button and `on_edit` for a value. Each requests a frame. Use `on_window_act` to move focus or handle a key that can do nothing. Its handler calls `cx.notify()` when needed |
 | Results (`acts`) | `acts(id, acts, cx, world, store)`, `acts::guarded(…, Guard { blocked, allow })` | The lines of an `Acts` store. `guarded` also blocks each Undo, or leaves out some objects. See [Messages and results](#messages-and-results) |
 | Save row (`acts`) | `SaveBar::new(id, label, &Save).key(bool).local_draft().on_save(f).on_discard(f).on_cancel(f)` | The state, Discard or Cancel, and Save. See [The save row](#the-save-row) |
-| Text (`text`) | `text(Type, Hsla, words)`, `body_text(words)`, `secondary_text(words)`, `text::one_line(Type, Hsla, words)`, `text::lines(Type, Hsla, words, n)`, `text::path_line(Type, Hsla, path)`, `text::as_written(Type, Hsla, words)`, `text::with_strong(words, ranges)`, `text::run_in(name, note, words)`, `text::parted(Type, Hsla, words, parts)`, `marked(Type, Hsla, words, terms)`, `icon(glyph, Type, Hsla)`, `rule()`, `gap(px)` | `lines` cuts the last line with `…`. `path_line` cuts a path at its start. `as_written` keeps the DM's own words out of capitals. `run_in` starts a text with its strong name, as a book prints a trait. `parted` gives parts of a line their own look. `marked` shows the search terms |
+| Text (`text`) | `text(Type, Hsla, words)`, `body_text(words)`, `secondary_text(words)`, `text::one_line(Type, Hsla, words)`, `text::lines(Type, Hsla, words, n)`, `text::path_line(Type, Hsla, path)`, `text::with_strong(words, ranges)`, `text::run_in(name, note, words)`, `text::parted(Type, Hsla, words, parts)`, `marked(Type, Hsla, words, terms)`, `icon(glyph, Type, Hsla)`, `rule()`, `gap(px)` | `lines` cuts the last line with `…`. `path_line` cuts a path at its start. `run_in` starts a text with its strong name, as a book prints a trait. `parted` gives parts of a line their own look. `marked` shows the search terms |
 | Headings (`text`) | `group_heading(title, count, first)`, `text::group_label(words, count)`, `label(words, count)`, `heading(Type, title, first)`, `ruled_heading(title, first)`, `text::stat_heading(title)` | Use `group_heading` for a group, `group_label` on an existing line and `label` for compact captions and column headings in tracked capitals. `heading` takes the rank: `Section`, `Heading` for a panel or `Display` for an object’s name |
 | Measure (`measure`) | `measure::width(window, Type, words)`, `exact_width(window, Type, words)`, `icon_width(window, Type, glyph)`, `digit_width(window, Type)` | The widest line before wrapping |
 | Button (`button`) | `Button::{primary, secondary, quiet, destructive}(id, label)`, `Button::value(id, words)`, `Button::row_add(id)`, `Button::primary_when(bool, id, label)`, `Button::history(id, step, name)`, then `.icon(glyph)`, `.icon_after(glyph)`, `.name(words)`, `.hint(words)`, `.blocked(Option<reason>)`, `.selected(bool)`, `.copied(bool)`, `.key(words)`, `.key_when(words, shown)`, `.reserve_label(words)`, `.fit()`, `.compact()`, `.small()`, `.in_line()`, `.full_width()`, `.density(Density)`, `.focus_handle(&FocusHandle)`, `.on_click(f)` | One enabled primary per window. A dialog reserves it for its commit. Otherwise it is the first primary that the page draws. Other candidates use a secondary border. A primary's key matches the colour of its words. With `focus_handle` a button shows its focus ring whenever it has the keyboard, even when a click opened its dialog. A test finds it by its words, its `.name`, or `id:<id>` (`button::element_name`) |
@@ -422,7 +422,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Dialog (`dialog`) | `Dialog::new(id, title).child(..).action(button).wide(px).review_height(px).initial_focus(&handle).on_save(f).on_escape(f).present(window, cx)` | Use for modal tasks only. The safe choice comes first and takes keyboard focus. Put the commit next. The kit leaves `L` before a destructive action, last. The title and actions stay visible while long content scrolls. Keep platform dialogs native. Tab and Shift+Tab stay inside it. A menu opened in it draws above it |
 | Message (`message`) | `Message::new(Tone::{Info, Success, Warning, Error}, words).small().whole(id, words).detail(element).action(control).after(element).dismiss(control)`; for a changed file `.copy_draft(id, draft).draft_choices(keep, discard, DraftRisk, choose)` | `whole`: the words are a fitted form; the whole words are its name and hover. The kit aligns the first quiet action with the text when it wraps and keeps `L` after the words when it fits. `after` is for the reason an action is blocked. See [Messages and results](#messages-and-results) |
 | Status (`status`) | `Status::new(glyph, word, color).icon_color(c)`, `status(&Status)`, `searching()`, `status_link(id, Status).hint(..).on_click(f)` | Icon, word and colour; a status link's word is underlined. See [Status, HP and facts](#status-hp-and-facts) |
-| HP (`hp`) | `hp::readout(hp, max)`, `hp::readout_in_slot(hp, max, slot)`, `hp::bar(hp, max, temp, width)`, `hp::word(hp, max)`, `hp::temp(temp)`, `hp::hp_color(HpState)`, `hp::current_color(HpState)`, `hp::current_type(hp, max)`, `hp::emphasize(HpState)` | `readout_in_slot` takes the measured width of the maximum. The run uses the same `emphasize` rule at its own scale. Colour is never the only sign |
+| HP (`hp`) | `hp::readout(hp, max)`, `hp::readout_in_slot(hp, max, slot)`, `hp::bar(hp, max, temp, width)`, `hp::word(hp, max)`, `hp::temp(temp, whole)`, `hp::hp_color(HpState)`, `hp::current_color(HpState)`, `hp::current_type(hp, max)`, `hp::emphasize(HpState)` | `readout_in_slot` takes the measured width of the maximum. The run uses the same `emphasize` rule at its own scale. Colour is never the only sign |
 | Fact (`fact`) | `fact::fact_line(label, values)`, `fact::secondary_line(label, values)`, `fact::secondary_summary(words)`, `fact::words(label, values)` | `Label: a · b` with a muted label, on its own line (no line ends at a dot). In a compact summary, keep the first word of each value with its label and each quantity with its unit |
 | Portrait (`portrait`) | `portrait(Option<&Path>, name, size)` | A round picture, or the name's initial on a quiet disc |
 | Action tile (`action_tile`) | `action_tile::tile(id, Roll, Option<&FindHandle>)` for a reader, `action_tile::spell(id, view, SpellHost::{Sheet(open), Reader(find)}, toggle, rolls, track)`, `spell_heading(name, level)`, `spell_reader(heading, words)`, `Tile::take_keyboard(bool)` | A spell shows its name on up to two lines, then compact facts, with no icon, and its card until the description opens. A press on the name or facts reads it. Each effect has its own `Roll` or `Preview roll` row. Both targets take Tab, Enter and Space. The open tile has the selected fill and the mark at its left. On a sheet, put `spell_reader` directly below the tiles that opened it. `take_keyboard` gives a tile the keyboard when its text closes. Reserve the accent edge and stronger name for an armed action or roll preview |
@@ -2284,7 +2284,7 @@ resume an existing fight or save and start a new one. `Start another fight` alwa
 Before any write, check the draft for Save, the roster and run folder for a new fight, or the exact
 saved file for Resume. A second file
 with the same fight ID blocks Resume. Use the draft’s roster even from History, a plan or a tile.
-The plan and DM screen mark a draft with `Draft` and show its name, roster and difficulty. A paused
+The plan and DM screen mark a draft with `Draft` and show its name, difficulty and roster. A paused
 fight keeps its own state. The selected draft says why a start is blocked. Resume opens the editor for repairs.
 A draft of a group keeps only a
 reference to its unedited encounter. If the file is missing, keep the draft until the file returns.
@@ -2473,9 +2473,9 @@ is armed the column says `HIT` and gives the chance to hit.
   hover.
 - A star, a blue fill and a bar at the edge mark the current turn, and a chevron the next one. The selection has
   its own mark and fill. The row that the keyboard is on has a ring when it is not the selected row.
-- Show current and maximum HP above a thin bar, with temporary HP as a shield, its own number and its own part
-  of the bar. HP is bold on the current row and when it is damaged. The card uses the same display
-  (`roster::life`).
+- Show current and maximum HP above a thin bar, with temporary HP as `+5 temp` and its own part
+  of the bar. In a narrow row `temp` goes before the last change is cut. HP is bold on the current row and
+  when it is damaged. The card uses the same display (`roster::life`).
 - With several targets, the check or `½` takes the place of the side and portrait. Else a selected row has its
   menu button there. The actor of an armed action shows the action's icon.
 - When the roster does not fit it scrolls apart from the card. Build only the rows near the view. Each turn
@@ -3137,7 +3137,7 @@ its bar, temporary HP, HP state, and then AC, passive Perception, Insight and sp
 (`party_bar::steps`).
 
 All members show the same parts. When they do not fit, the parts go in this order: DC, Insight and Perception
-one by one, the portraits, AC, then the whole first names (`Bra.`), then the word of the HP state. HP and
+one by one, the portraits, AC, then the whole first names (`Bra.`), then the words of the HP state and of the temporary HP (`+5`). HP and
 temporary HP always stay. No member is cut off: `N more` opens a menu of the others with their HP. Two members
 with one first name get as much of the surname as tells them apart.
 
@@ -3241,8 +3241,8 @@ While a form on the Session page has unsaved fields, the panel waits and says wh
 ## The DM screen
 
 The DM screen shows **tiles** on a **grid**. It is a ledger's spread, not a dashboard.
-A tile has no card, no fill and no radius in play: a `Label` title over a hairline, and its content on the page
-surface. Room and hairlines separate tiles.
+A tile has no card, no fill and no radius in play: a `Group` title over a hairline, and its content on the page
+surface. A kind, a heading and an entry have one title style. Room and hairlines separate tiles.
 
 The grid stands in each state of play, and no tile moves when play starts. The **play bar** over it names the
 one session that every tile reads:
@@ -3388,8 +3388,7 @@ write names its target and changes the newest valid layout; a target that is gon
 
 - **Title line.** One `Read` row over a hairline: the title or the tabs, the tile's actions as icon buttons,
   then its status. A shortened title has its whole words in hover and in its accessible name. The tile with the
-  keyboard has its title in the text colour and a 2 px accent rule in place of the hairline. Nothing changes
-  size.
+  keyboard has a 2 px accent rule in place of the hairline. Nothing changes size.
 - **Body.** A `kit::Pane` whose body scrolls beside the scroll bar's lane, with a hairline at its foot while
   more is below.
 - **Prose.** Current section, Section and pinned entries share `kit::TileProse` (`TileProse::new` to read,
@@ -3444,7 +3443,7 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   local time of receipt. Lead with the reported total in a column beside the name; the accent marks the newest.
   Mark a private roll **Private** and drop a second copy of one message. A lost connection and a reconnection
   are rows of their own.
-- The unread count takes the place of the die beside the **Rolls** tab, and seeing the newest row clears it.
+- The unread count stands beside the **Rolls** tab, and seeing the newest row clears it.
   While the DM reads older rolls the list stays still.
 - One line shows the latest roll: in the run strip or header during a fight, else in the grid's band. A press on
   it, the die beside the account in the rail or Alt+R opens the list near that control. A new roll never opens a
@@ -3525,9 +3524,11 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 ### Tile tabs
 
 - One tab gives the tile its title. Several share the title line, and a long name shortens before a short one.
+  The count of new rolls has its place beside **Rolls** at all times while all names fit.
   The active tab has the accent underline and the strip's one Tab stop; Left and Right switch from there, and
   Ctrl+Tab and Ctrl+Shift+Tab anywhere in the tile. `N more` lists every tab when some are hidden.
-- **Add tab** offers each kind and **Entry**. When the tile is too small, give the least span the kind needs.
+- **Add tab** offers **Entry** and **Section** first, then each kind, and last the kinds that the grid has. When
+  the tile is too small, give the least span the kind needs.
   Play shows the layout controls while the pointer or the keyboard is in the tile and keeps their space.
 - The active tab's menu has `Move left`, `Move right` and `Remove tab`, each with Undo. Removing a tab shows its
   neighbour. A tile without tabs says `No tabs.` with `Add tab`.
@@ -3555,11 +3556,11 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - When the first names fit, the rows are a table: each part starts at one x in every row. In a narrower tile a
   player takes two or three lines, with the name above the HP.
 - Enter or a press opens the sheet in Party. The end of the title gives the HP source and its age, with the
-  whole status in hover.
+  whole status in hover. In a narrow tile this line stands under the title and starts where the title starts.
 - **Rests.** A player's row has a short and a long rest while the pointer or keyboard is on it, and the row's
-  menu always has them with the party's. The tile's foot holds the party's rests, named by where they go:
-  `Rest party` for the sheets, else `Rest party in Splat only`, `Rest in Splat` or `Local rest`, the longest
-  that fits.
+  menu always has them with the party's. **Short rest** and **Long rest** for the party stand under the
+  last player, and the hint says who rests and `Splat only` when no sheet takes it. In a small tile the players
+  come first: the source goes before a player does, and so do the two buttons.
 - Without a connection or a linked player, a party rest goes on the Timeline of the session in play at once,
   with Undo. A long rest gives everyone full HP at the start of the next fight. A short rest spends no Hit Dice.
 - A rest that goes to D&D Beyond asks first, in the DM screen's footer: name the rest, count the sheets, name
@@ -3575,7 +3576,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 ### Encounter tile
 
 - **Fights and groups** lists what is still to come of the plan of the session in play, in the plan's order: the
-  name, then the second line of its **Events** row. It changes no selection on the Session page.
+  name, then the second line of its **Events** row, with the difficulty before the creatures. A long second line
+  takes two lines while every row has the room. The row changes no selection on the Session page.
 - A fight's button is the plan's action: `Start fight`, `Resume fight`, `Continue fight` for the last fight that
   may still go on, or the strip's return action. A group's is `Edit group`, or `Add to fight now` during a
   fight, which stays here and gives a result with Undo. A refusal shows in the footer.

@@ -252,8 +252,8 @@ fn a_write_keeps_what_this_splat_does_not_know() {
     let is_unknown = |tab: &Tab| matches!(tab.kind, Kind::Unknown { .. });
     assert!(!shown.iter().any(is_unknown) && kept.iter().all(is_unknown));
     let titles: Vec<_> = tile.tabs.iter().map(|tab| tab.kind.title()).collect();
-    assert_eq!(titles[3], Title::Words("Trips".into()));
-    assert_eq!(titles[7], Title::Kind("Dice tray".into()));
+    assert_eq!(titles[3], "Trips");
+    assert_eq!(titles[7], "Dice tray");
     let summary = |at: usize| tile.tabs[at].kind.summary().unwrap();
     assert_eq!(summary(2), "This session · NPCs");
     assert_eq!(summary(3), "Gate · Trips");

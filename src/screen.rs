@@ -9,9 +9,7 @@ mod store;
 mod tests;
 
 pub use file::{STARTER_ROWS, Screen};
-pub use kind::{
-    ENTRY, ENTRY_LEAST, Kind, QUICK_FULL, QUICK_MOST, Section, Spec, Target, Title, Why,
-};
+pub use kind::{ENTRY, ENTRY_LEAST, Kind, QUICK_FULL, QUICK_MOST, Section, Spec, Target, Why};
 pub use pins::{Found, Pin, resolve, resolve_at};
 use serde_json::{Map, Value};
 pub use settings::{Kept, RowHeight};
@@ -145,11 +143,11 @@ impl Tile {
         })
     }
 
-    pub fn title(&self) -> Title {
+    pub fn title(&self) -> String {
         match &self.tabs[..] {
-            [] => Title::Kind(Self::EMPTY_TITLE.to_owned()),
+            [] => Self::EMPTY_TITLE.to_owned(),
             [_, _, ..] if self.tabs.iter().all(|t| matches!(t.kind, Kind::Entry(_))) => {
-                Title::Kind("Entries".to_owned())
+                "Entries".to_owned()
             }
             [first, ..] => first.kind.title(),
         }
@@ -220,6 +218,13 @@ impl Grid {
 
     pub fn has_lookup(&self) -> bool {
         self.tiles.iter().any(Tile::has_lookup)
+    }
+
+    /// Whether a tab of the kind of `kind` is on this grid, with any settings.
+    pub fn has(&self, kind: &Kind) -> bool {
+        let kind = std::mem::discriminant(kind);
+        let mut tabs = self.tiles.iter().flat_map(|tile| &tile.tabs);
+        tabs.any(|tab| std::mem::discriminant(&tab.kind) == kind)
     }
 
     fn clash(&self, at: usize) -> Option<Clash> {

@@ -3,7 +3,7 @@ use super::settings::{self, Field, SettingsKind};
 use super::{acts_on, on_grid, taken, tiles::entries};
 use crate::gui::theme::{self, Density, MIN_TARGET, S, Type, UNDERLINE_WIDTH, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::screen::{ENTRY, ENTRY_LEAST, Kind, New, Span, Tab, TabKey, Tile, TileKey};
+use crate::screen::{ENTRY, ENTRY_LEAST, Grid, Kind, New, Span, Tab, TabKey, Tile, TileKey};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, ScrollHandle, Window, div,
     prelude::*, px,
@@ -12,6 +12,8 @@ use kit::WithTooltip as _;
 use std::{cell::Cell, rc::Rc};
 
 const TAB_MOST: Pixels = px(160.0);
+/// The place of the count of new rolls.
+const MARK: Pixels = px(crate::design::ICON_SLOT + crate::design::XS);
 
 #[derive(Default)]
 pub(crate) struct State {
@@ -221,7 +223,7 @@ pub(super) fn tab_actions(
 pub(super) fn add_menu(
     key: &TileKey,
     tile: &Tile,
-    has_lookup: bool,
+    grid: &Grid,
     arranging: bool,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -232,7 +234,7 @@ pub(super) fn add_menu(
         kit::MenuButton::icon(menu_id, kit::IconButton::new(add, icons::ADD, "Add tab"))
     };
     let dest = Destination::Tile(key.clone(), arranging);
-    catalog(menu, dest, Some(tile), has_lookup, cx).into_any_element()
+    catalog(menu, dest, Some(tile), grid, cx).into_any_element()
 }
 
 #[derive(Clone)]
@@ -245,43 +247,50 @@ pub(super) fn catalog(
     mut menu: kit::MenuButton,
     dest: Destination,
     tile: Option<&Tile>,
-    has_lookup: bool,
+    grid: &Grid,
     cx: &mut Context<SplatRoot>,
 ) -> kit::MenuButton {
-    let (grid, arranging) = match &dest {
-        Destination::Tile(key, arranging) => (key.grid.clone(), *arranging),
-        Destination::NewTile(grid) => (grid.clone(), true),
-    };
-    for kind in super::arrange::addable() {
+    let arranging = !matches!(dest, Destination::Tile(_, false));
+    let small = tile.and_then(|tile| too_small(tile, ENTRY_LEAST));
+    let to = dest.clone();
+    let find = on_grid(cx, &grid.id, arranging, move |root, window, cx| match &to {
+        Destination::Tile(key, false) => entries::open_search(root, key, cx),
+        dest => super::grid_search::open(root, dest.clone(), window, cx),
+    });
+    let item = kit::MenuItem::new(ENTRY.title).detail(ENTRY.about);
+    menu = menu.item(item.blocked(small).on_click(find));
+    let mut kinds = super::arrange::addable();
+    // A second Party shows the same numbers. A second Section shows other words.
+    kinds.sort_by_key(|kind| !matches!(kind, Kind::Section(_)) && grid.has(kind));
+    for kind in kinds {
         let spec = kind.spec();
         let blocked = match &dest {
-            _ if kind != Kind::Lookup || !has_lookup => {
+            _ if kind != Kind::Lookup || !grid.has_lookup() => {
                 tile.and_then(|tile| too_small(tile, spec.least))
             }
             Destination::Tile(..) => Some("This grid has the Lookup tab.".to_owned()),
             Destination::NewTile(_) => Some("This grid has the Lookup tile.".to_owned()),
         };
         let dest = dest.clone();
-        let act = on_grid(cx, &grid, arranging, move |root, window, cx| match &dest {
-            Destination::NewTile(grid) => {
-                super::arrange::add(root, grid, Some(kind.clone()), window, cx);
-            }
-            Destination::Tile(key, _) if matches!(kind, Kind::Section(_)) => {
-                let field = Field::AddSection(key.grid.clone(), key.tile.clone());
-                settings::open(root, field, true, window, cx);
-            }
-            Destination::Tile(key, _) => add(root, key, kind.clone(), window, cx),
-        });
+        let act = on_grid(
+            cx,
+            &grid.id,
+            arranging,
+            move |root, window, cx| match &dest {
+                Destination::NewTile(grid) => {
+                    super::arrange::add(root, grid, Some(kind.clone()), window, cx);
+                }
+                Destination::Tile(key, _) if matches!(kind, Kind::Section(_)) => {
+                    let field = Field::AddSection(key.grid.clone(), key.tile.clone());
+                    settings::open(root, field, true, window, cx);
+                }
+                Destination::Tile(key, _) => add(root, key, kind.clone(), window, cx),
+            },
+        );
         let item = kit::MenuItem::new(spec.title).detail(spec.about);
         menu = menu.item(item.blocked(blocked).on_click(act));
     }
-    let small = tile.and_then(|tile| too_small(tile, ENTRY_LEAST));
-    let find = on_grid(cx, &grid, arranging, move |root, window, cx| match &dest {
-        Destination::Tile(key, false) => entries::open_search(root, key, cx),
-        dest => super::grid_search::open(root, dest.clone(), window, cx),
-    });
-    let item = kit::MenuItem::new(ENTRY.title).detail(ENTRY.about);
-    menu.item(item.blocked(small).on_click(find))
+    menu
 }
 
 pub(super) fn too_small(tile: &Tile, body: Span) -> Option<String> {
@@ -328,9 +337,43 @@ pub(super) fn minimum_width() -> Pixels {
     kit::IconButton::SIZE * 3.0 + MIN_TARGET + S + XS
 }
 
-pub(super) fn marks_width(tile: &Tile) -> Pixels {
-    let marks = tile.tabs.iter().filter(|tab| tab.kind == Kind::Rolls);
-    (theme::ICON_SLOT + XS) * marks.count() as f32
+/// The width of each tab with its whole name. `mark` is the place of the count of new rolls.
+fn whole_widths(
+    root: &SplatRoot,
+    tile: &Tile,
+    (padding, mark): (Pixels, Pixels),
+    window: &Window,
+) -> Vec<Pixels> {
+    let names = super::tab_names(root, &tile.tabs).into_iter();
+    let widths = names.zip(&tile.tabs).map(|((name, _), tab)| {
+        let name = super::tile::title_width(window, &name).min(TAB_MOST);
+        let mark = if tab.kind == Kind::Rolls {
+            mark
+        } else {
+            px(0.)
+        };
+        (name + mark + padding * 2.).max(MIN_TARGET)
+    });
+    widths.collect()
+}
+
+pub(super) fn whole_width(root: &SplatRoot, tile: &Tile, window: &Window) -> Pixels {
+    let widths = whole_widths(root, tile, (XS, MARK), window);
+    widths.into_iter().sum()
+}
+
+/// The most that one tab takes, so that all tabs fit. A long name gives way before a short one.
+fn most_width(mut widths: Vec<Pixels>, mut room: Pixels) -> Pixels {
+    widths.sort();
+    let count = widths.len();
+    for (at, width) in widths.into_iter().enumerate() {
+        let share = room / (count - at) as f32;
+        if width > share {
+            return share;
+        }
+        room -= width;
+    }
+    Pixels::MAX
 }
 
 pub(super) fn strip(
@@ -345,16 +388,25 @@ pub(super) fn strip(
     let shown = super::selected(root, key, tile).map(|tab| tab.id.clone());
     let shown = shown.unwrap_or_default();
     let count = tile.tabs.len();
-    let state = &mut root.pages.screen.tile(key, cx).tabs;
+    let state = &root.pages.screen.tile(key, cx).tabs;
     let (handle, measured) = (state.scroll.clone(), state.width.clone());
     let width = Some(measured.get())
         .filter(|now| *now > px(0.))
         .unwrap_or(width);
     let control = kit::IconButton::SIZE;
-    let share = (width - marks_width(tile)) / count.max(1) as f32;
+    // While all names fit, the count of new rolls has its place at all times, so it moves no tab.
+    let news = !arranging && root.app.party.reader.rolls.unread() > 0;
+    let marked = news || whole_width(root, tile, window) <= width;
+    let mark = if marked { MARK } else { px(0.) };
+    let marks = tile.tabs.iter().filter(|tab| tab.kind == Kind::Rolls);
+    let marks = mark * marks.count() as f32;
+    let share = (width - marks) / count.max(1) as f32;
     let fits = count <= 4 && share >= MIN_TARGET + S * 2.;
-    let least = control * 2. + MIN_TARGET + S * 2. + XS + marks_width(tile);
+    let least = control * 2. + MIN_TARGET + S * 2. + XS + marks;
     let arrows = !fits && width >= least;
+    let padding = if fits && share < TAB_MOST { XS } else { S };
+    let widths = whole_widths(root, tile, (padding, mark), window);
+    let state = &mut root.pages.screen.tile(key, cx).tabs;
     if fits {
         handle.set_offset(Default::default());
         state.revealed = None;
@@ -368,20 +420,22 @@ pub(super) fn strip(
         }
     }
     let whole = whole_tabs(&handle, count);
-    let most = if arrows { width - control * 2. } else { width };
+    let most = match fits {
+        true => most_width(widths.clone(), width),
+        false if arrows => width - control * 2.,
+        false => width,
+    };
     let row = kit::h_flex().id(id(key, "tabs")).flex_1().min_w_0();
     let mut row = row.overflow_x_scroll().track_scroll(&handle);
     for (at, (tab, names)) in tile.tabs.iter().zip(names).enumerate() {
         let chosen = tab.id == shown;
-        let padding = if fits && share < TAB_MOST { XS } else { S };
-        let drawn = one_tab(root, key, tab, names, chosen, arranging, cx)
+        let drawn = one_tab(root, key, tab, names, (chosen, marked), arranging, cx)
             .pl(if at == 0 { XS } else { padding })
             .pr(padding)
+            .min_w(MIN_TARGET)
+            .max_w(most)
+            .when(!fits || widths[at] <= most, |tab| tab.flex_none())
             .when(!whole[at], |tab| tab.invisible());
-        let drawn = match fits {
-            true => drawn.min_w(MIN_TARGET),
-            false => drawn.flex_none().max_w(most),
-        };
         if !chosen {
             row = row.child(drawn);
             continue;
@@ -460,7 +514,7 @@ fn one_tab(
     key: &TileKey,
     tab: &Tab,
     (name, full): (String, String),
-    chosen: bool,
+    (chosen, marked): (bool, bool),
     arranging: bool,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Stateful<gpui::Div> {
@@ -473,14 +527,11 @@ fn one_tab(
         (_, true) => c.text,
         _ => c.muted,
     };
-    let words = kit::text::one_line(Type::Small, ink, name.clone());
-    let mark = rolls.then(|| {
-        let mark = match unread {
-            0 => kit::icon(icons::DICE, Type::Small, ink),
-            count => kit::text(Type::Numeral, ink, count.to_string()),
-        };
+    let words = super::tile::title_words(&name, ink);
+    let mark = (rolls && marked).then(|| {
+        let count = (unread > 0).then(|| kit::text(Type::Numeral, ink, unread.to_string()));
         let slot = kit::h_flex().flex_none().w(theme::ICON_SLOT);
-        slot.justify_center().child(mark)
+        slot.justify_center().children(count)
     });
     let drawn = kit::h_flex()
         .id(id(key, &tab.id))

@@ -81,11 +81,15 @@ pub fn word(hp: Option<i64>, max: Option<i64>) -> Option<(&'static str, &'static
     }
 }
 
-pub fn temp(temp: i64) -> Div {
-    let color = colors().hp.temp;
-    h_flex()
-        .gap(XS)
-        .flex_none()
-        .child(super::icon(icons::TEMP_HP, Type::Small, color))
-        .child(super::text(Type::Small, color, format!("+{temp}")))
+/// `+5 temp`, or `+5` where the words around it have no room.
+pub fn temp_words(temp: i64, whole: bool) -> String {
+    match whole {
+        true => crate::design::temp_hp_text(temp),
+        false => format!("+{temp}"),
+    }
+}
+
+pub fn temp(temp: i64, whole: bool) -> Div {
+    let words = temp_words(temp, whole);
+    super::text(Type::Small, colors().hp.temp, words).flex_none()
 }

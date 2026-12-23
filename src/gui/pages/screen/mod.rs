@@ -7,7 +7,7 @@ use crate::gui::{SplatRoot, icons, kit};
 use crate::persistence::Campaign;
 use crate::rests::AskedIn;
 use crate::screen::{self, Grid, Kind, Place, Rect, RowHeight, ShownGrid, TabKey, Tile, TileKey};
-use crate::screen::{Title, View, resolved::Resolved};
+use crate::screen::{View, resolved::Resolved};
 use crate::world::StartFight;
 use gpui::{
     AnyElement, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Pixels,
@@ -343,9 +343,9 @@ fn pinned_entry(
 }
 
 /// A pin keeps its old name for when the entry is gone. While it is there, its name shows.
-fn live_title(root: &SplatRoot, kind: &Kind) -> Title {
+fn live_title(root: &SplatRoot, kind: &Kind) -> String {
     match pinned_entry(root, kind) {
-        Some((index, at)) => Title::Words(index.items[at].entry.name.clone()),
+        Some((index, at)) => index.items[at].entry.name.clone(),
         None => kind.title(),
     }
 }
@@ -377,9 +377,7 @@ fn number_repeats(names: &mut [String]) {
 }
 
 fn tab_names(root: &SplatRoot, tabs: &[screen::Tab]) -> Vec<(String, String)> {
-    let titles = tabs
-        .iter()
-        .map(|tab| live_title(root, &tab.kind).to_string());
+    let titles = tabs.iter().map(|tab| live_title(root, &tab.kind));
     let titles: Vec<_> = titles.collect();
     let named = tabs.iter().zip(&titles).map(|(tab, title)| {
         let source = source_name(root, &tab.kind);
@@ -398,7 +396,7 @@ fn tab_names(root: &SplatRoot, tabs: &[screen::Tab]) -> Vec<(String, String)> {
     names.into_iter().zip(details).collect()
 }
 
-type Titles = HashMap<String, Title>;
+type Titles = HashMap<String, String>;
 
 fn destinations(root: &SplatRoot, grid: &Grid) -> Titles {
     let tiles = grid.reading_order();
@@ -411,14 +409,14 @@ fn destinations(root: &SplatRoot, grid: &Grid) -> Titles {
         let title = shown.unwrap_or_else(|| tile.title());
         match tile.tabs.len() {
             0 | 1 => title,
-            count => Title::Words(format!("{title} +{}", count - 1)),
+            count => format!("{title} +{}", count - 1),
         }
     });
     let titles: Vec<_> = titles.collect();
-    let repeats = |title: &Title| titles.iter().filter(|t| t.words() == title.words()).count() > 1;
+    let repeats = |title: &String| titles.iter().filter(|other| *other == title).count() > 1;
     let numbered = titles.iter().enumerate().map(|(at, title)| {
         let title = match repeats(title) {
-            true => Title::Words(format!("Tile {} · {title}", at + 1)),
+            true => format!("Tile {} · {title}", at + 1),
             false => title.clone(),
         };
         (tiles[at].id.clone(), title)

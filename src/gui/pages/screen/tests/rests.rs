@@ -158,7 +158,9 @@ fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
     shell.click("Cancel");
 
     shell.update_app(|app| app.settings.simulate(NotConnected));
-    shell.expect_painted("Rest party in Splat only", "offline");
+    shell.expect_unclipped(in_table("narrow", "Long rest"));
+    let at = shell.expect_unclipped(LONG).center();
+    shell.hint_at(at, "Rest party (long, full HP) · Splat only");
     // The rest ticks its reminder in the session in play, not in the one that the DM reads.
     load_session(&mut shell, "## Plan for tonight\n\n- [ ] Long rest\n");
     let played = session_file(&mut shell);

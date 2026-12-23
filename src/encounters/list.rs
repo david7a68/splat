@@ -1061,8 +1061,7 @@ fn read_run(summary: FightSummary, rewards: Rewards) -> ReadRun {
         FinalRow {
             name: row.name.clone(),
             hp: format!("HP {hp}"),
-            temp: (row.temporary_hp > 0)
-                .then(|| format!("{} +{}", icons::TEMP_HP, row.temporary_hp)),
+            temp: (row.temporary_hp > 0).then(|| design::temp_hp_text(row.temporary_hp)),
             rest: rest.into_iter().flatten().collect(),
         }
     });

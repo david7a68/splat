@@ -213,7 +213,13 @@ pub(super) fn perception(p: &Participant) -> Option<i64> {
     })
 }
 
-pub(super) fn life(run: &Run, index: usize, scale: RunScale) -> gpui::Div {
+/// In a column of a set width, the temporary HP gives up its word before the last change is cut.
+pub(super) fn life(
+    run: &Run,
+    index: usize,
+    scale: RunScale,
+    column: Option<(Pixels, &Window)>,
+) -> gpui::Div {
     let c = colors();
     let p = &run.rows()[index];
     let current = run.current() == Some(index);
@@ -224,6 +230,23 @@ pub(super) fn life(run: &Run, index: usize, scale: RunScale) -> gpui::Div {
         Type::Numeral
     };
     let bar = kit::hp::bar(p.hp(), p.max_hp, p.temporary_hp, px(scale.hp * 3.1));
+    let (hp, max) = (
+        number(p.hp()),
+        crate::design::fraction("", number(p.max_hp)),
+    );
+    let change = run.hp_change(index);
+    let change = change.map(|change| (change < 0, crate::design::signed(change)));
+    let column = column.filter(|_| p.temporary_hp > 0);
+    let whole = column.is_none_or(|(room, window)| {
+        let width = |ty, size: f32, words: &str| measure::width_at(window, ty, px(size), words);
+        let temp = kit::hp::temp_words(p.temporary_hp, true);
+        let temp = theme::XS + kit::measure::width(window, Type::Small, &temp);
+        let change = change.as_ref().map_or(px(0.), |(_, words)| {
+            theme::S + width(Type::Numeral, scale.hp * 0.8, words)
+        });
+        let hp = width(hp_type, scale.hp, &hp) + width(Type::Numeral, scale.hp_max, &max);
+        hp + temp + change <= room
+    });
     kit::v_flex()
         .flex_none()
         .child(
@@ -235,7 +258,7 @@ pub(super) fn life(run: &Run, index: usize, scale: RunScale) -> gpui::Div {
                         .text_size(px(scale.hp))
                         .line_height(px(scale.hp))
                         .text_color(kit::hp::current_color(state))
-                        .child(number(p.hp())),
+                        .child(hp),
                 )
                 .child(
                     div()
@@ -243,17 +266,16 @@ pub(super) fn life(run: &Run, index: usize, scale: RunScale) -> gpui::Div {
                         .text_size(px(scale.hp_max))
                         .line_height(px(scale.hp))
                         .text_color(c.muted)
-                        .child(crate::design::fraction("", number(p.max_hp))),
+                        .child(max),
                 )
                 .when(p.temporary_hp > 0, |line| {
-                    line.child(kit::hp::temp(p.temporary_hp).ml(theme::XS))
+                    line.child(kit::hp::temp(p.temporary_hp, whole).ml(theme::XS))
                 })
-                .children(run.hp_change(index).map(|change| {
-                    let color = match change < 0 {
+                .children(change.map(|(lost, words)| {
+                    let color = match lost {
                         true => c.result.error,
                         false => c.result.success,
                     };
-                    let words = crate::design::signed(change);
                     let text = kit::text(Type::Numeral, color, words.clone())
                         .text_size(px(scale.hp * 0.8))
                         .line_height(px(scale.hp))
@@ -905,12 +927,12 @@ fn row(
         .child(name)
         .child(cell(plan.ac, number(p.armor_class)))
         .when(plan.perception > 0.0, |row| row.child(known))
-        .child(
-            div()
-                .w(px(plan.hp))
-                .flex_none()
-                .child(life(run, index, scale)),
-        );
+        .child(div().w(px(plan.hp)).flex_none().child(life(
+            run,
+            index,
+            scale,
+            Some((px(plan.hp), window)),
+        )));
 
     let result = row_result(run, index);
     let stacked = plan.beside && plan.height >= 52.0;

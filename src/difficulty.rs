@@ -348,16 +348,17 @@ pub struct Summary {
 }
 
 impl Summary {
+    /// The creatures, for a line beside the party.
     pub fn text(&self) -> String {
-        self.line(Member::words)
+        self.line(0, Member::words)
     }
 
     pub fn ledger_text(&self) -> String {
-        self.line(Member::short)
+        self.line(self.party, Member::short)
     }
 
-    fn line(&self, words: fn(&Member) -> String) -> String {
-        let party = (self.party > 0).then(|| crate::design::count(self.party, "party", "party"));
+    fn line(&self, party: usize, words: fn(&Member) -> String) -> String {
+        let party = (party > 0).then(|| crate::design::count(party, "party", "party"));
         let members: Vec<_> = self.members.iter().map(words).collect();
         let members = (!members.is_empty()).then(|| members.join(", "));
         let facts = self.facts.iter().map(|fact| (*fact).to_owned());

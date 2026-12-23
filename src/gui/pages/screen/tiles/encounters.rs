@@ -9,7 +9,7 @@ use crate::gui::{SplatRoot, icons, kit};
 use crate::lookup::ContentIndex;
 use crate::sessions::page::{Plan, PlanAct, Rows, What, fight_words};
 use crate::timeline::{Book, FightStatus};
-use gpui::{AnyElement, IntoElement, ParentElement, Styled, div, px};
+use gpui::{IntoElement, ParentElement, Styled, div, px};
 use std::{rc::Rc, sync::Arc};
 use uuid::Uuid;
 
@@ -55,11 +55,45 @@ pub(super) fn view(room: &mut Room) -> View {
         px(0.)
     };
     let height = MIN_TARGET + Type::Small.line_px() + XS * 2.0 + under;
-    let items = |_: &Room| coming.iter().map(|row| (row.key.clone(), height)).collect();
+    let more = |row: &Coming| {
+        let act = kit::Button::quiet("measure", Act::of(row, run).word()).density(Density::Read);
+        let act = if below {
+            px(0.)
+        } else {
+            act.width(room.window)
+        };
+        let words = row.second().unwrap_or_default();
+        let words = kit::measure::width(room.window, Type::Small, &words);
+        words > room.content_width() - act - S * 4.0
+    };
+    // A long second line takes one line more while the tile has the room for each of them.
+    let mut two: Vec<_> = coming.iter().map(more).collect();
+    let lines = two.iter().filter(|two| **two).count() as f32;
+    if height * coming.len() as f32 + Type::Small.line_px() * lines > room.body_height {
+        two.fill(false);
+    }
+    let height = |at: usize| {
+        height
+            + if two[at] {
+                Type::Small.line_px()
+            } else {
+                px(0.)
+            }
+    };
+    let items = |_: &Room| {
+        let rows = coming.iter().enumerate();
+        rows.map(|(at, row)| (row.key.clone(), height(at)))
+            .collect()
+    };
     View::body(
         room.rows(None, items, None, |room, at, controls| RowContent {
             below,
-            ..row(room, &coming[at], blocked.as_deref(), run, controls)
+            ..row(
+                room,
+                &coming[at],
+                (blocked.as_deref(), run, two[at]),
+                controls,
+            )
         }),
     )
 }
@@ -69,6 +103,17 @@ struct Coming {
     key: String,
     name: String,
     what: ComingWhat,
+}
+
+impl Coming {
+    /// The second line of a fight or a group, which can need more room than one line.
+    fn second(&self) -> Option<String> {
+        match &self.what {
+            ComingWhat::Fight(_, words, ..) => Some(words.clone()),
+            ComingWhat::Group(group, _) => Some(format!("Group · {}", group.summary())),
+            _ => None,
+        }
+    }
 }
 
 enum ComingWhat {
@@ -244,12 +289,18 @@ fn open_plan(root: &mut SplatRoot) {
 fn row(
     room: &Room,
     row: &Coming,
-    blocked: Option<&str>,
-    run: Option<(Uuid, &'static str)>,
+    (blocked, run, two): (Option<&str>, Option<(Uuid, &'static str)>, bool),
     controls: &RowControls,
 ) -> RowContent {
     let c = colors();
     let small = |ink, words: String| kit::text::one_line(Type::Small, ink, words);
+    let long = |strong: Vec<std::ops::Range<usize>>| {
+        let line = kit::text::with_strong(row.second().unwrap_or_default(), strong).w_full();
+        match two {
+            true => line.line_clamp(2).text_ellipsis(),
+            false => line.truncate(),
+        }
+    };
     let name = row.name.clone();
     let many = |paths: &[String]| format!("{} files match:", paths.len());
     let (link, second, accessible) = match &row.what {
@@ -258,14 +309,13 @@ fn row(
             let second = small(c.text, state.clone()).into_any_element();
             (*encounter, second, format!("{verb}: {name}"))
         }
-        ComingWhat::Fight(id, words, strong, _) => {
+        ComingWhat::Fight(id, _, strong, _) => {
             let read = format!("Read encounter: {name}");
-            (Some(*id), strong_line(words.clone(), strong.clone()), read)
+            (Some(*id), long(strong.clone()).into_any_element(), read)
         }
         ComingWhat::Group(group, _) => {
-            let second = small(c.muted, format!("Group · {}", group.summary()));
             let read = format!("Read group: {name}");
-            (Some(group.id), second.into_any_element(), read)
+            (Some(group.id), long(Vec::new()).into_any_element(), read)
         }
         ComingWhat::Many(paths) => {
             let icon = kit::icon(icons::WARN, Type::Small, c.result.warning);
@@ -338,9 +388,4 @@ fn row(
         menu,
         ..RowContent::new(accessible, content, open)
     }
-}
-
-fn strong_line(words: String, strong: Vec<std::ops::Range<usize>>) -> AnyElement {
-    let line = kit::text::with_strong(words, strong).w_full();
-    line.truncate().into_any_element()
 }

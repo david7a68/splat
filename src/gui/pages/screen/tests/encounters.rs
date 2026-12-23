@@ -138,11 +138,9 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
         page.back();
     });
     shell.settle();
-    shell.expect_tile_text(
-        TILE,
-        "Draft · 5 party · 4 × Ember Cultist",
-        "the roster Start uses",
-    );
+    let why = "the roster that Start uses";
+    shell.expect_tile_text(TILE, "Draft · XP 800 · ", why);
+    shell.expect_tile_text(TILE, ") · 4 × Ember Cultist", why);
     shell.press("alt-4 down down down tab tab enter");
     let open = shell.read_run(|run| run.name.clone());
     assert_eq!((shell.page(), &*open), (Page::Run, SHRINE), "Start fight");
