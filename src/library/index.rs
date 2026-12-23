@@ -99,6 +99,13 @@ impl Found {
         self.notes.get(row).map(|&at| at as usize)
     }
 
+    /// The note after this one in the list, or else the one before it.
+    pub fn beside(&self, note: usize) -> Option<usize> {
+        let row = self.row_of(note)?;
+        self.note(row + 1)
+            .or_else(|| self.note(row.checked_sub(1)?))
+    }
+
     pub fn row_of(&self, note: usize) -> Option<usize> {
         self.rows.get(note)?.map(|row| row as usize)
     }

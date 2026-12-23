@@ -1356,6 +1356,12 @@ What does not fit goes into the menu at the right, and at the narrowest widths t
 entry` is always last in that menu, in red. Back, Forward and another entry close the menu. `Source` is
 read only for a book, and says how to make a copy to edit.
 
+**The menu of a row** in Library has the same acts as the tools of that entry, with the same words, order and
+reasons to wait, so the DM can act on an entry that is not open. It adds `Copy link` before `Delete entry`, and
+its `Edit Markdown` opens the entry in the editor. One function gives the acts of an entry to both places
+(`library/acts.rs`). After `Delete entry` the next row opens, or the one before it at the end of the list, and the
+list keeps the keyboard.
+
 **While a draft is open,** Back, a link or a press in the list opens the other file in Lookup, and the draft
 stays.
 

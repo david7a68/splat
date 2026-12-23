@@ -1,5 +1,6 @@
 //! The Library page: the list of entries, the reader with its editor, the forms, and the copy
 //! dialog.
+mod acts;
 mod copy;
 mod forms;
 mod header;
