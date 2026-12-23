@@ -2339,17 +2339,25 @@ mod tests {
             let turns = (old.state().listed(), old.current(), old.next_up());
             assert_eq!(turns, (vec![0, 1, 2], Some(1), Some(2)), "{hurt:?}");
         }
-        // Its first step compares no count with the total that the DM changed.
-        old.play(Command::Initiative(1, Some(5)));
-        old.play(Command::Condition(2, "Lair action at 10".into()));
-        assert_eq!(next_turns(&mut old, 2), [(1, 2), (1, 1)]);
-        assert_eq!(
-            old.last_log(),
-            "Round 1: Guard 2’s turn. Lair action at 10."
-        );
-        for _ in 0..4 {
-            old.undo();
+        // Its count is the total of the file, whatever the DM changes before the first step.
+        for count in ["Rally at 17", "Lair action at 15", "Horn at 10"] {
+            old.play(Command::Condition(2, count.into()));
         }
+        let lair = "Ka'ar’s turn. Lair action at 15.";
+        let cases: [(i64, &[&str]); 3] = [
+            (12, &[lair]),
+            (18, &[lair]),
+            (5, &[lair, "Guard 2’s turn. Horn at 10."]),
+        ];
+        for (total, turns) in cases {
+            old.play(Command::Initiative(1, Some(total)));
+            for turn in turns {
+                old.play(Command::Next);
+                assert_eq!(*old.last_log(), format!("Round 1: {turn}"), "to {total}");
+            }
+            (0..=turns.len()).for_each(|_| old.undo());
+        }
+        (0..3).for_each(|_| old.undo());
         assert_eq!(next_turns(&mut old, 3), [(1, 2), (2, 0), (2, 1)]);
         broken["state"]["order"][1] = broken["state"]["order"][0].clone();
         let broken = serde_json::to_vec(&broken).unwrap();

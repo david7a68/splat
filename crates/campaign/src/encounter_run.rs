@@ -520,8 +520,8 @@ pub struct State {
     pub cursor: usize,
     pub round: u64,
     /// The initiative count that the round reached: the total at which the last turn started, or
-    /// `i64::MIN` for no total. It only falls in a round, whatever the DM does to the totals. A
-    /// run from before this field has none until its next turn starts.
+    /// `i64::MIN` for no total. It only falls in a round, whatever the DM does to the totals. None
+    /// in Setup. A file from before this field gets it when it is read (`SavedRun::reopen`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub count: Option<i64>,
     pub phase: Phase,
@@ -679,11 +679,10 @@ impl State {
         let to = self.total(starting);
         if next.new_round {
             self.round = self.round.checked_add(1).ok_or("Round limit reached.")?;
+            self.count = Some(to);
+        } else {
+            self.count = Some(from.min(to));
         }
-        self.count = Some(match self.count {
-            Some(kept) if !next.new_round => kept.min(to),
-            _ => to,
-        });
         self.order = next.order;
         self.point_at(starting);
         use effect::Edge::{End, Start};
@@ -888,7 +887,7 @@ pub struct SavedRun {
 
 impl SavedRun {
     pub fn reopen(bytes: &[u8], campaign: Option<Uuid>) -> Result<Self, String> {
-        let saved: Self =
+        let mut saved: Self =
             serde_json::from_slice(bytes).map_err(|error| format!("Invalid saved run: {error}"))?;
         let other = campaign.is_some_and(|campaign| saved.campaign != campaign);
         if saved.version != 1 || other || saved.id.is_nil() {
@@ -896,6 +895,10 @@ impl SavedRun {
         }
         if !valid_state(&saved.state) {
             return Err("Saved run state is invalid; its file has not been changed.".into());
+        }
+        let state = &mut saved.state;
+        if state.phase != Phase::Setup && state.count.is_none() {
+            state.count = Some(state.total(state.order[state.cursor]));
         }
         Ok(saved)
     }
