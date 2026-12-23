@@ -1554,6 +1554,7 @@ be read, and the warning icon for a deleted manifest or another problem. A choic
 open, the row says `Save or discard the open draft to read the package details.`
 
 **Search and filters.** `Search name or text…` searches the chosen section, and another section keeps the words.
+`type:` with a kind (`type:spells`) or a creature type leaves out the rest, as in Lookup.
 New words close an About and open their best match, also when only close names match. Here and in Lookup, a
 space at an end or a capital letter makes no new words. The open entry is the active row: Enter goes to it, and
 Down goes on from it. A draft keeps the reader, and the best match is then the active row

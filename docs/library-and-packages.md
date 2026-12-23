@@ -25,6 +25,8 @@ In the Library, in Lookup, in World, and in the lists that add a creature or an 
   the text.
 - `cr 3`, `level 3` and `ac 15` find the entries with that number, and the text that says it.
   `cr 3-5` finds a range.
+- `type:spells`, or another kind, leaves out the other entries. `type:undead` does the same with a
+  creature type.
 - A number is whole and keeps its sign: `+1` does not find `+10`, and `15` does not find `150`.
 - Small words such as `the`, and the words of a question such as `how does`, count only when
   the name or the text has your whole search.

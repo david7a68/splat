@@ -56,7 +56,7 @@ fn keys(
             taken
         },
     )
-    // While the DM searches, the best match comes first and Enter opens it.
+    // While the DM searches, the best match comes first, and `render` suggests it for Enter.
     .start_at(open.filter(|_| root.app.sessions.list_search.trim().is_empty()))
     .rows(
         move |_| std::rc::Rc::clone(&index),
@@ -217,6 +217,7 @@ pub(super) fn render(
             .py(XS)
             .into_any_element()
     } else {
+        let searched = !root.app.sessions.list_search.trim().is_empty();
         let handle = root.pages.sessions.list_keys.scroll().clone();
         let place = kit::PlaceKey::new("session-list", root.app.campaigns.active_id())
             .view(&root.app.sessions.list_search.trim().to_lowercase());
@@ -229,6 +230,8 @@ pub(super) fn render(
         });
         if opens && let Some(open) = sessions.gv_list_selected(&model) {
             keys.set_active(root, open);
+        } else if searched && keys.active(root).is_none() {
+            keys.suggest(root, Some(0), true);
         }
         let rows_model = std::rc::Rc::clone(&model);
         let row_keys = keys.clone();

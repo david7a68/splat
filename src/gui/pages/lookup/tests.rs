@@ -65,6 +65,11 @@ fn a_search_by_keys_and_the_way_back() {
     assert!(first.is_some() && shell.read_app(|app| app.lookup.results_shown()));
     shell.expect_no_target("id:lookup-new-0", "creation stays folded beside a match");
     shell.capture("run-lookup__00b-best-match-and-results__1200x800");
+    for (width, height, size) in [(960., 640., "960x640"), (1920., 1080., "1920x1080")] {
+        shell.resize(width, height);
+        shell.capture(&format!("run-lookup__00b-best-match-and-results__{size}"));
+    }
+    shell.resize(1200., 800.);
     // The wheel reads the entry. It does not fold the results over it.
     let entry = |shell: &mut Shell| {
         shell.update(|root, _, _| {
