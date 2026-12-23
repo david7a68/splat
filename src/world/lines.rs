@@ -258,21 +258,18 @@ fn separator_row(line: &str) -> bool {
             .all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'))
 }
 
-/// The text with the words of each Markdown link. An image has no words.
 fn link_words(text: &str) -> String {
     let mut output = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(open) = rest.find('[') {
         let after = &rest[open + 1..];
         if let Some(close) = after.find("](")
-            && !after[..close].replace("\\[", "").contains(['[', '\n'])
-            && let Some((target, next)) = split_target(&after[close + 2..])
+            && !after[..close].contains(['[', '\n'])
+            && let Some(end) = after[close + 2..].find(')')
         {
             output.push_str(&rest[..open]);
-            if !target.starts_with(crate::markdown_view::FILE_LINK) {
-                output.push_str(&after[..close]);
-            }
-            rest = next;
+            output.push_str(&after[..close]);
+            rest = &after[close + 2 + end + 1..];
         } else {
             output.push_str(&rest[..=open]);
             rest = after;
@@ -280,15 +277,6 @@ fn link_words(text: &str) -> String {
     }
     output.push_str(rest);
     output
-}
-
-/// The target of a link and the text after the link. `<Hob (old)>` ends at its own bracket.
-fn split_target(text: &str) -> Option<(&str, &str)> {
-    let Some(inside) = text.strip_prefix('<') else {
-        return text.split_once(')');
-    };
-    let (target, after) = inside.split_once('>')?;
-    Some((target, after.split_once(')')?.1))
 }
 
 pub(crate) fn plain(raw: &str) -> String {

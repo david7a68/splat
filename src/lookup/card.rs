@@ -287,12 +287,14 @@ pub(super) fn result_line(item: &Item) -> String {
 }
 
 /// The first words in the section of the heading with this number. The outline gives the text
-/// between its headings, so no heading can be part of the words.
+/// between its headings, so no heading can be part of the words. A heading in a quote or an item
+/// is not in the outline and has no section.
 pub(super) fn line_under(item: &Item, heading: usize) -> Option<String> {
     let body = crate::world::edit::editor_body(&item.entry.body, &item.entry.name);
     let outline = crate::note_draft::headings::headings(body);
+    outline.as_slice().get(heading)?;
     let shown = visible(body);
-    let all = outline.as_slice().get(heading..)?;
+    let all = &outline.as_slice()[heading..];
     let end = outline.section_end(heading);
     let inside = all.iter().take_while(|own| own.lines.start < end);
     inside.enumerate().find_map(|(at, own)| {

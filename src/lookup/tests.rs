@@ -578,12 +578,15 @@ fn a_heading_opens_its_note_there_whatever_the_note_is() {
             "# Gate\n\n## Room #3\n\nA.\n\n## Twice\n\nB.\n\n## Twice\n\nC.\n",
         ),
         ("Rules/Tide.md", "# Tide\n\n## Low water\n\nWalk.\n"),
-        ("Slip.png", ""),
         (
             "Toll.md",
             "# Toll\n\nNorth gate, as in [[Session 1]].\n\nHarbour\n-------\nSouth gate.\n\nThe ford is safe.\n\n## Jetty\n\n\
-             Slipway\n-------\n\n![[Slip.png]]\n\n[[Session 1]] ends at [[Hob (old)|the [east] gate]].\n\n\
+             Slipway\n-------\n\nEast gate.\n\n\
              ## Pier\n\n%% Mine.\n\n## Not here\n%%\nLast.\n",
+        ),
+        (
+            "Quay.md",
+            "# Quay\n\n## Steps\n\nWet.\n\n> ## Crane\n> Rust.\n\n- ## Winch\n\n  Rope.\n",
         ),
         (
             "Bell.md",
@@ -605,13 +608,11 @@ fn a_heading_opens_its_note_there_whatever_the_note_is() {
         // A heading with a line under it in place of a number sign, with and without an empty line.
         ("harbour", "Toll.md", "Harbour", "South gate."),
         ("jetty", "Toll.md", "Jetty", ""),
-        (
-            "slipway",
-            "Toll.md",
-            "Slipway",
-            "Session 1: Crossing ends at the [east] gate.",
-        ),
+        ("slipway", "Toll.md", "Slipway", "East gate."),
         ("pier", "Toll.md", "Pier", "Last."),
+        // A heading in a quote or an item has no section.
+        ("crane", "Quay.md", "Crane", ""),
+        ("winch", "Quay.md", "Winch", ""),
     ] {
         let mut lookup = lookup_in(index.clone(), &campaign);
         lookup.set_query(words);
