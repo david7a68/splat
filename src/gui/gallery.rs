@@ -228,28 +228,20 @@ pub(super) fn render<V: Host>(root: &mut V, window: &mut Window, cx: &mut Contex
         .show((), gallery.dialog, &page, window, cx);
     let page = root.gallery().page;
     let tabs = kit::Segmented::new("g-pages", ["Controls", "List and editor"], page).on_select(
-        kit::on_edit(cx, |root, at: &usize| {
-            let gallery = root.gallery_mut();
-            gallery.page = *at;
-            gallery.return_to_controls = *at == 0;
-        }),
+        kit::on_edit(cx, |root, at: &usize| root.gallery_mut().page = *at),
     );
     let mut actions = vec![tabs.into()];
     if page == 0 {
-        let open = kit::focus::own_stop(&"g-open-dialog".into(), window, cx);
-        if std::mem::take(&mut root.gallery_mut().return_to_controls) {
-            kit::focus::restore_if_visible(&open, window, cx);
-        }
         actions.push(
             kit::Button::secondary("g-open-dialog", "Open dialog")
-                .track(&open)
                 .on_click(kit::clicked(cx, |root| root.gallery_mut().dialog = true))
                 .into(),
         );
     }
     let body = if page == 0 {
-        controls(root.gallery(), window, cx)
+        controls(root.gallery_mut(), window, cx)
     } else {
+        root.gallery_mut().return_to_controls = true;
         layouts::editor(root, cx)
     };
     kit::tabs::scope(v_flex().size_full(), "g-pages")
@@ -265,11 +257,21 @@ pub(super) fn render<V: Host>(root: &mut V, window: &mut Window, cx: &mut Contex
         .child(div().flex_1().min_h_0().child(body))
 }
 
-fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>) -> AnyElement {
+fn controls<V: Host>(
+    gallery: &mut Gallery,
+    window: &mut Window,
+    cx: &mut Context<V>,
+) -> AnyElement {
     let row = || wrapping_row().gap(theme::S);
 
+    let start = kit::focus::own_stop(&"g-primary".into(), window, cx);
+    if std::mem::take(&mut gallery.return_to_controls) {
+        kit::focus::restore_if_visible(&start, window, cx);
+    }
     let buttons = kit::button::inline_line([
-        kit::Button::primary("g-primary", "Start fight").on_click(press(cx, "Start fight")),
+        kit::Button::primary("g-primary", "Start fight")
+            .track(&start)
+            .on_click(press(cx, "Start fight")),
         kit::Button::secondary("g-key", "Save")
             .key("Ctrl+S")
             .on_click(press(cx, "Save")),
