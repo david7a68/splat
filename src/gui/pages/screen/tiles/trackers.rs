@@ -85,13 +85,14 @@ pub(super) fn view(room: &mut Room) -> View {
     let fits = |line: &Line| {
         let actions = line.actions.iter();
         let actions = actions.map(|action| quick::width(room, action) + S);
-        NAME_LEAST + actions.sum::<Pixels>() + L + value <= room.content_width()
+        NAME_LEAST + actions.sum::<Pixels>() + L + value <= room.content_width() - XS
     };
     let beside = lines.iter().all(fits);
     let lines = lines
         .iter()
         .map(|line| draw(room, line, value, beside, focus));
-    let column = kit::v_flex().gap(S).w_full().children(lines);
+    // The values keep clear of the scroll bar.
+    let column = kit::v_flex().gap(S).w_full().pr(XS).children(lines);
     View::body(Body::Content(column.into_any_element()))
 }
 
