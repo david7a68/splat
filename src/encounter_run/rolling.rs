@@ -1349,7 +1349,10 @@ impl Run {
                 };
                 status.to_owned()
             }
-            _ => "Click a target to roll against it.".to_owned(),
+            _ => {
+                let modes = "Shift: advantage. Ctrl: disadvantage.";
+                format!("Click a target to roll against it. {modes}")
+            }
         };
         match self.target_mode() {
             Some(Mode::Advantage) => status.insert_str(0, "With advantage. "),

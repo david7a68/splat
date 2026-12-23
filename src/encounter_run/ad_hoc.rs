@@ -472,7 +472,7 @@ impl Run {
         if self.arrives("run", command) {
             self.take_typed(&key, Field::Total);
         } else if let Some(row) = left {
-            // Correct needs a row for what is missing. The creature comes back absent.
+            // Edit needs a row for what is missing. The creature comes back absent.
             let why = self.error.take();
             self.run_command(Command::Presence(row, false));
             self.error = self.error.take().or(why);
