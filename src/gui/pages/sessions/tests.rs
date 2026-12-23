@@ -2463,11 +2463,15 @@ fn two_editors_share_one_draft() {
     // word: `E‸lm`, and the first `E‸cho` of two.
     let quote = "> Ash\n>\n> Elm\n>\n> Fir";
     let echo = "> Echo\n>\n> > Echo";
+    let (under, parted) = ("Ash\n> Echo\n>\n> > Echo", "Ash\n\nEcho\n\n> Echo");
+    let open = "Ash\n> Oak\n>";
     for (words, rest, from, key, after) in [
         (quote, "lm\n", "> ", "backspace", "Ash\n\nElm\n\nFir"),
         (echo, "cho\n", "> ", "backspace", "Echo\n\n> Echo"),
         ("> 14\n> 11", "4\n", "> ", "backspace", "14\n11"),
         ("> 🐉🐺\n> 🐺", "🐺\n", "> ", "backspace", "🐉🐺\n🐺"),
+        (under, "cho\n", "Ash\n> ", "backspace", parted),
+        (open, "ak", "Ash\n> ", "backspace", "Ash\n\nOak\n"),
     ] {
         set_note(&mut shell, words);
         let at = words.find(rest).unwrap();

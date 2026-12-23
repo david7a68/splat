@@ -100,31 +100,8 @@ fn hunks(old: &str, new: &str, filler: fn(char) -> bool) -> Vec<[Range<usize>; 2
 
 /// The changed words of the changed lines.
 pub fn changes_between(old: &str, new: &str) -> Vec<Change> {
-    changed_words(old, new, hunks(old, new, |c| c == '\n'))
-}
-
-/// The same for a key. When it keeps the number of lines, each line is compared with itself, so a word
-/// that stands in many lines finds itself.
-pub fn changes_of_key(old: &str, new: &str) -> Vec<Change> {
-    let [was, now] = [old, new].map(|text| {
-        let mut start = 0;
-        let lines = text.split_inclusive('\n').map(|line| {
-            let from = start;
-            start += line.len();
-            from..start
-        });
-        lines.collect::<Vec<_>>()
-    });
-    if was.len() != now.len() {
-        return changes_between(old, new);
-    }
-    let lines = was.into_iter().zip(now).map(|(was, now)| [was, now]);
-    changed_words(old, new, lines.collect())
-}
-
-fn changed_words(old: &str, new: &str, lines: Vec<[Range<usize>; 2]>) -> Vec<Change> {
     let mut changes = Vec::new();
-    for [was, now] in lines {
+    for [was, now] in hunks(old, new, |c| c == '\n') {
         let (old, new) = (&old[was], &new[now.clone()]);
         for [was, to] in hunks(old, new, |c| !c.is_alphanumeric()) {
             let (prefix, suffix) = common(&old[was.clone()], &new[to.clone()]);
@@ -136,6 +113,31 @@ fn changed_words(old: &str, new: &str, lines: Vec<[Range<usize>; 2]>) -> Vec<Cha
         }
     }
     changes
+}
+
+/// The same for a key. One that takes or gives the marks of a quote keeps each letter in its order, so
+/// only what stands between two letters can change.
+pub fn changes_of_key(old: &str, new: &str) -> Vec<Change> {
+    let letter = |c: char| c != '>' && !c.is_whitespace();
+    if !old.matches(letter).eq(new.matches(letter)) {
+        return changes_between(old, new);
+    }
+    let gaps = old.split(letter).zip(new.split(letter));
+    let letters = new.matches(letter).chain([""]);
+    let mut end = 0;
+    let changes = gaps.zip(letters).filter_map(|((was, now), letter)| {
+        let start = end;
+        end += now.len() + letter.len();
+        let (prefix, suffix) = common(was, now);
+        // A caret before a letter stays there, also when marks only go in before it.
+        let prefix = if prefix < was.len() { prefix } else { 0 };
+        (was != now).then(|| Change {
+            at: start + prefix,
+            old: was.len() - prefix - suffix,
+            new: now.len() - prefix - suffix,
+        })
+    });
+    changes.collect()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
