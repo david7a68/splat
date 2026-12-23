@@ -1623,6 +1623,13 @@ fn the_encounters_loot_list() {
     let link = loot(&mut shell).last().unwrap().clone();
     assert!(loot_editor::single_target(&link).is_some());
     assert_eq!(loot_editor::Reward::parse(&link).count, 2);
+    // The letters typed in a closed menu do not go on in the next one: E is Edit, not Remove.
+    let (line, added) = (loot(&mut shell).len(), loot(&mut shell));
+    let menu = format!("More actions for the encounter loot line {line}");
+    shell.click(&menu);
+    shell.press("r escape enter e enter");
+    assert_eq!(loot(&mut shell), added);
+    shell.press("escape");
     shell.click("Undo add loot");
     let words = "a key wrapped in blue thread";
     shell.type_in("Add loot to the encounter", words);

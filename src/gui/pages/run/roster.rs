@@ -259,6 +259,8 @@ type Press = Box<dyn Fn(&mut SplatRoot, usize, &mut Window, &mut Context<SplatRo
 struct Part {
     icon: gpui::SharedString,
     words: String,
+    /// What stays of the words in a narrow row. An icon stands alone there.
+    short: Option<String>,
     color: Hsla,
     press: Option<(String, Press)>,
     gives: bool,
@@ -275,8 +277,12 @@ fn part(words: impl Into<String>, color: Hsla) -> Part {
 
 impl Part {
     fn icon(self, icon: impl Into<gpui::SharedString>) -> Self {
-        let icon = icon.into();
-        Self { icon, ..self }
+        let (icon, short) = (icon.into(), Some(String::new()));
+        Self {
+            icon,
+            short,
+            ..self
+        }
     }
 
     fn press(
@@ -384,6 +390,22 @@ impl States {
                 },
             );
         }
+        if let Some(words) = run.unapplied(index) {
+            let part = Part {
+                short: Some(format!("Apply {}", words.replace(" damage", ""))),
+                ..part(format!("Apply {words}"), c.result.warning)
+            };
+            first.push(part.act(format!("Apply {words} to {who}"), |run, index| {
+                run.settle_unapplied(Some(index), true);
+            }));
+        }
+        if let Some(words) = run.unruled(index) {
+            let part = Part {
+                short: Some(format!("Save: {}", words.replace(" damage", ""))),
+                ..part(format!("Save needed: {words}"), c.result.warning)
+            };
+            first.push(part.menu(format!("Decide {words} to {who}"), p));
+        }
         let turn = run.current() == Some(index);
         let mut shown: Vec<&Condition> = p.conditions.iter().collect();
         shown.retain(|condition| {
@@ -429,30 +451,39 @@ impl States {
         };
         let sum = |parts: &[Part]| parts.iter().fold(px(0.0), |sum, part| sum + width(part));
         let mut parts = self.first;
-        let (plus, more) = if room < NARROW {
-            ("+", "")
-        } else {
-            ("", " more")
+        let fold = |hidden: usize, tight: bool| match tight {
+            true => format!("+{hidden}"),
+            false => format!("{hidden} more"),
         };
-        let fold = |hidden: usize| format!("{plus}{hidden}{more}");
-        let more = measure(&fold(9)).max(theme::MIN_TARGET) + dot;
         let count = self.conditions.len();
-        let keep = |at: usize| if at + 1 < count { more } else { px(0.0) };
-        // The first condition always shows, cut if needed. The words beside an icon go first.
-        let least = |group: &Vec<Part>| sum(group).min(px(120.0)) + keep(0);
-        let least = self.conditions.first().map_or(px(0.0), least);
+        let keep = |at: usize, tight: bool| match at + 1 < count {
+            true => measure(&fold(9, tight)).max(theme::MIN_TARGET) + dot,
+            false => px(0.0),
+        };
+        // The first condition always shows, cut if needed. Long words of the other parts go first.
+        let mut tight = room < NARROW;
+        let least = self
+            .conditions
+            .first()
+            .map(|group| sum(group).min(px(120.0)));
+        let least = least.map_or(px(0.0), |least| least + keep(0, tight));
         for pressed in [false, true] {
             if sum(&parts) + least > room + dot {
-                let icons = parts.iter_mut().filter(|part| !part.icon.is_empty());
-                let icons = icons.filter(|part| part.press.is_some() == pressed);
-                icons.for_each(|part| part.words.clear());
+                for part in &mut parts {
+                    if part.press.is_some() == pressed
+                        && let Some(short) = part.short.take()
+                    {
+                        part.words = short;
+                    }
+                }
             }
         }
+        tight |= sum(&parts) + least > room + dot;
         let mut free = room + dot - sum(&parts);
         let mut hidden = 0;
         for (at, group) in self.conditions.into_iter().enumerate() {
             let whole = sum(&group);
-            if at == 0 || (hidden == 0 && whole + keep(at) <= free) {
+            if at == 0 || (hidden == 0 && whole + keep(at, tight) <= free) {
                 free -= whole;
                 parts.extend(group);
             } else {
@@ -460,12 +491,12 @@ impl States {
             }
         }
         if hidden > 0 {
-            let part = part(fold(hidden), colors().participant.condition);
+            let part = part(fold(hidden, tight), colors().participant.condition);
             parts.push(part.act(
                 format!("Read all conditions for {who}"),
                 Run::conditions_for,
             ));
-            free -= more;
+            free -= keep(0, tight);
         }
         for fact in self.last {
             let need = width(&fact);
@@ -1053,12 +1084,12 @@ fn row_menu(
         })))
         .item(
             kit::MenuItem::new(mark)
-                .key("Shift+C")
+                .key("Alt+C")
                 .on_click(on_row(Run::toggle_concentration)),
         )
         .item(
             kit::MenuItem::new(presence)
-                .key("Shift+A")
+                .key("Alt+A")
                 .detail(hint)
                 .on_click(on_row(Run::toggle_presence)),
         );

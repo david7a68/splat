@@ -206,7 +206,7 @@ pub(super) fn live(
         .density(Density::Glance)
         .blocked(nobody.then_some(NOBODY_PRESENT));
     if !run.page.lookup_open && width >= px(theme::RUN_COMPACT.max_width) {
-        next = next.key("N");
+        next = next.key("Ctrl+Enter");
     }
     let room = width
         - next.width(window)
@@ -336,11 +336,7 @@ pub(super) fn history(run: &Run, density: Density, cx: &mut Context<SplatRoot>) 
     let button = kit::Button::secondary("run-undo", label.clone())
         .fit()
         .density(density)
-        .hint(if running {
-            format!("{label} (U)")
-        } else {
-            label
-        });
+        .hint(format!("{label} ({})", kit::undo_key::KEY));
     let undo = kit::Undo::new(
         &super::page_scope(),
         None,

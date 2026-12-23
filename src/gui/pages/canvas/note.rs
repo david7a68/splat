@@ -35,17 +35,15 @@ pub(super) enum State {
 
 pub(super) struct Editor {
     campaign: Uuid,
-    card: String,
     file: NoteFile,
     handle: kit::NoteHandle,
 }
 
 pub(super) fn save_key(root: &SplatRoot, window: &Window, cx: &App) -> bool {
-    let super::Mode::Editing(State::Open(editor)) = &root.pages.canvas.mode else {
+    let Some(State::Open(editor)) = root.pages.canvas.editor() else {
         return false;
     };
     let here = root.app.campaigns.active_id() == Some(editor.campaign)
-        && super::selected(root) == Some(&editor.card)
         && editor.handle.focused(window, cx);
     if here {
         let texts = root.app.world_notes.texts();
@@ -219,23 +217,27 @@ fn editor(
     let file = NoteFile::of(&item.entry);
     let state = &mut root.pages.canvas;
     let opened = state.tab().map(|tab| tab.opened);
-    let (super::Mode::Editing(editing), Some(opened)) = (&mut state.mode, opened) else {
+    let (Some(editing), Some(opened)) = (state.editor(), opened) else {
         unreachable!("only an open canvas has an editor");
     };
     if let State::Open(open) = editing
-        && (open.campaign, open.card.as_str(), &open.file) == (campaign, card, &file)
+        && (open.campaign, &open.file) == (campaign, &file)
     {
         return open.handle.clone();
     }
+    let new = matches!(editing, State::New);
+    let caret = match editing {
+        State::Existing(at) => *at,
+        _ => None,
+    };
     let key = (opened, card.to_owned(), file.id());
     let handle = state.active.editors.open(key, &view.snapshot, window, cx);
     handle.follow(&view.snapshot, window, cx);
-    if let State::Existing(Some(at)) = *editing {
+    if let Some(at) = caret {
         let at = view.words.floor_char_boundary(at.min(view.words.len()));
         handle.set_caret(at, window, cx);
     }
     // A new note waits for the index. The DM can write somewhere else by then.
-    let new = matches!(editing, State::New);
     if !new || root.focus.is_focused(window) {
         handle.focus(window, cx);
     }
@@ -253,12 +255,10 @@ fn editor(
         };
         handle.open_line(line, window, cx);
     }
-    let card = card.to_owned();
-    *editing = State::Open(Editor {
+    state.set_editor(Some(State::Open(Editor {
         campaign,
-        card,
         file,
         handle: handle.clone(),
-    });
+    })));
     handle
 }

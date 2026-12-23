@@ -24,7 +24,7 @@ enum PopupMode {
 
 struct MenuRow {
     focus: FocusHandle,
-    first: Option<char>,
+    words: SharedString,
     bounds: Rc<Cell<gpui::Bounds<Pixels>>>,
 }
 
@@ -270,11 +270,14 @@ fn menu_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
         None => {
             // With no active row the walk starts at the first one.
             let from = at.unwrap_or((count * 2).saturating_sub(1));
-            match super::focus::type_ahead(keystroke, from, count, |i| rows[i].first) {
-                Some(next) if next != from => next,
-                Some(_) => return true,
-                None => return false,
+            let handles: Vec<_> = rows.iter().map(|row| row.focus.clone()).collect();
+            let words = |row: usize| &rows[row].words;
+            let typed = super::focus::type_ahead(keystroke, from, &handles, words, window, cx);
+            if typed {
+                state(window, cx).reveal = true;
+                window.refresh();
             }
+            return typed;
         }
     };
     window.focus(&rows[to].focus, cx);
@@ -642,7 +645,7 @@ impl MenuItem {
         }
         let keys = enabled.then(|| MenuRow {
             focus,
-            first: super::focus::initial(&self.label),
+            words: self.label.clone(),
             bounds,
         });
         #[cfg(test)]
