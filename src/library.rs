@@ -28,6 +28,7 @@ pub use presentation::Section;
 pub use recovery::WaitingSource;
 use splat::content::{self, Entry, Reference, SharedText};
 use splat_content::recovery::Editor;
+use splat_content_ui::library::facts::Sort;
 pub use splat_content_ui::library::*;
 use std::{
     cell::RefCell,
@@ -119,6 +120,8 @@ pub struct Library {
     ctx: Option<StateContext>,
 
     pub view: View,
+    /// The order that the DM chose for a kind.
+    sorts: HashMap<Section, Sort>,
     found: Option<(list::Query, Arc<index::Found>)>,
     body_search: index::BodySearch,
     pub reveal: Option<Reveal>,
@@ -540,7 +543,10 @@ impl Library {
         };
         let note = &loaded.notes[at];
         if !note.is_manifest() && !loaded.in_scope(at, self.view.scope) {
-            let words = format!("Scope is now All sources, to show {}.", note.name());
+            let words = format!(
+                "The list now has everything on this computer, to show {}.",
+                note.name()
+            );
             self.view.scope = Scope::All;
             self.acts.say("scope", words);
         }
@@ -686,6 +692,7 @@ impl Library {
         Some(Place {
             file: self.open_note()?.file(),
             view: self.view.clone(),
+            sort: self.kind_sort(),
             preview: self.opened_by == OpenedBy::Preview,
             list: self.list_place,
         })
@@ -723,6 +730,7 @@ impl Library {
     pub fn shows(&self, place: &Place) -> bool {
         self.settled()
             && self.view == place.view
+            && self.kind_sort() == place.sort
             && (self.opened_by == OpenedBy::Preview) == place.preview
             && self.list_place == place.list
             && self
@@ -743,6 +751,7 @@ impl Library {
         self.form = Form::Closed;
         self.show(at, OpenedBy::Link);
         self.view = place.view.clone();
+        self.sorts.insert(self.view.section, place.sort);
         self.list_place = None;
         self.reveal = Some(Reveal::Place(place.list));
         true

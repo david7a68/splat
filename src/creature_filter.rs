@@ -47,11 +47,17 @@ pub fn chips(filter: &Filter) -> Vec<(Facet, String, String)> {
         .collect()
 }
 
-/// A press on a rating in the lowest or highest row: a second press on it removes the bound.
-pub fn choose_bound(filter: &mut Filter, high: bool, number: f64) {
-    let (lowest, highest) = &mut filter.challenge;
-    let bound = if high { highest } else { lowest };
-    *bound = (*bound != Some(number)).then_some(number);
+/// A press on a rating: the first one chooses it, and one on another makes the range between them.
+/// The next press starts again, and a press on the only one removes it.
+pub fn choose_challenge(filter: &mut Filter, number: f64) {
+    let (low, high) = match filter.challenge {
+        (Some(only), Some(high)) if only == high && only == number => (None, None),
+        (Some(only), Some(high)) if only == high => {
+            (Some(only.min(number)), Some(only.max(number)))
+        }
+        _ => (Some(number), Some(number)),
+    };
+    filter.challenge = (low, high);
 }
 
 #[cfg(test)]
@@ -64,5 +70,19 @@ mod tests {
         assert_eq!(range_words((Some(1.0), Some(5.0))), "CR 1 to 5");
         assert_eq!(range_words((Some(0.125), None)), "CR 1/8 or more");
         assert_eq!(range_words((None, Some(2.0))), "CR 2 or less");
+    }
+
+    #[test]
+    fn a_press_chooses_one_rating_and_the_next_a_range() {
+        let mut filter = Filter::default();
+        for (press, range) in [
+            (3.0, (Some(3.0), Some(3.0))),
+            (0.5, (Some(0.5), Some(3.0))),
+            (5.0, (Some(5.0), Some(5.0))),
+            (5.0, (None, None)),
+        ] {
+            choose_challenge(&mut filter, press);
+            assert_eq!(filter.challenge, range);
+        }
     }
 }

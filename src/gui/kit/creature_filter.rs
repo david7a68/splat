@@ -9,7 +9,7 @@ use gpui::{
 use gpui_component::scroll::ScrollableElement as _;
 use splat_content::content::creature_filter::{Facet, Filter, challenge_value};
 use splat_content_ui::creature_filter::{
-    chips, choose_bound, facet_word, filter_word, range_words,
+    chips, choose_challenge, facet_word, filter_word, range_words,
 };
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -28,6 +28,7 @@ pub struct FilterBar {
     beside: Option<AnyElement>,
     below: Option<AnyElement>,
     search_actions: Option<(AnyElement, usize)>,
+    counts_help: Option<SharedString>,
     facts: &'static [Facet],
     entries: &'static str,
 }
@@ -52,12 +53,14 @@ impl FilterBar {
             beside: None,
             below: None,
             search_actions: None,
+            counts_help: None,
             facts: &Facet::ALL,
             entries: "creatures",
         }
     }
 
     properties! {
+        counts_help(text),
         facts(&'static [Facet]),
         entries(&'static str),
     }
@@ -141,14 +144,14 @@ impl RenderOnce for FilterBar {
         }
         let menu = self.choices.as_ref().map(|choices| {
             let of = (choices, self.facts, self.entries);
-            menu(host, of, search_actions, window)
+            menu(host, of, self.counts_help.as_ref(), search_actions, window)
         });
         let menu_id = Self::menu_id(&host.id);
         let trigger = MenuButton::popover(menu_id, trigger, div().children(menu));
         let mut chips: Vec<_> = chips(filter)
             .into_iter()
             .map(|(facet, value, label)| {
-                let id = format!("chip:{}:{value}", facet.label());
+                let id = format!("chip:{facet:?}:{value}");
                 let off = host.press(move |filter| filter.toggle(facet, &value));
                 chip(child(&host.id, id), &label).on_click(off)
             })
@@ -175,6 +178,7 @@ impl RenderOnce for FilterBar {
 fn menu(
     host: &Host,
     (choices, facts, entries): (&Arc<Choices>, &[Facet], &str),
+    counts_help: Option<&SharedString>,
     search_actions: Option<AnyElement>,
     window: &Window,
 ) -> AnyElement {
@@ -192,12 +196,15 @@ fn menu(
             rows = rows.child(super::text(Type::Label, colors().muted, title).px(S).pt(S));
         }
         let (of, choices) = (host.clone(), choices.clone());
-        let row_id = child(&host.id, format!("fact:{}", facet.label()));
-        let section = super::QuietSection::new(row_id, facet_word(&host.filter, facet));
-        rows = rows
-            .child(section.children_when_open(move |window, cx| {
-                vec![values(of, facet, choices, window, cx)]
-            }));
+        let row_id = child(&host.id, format!("fact:{facet:?}"));
+        let section = super::QuietSection::new(row_id, facet_word(&host.filter, facet))
+            .open(facet == Facet::Challenge && facts != Facet::ALL);
+        let help = counts_help.filter(|_| facet != Facet::Challenge).cloned();
+        rows = rows.child(section.children_when_open(move |window, cx| {
+            let help = help.map(|help| super::secondary_text(help).into_any_element());
+            let values = values(of, facet, choices, window, cx);
+            [values].into_iter().chain(help).collect()
+        }));
     }
     // The menu scrolls its facts when the open ones are tall, with its bar in its own lane.
     let rows = rows.children(search_actions);
@@ -222,10 +229,10 @@ fn values(
     }
     let count = choices[&facet].len();
     let label = facet.label();
-    let list_id = child(&host.id, format!("values:{label}"));
+    let list_id = child(&host.id, format!("values:{facet:?}"));
     let make = move |i: usize| {
         let (value, count) = choices[&facet][i].clone();
-        let id = child(&host.id, format!("value:{label}:{value}"));
+        let id = child(&host.id, format!("value:{facet:?}:{value}"));
         Checkbox::new(id, value.clone(), host.filter.is_chosen(facet, &value))
             // Offer the full label even when a long list needs its own scrollbar.
             .counted(count, MENU_WIDTH - S - SCROLL_BAR_WIDTH)
@@ -246,25 +253,21 @@ fn values(
     div().h(height * 10.).child(list).into_any_element()
 }
 
+/// One press chooses a rating, and a press on another makes the range between them.
 fn challenge(host: &Host, values: &[(String, usize)]) -> gpui::Div {
-    let (lowest, highest) = host.filter.challenge;
-    let bound = |title, high, bound| {
-        let values = values.iter().filter_map(|(value, _)| {
-            let number = challenge_value(value)?;
-            let id = child(&host.id, format!("cr:{title}:{value}"));
-            let choose = host.press(move |filter| choose_bound(filter, high, number));
-            let button = Button::quiet(id, value.clone())
-                .density(Density::Scan)
-                .selected(bound == Some(number))
-                .name(format!("{title} CR {value}"));
-            Some(button.on_click(choose))
-        });
-        let row = flex_row().flex_wrap().gap(XS).children(values);
-        [super::secondary_text(title), row]
-    };
-    v_flex()
-        .pl(ICON_SLOT)
-        .gap(XS)
-        .children(bound("Lowest", false, lowest))
-        .children(bound("Highest", true, highest))
+    let range = host.filter.challenge;
+    let (low, high) = range;
+    let values = values.iter().filter_map(|(value, _)| {
+        let number = challenge_value(value)?;
+        let within = low.is_none_or(|low| low <= number) && high.is_none_or(|high| number <= high);
+        let id = child(&host.id, format!("cr:{value}"));
+        let button = Button::quiet(id, value.clone())
+            .density(Density::Scan)
+            .selected(range != (None, None) && within)
+            .name(format!("Filter CR {value}"));
+        Some(button.on_click(host.press(move |filter| choose_challenge(filter, number))))
+    });
+    let help = super::secondary_text("Choose one, or two for a range.");
+    let row = flex_row().flex_wrap().gap(XS).children(values);
+    v_flex().pl(ICON_SLOT).gap(XS).child(row).child(help)
 }

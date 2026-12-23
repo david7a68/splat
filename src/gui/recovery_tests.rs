@@ -4,7 +4,8 @@
     reason = "the test edits a fixture as an outside editor would"
 )]
 use super::harness::{Exit, Shell};
-use super::pages::{library::tests::loaded, run::tests_open::open_saved};
+use super::pages::library::tests::{loaded, scope};
+use super::pages::run::tests_open::open_saved;
 use crate::encounter_run::Field;
 use crate::fixtures::{RUN, Seed};
 use std::time::Duration;
@@ -237,13 +238,8 @@ fn a_crash_keeps_the_participants_note_and_the_library_edit_separate() {
 
     shell.click("Library");
     loaded(&mut shell);
-    shell.click_through(&[
-        "id:library-scope",
-        "Ashen Marches",
-        "Ash Exposure · Rule",
-        "Edit Markdown",
-        "Markdown editor",
-    ]);
+    scope(&mut shell, "Ashen Marches");
+    shell.click_through(&["Ash Exposure · Rule", "Edit Markdown", "Markdown editor"]);
     let file = shell.read_app(|app| app.library.open_file().unwrap());
     let before = std::fs::read_to_string(&file).unwrap();
     shell.press("ctrl-end");

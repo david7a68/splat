@@ -3,6 +3,7 @@
     clippy::disallowed_methods,
     reason = "a test writes its fixtures and outside changes in a temporary folder"
 )]
+use super::facts::Fact;
 use super::*;
 use crate::content_workspace::{CampaignDocument, Catalogue, note_id, patch_fields};
 use splat::content::creature_filter::{Facet, Filter};
@@ -454,8 +455,8 @@ fn a_line_that_differs_from_its_entry_is_corrected_in_one_press() {
     bench.watch();
     let marked = |bench: &Bench| {
         let loaded = bench.library.loaded.as_ref().unwrap();
-        let row = loaded.row_line(bench.at("Ash.md"), Scope::All, None);
-        row.contains("First heading differs · Rule")
+        let row = loaded.row_line(bench.at("Ash.md"), ((Scope::All, Section::All), None), None);
+        row.whole().contains("First heading differs · Rule")
     };
     let shown = |library: &Library| library.acts.shown(|owner| library.shows_act(owner)).count();
     let found = |bench: &Bench, words: &str| {
@@ -1209,6 +1210,78 @@ fn a_draft_waits_for_its_package_and_the_forms_keep_their_words() {
 }
 
 #[test]
+fn a_sorted_list_keeps_what_the_dm_reads_and_puts_a_missing_fact_last() {
+    let mut bench = Bench::new(&[]);
+    let whole = "1 (XP 200; PB +2)";
+    for (name, rating) in [
+        ("Ash", "3 (XP 700; PB +2)"),
+        ("Bog", ""),
+        ("Cur", "1/2 (XP 100; PB +2)"),
+        ("Dun", "3 (XP 700; PB +2)"),
+    ] {
+        let text = note_text(name, "creature", None);
+        assert!(text.contains(whole));
+        bench.write(&format!("{name}.md"), text.replace(whole, rating));
+    }
+    bench.watch();
+    let package = bench.module.id;
+    bench.library.choose_scope(Scope::Package(package));
+    bench.library.choose_section(Section::Creatures);
+    bench.frame();
+    let names = |bench: &Bench| {
+        let found = bench.library.found().unwrap().notes().into_iter();
+        let name = |at| bench.library.note(at).unwrap().name().to_owned();
+        found.map(name).collect::<Vec<_>>().join(" ")
+    };
+    let open = |bench: &Bench| bench.library.open_note().unwrap().name().to_owned();
+    assert_eq!(
+        (names(&bench), open(&bench)),
+        ("Ash Bog Cur Dun".into(), "Ash".into())
+    );
+    let rating = Some(Fact::Of(Facet::Challenge));
+    bench.library.sort_by(rating);
+    bench.frame();
+    assert_eq!(names(&bench), "Cur Ash Dun Bog");
+    assert_eq!(open(&bench), "Cur", "the list opens its first entry");
+    bench.open("Bog.md");
+    bench.library.sort_by(rating);
+    bench.frame();
+    assert_eq!(names(&bench), "Ash Dun Cur Bog", "equal ratings go by name");
+    assert_eq!(open(&bench), "Bog", "the entry of the DM stays");
+    // A new order keeps a draft, and a change outside gives its entry a new place.
+    let draft = bench.draft("Bog.md", "It hums.");
+    bench.library.sort_by(rating);
+    let ash = bench.read("Ash.md").replace("3 (XP 700", "1/8 (XP 25");
+    bench.write("Ash.md", ash);
+    bench.watch();
+    assert_eq!(names(&bench), "Cur Ash Dun Bog");
+    assert_eq!(bench.library.draft_text(), draft);
+    bench.library.discard();
+    bench.frame();
+    assert_eq!(names(&bench), "Ash Cur Dun Bog");
+
+    // A line has five facts, and the one that sorts the list comes first.
+    bench.library.choose_scope(Scope::All);
+    bench.library.choose_section(Section::Creatures);
+    let shrub = |bench: &mut Bench| {
+        bench.frame();
+        let rows = 0..bench.library.found().unwrap().len();
+        let mut rows = rows.filter_map(|row| bench.library.entry_row(row, None, &[]));
+        let row = rows.find(|row| row.name == "Awakened Shrub");
+        let row = row.unwrap();
+        let hover = row.line.whole();
+        assert!(
+            hover.contains("Small") && hover.contains("Forest"),
+            "{hover}"
+        );
+        row.line.facts
+    };
+    assert_eq!(shrub(&mut bench), "CR 0 · AC 9 · HP 10 · Plant · Small");
+    bench.library.sort_by(Some(Fact::Of(Facet::Habitat)));
+    assert_eq!(shrub(&mut bench), "Forest · CR 0 · AC 9 · HP 10 · Plant");
+}
+
+#[test]
 fn the_index_finds_what_a_read_of_every_note_finds() {
     let mut bench = Bench::new(&["Ash Drake", "Cinder Wolf", "Lantern"]);
     // A change of one file reads no other file again.
@@ -1228,9 +1301,17 @@ fn the_index_finds_what_a_read_of_every_note_finds() {
         let found = bench.library.found().unwrap();
         let notes = &bench.library.loaded.as_ref().unwrap().notes;
         let names = found.notes().into_iter().map(|at| &notes[at]);
-        let own = names.filter(|note| note.owner.editable());
+        let own = names.filter(|note| note.owner.editable() || words.contains(':'));
         own.map(|note| note.name().to_owned()).collect::<Vec<_>>()
     };
+    let rituals = [
+        "Comprehend Languages",
+        "Detect Magic",
+        "Detect Poison and Disease",
+        "Identify",
+        "Speak with Animals",
+    ];
+    let reactions = ["Counterspell", "Feather Fall", "Hellish Rebuke", "Shield"];
     for (words, expected) in [
         ("cinder", &["Cinder Wolf"][..]),
         ("wolf cinder", &["Cinder Wolf"]),
@@ -1238,6 +1319,8 @@ fn the_index_finds_what_a_read_of_every_note_finds() {
         ("under bridge", &["Hollow"]),
         ("den/hollow", &["Hollow"]),
         ("lanterm", &["Lantern"]),
+        ("school:divination ritual:yes level:1", &rituals),
+        ("casting:reaction", &reactions),
         ("nowhere", &[]),
     ] {
         let before = view::entry_work_done();
