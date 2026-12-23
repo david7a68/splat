@@ -377,12 +377,8 @@ impl NoteState {
         };
         input.cell = None;
         let range = bytes.start.max(input.range.start)..bytes.end.min(input.range.end);
-        let hit = found::Match {
-            block: 0,
-            anchor: range.start,
-            place: found::Place::Source(range),
-            source: None,
-        };
+        let start = range.start;
+        let hit = found::Match::new(0, found::Place::Source(range), start, None);
         input.tint(&[hit], window.content_mask().bounds, cx, |_, bounds| {
             window.paint_quad(gpui::fill(bounds, color));
         });

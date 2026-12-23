@@ -45,12 +45,9 @@ fn matches_keep_whole_characters_and_words() {
 }
 
 fn part(id: &'static str, places: &[usize]) -> Part {
-    let found = places.iter().map(|at| Match {
-        block: *at,
-        place: Place::Words(*at..at + 3),
-        anchor: *at,
-        source: None,
-    });
+    let found = places
+        .iter()
+        .map(|at| Match::new(*at, Place::Words(*at..at + 3), *at, None));
     Part {
         id: ElementId::Name(id.into()),
         folds: Vec::new(),
@@ -106,7 +103,6 @@ fn the_current_match_is_kept_by_what_it_is() {
             part: Owner::Part(ElementId::Name("note".into())),
             from,
             number: 0,
-            past: 0,
             moved: true,
         })
     };
@@ -131,12 +127,12 @@ fn the_current_match_is_kept_by_what_it_is() {
     state.drawing = reversed;
     state.count(false);
     assert_eq!(state.current, Some(1), "the next document");
-    // The second cell of a row has the place of the row, before the first cell.
-    let row = || part("note", &[6, 4, 20]);
+    // Two matches in one drawn row of fields have the place of the row.
+    let row = || part("note", &[4, 4, 20]);
     (state.current, state.held) = (Some(1), None);
     for (drawing, current) in [(vec![row()], 1), (vec![part("other", &[0]), row()], 2)] {
         state.drawing = drawing;
         state.count(false);
-        assert_eq!(state.current, Some(current), "the same cell");
+        assert_eq!(state.current, Some(current), "the same words of the row");
     }
 }
