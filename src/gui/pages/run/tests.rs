@@ -414,6 +414,28 @@ fn the_dead_wait_at_the_end_and_a_creature_leaves_the_fight() {
     shell.expect_unclipped("Undo: remove Cinder Wolf 2 from the fight");
     shell.press("ctrl-z");
     assert_eq!(drawn(&mut shell), dead);
+    // Delete in the list does the same and goes on to the next row. In Amount it edits the number.
+    shell.click(OTHER);
+    shell.press("delete");
+    assert_eq!(drawn(&mut shell), dead);
+    let in_list = |shell: &mut Shell| {
+        shell.read_root_window(|root, window, _| {
+            let list = root.pages.run.roster_focus.as_ref();
+            list.is_some_and(|list| list.is_focused(window))
+        })
+    };
+    for _ in 0..60 {
+        if !in_list(&mut shell) {
+            shell.press("shift-tab");
+        }
+    }
+    for left in [&standing[..], &standing[..standing.len() - 1]] {
+        assert!(in_list(&mut shell));
+        shell.press("delete");
+        assert_eq!(drawn(&mut shell), left);
+    }
+    shell.press("ctrl-z ctrl-z");
+    assert_eq!(drawn(&mut shell), dead);
 
     // In a long list a creature that dies leaves the screen. Shift+F10 brings its row back.
     on_run(&mut shell, |run| {
@@ -833,16 +855,19 @@ fn setup_starts_round_one_and_undo_brings_it_back() {
         "Send or settle the D&D Beyond changes for {PLAYER} first."
     ));
     assert_eq!(drawn(&mut shell, "Here: "), all);
-    let mut left = all.clone();
-    shell.click(&format!("Initiative for {}", all[2]));
-    shell.press("tab");
-    for step in 0..2 {
-        shell.press("shift-f10 end enter");
-        left.remove(2);
-        assert_eq!(drawn(&mut shell, "Here: "), left, "removal {step}");
+    for keys in ["shift-f10 end enter", "delete"] {
+        let mut left = all.clone();
+        shell.click(&format!("Initiative for {}", all[2]));
+        shell.press("tab");
+        for step in 0..2 {
+            shell.press(keys);
+            left.remove(2);
+            assert_eq!(drawn(&mut shell, "Here: "), left, "{keys}, {step}");
+        }
+        on_run(&mut shell, |run| (0..2).for_each(|_| run.undo()));
+        assert_eq!(drawn(&mut shell, "Here: "), all);
     }
-    on_run(&mut shell, |run| (0..count + 2).for_each(|_| run.undo()));
-    assert_eq!(drawn(&mut shell, "Here: "), all);
+    on_run(&mut shell, |run| (0..count).for_each(|_| run.undo()));
     shell.right_click(&npc);
     shell.click(&format!("Initiative score ({score})"));
     assert_eq!(row(&mut shell, &npc).initiative, Some(score));

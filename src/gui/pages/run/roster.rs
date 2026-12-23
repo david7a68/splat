@@ -1063,6 +1063,7 @@ pub(super) fn remove_item() -> kit::MenuItem {
     kit::MenuItem::new("Remove from fight")
         .removal()
         .rule_before()
+        .key("Delete")
         .detail("The Log keeps its lines")
 }
 

@@ -215,10 +215,7 @@ impl Run {
         if began {
             self.page.show(Panel::Reference);
         }
-        if starts_turn {
-            self.follow_turn();
-        }
-        self.forget_removed_participants(keyboard);
+        self.follow_step(starts_turn, keyboard);
         Ok(())
     }
 

@@ -2525,16 +2525,17 @@ turns, `Read <condition>` and `Remove from fight`.
 - **The row's turns** (`Run::turns_action`, Alt+A). `Mark absent` or `Mark present`. For a monster at 0 HP,
   `Keep its turns` or `Skip its turns`. The campaign's rule makes the first choice when the monster dies, in the
   same step as the damage. When the row that has the turn becomes absent, the turn goes on in the same step.
-- **Remove from fight.** The row goes with its effects, and Undo brings all of it back. The Log keeps its lines,
-  and an effect that it gave to another row stays. Refuse it only for a thing that would be lost: a number,
-  words or a sheet change that waits for the row (`Run::still_waits`). The reason names the thing and what ends
-  it: `Apply or clear 7 damage for Wolf 3 first.` The fight also keeps the last row that can take a turn, whoever
-  has the turn. A row that left acts nowhere (`Run::row_of`), and its own timers stand still.
-  In Setup a number stops nothing, because no row shows it: it goes and comes with its creature.
-  Only the row that left stops being a target. An armed action ends with its actor or its last target. The
-  keyboard always goes to the next row on screen, so the same keys take the next one out. When the chosen row
-  leaves and no target is left, the creature that has the turn is chosen, and in Setup the keyboard's row.
-  A hero who comes back without HP (`Add to fight`) comes back absent, so that `Correct` has a row.
+- **Remove from fight** (Delete on a row of the list, in Setup and in the fight, and never in a field). The row goes
+  with its effects, and Undo brings all of it back. The Log keeps its lines, and an effect that it gave to another row
+  stays. Refuse it only for a thing that would be lost: a number, words or a sheet change that waits for the row
+  (`Run::still_waits`). The reason names the thing and what ends it: `Apply or clear 7 damage for Wolf 3 first.` The
+  fight also keeps the last row that can take a turn, whoever has the turn. A row that left acts nowhere
+  (`Run::row_of`), and its own timers stand still. In Setup a number stops nothing, because no row shows it: it goes
+  and comes with its creature. Only the row that left stops being a target, also when the turn leaves with it. A
+  number in Amount stays with the targets that are left. An armed action ends with its actor or its last target. The
+  keyboard always goes to the next row on screen, so the same keys take the next one out. When the chosen row leaves
+  and no target is left, the creature that has the turn is chosen, and in Setup the keyboard's row. A hero who comes
+  back without HP (`Add to fight`) comes back absent, so that `Correct` has a row.
 
 **Setup.** Each row has the name, `Roll` for an NPC, the initiative field, the two arrows for a tie, the place,
 `Here` and the menu on one line. The second line gives the tag, side, HP, AC, PP and states, and `Shared roll`

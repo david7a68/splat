@@ -4901,7 +4901,11 @@ mod tests {
         // A dead creature that leaves the fight still gives its loot and its XP. One that stood
         // gives what the DM rolled for it, and not its item.
         run.play(Command::Loot(vec![roll("slot2", 1, 1, "Sapphire")]));
-        let loot = run.rewards().loot;
+        for (row, challenge) in [(1, "1"), (2, "2")] {
+            with_field(&mut run, row, "splat_creature", "cr_text", challenge.into());
+        }
+        let (loot, downed) = (run.rewards().loot, run.rewards().downed);
+        assert_eq!(downed, [(run.row(1).name.clone(), Some(200))]);
         assert!(loot.contains(&"Sapphire".into()) && !loot.contains(&"Silver comb".into()));
         run.play(Command::Continue);
         for row in [1, 2] {
@@ -4909,7 +4913,7 @@ mod tests {
         }
         run.play(Command::End(String::new()));
         assert_eq!(run.rewards().loot, loot);
-        assert_eq!(run.rewards().downed.len(), 1);
+        assert_eq!(run.rewards().downed, downed);
         assert!(run.undo_continues() && run.last_log() == "Ended in round 1.");
     }
 

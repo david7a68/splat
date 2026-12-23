@@ -1680,10 +1680,12 @@ impl Run {
         let Some(cast) = now else {
             return self.end_action();
         };
-        (self.dock, self.page.also) = (cast.dock, cast.also);
-        if cast.selected != self.page.selected {
-            self.page.select_row(cast.selected);
-        }
+        self.retarget(|run| {
+            (run.dock, run.page.also) = (cast.dock, cast.also);
+            if cast.selected != run.page.selected {
+                run.page.select_row(cast.selected);
+            }
+        });
     }
 
     pub(super) fn end_action(&mut self) {
@@ -1861,6 +1863,8 @@ mod tests {
             (false, 2, None, 0),
             (false, 2, Some(1), 0),
             (false, 2, None, 2),
+            (false, 1, None, 2),
+            (false, 1, Some(4), 2),
         ] {
             let case = format!("armed {armed}, {chosen} and {also:?}, turn {turn}");
             let mut run = started();
@@ -1877,24 +1881,27 @@ mod tests {
             });
             run.set_key_row(2);
             let mut stay = vec![0, 1, 2, 3, 4];
+            let mut targets: BTreeSet<_> = also.into_iter().chain([chosen]).collect();
             for (leaves, keyboard) in [(2, 3), (3, 4), (4, 1)] {
                 assert_eq!(run.key_row(), leaves, "{case}");
                 run.remove_row(run.key_row());
                 stay.retain(|row| *row != leaves);
-                assert_eq!(run.state().order, stay, "{case}");
-                assert_eq!(run.key_row(), keyboard, "{case}");
-                // Another chosen row stays chosen, and the action with it.
-                let left = if chosen == 2 && also.is_none() {
-                    run.current().unwrap()
-                } else {
-                    1
-                };
-                assert_eq!(
-                    (run.page.selected, run.targets()),
-                    (left, vec![left]),
-                    "{case}"
-                );
-                assert_eq!(run.armed().is_some(), armed, "{case}");
+                targets.remove(&leaves);
+                for again in [false, true] {
+                    if again {
+                        run.undo();
+                        run.redo();
+                    }
+                    let case = format!("{case}, {leaves} leaves, again {again}");
+                    assert_eq!(run.state().order, stay, "{case}");
+                    assert_eq!(run.key_row(), keyboard, "{case}");
+                    // The other targets stay, and the action with them. The turn is the last resort.
+                    if targets.is_empty() {
+                        targets.extend(run.current());
+                    }
+                    assert_eq!(BTreeSet::from_iter(run.targets()), targets, "{case}");
+                    assert_eq!(run.armed().is_some(), armed, "{case}");
+                }
             }
         }
         for leaves in [ACTOR, 2] {
@@ -2261,7 +2268,17 @@ mod tests {
     #[test]
     fn a_number_is_never_lost_and_never_another_rows() {
         type Act = fn(&mut Run, usize);
-        let begins: [(&str, Act); 6] = [
+        fn read_again(run: &mut Run) {
+            let dir = tempfile::tempdir().unwrap();
+            let campaign = stored(run, dir.path());
+            let mut drafts = splat_content::recovery::Drafts::new(Some(campaign));
+            assert!(run.request_close());
+            run.recover(&mut drafts);
+            drafts.restart();
+            *run = Run::open(run.path().unwrap(), campaign).unwrap();
+            run.recover(&mut drafts);
+        }
+        let begins: [(&str, Act); 7] = [
             ("typed", |run, row| {
                 run.select(row);
                 run.edit_amount("6".into());
@@ -2291,9 +2308,15 @@ mod tests {
                 run.use_link(breath());
                 run.edit_amount("6".into());
             }),
+            ("half of one", |run, row| {
+                run.select(2);
+                run.toggle_target(row);
+                run.toggle_half(2);
+                run.edit_amount("1".into());
+            }),
         ];
         // The row that takes the number, and what the DM does next.
-        let ways: [(&str, usize, Act); 19] = [
+        let ways: [(&str, usize, Act); 23] = [
             ("another row", 1, |run, _| run.select(0)),
             ("Conditions of another row", 1, |run, _| {
                 run.conditions_for(0)
@@ -2335,6 +2358,15 @@ mod tests {
                 run.redo();
                 run.select(row);
             }),
+            ("another row goes", 1, |run, _| run.remove_row(2)),
+            ("another row goes and comes back", 1, |run, _| {
+                run.remove_row(2);
+                run.undo();
+            }),
+            ("another row goes, apply", 1, |run, _| {
+                run.remove_row(2);
+                run.enter();
+            }),
             ("Setup again", 1, |run, _| {
                 run.undo();
                 run.undo();
@@ -2361,15 +2393,10 @@ mod tests {
                 run.settle_unapplied(Some(row), true);
                 run.resume_action();
             }),
-            ("Pause and read again", 1, |run, _| {
-                let dir = tempfile::tempdir().unwrap();
-                let campaign = stored(run, dir.path());
-                let mut drafts = splat_content::recovery::Drafts::new(Some(campaign));
-                assert!(run.request_close());
-                run.recover(&mut drafts);
-                drafts.restart();
-                *run = Run::open(run.path().unwrap(), campaign).unwrap();
-                run.recover(&mut drafts);
+            ("Pause and read again", 1, |run, _| read_again(run)),
+            ("another row goes, Pause and read again", 1, |run, _| {
+                run.remove_row(2);
+                read_again(run);
             }),
         ];
         for (begin, start) in begins {

@@ -422,10 +422,8 @@ impl Run {
             && self.amount().is_empty()
             && self.keyboard_mark().is_none()
             && self.dock.shares.is_empty();
-        if starts_turn && (forward || (untouched && !started)) {
-            self.follow_turn();
-        }
-        self.forget_removed_participants(keyboard);
+        let follows = starts_turn && (forward || (untouched && !started));
+        self.follow_step(follows, keyboard);
         self.error = None;
         Ok(())
     }
@@ -484,10 +482,17 @@ impl Run {
         Some(format!("{what} for {} first.", p.shown_name()))
     }
 
-    /// The page forgets the rows that left, and the keyboard goes to the row `keyboard`. None: no
-    /// row left.
-    pub(super) fn forget_removed_participants(&mut self, keyboard: Option<usize>) {
-        let Some(keyboard) = keyboard else { return };
+    /// The page goes to the creature whose turn starts. When a row left (`keyboard` is where the
+    /// keyboard goes), what the DM chose stays, also when the turn left with that row.
+    pub(super) fn follow_step(&mut self, starts_turn: bool, keyboard: Option<usize>) {
+        match keyboard {
+            Some(keyboard) => self.forget_removed_participants(keyboard),
+            None if starts_turn => self.follow_turn(),
+            None => {}
+        }
+    }
+
+    fn forget_removed_participants(&mut self, keyboard: usize) {
         let here: BTreeSet<usize> = self.state.order.iter().copied().collect();
         let keys: BTreeSet<String> = self.state.here().map(|(_, p)| p.key.clone()).collect();
         self.page.effect_open.take_if(|key| !keys.contains(key));
@@ -501,7 +506,10 @@ impl Run {
         self.sheet_inspiration.retain(|row, _| here.contains(row));
         self.drop_targets_that_left(&here);
         if !here.contains(&self.page.selected) {
-            self.page.select_row(self.current().unwrap_or(keyboard));
+            match self.current() {
+                Some(current) => self.page.follow_turn(current),
+                None => self.page.select_row(keyboard),
+            }
         }
         self.set_key_row(keyboard);
     }
