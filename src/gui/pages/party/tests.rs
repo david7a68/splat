@@ -1979,8 +1979,18 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
         [bar, small, tile]
     };
     let sizes = crate::gui::harness::layouts("party-bar-narrow", Seed::Campaign, steps);
-    assert_eq!(sizes.minimum, sizes.narrow, "the height gives no value");
-    assert_eq!(sizes.desktop, sizes.tall, "the height gives no value");
+    // The bar has one line. In a taller window the tile has taller rows, with a line for values.
+    for (low, high) in [(sizes.minimum, sizes.narrow), (sizes.desktop, sizes.tall)] {
+        assert_eq!(low[0], high[0], "the height gives the bar no value");
+        assert!(
+            low[1] <= high[1] && low[2] <= high[2],
+            "a taller tile keeps its values"
+        );
+    }
+    assert_eq!(
+        sizes.narrow[1], 1,
+        "a tall tile of two columns shows passive Perception"
+    );
     let sizes = [sizes.minimum, sizes.compact, sizes.desktop, sizes.full_4k];
     // In a tile of two columns the values give way last to the name and the HP.
     for (place, from) in [(0, 0), (1, 1), (2, 0)] {

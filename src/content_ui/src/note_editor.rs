@@ -222,7 +222,7 @@ pub type Managed = fn(&str) -> Option<String>;
 pub struct Segment {
     pub text: Range<usize>,
     pub kind: BlockKind,
-    style_start: usize,
+    pub(crate) style_start: usize,
     /// A list item's marker with its spaces and task box. The seat starts after it.
     pub mark: Option<Range<usize>>,
 }

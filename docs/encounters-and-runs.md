@@ -130,6 +130,12 @@ Moving the current participant takes effect after **Next turn**.
   choose full or half damage, or to drop it. If you typed the number before you
   chose a target, select the target, then **Put 9 damage in Amount**.
 - Use a row's half mark to round its damage down for a save.
+- For an attack, select it on the creature's card or press Ctrl+1 to Ctrl+9, then
+  click the target. The panel says **Hit** or **Miss** and puts the damage of a
+  hit in Amount. Press Enter to apply it. If you rule otherwise, select **Make
+  it a miss** or **Make it a hit**. Select **Bite again** for the next attack.
+  A natural 20 hits and a natural 1 misses. For a target with no AC, the
+  panel shows the total and you decide.
 - For a saving throw, click each target or use Ctrl+Up or Ctrl+Down and Space.
   You can include the caster. Click again to remove a target.
   Select **Roll damage** to see each target's share. A successful save can
@@ -180,8 +186,8 @@ Moving the current participant takes effect after **Next turn**.
   Beside Lookup or Notes, Ctrl+Shift+D opens Dice when space is short.
   The roll stays in the log and ends Redo across pages. Undo applies to the preceding change.
 
-You resolve attacks, damage modifiers, condition effects, Concentration,
-death and recovery. Splat records your decisions.
+You decide on damage modifiers, condition effects, Concentration, death and
+recovery, and you can change what a roll gave. Splat records your decisions.
 
 Press F1 to see the shortcuts for the fight. Use letter shortcuts in the roster
 or Amount. When Notes is open, letters typed there go to the note. In Lookup,
@@ -192,7 +198,7 @@ Dice rolls again, even when Amount still contains a number.
 | Key | Command |
 | --- | --- |
 | Ctrl+Enter | Next turn |
-| Enter or Shift+Enter | Damage or heal by the typed amount; a sign or `=` decides. With an action armed and no amount, Enter uses it on the keyboard's row |
+| Enter or Shift+Enter | Damage or heal by the typed amount; a sign or `=` decides. With an action armed, Enter goes on: roll against the keyboard's row, roll a save's damage, apply it, or end a miss |
 | Alt+T | Replace temporary HP with the amount |
 | A | Focus the amount |
 | 0 to 9, +, −, - or = | Type an amount. A sign starts a new amount. A digit takes the place of a rolled amount. |
@@ -210,8 +216,8 @@ Dice rolls again, even when Amount still contains a number.
 | Alt+S | Cast the next concentration spell of the keyboard's row that needs no roll |
 | Alt+A | Mark the keyboard's row absent or present |
 | E | Effect |
-| I | Put the offered damage (**10 damage if it hits**) in Amount |
-| Ctrl+1 to 9 | Arm an action. On a linked sheet, Tab to any attack and press Enter or Space. |
+| I or M | Make the attack a hit or a miss. Its damage goes with it |
+| Ctrl+1 to 9 | Arm an action for one use. On a linked sheet, Tab to any attack and press Enter or Space. |
 | Ctrl+G | Add to fight |
 | Ctrl+R | Before combat: roll NPC initiative |
 | Ctrl+K | Search in Lookup, from every place. Escape closes it |

@@ -826,7 +826,6 @@ fn read_body(
         Arc::new(NoLinks),
     )
     .library()
-    .empty_value_block(false)
     .on_open(move |link, window, cx| open(link, window, cx))
     .on_own_note(follow_note(index, cx))
     .destinations(destinations(index, cx))

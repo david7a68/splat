@@ -88,24 +88,6 @@ impl Layout {
         let room = whole - rests.unwrap_or_default();
         let count = rows.len() as f32;
         let lines = |lines: f32| Density::Scan.row() * lines * count <= height;
-        let step = fullest(|step| table(step) + reserve <= room);
-        let step = step.filter(|step| step.names == Names::First || !lines(2.0));
-        if let Some(step) = step {
-            let columns = Columns::of(rows, step);
-            let words = rows.iter().filter(|row| row.conditions > 0.0);
-            let words = words.map(|row| S_F + row.conditions);
-            let used = columns.width(step);
-            let rests = rests.map(|rests| px(used + rests + S_F * 2.0 + words.fold(0.0, f32::max)));
-            let names_fit = room - used - S_F >= CONDITIONS_LEAST;
-            return Self {
-                step,
-                table: Some(columns),
-                lines: 1.0,
-                names_fit,
-                short: Vec::new(),
-                rests,
-            };
-        }
         let line = room - XS_F * 2.0;
         let detail = lines(3.0);
         let stats = |row: &Measured, step: Step| {
@@ -125,10 +107,31 @@ impl Layout {
                 name + stats(row, step) + counted(row) <= line && hp <= line
             })
         };
+        let wrapped = fullest(fits).unwrap_or(LEAST);
+        // One line for each player is calmer, but it does not cost a tall tile the AC.
+        let enough = |step: &Step| step.shown >= if detail { wrapped.shown.min(2) } else { 0 };
+        let step = fullest(|step| table(step) + reserve <= room);
+        let step = step.filter(|step| step.names == Names::First || !lines(2.0));
+        if let Some(step) = step.filter(enough) {
+            let columns = Columns::of(rows, step);
+            let words = rows.iter().filter(|row| row.conditions > 0.0);
+            let words = words.map(|row| S_F + row.conditions);
+            let used = columns.width(step);
+            let rests = rests.map(|rests| px(used + rests + S_F * 2.0 + words.fold(0.0, f32::max)));
+            let names_fit = room - used - S_F >= CONDITIONS_LEAST;
+            return Self {
+                step,
+                table: Some(columns),
+                lines: 1.0,
+                names_fit,
+                short: Vec::new(),
+                rests,
+            };
+        }
         let step = Step {
             portrait: false,
             names: Names::First,
-            ..fullest(fits).unwrap_or(LEAST)
+            ..wrapped
         };
         let short = rows.iter().map(|row| {
             row.first.unwrap_or_default() + shared(stats(row, step) + counted(row)) > line

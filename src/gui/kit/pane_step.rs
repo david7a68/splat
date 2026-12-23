@@ -47,18 +47,31 @@ impl PaneStop {
 const WALK: usize = 4096;
 
 #[derive(Clone)]
-pub(crate) struct Origin(WeakFocusHandle);
+pub(crate) struct Origin {
+    focus: WeakFocusHandle,
+    writing: bool,
+}
 
 impl Origin {
     pub(crate) fn here(window: &Window, cx: &App) -> Option<Self> {
-        window.focused(cx).map(|focus| Self(focus.downgrade()))
+        window.focused(cx).map(|focus| Self::at(&focus))
+    }
+
+    fn at(focus: &FocusHandle) -> Self {
+        Self {
+            focus: focus.downgrade(),
+            writing: false,
+        }
     }
 
     fn trigger(window: &Window, cx: &mut App) -> Option<Self> {
         if !window.last_input_was_keyboard()
             && let Some(origin) = drawn(window, cx, |drawn| drawn.writing.take())
         {
-            return Some(origin);
+            return Some(Self {
+                writing: true,
+                ..origin
+            });
         }
         Self::here(window, cx)
     }
@@ -66,7 +79,7 @@ impl Origin {
     pub(crate) fn resume(self, page: &FocusHandle, window: &mut Window, cx: &mut App) {
         let page = page.clone();
         window.defer(cx, move |window, cx| {
-            if let Some(target) = self.0.upgrade()
+            if let Some(target) = self.focus.upgrade()
                 && target.is_rendered(window)
                 && window
                     .focused(cx)
@@ -78,12 +91,28 @@ impl Origin {
     }
 }
 
+/// A form that takes the keyboard for a while.
 #[derive(Default)]
 pub(crate) struct Detour<K> {
     open: Option<(K, Option<Origin>)>,
+    control: Option<Origin>,
+    /// The form closed in the last draw: where the keyboard goes, the first choice first.
+    back: Vec<Origin>,
 }
 
 impl<K: Eq> Detour<K> {
+    /// The control that the form stands in for. The keyboard comes back to it, but a DM who was
+    /// writing before goes back to the words.
+    pub(crate) fn stands_for(&mut self, control: &FocusHandle) {
+        self.control = Some(Origin::at(control));
+    }
+
+    /// The control for a keyboard that went away with the form.
+    pub(crate) fn back(&self, window: &Window) -> Option<FocusHandle> {
+        let mut controls = self.back.iter().filter_map(|to| to.focus.upgrade());
+        controls.find(|control| control.is_rendered(window))
+    }
+
     pub(crate) fn show(
         &mut self,
         owner: K,
@@ -95,11 +124,17 @@ impl<K: Eq> Detour<K> {
         if self.open.as_ref().is_some_and(|(key, _)| *key != owner) {
             self.open = None;
         }
+        self.back.clear();
         if open {
             self.open
                 .get_or_insert_with(|| (owner, Origin::trigger(window, cx)));
-        } else if let Some((_, Some(origin))) = self.open.take() {
-            origin.resume(page, window, cx);
+        } else if let Some((_, origin)) = self.open.take() {
+            let mut back = [self.control.take(), origin];
+            back.sort_by_key(|to| !to.as_ref().is_some_and(|to| to.writing));
+            self.back.extend(back.into_iter().flatten());
+            for to in self.back.clone() {
+                to.resume(page, window, cx);
+            }
         }
     }
 }

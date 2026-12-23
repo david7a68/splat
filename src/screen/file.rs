@@ -55,17 +55,8 @@ const TOP_ROWS: u32 = 3;
 const BOTTOM_ROWS: u32 = 4;
 pub const STARTER_ROWS: u32 = TOP_ROWS + BOTTOM_ROWS;
 
-impl Grid {
-    pub(crate) fn has_starter_layout(&self) -> bool {
-        let starter = built_in();
-        let starter = &starter.grids[0].tiles;
-        self.tiles.len() == starter.len()
-            && (self.tiles.iter()).all(|tile| starter.iter().any(|one| one.place == tile.place))
-    }
-}
-
 pub fn built_in() -> Screen {
-    let log = Kind::Section(Section::this_session(crate::sessions::WHAT_HAPPENED));
+    let log = Kind::Section(Section::log());
     let mut grid = Grid::new("table", "Table");
     let cols = super::COLUMNS / 3;
     let view = |kind| vec![Tab::new("view", kind)];

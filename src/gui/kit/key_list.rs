@@ -215,6 +215,7 @@ impl KeyList {
         }
         let row = self.line_for(row);
         match &self.measured {
+            Some(state) if whole_in_view(state, row) => {}
             Some(state)
                 if row > state.logical_scroll_top().item_ix
                     && state.bounds_for_item(row).is_none() =>
@@ -244,25 +245,41 @@ impl KeyList {
         }
     }
 
-    /// A short list whose owner draws and marks its rows.
+    /// The keyboard came to the list. The wheel, a narrower pane or a save can have moved the active
+    /// row out of view.
+    pub fn enter(&mut self, count: usize, window: &mut Window, cx: &mut App) {
+        let focus = self.focus_handle(cx);
+        if super::focus::due(&focus, window, cx)
+            && let Some(row) = self.active(count)
+        {
+            self.reveal(row);
+            super::refresh_next_frame(window);
+        }
+    }
+
+    /// A short list whose owner draws and marks its rows. `enter` calls [`Self::enter`].
     pub fn draw<R: IntoElement + 'static>(
-        &self,
-        id: impl Into<ElementId>,
-        name: impl Into<SharedString>,
+        &mut self,
+        (id, name): (ElementId, SharedString),
         row_height: Pixels,
         (count, page): (usize, usize),
         rows: impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<R> + 'static,
-        handler: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
+        (handler, enter): (
+            impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
+            impl Fn(&(), &mut Window, &mut App) + 'static,
+        ),
+        cx: &App,
     ) -> AnyElement {
-        let (id, name) = (id.into(), name.into());
-        let list = frame(&id, &name, gpui::Role::ListBox, handler)
-            .rounded(RADIUS_CONTROL)
-            .h(Self::height_for_rows(row_height, count.min(page)))
-            .child(uniform_column(id.clone(), &self.scroll, count, rows));
+        let rows = uniform_column(id.clone(), &self.scroll, count, rows);
+        let body = |frame: gpui::Stateful<Div>| {
+            let height = Self::height_for_rows(row_height, count.min(page));
+            frame.rounded(RADIUS_CONTROL).h(height).child(rows)
+        };
+        let list = frame(&id, &name, gpui::Role::ListBox, handler, body, enter);
         let list = super::target(list, name);
         let keys = ElementId::from((id, "keys"));
-        super::focus::stop(list, keys, self.focus.clone(), super::focus::Ring::Edge)
-            .into_any_element()
+        let focus = Some(self.focus_handle(cx));
+        super::focus::stop(list, keys, focus, super::focus::Ring::Edge).into_any_element()
     }
 
     pub fn focused(&self, window: &Window) -> bool {
@@ -277,18 +294,27 @@ impl KeyList {
     }
 }
 
+fn whole_in_view(list: &gpui::ListState, line: usize) -> bool {
+    let view = list.viewport_bounds();
+    let line = list.bounds_for_item(line);
+    line.is_some_and(|line| line.top() >= view.top() && line.bottom() <= view.bottom())
+}
+
 fn row_has_keyboard(focus: &FocusHandle, field: Option<&FocusHandle>, window: &Window) -> bool {
     window.last_input_was_keyboard()
         && (focus.is_focused(window) || field.is_some_and(|field| field.is_focused(window)))
 }
 
+/// Every list has this frame: it takes the keys, and `enter` hears when the keyboard comes.
 fn frame(
     id: &ElementId,
     name: &SharedString,
     role: gpui::Role,
     handler: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
+    body: impl FnOnce(gpui::Stateful<Div>) -> gpui::Stateful<Div>,
+    enter: impl Fn(&(), &mut Window, &mut App) + 'static,
 ) -> gpui::Stateful<Div> {
-    div()
+    let frame = div()
         .id((id.clone(), "keys"))
         .key_context(WALKS)
         .role(role)
@@ -296,7 +322,10 @@ fn frame(
         .border(FOCUS_WIDTH)
         .border_color(gpui::transparent_black())
         .capture_key_down(handler)
-        .size_full()
+        .size_full();
+    body(frame).child(super::on_prepaint(move |_, window, cx| {
+        enter(&(), window, cx);
+    }))
 }
 
 type Act<V> = Rc<dyn Fn(&mut V, &mut Window, &mut Context<V>)>;
@@ -758,6 +787,7 @@ impl<V: 'static> Keys<V> {
         window: &mut Window,
         cx: &mut Context<V>,
     ) -> bool {
+        let from_key = id.is_none();
         let id = id.or_else(|| (self.owner)(view).active_id.clone());
         let (Some(rows), Some(id)) = (self.rows.clone(), id) else {
             return false;
@@ -767,6 +797,9 @@ impl<V: 'static> Keys<V> {
         };
         let mut commands = (rows.commands)(view, &id).into_iter();
         if key != Menu {
+            if from_key {
+                (self.owner)(view).reveal(row);
+            }
             let command = commands.find(|command| command.key == Some(key));
             if let Some(command) = command.as_ref().filter(|command| command.blocked.is_none()) {
                 (command.act)(view, window, cx);
@@ -801,6 +834,13 @@ impl<V: 'static> Keys<V> {
                 cx.stop_propagation();
                 cx.notify();
             }
+        })
+    }
+
+    fn enter(&self, cx: &mut Context<V>) -> impl Fn(&(), &mut Window, &mut App) + 'static {
+        let keys = self.clone();
+        cx.listener(move |view, (), window, cx| {
+            (keys.owner)(view).enter(keys.count, window, cx);
         })
     }
 
@@ -958,7 +998,10 @@ impl<V: 'static> Keys<V> {
                 .id((list_id.clone(), format!("row-{at}")))
                 .relative()
                 .group(GROUP)
-                .when(stop, |row| row.track_focus(&focus))
+                .when(stop, |row| {
+                    let due = ring && super::focus::due(&focus, window, cx);
+                    super::focus::tab_stop_due(row, &focus, super::focus::Ring::None, due)
+                })
                 .w_full()
                 .child(row)
                 .child(super::row_control(end));
@@ -1072,7 +1115,8 @@ impl<V: 'static> Keys<V> {
         } else {
             gpui::Role::ListBox
         };
-        let element = body(frame(id, &name, role, self.handler(false, cx)));
+        let (handler, enter) = (self.handler(false, cx), self.enter(cx));
+        let element = frame(id, &name, role, handler, body, enter);
         super::target(element, name).into_any_element()
     }
 
@@ -1157,15 +1201,14 @@ impl<V: 'static> Keys<V> {
             };
             handler(&event, window, cx);
         };
-        let element = frame(&id, &name.into(), gpui::Role::ListBox, sideways)
-            .border_0()
-            .relative()
-            .child(before)
-            .child(line)
-            .child(after)
-            .when(most > Pixels::ZERO, |line| {
+        let body = |frame: gpui::Stateful<Div>| {
+            let frame = frame.border_0().relative().child(before).child(line);
+            frame.child(after).when(most > Pixels::ZERO, |line| {
                 line.pb(SCROLL_BAR_WIDTH).horizontal_scrollbar(&scroll)
-            });
+            })
+        };
+        let role = gpui::Role::ListBox;
+        let element = frame(&id, &name.into(), role, sideways, body, self.enter(cx));
         super::target(element, name).into_any_element()
     }
 

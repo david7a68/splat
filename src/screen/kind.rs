@@ -93,11 +93,19 @@ pub struct Section {
 }
 
 impl Section {
-    pub fn this_session(heading: impl Into<String>) -> Self {
+    /// The log of the session in play.
+    pub fn log() -> Self {
         Self {
             target: Target::ThisSession,
-            heading: heading.into(),
+            heading: crate::sessions::WHAT_HAPPENED.to_owned(),
         }
+    }
+
+    /// Both show one heading of one note.
+    pub fn same(&self, other: &Self) -> bool {
+        use crate::sessions::HeadingKey;
+        self.target == other.target
+            && HeadingKey::of(&self.heading) == HeadingKey::of(&other.heading)
     }
 
     fn summary(&self) -> String {
@@ -154,6 +162,11 @@ const PLAIN: [(&str, Kind); 7] = [
 ];
 
 impl Kind {
+    /// The log of the session in play, by the heading that its editor finds.
+    pub fn is_log(&self) -> bool {
+        matches!(self, Self::Section(section) if section.same(&Section::log()))
+    }
+
     pub fn spec(&self) -> Spec {
         match self {
             Self::Party => {

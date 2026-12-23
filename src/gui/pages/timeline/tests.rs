@@ -229,7 +229,13 @@ fn the_kind_gives_the_usual_length_and_its_undo_keeps_a_typed_one() {
 fn a_journey_can_start_the_clock_before_existing_events() {
     let mut shell = Shell::new("timeline-start-clock", Seed::Campaign);
     shell.click_through(&["Timeline", "Add Travel"]);
-    shell.type_in("How long", "3 days");
+    shell.type_in("How long", "3 miles");
+    shell.expect_contains("Try 3h or 2 days.");
+    shell.replace_in("How long", "two days and 24h");
+    shell.expect_words("= 3 days");
+    assert!(
+        !shell.has_text(|text| text.contains("Not counted") || text.contains("Try 3h or 2 days."))
+    );
     let (before, after) = ([Kind::Travel, Kind::Day], [Kind::Day, Kind::Travel]);
     for (action, order, now) in [
         ("Add day 1 before the first event", &after[..], Some(4320)),
@@ -246,6 +252,12 @@ fn a_journey_can_start_the_clock_before_existing_events() {
     shell.click("Move day 1 before the first event");
     let road = events(&mut shell)[1].id.clone();
     shell.click(&row(&road));
+    shell.expect_words("Ends: Day 4, 00:00");
+    shell.press("ctrl-s");
+    assert_eq!(
+        on_disk(&file(&mut shell), &road).duration,
+        "two days and 24h"
+    );
     shell.capture("timeline-start-clock__journey__1200x800");
     shell.click("Start Day 4");
     shell.capture("timeline-start-clock__arrival__1200x800");
@@ -799,7 +811,15 @@ fn a_long_timeline_opens_at_its_end_and_keeps_its_place() {
     );
     shell.click("Undo delete Stop 35");
     assert_eq!(self::ids(&mut shell), ids);
-    shell.expect_unclipped(&row(&ids[35]));
+    let list = shell.expect_unclipped(&row(&ids[35])).center();
+    shell.click_at(list);
+    shell.update(super::close_details);
+    let up = gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(900.)));
+    shell.scroll(list, up, gpui::Modifiers::default());
+    assert!(shell.bounds(&row(&ids[35])).is_none());
+    let ring = shell.tab_to_active_row("Search the timeline");
+    let active = shell.expect_unclipped(&row(&ids[35]));
+    assert!(ring.contains(&active.center()), "the active row shows");
 
     shell.press("ctrl-s");
     let path = file(&mut shell);
@@ -1031,7 +1051,11 @@ fn a_rest_after_a_fight_counts_for_its_session() {
         |shell: &mut Shell| shell.read_app(|app| app.timeline.party_state(fight.session).fights);
     let before = fights(&mut shell);
     assert!(!before.is_empty());
-    shell.click_through(&["Add long rest after fight", "Count for starting HP"]);
+    shell.click("Add long rest after fight");
+    shell.type_in("How long", "overnight");
+    shell.expect_words("= 8 hours");
+    assert_eq!(fights(&mut shell), before);
+    shell.click("Count for starting HP");
     assert!(fights(&mut shell).is_empty());
     let order = self::events(&mut shell);
     let at = order.iter().position(|event| event.id == fight.id).unwrap();
@@ -1239,6 +1263,13 @@ fn the_timeline_at_each_window_size() {
         for part in ["Add long rest to Timeline", "Close details", &row(&rest)] {
             shell.expect_unclipped(part);
         }
+        shell.type_in("How long", "three hours and");
+        shell.expect_contains("Try 3h or 2 days.");
+        shell.capture_step("timeline-length__warning");
+        shell.type_text(" 20 min");
+        shell.expect_words("= 3 hours 20 minutes");
+        shell.expect_unclipped("How long");
+        shell.capture_step("timeline-length__read");
         let notes = shell.scroll_into_view(NOTES);
         let height = shell.expect_bounds(NOTES, "the notes").size.height;
         assert!(notes.y > px(0.));
