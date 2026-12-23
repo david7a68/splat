@@ -1,5 +1,5 @@
-//! What a session's words say in short: the recap of the session before the open one, the plan
-//! in one line, and the words that a search reads.
+//! What a session's words say in short: the recap of the session before the open one, and the
+//! words that a search reads.
 use super::*;
 use splat_campaign::file_batch::Print;
 
@@ -120,30 +120,22 @@ fn recap_preview(body: &str, processed: impl FnOnce() -> Option<String>) -> Opti
 
 fn recap_prose(body: &str, processed: impl FnOnce() -> Option<String>) -> Option<String> {
     let shared = crate::sessions::shareable_words(body);
-    let body = shared.as_ref();
-    let found = crate::sessions::headings(body);
-    if let Some(words) = written_prose(&found) {
+    if let Some(words) = written_prose(&crate::sessions::headings(&shared)) {
         return Some(words);
     }
     if let Some(words) = processed() {
         return Some(words);
     }
-    let mut skipped: Vec<_> = ["Recap of last time", crate::sessions::PLAN]
+    let found = crate::sessions::headings(body);
+    let skipped: Vec<_> = [crate::sessions::RECAP, crate::sessions::SECRETS]
         .into_iter()
         .flat_map(|name| found.sections(name))
-        .map(|section| section.words)
+        .chain(crate::sessions::plan_section(&found))
         .collect();
-    skipped.sort_by_key(|range| range.start);
-    let mut skipped = skipped.into_iter().peekable();
+    let is_skipped = |at| skipped.iter().any(|section| section.words.contains(&at));
     found
         .blocks(0..body.len())
-        .filter(|block| {
-            let at = block.lines.start;
-            while skipped.peek().is_some_and(|range| range.end <= at) {
-                skipped.next();
-            }
-            !skipped.peek().is_some_and(|range| range.contains(&at))
-        })
+        .filter(|block| !is_skipped(block.lines.start))
         .find_map(|block| {
             let crate::sessions::Kind::Words(line) = block.kind else {
                 return None;
@@ -151,110 +143,6 @@ fn recap_prose(body: &str, processed: impl FnOnce() -> Option<String>) -> Option
             let line = crate::sessions::task_parts(line.trim()).map_or(line, |(_, words)| words);
             prose([line])
         })
-}
-
-#[cfg(test)]
-pub fn compact_plan_for_reading(
-    body: &str,
-    fights: &[PlanFight],
-    groups: &[std::sync::Arc<crate::encounter_run::RunGroup>],
-    beside: bool,
-) -> String {
-    let mut text = body.to_owned();
-    let (found, targets) = (
-        crate::sessions::headings(body),
-        plan::targets(fights, groups),
-    );
-    let scenes = plan::scene_lines(&found, &targets);
-    if let Some((range, summary)) = compact_plan(&found, &targets, &scenes, 0, beside) {
-        text.replace_range(range, summary.as_deref().unwrap_or_default());
-    }
-    text
-}
-
-pub(super) fn compact_plan(
-    headings: &crate::sessions::Headings<'_>,
-    targets: &plan::Targets,
-    scenes: &[String],
-    events: usize,
-    beside: bool,
-) -> Option<(std::ops::Range<usize>, Option<String>)> {
-    let found = headings.section(crate::sessions::PLAN)?;
-    let mut own = false;
-    let lines: Vec<_> = headings
-        .blocks(found.words.clone())
-        .filter_map(|block| match block.kind {
-            crate::sessions::Kind::Words(line) => Some(line),
-            crate::sessions::Kind::Heading | crate::sessions::Kind::Code { .. } => {
-                own = true;
-                None
-            }
-        })
-        .filter(|line| !line.trim().is_empty())
-        .map(|line| crate::timeline::checks::marked(line).0)
-        .collect();
-    let mut fight_count = 0;
-    let mut group_rows = std::collections::HashSet::new();
-    let scene_lines: std::collections::HashSet<_> = scenes.iter().map(String::as_str).collect();
-    let only_planned_links = !own
-        && !lines.is_empty()
-        && lines.iter().all(|line| {
-            if scene_lines.contains(line.trim_end()) {
-                return true;
-            }
-            let Some(link) = line
-                .trim()
-                .strip_prefix("- ")
-                .or_else(|| line.trim().strip_prefix("* "))
-            else {
-                return false;
-            };
-            let links = crate::sessions::each_link(link);
-            let [(target, span)] = links.as_slice() else {
-                return false;
-            };
-            if *span != (0..link.len()) {
-                return false;
-            }
-            match targets.resolve(target).one() {
-                Some(plan::Target::Fight(_)) => fight_count += 1,
-                Some(plan::Target::Group(at)) => {
-                    group_rows.insert(*at);
-                }
-                None => return false,
-            }
-            true
-        });
-    if !only_planned_links {
-        return None;
-    }
-    let mut counts = vec![
-        design::count(fight_count, "fight", "fights"),
-        design::count(group_rows.len(), "group", "groups"),
-        design::count(scenes.len(), "scene", "scenes"),
-        design::count(events, "event", "events"),
-    ];
-    counts.retain(|words| !words.is_empty());
-    let words = format!("{}, in the plan", splat_campaign::and_list(&counts));
-    Some(if beside {
-        (found.heading.start..found.words.end, None)
-    } else {
-        (found.words, Some(words))
-    })
-}
-
-pub(super) fn has_written_text(
-    found: &crate::sessions::Headings<'_>,
-    range: std::ops::Range<usize>,
-) -> bool {
-    found.blocks(range).any(|block| match block.kind {
-        crate::sessions::Kind::Words(line) => {
-            let line = line.trim();
-            !line.is_empty() && !matches!(line, "-" | "*" | "---")
-        }
-        crate::sessions::Kind::Code { .. } => true,
-        crate::sessions::Kind::Heading => false,
-    })
 }
 
 impl Sessions {
@@ -389,6 +277,16 @@ mod tests {
                 "## Plan for tonight\n- [ ] A\n\n@\n\n^\nB.\n\n## Open threads\n\nC.\n",
                 "C.",
             ),
+            // The plan is one section: not the title, and not a second name beside it.
+            (
+                "# Prep\n## History\n- [ ] We met.\n## Prep\n- [ ] A\n",
+                "We met.",
+            ),
+            (
+                "## Secrets and clues\n### Plan for tonight\nA.\n## Prep\nWe met.\n",
+                "We met.",
+            ),
+            ("## Prep\n- [ ] A\n### Open threads\nWe met.\n", "We met."),
             ("^\nWe won.\n\n@\nWe ran.", "We ran."),
             ("^\nWe won.\n\n@\n", ""),
         ] {
@@ -427,46 +325,5 @@ mod tests {
         assert_eq!(excerpt_source(body, &excerpt), body.rfind("Ambush"));
         let changed = "## Ambush\n\nA new plan.\n";
         assert_eq!(excerpt_source(changed, &excerpt), None);
-    }
-
-    #[test]
-    fn read_plan_compacts_what_the_plan_shows_and_keeps_other_words() {
-        use crate::encounter_run::RunGroup;
-        let mut group = RunGroup::empty(Uuid::new_v4(), "Group.md".into(), "Ash Pack".into());
-        group.side = "enemies".into();
-        let groups = [std::sync::Arc::new(group)];
-        let fight = PlanFight::unprepared(Uuid::nil(), "Bridge Ambush".into(), String::new());
-        let read = |source: &str, beside| {
-            compact_plan_for_reading(source, std::slice::from_ref(&fight), &groups, beside)
-        };
-        let varra = "- [ ] [[Captain Varra]]\n- [x] The miller is the informer";
-        for (links, count) in [
-            ("- [[Bridge Ambush]]\n- [[Bridge Ambush]]", "2 fights"),
-            ("- [[ash pack|The wolves]]", "1 group"),
-            (
-                &format!("- [[Bridge Ambush]]\n{varra}\n- [[Ash Pack]]"),
-                "1 fight, 1 group and 2 scenes",
-            ),
-        ] {
-            let after = "## What happened\n\nWe reached the mill.\n";
-            let recap = format!("## Recap of last time\n\n{links}\n\n");
-            let source = format!("{recap}## Plan for tonight\n\n{links}\n\n{after}");
-            assert_eq!(read(&source, true), format!("{recap}{after}"));
-            let summary = read(&source, false);
-            assert!(
-                summary.contains(&format!("{count}, in the plan")),
-                "{summary}"
-            );
-        }
-        for lines in [
-            "- [[Ash Pack]]\nAsk the ferryman.",
-            "- [[Unknown group]]",
-            "- [[Ash Pack]] extra words",
-            "- [ ] Meet Hobb\n  - [ ] Bring the coin",
-            "- [ ] [[Bridge Ambush]]",
-        ] {
-            let source = format!("## Plan for tonight\n\n{lines}\n");
-            assert_eq!(read(&source, true), source);
-        }
     }
 }

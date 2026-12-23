@@ -2616,7 +2616,7 @@ at the end. The two arrows move a whole section past its sibling. Each is one st
 be unique in its note. **Show in play** makes it the live section. Repeated headings are numbered
 (`Tower · 2 of 3`).
 
-A new note starts in the empty **Plan for tonight** section, else in the first empty section, else at the first
+A new note starts in its empty [plan section](#the-sessions-plan), else in the first empty section, else at the first
 prose.
 
 **Play.** **Play session** makes the open session the current one and opens the DM screen on the chosen heading.
@@ -2724,9 +2724,8 @@ takes a dictionary for the computer's languages from the system or its own Engli
 **Previews on the Session page.** A line that holds only `![[Note]]` or `![[Note#Heading]]` shows that note or
 section in place, read-only, with a link to its source and **Edit link**. Only one level is drawn. A target that
 is missing, repeated or unreadable gives a warning in its place, and the Markdown stays. The template's title
-and date lines hide above the body, and **Plan for tonight** hides when the open **Plan** shows all its lines.
-In the session in play, sections with no words hide once the note has words. The caret in a hidden line shows
-it. Source and the outline always show all.
+and date lines hide above the body; Source shows them. Every other line shows as the DM wrote it, before and
+during play: the plan, and a heading with no words below it.
 
 **Images.** An image from the clipboard, a drop or the `/` command goes into the campaign as a file, where
 Obsidian keeps the vault's attachments, else beside the note. PNG, JPEG and WebP are accepted, by content, not
@@ -2781,8 +2780,20 @@ caret, or at the end of what the editor shows.
 
 ### The session's plan
 
-The plan lists what is planned and what happened: first the session's Timeline events in story order, then the
-scenes, fights and groups of **Plan for tonight** in the order of the note. One **Plan** heading with a count
+The note is the plan, and shows it whole. One function finds the plan section, for each reader and writer
+(`sessions::plan_section`). It is **Plan for tonight**, at any heading level. Without that heading it is the first
+heading whose whole text is one of these, in any case: Plan, The plan, Tonight, Tonight’s plan, Plan for the
+session, Session plan, Prep, Session prep, Preparation, Scenes. A level 1 heading is a title and does not count.
+A heading inside Recap, Secrets and clues, What happened, Open threads, Next time or Loot and rewards does not
+count. The plan ends at the next heading of its own level or higher, and at the first of these sections below it,
+at any level. Only the plan section gives planned fights and groups: a link elsewhere in the note plans nothing.
+
+Splat adds its lines at the end of the plan section, and refuses when the note would not show them. When the note
+has none, the act adds `## Plan for tonight` at the end of the note, and its result says so. The empty **Plan**
+names the most used headings.
+
+**Plan** lists what is planned and what happened: first the session's Timeline events in story order, then the
+scenes, fights and groups of the plan section in the order of the note. One **Plan** heading with a count
 opens and closes it. It has its own column when a reader's measure is free beside the draft. Else it stands
 above the draft, at the height that it needs up to 62% of the space. While a row is open, **More note space**
 gives the draft more.

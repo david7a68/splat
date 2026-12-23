@@ -3,7 +3,8 @@
 use super::{
     ActFault, Clip, DEFAULT_FOLDER, Draft, DraftState, NewNote, Note, Recording, Template, body_of,
     clip::new_recording_path, create_note, folder_setting, insert_in_note, insert_in_plan,
-    list_templates, parts_of, plain_links, recording_title, update_details, without_own_heading,
+    list_templates, parts_of, plain_links, recording_title, said_of_plan, update_details,
+    without_own_heading,
 };
 use crate::design::{self, SaveWord, Status, colors, icons, memo::Changed};
 use crate::processing::settings::{ProcessingSettings, SettingsLink};
@@ -74,12 +75,8 @@ pub use plan::{
     fight_words, in_party_order,
 };
 pub use plan_order::{Item, RowId};
-#[cfg(test)]
-pub(super) use recap::compact_plan_for_reading;
 pub use recap::{Comparison, LastTimeView};
-use recap::{
-    compact_plan, excerpt_source, has_written_text, recorded_events, words_to_read, written_prose,
-};
+use recap::{excerpt_source, recorded_events, words_to_read, written_prose};
 pub use recordings::{
     Live, Notice, ProcessBlock, Reading, RecordRequest, clock, processing_llm,
     recording_destination,
@@ -903,9 +900,10 @@ impl Sessions {
         let Ok(body) = self.words_of(id) else {
             return self.no_groups.clone();
         };
-        let names = super::linked_names_in(&super::headings(body));
+        let plan = super::plan_entries_in(&super::headings(body));
         let targets = targets();
-        let groups = names.iter().filter_map(|link| targets.one_group(link));
+        let links = plan.iter().flat_map(|entry| &entry.links);
+        let groups = links.filter_map(|link| targets.one_group(&link.name));
         let groups = PlannedGroups::new(Arc::new(groups.collect()));
         self.tonight_links = Some(TonightLinks {
             read,

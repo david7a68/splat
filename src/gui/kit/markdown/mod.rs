@@ -632,10 +632,7 @@ impl Markdown {
             View::Formatted(Visual {
                 previews: Some(items),
                 ..
-            }) => {
-                let open = self.hole.as_ref().map(|hole| hole.range.start);
-                Some(items.clone().with_input(open, self.source.len()))
-            }
+            }) => Some(items.clone()),
             _ => None,
         };
         let embeds = prose && !source.source_view() && self.file.is_some();
@@ -923,9 +920,9 @@ fn height_keys(
                 }
                 Block::Fields(rows) => rows.hash(&mut key),
                 Block::Embed(embed) => match &embed.shown {
-                    parse::Embedded::Note { words, .. }
-                    | parse::Embedded::Fault(words)
-                    | parse::Embedded::Summary(words) => words.hash(&mut key),
+                    parse::Embedded::Note { words, .. } | parse::Embedded::Fault(words) => {
+                        words.hash(&mut key)
+                    }
                 },
                 _ => {}
             }
