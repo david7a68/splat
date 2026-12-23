@@ -43,6 +43,7 @@ pub struct Button {
     selected: Option<bool>,
     expanded: Option<bool>,
     compact: bool,
+    small: bool,
     full_width: bool,
     fit: bool,
     /// The label is a value: it is read as text, and it wraps.
@@ -70,6 +71,7 @@ impl Button {
             selected: None,
             expanded: None,
             compact: false,
+            small: false,
             full_width: false,
             fit: false,
             value: false,
@@ -148,7 +150,7 @@ impl Button {
 
     properties! { icon_after(&'static str), icon(&'static str), }
     properties! { in press: name(impl Into<SharedString>), blocked(reason), hint(text), on_click(fn(&gpui::ClickEvent)), }
-    properties! { reserve_label(text), selected(bool), fit, full_width, compact, }
+    properties! { reserve_label(text), selected(bool), fit, full_width, compact, small, }
 
     pub fn density(mut self, density: Density) -> Self {
         self.height = density.control();
@@ -205,6 +207,7 @@ impl Button {
         match self.kind {
             Kind::Primary => Type::Heading,
             Kind::Destructive => Type::Strong,
+            Kind::Quiet if self.small => Type::Small,
             Kind::Quiet | Kind::Secondary => Type::Body,
         }
     }

@@ -165,7 +165,7 @@ fn campaign(path: &Path) {
                 let rows = library.found().unwrap().len();
                 time("rows", || {
                     for i in 0..rows.min(24) {
-                        std::hint::black_box(library.entry_row(i, Some(&index))).unwrap();
+                        std::hint::black_box(library.entry_row(i, Some(&index), &[])).unwrap();
                     }
                 });
                 time("next frame", || library.begin(&ctx, &mut campaigns));

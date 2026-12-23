@@ -61,14 +61,9 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
             }
         }
         Library => {
-            shell.click_through(&[
-                "Library",
-                "id:library-scope",
-                "Ashen Marches",
-                "Ash Exposure · Rule",
-                "Edit Markdown",
-                "Markdown editor",
-            ]);
+            shell.click("Library");
+            crate::gui::pages::library::tests::scope(shell, "Ashen Marches");
+            shell.click_through(&["Ash Exposure · Rule", "Edit Markdown", "Markdown editor"]);
             shell.press("ctrl-end");
             shell.type_text(" More ash.");
             Case {

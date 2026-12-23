@@ -17,6 +17,10 @@ use std::collections::BTreeSet;
 pub struct Watch(HashMap<String, Vec<(PathBuf, Option<batch::Print>)>>);
 
 impl Watch {
+    pub(super) fn forget(&mut self, object: &str) {
+        self.0.remove(object);
+    }
+
     pub fn keep(
         &mut self,
         object: &str,
