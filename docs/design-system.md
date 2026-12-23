@@ -568,8 +568,10 @@ A window's state never goes in a GPUI global: the design lint finds one (`window
   a rule between them (`group_at`). A command (`Add campaign`) follows the choices below a rule.
 - A blocked drop-down or picker shows a lock in place of the caret. It is still a Tab stop and still
   opens. Its reason is the first line of its layer. A drop-down then shows its choices and lets the DM
-  choose none, but its commands still act and come first. A picker shows only the reason.
-  The reason is also the control's hover and its accessible description.
+  choose none. A picker shows only the reason. The reason is also the control's hover and its accessible
+  description.
+- In a blocked drop-down with commands, the choices keep their place. A rule, the reason and the commands
+  that still act follow them, so no row moves when the block comes or goes with the menu open.
 
 Words on hover alone are a tooltip, at most `TOOLTIP_WIDTH` (320 px) wide. It also shows while its control
 has keyboard focus, and its words are the control's accessible description.
@@ -1147,11 +1149,14 @@ dialog lists the work:
 campaign is one line. When two names are equal, the shortest folder suffix that tells them apart joins the
 name. A rule and then `Close campaign` and `Add campaign` follow the campaigns.
 
-- A lock shows its reason first in the menu, with the drafts to finish, and blocks the campaign choices. The
-  cause is an open fight, a recording, a running operation, a pending write, changed packages, run settings or
-  folders, or a draft whose local copy is not safe yet.
-- Unfinished session details, scenes, characters, packages and entries stay with their campaign. They let the
-  DM switch once their local copy is safe.
+- Text that Splat saves by itself never locks the switcher. A press on another campaign saves it first. The
+  same press copies unfinished session details, scenes, characters, encounters, groups, packages and entries to
+  the [local draft](#keeping-a-draft), where they wait for the return of their campaign.
+- When that save or copy fails, for example after an outside change, the campaign stays. The menu opens again
+  with the reason and the work to finish. Settings gives the reason above its list of campaigns.
+- A lock is for a decision: an open fight, a recording, a running operation, an edit of a Library source, a
+  repair, a generated NPC, changed package, run or folder settings, a World field or Log line that waits for
+  Save, or a file that took no save. Under the campaigns the menu gives the reason and the work that causes it.
 - After a failed switch the current campaign stays open and its row says `Still open`. The rail says `Switch
   failed`, gives both names in the reason, and opens Campaigns and account in Settings.
 
@@ -1261,9 +1266,10 @@ still decides.
 - **Restart.** A draft goes back to its own campaign and object. Recovery never saves a source, appends a
   line, runs a command or sends a sheet change. A submit or a discard ends only that draft.
 
-**In the rail.** One quiet status covers the local copies: `Unsaved changes`, `Saving draft` while a write
-still runs at the next check, then `Drafts saved locally`. Its menu lists each object and its editor, with a
-link to resume it. Only a successful write of the file earns `Saved`.
+**In the rail.** One muted line counts the work that waits for the DM: `1 draft`. Its menu lists each object
+and its editor, with a link to resume it. Text that Splat saves by itself is not in it: only its editor says
+`Saving…` and `Saved`. The line turns to the `unsaved` tone when a file took no save or the draft file failed.
+Only a successful write of the file earns `Saved`.
 
 - **Unfinished answers** opens Questions at the draft. When a draft's object or editor is not there, its row
   opens **Review draft** with the saved words, `Copy draft` and `Discard draft`. A discard keeps an Undo under
@@ -3240,7 +3246,7 @@ never the files, and ranks only the best rows.
   words come back and the picker says why.
 - **`/`** at the start of a word lists the commands: link a note, create an NPC, a location, an organization, an
   event or a storyline, **Generate NPC**, an image from a file, and on a line of its own a table (`/4x3`). The
-  letters after it narrow the list. An unfinished name stays with its command, also after a restart. The rail’s **Drafts saved locally** menu opens it at its place, or shows it for a copy when that place is gone.
+  letters after it narrow the list. An unfinished name stays with its command, also after a restart. The drafts menu in the rail opens it at its place, or shows it for a copy when that place is gone.
 - **Ctrl+K** makes the selected words on one line the label of a link. In a link it opens **Choose existing**,
   which changes the target and keeps the label. Elsewhere it opens Lookup.
 - **Generate NPC** rolls a character in a card. Its parts can be rolled again or typed. **Save NPC** (Enter in

@@ -97,7 +97,7 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
             });
             Case {
                 key: key::SESSION_FORM,
-                lock: Some(CHANGES),
+                lock: None,
                 close: &["The new session “Winter” is not made yet."],
                 menu: &["New session"],
             }
@@ -199,7 +199,7 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
             shell.type_text("Ashfall Crossing");
             Case {
                 key: key::ENCOUNTERS,
-                lock: Some(CHANGES),
+                lock: None,
                 close: &["Encounter “Ashfall Crossing” has unsaved changes."],
                 menu: &["Encounter draft · Ashfall Crossing"],
             }
@@ -221,7 +221,7 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
             shell.type_in("Name", "Taryn");
             Case {
                 key: key::PARTY_CHARACTER,
-                lock: Some(CHANGES),
+                lock: None,
                 close: &["A character on the Party page has unsaved changes."],
                 menu: &["Character draft"],
             }
@@ -347,6 +347,11 @@ fn unfinished_work_follows_its_editor() {
         assert_eq!(shown(app, |work| work.line), close);
         let menu = all.each_ref().map(|case| case.menu).concat();
         assert_eq!(shown(app, |work| work.name), menu);
+        // The locked switcher leaves out the forms that wait for their campaign.
+        let mut works = app.editors();
+        works.retain(|work| app.keeps_campaign(work));
+        let names: Vec<_> = works.iter().map(|work| &*work.name).collect();
+        assert_eq!(names, ["Library draft", "Timeline"]);
     });
     // The fight and the unfinished draft can both open.
     edit(Encounters, &mut shell);

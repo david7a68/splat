@@ -1310,16 +1310,16 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         let mut shell = shell.restart(name, Exit::Crash);
         shell.expect_index();
-        shell.click("Drafts saved locally");
+        shell.click("id:rail-saved-drafts-trigger");
         shell.click_starting("Review NPC · Mey");
         shell.click("Copy draft");
         let card = format!("Mey\n\n{}", npc("Mey").details());
         assert_eq!(shell.clipboard_text(), Some(card));
         shell.click_through(&["Discard draft", "id:close-draft-review"]);
-        shell.click("Drafts saved locally");
+        shell.click("id:rail-saved-drafts-trigger");
         shell.click_starting("NPC · Aldous");
         assert_eq!(shell.selected_session(), other);
-        shell.click_through(&["Drafts saved locally", "Discarded drafts"]);
+        shell.click_through(&["id:rail-saved-drafts-trigger", "Discarded drafts"]);
         shell.click_starting("Undo discard of NPC");
         // A form that this Splat cannot read hides no other draft.
         let local = shell.read_app(|app| app.ui_store.draft_path(app.campaigns.active_id()));
@@ -1331,7 +1331,7 @@ mod tests {
         let mut shell = shell.restart(name, Exit::Crash);
         shell.expect_index();
         shell.expect_unclipped("Draft not read");
-        shell.click("Drafts saved locally");
+        shell.click("id:rail-saved-drafts-trigger");
         assert!(shell.has_target("Review NPC · Mey · Session · Not found"));
         assert!(!path.exists());
         assert!(!shell.campaign().path.join("NPCs/Mey.md").exists());

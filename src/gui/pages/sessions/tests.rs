@@ -3165,7 +3165,7 @@ fn interrupted_entry_names() {
     let moved = "- [ ] Follow the tide. ^east\n- [ ] Cross the new bridge. ^west\n\n/loc";
     load_note(&mut shell, moved);
     let mut shell = shell.restart("entry-names", crate::gui::harness::Exit::Crash);
-    shell.click_through(&["World", "Drafts saved locally"]);
+    shell.click_through(&["World", "id:rail-saved-drafts-trigger"]);
     shell.capture("entry-names__1200x800");
     shell.click_starting("Storyline title · Salt road · ^west · ");
     let file = dir.join("Storylines/Salt road.md");
@@ -3178,14 +3178,14 @@ fn interrupted_entry_names() {
     // The other task was done meanwhile: its name can only be copied.
     set_note(&mut shell, &linked.replacen("- [ ]", "- [x]", 1));
     checkpoint(&mut shell);
-    shell.click("Drafts saved locally");
+    shell.click("id:rail-saved-drafts-trigger");
     shell.click_starting("Storyline title · High tide · ^east · ");
     shell.expect_no_target("Storyline title", "a finished task makes no storyline");
     shell.click("Copy draft");
     assert_eq!(shell.clipboard_text().as_deref(), Some("High tide"));
     shell.press("escape");
     // A name that a file already has is refused, and the file stays.
-    shell.click("Drafts saved locally");
+    shell.click("id:rail-saved-drafts-trigger");
     shell.click_starting("Location name · The Three Crows · ");
     let location = dir.join("Locations/The Three Crows.md");
     std::fs::create_dir_all(location.parent().unwrap()).unwrap();

@@ -14,7 +14,9 @@
   drafts menu to review, copy or discard the unfinished import. Connect and
   refresh to resume it when the campaign returns.
 - **Switch or remove.** Use the sidebar switcher to change campaigns. It lists
-  your campaigns first, then **Close campaign** if one is open, then **Add campaign**. To remove
+  your campaigns first, then **Close campaign** if one is open, then **Add campaign**. Splat saves
+  your notes before the change, and unfinished forms wait for their campaign. When something needs
+  a decision first, the menu says what and opens it. To remove
   a registration, open **More actions** on its row. The campaign files stay.
 - **Campaign page.** It opens on **Packages**, where a campaign gets its
   content: **Add package…** opens **Manage packages** in the Library. During a

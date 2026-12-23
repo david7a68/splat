@@ -167,15 +167,15 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     shell.click_through(&[
         "Discard draft",
         "id:close-draft-review",
-        "Drafts saved locally",
+        "id:rail-saved-drafts-trigger",
     ]);
     shell.click_starting("Thread · Esen");
     shell.replace_in("Thread", "[[Esen]] waits here.");
-    shell.click_through(&["Drafts saved locally", "Discarded drafts"]);
+    shell.click_through(&["id:rail-saved-drafts-trigger", "Discarded drafts"]);
     shell.click_starting("Undo discard of Thread");
     std::fs::write(subject, original).unwrap();
     shell.reload_index(None);
-    shell.click("Drafts saved locally");
+    shell.click("id:rail-saved-drafts-trigger");
     shell.click("Thread · Ira");
     shell.expect_bounds("Thread", "Ira’s unfinished thread survived the crash");
     assert_eq!(
@@ -193,7 +193,7 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     shell.click_through(&["DM screen", "Resume session"]);
     show(&mut shell, ira);
     shell.expect_no_target("Thread", "Save retired Ira’s draft");
-    shell.click("Drafts saved locally");
+    shell.click("id:rail-saved-drafts-trigger");
     shell.expect_bounds("Thread · Esen", "Esen’s session is named");
     shell.press("home enter");
     shell.expect_bounds("Thread", "saving Ira’s draft kept Esen’s draft");
@@ -330,7 +330,7 @@ fn thread_write_fault_leads_back_to_the_editor() {
     shell.click("Draft not saved");
     shell.expect_words("Thread · Ira");
     shell.press("escape");
-    shell.click("Unsaved changes");
+    shell.click("1 draft");
     shell.capture("thread-fault__menu__960x640");
     shell.press("end enter");
     assert!(
@@ -340,8 +340,6 @@ fn thread_write_fault_leads_back_to_the_editor() {
     let local = shell.read_app(|app| app.ui_store.draft_path(app.campaigns.active_id()).unwrap());
     std::fs::remove_dir(local).unwrap();
     shell.update_and_notify(|root| root.checkpoint());
-    assert!(
-        shell.has_target("Drafts saved locally"),
-        "a retry confirms the local copy"
-    );
+    shell.expect_no_target("Draft not saved", "a retry confirms the local copy");
+    shell.expect_unclipped("1 draft");
 }

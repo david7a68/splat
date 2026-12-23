@@ -27,10 +27,7 @@ pub(crate) struct File {
     pub path: PathBuf,
     before: Option<Vec<u8>>,
     pub drafts: Drafts,
-    /// The write that runs now, and whether it outlasted a check.
-    writing: Option<(Receiver<Written>, bool)>,
-    /// The file on disk holds drafts.
-    kept: bool,
+    writing: Option<Receiver<Written>>,
     read_error: Option<String>,
     write_error: Option<String>,
     /// The forms whose old drafts could not be read. New drafts are saved as usual.
@@ -57,7 +54,6 @@ impl File {
             before: None,
             drafts: Drafts::new(campaign),
             writing: None,
-            kept: false,
             read_error: None,
             write_error: None,
             unread: None,
@@ -66,7 +62,6 @@ impl File {
             Ok(bytes) => match serde_json::from_slice::<Drafts>(&bytes) {
                 Ok(mut drafts) if drafts.campaign() == campaign => {
                     drafts.set_aside_unknown();
-                    file.kept = !drafts.is_empty();
                     file.drafts = drafts;
                     file.before = Some(bytes);
                 }
@@ -92,12 +87,11 @@ impl File {
         } else {
             // The write takes the place of nothing: someone moved the unreadable file away.
             self.read_error = None;
-            self.kept = !self.drafts.is_empty();
         }
     }
 
     pub fn finish_write(&mut self, wait: bool) {
-        let Some((result, _)) = &self.writing else {
+        let Some(result) = &self.writing else {
             return;
         };
         let written = match result.try_recv() {
@@ -132,16 +126,11 @@ impl File {
             let path = self.path.display();
             format!("Splat cannot read the last draft of: {forms}. Its text is kept in {path}.")
         });
-        if let Some((_, slow)) = &mut self.writing {
-            *slow = true;
-            return;
-        }
-        if !self.drafts.changed() {
+        if self.writing.is_some() || !self.drafts.changed() {
             return;
         }
         if self.before.is_none() && self.drafts.is_empty() {
             self.drafts.saved();
-            self.kept = false;
             self.write_error = None;
             return;
         }
@@ -165,7 +154,7 @@ impl File {
         };
         self.drafts.saved();
         match background {
-            Some(ctx) => self.writing = Some((ctx.background(write), false)),
+            Some(ctx) => self.writing = Some(ctx.background(write)),
             None => self.accept(write()),
         }
     }
@@ -257,20 +246,6 @@ impl Recovery {
         };
         self.errors().next().map(|_| word)
     }
-
-    /// The words of the drafts menu in the rail.
-    pub fn progress(&self) -> Option<&'static str> {
-        let slow = |file: &File| matches!(file.writing, Some((_, true)));
-        if self.failed() {
-            let held = self.files().any(|file| !file.drafts.is_empty());
-            held.then_some("Unsaved changes")
-        } else if self.files().any(slow) {
-            Some("Saving draft")
-        } else {
-            let kept = self.files().any(|file| file.kept);
-            kept.then_some("Drafts saved locally")
-        }
-    }
 }
 
 #[cfg(test)]
@@ -280,7 +255,7 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn draft_progress_waits_for_a_slow_write_and_never_promises_the_first_save() {
+    fn a_draft_is_saved_after_its_own_write() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().join("ui.json"));
         let mut recovery = Recovery::default();
@@ -293,20 +268,21 @@ mod tests {
             file.save(Some(&ctx));
         };
         edit(recovery.global.as_mut().unwrap(), "my prompt");
-        assert_eq!(recovery.progress(), None);
+        let saved = |recovery: &Recovery| recovery.global.as_ref().unwrap().saved();
+        assert!(!saved(&recovery));
         recovery.finish_writes(true);
-        assert_eq!(recovery.progress(), Some("Drafts saved locally"));
+        assert!(saved(&recovery));
         // A third edit arrives while the second write is slow.
         let file = recovery.global.as_mut().unwrap();
         edit(file, "new prompt");
         let pending = file.writing.as_mut().unwrap();
         let (send, receive) = std::sync::mpsc::channel();
-        let result = std::mem::replace(&mut pending.0, receive).recv().unwrap();
+        let result = std::mem::replace(pending, receive).recv().unwrap();
         edit(file, "third prompt");
-        assert_eq!(recovery.progress(), Some("Saving draft"));
+        assert!(!saved(&recovery));
         send.send(result).unwrap();
         recovery.global.as_mut().unwrap().save(None);
-        assert_eq!(recovery.progress(), Some("Drafts saved locally"));
+        assert!(saved(&recovery));
         let mut drafts = File::read(&store, None).unwrap().drafts;
         let saved = drafts.claim::<String>(&editor, Kind::RECORDING).1;
         assert_eq!(saved.as_deref(), Some("third prompt"));

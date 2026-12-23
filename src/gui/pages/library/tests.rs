@@ -3393,7 +3393,7 @@ fn two_paused_copies_keep_their_inputs_after_a_move() {
     shell.press("escape");
     let path = root.join("Rules/Ash Exposure.md");
     std::fs::rename(&path, root.join("Moved.md")).unwrap();
-    let menu = "Drafts saved locally";
+    let menu = "id:rail-saved-drafts-trigger";
     for (file, copy) in [
         ("Rules/Ash Exposure.md", "First copy"),
         ("Spells/Ashfall.md", "Second copy"),
@@ -3477,6 +3477,14 @@ fn a_waiting_source_can_be_copied_and_retired_while_another_is_open() {
         root.app.library.edit_draft(&draft);
         root.checkpoint();
     });
+    // Before the Library is read, the rail leads to the draft that it takes back.
+    shell.show_page(Page::Timeline);
+    let mut shell = shell.restart("waiting-source", Exit::Crash);
+    assert!(shell.read_app(|app| app.library.loaded.is_none()));
+    shell.open_draft("Ashen Marches · Rules/Ash Exposure.md");
+    assert_eq!(shell.page(), Page::Library);
+    loaded(&mut shell);
+    assert_eq!(shell.library_draft(), draft);
     shell.update_app(|app| {
         let module = app.campaigns.modules()[0].clone();
         app.campaigns.unregister_module(&module).unwrap();
@@ -3490,7 +3498,7 @@ fn a_waiting_source_can_be_copied_and_retired_while_another_is_open() {
         root.app.library.edit_draft("A second edit");
         root.checkpoint();
     });
-    shell.click("Drafts saved locally");
+    shell.click("id:rail-saved-drafts-trigger");
     shell.click("Review Ashen Marches · Rules/Ash Exposure.md");
     shell.click("Copy draft");
     shell.expect_clipboard(&draft, "copy the exact missing source");
@@ -3501,7 +3509,7 @@ fn a_waiting_source_can_be_copied_and_retired_while_another_is_open() {
         root.app.library.discard();
         root.checkpoint();
     });
-    shell.click("Drafts saved locally");
+    shell.click("id:rail-saved-drafts-trigger");
     shell.expect_target(
         "Review Ashen Marches · Rules/Ash Exposure.md",
         "the first source remains reachable",

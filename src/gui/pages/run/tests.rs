@@ -664,6 +664,12 @@ fn unsent_words_stay_with_their_row() {
     shell.type_in("Amount", "7");
     shell.click("Pause fight");
     assert!(!shell.read_app(|app| app.encounters.has_run()));
+    // The rail keeps one line for the paused fight, and it leads to the page with the fight.
+    shell.show_page(Page::Timeline);
+    shell.expect_unclipped("1 draft");
+    shell.click("1 draft");
+    shell.click_starting("Fight · ");
+    assert_eq!(shell.page(), Page::Encounters);
     open_saved(&mut shell, RUN);
     shell.advance_clock(std::time::Duration::from_secs(3));
     shell.settle();

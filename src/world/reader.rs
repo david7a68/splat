@@ -1385,13 +1385,39 @@ impl Reader {
         due.min()
     }
 
+    /// Save now what the timer would save.
+    pub fn save_fields(&mut self) {
+        self.save_fields_if(|_| true);
+    }
+
+    /// Whether a field or a Log line of the note has words that no timer saves.
+    pub fn field_waits(&self, note: Uuid) -> bool {
+        let (mut fields, mut logs) = self.dirty();
+        let timer = |draft: &FieldDraft| {
+            matches!(draft.state, FieldState::Waiting(_)) && self.saves_by_timer(draft.field)
+        };
+        fields.any(|draft| draft.note == note && !timer(draft)) || logs.any(|log| log.note == note)
+    }
+
+    /// The file did not take a field of the note, or holds another value.
+    pub fn field_stuck(&self, note: Uuid) -> bool {
+        let stuck =
+            |state: &FieldState| matches!(state, FieldState::Failed(_) | FieldState::Conflict(_));
+        let mut fields = self.dirty().0;
+        fields.any(|draft| draft.note == note && stuck(&draft.state))
+    }
+
     pub fn save_fields_due(&mut self, now: Instant) {
+        self.save_fields_if(|due| due <= now);
+    }
+
+    fn save_fields_if(&mut self, is_due: impl Fn(Instant) -> bool) {
         let campaign = self.campaign.as_ref().map(|campaign| campaign.id);
         for at in (0..self.fields.len()).rev() {
             let draft = &self.fields[at];
             if Some(draft.campaign) == campaign
                 && self.saves_by_timer(draft.field)
-                && matches!(draft.state, FieldState::Waiting(deadline) if deadline.due <= now)
+                && matches!(draft.state, FieldState::Waiting(deadline) if is_due(deadline.due))
             {
                 self.save_typed(at);
             }

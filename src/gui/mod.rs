@@ -310,7 +310,7 @@ impl SplatRoot {
             // A stopped worker can drop its channel without a frame.
             self.ctx.request_repaint();
         } else {
-            self.app.flush_for_close();
+            self.app.save_texts();
             self.checkpoint_for_close();
             if self.unsaved_items().is_empty() {
                 return true;

@@ -531,8 +531,13 @@ impl Splat {
     }
 
     fn blocked_switch(&self) -> Option<&'static str> {
-        if self.recovery.would_lose_campaign() {
-            return Some("Save your drafts before changing campaigns.");
+        if self
+            .recovery
+            .campaign
+            .as_ref()
+            .is_some_and(recovery::File::at_risk)
+        {
+            return Some(unsaved::NOT_COPIED);
         }
         self.campaign_lock(true)
     }
@@ -686,16 +691,14 @@ impl Splat {
     }
 
     /// Reads every file again, as **Reload from disk** in Settings asks. Drafts stay. The list of
-    /// campaigns can change the open one, so Splat does not read it while something holds that
-    /// campaign. Then the answer is true.
-    fn reload_from_disk(&mut self) -> bool {
-        let list_held = self.blocked_switch().is_some();
-        if !list_held {
+    /// campaigns can change the open one, so Splat reads it only with `list`: nothing holds that
+    /// campaign.
+    fn reload_from_disk(&mut self, list: bool) {
+        if list {
             self.campaigns.reload_from_disk();
         }
         self.check_files();
         self.read_files_again();
-        list_held
     }
 
     fn read_files_again(&mut self) {

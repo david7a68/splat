@@ -58,10 +58,21 @@ enum Checkpoint {
 }
 
 impl SplatRoot {
-    /// Save the open forms to the campaign's draft file. False when that copy is not safe.
-    pub(crate) fn can_leave_campaign(&mut self) -> bool {
+    /// Each act that can change the open campaign asks here first. Splat saves the text that it
+    /// writes by itself and copies the open forms to the campaign's draft file. The error says
+    /// why the campaign must stay.
+    pub(crate) fn leave_campaign(&mut self) -> Result<(), &'static str> {
+        self.app.save_texts();
         self.collect_drafts(Checkpoint::Switch);
-        !self.app.recovery.would_lose_campaign()
+        self.app.blocked_switch().map_or(Ok(()), Err)?;
+        let safe = !self.app.recovery.would_lose_campaign() && self.app.work_is_safe();
+        safe.then_some(()).ok_or(crate::unsaved::NOT_COPIED)
+    }
+
+    /// `leave_campaign`, for an act that also writes the list of campaigns.
+    pub(crate) fn leave_for_list(&mut self) -> Result<(), &'static str> {
+        let blocked = self.leave_campaign().err();
+        self.app.campaigns.lock(blocked).map_or(Ok(()), Err)
     }
 
     pub(super) fn poll_drafts(&mut self) {

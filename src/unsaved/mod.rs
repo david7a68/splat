@@ -6,7 +6,7 @@ mod settings;
 use crate::design::{Status, colors, icons};
 use crate::gui::{SplatRoot, pages};
 use crate::sessions::page::CloseWork as Session;
-use crate::world::texts::Place;
+use crate::world::{Reader, texts::Place};
 use crate::{
     Page, PageTab, SettingsTab, Splat, StateContext,
     encounter_run::{Participant, Phase},
@@ -28,13 +28,19 @@ pub(crate) enum Kind {
     Job,
 }
 
+/// Why the campaign stays while its draft file takes no copy.
+pub(crate) const NOT_COPIED: &str = "Save your drafts before changing campaigns.";
+
+/// What the work does to a change of the campaign.
 #[derive(Clone, Copy, PartialEq)]
 enum Lock {
+    /// Splat writes this text by itself, and at once before a change.
+    Writes,
     Never,
     /// The campaign stays open. Its folder can still change.
     Switch,
-    /// The lock ends when the local draft is safe.
-    Unsafe,
+    /// A local draft can hold it. It stays with its campaign.
+    Copy,
     Always,
 }
 
@@ -58,6 +64,8 @@ pub(crate) struct Work {
     pub place: &'static str,
     pub kind: Kind,
     pub loses: bool,
+    /// Splat tried to write the file and could not.
+    pub stuck: bool,
     open: Open,
     campaign: Option<Uuid>,
     /// The local draft that holds this work.
@@ -89,6 +97,7 @@ impl Work {
             place,
             kind: Kind::Edit,
             loses: true,
+            stuck: false,
             open: Rc::new(open),
             campaign: None,
             draft: "",
@@ -117,9 +126,14 @@ impl Work {
         }
     }
 
-    /// Only the editor has these words: no local draft holds them.
-    pub(crate) fn uncopied(&self) -> bool {
-        !self.name.is_empty() && self.draft.is_empty() && self.kind == Kind::Edit
+    /// The rows of a menu. Text that Splat writes by itself needs nothing from the DM.
+    fn listed(&self) -> bool {
+        !self.name.is_empty() && self.lock != Lock::Writes
+    }
+
+    /// Unfinished work that waits for the DM.
+    pub(crate) fn waits(&self) -> bool {
+        self.listed() && self.kind == Kind::Edit
     }
 
     fn is_in(&self, key: &str) -> bool {
@@ -191,7 +205,9 @@ impl Splat {
         self.tracker_forms.recover(drafts);
     }
 
-    pub(crate) fn flush_for_close(&mut self) {
+    /// Write the text that Splat saves by itself, before a close or a change of the campaign.
+    pub(crate) fn save_texts(&mut self) {
+        self.readers().into_iter().for_each(Reader::save_fields);
         self.sessions.flush();
         self.world_notes.texts().flush_for_close();
         self.timeline.save();
@@ -233,15 +249,41 @@ impl Splat {
         } else if sessions.busy_with_edit() {
             return Some("Resolve the file that is not saved to change campaigns.");
         }
-        let file = self.recovery.campaign.as_ref().filter(|file| file.saved());
-        let holds = |work: &Work| match work.lock {
-            Lock::Never => false,
-            Lock::Switch => switching,
-            Lock::Unsafe => !file.is_some_and(|file| file.drafts.is_open(work.draft)),
-            Lock::Always => true,
-        };
-        let held = self.editors().iter().any(holds);
+        let mut works = self.editors().into_iter();
+        let held = works.any(|work| self.holds(&work, switching));
         held.then_some("Save or discard your changes to change campaigns.")
+    }
+
+    /// The campaign's draft file takes copies.
+    fn copies(&self) -> bool {
+        let file = self.recovery.campaign.as_ref();
+        file.is_some_and(|file| file.failure().is_none())
+    }
+
+    fn holds(&self, work: &Work, switching: bool) -> bool {
+        match work.lock {
+            Lock::Writes | Lock::Never => false,
+            Lock::Switch => switching,
+            Lock::Copy => !self.copies(),
+            Lock::Always => true,
+        }
+    }
+
+    /// A row of the locked switcher: what the DM can finish to open another campaign.
+    pub(crate) fn keeps_campaign(&self, work: &Work) -> bool {
+        let job = work.kind != Kind::Edit;
+        work.listed() && (job || !self.copies() || self.holds(work, true))
+    }
+
+    /// After `save_texts` and a checkpoint: the text is in its files, and each form that a local
+    /// draft can hold is in the campaign's own.
+    pub(crate) fn work_is_safe(&self) -> bool {
+        let file = self.recovery.campaign.as_ref();
+        self.editors().iter().all(|work| match work.lock {
+            Lock::Writes => false,
+            Lock::Copy => file.is_some_and(|file| file.drafts.is_open(work.draft)),
+            _ => true,
+        })
     }
 
     /// The work of each editor, in the order of the close prompt.
@@ -280,7 +322,7 @@ impl Splat {
             rows.extend(held.then(|| Work {
                 line: format!("The {} is not saved.", name.to_lowercase()),
                 draft: key::LIBRARY_FORMS,
-                lock: Lock::Unsafe,
+                lock: Lock::Copy,
                 ..Work::new(name, name, "Library", open)
             }));
         };
@@ -362,6 +404,7 @@ impl Splat {
                 Place::Lookup => root.app.open_in_lookup(id),
             };
             let (key, row) = (format!("{name}-{id}"), format!("{title} · {name}"));
+            let stuck = reader.texts().stuck_at(id, place) || reader.field_stuck(id);
             Work {
                 line: format!("Edits to “{title}” are not saved."),
                 // World and Lookup share one store for a note's text; each keeps its fields.
@@ -369,7 +412,11 @@ impl Splat {
                     true => key::WORLD_TEXT,
                     false => fields,
                 },
-                lock: Lock::Always,
+                stuck,
+                lock: match stuck || reader.field_waits(id) {
+                    true => Lock::Always,
+                    false => Lock::Writes,
+                },
                 ..Work::new(key, row, name, open)
             }
         }));
@@ -403,7 +450,7 @@ impl Splat {
             rows.push(Work {
                 line: format!("{kind} “{name}” has unsaved changes."),
                 draft: key::ENCOUNTERS,
-                lock: Lock::Unsafe,
+                lock: Lock::Copy,
                 ..Work::new(
                     format!("encounter:{id}"),
                     format!("{kind} draft · {name}"),
@@ -468,7 +515,7 @@ impl Splat {
             rows.push(Work {
                 line: "A character on the Party page has unsaved changes.".to_owned(),
                 draft: key::PARTY_CHARACTER,
-                lock: Lock::Unsafe,
+                lock: Lock::Copy,
                 ..Work::page("character", "Character draft", Page::Party)
             });
         }
@@ -499,17 +546,21 @@ impl Splat {
     fn session_work(&self, rows: &mut Vec<Work>) {
         let sessions = self.sessions.unsaved_work().into_iter();
         rows.extend(sessions.map(|(item, name, line, advice)| {
+            let mut files = self.sessions.edited_files();
+            let stuck = files.any(|(of, draft)| of == item && draft.needs_attention());
+            let file = if stuck { Lock::Always } else { Lock::Writes };
             let (draft, lock) = match item {
-                Session::Form(_) => (key::SESSION_FORM, Lock::Unsafe),
-                Session::Scene => (key::SESSION_SCENES, Lock::Unsafe),
-                Session::Note => (key::SESSION_NOTE, Lock::Switch),
-                Session::Template => (key::TEMPLATE_BODY, Lock::Switch),
+                Session::Form(_) => (key::SESSION_FORM, Lock::Copy),
+                Session::Scene => (key::SESSION_SCENES, Lock::Copy),
+                Session::Note => (key::SESSION_NOTE, file),
+                Session::Template => (key::TEMPLATE_BODY, file),
             };
             let open = move |root: &mut SplatRoot| open_session(root, item);
             Work {
                 line,
                 advice,
                 draft,
+                stuck,
                 save: Some(Save::Session(item)),
                 lock,
                 ..Work::new(format!("{item:?}"), name, "Session", open)
@@ -521,7 +572,8 @@ impl Splat {
             rows.push(Work {
                 line: line.unwrap_or_default().to_owned(),
                 draft: key::TIMELINE_FAILED,
-                lock: Lock::Switch,
+                stuck: failed,
+                lock: if failed { Lock::Always } else { Lock::Writes },
                 ..Work::page("timeline", "Timeline", Page::Timeline)
             });
         }

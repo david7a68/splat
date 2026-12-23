@@ -3,6 +3,7 @@ use super::{Work, key};
 use crate::gui::{SplatRoot, pages};
 use crate::library::{Library, WaitingSource};
 use crate::{Page, Splat, recovery::File};
+use uuid::Uuid;
 
 fn local(
     draft: &'static str,
@@ -59,6 +60,22 @@ impl SplatRoot {
                 local("run/", field, format!("Fight · {label}"), "Run", open)
             }));
         }
+        // The words of a fight that is not open wait for it.
+        let runs: std::collections::BTreeSet<Uuid> = file.map_or_else(Default::default, |file| {
+            let keys = file.drafts.keys("run/").into_iter();
+            let keys = keys.filter(|key| file.drafts.is_pending(key));
+            let id = |key: String| key.split('/').nth(1)?.parse().ok();
+            keys.filter_map(id).collect()
+        });
+        let fights = app.encounters.saved_files();
+        let fights = runs
+            .into_iter()
+            .filter_map(|id| fights.unfinished_with_id(id));
+        rows.extend(fights.map(|fight| {
+            let name = format!("Fight · {}", fight.label);
+            let open = |root: &mut SplatRoot| root.app.page = Page::Encounters;
+            local("run/", fight.path.display(), name, "Encounters", open)
+        }));
         if app.world_page.has_answers() {
             let open = |root: &mut SplatRoot| {
                 let app = &mut root.app;
@@ -194,12 +211,22 @@ impl Splat {
             return Vec::new();
         };
         let scope = file.drafts.campaign();
+        let unread = self.library.loaded.is_none();
         let sources = Library::waiting_sources(&file.drafts).map(|source| {
-            let label = format!("Review {}", source.label(&self.campaigns));
+            // The Library takes its draft back when it opens.
+            let ready = unread && source.registered(&self.campaigns);
+            let label = review_label(!ready, &source.label(&self.campaigns));
             let id = source.key();
-            local(key::LIBRARY_SOURCE, id, label, "Library", move |root| {
-                root.review_library_source(source.clone());
-            })
+            local(
+                key::LIBRARY_SOURCE,
+                id,
+                label,
+                "Library",
+                move |root| match ready {
+                    true => root.app.page = Page::Library,
+                    false => root.review_library_source(source.clone()),
+                },
+            )
         });
         let open = self.copy_dialog.iter().filter(|dialog| dialog.changed());
         let open = open.map(|dialog| {
