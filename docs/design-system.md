@@ -200,9 +200,9 @@ on Packages, `Add campaign…` in Settings. One act of a page has the key (`kit:
 the key and F1 names the act. When the act is blocked, the key moves the keyboard to its button, which
 shows the reason. A page without a main act has no Ctrl+N. On Session, World, Library, Party and
 Encounters the key opens the New form. In Templates it starts a template. In Groups it starts a group.
-In World it starts a note. On Timeline it opens the menu of event kinds. Ctrl+E switches between
-`Read` and `Source` in the open Library entry. Keep a built-in entry read-only. These page
-shortcuts leave side panels and open menus or dialogs alone.
+In World it starts a note, as `Note…` in the `New` menu does, and on a canvas it adds one. On Timeline it
+opens the menu of event kinds. Ctrl+E switches between `Read` and `Source` in the open Library entry. Keep a
+built-in entry read-only. These page shortcuts leave side panels and open menus or dialogs alone.
 
 `Keys` (F1) sits beside Settings. The panel opens at the top with the keyboard on its scroll
 area. Show the focused editor’s keys first, then the page’s own keys, `On every page`,
@@ -1434,11 +1434,11 @@ table.
 
 ## The catalogue
 
-Library is one catalogue of built-in, package and campaign entries. Use `kit::page_header`, with the count
-of the scope beside the title when it is not zero and the page is at least `READER_MEASURE` wide. Then come
-`New entry…`, `Manage packages…`, the files to fix and `Reload from disk`. With no campaign open, say what
-the page is for, which actions need a campaign, and give one quiet action: `Add campaign`, or `Open a
-campaign`, which opens the rail's switcher.
+Library is one catalogue of built-in, package and campaign entries. Its [header](#page-headers) has the
+count of the scope, the files to fix, `New entry…` as the main act, and `Manage packages…` in `⋯`. When Library
+cannot read its entries, the message has `Try again`. With no campaign open, `New entry…` is blocked, so
+`Manage packages…` stands beside it as a quiet act. The page then says what it is for and which actions need
+a campaign, and gives one quiet action: `Add campaign`, or `Open a campaign`, which opens the rail's switcher.
 
 **Scope and sections.** Library opens on `This campaign can use`. `Made for this campaign`, `Everything on
 this computer` or one package changes the list, never the active campaign. The menu gives each choice its
@@ -1883,8 +1883,9 @@ changes the view. While the index loads, say `Loading notes…`. An empty World 
 
 Show **New** once, in the empty state or in the header. Its menu lists `Note…`, `NPC…`, `Location…`,
 `Organization…`, `Event…`, `Storyline…` and `Generate NPC`. The ellipsis marks a choice that asks for a name.
-Beside it, `N notes need fixing` opens a menu of notes with a fault. `N notes cannot be read` opens the one
-file, or a menu of their paths.
+`Note…` shows Ctrl+N. The [header](#page-headers) puts the views directly after the title, then the count of
+notes, so the views keep their place when the count changes. After the count, `N notes need fixing` opens a
+menu of notes with a fault. `N notes cannot be read` opens the one file, or a menu of their paths.
 
 - **Outline** groups notes by **Places** or **Types**. Places nests each note under its current place. A press
   on the arrow folds the branch and a press on the rest of the row opens the note. The arrow keeps its own 24 px

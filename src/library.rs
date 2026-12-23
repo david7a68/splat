@@ -324,8 +324,7 @@ impl Library {
                         Ok(Ok(loaded)) => self.accept(loaded, campaigns),
                         Ok(Err(error)) => self.load_error = Some(error),
                         Err(_) => {
-                            self.load_error =
-                                Some("Library loading stopped. Reload to retry.".into());
+                            self.load_error = Some("Library loading stopped.".into());
                         }
                     }
                 }
@@ -635,8 +634,9 @@ impl Library {
                 let at = owner.and_then(|owner| loaded.file(owner, &file.path));
                 let Some(at) = at.filter(|at| id(at) == Some(file.id)) else {
                     return self.acts.refuse(format!(
-                        "Library cannot find this entry in {}. Reload and try again.",
-                        file.path
+                        "Library cannot find this entry in {}. {}, then try again.",
+                        file.path,
+                        crate::design::RELOAD
                     ));
                 };
                 let note = &loaded.notes[at];
@@ -663,9 +663,10 @@ impl Library {
                     self.open_entry(at);
                     self.set_source(true);
                 }
-                None => self
-                    .acts
-                    .refuse("Library cannot find the note. Reload and check its file."),
+                None => self.acts.refuse(format!(
+                    "Library cannot find the note. {}, then check its file.",
+                    crate::design::RELOAD
+                )),
             },
             Some(Wanted::Repair(path)) => {
                 let here = |note: &Note| {
