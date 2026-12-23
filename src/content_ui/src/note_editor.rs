@@ -15,6 +15,7 @@ pub mod history;
 pub mod markdown_keys;
 pub mod projection;
 mod reader;
+mod rest;
 pub mod table;
 use history::{Change, Edit, Joining, LinkEdit, Placement};
 pub use table::excess as excess_cells;
@@ -406,12 +407,22 @@ pub enum Toward {
     End,
 }
 
-/// A held drag keeps its seat, so no block opens or closes under the pointer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Open {
     selection: Selection,
     seat: Option<Seat>,
-    held: bool,
+    hold: Hold,
+}
+
+/// Whether the selected blocks outside the seat stay as the page draws them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Hold {
+    /// The seat has all of them.
+    No,
+    /// A drag keeps its seat, so no block opens or closes under the pointer.
+    Drag,
+    /// A selection that waits for the next act (`rest`).
+    Rest,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -579,8 +590,13 @@ impl NoteModel {
         self.open?.seat
     }
 
+    /// The text area holds a part of the selected words, or is not there.
     pub fn holding(&self) -> bool {
-        self.open.is_some_and(|open| open.held)
+        self.open.is_some_and(|open| open.hold != Hold::No)
+    }
+
+    pub fn dragging(&self) -> bool {
+        self.open.is_some_and(|open| open.hold == Hold::Drag)
     }
 
     fn owner(&self, at: usize) -> &Segment {
@@ -606,7 +622,7 @@ impl NoteModel {
     }
 
     pub fn drawn_selection(&self) -> Vec<Range<usize>> {
-        let Some(open) = self.open.filter(|open| open.held) else {
+        let Some(open) = self.open.filter(|open| open.hold != Hold::No) else {
             return Vec::new();
         };
         let selection = open.selection.range();
@@ -671,12 +687,6 @@ impl NoteModel {
             return false;
         };
         let at = now.head.0;
-        let block = self.owner(at);
-        let part = self.part.as_ref().filter(|part| {
-            let start = part.range.start;
-            matches!(part.rule, PartRule::ToTheEnd(_)) && start > 0 && start == block.text.start
-        });
-        let makes_part = part.is_some() && matches!(block.kind, BlockKind::Heading(_));
         let formatted = !self.source_view && self.active_cell().is_none();
         let line = &self.source[line_start(&self.source, at)..at];
         // A letter that shows before the caret is no mark, but the kind of a callout is one.
@@ -687,10 +697,33 @@ impl NoteModel {
                 && first
                 && now.range().is_empty()
                 && self.fresh_line().is_none()
-                && !makes_part
+                && !self.makes_part(at)
                 && markdown_keys::mark_ends(&self.source, at)
                     .into_iter()
                     .any(|end| self.one_place(end, at)))
+    }
+
+    /// The heading at `at` makes the part of the note that this editor shows.
+    fn makes_part(&self, at: usize) -> bool {
+        let block = self.owner(at);
+        let part = self.part.as_ref().filter(|part| {
+            let start = part.range.start;
+            matches!(part.rule, PartRule::ToTheEnd(_)) && start > 0 && start == block.text.start
+        });
+        part.is_some() && matches!(block.kind, BlockKind::Heading(_))
+    }
+
+    /// The level of the heading at the caret, and 0 for words without a mark. `None`: an item, a
+    /// quote, or a place where no key sets it.
+    pub fn level(&self) -> Option<u8> {
+        use BlockKind::{Code, Html, Managed, Table};
+        if self.fresh_line().is_some() {
+            return Some(0);
+        }
+        let at = self.selection()?.range().start;
+        let kind = self.owner(at).kind;
+        let words = !matches!(kind, Code | Html | Managed | Table);
+        words.then(|| markdown_keys::level(&self.source, at))?
     }
 
     /// Only hidden marks stand between the two bytes: the caret has one place on the page for both.
@@ -965,7 +998,7 @@ impl NoteModel {
         self.open = Some(Open {
             selection,
             seat: Some(seat),
-            held: false,
+            hold: Hold::No,
         });
     }
 
@@ -1194,19 +1227,43 @@ impl NoteModel {
         let mut proposal =
             markdown_keys::propose(key, &self.source, selection, cell.map(Seat::range))?;
         proposal.edit.before = before;
+        let level = matches!(key, markdown_keys::MarkdownKey::Level(_));
+        if level {
+            // The words stay: the key acts on the line of the first letter that has the mark.
+            if self.makes_part(range.start) {
+                return None;
+            }
+            let line = line_start(&self.source, proposal.edit.range.start);
+            let first = markdown_keys::words_start(&self.source, line);
+            proposal.edit.before = Selection::caret(first);
+        }
         let edit = &proposal.edit.range;
         let cuts = |block: Range<usize>| block.start < edit.end && edit.start < block.end;
         let cuts_managed = self.managed_blocks().any(cuts);
-        (!cuts_managed && reader::accepts(&self.source, &proposal)).then_some(proposal)
+        if cuts_managed || !reader::accepts(&self.source, &proposal) {
+            return None;
+        }
+        if level {
+            let edit = &mut proposal.edit;
+            let new = reader::applied(&self.source, edit);
+            let place = |at| markdown_keys::beside_marks(&self.source, &new, edit, at);
+            (edit.after, edit.before) = (before.map(place), before);
+        }
+        Some(proposal)
     }
 
     /// `Some(None)`: the key waits for the words typed next, or an item has no level to go to.
     /// `None`: it does nothing here.
     pub fn markdown_key(&mut self, key: markdown_keys::MarkdownKey) -> Option<Option<Edit>> {
-        use markdown_keys::MarkdownKey::{Emphasis, Nest, Strong, Unlist, Unmark, Unnest};
+        use markdown_keys::MarkdownKey::{Emphasis, Level, Nest, Strong, Unmark, Unnest};
+        if let Level(level) = key
+            && self.level() == Some(level)
+        {
+            return Some(None);
+        }
         let mut proposal = self.markdown_proposal(key);
         if key == Unmark && proposal.is_none() && self.at_mark() {
-            proposal = self.markdown_proposal(Unlist);
+            proposal = self.markdown_proposal(Level(0));
         }
         let caret = self.selection()?.range().is_empty();
         if matches!(key, Strong | Emphasis) && caret && !self.literal() {
@@ -1413,7 +1470,7 @@ impl NoteModel {
     }
 
     pub fn settle(&mut self) {
-        if self.holding() {
+        if self.dragging() {
             self.end_hold(None);
         } else {
             self.resettle();
@@ -1428,12 +1485,12 @@ impl NoteModel {
                 head: self.byte(head.0),
             },
             seat: self.seat(),
-            held: true,
+            hold: Hold::Drag,
         });
     }
 
     pub fn end_hold(&mut self, head: Option<NoteByte>) {
-        if let Some(open) = self.open.filter(|open| open.held) {
+        if let Some(open) = self.open.filter(|open| open.hold == Hold::Drag) {
             let anchor = open.selection.anchor.0;
             let head = head.unwrap_or(open.selection.head).0;
             let selection = self.drawn_range(anchor, head, open.seat.map(Seat::range));
@@ -1442,8 +1499,8 @@ impl NoteModel {
         }
     }
 
-    /// A drag over drawn words takes a link and a managed block whole; in the open block it can
-    /// take part of a link's label.
+    /// A selection over drawn words takes a link and a managed block whole; in the open block it
+    /// can take part of a link's label.
     pub fn drawn_range(&self, anchor: usize, head: usize, seat: Option<Range<usize>>) -> Selection {
         let (anchor, head) = (self.byte(anchor).0, self.byte(head).0);
         let reversed = head < anchor;
@@ -1467,12 +1524,10 @@ impl NoteModel {
             range.start = seat.start;
         }
         let managed: Vec<_> = self.managed_blocks().collect();
-        let grow = if seat.is_some() {
-            markdown_keys::select_editing
-        } else {
-            markdown_keys::select_drawn
-        };
-        self.select(grow(&self.source, range, &managed), reversed)
+        self.select(
+            markdown_keys::select_drawn(&self.source, range, &managed),
+            reversed,
+        )
     }
 }
 

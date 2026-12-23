@@ -185,7 +185,7 @@ impl NoteState {
         let _subscriptions = [
             cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
                 InputEvent::Change => this.event(window, cx, |ed| ed.text_area(true)),
-                InputEvent::Blur => this.event(window, cx, |ed| ed.left(ed.model.holding())),
+                InputEvent::Blur => this.event(window, cx, |ed| ed.left(ed.model.dragging())),
                 _ => {}
             }),
             cx.observe_in(&input, window, |this, _, window, cx| {
@@ -582,7 +582,7 @@ impl Ed<'_, '_> {
         }
     }
 
-    /// Words typed in a drag go over all that it selected.
+    /// Words typed over drawn blocks go in place of all that is selected.
     pub(super) fn type_over(&mut self, words: &str) {
         self.settle();
         self.area(|input, window, cx| input.replace_text_in_range(None, words, window, cx));
@@ -616,9 +616,19 @@ impl Ed<'_, '_> {
         }
     }
 
+    /// The same, but a selection at rest stays as the page draws it. For an act that starts from a
+    /// place on the page.
+    pub(super) fn land(&mut self) {
+        if self.model.resting() {
+            self.commit();
+        } else {
+            self.settle();
+        }
+    }
+
     /// Also ends a composition. `true`: a drag went on until now.
     pub(super) fn end_drag(&mut self) -> bool {
-        let held = self.model.holding();
+        let held = self.model.dragging();
         self.dm(|_| ());
         if held {
             self.pointer = Pointer::Idle;
@@ -649,7 +659,7 @@ impl Ed<'_, '_> {
         act: impl FnOnce(&mut NoteModel) -> R,
     ) -> R {
         let before = (self.model.revision(), self.model.selection());
-        let held = self.model.holding();
+        let held = self.model.dragging();
         self.model.settle();
         let result = act(&mut self.model);
         let moved = held || self.model.selection() != before.1;
@@ -861,6 +871,9 @@ impl Ed<'_, '_> {
         given.note_links.resume_name(&given.snapshot, &mut |place| {
             self.resume_name(&given.snapshot.words, place)
         });
+        if !self.composing() && self.model.rest() {
+            self.sync(None);
+        }
         let headings = self.keep_folds(&given.snapshot);
         let menu = super::spelling::menu_id(&self.cx.entity());
         let menu = crate::gui::kit::menu::is_open(&menu, self.window, self.cx);
@@ -917,9 +930,7 @@ impl Ed<'_, '_> {
     }
 
     pub(super) fn toggle_source(&mut self) {
-        if self.model.holding() {
-            self.settle();
-        }
+        self.land();
         if let Some(caret) = self.visible_caret(self.cx) {
             let top = caret.top() - self.scroll.bounds().top();
             let at = self.read().caret();

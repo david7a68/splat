@@ -225,9 +225,11 @@ impl NoteModel {
         let marked = mark.and_then(|mark| self.surround(mark));
         marked.unwrap_or_else(|| {
             let shown = self.display().map_or(0, |view| view.text.len());
+            let gone = replaced.as_ref().map_or(0, Range::len);
             let last = slice(text, 0..selection.range().end).chars().next_back();
             // A space or a full stop ends the word before it, and the word after it is whole.
-            let word = text.len() < shown || last.is_some_and(crate::spelling::in_word);
+            let deletes = text.len() + gone == shown;
+            let word = deletes || last.is_some_and(crate::spelling::in_word);
             let taken = self.take_display(text, selection, replaced);
             self.typing |= word && matches!(taken, Taken::Edited(_));
             taken

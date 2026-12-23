@@ -109,7 +109,12 @@ impl PickerSource<LinkView> for Rows {
                     let detail = Detail::Words(hint.into());
                     (LinkKey::Command(command), command.word().into(), detail)
                 };
-                Found::of(found.into_iter().map(row).collect())
+                let format = |command: &Command| matches!(command, Command::Format(_));
+                let second_part = found.iter().position(format).map(|at| (at, "Format"));
+                Found {
+                    second_part,
+                    ..Found::of(found.into_iter().map(row).collect())
+                }
             }
         }
     }
@@ -143,7 +148,7 @@ impl PickerSource<LinkView> for Rows {
     }
 
     fn suggests(&self, view: &LinkView) -> bool {
-        view.mode == Mode::Notes
+        matches!(view.mode, Mode::Notes | Mode::Commands(_))
     }
 
     fn second_part(&self, found: &Found) -> Option<(usize, &'static str)> {

@@ -3,8 +3,8 @@
 //! them.
 use super::history::Edit;
 use super::markdown_keys::{Declared, Proposal};
-use super::{callout::callout, comments::comments, parse};
-use pulldown_cmark::{Event, Tag, TagEnd};
+use super::{callout::callout, comments::comments, line_end, parse};
+use pulldown_cmark::{Event, HeadingLevel, Tag, TagEnd};
 use std::ops::Range;
 
 pub(super) const EMPHASIS: usize = 1;
@@ -192,14 +192,15 @@ pub(super) fn accepts(words: &str, proposal: &Proposal) -> bool {
 
 fn declared(words: &str, proposal: &Proposal) -> Option<bool> {
     use Declared::{
-        HeadingGone, ItemGone, ItemOut, Letters, Link, Nest, NewItem, Pair, QuoteGone, QuoteLine,
-        Style, TaskGone, Words,
+        Heading, HeadingGone, ItemGone, ItemOut, Letters, Link, Nest, NewItem, Pair, QuoteGone,
+        QuoteLine, Style, TaskGone, Words,
     };
     let edit = &proposal.edit;
     let selected = edit.before.range();
     let changed = applied(words, edit);
     let (mut before, mut after) = (read(words), read(&changed));
-    if matches!(proposal.declared, Style { .. } | Pair) && hidden(words) != hidden(&changed) {
+    let marks = matches!(proposal.declared, Style { .. } | Pair | Heading(_));
+    if marks && hidden(words) != hidden(&changed) {
         return None;
     }
     if !matches!(
@@ -373,6 +374,17 @@ fn declared(words: &str, proposal: &Proposal) -> Option<bool> {
                         _ if inside => Some(items),
                         item => item.map(|item| item + usize::from(item >= items)),
                     };
+                }
+            }
+        }
+        Heading(level) => {
+            let level = HeadingLevel::try_from(usize::from(*level)).ok()?;
+            let line = edit.range.start..line_end(words, edit.range.start);
+            for shown in before.iter_mut().filter(|shown| line.contains(&shown.at)) {
+                // The words around it can be one paragraph with it before.
+                shown.block = usize::MAX;
+                if matches!(shown.kind, None | Some(TagEnd::Heading(_))) {
+                    shown.kind = Some(TagEnd::Heading(level));
                 }
             }
         }

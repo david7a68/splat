@@ -3225,6 +3225,9 @@ selection and the scroll position. Source has no previews; it uses the Reader's 
   Ctrl+[ also nest. Where Markdown cannot hold an empty item one level in, formatted text draws it there and writes
   it with the first words, typed or pasted. A space before those words changes nothing. The lines after them get the
   same indent. A caret move, a press outside the note, Source and a change of the file put the item back.
+- Ctrl+1 to Ctrl+4 make the line of the caret a heading of that level, in the item or the quote that it is in. Ctrl+0
+  makes it plain words: it takes the innermost mark of a heading, a quote or an item. The caret stays at its letter.
+  In a note tile of the DM screen these keys show the grids, and the menu has the levels.
 - Ctrl+B and Ctrl+I put the style on the selected words or take it away. Without a selection they switch it on for
   the words typed next, over spaces, until the same key, a caret move or Enter. A hint shows the style at the caret
   before the first letter. Pasted words do not take it, and stay out of a style that the DM ended. When the words
@@ -3244,16 +3247,18 @@ at a quote changes all blocks in that quote.
 says why.
 
 **Selection and clipboard.** A drag selects over blocks; a second press takes words and a third lines. A drag
-scrolls the note at its edge. In formatted text a selection over drawn blocks takes both marks of a pair, or
-neither. Copy gives the words as shown, and Markdown when they are pasted in Splat. Cut gives the Markdown.
-Neither takes the words of a section that is folded. A web address pasted over selected words makes them a link.
-When it cannot, nothing changes, and the editor says why. Rich text becomes Markdown where the clipboard offers
-HTML. Ctrl+Shift+V always pastes plain words, in place of the selected ones. Outside the editor's menu, a press on
+scrolls the note at its edge. In formatted text a selection over several blocks changes no block to Markdown: each
+stays as the page draws it, with a tint, until the DM types or deletes. It takes both marks of a pair, or neither.
+Shift with an arrow goes over a link, a pair of marks or a table row in one step. Copy gives the words as shown, and
+Markdown when they are pasted in Splat; over several blocks it gives the Markdown. Cut gives the Markdown. A drag
+over a folded section leaves the hidden words out of a copy, and a cut takes them along. A web address pasted over
+selected words makes them a link. When it cannot, nothing changes, and the editor says why. Rich text becomes
+Markdown where the clipboard offers HTML. Ctrl+Shift+V always pastes plain words, in place of the selected ones. Outside the editor's menu, a press on
 a link, a task box or a **Roll** button acts at its release.
 
 **Menu.** A right click or Shift+F10 opens the one menu of a place: **Edit label**, **Open beside**, **Follow
 link**, **Change link** and **Remove link** on a link; **Bold**, **Italic** and **Link** on selected words;
-spelling suggestions; the clipboard; the table cell's acts.
+spelling suggestions; the clipboard; **Turn into** plain text or a heading; the table cell's acts.
 
 **Folds.** The arrow after a heading hides its section in this editor only (Ctrl+Shift+[ and Ctrl+Shift+]).
 Folds are not saved. The words stay in the note. A caret, an edit, a jump or a find match inside a folded
@@ -3325,8 +3330,11 @@ never the files, and ranks only the best rows.
   and the template in view. Splat writes the link first and then the file. When the file cannot be made, the
   words come back and the picker says why.
 - **`/`** at the start of a word lists the commands: link a note, create an NPC, a location, an organization, an
-  event or a storyline, **Generate NPC**, an image from a file, and on a line of its own a table (`/4x3`). The
-  letters after it narrow the list. An unfinished name stays with its command, also after a restart. The rail’s **Drafts saved locally** menu opens it at its place, or shows it for a copy when that place is gone.
+  event or a storyline, **Generate NPC** and an image from a file. On a line of its own it also has a table (`/4x3`)
+  and the **Format** group: headings, lists, a quote, the callouts and a line, each with its Markdown beside it. The
+  first row is active from the start, and the letters after `/` narrow the list. An unfinished name stays with its
+  command, also after a restart. The rail’s **Drafts saved locally** menu opens it at its place, or shows it for a
+  copy when that place is gone.
 - **Ctrl+K** makes the selected words on one line the label of a link. In a link it opens **Choose existing**,
   which changes the target and keeps the label. Elsewhere it opens Lookup.
 - **Generate NPC** rolls a character in a card. Its parts can be rolled again or typed. **Save NPC** (Enter in

@@ -49,8 +49,20 @@ impl NoteState {
         })
     }
 
+    /// The selection that opens the folds over it. A drag opens none, and a selection at rest only
+    /// the one that hides its head.
+    fn folding_selection(&self) -> Option<Selection> {
+        let selection = self.model.selection().filter(|_| !self.model.dragging())?;
+        let resting = self.model.resting();
+        Some(if resting {
+            self.model.caret(selection.head.get())
+        } else {
+            selection
+        })
+    }
+
     fn seen(&self) -> Seen {
-        let selection = self.model.selection().filter(|_| !self.model.holding());
+        let selection = self.folding_selection();
         let folds = self.folded.snapshot.as_ref().map(|now| &now.folds);
         let revision = folds.map_or(0, |folds| folds.read(NoteFolds::revision));
         let known = self.folded_note().is_some();
@@ -88,7 +100,7 @@ impl Ed<'_, '_> {
         let owner = now.folds.clone();
         self.folded.snapshot = Some(now);
         if self.folded.seen != Some(self.seen()) {
-            let selection = self.model.selection().filter(|_| !self.model.holding());
+            let selection = self.folding_selection();
             if let Some(range) = selection.map(Selection::range) {
                 self.change_folds(|folds, now, drawn| folds.open_at(range, now.words.len(), drawn));
             }

@@ -148,7 +148,7 @@ impl NoteState {
             }
             _ => {}
         }
-        let caret = self.caret_line(cx).filter(|_| !self.model.holding());
+        let caret = self.caret_line(cx).filter(|_| !self.model.dragging());
         if let (Some(Reveal::Nearest), Some(caret)) = (reveal, caret) {
             let (line, by) = (Type::Prose.line_px(), place - drawn);
             let over = column.top() - (caret.top() - line + by);

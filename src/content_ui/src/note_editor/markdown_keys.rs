@@ -20,8 +20,8 @@ pub enum MarkdownKey {
     /// Backspace at the first letter of a heading, a quote or an item. The caret chooses only the
     /// line.
     Unmark,
-    /// The same at an item where `Unmark` changes nothing.
-    Unlist,
+    /// The line is a heading of this level. `0`: the innermost mark around it goes.
+    Level(u8),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,6 +36,8 @@ pub enum Declared {
     TaskGone,
     /// The heading is a paragraph, or the item that its words look like.
     HeadingGone,
+    /// The line is a heading of this level.
+    Heading(u8),
     /// The quote in the bytes `inside` goes, with the `mark` of a callout. What it holds stays.
     QuoteGone {
         inside: Range<usize>,
@@ -114,7 +116,8 @@ pub(super) fn propose(
             i if reading.nodes[i].kind == ITEM => unmark(&reading, selection.start)?,
             i => unhead(&reading, i)?,
         },
-        MarkdownKey::Unlist => unlist(&reading, selection.start)?,
+        MarkdownKey::Level(0) => plain(&reading, selection)?,
+        MarkdownKey::Level(level) => head(&reading, selection, level)?,
     };
     if cell.is_some_and(|cell| range.start < cell.start || range.end > cell.end) {
         return None;
@@ -128,23 +131,6 @@ pub(super) fn propose(
 /// `range`, grown to hold both marks of an inline pair or neither, table rows whole, and HTML
 /// blocks and each of `wholes` whole.
 pub fn select_drawn(words: &str, range: Range<usize>, wholes: &[Range<usize>]) -> Range<usize> {
-    select_pairs(words, range, wholes, false)
-}
-
-pub(super) fn select_editing(
-    words: &str,
-    range: Range<usize>,
-    wholes: &[Range<usize>],
-) -> Range<usize> {
-    select_pairs(words, range, wholes, true)
-}
-
-fn select_pairs(
-    words: &str,
-    range: Range<usize>,
-    wholes: &[Range<usize>],
-    editing: bool,
-) -> Range<usize> {
     let mut range = Selection::of(range, false).clipped(words).range();
     if range.is_empty() {
         return range;
@@ -171,11 +157,8 @@ fn select_pairs(
         let before = range.clone();
         for pair in &inline.pairs {
             let (outer, inner) = (&pair.outer, &pair.inner);
-            let in_label = inside(range.start, inner) || inside(range.end, inner);
             let meets = |mark: Range<usize>| mark.start < range.end && range.start < mark.end;
-            if !(editing && pair.link.is_some() && in_label)
-                && (meets(outer.start..inner.start) || meets(inner.end..outer.end))
-            {
+            if meets(outer.start..inner.start) || meets(inner.end..outer.end) {
                 range = range.start.min(outer.start)..range.end.max(outer.end);
             }
         }
@@ -327,6 +310,12 @@ impl<'a> Reading<'a> {
         self.nodes.iter().rposition(|n| {
             (n.kind.container() || n.kind.heading()) && (line.start..=line.end).contains(&n.start)
         })
+    }
+
+    /// The same, or else the quote or the item that the line goes on in.
+    fn mark_around(&self, at: usize) -> Option<usize> {
+        let around = || self.holder(&self.line(at), Kind::container);
+        self.marked(at).or_else(around)
     }
 
     fn item_at(&self, at: usize) -> Option<usize> {
@@ -597,23 +586,96 @@ fn callout_mark(reading: &Reading, i: usize) -> Range<usize> {
     node.start + mark.start..node.start + mark.end
 }
 
+/// The words of heading `i`, without its marks or the line under it.
+fn title<'a>(reading: &Reading<'a>, i: usize) -> &'a str {
+    let raw = &reading.words[reading.nodes[i].start..reading.nodes[i].end];
+    if let Some((title, _)) = raw.rsplit_once('\n') {
+        return title;
+    }
+    let title = raw.trim_start_matches('#');
+    let bare = title.trim_end_matches('#');
+    let closed = bare.is_empty() || bare.ends_with([' ', '\t']);
+    if closed { bare } else { title }.trim_matches([' ', '\t'])
+}
+
 /// Takes the marks of a heading, or the line under it.
 fn unhead(reading: &Reading, i: usize) -> Option<(Rewrite, Declared)> {
     let (words, node) = (reading.words, &reading.nodes[i]);
-    let raw = &words[node.start..node.end];
-    let text = match raw.rfind('\n') {
-        Some(under) => &raw[..under],
-        None => {
-            let title = raw.trim_start_matches('#');
-            let bare = title.trim_end_matches('#');
-            let closed = bare.is_empty() || bare.ends_with([' ', '\t']);
-            if closed { bare } else { title }.trim_matches([' ', '\t'])
-        }
-    };
     let start = line_start(words, node.start);
     let lines = start..line_end(words, node.end);
-    let made = plain_lines(words, lines, &words[start..node.start], text);
+    let made = plain_lines(words, lines, &words[start..node.start], title(reading, i));
     Some((made, Declared::HeadingGone))
+}
+
+/// Makes the line a heading of this `level`, in the item or the quote that it is in.
+fn head(reading: &Reading, selection: Range<usize>, level: u8) -> Option<(Rewrite, Declared)> {
+    let (words, line) = (reading.words, reading.line(selection.start));
+    let own = reading.marked(line.start);
+    let own = own.filter(|&i| reading.nodes[i].kind.heading());
+    let (range, text) = match own {
+        Some(i) => {
+            let node = &reading.nodes[i];
+            (node.start..line_end(words, node.end), title(reading, i))
+        }
+        None => {
+            let start = reading.words_start(line.start);
+            let text = words[start..line.end].trim_start_matches([' ', '\t']);
+            (line.end - text.len()..line.end, text)
+        }
+    };
+    if selection.end > line.end || text.contains('\n') || reading.verbatim(&range, false) {
+        return None;
+    }
+    let mark = format!("{} ", "#".repeat(level.into()));
+    let caret = range.start + mark.len();
+    Some(((range, mark + text, caret..caret), Declared::Heading(level)))
+}
+
+/// Takes the innermost mark around the line: of a heading, a quote or an item.
+fn plain(reading: &Reading, selection: Range<usize>) -> Option<(Rewrite, Declared)> {
+    let i = reading.mark_around(selection.start)?;
+    let node = &reading.nodes[i];
+    if selection.end > line_end(reading.words, node.end) {
+        return None;
+    }
+    match node.kind {
+        ITEM => unlist(reading, node.start),
+        kind if kind.quote() => unquote(reading, i),
+        _ => unhead(reading, i),
+    }
+}
+
+/// The level of the heading at `at`, and 0 for words without a mark. `None`: a quote or an item.
+pub(super) fn level(words: &str, at: usize) -> Option<u8> {
+    let reading = Reading::of(words);
+    match reading.mark_around(at).map(|i| reading.nodes[i].kind) {
+        None => Some(0),
+        Some(Kind::Tag(TagEnd::Heading(level))) => Some(level as u8),
+        Some(_) => None,
+    }
+}
+
+/// The first letter after the marks of the line at `at`.
+pub(super) fn words_start(words: &str, at: usize) -> usize {
+    Reading::of(words).words_start(at)
+}
+
+/// Where `at` is after `edit`, which puts marks on whole lines or takes them. Its caret is at the
+/// first of these lines.
+pub(super) fn beside_marks(words: &str, new: &str, edit: &Edit, at: usize) -> usize {
+    let caret = edit.after.head.get();
+    let above = words[edit.range.start.min(at)..at].matches('\n').count();
+    let next = |line: &usize| Some(line_end(new, *line) + 1).filter(|line| *line <= new.len());
+    let first = Some(line_start(new, caret));
+    let line = successors(first, next).nth(above).unwrap_or(new.len());
+    let (rest, end) = (&words[at..line_end(words, at)], line_end(new, line));
+    // A heading can lose the signs at its end.
+    let kept = |&len: &usize| {
+        rest.get(..len)
+            .is_some_and(|rest| new[line..end].ends_with(rest))
+    };
+    let rest = (0..=rest.len()).rev().find(kept).unwrap_or(0);
+    (end - rest).max(if above == 0 { caret } else { line })
 }
 
 /// Takes the mark of quote `i` from each of its lines. The quotes around it and in it stay.

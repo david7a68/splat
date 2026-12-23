@@ -1,7 +1,7 @@
 //! Editable pipe tables. A cell is a range in the note, never a copy of its words.
 use super::{
-    BlockKind, Edit, Event, NoteByte, NoteModel, Seat, Selection, Tag, Toward, markdown_keys,
-    parse, replaced_text,
+    BlockKind, Edit, Event, NoteByte, NoteModel, Seat, Selection, Tag, Toward, line_end,
+    line_start, markdown_keys, parse, replaced_text,
 };
 use std::ops::Range;
 
@@ -491,22 +491,26 @@ impl NoteModel {
     }
 
     pub fn create_table(&mut self, range: Range<usize>, size: Size) -> Option<Edit> {
-        self.source.get(range.clone())?.strip_prefix('/')?;
-        let left = &self.source[..range.start];
-        let right = &self.source[range.end..];
-        if !(left.is_empty() || left.ends_with('\n'))
-            || !(right.is_empty() || right.starts_with('\n'))
-        {
-            return None;
-        }
-        let gap = |needed: bool| if needed { "\n" } else { "" };
-        let lead = gap(!left.is_empty() && !left.ends_with("\n\n"));
-        let trail = gap(right.len() > 1 && !right.starts_with("\n\n"));
         let row = empty_row(size.columns);
         let rule = " --- |".repeat(size.columns);
         let rows = format!("\n{row}").repeat(size.rows - 1);
-        let at = range.start + lead.len() + 2;
-        Some(self.table_edit(range, format!("{lead}{row}\n|{rule}{rows}{trail}"), at))
+        let (range, text, at) = self.in_place(range, &format!("{row}\n|{rule}{rows}"))?;
+        Some(self.table_edit(range, text, at + 2))
+    }
+
+    /// The Markdown of a block in place of the command that made it, with the caret at its end.
+    pub fn create_block(&mut self, range: Range<usize>, markdown: &str) -> Option<Edit> {
+        let (range, text, at) = self.in_place(range, markdown)?;
+        let after = Selection::caret(at + markdown.len());
+        Some(self.write(Edit::alone(range, text, self.selection()?, after)))
+    }
+
+    /// A block in place of a `/` command that is alone on its line, and where it starts.
+    fn in_place(&self, range: Range<usize>, text: &str) -> Option<(Range<usize>, String, usize)> {
+        self.source.get(range.clone())?.strip_prefix('/')?;
+        let line = line_start(&self.source, range.start)..line_end(&self.source, range.end);
+        let (range, text, at) = markdown_keys::plain_lines(&self.source, range, "", text);
+        (line == range).then_some((range, text, at.start))
     }
 
     pub fn insert_cell(&mut self, cell: Cell, how: Insert) -> Option<Edit> {

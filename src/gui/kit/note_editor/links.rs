@@ -719,12 +719,18 @@ impl Ed<'_, '_> {
                 }
                 self.keyboard_to_note();
             }
-            Command::Table(size) => {
+            Command::Table(_) | Command::Format(_) => {
                 let edit = self.dm(|model| {
                     let typed = model.source().get(range.clone())?.strip_prefix('/')?;
-                    let same = table_command(typed) == Some(command);
-                    let size = size.ok().filter(|_| same)?;
-                    model.create_table(range, size)
+                    match command {
+                        Command::Table(size) if table_command(typed) == Some(command) => {
+                            model.create_table(range, size.ok()?)
+                        }
+                        Command::Format(format) if command.matches(typed) => {
+                            model.create_block(range, format.markdown)
+                        }
+                        _ => None,
+                    }
                 });
                 if self.edited(edit) {
                     self.flush();
