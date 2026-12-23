@@ -390,6 +390,30 @@ fn change_a_tracker() {
         copy,
         "the second rule owns its Undo"
     );
+    // A flow mapping is readable. When it cannot take a new row, use the next rule.
+    let (head, body) = original.split_once(">   tracker_").unwrap();
+    let end = &body[body.find("> ```").unwrap()..];
+    let flow = format!("{head}> {{favor: {{name: Favor}}}}\n{end}");
+    fs::write(&note, &flow).unwrap();
+    let live = fs::read_to_string(&manifest).unwrap();
+    fs::write(
+        &manifest,
+        live.replace(&other, &format!("{id}\n- id: {other}")),
+    )
+    .unwrap();
+    shell.update_app(|app| app.read_files_again());
+    shell.expect_bounds("More actions for Favor", "the first rule is in play");
+    shell.click("New tracker");
+    shell.type_text("Torches");
+    shell.press("enter");
+    assert_eq!(read(), flow);
+    assert!(
+        fs::read_to_string(dir.join("Other.md"))
+            .unwrap()
+            .contains("name: Torches")
+    );
+    shell.click("Undo new tracker");
+    assert_eq!(fs::read_to_string(dir.join("Other.md")).unwrap(), copy);
 }
 
 /// Acts with their results: each tracker line keeps its own last Undo.
@@ -812,10 +836,29 @@ fn tracker_panel_layout() {
                 root.app.timeline.save();
             });
             assert!(shell.has_text(|words| words.contains("Some notices may be missing")));
-            panel
+            let path = shell.campaign().path.join("Tournament.md");
+            let extra: String = (0..80)
+                .map(|i| format!(">   supply_{i}: {{name: Supply {i}}}\n"))
+                .collect();
+            let note = fs::read_to_string(path)
+                .unwrap()
+                .replace("> trackers:\n", &format!("> trackers:\n{extra}"));
+            shell.outside_change_of("Tournament.md", note.as_bytes(), |root| {
+                root.app.trackers.rules.def("supply_79").is_some()
+            });
+            shell.capture_step("tracker-panel__supplies");
+            (panel, shell.whole_rows("tracker-more-supply_"))
         },
     );
-    assert!(sizes.minimum.height < sizes.narrow.height);
-    assert!(sizes.compact.height < sizes.desktop.height);
-    assert!(sizes.desktop.height < sizes.full_4k.height);
+    for (smaller, larger) in [
+        (sizes.minimum, sizes.narrow),
+        (sizes.compact, sizes.desktop),
+        (sizes.desktop, sizes.full_4k),
+    ] {
+        assert!(smaller.0.height < larger.0.height);
+        assert!(
+            smaller.1 > 0 && smaller.1 < larger.1,
+            "{smaller:?} to {larger:?}"
+        );
+    }
 }

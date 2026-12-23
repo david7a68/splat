@@ -322,6 +322,7 @@ impl Trackers {
             *settles += 1;
             Changed::Yes
         });
+        self.asking.take_if(|ask| !ask.still_shown(&self.rules));
         self.state = replay(&self.rules, &self.ledger, &self.today);
         self.ended = self
             .ledger
@@ -557,8 +558,12 @@ impl Trackers {
     }
 
     fn ask(&mut self, asked: Asked, typed: String, from: &AskedIn) {
+        let Some(note) = asked.owner(&self.rules) else {
+            return;
+        };
         self.focus_asking = true;
         self.asking = Some(Asking {
+            note,
             asked,
             original: typed.clone(),
             typed,
@@ -613,7 +618,7 @@ impl Trackers {
                 self.act(from, (object, &name), None, act)
             }
         };
-        if !done {
+        if !done && asking.still_shown(&self.rules) {
             asking.invalid = amount.is_none();
             self.focus_asking = true;
             self.asking = Some(asking);

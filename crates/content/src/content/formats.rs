@@ -446,6 +446,33 @@ pub(super) fn changed(original: &Entry, changes: &[(&str, Option<Value>)]) -> Ma
     fields
 }
 
+/// Change only the requested lines. Preserve even the original line endings around
+/// them, and check the complete model, including fields outside the edited block.
+pub fn patch_lines(
+    original: &Entry,
+    text: &str,
+    lines: std::ops::Range<usize>,
+    insert: &str,
+    change: (&str, Option<Value>),
+) -> Result<String, String> {
+    let mut source = text.split_inclusive('\n');
+    let mut take = |n| source.by_ref().take(n).map(str::len).sum::<usize>();
+    let start = take(lines.start);
+    let end = start + take(lines.len());
+    let mut written = text.to_owned();
+    let new = if text.contains("\r\n") {
+        insert.replace('\n', "\r\n")
+    } else {
+        insert.to_owned()
+    };
+    written.replace_range(start..end, &new);
+    let after = Entry::parse(&original.path, &written)?;
+    if *after.fields != changed(original, &[change]) {
+        return Err("Splat could not keep the other fields. The file is unchanged.".into());
+    }
+    Ok(written)
+}
+
 pub fn patch_model(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, String> {
     let text = crate::normalise_line_endings(text);
     let original = Entry::parse("note.md", &text)?;

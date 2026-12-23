@@ -390,7 +390,12 @@ impl Splat {
             self.tracker_forms.close(true);
             return Ok(key);
         }
-        let destination = if let Some((id, _)) = &form.original {
+        let validate = |value: &Value| {
+            let def: Definition =
+                serde_yaml_ng::from_value(value.clone()).map_err(|why| why.to_string())?;
+            validate_definition(&def, &rules)
+        };
+        let (note, before, after, made) = if let Some((id, original)) = &form.original {
             if !rules
                 .trackers
                 .iter()
@@ -398,53 +403,49 @@ impl Splat {
             {
                 return Err(CHANGED.into());
             }
-            Some((*id, self.members(*id, &key)?))
+            let members = self.members(*id, &key)?;
+            let Some(before) = members.piece.as_ref().filter(|p| &p.raw == original) else {
+                return Err(format!(
+                    "{} changed. Your draft is still here.",
+                    members.entry.path
+                ));
+            };
+            let after = before
+                .edit(&changes)
+                .map_err(|why| format!("{}: {why}", members.entry.path))?;
+            validate(&after.value)?;
+            members.write(&key, Some(&after))?;
+            (*id, members.piece, after, None)
         } else {
+            let value = new_value(changes);
+            validate(&value)?;
             let mut seen = std::collections::HashSet::new();
-            rules
+            let mut notes = rules
                 .trackers
                 .iter()
                 .map(|t| t.note)
                 .chain(rules.empty_notes.iter().map(|(id, _)| *id))
                 .chain(rules.day_marks.iter().map(|d| d.note))
-                .filter(|id| seen.insert(*id))
-                .find_map(|id| Some((id, self.members(id, &key).ok()?)))
-        };
-        let validate = |value: &Value| {
-            let def: Definition =
-                serde_yaml_ng::from_value(value.clone()).map_err(|why| why.to_string())?;
-            validate_definition(&def, &rules)
-        };
-        let (note, before, after, made) = if let Some((note, members)) = destination {
-            let before = members.piece.clone();
-            if before.as_ref().map(|piece| &piece.raw) != form.original.as_ref().map(|(_, raw)| raw)
-            {
-                return Err(format!(
-                    "{} changed. Your draft is still here.",
-                    members.entry.path
-                ));
+                .filter(|id| seen.insert(*id));
+            let destination = notes.find_map(|id| {
+                let members = self.members(id, &key).ok()?;
+                Some((id, members.insert(&key, &value)?))
+            });
+            if let Some((id, after)) = destination {
+                (id, None, after?, None)
+            } else {
+                let after = Piece::new(&key, value.clone(), 2)?;
+                let data = mapping([("trackers", mapping([(&key, value)]))]);
+                let campaign = self.campaigns.active_campaign().ok_or(CHANGED)?;
+                if let Some(reason) = self.encounters.make_house_rule_blocked() {
+                    return Err(reason.into());
+                }
+                let made = splat_encounters_ui::encounter_settings::make_house_rule_note(
+                    &campaign,
+                    Some(data),
+                )?;
+                (made.entry.id, None, after, Some(made.act))
             }
-            let after = match &before {
-                Some(old) => old.edit(&changes)?,
-                None => members.add(&key, new_value(changes))?,
-            };
-            validate(&after.value)?;
-            members.write(&key, Some(&after))?;
-            (note, before, after, None)
-        } else {
-            let value = new_value(changes);
-            validate(&value)?;
-            let after = Piece::new(&key, value.clone(), 2)?;
-            let data = mapping([("trackers", mapping([(&key, value)]))]);
-            let campaign = self.campaigns.active_campaign().ok_or(CHANGED)?;
-            if let Some(reason) = self.encounters.make_house_rule_blocked() {
-                return Err(reason.into());
-            }
-            let made = splat_encounters_ui::encounter_settings::make_house_rule_note(
-                &campaign,
-                Some(data),
-            )?;
-            (made.entry.id, None, after, Some(made.act))
         };
         let word = if before.is_some() {
             "Updated"

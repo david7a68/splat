@@ -257,38 +257,78 @@ fn choice(id: Uuid, name: &str) -> Result<Value, String> {
     })
 }
 
-fn rules_in_play(entry: &Entry, ids: &[Uuid]) -> Result<Value, String> {
-    let list = entry.fields.get("splat_in_play");
+/// The switches and the first tracker share the reference list. Append a new
+/// row without serializing any existing row, including its comments and link.
+fn set_in_play(text: &str, ids: &[Uuid]) -> Result<String, String> {
+    use splat::content::formats;
+    const KEY: &str = "splat_in_play";
+    const UNSAFE: &str =
+        "Splat could not keep the house rule list in Campaign.md. The file is unchanged.";
+    let entry = Entry::parse("Campaign.md", text)?;
+    let list = entry.fields.get(KEY);
     let previous = splat_campaign::trackers::read_in_play(list)?;
-    let rows = list.and_then(Value::as_sequence).into_iter().flatten();
-    let old: std::collections::HashMap<_, _> = previous.into_iter().zip(rows).collect();
-    Ok(Value::Sequence(
-        ids.iter()
-            .map(|id| {
-                old.get(id)
-                    .copied()
-                    .cloned()
-                    .unwrap_or_else(|| splat::content::map([("id", id.to_string().into())]))
-            })
-            .collect(),
-    ))
-}
-
-// The settings and the first tracker write the same reference list. A YAML rewrite
-// cannot put inline comments back beside their owners.
-fn patch_settings(text: &str, fields: &[(&str, Option<Value>)]) -> Result<String, String> {
-    let after = splat::content::formats::patch_model(text, fields)?;
-    if fields.iter().any(|(key, _)| *key == "splat_in_play") {
-        let comment = |line: &str| line.split_once('#').map(|(_, words)| words.to_owned());
-        if !text
-            .lines()
-            .filter_map(comment)
-            .eq(after.lines().filter_map(comment))
-        {
-            return Err("Move the comments on the house rule list in Campaign.md before saving. The file is unchanged.".into());
+    if previous == ids {
+        return Ok(text.to_owned());
+    }
+    let unique =
+        |ids: &[Uuid]| ids.iter().collect::<std::collections::HashSet<_>>().len() == ids.len();
+    if !unique(&previous) || !unique(ids) {
+        return Err("The same rule is listed twice in Campaign.md. Keep one copy first.".into());
+    }
+    let lines: Vec<_> = text.lines().collect();
+    let end = (1..lines.len())
+        .find(|&at| lines[at] == "---")
+        .ok_or(UNSAFE)?;
+    let mut range = end..end;
+    let mut insert = String::new();
+    let mut rows = list
+        .and_then(Value::as_sequence)
+        .cloned()
+        .unwrap_or_default();
+    let mut indent = "";
+    if list.is_none() {
+        insert.push_str("splat_in_play:\n");
+    } else {
+        let start = (1..end)
+            .find(|&at| lines[at].trim_end() == "splat_in_play:")
+            .ok_or(UNSAFE)?;
+        let last = (start + 1..end)
+            .take_while(|&at| lines[at].trim().is_empty() || lines[at].starts_with([' ', '-', '#']))
+            .last()
+            .ok_or(UNSAFE)?
+            + 1;
+        let first = lines[start + 1..last]
+            .iter()
+            .find(|line| line.trim_start().starts_with("- "))
+            .ok_or(UNSAFE)?;
+        indent = &first[..first.len() - first.trim_start().len()];
+        range = last..last;
+        if !ids.starts_with(&previous) {
+            // Only remove plain rows. Leave a hand-written reference for the DM.
+            let old = lines[start + 1..last].join("\n");
+            let simple = previous
+                .iter()
+                .map(|id| format!("{indent}- id: {id}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            if old != simple {
+                return Err(UNSAFE.into());
+            }
+            range = if ids.is_empty() {
+                start..last
+            } else {
+                start + 1..last
+            };
+            rows.clear();
         }
     }
-    Ok(after)
+    for id in &ids[rows.len()..] {
+        insert.push_str(&format!("{indent}- id: {id}\n"));
+        rows.push(splat::content::map([("id", id.to_string().into())]));
+    }
+    let value = (!rows.is_empty()).then_some(Value::Sequence(rows));
+    formats::patch_lines(&entry, text, range, &insert, (KEY, value))
+        .map_err(|why| format!("Campaign.md: {why}"))
 }
 
 impl Rules {
@@ -462,15 +502,6 @@ impl Options {
                 Some(run_storage(self.folder.as_str())?),
             ));
         }
-        if splat_campaign::trackers::read_in_play(entry.fields.get("splat_in_play"))?
-            != self.rules.in_play
-        {
-            let on = &self.rules.in_play;
-            let on = (!on.is_empty())
-                .then(|| rules_in_play(&entry, on))
-                .transpose()?;
-            fields.push(("splat_in_play", on));
-        }
         let was = read_weigh_for(&entry.fields);
         type Part = fn(crate::difficulty::Stated) -> u64;
         let parts: [(_, Part); 2] = [
@@ -483,7 +514,8 @@ impl Options {
                 fields.push((key, now.map(Value::from)));
             }
         }
-        let text = patch_settings(&document.text, &fields)?;
+        let text = splat::content::formats::patch_model(&document.text, &fields)?;
+        let text = set_in_play(&text, &self.rules.in_play)?;
         let folder = rule_path.parent().ok_or("Invalid rules folder")?;
         fs::create_dir_all(folder).map_err(splat_content::file_fault::on_make_folder(folder))?;
         crate::file_batch::apply(&[
@@ -738,8 +770,7 @@ pub fn make_house_rule_note(
     let entry = Entry::parse(&document.path, &document.text)?;
     let mut in_play = splat_campaign::trackers::read_in_play(entry.fields.get("splat_in_play"))?;
     in_play.push(id);
-    let in_play = rules_in_play(&entry, &in_play)?;
-    let manifest_after = patch_settings(&document.text, &[("splat_in_play", Some(in_play))])?;
+    let manifest_after = set_in_play(&document.text, &in_play)?;
     let manifest = note_path(&campaign.path, &document.path)?;
     let entry = Entry::parse(&format!("{name}.md"), &note_text)?;
     let act = crate::file_batch::FileAct::write(vec![
@@ -1152,20 +1183,32 @@ mod tests {
             "the save changed the level's value and nothing else"
         );
         let changed = fs::read_to_string(&campaign_md).unwrap();
-        let with_comment = changed.replacen(
+        let id = Uuid::new_v4();
+        let with_rules = |second| {
+            changed.replacen(
             "\n---\n",
             &format!(
-                "\nsplat_in_play:\n- id: {} # Keep until winter\n---\n",
-                Uuid::new_v4()
+                "\nsplat_in_play:\n- id: {id} # Keep until winter\n# Summer\n- id: {second}\n  link: 'Keep #2'\n---\n"
             ),
             1,
+        )
+        };
+        let duplicate = with_rules(id);
+        fs::write(&campaign_md, &duplicate).unwrap();
+        assert!(make_house_rule_note(&campaign, None).is_err());
+        assert_eq!(fs::read_to_string(&campaign_md).unwrap(), duplicate);
+        let original = with_rules(Uuid::new_v4());
+        fs::write(&campaign_md, &original).unwrap();
+        let made = make_house_rule_note(&campaign, None).unwrap();
+        let added = format!("- id: {}\n", made.entry.id);
+        assert_eq!(
+            fs::read_to_string(&campaign_md)
+                .unwrap()
+                .replacen(&added, "", 1),
+            original
         );
-        fs::write(&campaign_md, &with_comment).unwrap();
-        assert!(
-            make_house_rule_note(&campaign, None).is_err()
-                && fs::read_to_string(&campaign_md).unwrap() == with_comment,
-            "keep the rule comment"
-        );
+        made.act.undo().unwrap();
+        assert_eq!(fs::read_to_string(&campaign_md).unwrap(), original);
         fs::write(
             &campaign_md,
             changed.replace("splat_weigh_for_level: 4", "splat_weigh_for_level: four"),

@@ -1,6 +1,6 @@
 //! Change one member in a house rule note. Keep other members, comments and prose in place.
 use super::*;
-use splat_content::content::{DataFence, formats, patch_mapping};
+use splat_content::content::{DataFence, formats, patch_fields};
 use std::ops::Range;
 
 const UNSAFE: &str = "Splat could not keep the other words in this note. The file is unchanged.";
@@ -87,8 +87,10 @@ impl Piece {
                 .lines()
                 .map(|line| line.strip_prefix(&strip).unwrap_or(line))
                 .collect::<Vec<_>>();
-            let changed = patch_mapping(&body.join("\n"), changes)?;
-            format!("{head}\n{}", nested(&changed, width))
+            let wrapped = format!("---\n{}\n---\n", body.join("\n"));
+            let changed = patch_fields(&wrapped, changes)?;
+            let changed = changed[4..].strip_suffix("---\n").ok_or(UNSAFE)?;
+            format!("{head}\n{}", nested(changed, width))
         };
         if formats::comments(&raw) != formats::comments(&self.raw) {
             return Err(UNSAFE.into());
@@ -159,6 +161,14 @@ impl Members {
             (None, None) => None,
             _ => return Err(UNSAFE.into()),
         };
+        // An indented line starting with # can be part of a block scalar. A
+        // proposed cut is valid only if it reads as the complete member by itself.
+        if let Some(piece) = &piece {
+            let one = mapping([(key, piece.value.clone())]);
+            if serde_yaml_ng::from_str::<Value>(&piece.raw).ok() != Some(one) {
+                return Err(UNSAFE.into());
+            }
+        }
         Ok(Self {
             file,
             baseline,
@@ -182,10 +192,38 @@ impl Members {
         Piece::new(key, value, width)
     }
 
-    pub fn write(self, key: &str, piece: Option<&Piece>) -> Result<(), String> {
+    // Check the inverse with the very same reader and writer that Undo will use.
+    fn checked(&self, key: &str, piece: Option<&Piece>) -> Result<String, String> {
+        let text = self.replace(key, piece)?;
+        let entry = Entry::parse(&self.entry.path, &text)?;
+        let after = Self::read(self.file.clone(), text, entry, key)?;
+        if after.piece.as_ref().map(|p| &p.raw) != piece.map(|p| &p.raw)
+            || after.replace(key, self.piece.as_ref())? != self.baseline
+        {
+            return Err(UNSAFE.into());
+        }
+        Ok(after.baseline)
+    }
+
+    pub fn write(&self, key: &str, piece: Option<&Piece>) -> Result<(), String> {
         let text = self
-            .replace(key, piece)
+            .checked(key, piece)
             .map_err(|why| format!("{}: {why}", self.entry.path))?;
+        self.commit(&text)
+    }
+
+    // Skip a note that cannot express this insertion. A failed disk write
+    // ends the act, so a retry cannot create a second copy in another note.
+    pub fn insert(&self, key: &str, value: &Value) -> Option<Result<Piece, String>> {
+        if self.piece.is_some() {
+            return None;
+        }
+        let after = self.add(key, value.clone()).ok()?;
+        let text = self.checked(key, Some(&after)).ok()?;
+        Some(self.commit(&text).map(|()| after))
+    }
+
+    fn commit(&self, text: &str) -> Result<(), String> {
         file_batch::write(&self.file, Some(self.baseline.as_bytes()), text.as_bytes())
             .map_err(|why| why.words(&self.file))
     }
@@ -240,16 +278,35 @@ impl Members {
             };
             (row, replacement)
         };
-        let mut code = lines;
-        code.splice(range, replacement.lines());
-        let mut text = splat_content::normalise_line_endings(&self.baseline).into_owned();
-        self.fence.replace(&mut text, &code.join("\n"));
-        let after = Entry::parse(&self.entry.path, &text)?;
-        let mut fields = (*self.entry.fields).clone();
-        fields.insert("splat_members".into(), expected);
-        if *after.fields != fields {
+        let text = splat_content::normalise_line_endings(&self.baseline);
+        let first = text[..self.fence.lines.start].lines().count();
+        let source = &text[self.fence.lines.clone()];
+        let prefix = source
+            .lines()
+            .next()
+            .and_then(|line| line.strip_suffix(*lines.first()?))
+            .ok_or(UNSAFE)?;
+        if !source
+            .lines()
+            .map(|line| line.strip_prefix(prefix))
+            .eq(lines.iter().copied().map(Some))
+        {
             return Err(UNSAFE.into());
         }
-        Ok(text)
+        let insert: String = replacement
+            .lines()
+            .map(|line| format!("{prefix}{line}\n"))
+            .collect();
+        formats::patch_lines(
+            &self.entry,
+            &self.baseline,
+            first + range.start..first + range.end,
+            &insert,
+            ("splat_members", Some(expected)),
+        )
     }
 }
+
+#[cfg(test)]
+#[path = "note/tests.rs"]
+mod tests;
