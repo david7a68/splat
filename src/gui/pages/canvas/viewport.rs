@@ -57,9 +57,8 @@ pub(super) enum Zoom {
 
 enum Focus {
     Board,
-    AfterResult,
     Card(String),
-    Removed(String),
+    Restored(String),
 }
 
 #[derive(Clone)]
@@ -128,12 +127,16 @@ impl State {
         let Some(layout) = &self.layout else {
             return false;
         };
-        let rect = layout.rect(card) + self.scroll.offset();
+        Self::visible(&self.scroll, layout.rect(card))
+    }
+
+    fn visible(scroll: &ScrollHandle, rect: Bounds<Pixels>) -> bool {
+        let rect = rect + scroll.offset();
         let title = Bounds::new(
             rect.origin,
             gpui::size(rect.size.width, Density::Read.row()),
         );
-        let room = self.scroll.bounds().size;
+        let room = scroll.bounds().size;
         title.left() >= Pixels::ZERO
             && title.right() <= room.width
             && title.top() >= Pixels::ZERO
@@ -153,16 +156,12 @@ impl State {
         self.reveal = Some(Reveal::Jump(id.to_owned()));
     }
 
-    pub(super) fn after_result(&mut self) {
-        self.keyboard = Some(Focus::AfterResult);
-    }
-
     pub(super) fn focus_board(&mut self) {
         self.keyboard = Some(Focus::Board);
     }
 
-    pub(super) fn removed(&mut self, id: String) {
-        self.keyboard = Some(Focus::Removed(id));
+    pub(super) fn restored(&mut self, id: String) {
+        self.keyboard = Some(Focus::Restored(id));
     }
 
     pub(super) fn cancel_nudge(&mut self) -> bool {
@@ -1187,16 +1186,22 @@ pub(super) fn render(
         }),
     );
     let focus = kit::focus::own_handle(&"canvas-area".into(), window, cx);
+    root.pages.canvas.board_focus = Some(focus.clone());
     let state = root.pages.canvas.viewport();
     match state.keyboard.take() {
-        // Ctrl+Z on a title leaves it ready for the next move.
-        Some(Focus::AfterResult) if focus.contains_focused(window, cx) => {}
-        Some(Focus::Board | Focus::AfterResult) => window.focus(&focus, cx),
-        Some(Focus::Removed(id)) => {
-            let lost = kit::focus::own_handle(&named("card", &id), window, cx);
-            if lost.contains_focused(window, cx) {
-                window.focus(&focus, cx);
-            }
+        Some(Focus::Board) => window.focus(&focus, cx),
+        Some(Focus::Restored(id)) => {
+            // The result may have gone. Judge visibility after this layout.
+            let scroll = state.scroll.clone();
+            let board = focus.clone();
+            let title = kit::focus::own_stop(&named("header", &id), window, cx);
+            let rect = super::board(root)
+                .and_then(|board| board.card(&id))
+                .map(|card| layout.rect(card));
+            window.defer(cx, move |window, cx| {
+                let visible = rect.is_some_and(|rect| State::visible(&scroll, rect));
+                window.focus(if visible { &title } else { &board }, cx);
+            });
         }
         pending => state.keyboard = pending,
     }

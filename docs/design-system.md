@@ -1918,7 +1918,7 @@ change on disk. At the edge, bring the open editor inside the view. Keep the oth
 
 Drag empty space to pan. Ctrl+wheel and pinch zoom at the pointer or the centre of the gesture.
 Zoom keys work anywhere while the board is visible, except in a text field, menu or dialog.
-Undo and Dismiss return the keyboard to the board or to the restored card if its title is visible.
+When a control disappears, the board takes its keyboard. A restored card takes it if its title is visible.
 Ctrl+plus and Ctrl+minus step the zoom. Ctrl+0 or the percentage button restores 100%.
 **Fit** or Shift+1 shows the whole board up to 100%. Keep card actions available at every zoom.
 As space runs out, show the title and type, then just the title. Keep targets at least 24 px.

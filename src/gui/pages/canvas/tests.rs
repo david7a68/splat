@@ -1087,8 +1087,8 @@ fn the_board_stays_still_at_each_limit() {
         let original = positions(&mut shell);
         let first = marker(&mut shell);
         for act in [
-            "drop", "edit", "escape", "undo", "left", "undo", "top", "undo", "arrow", "dismiss",
-            "picture",
+            "drop", "edit", "escape", "undo", "left", "edit", "escape", "undo", "top", "undo",
+            "arrow", "dismiss", "picture",
         ] {
             pan(&mut shell, x, y);
             let before = marker(&mut shell);
@@ -1152,22 +1152,124 @@ fn the_board_stays_still_at_each_limit() {
 #[test]
 fn zoom_keeps_the_pointer_and_the_file_coordinates() {
     let mut faults = Vec::new();
-    for act in ["Canvases", "Undo move card", "Dismiss this message"] {
-        let mut shell = world("canvas-zoom-focus", 1200., 800.);
-        if act != "Canvases" {
-            shell.click("Card Old quay");
-            shell.press("right");
-            shell.click(act);
-            if !probe::focused().is_some_and(|(at, _)| Some(at) == probe::find("Canvas area")) {
-                faults.push((act, "keyboard left the board"));
+    let scale =
+        |shell: &mut Shell| shell.read(|root| root.pages.canvas.tab().unwrap().view.scale());
+    for undo in [true, false] {
+        for act in [
+            "Canvases", "move", "card", "only", "two", "create", "rename", "Place", "note",
+        ] {
+            if act == "Canvases" && !undo {
+                continue;
+            }
+            let mut shell = world("canvas-zoom-focus", 1200., 800.);
+            match act {
+                "move" => {
+                    shell.click("Card Old quay");
+                    shell.press("right");
+                }
+                "card" => {
+                    let area = shell.expect_unclipped("Canvas area");
+                    let title = shell.expect_bounds("Card Ferry timetable", "at the bottom");
+                    let end = area.bottom() - SCROLL_BAR_WIDTH - S;
+                    let gap = shell.expect_unclipped("Card Old quay").origin + point(px(286.), S);
+                    shell.drag(gap, gap + point(px(0.), end - title.bottom()));
+                    let title = shell.expect_unclipped("Card Ferry timetable");
+                    shell.click_at(title.center());
+                    shell.press("delete");
+                    let after = shell.expect_unclipped("Canvas area");
+                    assert!(
+                        title.bottom() > after.bottom() - SCROLL_BAR_WIDTH,
+                        "only when the result goes is the title fully visible: {title:?}, {area:?} to {after:?}"
+                    );
+                }
+                "only" | "two" => {
+                    if act == "two" {
+                        Board::create(&shell.campaign().path, "Low tide").unwrap();
+                        shell.choose_menu("More actions for Low water", "Reload canvases");
+                    }
+                    shell.choose_menu("More actions for Low water", "Remove canvas");
+                }
+                "create" => {
+                    shell.type_in("New canvas", "Mid tide");
+                    shell.press("enter");
+                }
+                "rename" => {
+                    shell.choose_menu("More actions for Low water", "Rename canvas…");
+                    shell.replace_in("Canvas name", "High water");
+                    shell.press("enter");
+                }
+                "Place" => {
+                    shell.click("Card Mara Venn");
+                    shell.type_in("Change Place", "Fallow Reach");
+                    shell.press("enter");
+                }
+                "note" => {
+                    shell.type_in("Add note", "The jetty");
+                    shell.choose_menu("Create by type", "Location");
+                }
+                _ => {}
+            }
+            if act != "Canvases" {
+                let label = if act == "note" {
+                    "Undo create The jetty".to_owned()
+                } else {
+                    Query::from("Undo ").starting().unwrap()
+                };
+                let button = shell.expect_unclipped(&label);
+                if undo {
+                    shell.click(&label);
+                } else {
+                    let dismiss = probe::find_all("Dismiss this message")
+                        .into_iter()
+                        .min_by_key(|at| (at.center().y - button.center().y).abs())
+                        .unwrap();
+                    shell.click_at(dismiss.center());
+                    if act == "only" {
+                        shell.expect_no_target("Canvas area", "no board left");
+                        continue;
+                    }
+                }
+                let restored = undo && act == "card";
+                let expected = if restored {
+                    "Card Ferry timetable"
+                } else {
+                    "Canvas area"
+                };
+                if !probe::focused().is_some_and(|(at, _)| Some(at) == probe::find(expected)) {
+                    faults.push((act, undo, expected));
+                }
+                if restored {
+                    shell.press("space right");
+                    assert_eq!(board(&mut shell).card("ferry").unwrap().x, 16);
+                } else {
+                    let before = shell.read(|root| super::board(root).unwrap().revision());
+                    shell.press("right");
+                    assert_eq!(
+                        shell.read(|root| super::board(root).unwrap().revision()),
+                        before,
+                        "an arrow on the board cannot move a card"
+                    );
+                }
+            }
+            let before = scale(&mut shell);
+            let width = || probe::find("Canvas card Old quay").map(|at| at.size.width);
+            let card = width();
+            shell.press("ctrl--");
+            if scale(&mut shell) >= before
+                || (matches!(act, "Canvases" | "move") && width() >= card)
+            {
+                faults.push((act, undo, "Ctrl+minus did not zoom out"));
             }
         }
-        let width = || probe::find("Canvas card Old quay").unwrap().size.width;
-        let before = width();
-        shell.press("ctrl--");
-        if width() >= before {
-            faults.push((act, "Ctrl+minus did not zoom out"));
-        }
+    }
+    let mut shell = world("canvas-hidden", 1920., 1080.);
+    new_session_on_page(&mut shell, "Night");
+    shell.choose_menu("Left panel view", "Canvas");
+    let before = scale(&mut shell);
+    shell.click("Templates");
+    shell.press("ctrl--");
+    if scale(&mut shell) != before {
+        faults.push(("Templates", false, "hidden canvas zoomed"));
     }
     assert!(faults.is_empty(), "{faults:?}");
 

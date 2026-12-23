@@ -55,6 +55,7 @@ pub(crate) struct State {
     mode: Mode,
     reconnect: actions::State,
     blank: viewport::State,
+    board_focus: Option<gpui::FocusHandle>,
 }
 
 struct Selection {
@@ -118,10 +119,8 @@ impl Tab {
             return None;
         }
         self.unreadable = read.is_err();
-        if self.selection_gone()
-            && let Some(card) = self.selection.take()
-        {
-            self.view.removed(card.id);
+        if self.selection_gone() {
+            self.selection = None;
         }
         read.err()
     }
@@ -381,9 +380,8 @@ impl State {
             .cards()
             .iter()
             .find(|card| !before.contains(&card.id))
-            && tab.view.title_visible(card)
         {
-            tab.view.resume(&card.id);
+            tab.view.restored(card.id.clone());
         }
         if tab.board.name() != name {
             self.renamed(&name);
@@ -867,13 +865,20 @@ fn put(
 
 fn beside_draft(root: &SplatRoot) -> bool {
     root.app.page == crate::Page::Sessions
-        && root.app.sessions.gv_left_panel() == (Panel::Canvas, true)
+        && super::sessions::beside_draft(&root.app.sessions) == (Panel::Canvas, true)
 }
 
 fn shown(root: &SplatRoot) -> bool {
     beside_draft(root)
         || root.app.page == crate::Page::World
             && root.app.world_page.view() == crate::world::page::View::Canvases
+}
+
+pub(crate) fn board_focus(root: &SplatRoot) -> Option<gpui::FocusHandle> {
+    if !shown(root) || board(root).is_none() {
+        return None;
+    }
+    root.pages.canvas.board_focus.clone()
 }
 
 pub(crate) fn save_key(root: &SplatRoot, window: &Window, cx: &gpui::App) -> bool {
