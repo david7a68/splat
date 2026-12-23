@@ -258,19 +258,20 @@ fn add_strip(
     let add = |kind| {
         cx.listener(move |root, _, window, cx| timeline::add_kind(root, kind, None, window, cx))
     };
-    let rest_blocked = root.app.plan_rest_blocker();
     let sends = root.app.rest_on_sheets(&Who::Party);
     let session = root.app.sessions.gv_selected();
-    let play = match sends {
-        true => "In play · D&D Beyond",
-        false => "In play · Splat only",
-    };
+    let play = format!("In play · {}", root.app.party_rest_goes());
     let icon = crate::timeline::kind_icon(Kind::LongRest);
     let mut rests = kit::MenuButton::new(
         "plan-add-rest",
         button("plan-add-rest-button", "Rest", icon),
     );
-    for (part, heading) in ["Reminder in the plan", "Timeline only", play]
+    // The reason needs each sheet, so a closed menu does not ask for it.
+    let rest_blocked = rests
+        .is_open(window, cx)
+        .then(|| root.app.plan_rest_blocker())
+        .flatten();
+    for (part, heading) in ["Reminder in the plan", "Timeline only", &play]
         .into_iter()
         .enumerate()
     {
@@ -282,7 +283,7 @@ fn add_strip(
             ];
             let item = kit::MenuItem::new(labels[part]).icon(rest.icon());
             let item = match rest {
-                Rest::Short => item.heading_before(heading),
+                Rest::Short => item.heading_before(heading.to_owned()),
                 Rest::Long => item,
             };
             rests = rests.item(match part {
@@ -1227,7 +1228,7 @@ fn scene_field(sessions: &mut Sessions, cx: &mut Context<SplatRoot>) -> Option<A
     let view = sessions.plan_view();
     let (focus, error) = (std::mem::take(&mut view.focus_now), view.link_error.clone());
     let blocked = words.trim().is_empty().then_some("Type the scene first.");
-    let notes = crate::gui::links::Notes;
+    let notes = crate::gui::links::Notes(session);
     let link = kit::Picker::new("plan-scene-link", "Link a note", notes, cx)
         .placeholder("Link a note")
         .search_name("Find a note")

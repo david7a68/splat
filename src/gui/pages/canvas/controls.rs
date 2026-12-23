@@ -362,22 +362,24 @@ pub(super) fn card_menu(
 ) -> kit::LayerMenu {
     let mut layer = kit::LayerMenu::new(menu);
     let owner = Subject::current(root, id);
-    for (what, label, icon) in [
-        (CopyNote::Words, "Copy note", icons::COPY),
-        (CopyNote::File, "Copy note file", icons::DOCUMENT),
-        (CopyNote::Link, "Copy note link", icons::LINK),
-    ] {
-        let item = kit::MenuItem::new(label).icon(icon);
-        layer = layer.item(match owner.clone() {
-            Some(owner) => item.on_click(cx.listener(move |root, _, window, cx| {
-                match copy(what, root, &owner, window, cx) {
-                    Ok(receipt) => root.pages.canvas.copied = Some(receipt),
-                    Err(why) => super::error(root, why),
-                }
-                cx.notify();
-            })),
-            None => item.blocked(Some("Reconnect the note first.")),
-        });
+    if board(root).and_then(|b| b.card(id)).is_some_and(Card::note) {
+        for (what, label, icon) in [
+            (CopyNote::Words, "Copy note", icons::COPY),
+            (CopyNote::File, "Copy note file", icons::DOCUMENT),
+            (CopyNote::Link, "Copy note link", icons::LINK),
+        ] {
+            let item = kit::MenuItem::new(label).icon(icon);
+            layer = layer.item(match owner.clone() {
+                Some(owner) => item.on_click(cx.listener(move |root, _, window, cx| {
+                    match copy(what, root, &owner, window, cx) {
+                        Ok(receipt) => root.pages.canvas.copied = Some(receipt),
+                        Err(why) => super::error(root, why),
+                    }
+                    cx.notify();
+                })),
+                None => item.blocked(Some("Reconnect the note first.")),
+            });
+        }
     }
     for action in actions {
         layer = layer.item(action);
@@ -402,7 +404,12 @@ pub(super) fn draw_arrow(
 ) {
     let state = &mut root.pages.canvas;
     let Some(tab) = state.tab_mut() else { return };
-    if !tab.board.card(id).is_some_and(crate::canvas::Card::note) || tab.board.cards().len() < 2 {
+    if !tab
+        .board
+        .card(id)
+        .is_some_and(crate::canvas::Card::editable)
+        || tab.board.cards().len() < 2
+    {
         return;
     }
     tab.selection = Some(super::Selection::new(id.to_owned()));
@@ -518,7 +525,7 @@ pub(super) fn card_actions(
     };
     actions.push(arrow.density(Density::Read));
     let revision = tab.board.revision();
-    let hint = format!("Remove {name} and its arrows. Keep the note.");
+    let hint = format!("Remove {name} and its arrows.");
     let click = kit::clicked(cx, move |root| remove(root, &id, revision));
     let remove = if width < px(340.) {
         kit::IconButton::new("canvas-remove", icons::REMOVE, REMOVE)
@@ -671,6 +678,9 @@ pub(super) fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<A
     let warning = warning.map(|words| (kit::Tone::Warning, words.to_owned()));
     let line = |(tone, words)| kit::Message::new(tone, words).small().into_any_element();
     let mut lines: Vec<_> = faults.chain(warning).map(line).collect();
+    if let Some(button) = super::text::resume(state, cx) {
+        lines.push(button);
+    }
     if matches!(state.mode, Mode::Browse)
         && state
             .tab()

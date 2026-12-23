@@ -76,13 +76,17 @@ pub struct Place {
     pub sort: Sort,
     pub preview: bool,
     pub list: Option<design::list_place::ListPlace>,
+    /// The group `Recent` of the list.
+    pub recent: Arc<[FileId]>,
 }
 
 /// Where the list scrolls to.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Reveal {
-    /// The first row, for a new order.
+    /// The first row, which is the active one of a new order.
     Start,
+    /// The top. The open entry is the active row.
+    Top,
     Row,
     Place(Option<design::list_place::ListPlace>),
 }
@@ -170,20 +174,33 @@ impl Library {
         if old.is_some() && !asked && matches!(self.reveal, Some(Reveal::Place(_))) {
             self.reveal = None;
         }
+        let (words, filter) = (self.view.words(), self.view.filter());
+        let plain = self.view.section == Section::All && words.is_empty() && filter.is_empty();
         let keep = asked && old.is_some_and(|(_, found)| found.of(loaded.index()));
+        // The rows stay in their places while the DM opens them.
+        if self.recent_shown.0.as_ref() != Some(&query) {
+            self.recent_shown = (Some(query.clone()), self.recent.as_slice().into());
+        }
         if !keep || self.body_search.busy() {
             let ((place, _), sort) = &query;
             let other = old.is_none_or(|(((old, _), _), _)| old.0 != place.0);
-            if other && self.reveal.is_none() {
-                self.reveal = Some(Reveal::Row);
+            // The DM did not choose a preview, so the groups show from the first.
+            let preview = self.open.is_some() && self.opened_by == OpenedBy::Preview;
+            let top = plain && preview && old.is_some() && !asked;
+            if (other || top) && self.reveal.is_none() {
+                self.reveal = Some(if top { Reveal::Top } else { Reveal::Row });
             }
-            let (words, filter) = (self.view.words(), self.view.filter());
             let ctx = self.ctx.as_ref();
             let found = self
                 .body_search
                 .find(ctx, loaded, *place, &words, &filter, keep);
             if let Some(found) = found {
-                let found = loaded.index().sorted(loaded, found, *sort);
+                let recent = self.recent_shown.1.iter();
+                let recent = recent.filter_map(|(owner, path)| loaded.file(*owner, path));
+                let found = match plain {
+                    true => loaded.index().grouped(place.0, recent),
+                    false => loaded.index().sorted(loaded, found, *sort),
+                };
                 self.found = Some((query, Arc::new(found)));
             }
         }
@@ -193,10 +210,7 @@ impl Library {
         if self.draft_holds() || self.body_search.busy() || about_stays || linked {
             return;
         }
-        let narrowed = self.view.section != Section::All
-            || self.view.searching()
-            || !self.view.filter().is_empty();
-        let row = self.leading_row().or(narrowed.then_some(0));
+        let row = self.leading_row().or((!plain).then_some(0));
         let note = row.and_then(|row| self.found()?.note(row));
         self.best_opens = false;
         match note {
@@ -304,9 +318,11 @@ impl Library {
         self.best_opens = self.view.searching() && !self.draft_holds();
     }
 
+    /// The DM reads the entry that the list opened, so it is the DM's own choice now.
     pub fn use_reader(&mut self) {
         if self.opened_by == OpenedBy::Preview {
             self.opened_by = OpenedBy::Dm;
+            self.count_recent();
         }
     }
 
@@ -464,7 +480,8 @@ impl Library {
         let (loaded, found) = (self.loaded.as_ref()?, self.found()?);
         let at = found.note(row)?;
         let note = &loaded.notes[at];
-        let mut line = loaded.row_line(at, (self.view.place(), self.sort().by), index);
+        let place = found.group(row).unwrap_or(self.view.place());
+        let mut line = loaded.row_line(at, (place, self.sort().by), index);
         if note.error.is_some() && self.open == Some(at) && self.dirty() {
             line.facts = format!("On disk · {}", line.facts);
         }

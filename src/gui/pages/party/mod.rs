@@ -16,6 +16,7 @@ use crate::design::memo::{Memo, Revised, Revision};
 use crate::gui::kit::{self, Button, Link, Message};
 use crate::gui::theme::{L, LIST_MEASURE, READER_MEASURE, S, Type, TypeFace, colors};
 use crate::gui::{SplatRoot, icons};
+use crate::rests::AskedIn;
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, Window, div, px,
 };
@@ -32,7 +33,7 @@ pub(crate) use inventory::escape;
 pub(crate) use member::{
     Member, line as member_line, preview as member_preview, shown as shown_member,
 };
-pub(crate) use rest::lines as rest_lines;
+pub(crate) use rest::{lines as rest_lines, menu as rest_menu};
 
 #[derive(Default)]
 pub struct State {
@@ -402,7 +403,7 @@ pub(crate) fn render(
     // A background reply must not wrap the whole action group onto another row
     // and move a different HP stepper under the pointer. Let the status wrap instead.
     let context = kit::v_flex()
-        .w((room * 0.3).clamp(READER_MEASURE / 2., READER_MEASURE))
+        .w((room * 0.25).clamp(px(184.), READER_MEASURE))
         .flex_none()
         .min_h(Type::Small.line_px() * 2.)
         .justify_center()
@@ -425,6 +426,9 @@ pub(crate) fn render(
             }))
             .into(),
         );
+    }
+    if root.app.party.has_members() {
+        actions.push(rest::button(&mut root.app, window, cx).into());
     }
     if reviewing || !empty {
         actions.push(read_sheets(root, connected, linked, cx).into());
@@ -465,6 +469,8 @@ pub(crate) fn render(
         .on_click(kit::clicked(cx, review_changes));
         results.push(kit::button::flush_line([review]).into_any_element());
     }
+    let rests = rest_lines(root, &AskedIn::Party, &scope, cx);
+    results.extend(rests.into_iter().map(|(_, line)| line));
     results.extend(inventory::footer(root, cx));
     results.extend(footer(root, connected, linked, cx));
     page.child(

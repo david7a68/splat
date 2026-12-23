@@ -8,6 +8,8 @@
 3. Search by name, text, path or section. Choose a kind such as **Creatures** to
    narrow the results. The best match opens. When another kind also has matches, the list
    says how many. Choose that line to see them with the same words.
+   With no search, **All kinds** starts with the entries that you opened last and the
+   entries made for this campaign.
 4. To choose from a list, press a heading such as **CR** or **Level** to sort by it.
    Press it again to turn the order around. **Filter** keeps only the entries that you
    need, for example the spells with Concentration or the items without Attunement.

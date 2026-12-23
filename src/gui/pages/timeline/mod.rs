@@ -98,9 +98,9 @@ fn close_details(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<Spl
 pub(super) fn copy_words(done: bool, kind: Kind) -> &'static str {
     match (done, kind == Kind::Day) {
         (false, false) => "Copy link",
-        (false, true) => "Copy link · Splat only",
+        (false, true) => "Copy day link for Splat",
         (true, false) => "Copied",
-        (true, true) => "Copied · Splat only",
+        (true, true) => "Copied for Splat",
     }
 }
 
@@ -872,7 +872,9 @@ fn add_controls(
             Page::Timeline,
             icons::TIMELINE,
             "Nothing on the timeline yet",
-            Some("The first day starts the clock. Fights you run appear here automatically."),
+            Some(
+                "Day 1 starts the story clock. Days count time in your story, not the date you play. Fights you run appear here automatically.",
+            ),
             kit::v_flex()
                 .items_start()
                 .gap(S)

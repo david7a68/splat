@@ -228,7 +228,7 @@ impl Facts {
         Facts {
             kind,
             facts,
-            line: first_line(item),
+            line: shorten(&first_words(item)),
             ..Self::default()
         }
     }
@@ -273,22 +273,21 @@ fn item_facts(item: &Value) -> Vec<(String, String)> {
         .collect()
 }
 
-fn first_line(item: &Item) -> String {
+/// The first words of an entry that a reader sees.
+pub fn first_words(item: &Item) -> String {
     let summary = item.summary();
+    if !summary.is_empty() {
+        return summary.lines().next().unwrap_or_default().to_owned();
+    }
     let body = splat::content::generated::searched_body(&item.entry);
-    let line = if summary.is_empty() {
-        body.lines()
-            .map(|line| line.trim().trim_end_matches('\\').trim())
-            .find(|line| {
-                !line.is_empty()
-                    && !line.starts_with(['#', '|', '>', '!', '<', '-', '*', '%', '`'])
-                    && !presentation::hidden_provenance_line(line)
-            })
-            .unwrap_or_default()
-    } else {
-        summary.lines().next().unwrap_or_default()
-    };
-    shorten(line)
+    let lines = body.lines();
+    let mut lines = lines.map(|line| line.trim().trim_end_matches('\\').trim());
+    let words = lines.find(|line| {
+        !line.is_empty()
+            && !line.starts_with(['#', '|', '>', '!', '<', '-', '*', '%', '`'])
+            && !presentation::hidden_provenance_line(line)
+    });
+    words.unwrap_or_default().to_owned()
 }
 
 fn shorten(line: &str) -> String {
