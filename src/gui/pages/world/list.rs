@@ -143,7 +143,7 @@ pub(super) struct ListCache {
     key: Option<Key>,
     rows: Rc<Rows>,
     state: ListState,
-    keys: kit::KeyList,
+    pub(super) keys: kit::KeyList,
 }
 
 impl ListCache {

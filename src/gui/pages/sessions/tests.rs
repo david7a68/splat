@@ -1697,8 +1697,25 @@ fn the_notes_panel_shows_one_part_of_the_note() {
 fn words_beside_a_page_go_into_the_note() {
     let mut shell = Shell::new("session-stray-words", Seed::Campaign);
     new_session_on_page(&mut shell, TITLE);
-    shell.click_through(&["Play session", "Timeline"]);
+    shell.click_through(&[
+        "Play session",
+        "Timeline",
+        "Start Day 1",
+        "Add long rest to Timeline",
+        "Close details",
+        "World",
+    ]);
     shell.press("ctrl-j");
+    shell.click("Timeline");
+    assert!(shell.notes_open());
+    assert!(shell.read_root_window(|root, window, _| root.pages.timeline.list.focused(window)));
+    shell.press("home down enter");
+    assert!(
+        shell.read_app(
+            |app| app.timeline_page.selected.as_ref() == Some(&app.timeline.events()[1].id)
+        )
+    );
+    shell.click("All events");
     let views = [Page::Timeline, Page::Encounters, Page::World, Page::Party];
     let others = [Page::Library, Page::Campaign, Page::Settings, Page::Screen];
     for page in views.into_iter().chain(others).chain([Page::Run]) {

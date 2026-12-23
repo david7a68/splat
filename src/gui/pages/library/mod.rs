@@ -29,6 +29,7 @@ pub struct State {
     /// The result of an addition to the open encounter draft. It ends with the new row there.
     pub(crate) added: Acts<SplatRoot>,
     added_to: Option<(Uuid, crate::design::ResultOrder)>,
+    form_origin: kit::pane_step::Detour<Option<Uuid>>,
     keys: kit::KeyList,
     sections: kit::KeyList,
     scroll: ScrollHandle,
@@ -199,6 +200,13 @@ pub(crate) fn render(
 ) -> AnyElement {
     kit::pane_step::home(root.pages.library.keys.focus_handle(cx), window, cx);
     root.app.library.begin(&root.ctx, &mut root.app.campaigns);
+    root.pages.library.form_origin.show(
+        root.app.campaigns.active_id(),
+        root.app.library.form != Form::Closed,
+        &root.focus,
+        window,
+        cx,
+    );
     let width = f32::from(root.page_width(window, cx));
     let index = link_index(root);
     let header = header::render(root, index.as_ref(), width, cx);
@@ -300,15 +308,19 @@ fn body(
             Some(error) => {
                 kit::Message::new(kit::Tone::Error, format!("Error: {error}")).into_any_element()
             }
-            None => kit::h_flex()
-                .gap(theme::S)
-                .child(kit::icon(
+            None => {
+                let busy = kit::icon(
                     crate::gui::icons::BUSY,
                     theme::Type::Body,
                     theme::colors().muted,
-                ))
-                .child(kit::body_text("Loading the Library…"))
-                .into_any_element(),
+                );
+                let reading = kit::h_flex()
+                    .gap(theme::S)
+                    .child(busy)
+                    .child(kit::body_text("Loading the Library…"));
+                let list = &mut root.pages.library.keys;
+                list.loading(reading, window, cx).into_any_element()
+            }
         };
     }
     let compact = width < SECTIONS_WIDTH || library.disk.is_some();

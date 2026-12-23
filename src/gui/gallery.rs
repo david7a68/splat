@@ -227,11 +227,9 @@ pub(super) fn render<V: Host>(root: &mut V, window: &mut Window, cx: &mut Contex
         .show((), gallery.dialog, &page, window, cx);
     kit::pane_step::settle(&page, window, cx);
     let page = root.gallery().page;
-    let tabs = kit::Segmented::new("g-pages", ["Controls", "List and editor"], page)
-        .page_home()
-        .on_select(kit::on_edit(cx, |root, at: &usize| {
-            root.gallery_mut().page = *at
-        }));
+    let tabs = kit::Segmented::new("g-pages", ["Controls", "List and editor"], page).on_select(
+        kit::on_edit(cx, |root, at: &usize| root.gallery_mut().page = *at),
+    );
     let mut actions = vec![tabs.into()];
     if page == 0 {
         actions.push(

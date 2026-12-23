@@ -109,15 +109,15 @@ impl Sessions {
         rows: &Rc<Rows>,
         name: &str,
         ids: &[RowId],
-        (from, to): (usize, usize),
+        (from, to, link): (usize, usize, usize),
     ) {
         let Some(session) = self.selected else { return };
         let moved = match &ids[from] {
             RowId::Event(_) => place_event(book, session, ids, (from, to)).map_err(str::to_owned),
-            RowId::Item { .. } => self.move_item(session, rows, name, (&ids[from], &ids[to])),
+            RowId::Item { .. } => self.move_item(session, rows, name, (&ids[from], &ids[to], link)),
         };
         match moved {
-            Ok(row) => self.scenes.reveal = Some(Reveal::Focus(row.key(0))),
+            Ok(row) => self.scenes.reveal = Some(Reveal::Focus(row.key(link))),
             Err(why) => self.acts.refuse(format!("“{name}” was not moved. {why}")),
         }
     }
@@ -127,11 +127,12 @@ impl Sessions {
         session: Uuid,
         rows: &Rc<Rows>,
         name: &str,
-        (row, onto): (&RowId, &RowId),
+        (row, onto, link): (&RowId, &RowId, usize),
     ) -> Result<RowId, String> {
         let items = rows.list.iter();
         let mut items: Vec<_> = items
-            .filter_map(|row| Some((row.id.as_ref()?, &row.item)))
+            .filter(|row| row.moves)
+            .map(|row| (&row.id, &row.item))
             .collect();
         items.dedup_by_key(|(_, item)| item.at);
         let place = |id| items.iter().position(|(other, _)| *other == id);
@@ -149,7 +150,7 @@ impl Sessions {
         let ids = order[..=to].iter().map(|at| items[*at].id(&mut seen));
         let now = ids.last().ok_or(CHANGED)?;
         let way = if to < from { "up" } else { "down" };
-        let (mut focus, mut next) = (row.clone(), now.clone());
+        let (mut focus, mut next) = (row.key(link), now.key(link));
         self.left().remove(&session.to_string());
         self.acts.swap(
             session,
@@ -158,7 +159,7 @@ impl Sessions {
             move |sessions| {
                 sessions.swap_note(&mut step)?;
                 if sessions.selected == Some(session) {
-                    sessions.scenes.reveal = Some(Reveal::Focus(focus.key(0)));
+                    sessions.scenes.reveal = Some(Reveal::Focus(focus.clone()));
                 }
                 std::mem::swap(&mut focus, &mut next);
                 Ok(())

@@ -142,8 +142,13 @@ pub(super) fn requested(id: &ElementId, window: &Window, cx: &mut App) -> bool {
     drawn(window, cx, |d| d.next.take_if(|next| next == id).is_some())
 }
 
-pub(crate) fn begin_frame(window: &mut Window, cx: &mut App) {
-    window.defer(cx, |window, cx| drawn(window, cx, |d| d.next = None));
+/// All controls, including measured rows, have been built by paint. A deferred
+/// callback from a previous frame can run after the next input.
+pub(crate) fn end_frame() -> impl IntoElement {
+    super::on_paint(|_, window, cx| drawn(window, cx, |d| d.next = None))
+}
+
+pub(crate) fn begin_frame(window: &Window, cx: &mut App) {
     drawn(window, cx, |d| {
         d.back.clear();
         d.regions.clear();
@@ -164,10 +169,26 @@ pub(super) fn control(
         return handle;
     }
     let handle = cx.focus_handle();
-    drawn(window, cx, |d| {
-        d.controls.insert(key.clone(), handle.downgrade())
-    });
+    register(key, &handle, window, cx);
     handle
+}
+
+/// A field owns its handle. On a return, use the new field at the same path.
+pub(super) fn register(
+    key: &gpui::GlobalElementId,
+    handle: &FocusHandle,
+    window: &Window,
+    cx: &mut App,
+) {
+    drawn(window, cx, |d| {
+        if let Some(old) = d.controls.insert(key.clone(), handle.downgrade()) {
+            for (_, target) in &mut d.back {
+                if old == *target {
+                    *target = handle.clone();
+                }
+            }
+        }
+    });
 }
 
 /// A removed row leaves its successor in its place, or the previous row at the end.

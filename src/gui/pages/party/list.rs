@@ -81,6 +81,7 @@ pub(super) fn list(
     let chosen = selected(root);
     let glances = super::glances(root);
     let state = &mut root.pages.party.members;
+    kit::pane_step::home(state.keys.focus_handle(cx), window, cx);
     let ids = |glances: &Vec<Glance>| glances.iter().map(|g| Some(g.id.clone().into())).collect();
     let index = state.index.of(&glances, ids);
     let count = index.len();
@@ -118,7 +119,6 @@ pub(super) fn list(
         Member::of(root, &glances[at]).card((step, height), (&keys, at), cx)
     };
     let name = ("party_members_list", "Party members");
-    kit::pane_step::home(root.pages.party.members.keys.focus_handle(cx), window, cx);
     let line = keys.strip(name, root, (room, step), card, window, cx);
     let inventory = (bag > Pixels::ZERO).then(|| inventory(root, bag, body, window, cx));
     kit::h_flex()

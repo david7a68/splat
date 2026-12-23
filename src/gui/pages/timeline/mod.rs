@@ -147,9 +147,10 @@ pub(crate) fn poll(root: &mut SplatRoot, _: &mut Window, _: &mut Context<SplatRo
     if let Some(id) = app.timeline.undone.take()
         && let Some(at) = app.timeline.position(&id)
     {
-        page.scroll_to = Some(at);
         if page.selected.is_none() {
-            page.select(Some(id));
+            page.reveal(&id, &app.timeline);
+        } else {
+            page.scroll_to = Some(at);
         }
     }
     page.plan_names = timeline::page::PlanNames {

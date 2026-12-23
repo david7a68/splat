@@ -139,9 +139,9 @@ pub struct Row {
     pub what: What,
     /// What the row says and its number among equal rows, never its place: a menu or details that
     /// are open for this row close when it goes away.
-    pub key: String,
-    /// `None` for a row that cannot move.
-    pub id: Option<RowId>,
+    pub id: RowId,
+    pub number: usize,
+    pub moves: bool,
     pub item: Item,
     link: PlanLink,
 }
@@ -369,8 +369,9 @@ impl Rows {
             list.extend(rows.into_iter().enumerate().map(|(nth, row)| Row {
                 name: row.0,
                 what: row.1,
-                key: id.key(nth),
-                id: moves.then(|| id.clone()),
+                id: id.clone(),
+                number: nth,
+                moves,
                 item: item.clone(),
                 link: row.2,
             }));
@@ -630,8 +631,9 @@ impl SceneDrafts {
 /// The row that the next draw brings into view.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Reveal {
-    /// An event's id, or `Row::key`.
+    /// Show an event or a link in the note, identified by RowId::key.
     Row(String),
+    /// Show the row and give it the keyboard.
     Focus(String),
     Added,
     AfterRemoval(usize),
@@ -645,7 +647,7 @@ pub struct Scenes {
     pub link_error: Option<String>,
     /// The Scene field takes the keyboard on its next draw.
     pub focus_now: bool,
-    /// The key of the open row: an event's id, or `Row::key`.
+    /// The open event or item link, identified by RowId::key.
     pub open: Option<String>,
     pub reveal: Option<Reveal>,
 }

@@ -193,6 +193,10 @@ impl TextField {
                     .placeholder(placeholder)
                     .masked(masked)
             });
+            let focus = input.read(cx).focus_handle(cx);
+            window.with_global_id(self.id.clone(), |key, window| {
+                super::pane_step::register(key, &focus, window, cx)
+            });
             FieldState::create(input, window, cx)
         })
     }

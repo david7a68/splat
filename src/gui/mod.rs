@@ -717,8 +717,13 @@ impl SplatRoot {
     }
 
     /// The one focusable wrapper around the page shown. The page's keys hang on it.
-    fn page_area(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let (content, keyed) = self.page(window, cx);
+    fn page_area(
+        &mut self,
+        entering: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (content, keyed) = self.page(entering, window, cx);
         let mut area = div()
             .id("page-area")
             .track_focus(&self.focus)
@@ -760,7 +765,12 @@ impl SplatRoot {
         area.children(text).child(content).into_any_element()
     }
 
-    fn page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> (AnyElement, bool) {
+    fn page(
+        &mut self,
+        entering: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (AnyElement, bool) {
         #[cfg(test)]
         if self.gallery.is_some() {
             return (gallery::render(self, window, cx).into_any_element(), false);
@@ -769,16 +779,20 @@ impl SplatRoot {
         if let Some(preview) = pages::reader::render_preview(self, window, cx) {
             return (preview, false);
         }
-        let content = match self.app.content_page() {
+        // Only the empty page area can take text for Notes. A control that
+        // disappears beside Notes still needs its normal return.
+        let writing = !entering
+            && self.focus.is_focused(window)
+            && pages::sessions::note::page_text(self).is_some();
+        if self.app.page != Page::Run && !writing {
+            kit::pane_step::settle(&self.focus, window, cx);
+        }
+        match self.app.content_page() {
             None => (self.no_campaign(cx), false),
             Some(Page::Settings) => (self.settings_page(window, cx), true),
             Some(Page::Campaign) => (self.campaign_page(window, cx), true),
             Some(_) => (pages::render_page(self, window, cx), true),
-        };
-        if self.app.page != Page::Run && pages::sessions::note::page_text(self).is_none() {
-            kit::pane_step::settle(&self.focus, window, cx);
         }
-        content
     }
 
     fn add_campaign_in_settings(&mut self, cx: &mut Context<Self>) {
@@ -937,11 +951,12 @@ fn tabbed<const N: usize>(
         PageTab::Settings(_) => "settings-tabs",
     };
     let at = tabs.iter().position(|tab| *tab == shown).unwrap_or(0);
-    let row = kit::Segmented::new(id, tabs.map(PageTab::label), at)
-        .page_home()
-        .on_select(kit::on_edit(cx, move |root: &mut SplatRoot, at: &usize| {
+    let row = kit::Segmented::new(id, tabs.map(PageTab::label), at).on_select(kit::on_edit(
+        cx,
+        move |root: &mut SplatRoot, at: &usize| {
             root.app.open_tab(tabs[*at]);
-        }));
+        },
+    ));
     kit::tabs::scope(v_flex(), id)
         .size_full()
         .child(header)
@@ -964,6 +979,7 @@ fn window_surface() -> gpui::Div {
     let normal = (gpui::FontWeight::NORMAL, gpui::FontStyle::Normal);
     div()
         .capture_any_mouse_down(kit::pane_step::before_press)
+        .child(kit::pane_step::end_frame())
         .relative()
         .size_full()
         .bg(colors().page)
@@ -977,6 +993,7 @@ impl Render for SplatRoot {
         #[cfg(test)]
         kit::probe::clear(self.probe_window);
         begin_kit_frame(window, cx);
+        let previous = self.app.shown_page;
         self.frame_logic(window, cx);
         kit::spelling::poll(self, window, cx);
         if let Some(notice) = self.app.trackers.wants_notice.take() {
@@ -1002,7 +1019,7 @@ impl Render for SplatRoot {
             window.focus(&self.focus, cx);
         }
         self.pages.save = pages::save::Focus::read(self, window, cx);
-        let page = self.page_area(window, cx);
+        let page = self.page_area(previous != self.app.page, window, cx);
         let side = side.zip(column).map(|(side, column)| {
             let side = div()
                 .size_full()

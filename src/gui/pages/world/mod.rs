@@ -210,7 +210,11 @@ pub(crate) fn render(
     .child(header);
     let Some(index) = index else {
         return page
-            .child(kit::secondary_text("Loading notes…"))
+            .child(root.pages.world.list.keys.loading(
+                kit::secondary_text("Loading notes…"),
+                window,
+                cx,
+            ))
             .into_any_element();
     };
     if root.app.world_page.view() == View::Canvases {

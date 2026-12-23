@@ -180,10 +180,14 @@ pub(crate) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         )
         .into_any_element();
     }
+    let reveal = root.app.timeline_page.scroll_to.is_some();
     let scroll = follow_place(root, &rows);
     let first = first_whole(&scroll);
     let marks = Marks::of(root);
     let keys = keys(root);
+    if reveal && let Some(row) = open_row(root) {
+        keys.track_active(root, row);
+    }
     let row_keys = keys.clone();
     let entity = cx.entity();
     let draw = move |row: usize, _: &mut gpui::Window, app: &mut gpui::App| {

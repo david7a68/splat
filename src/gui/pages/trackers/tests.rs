@@ -248,6 +248,7 @@ fn the_first_house_rule() {
         .all(|w| words.contains(w)),
         "{words}"
     );
+    shell.expect_focus("More actions for Suspicion");
     shell.capture("trackers__00b-made-a-house-rule__1200x800");
     shell.click("Undo new tracker");
     assert!(!root.join("House rules.md").exists());
@@ -258,7 +259,7 @@ fn the_first_house_rule() {
     let make = format!("id:run-make-rule-{}", shell.campaign().id);
     shell.click(&make);
     shell.expect_bounds("Good deed", "Trackers shows the example tracker");
-    shell.expect_unclipped("Edit rule");
+    shell.expect_focus("Edit rule");
     assert_eq!(shell.page(), crate::Page::Campaign);
     shell.expect_bounds(
         "Undo add house rule note",
@@ -581,6 +582,11 @@ fn quick_actions_amounts_and_values() {
         let name = format!("Done: Bell at {at} · Elapsed race time");
         shell.expect_bounds(&name, "each Bell has its own name");
     }
+    press_in_view(&mut shell, "Done: Bell at 20 · Elapsed race time");
+    assert_eq!(shell.due_count(), 1);
+    shell.expect_focus("Roll Rival Track");
+    shell.press("ctrl-z");
+    assert_eq!(shell.due_count(), 2);
     shell.click("Undo: Fight minute");
     assert_eq!(
         (value(&mut shell, "race_clock", None), shell.due_count()),

@@ -347,8 +347,8 @@ const DUSK: &str = "- [[Shrine of Cinders]]\n  - at dusk\n";
 const BRIDGE: &str = "- [[Bridge Ambush]], then [[Rival Team]]\n";
 const MOVE_DUSK: &str = "Undo move Shrine of Cinders";
 
-fn focus_row(shell: &mut Shell, row: &RowId) -> gpui::FocusHandle {
-    let title = format!("id:plan-row-{}", row.key(0));
+fn focus_row(shell: &mut Shell, row: &RowId, link: usize) -> gpui::FocusHandle {
+    let title = format!("id:plan-row-{}", row.key(link));
     shell.scroll_into_view(&title);
     shell.click(&title);
     shell.press("space");
@@ -385,7 +385,23 @@ fn plan_rows_change_their_order() {
 
     // Of two rows with one name the focused one moves, whole, and the keyboard stays on it. Its
     // Undo stays through a move in another note, and gives the keyboard back.
-    let handle = focus_row(shell, &dusk);
+    let bridge = RowId::Item {
+        words: BRIDGE.trim_end().into(),
+        nth: 0,
+    };
+    let earlier = order([GOBLINS, BRIDGE, DAWN, DUSK]);
+    focus_row(shell, &bridge, 1);
+    for (key, expected) in [
+        ("alt-up", &earlier),
+        ("ctrl-z", &start),
+        ("ctrl-shift-z", &earlier),
+        ("ctrl-z", &start),
+    ] {
+        shell.press(key);
+        assert_eq!(&read(), expected);
+        shell.expect_focus(&format!("id:plan-row-{}", bridge.key(1)));
+    }
+    let handle = focus_row(shell, &dusk, 0);
     shell.press("alt-up");
     assert_eq!(read(), order([GOBLINS, DAWN, DUSK, BRIDGE]));
     assert!(shell.update(move |_, window, _| handle.is_focused(window)));
@@ -411,7 +427,7 @@ fn plan_rows_change_their_order() {
     shell.expect_focus(&format!("id:plan-row-{}", dusk.key(0)));
 
     // The button names the latest change. The keyboard reaches both moves.
-    focus_row(shell, &dusk);
+    focus_row(shell, &dusk, 0);
     shell.press("alt-up");
     shell.click_through(&["More actions for Goblin Wave", "Move down"]);
     shell.expect_no_target(MOVE_DUSK, "one result for one note");
@@ -467,7 +483,7 @@ fn plan_rows_change_their_order() {
     // again`. Its Undo keeps words typed after the move.
     for later in ["switch", "retry", "typed"] {
         fail_writes(shell, true);
-        focus_row(shell, &dusk);
+        focus_row(shell, &dusk, 0);
         shell.press("alt-up");
         assert_eq!(read(), start, "{later}");
         fail_writes(shell, false);
@@ -562,7 +578,7 @@ fn plan_events_move_in_the_timeline() {
     shell.click("Undo move Inn");
     assert_eq!(titles(shell), "Inn Road River");
 
-    focus_row(shell, &RowId::Event(river.clone()));
+    focus_row(shell, &RowId::Event(river.clone()), 0);
     shell.press("alt-up");
     assert_eq!(titles(shell), "River Inn Road");
     shell.click_through(&["Timeline", &format!("id:timeline-row-{inn}")]);

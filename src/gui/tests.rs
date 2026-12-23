@@ -266,26 +266,49 @@ fn the_rail_and_the_tabs_change_the_page() {
             "{word} gives its page the keyboard"
         );
         if page == Page::Encounters {
+            let at = |shell: &mut Shell| {
+                shell.read(|root| root.pages.encounters.list.keys.active(usize::MAX).unwrap())
+            };
+            let before = at(&mut shell);
+            shell.press("up");
+            assert!(at(&mut shell) < before);
             shell.press("down");
+            assert_eq!(at(&mut shell), before);
             shell.expect_unclipped("Keyboard row");
             shell.capture("gpui-rail__02-encounter-keys__1200x800");
+            shell.press("enter");
+            assert_eq!(
+                shell.read_app(|app| app.encounters.draft_name()).as_deref(),
+                Some("Shrine of Cinders")
+            );
+            shell.click("Back to encounters");
         }
         shell.press("ctrl-,");
         assert_eq!(shell.page(), Page::Settings);
+        if at == 0 {
+            shell.press("right");
+            assert!(shell.read_app(|app| app.settings_tab == SettingsTab::Recording));
+            shell.press("ctrl-alt-4 ctrl-,");
+            shell.expect_focus("Recording and processing");
+            shell.press("left");
+            assert!(shell.read_app(|app| app.settings_tab == SettingsTab::Account));
+        }
         shell.press(&format!("ctrl-alt-{}", at + 1));
         assert_eq!(shell.page(), page, "keys follow rail order");
     }
     let tab = |shell: &mut Shell| shell.read_app(|app| app.settings_tab);
-    shell.click("Settings");
-    shell.press("right");
-    assert!(tab(&mut shell) == SettingsTab::Recording);
-    shell.press("ctrl-alt-4 ctrl-,");
-    shell.expect_focus("Recording and processing");
-    shell.press("left");
-    assert!(tab(&mut shell) == SettingsTab::Account);
-    shell.click_through(&["Touchpad", "Scrolling speed", "8×"]);
+    shell.click_through(&["Settings", "Touchpad", "Scrolling speed", "8×"]);
     let eight = crate::touchpad::TouchpadSpeed::Eight;
-    assert!(shell.read_app(|app| app.touchpad_speed) == eight);
+    for via in ["rail", "ctrl-,", "alt-left", "back"] {
+        shell.click("Timeline");
+        match via {
+            "rail" => shell.click("Settings"),
+            "back" => shell.click("id:nav-back"),
+            key => shell.press(key),
+        }
+        shell.expect_focus("Scrolling speed");
+        assert!(shell.read_app(|app| app.touchpad_speed) == eight);
+    }
     // The speed is a choice in the page, not a row of tabs.
     shell.press("ctrl-shift-tab");
     assert!(tab(&mut shell) == SettingsTab::Recording);
@@ -1100,7 +1123,7 @@ fn ctrl_s_saves_only_the_page_shown() {
     assert!(shell.encounter_dirty() && shell.library_dirty());
     shell.press("escape ctrl-s");
     assert!(!shell.encounter_dirty() && shell.library_dirty());
-    // A rail item keeps the keyboard, and Ctrl+S saves the page it opened.
+    // Ctrl+S saves the page chosen in the rail.
     shell.click("Library");
     shell.press("ctrl-s");
     super::pages::library::tests::loaded(&mut shell);

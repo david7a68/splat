@@ -299,6 +299,9 @@ fn encounter_list() {
     // where nothing changed searches nothing.
     let tested = || splat_content::matching::NAMES_TESTED.with(|tested| tested.replace(0));
     shell.type_in("Search encounters, groups and fights by name", "group 1");
+    shell.press("ctrl-,");
+    shell.click("Encounters");
+    shell.expect_focus("id:encounters-list-search");
     tested();
     shell.type_text("9");
     let names = tested();

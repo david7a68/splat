@@ -474,6 +474,7 @@ struct Place {
     name: String,
     ids: Rc<[RowId]>,
     at: usize,
+    link: usize,
     rows: Rc<Rows>,
 }
 
@@ -489,7 +490,13 @@ impl Place {
 
     fn go(&self, root: &mut SplatRoot, to: usize) {
         with_plan(root, |sessions, _, book, _| {
-            sessions.move_row(book, &self.rows, &self.name, &self.ids, (self.at, to));
+            sessions.move_row(
+                book,
+                &self.rows,
+                &self.name,
+                &self.ids,
+                (self.at, to, self.link),
+            );
         });
     }
 
@@ -824,10 +831,11 @@ impl Draw<'_> {
             sessions.remove_row(&pressed.list[at]);
             sessions.plan_view().reveal = Some(Reveal::AfterRemoval(slot));
         }));
+        let key = row.id.key(row.number);
         let line = Line {
-            key: row.key.clone(),
+            open: self.is_open(&key),
+            key,
             name: row.name.clone(),
-            open: self.is_open(&row.key),
             ..Line::default()
         };
         match &row.what {
@@ -995,11 +1003,12 @@ fn plan_rows(
             details,
             primary,
         };
-        let place = |ids: &Rc<[RowId]>, at: usize, name: &str| {
+        let place = |ids: &Rc<[RowId]>, at: usize, name: &str, link| {
             ids.get(at).map(|_| Place {
                 name: name.to_owned(),
                 ids: ids.clone(),
                 at,
+                link,
                 rows: rows.clone(),
             })
         };
@@ -1032,20 +1041,25 @@ fn plan_rows(
             .collect();
         for (at, event) in events.iter().enumerate() {
             let line = draw.event((at, *event), sessions, book, cx);
-            let place = place(&ids, at, &line.name);
+            let place = place(&ids, at, &line.name, 0);
             out.push(show(line, place, at, cx));
         }
         let ids = rows.list.iter();
-        let mut ids: Vec<RowId> = ids.filter_map(|row| row.id.clone()).collect();
+        let mut ids: Vec<RowId> = ids
+            .filter(|row| row.moves)
+            .map(|row| row.id.clone())
+            .collect();
         ids.dedup();
         let ids: Rc<[RowId]> = ids.into();
         // The rows of one line of the note follow each other and move together.
         let mut nth = 0;
         for (at, row) in rows.list.iter().enumerate() {
-            let place = row.id.as_ref().and_then(|id| {
-                nth += usize::from(ids[nth] != *id);
-                place(&ids, nth, &row.name)
-            });
+            let place = if row.moves {
+                nth += usize::from(ids[nth] != row.id);
+                place(&ids, nth, &row.name, row.number)
+            } else {
+                None
+            };
             let slot = events.len() + at;
             out.push(show(draw.planned((slot, at), cx), place, slot, cx));
         }

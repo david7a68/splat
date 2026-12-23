@@ -110,6 +110,12 @@ pub fn restored(focus: &FocusHandle, window: &Window, cx: &mut App) {
     super::layer::of(window, cx).focus.last = Some(focus.downgrade());
 }
 
+/// A jump must reveal its new control even when a mouse click sent it there.
+pub(crate) fn jump(focus: &FocusHandle, window: &mut Window, cx: &mut App) {
+    window.focus(focus, cx);
+    super::layer::of(window, cx).focus.due = true;
+}
+
 pub(super) fn show_again(window: &mut Window, cx: &mut App) {
     super::layer::of(window, cx).focus.again = true;
     window.refresh();
@@ -245,5 +251,11 @@ pub fn field_ask(focus: &FocusHandle, window: &Window, cx: &App) -> Option<impl 
 }
 
 fn ask_to_be_seen() -> impl IntoElement {
-    super::on_prepaint(|bounds, window, _| window.request_autoscroll(bounds))
+    super::on_prepaint(|bounds, window, cx| {
+        if window.last_input_was_keyboard() {
+            window.request_autoscroll(bounds);
+        } else {
+            super::reveal::ask(bounds, Align::Least, window, cx);
+        }
+    })
 }

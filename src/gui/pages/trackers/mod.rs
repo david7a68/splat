@@ -653,7 +653,7 @@ fn due_row(
     let mut stop = |id: &ElementId, acts: bool, cx: &mut gpui::App| {
         let focus = view.state.stop(id, window, cx);
         if acts && std::mem::take(&mut first) {
-            window.focus(&focus, cx);
+            kit::focus::jump(&focus, window, cx);
         }
         focus
     };
@@ -737,8 +737,7 @@ fn due_row(
         .flex_none()
         .items_center()
         .gap(XS)
-        .child(done)
-        .children(jump.then(|| kit::reveal::reveal(kit::reveal::Align::Least)));
+        .child(done);
     let end = |act: for<'a> fn(&'a Notice) -> Act<'a>| {
         let notice = row.notice.clone();
         move |root: &mut SplatRoot| {

@@ -351,14 +351,20 @@ fn keys_move_between_tiles_and_grids() {
     ] {
         shell.press("f6");
         assert_eq!(pane(&mut shell).as_deref(), Some(want));
+        if want == "screen-tile-table-party-pane" {
+            assert!(tile_has_keyboard(&mut shell, "party"));
+        }
     }
     shell.press("shift-f6 shift-f6");
-    shell.expect_tile_focus("fight", "Shift+F6 goes back");
+    assert!(tile_has_keyboard(&mut shell, "fight"), "Shift+F6 goes back");
     for key in ["shift-f10", "menu"] {
         shell.press(key);
         shell.expect_unclipped("Remove tab");
         shell.press("escape");
-        shell.expect_tile_focus("fight", "the menu returns to its tile");
+        assert!(
+            tile_has_keyboard(&mut shell, "fight"),
+            "{key} returns to its tile"
+        );
     }
     for alt in [true, false] {
         hold_alt(&mut shell, alt);

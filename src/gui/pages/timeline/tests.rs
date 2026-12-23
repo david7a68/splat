@@ -132,12 +132,27 @@ fn events_are_added_edited_moved_and_deleted() {
     shell.press("ctrl-z");
     assert!(restores(&mut shell), "Ctrl+Z takes the last act back");
 
-    shell.click_through(&["More actions for Rest at the mill", "Delete event"]);
-    assert_eq!(kinds(&mut shell), [Kind::Day]);
-    assert!(selected(&mut shell).is_none() && list_focused(&mut shell));
-    shell.click("Undo delete Rest at the mill");
-    assert_eq!(selected(&mut shell), Some(rest.id.clone()));
-    assert_eq!(event(&mut shell, &rest.id).title, "Rest at the mill");
+    for by_key in [false, true] {
+        if by_key {
+            shell.press("delete");
+        } else {
+            shell.click_through(&["More actions for Rest at the mill", "Delete event"]);
+        }
+        assert_eq!(kinds(&mut shell), [Kind::Day]);
+        assert!(selected(&mut shell).is_none() && list_focused(&mut shell));
+        if by_key {
+            shell.press("ctrl-z");
+        } else {
+            shell.click("Undo delete Rest at the mill");
+        }
+        assert_eq!(selected(&mut shell), Some(rest.id.clone()));
+        assert_eq!(event(&mut shell, &rest.id).title, "Rest at the mill");
+        assert!(list_focused(&mut shell));
+        assert_eq!(
+            shell.read(|root| root.pages.timeline.list.active(2)),
+            Some(1)
+        );
+    }
 
     shell.update(super::close_details);
     shell.press("home down enter");

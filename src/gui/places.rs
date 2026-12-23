@@ -66,7 +66,7 @@ pub(super) fn keyboard(root: &mut SplatRoot, window: &mut Window, cx: &mut Conte
     }
     let target = if world && root.pages.world.jump.writing(window, cx).is_some() {
         Some(At::WorldText)
-    } else if window.last_input_was_keyboard() || kit::field::typing(window) {
+    } else if root.ctx.get(super::PRESSED).is_none() || kit::field::typing(window) {
         kit::pane_step::Origin::here(window, cx).map(At::Control)
     } else {
         // A pointer can press another row before its click leaves this page.
@@ -114,10 +114,11 @@ fn navigate(
         return;
     }
     pages::canvas::history(root, true);
+    let from = root.app.page;
     if !root.places.go(step, choice, &mut root.app) {
         return;
     }
-    if matches!(root.app.page, Page::World | Page::Sessions) {
+    if from != root.app.page || matches!(root.app.page, Page::World | Page::Sessions) {
         window.focus(&root.focus, cx);
     }
     if let Some(card) = root.places.card().cloned() {

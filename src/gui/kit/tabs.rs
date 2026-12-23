@@ -20,7 +20,6 @@ pub struct Segmented {
     options: Vec<(SharedString, SharedString)>,
     chosen: usize,
     small: bool,
-    page_home: bool,
     on_select: Option<OnSelect>,
 }
 
@@ -115,12 +114,11 @@ impl Segmented {
                 .collect(),
             chosen,
             small: false,
-            page_home: false,
             on_select: None,
         }
     }
 
-    properties! { small, page_home, }
+    properties! { small, }
 
     pub fn in_menu(self, window: &Window, cx: &mut App) {
         self.register(Vec::new(), window, cx);
@@ -134,6 +132,10 @@ impl Segmented {
             chosen: self.chosen,
             on_select: self.on_select.clone(),
         };
+        // The page's list or document has first choice. Otherwise start at its chosen tab.
+        if let Some(chosen) = row.focus.get(row.chosen) {
+            super::pane_step::home(chosen.clone(), window, cx);
+        }
         super::layer::of(window, cx).tabs.push(row.clone());
         row
     }
@@ -210,11 +212,6 @@ impl RenderOnce for Segmented {
                 super::focus::own_handle(&id_for(key), window, cx).tab_stop(tab)
             })
             .collect();
-        if self.page_home
-            && let Some(chosen) = focus.get(self.chosen)
-        {
-            super::pane_step::home(chosen.clone(), window, cx);
-        }
         // A tab that goes gives the keyboard to the chosen one.
         let last = ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "last".into());
         let last = window.use_keyed_state(last, cx, |_, _| Vec::new());

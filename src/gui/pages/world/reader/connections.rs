@@ -83,7 +83,17 @@ pub(super) fn note_questions(
                 id,
                 go_excerpt(id, question.source),
             ));
-        let row = super::super::checks::question_row(page, index, question, row, words, focus, cx);
+        let next = kit::pane_step::neighbor(row, questions.len().min(8) - 1)
+            .map(|at| ("world-note-question", at));
+        let row = super::super::checks::question_row(
+            page,
+            index,
+            question,
+            (row, next),
+            words,
+            focus,
+            cx,
+        );
         section = section.child(row);
     }
     if questions.len() > 8 {

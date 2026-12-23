@@ -670,15 +670,17 @@ impl Splat {
             .err()
     }
 
-    fn make_house_rule_note(&mut self) {
-        let Some(campaign) = self.campaigns.active_campaign() else {
-            return;
-        };
+    fn make_house_rule_note(&mut self) -> Option<design::ResultOrder> {
+        let campaign = self.campaigns.active_campaign()?;
         match self.encounters.make_house_rule_note(&campaign) {
-            Ok(_) => self.read_files_again(),
+            Ok(()) => {
+                self.read_files_again();
+                Some(self.encounters.made_rule()?.id)
+            }
             Err(error) => {
                 self.encounters.say_settings_error(error);
                 self.open_campaign(CampaignTab::RunSettings);
+                None
             }
         }
     }
@@ -1444,8 +1446,6 @@ impl Splat {
         if left == Page::Sessions {
             // The note can have changed there, so an old caret could be inside a line.
             self.sessions.fresh_focus_in_panel();
-        } else if self.page != Page::Sessions {
-            self.sessions.return_focus_to_note();
         }
         Some(left)
     }

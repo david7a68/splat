@@ -239,6 +239,13 @@ impl KeyList {
         focus.clone()
     }
 
+    /// The same list stop while its first rows load. A press elsewhere wins.
+    pub(crate) fn loading(&mut self, words: Div, window: &Window, cx: &mut App) -> Div {
+        let focus = self.focus_handle(cx);
+        super::pane_step::home(focus.clone(), window, cx);
+        super::focus::tab_stop(words, &focus, super::focus::Ring::Edge, window, cx)
+    }
+
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         if let Some(focus) = &self.focus {
             window.focus(focus, cx);
