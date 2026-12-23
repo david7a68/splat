@@ -85,6 +85,7 @@ pub(crate) fn init(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
 pub(crate) enum SessionKey {
     List,
     Panel,
+    Events,
     Draft,
     Compare,
     Older,
@@ -101,6 +102,11 @@ const KEYS: &[kit::KeyRow<SessionKey>] = &[
         SessionKey::Panel,
         &[kit::Chord::CtrlShift("\\")],
         "Show or hide the left panel",
+    ),
+    kit::KeyRow::new(
+        SessionKey::Events,
+        &[kit::Chord::CtrlShift("e")],
+        "Show or hide the events above the note",
     ),
     kit::KeyRow::new(
         SessionKey::Draft,
@@ -165,7 +171,7 @@ pub(crate) fn pane_key(root: &mut SplatRoot, list: bool, window: &Window) {
 pub(super) fn new_item(root: &mut SplatRoot) {
     let sessions = &mut root.app.sessions;
     if sessions.folder_missing() {
-        return;
+        return sessions.acts.refuse(NO_FOLDER);
     }
     if sessions.gv_templates_shown() {
         if !sessions.gv_new_template_open() {

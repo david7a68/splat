@@ -5,8 +5,9 @@
     reason = "a test writes its fixtures and outside changes in a temporary folder"
 )]
 use super::*;
+use crate::lookup::{NoteFile, RelativeLink};
 use crate::world::files::{Files, Note, Rename, Went};
-use crate::world::texts::{Place, WorldNotes};
+use crate::world::texts::{DraftUse, Place, WorldNotes};
 use splat_content::recovery::{Drafts, Kind};
 
 const HOB: &str = "NPCs/Hob.md";
@@ -146,16 +147,43 @@ impl Desk {
     }
 
     fn undo_file(&mut self) -> Result<(), String> {
-        let act = self
-            .files
-            .acts
-            .newest_first()
-            .find(|act| act.undo.is_some());
+        self.undo_file_act("Undo")
+    }
+
+    /// Presses the newest Undo of a file act whose label starts with these words.
+    fn undo_file_act(&mut self, label: &str) -> Result<(), String> {
+        let act = self.files.acts.newest_first().find(|act| {
+            let undo = act.undo.as_ref();
+            undo.is_some_and(|words| words.starts_with(label))
+        });
         let id = act.ok_or("No Undo.")?.id;
+        self.undo_act(id)
+    }
+
+    fn undo_act(&mut self, id: design::ResultOrder) -> Result<(), String> {
         design::acts::undo(&mut self.files, |files| &mut files.acts, id);
         let mut left = self.files.acts.newest_first().filter(|act| act.id == id);
         left.next()
             .map_or(Ok(()), |act| Err(act.refused.clone().unwrap()))
+    }
+
+    /// The files that the newest file act names because something in them stays.
+    fn kept_files(&mut self) -> Vec<String> {
+        let act = self.files.acts.newest_first().next().unwrap();
+        let first = act
+            .words
+            .split_once(" Kept ")
+            .map(|(_, line)| format!("Kept {line}"));
+        let list = act
+            .offers
+            .iter()
+            .find(|(label, _)| label == "Copy file list");
+        let Some(copy) = list.map(|(_, copy)| copy.clone()) else {
+            return first.into_iter().collect();
+        };
+        copy(&mut self.files);
+        let list = self.files.copy.take().unwrap();
+        list.lines().map(str::to_owned).collect()
     }
 
     fn file_error(&self) -> String {
@@ -1280,12 +1308,15 @@ fn a_rename_takes_its_links_along_and_undo_takes_them_back() {
         .replace("[[Hob#", "[[Rook#")
         .replace("NPCs/Hob.md", "NPCs/Rook.md");
     let board = |file: &str| {
+        let name = files::path_and_stem(file).1;
         format!(
-            r#"{{"nodes":[{{"type":"file","id":"a","x":0,"y":0,"width":240,"height":180,"file":"{file}"}},{{"type":"file","id":"b","x":9,"y":0,"width":240,"height":180,"file":"NPCs/Hob.md","splatNoteId":"{}"}}],"edges":[],"extra":1.00}}"#,
+            r#"{{"nodes":[{{"type":"file","id":"a","x":0,"y":0,"width":240,"height":180,"file":"{file}"}},{{"type":"file","id":"b","x":9,"y":0,"width":240,"height":180,"file":"NPCs/Hob.md","splatNoteId":"{}"}},{{"type":"text","id":"c","x":0,"y":9,"width":240,"height":180,"text":"---\nAsk [[{name}|him]].\n---\nThen go."}}],"edges":[],"extra":1.00}}"#,
             Uuid::from_u128(99)
         )
     };
     let (map, quay) = ("Canvases/Map.canvas", "Canvases/Quay.canvas");
+    let broken = "---\nsplat_schema: 2\nsplat_id: [\nsplat_in: '[[Hob]]'\n---\nMeet [[Hob]].\n";
+    let faulty = "---\nfriend: '[[Hob]]\n---\nAlone.\n";
     let new = "NPCs/Rook.md";
     let mut desk = Desk::new(&[
         (HOB, &raw),
@@ -1293,7 +1324,11 @@ fn a_rename_takes_its_links_along_and_undo_takes_them_back() {
         (map, &board(HOB)),
         (quay, &board(HOB)),
         ("Other.md", "Alone.\n"),
+        ("Broken.md", broken),
+        ("Faulty.md", faulty),
     ]);
+    fs::write(desk.dir.path().join("Scan.md"), b"\xff Hob").unwrap();
+    desk.load();
     for name in [
         "",
         "Hob",
@@ -1344,12 +1379,28 @@ fn a_rename_takes_its_links_along_and_undo_takes_them_back() {
     assert!(after.contains("[[Rook#Log|me]]"), "{after}");
     assert_eq!(desk.read("Paths.md"), moved);
     assert_eq!((desk.read(map), desk.read(quay)), (board(new), board(new)));
+    // Properties that Splat cannot read stay as they are. The result names their file, and a file
+    // that Splat cannot read at all.
+    let result = &desk.files.acts.newest_first().next().unwrap().words;
+    assert!(
+        result.contains(" Kept Broken.md: ") && result.ends_with(" 2 more."),
+        "{result}"
+    );
+    let kept = desk.kept_files();
+    assert_eq!(kept.len(), 3, "{kept:?}");
+    for (line, file) in kept.iter().zip(["Broken.md", "Faulty.md", "Scan.md"]) {
+        assert!(line.starts_with(&format!("Kept {file}: ")), "{line}");
+    }
+    assert_eq!(desk.read("Faulty.md"), faulty);
+    let text = broken.replace("Meet [[Hob]]", "Meet [[Rook]]");
+    assert_eq!(desk.read("Broken.md"), text);
     let entry = &desk.item(new).entry;
     assert_eq!((entry.name.as_str(), aliases(entry)), ("Rook", vec!["Hob"]));
     // Unsaved words in a linked note stop the Undo; in another note they stay.
     desk.type_text("Other.md", "Unsent");
     desk.type_text("Paths.md", "Unsent too");
-    assert!(desk.undo_file().unwrap_err().contains("unsaved"));
+    let refused = desk.undo_file().unwrap_err();
+    assert!(refused.starts_with("Paths.md has unsaved"), "{refused}");
     assert!(desk.exists(new) && !desk.exists(HOB));
     let campaign = desk.campaign().id;
     let texts = desk.reader.texts().clone();
@@ -1366,30 +1417,143 @@ fn a_rename_takes_its_links_along_and_undo_takes_them_back() {
     assert!(kept.words.contains("Quay.canvas"), "{}", kept.words);
     assert_eq!(desk.read(HOB), raw);
     assert_eq!(desk.read("Paths.md"), link);
+    assert_eq!(desk.read("Broken.md"), broken);
     assert_eq!(desk.read(map), board(HOB));
     assert_eq!(desk.read(quay), r#"{"title":"From sync"}"#);
     let other = desk.item("Other.md").entry.id;
     assert_eq!(texts.words(campaign, other).as_deref(), Some("Unsent"));
 }
 
+fn campaign_note(more: &str) -> String {
+    let id = Uuid::from_u128(77);
+    let fields = format!(
+        "splat_id: {id}\nsplat_kind: campaign\nsplat_name: Sample\nsplat_namespace: sample\n{more}"
+    );
+    splat::content::formats::fixture("Campaign.md", &fields, "").unwrap()
+}
+
+/// A value of a World note leads to a note before an entry of the Library. The same link in a text
+/// has two answers, so it stays.
+#[test]
+fn a_rename_takes_the_facts_that_lead_to_the_note_and_leaves_a_link_with_two_answers() {
+    let ash = typed(
+        2,
+        "Ash",
+        "splat_type: npc\nsplat_part_of: '[[Wolf]]'\nsplat_home: '[[Den|The den]]'\nsplat_relationships: ['Hunts [[Wolf]]']",
+        "Rides a [[Wolf]].\n",
+    );
+    let elm = typed(
+        6,
+        "Elm",
+        "splat_type: npc\nsplat_allies: ['[[Wolf]]', 'A friend of [[Wolf]]']",
+        "",
+    );
+    let package = splat::content::builtin::source_file("Package.md").unwrap();
+    let package = Entry::parse("Package.md", std::str::from_utf8(package).unwrap());
+    let library = format!(
+        "splat_packages:\n- package:\n    id: {}\n  selection:\n    mode: all\n",
+        package.unwrap().id
+    );
+    let mut desk = Desk::new(&[
+        ("Campaign.md", &campaign_note(&library)),
+        (
+            "Factions/Wolf.md",
+            &typed(3, "Wolf", "splat_type: faction", ""),
+        ),
+        ("NPCs/Ash.md", &ash),
+        ("NPCs/Elm.md", &elm),
+        ("North/Den.md", &typed(4, "Den", "splat_type: location", "")),
+        ("South/Den.md", &typed(5, "Den", "splat_type: location", "")),
+    ]);
+    let beast = desk.index.resolve_link("Wolf", None);
+    assert!(matches!(beast, Go::Many(..)), "the Library has a Wolf");
+    desk.rename("Factions/Wolf.md", "Gray Pack", false).unwrap();
+    // Each property is asked for itself: a relationship reads the link as a text does.
+    let after = ash.replace("part_of: '[[Wolf]]'", "part_of: '[[Gray Pack]]'");
+    assert_eq!(desk.read("NPCs/Ash.md"), after);
+    // Two readings in one property: Splat cannot tell which link is which.
+    assert_eq!(desk.read("NPCs/Elm.md"), elm);
+    let kept = desk.kept_files();
+    assert!(
+        kept.len() == 1 && kept[0].contains("NPCs/Elm.md: [[Wolf]]"),
+        "{kept:?}"
+    );
+    desk.load();
+    desk.rename("North/Den.md", "Hollow", false).unwrap();
+    assert_eq!(desk.read("NPCs/Ash.md"), after);
+}
+
 #[test]
 fn a_file_rename_reads_escaped_and_relative_links_and_the_timeline() {
+    for outside in [None, Some(tempfile::tempdir().unwrap())] {
+        file_rename_follows_links(outside.as_ref().map(|folder| folder.path()));
+    }
+}
+
+/// With the session notes in `outside`, or in the campaign.
+fn file_rename_follows_links(outside: Option<&std::path::Path>) {
     let from = "Notes/Gate(East).md";
-    let book = "Sessions/Timeline.md";
+    let sessions = outside.map_or("Sessions".into(), |folder| folder.to_string_lossy());
+    let in_sessions = |file: &str| format!("{sessions}/{file}");
+    let (book, night) = (&*in_sessions("Timeline.md"), &*in_sessions("12.md"));
     let map = "[map](Notes/Gate%28East%29.md#Wall) [key](Notes%2FG%61te%28East%29%2Emd%23Lock)\n";
+    // Only the reader of the link can tell that this names the file.
+    let key = "The [key][e].\n\n[e]: Notes%2FG%61te(East).md\n";
     let ferry = "See [[../Notes/Gate(East)#^ford|crossing]] and ![[../Notes/Gate(East).md#Wall]]. Leave [[./Gate(East)#Door]].\n";
-    let timeline = "---\ntimeline_version: 3\n---\n- Travel: **Road** ^road\n  - Session: [[Gate(East)]]\n  - Check at 24h: \"16 · [[Gate(East)#Wall|the door]]\"\n";
+    let timeline = "---\ntimeline_version: 3\n---\nAt [[Gate(East)#Wall]].\n\n- Travel: **Road** ^road\n  - Session: [[Gate(East)]]\n  - Check at 24h: \"16 · [[Gate(East)#Wall|the door]]\" # Keep this secret\n  - Notes: Shut [[Gate(East)#Wall]]. Copy \\[[Gate(East)]].\n";
+    let played = format!(
+        "---\nsession_id: {}\n---\nMet at [[Gate(East)]].\n",
+        Uuid::from_u128(12)
+    );
+    let played = played.as_str();
+    // The link of this one stands only in the DM's own properties.
+    let met = format!(
+        "---\nsession_id: {}\nnpc: '[[Gate(East)]]'\nseen:\n- '[[Gate(East)#Wall|the wall]]'\n---\nRain.\n",
+        Uuid::from_u128(14)
+    );
+    let (met, fourteen) = (met.as_str(), &*in_sessions("14.md"));
+    let campaign = campaign_note(&format!(
+        "splat_session_storage:\n  directory: '{sessions}'\n"
+    ));
     let mut desk = Desk::new(&[
+        ("Campaign.md", &campaign),
         (from, &typed(9, "East Gate", "splat_type: location", "")),
         ("Map.md", map),
+        ("Ref.md", key),
         ("Routes/Ferry.md", ferry),
         ("Notes/Key.md", "[[./Gate(East).md#Lock|key]]"),
         (book, timeline),
+        (night, played),
+        (fourteen, met),
     ]);
+    // A package beside the session notes is no session note, so a rename never writes there. A
+    // session note that cannot be read is named.
+    let guide = in_sessions("Bestiary/Guide.md");
+    if outside.is_some() {
+        desk.put(&guide, "By [[Gate(East)]].\n");
+        fs::write(in_sessions("13.md"), b"\xff").unwrap();
+    }
     // The words typed a moment ago are in the plan too.
     desk.type_text("Notes/Key.md", "[[./Gate(East).md#Lock|key]] typed");
     desk.files.rename_file(&desk.note(from));
     assert!(desk.exists("Notes/East Gate.md") && !desk.exists(from));
+    let result = &desk.files.acts.newest_first().next().unwrap().words;
+    let all = "The file is now East Gate.md. Links in 7 files now name it.";
+    let unread = outside.map(|_| format!("Kept {}: ", in_sessions("13.md")));
+    match &unread {
+        None => assert_eq!(result, all),
+        Some(file) => assert!(result.starts_with(&format!("{all} {file}")), "{result}"),
+    }
+    let kept = desk.kept_files();
+    assert_eq!(kept.len(), unread.iter().len(), "{kept:?}");
+    assert!(
+        kept.iter()
+            .zip(&unread)
+            .all(|(line, file)| line.starts_with(file))
+    );
+    if outside.is_some() {
+        assert_eq!(desk.read(&guide), "By [[Gate(East)]].\n");
+    }
     assert_eq!(
         desk.read("Notes/Key.md"),
         "[[./East Gate.md#Lock|key]] typed"
@@ -1397,6 +1561,10 @@ fn a_file_rename_reads_escaped_and_relative_links_and_the_timeline() {
     assert_eq!(
         desk.read("Map.md"),
         "[map](Notes/East%20Gate.md#Wall) [key](Notes%2FEast%20Gate%2Emd%23Lock)\n"
+    );
+    assert_eq!(
+        desk.read("Ref.md"),
+        "The [key][e].\n\n[e]: Notes%2FEast%20Gate.md\n"
     );
     assert_eq!(
         desk.read("Routes/Ferry.md"),
@@ -1407,14 +1575,568 @@ fn a_file_rename_reads_escaped_and_relative_links_and_the_timeline() {
         timeline.replace("[[Gate(East)#", "[[East Gate#"),
         "the session link stays"
     );
+    for (path, before) in [(night, played), (fourteen, met)] {
+        assert_eq!(desk.read(path), before.replace("Gate(East)", "East Gate"));
+    }
     desk.undo_file().unwrap();
     assert_eq!(
         (
             desk.read("Map.md"),
             desk.read("Routes/Ferry.md"),
-            desk.read(book)
+            desk.read(book),
+            [desk.read(night), desk.read(fourteen)]
         ),
-        (map.into(), ferry.into(), timeline.into())
+        (
+            map.into(),
+            ferry.into(),
+            timeline.into(),
+            [played.into(), met.into()]
+        )
+    );
+}
+
+/// The new name can lead to another file from there, so the link says the path.
+#[test]
+fn each_changed_link_leads_to_the_note_after_a_rename() {
+    let ferry = "[scout][h], [[Hob|him]], [[Hob|Agent `H`]], [in](Hob.md#Log) and [[../NPCs/Hob]]. Copy \\[[Hob]], read [more](<Hob.md#About [[Hob]]>).\n\n[h]: Hob.md\n";
+    let camp = "[in](Hob.md)\n";
+    let mut desk = Desk::hob(&[
+        ("Routes/Rook.md", "Another.\n"),
+        ("Routes/Ferry.md", ferry),
+        ("Camps/Rook.md", "Another.\n"),
+        ("Camps/NPCs/Rook.md", "Another.\n"),
+        ("Camps/Night.md", camp),
+    ]);
+    desk.rename(HOB, "Rook", false).unwrap();
+    let new = "NPCs/Rook.md";
+    assert_eq!(
+        desk.read("Routes/Ferry.md"),
+        "[scout][h], [[NPCs/Rook|him]], [[NPCs/Rook|Agent `H`]], [in](NPCs/Rook.md#Log) and [[../NPCs/Rook]]. Copy \\[[Hob]], read [more](<NPCs/Rook.md#About [[Hob]]>).\n\n[h]: NPCs/Rook.md\n"
+    );
+    // From this folder each way to say it leads to another note.
+    assert_eq!(desk.read("Camps/Night.md"), camp);
+    let kept = desk.kept_files();
+    assert!(
+        kept.len() == 1 && kept[0].starts_with("Kept Camps/Night.md: "),
+        "{kept:?}"
+    );
+    desk.load();
+    let at = desk.index.at_path(new).unwrap();
+    let from = NoteFile::new(Uuid::nil(), "Routes/Ferry.md");
+    for link in ["NPCs/Rook", "../NPCs/Rook"] {
+        let go = desk.index.resolve_link(link, Some(&from));
+        assert!(matches!(go, Go::Item(to, _) if to == at), "{link}");
+    }
+    let go = desk.index.relative_link("NPCs/Rook.md#Log", Some(&from));
+    assert_eq!(go, Some(RelativeLink::Note(at, "#Log".into())));
+}
+
+#[test]
+fn a_rename_and_its_undo_wait_for_unsaved_words_in_each_file_that_they_write() {
+    let board = r#"{"nodes":[{"type":"text","id":"a","x":0,"y":0,"width":9,"height":9,"text":"[[Hob]]"}],"edges":[]}"#;
+    let book = "---\ntimeline_version: 3\n---\n- Travel: [[Hob]] ^road\n";
+    let files = [
+        ("Sessions/12.md", "Met [[Hob]].\n"),
+        ("Sessions/Timeline.md", book),
+        ("Canvases/Map.canvas", board),
+    ];
+    let mut desk = Desk::hob(&files);
+    let texts = desk.reader.texts().clone();
+    let waits = |desk: &mut Desk, act: &dyn Fn(&mut Desk) -> Result<(), String>| {
+        for (path, _) in files {
+            let before = files.map(|(path, _)| desk.read(path));
+            texts.set_drafts(vec![DraftUse {
+                path: path.into(),
+                ..DraftUse::of(None, None, "Not saved")
+            }]);
+            let refused = act(desk).unwrap_err();
+            assert_eq!(
+                refused,
+                format!("{path} has unsaved words. Save or discard them first.")
+            );
+            assert_eq!(files.map(|(path, _)| desk.read(path)), before);
+        }
+        texts.set_drafts(Vec::new());
+        act(desk).unwrap();
+    };
+    waits(&mut desk, &|desk| desk.rename(HOB, "Rook", false));
+    assert!(
+        files
+            .iter()
+            .all(|(path, _)| desk.read(path).contains("[[Rook]]"))
+    );
+    waits(&mut desk, &|desk| desk.undo_file());
+    assert_eq!(
+        files.map(|(path, _)| desk.read(path)),
+        files.map(|(_, words)| words.to_owned())
+    );
+}
+
+/// The quotes of a property and of a list end at the apostrophe of the new name, and its comma
+/// makes two items of one.
+#[test]
+fn a_timeline_that_would_not_read_with_the_new_name_stays() {
+    let book = "Sessions/Timeline.md";
+    let file = |home: &str, field: &str| {
+        format!(
+            "---\ntimeline_version: 3\n{home}---\n- Travel: [[Hob]] ^road\n  - Guide: [[Hob]]\n{field}"
+        )
+    };
+    for (home, field, name) in [
+        ("home: '[[Hob]]'\n", "", "Rook's"),
+        ("", "  - NPCs: ['[[Hob]]', '[[Ada]]']\n", "Rook's"),
+        (
+            "",
+            "  - Watches: [['[[Ada]]', '[[Hob]]'], ['[[Fern]]', '[[Lee]]']]\n",
+            "Rook's",
+        ),
+        (
+            "",
+            "  - Escorts: {guide: [[Hob]], scout: [[Ada]]}\n",
+            "Rook, the Red",
+        ),
+    ] {
+        let words = &*file(home, field);
+        let mut desk = Desk::hob(&[(book, words)]);
+        desk.rename(HOB, name, false).unwrap();
+        assert_eq!(desk.read(book), words);
+        let kept = desk.kept_files();
+        assert!(
+            kept.len() == 1 && kept[0].starts_with(&format!("Kept {book}: ")),
+            "{kept:?}"
+        );
+        desk.undo_file().unwrap();
+        desk.load();
+        desk.rename(HOB, "Rook", false).unwrap();
+        assert_eq!(desk.read(book), words.replace("[[Hob]]", "[[Rook]]"));
+    }
+    // One link is a link, and not a list with another number of items. A check is text, and a key
+    // can hold a link.
+    let words = &*file(
+        "",
+        "  - Check at 6h: 3 · They meet: [[Hob]]\n  - Weather: By [[Hob]]: rain\n",
+    );
+    let mut desk = Desk::hob(&[(book, words)]);
+    desk.rename(HOB, "Rook, the Red", false).unwrap();
+    assert_eq!(
+        desk.read(book),
+        words.replace("[[Hob]]", "[[Rook, the Red]]")
+    );
+}
+
+/// Another rename, an outside edit and a new link came since. The Undo takes back its own links.
+#[test]
+fn an_undo_of_a_rename_keeps_what_came_since_in_the_same_files() {
+    let book = "---\ntimeline_version: 3\n---\n- Travel: [[Hob]] meets [[Ash]] ^road\n";
+    let early = "[[Rook]] is a name for later.\n";
+    let map = "Canvases/Map.canvas";
+    let board = |file: &str, x: u8| {
+        format!(
+            r#"{{"nodes":[{{"id":"a","type":"file","file":"{file}","x":{x},"y":0,"width":9,"height":9}}],"edges":[]}}"#
+        )
+    };
+    for note in [&*hob(), "Keeps the gate.\n"] {
+        let mut desk = Desk::new(&[
+            (HOB, note),
+            ("NPCs/Ash.md", "Alone.\n"),
+            ("Sessions/Timeline.md", book),
+            ("Early.md", early),
+            ("Quay.md", "Ask [[Hob|him]] or `[[Rook]]`.\n"),
+            ("Same.md", "[[Hob]]\r\n"),
+            ("Cut.md", "Old [[Hob]].\n"),
+            ("Gone.md", "Old [[Hob]].\n"),
+            (map, &board(HOB, 1)),
+        ]);
+        let id = desk.note(HOB).id;
+        desk.rename(HOB, "Rook", false).unwrap();
+        desk.load();
+        desk.rename("NPCs/Ash.md", "Elm", false).unwrap();
+        desk.put(
+            "Quay.md",
+            "Rain. Ask [[Rook|him]] or `[[Rook]]`, by [here](NPCs/Rook.md).\n",
+        );
+        desk.put("Cut.md", "Old.\n");
+        desk.put(map, &board("NPCs/Rook.md", 5));
+        fs::remove_file(desk.dir.path().join("Gone.md")).unwrap();
+        desk.put("Plain.md", "---\nguide: Rook\n---\n");
+        desk.load();
+        desk.undo_file_act("Undo rename Rook").unwrap();
+        assert_eq!(
+            (desk.read(HOB), desk.exists("NPCs/Rook.md")),
+            (note.into(), false)
+        );
+        assert_eq!(
+            desk.read("Sessions/Timeline.md"),
+            book.replace("[[Ash]]", "[[Elm]]")
+        );
+        assert_eq!(
+            desk.read("Quay.md"),
+            "Rain. Ask [[Hob|him]] or `[[Rook]]`, by [here](NPCs/Hob.md).\n"
+        );
+        assert_eq!(desk.read(map), board(HOB, 5), "the card moved since");
+        assert_eq!(desk.read("Same.md"), "[[Hob]]\r\n");
+        assert_eq!(
+            (desk.read("Early.md"), desk.read("Cut.md")),
+            (early.into(), "Old.\n".into())
+        );
+        assert!(!desk.exists("Gone.md"));
+        // The words about the files that stay are on the note that came back, also after a reload.
+        desk.load();
+        let act = desk.files.acts.newest_first().next().unwrap();
+        assert!(
+            desk.files.shows_act(&act.object, Some(id), false),
+            "{}",
+            act.words
+        );
+        let kept = desk.kept_files();
+        assert_eq!(kept.len(), 3, "{kept:?}");
+        for part in [
+            "Kept Cut.md: ",
+            "Kept Early.md: It still links to Rook.",
+            "Kept Plain.md: ",
+        ] {
+            assert!(kept.iter().any(|line| line.starts_with(part)), "{kept:?}");
+        }
+        assert!(desk.undo_file_act("Undo rename Elm").is_ok());
+        assert_eq!(desk.read("Sessions/Timeline.md"), book);
+    }
+}
+
+/// `Written::back` decides each row by what the file holds now and by where its links lead.
+#[test]
+fn an_undo_of_a_rename_gives_each_file_one_answer() {
+    enum Since {
+        Nothing,
+        Words(&'static str),
+        Gone,
+        /// Another rename wrote the file, and its Undo took that back.
+        Again,
+        /// A place got the new name too, so the short link leads to two notes.
+        Twice,
+        /// A sync brought a note with the new name to the folder of the file.
+        Synced(&'static str),
+        /// That note was there before the rename.
+        Beside(&'static str),
+    }
+    use Since::*;
+    let earlier = Some("Before the rename, it had a link with the new name too.");
+    let changed = Some("");
+    let left = Some("It still links to Rook.");
+    let (note, map) = ("Routes/Ferry.md", "Canvases/Map.canvas");
+    let cards = |moved: u8, [a, b]: [&str; 2]| -> &'static str {
+        let card = |id: &str, file: &str| {
+            format!(
+                r#"{{"id":"{id}","type":"file","file":"{file}","x":{moved},"y":0,"width":9,"height":9}}"#
+            )
+        };
+        let nodes = [card("a", a), card("b", b)].join(",");
+        format!(r#"{{"nodes":[{nodes}],"edges":[]}}"#).leak()
+    };
+    let rook = "NPCs/Rook.md";
+    // The file, its words before the rename, what came since, whether another note has the old
+    // name now, the words after the Undo, and why the result names the file.
+    let rows = [
+        (
+            note,
+            "[[hob]], [him](Hob.md).\n",
+            Nothing,
+            false,
+            "[[hob]], [him](Hob.md).\n",
+            None,
+        ),
+        (
+            note,
+            "[[hob]]. [[Rook]].\n",
+            Nothing,
+            false,
+            "[[hob]]. [[Rook]].\n",
+            None,
+        ),
+        // The exact words would lead to the other note.
+        (
+            note,
+            "[him](Hob.md).\n",
+            Nothing,
+            true,
+            "[him](NPCs/Hob.md).\n",
+            None,
+        ),
+        (note, "[[hob]].\n", Nothing, true, "[[NPCs/Hob]].\n", None),
+        (
+            note,
+            "[[NPCs/hob]].\n",
+            Nothing,
+            true,
+            "[[NPCs/hob]].\n",
+            None,
+        ),
+        (
+            note,
+            "---\nguide: '[[hob]]'\n---\n",
+            Nothing,
+            true,
+            "---\nguide: '[[NPCs/Hob]]'\n---\n",
+            None,
+        ),
+        (
+            note,
+            "[[hob]]. [[Rook]].\n",
+            Nothing,
+            true,
+            "[[Rook]]. [[Rook]].\n",
+            earlier,
+        ),
+        (
+            note,
+            "[[hob]].\n",
+            Words("Rain. [[Rook]].\n"),
+            false,
+            "Rain. [[Hob]].\n",
+            None,
+        ),
+        (
+            note,
+            "[[hob]].\n",
+            Words("Rain. [[Rook]].\n"),
+            true,
+            "Rain. [[NPCs/Hob]].\n",
+            None,
+        ),
+        (
+            note,
+            "[[hob]].\n",
+            Words("Rain.\n"),
+            false,
+            "Rain.\n",
+            changed,
+        ),
+        // Splat cannot tell the links of the rename from the others.
+        (
+            note,
+            "[[Hob]] guards. [[Rook]] is a tavern.\n",
+            Words("[[Rook]] guards. [[Rook]] is a tavern. Rain.\n"),
+            false,
+            "[[Rook]] guards. [[Rook]] is a tavern. Rain.\n",
+            earlier,
+        ),
+        (
+            note,
+            "[[Hob]]. [later](../NPCs/Rook.md)\n",
+            Words("[[Rook]]. [later](../NPCs/Rook.md) Rain.\n"),
+            false,
+            "[[Rook]]. [later](../NPCs/Rook.md) Rain.\n",
+            earlier,
+        ),
+        (
+            map,
+            cards(1, [HOB, rook]),
+            Words(cards(5, [rook, rook])),
+            false,
+            cards(5, [rook, rook]),
+            earlier,
+        ),
+        (
+            map,
+            cards(1, [HOB, "a.png"]),
+            Words(cards(5, [rook, "a.png"])),
+            false,
+            cards(5, [HOB, "a.png"]),
+            None,
+        ),
+        // One link of the rename goes back, and the other leads to the place now.
+        (
+            note,
+            "[[Hob]] guards [[Quay]]. See [[NPCs/Hob#Log|his log]].\n",
+            Twice,
+            false,
+            "[[Rook]] guards [[Places/Rook]]. See [[NPCs/Hob#Log|his log]].\n",
+            left,
+        ),
+        (
+            note,
+            "[[hob]] by [[Quay]].\n",
+            Twice,
+            true,
+            "[[Rook]] by [[Places/Rook]].\n",
+            left,
+        ),
+        // A link of the rename in other words is the same link.
+        (
+            note,
+            "[guard](Hob.md) and [[NPCs/Hob#Log|his log]].\n",
+            Synced("[guard](Rook.md#Log) and [[NPCs/Rook#Log|his log]].\n"),
+            false,
+            "[guard](Rook.md#Log) and [[NPCs/Hob#Log|his log]].\n",
+            left,
+        ),
+        (
+            note,
+            "[guard](Hob.md) and [[NPCs/Hob#Log|his log]].\n",
+            Synced("[guard](<Rook.md#Log>) and [[NPCs/Rook#Log|his log]].\n"),
+            false,
+            "[guard](<Rook.md#Log>) and [[NPCs/Hob#Log|his log]].\n",
+            left,
+        ),
+        (
+            note,
+            "[[Hob]] and [[NPCs/Hob#Log|his log]].\n",
+            Synced("[[rook#Log]] and [[NPCs/Rook#Log|his log]].\n"),
+            false,
+            "[[rook#Log]] and [[NPCs/Hob#Log|his log]].\n",
+            left,
+        ),
+        // A dead link with the new name was there before the rename, and one more came since.
+        (
+            note,
+            "[[NPCs/Hob#Log|his log]]. [later](Rook.md)\n",
+            Synced("[[NPCs/Rook#Log|his log]]. [later](Rook.md) [guard](Rook.md#Log)\n"),
+            false,
+            "[[NPCs/Hob#Log|his log]]. [later](Rook.md) [guard](Rook.md#Log)\n",
+            left,
+        ),
+        // The other note was there before the rename. The file has a link with the new name.
+        (
+            note,
+            "[[Hob]]. [later](Rook.md)\n",
+            Beside("[[NPCs/Rook]]. [later](Rook.md) Rain.\n"),
+            false,
+            "[[NPCs/Hob]]. [later](Rook.md) Rain.\n",
+            left,
+        ),
+        // A card names the whole path of its file, so this one is of a note in the main folder.
+        (
+            map,
+            cards(1, [HOB, "Rook.md"]),
+            Words(cards(5, [rook, "Rook.md"])),
+            false,
+            cards(5, [HOB, "Rook.md"]),
+            None,
+        ),
+        (note, "[[Hob]].\n", Gone, false, "", None),
+        (
+            note,
+            "[[hob]] meets [[Ash]].\n",
+            Again,
+            false,
+            "[[hob]] meets [[Ash]].\n",
+            None,
+        ),
+        (
+            note,
+            "[[hob]] meets [[Ash]].\n",
+            Again,
+            true,
+            "[[NPCs/Hob]] meets [[Ash]].\n",
+            None,
+        ),
+    ];
+    for (path, before, since, taken, after, why) in rows {
+        let case = format!("{path}: {before}");
+        let quay = "Places/Quay.md";
+        let mut desk = Desk::hob(&[
+            ("NPCs/Ash.md", "Alone.\n"),
+            (quay, "Wet.\n"),
+            (path, before),
+        ]);
+        let other = "Routes/Rook.md";
+        if let Beside(_) = since {
+            desk.put(other, "Another Rook.\n");
+            desk.load();
+        }
+        desk.rename(HOB, "Rook", false).unwrap();
+        assert_ne!(desk.read(path), before, "the rename wrote {case}");
+        let rename = desk.files.acts.newest_first().next().unwrap().id;
+        match since {
+            Nothing => {}
+            Words(words) | Beside(words) => desk.put(path, words),
+            Synced(words) => {
+                desk.put(path, words);
+                desk.put(other, "Another Rook.\n");
+            }
+            Gone => fs::remove_file(desk.dir.path().join(path)).unwrap(),
+            Again => {
+                desk.load();
+                let words = desk.read(path);
+                desk.rename("NPCs/Ash.md", "Elm", false).unwrap();
+                assert_eq!(
+                    desk.read(path),
+                    words.replace("[[Ash]]", "[[Elm]]"),
+                    "{case}"
+                );
+                desk.load();
+                desk.undo_file_act("Undo rename Elm").unwrap();
+                assert_eq!(desk.read(path), words, "{case}");
+            }
+            Twice => {
+                desk.load();
+                desk.rename(quay, "Rook", false).unwrap();
+            }
+        }
+        if taken {
+            desk.put("Routes/Hob.md", "Another Hob.\n");
+        }
+        desk.load();
+        desk.undo_act(rename).unwrap();
+        assert_eq!(desk.read(HOB), hob(), "{case}");
+        match after {
+            "" => assert!(!desk.exists(path), "{case}"),
+            after => assert_eq!(desk.read(path), after, "{case}"),
+        }
+        let acts = desk.files.acts.newest_first();
+        let said = acts
+            .map(|act| act.words.clone())
+            .find(|words| words.starts_with("Kept "));
+        match why {
+            None => assert_eq!(said, None, "{case}"),
+            Some(why) => {
+                if why.starts_with("It still") {
+                    desk.load();
+                    let from = crate::lookup::NoteFile::new(Uuid::nil(), path);
+                    let file = |at: usize| desk.index.items[at].entry.path.clone();
+                    let leads = |link: &str| match desk.index.resolve_link(link, Some(&from)) {
+                        Go::Item(at, _) => file(at),
+                        _ => String::new(),
+                    };
+                    let other = match desk.exists(other) {
+                        true => other,
+                        false => "Places/Rook.md",
+                    };
+                    assert_eq!(leads("NPCs/Hob#Log"), HOB, "{case}");
+                    let links = after.split("](").skip(1);
+                    let links = links.map(|rest| rest.split(')').next().unwrap());
+                    let markdown: Vec<_> = links.map(|to| to.trim_matches(['<', '>'])).collect();
+                    for to in &markdown {
+                        let lead = desk.index.relative_link(to, Some(&from));
+                        let Some(crate::lookup::RelativeLink::Note(at, _)) = lead else {
+                            panic!("{case} {to} leads to no note");
+                        };
+                        assert_eq!(file(at), other, "{case} {to}");
+                    }
+                    if markdown.is_empty() {
+                        assert_eq!(leads("Rook"), other, "{case}");
+                    }
+                }
+                let said = said.unwrap_or_default();
+                assert!(
+                    said.starts_with(&format!("Kept {path}: {why}")),
+                    "{case} {said}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_rename_names_a_session_folder_that_is_missing() {
+    let gone = tempfile::tempdir().unwrap().path().join("Sessions");
+    let gone = gone.to_string_lossy();
+    let folder = format!("splat_session_storage:\n  directory: '{gone}'\n");
+    let mut desk = Desk::hob(&[("Campaign.md", &campaign_note(&folder))]);
+    desk.rename(HOB, "Rook", false).unwrap();
+    let kept = desk.kept_files();
+    assert!(
+        kept.len() == 1 && kept[0].starts_with(&format!("Kept {gone}: ")),
+        "{kept:?}"
     );
 }
 
@@ -1720,6 +2442,8 @@ fn list_values_keep_words_of_the_dm_and_an_empty_list_leaves_no_property() {
                 assert_eq!(aliases(&entry), [first, second]);
                 assert_eq!(fields::keep_alias(&renamed, first).unwrap(), renamed);
             }
+            let blank = with(&format!("['{first} ']"));
+            assert_eq!(fields::keep_alias(&blank, first).unwrap(), blank);
             assert!(fields::keep_alias(&unread, second).is_err());
         }
     }

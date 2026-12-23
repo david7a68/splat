@@ -201,6 +201,11 @@ impl Bench {
         words
     }
 
+    /// The number of the current match of Find, from 0.
+    fn current(&mut self) -> Option<usize> {
+        self.inspect(|cx| self.note.search(cx).current())
+    }
+
     fn selection(&mut self) -> Range<usize> {
         self.inspect(|cx| self.note.read(cx).selection)
     }
@@ -1598,6 +1603,17 @@ fn a_part_of_a_note_keeps_the_rest() {
     );
     bench.press("ctrl-z");
     bench.expect_words(words);
+    // The line under a table that ends the part is in the part.
+    let table = "## Open\n\n| Post |\n| --- |\n| East |";
+    bench.load(&format!("{table}\n## Loot"));
+    bench.select(0..0, false);
+    let east = bench.cell_at("East");
+    bench.click_at(east);
+    bench.press("enter enter");
+    bench.type_text("Gold.");
+    bench.expect_words(&format!("{table}\n\nGold.\n\n## Loot"));
+    let gold = bench.of("Gold.");
+    assert!(place(&bench, &bench.note, gold).is_some() && !bench.painted("Loot"));
     // A block that Splat writes is one line with its name; the keys go over it.
     let mut bench = Bench::new("note-managed");
     let data = "Lead.\n\n> [!note]- Splat data\n> hp: 3\n\nLast.";
@@ -1612,6 +1628,56 @@ fn a_part_of_a_note_keeps_the_rest() {
 #[test]
 fn find_and_replace_in_the_note() {
     let mut bench = Bench::new("note-find");
+    // The match that Find has is the one that Replace takes. No match is no change.
+    let [same, second, all] = [
+        "The ferry waits. The **ferry** sinks.\n\n- One ferry",
+        "The ferry waits. The **barge** sinks.\n\n- One ferry",
+        "The barge waits. The **barge** sinks.\n\n- One barge",
+    ];
+    // A match over a mark is skipped. Its place is the start of its row, before the first cell.
+    let [row, first] = ["gate watch", "barge"]
+        .map(|cell| format!("Road.\n\n| A | B |\n|---|---|\n| {cell} | **gate** watch |"));
+    let (row, first) = (&*row, &*first);
+    let skipped = "Replaced 0. Skipped 1. Edit in Source.";
+    let rest = "Replaced 1. Skipped 1. Edit in Source.";
+    for (same, words, act, count, said, after) in [
+        (same, "ferry", "Replace", "2 of 3", "Replaced 1.", second),
+        (same, "ferry", "Replace all", "2 of 3", "Replaced 3.", all),
+        (same, "ferry", "escape", "2 of 3", "", same),
+        (row, "gate watch", "Replace", "2 of 2", skipped, row),
+        (row, "gate watch", "Replace all", "2 of 2", rest, first),
+        (row, "gate watch", "escape", "2 of 2", "", row),
+        (same, "zebra", "Replace", "No matches", "No matches", same),
+        (
+            same,
+            "zebra",
+            "Replace all",
+            "No matches",
+            "No matches",
+            same,
+        ),
+        (same, "zebra", "escape", "No matches", "", same),
+    ] {
+        bench.set(&format!("‸{same}"));
+        bench.press("ctrl-f");
+        bench.type_text(words);
+        bench.press("enter");
+        for keys in ["", "ctrl-h"] {
+            bench.press(keys);
+            assert!(bench.shows_text(count), "{words}, {keys}: {count}");
+        }
+        if act != "escape" {
+            bench.replace_in("Replace with", "barge");
+            bench.click(act);
+            assert!(bench.shows_text(said), "{words}, {act}: {said}");
+        }
+        // The skipped match was the last one: one more press changes nothing.
+        if said == skipped {
+            bench.click(act);
+        }
+        bench.press("escape");
+        bench.expect_words(after);
+    }
     bench.set("‸The ferry waits. The **ferry** sinks.\n\n- One ferry");
     bench.press("ctrl-h");
     bench.type_text("ferry");
@@ -1696,6 +1762,206 @@ fn find_and_replace_in_the_note() {
     bench.release(end);
 }
 
+/// Where `gate watch` shows, as this test reads the raw note: its first letter, or the start of the link
+/// that shows it, and whether Replace takes it.
+fn gates(note: &str) -> Vec<(usize, bool)> {
+    let gates = note.match_indices("gate").map(|(at, _)| at);
+    let whole = gates.filter_map(|at| {
+        let (before, rest) = (&note[..at], &note[at + 4..]);
+        let link = before
+            .rfind("[[")
+            .filter(|link| !before[*link..].contains("]]"));
+        let taken = rest.starts_with(" watch");
+        (taken || rest.starts_with("** watch"))
+            .then(|| (link.unwrap_or(at), taken && link.is_none()))
+    });
+    whole.collect()
+}
+
+fn gate_table(rows: &str) -> String {
+    format!("Road.\n\n| A | B |\n|---|---|\n{rows}")
+}
+
+/// Each kind of words with each kind of new words. The match after Replace is the first one from the
+/// end of the new words. After a skip, it is the next one.
+#[test]
+fn replace_goes_to_the_first_match_after_its_words() {
+    const SESSION: &str = "[[Session 1 - gate watch]]";
+    let mut shell = Shell::new("note-replace", Seed::Campaign);
+    for title in ["gate watch", "Gatehouse at the East Gate"] {
+        crate::gui::pages::sessions::tests::new_session_on_page(&mut shell, title);
+    }
+    let mut bench = Bench::over(shell);
+    // Whole word takes the first of two matches out of a label. The mark stays on the other one.
+    bench.load("[[Session 2 - Gatehouse at the East Gate]]\n\nSouth gate.");
+    let find = bench.note.clone();
+    bench.update(move |_, window, cx| find.search(cx).open(window, cx));
+    bench.type_text("gate");
+    bench.press("enter");
+    let label = |bench: &mut Bench| {
+        let note = bench.note.clone();
+        bench.inspect(move |cx| note.search(cx).current_source()) == Some(0)
+    };
+    assert!(bench.current() == Some(1) && label(&mut bench));
+    bench.click_through(&["Find options", "Whole word"]);
+    assert!(bench.shows_text("1 of 2") && label(&mut bench));
+    bench.press("escape");
+    let last = "| gate watch | x |";
+    let kinds = [
+        (
+            "a paragraph",
+            "The gate watch watch, a gate watch and a gate watch.".to_owned(),
+        ),
+        (
+            "two paragraphs",
+            "Road.\n\nThe gate watch watch.\n\nA gate watch.".to_owned(),
+        ),
+        (
+            "a link that shows a name",
+            format!("Road.\n\nThe gate watch watch.\n\nSee {SESSION}.\n\nA gate watch."),
+        ),
+        (
+            "two cells",
+            gate_table(&format!("| gate watch watch | gate watch |\n{last}")),
+        ),
+        (
+            "a cell with a mark",
+            gate_table(&format!("| gate watch watch | **gate** watch |\n{last}")),
+        ),
+        (
+            "a cell with a link that shows a name",
+            gate_table(&format!("| gate watch watch | {SESSION} |\n{last}")),
+        ),
+        (
+            "a list",
+            "Road.\n\n- gate watch watch\n- The gate watch".to_owned(),
+        ),
+    ];
+    // A note at rest draws the new words. With a caret, it shows their source.
+    let kinds = [true, false].map(|rest| kinds.iter().map(move |kind| (rest, kind)));
+    for (rest, (kind, note)) in kinds.into_iter().flatten() {
+        for with in [
+            "barge",
+            "",
+            "gate watch tower",
+            "**gate** watch",
+            SESSION,
+            // It joins with the next word to a new match.
+            "the gate",
+            // A cell does not take a bar.
+            "a|b",
+        ] {
+            let case = format!("{kind}, {with:?}, at rest: {rest}");
+            let mut note = note.clone();
+            bench.load(&note);
+            if !rest {
+                bench.select(0..0, false);
+            }
+            let named = bench.has_text(|text| text.contains("Session 1: gate watch"));
+            assert_eq!(named, note.contains(SESSION), "{case}");
+            let handle = bench.note.clone();
+            bench.update(move |_, window, cx| handle.search(cx).open(window, cx));
+            bench.type_text("gate watch");
+            bench.press("ctrl-h");
+            bench.replace_in("Replace with", with);
+            let (mut next, mut presses) = (0, 0);
+            loop {
+                let found = gates(&note);
+                let current = found.iter().position(|(at, _)| *at >= next);
+                assert_eq!(bench.current(), current, "{case}, after {presses} presses");
+                if let Some(at) = current {
+                    // A step back and forth shows the count again.
+                    bench.click("Previous match");
+                    bench.click("Next match");
+                    let count = format!("{} of {}", at + 1, found.len());
+                    assert!(bench.shows_text(&count), "{case}: {count}");
+                }
+                bench.click("Replace");
+                let Some(at) = current else { break };
+                let (at, taken) = found[at];
+                presses += 1;
+                if taken && !(with.contains('|') && note.contains("---")) {
+                    note.replace_range(at..at + "gate watch".len(), with);
+                    next = at + with.len();
+                } else {
+                    next = at + 1;
+                }
+                assert_eq!(bench.words(), note, "{case}, press {presses}");
+            }
+            assert_eq!(bench.words(), note, "{case}: no match is left");
+            assert_eq!(bench.current(), None, "{case}: only the DM starts over");
+            assert!(presses >= 2, "{case}: {presses}");
+            let handle = bench.note.clone();
+            assert_eq!(bench.inspect(move |cx| handle.at_rest(cx)), rest, "{case}");
+            bench.press("escape");
+        }
+    }
+}
+
+/// An edit elsewhere in the note. While there are as many matches, the current one keeps its number.
+/// Else it is the first one from its old place.
+#[test]
+fn an_edit_keeps_the_current_match() {
+    let mut bench = Bench::new("note-find-edit");
+    for (kind, note) in [
+        (
+            "a paragraph",
+            "East gate watch.\n\nThe gate watch and the gate watch.".to_owned(),
+        ),
+        (
+            "a cell",
+            gate_table("| East | gate watch |\n| x | **gate** watch |\n| West | gate watch |"),
+        ),
+    ] {
+        for (edit, place, typed) in [
+            ("a letter less", "East", ""),
+            ("a letter more", "East", "s"),
+            ("a match more", "East", " gate watch"),
+            ("a match less", "gate", ""),
+        ] {
+            bench.set(&format!("‸{note}"));
+            bench.press("ctrl-f");
+            bench.type_text("gate watch");
+            bench.press("enter");
+            let in_cell = note.contains("---");
+            if in_cell {
+                let cell = bench.cell_at("East");
+                bench.click_at(cell);
+            }
+            let caret = note.find(place).unwrap() + place.len();
+            bench.select(caret..caret, false);
+            assert_eq!(bench.cell().is_some(), in_cell, "{kind}, {edit}");
+            let (mut was, mut current) = (gates(&note), 1);
+            assert_eq!(bench.current(), Some(current), "{kind}, {edit}");
+            let letters = typed.chars().map(String::from);
+            let less = typed.is_empty().then(|| "backspace".to_owned());
+            let edited = match typed {
+                "" => format!("{}{}", &note[..caret - 1], &note[caret..]),
+                _ => format!("{}{typed}{}", &note[..caret], &note[caret..]),
+            };
+            for key in letters.chain(less).chain(["ctrl-z".to_owned()]) {
+                if key == "ctrl-z" {
+                    assert_eq!(bench.words(), edited, "{kind}, {edit}: each letter is in");
+                }
+                match key.len() {
+                    1 => bench.type_text(&key),
+                    _ => bench.press(&key),
+                }
+                let now = gates(&bench.words());
+                if now.len() != was.len() {
+                    let first = now.iter().position(|(at, _)| *at >= was[current].0);
+                    current = first.expect("a match after the old place");
+                }
+                let case = format!("{kind}, {edit}, {key}: {:?}", bench.words());
+                assert_eq!(bench.current(), Some(current), "{case}");
+                was = now;
+            }
+            assert_eq!(bench.words(), note, "{kind}, {edit}: Undo");
+            bench.press("escape");
+        }
+    }
+}
+
 /// A campaign with two notes of one name, a note with a heading, and a book's creature.
 fn linked(name: &str, width: f32, height: f32) -> Bench {
     let mut shell = Shell::sized(name, Seed::World, width, height);
@@ -1720,7 +1986,14 @@ fn the_link_picker() {
     for (before, typed, keys, after) in [
         ("Met ‸", "[[cinder wolf", "enter", "Met [[Cinder Wolf]]‸"),
         ("Met ‸", "[[dust", "enter", "Met [[Dust]]‸"),
-        ("Met ‸", "[[bran", "enter", "Met [[bran‸"),
+        ("Met ‸", "[[bran", "enter", "Met [[Folk/Bran|Bran]]‸"),
+        // The first row is active before a letter is typed: the link nearest before the caret.
+        (
+            "By [[Dust]] and [[Verori]] ‸, not [[Dust Hollow]]",
+            "[[",
+            "enter",
+            "By [[Dust]] and [[Verori]] [[Verori]]‸, not [[Dust Hollow]]",
+        ),
         (
             "Met ‸",
             "[[dust#road|the trail",
@@ -1764,23 +2037,19 @@ fn the_link_picker() {
             bench.expect(&typed);
         }
     }
+    bench.set("By [[Dust]] and [[Verori]] ‸, not [[Dust Hollow]]");
+    bench.type_text("[[");
+    bench.capture("note-editor__16-notes-of-tonight__1200x800");
     // Two notes of one name say their folders, and the arrows choose.
     bench.set("Met ‸");
     bench.type_text("[[bran");
     bench.capture("note-editor__05-link-picker__1200x800");
     let names = kit::probe::names();
-    for folder in ["Folk/Bran.md", "Places/Bran.md"] {
-        assert!(
-            names.iter().any(|name| name.ends_with(folder)),
-            "{folder} in {names:?}"
-        );
+    for row in ["Bran · Folk", "Bran · Places"] {
+        assert!(names.iter().any(|name| name == row), "{row} in {names:?}");
     }
-    bench.press("down down enter");
-    let words = bench.words();
-    assert!(
-        ["Met [[Folk/Bran|Bran]]", "Met [[Places/Bran|Bran]]"].contains(&&*words),
-        "{words}"
-    );
+    bench.press("down enter");
+    bench.expect("Met [[Places/Bran|Bran]]‸");
     // Ctrl+K, or `[[` typed over words: the selected words are the link's label. Over a link,
     // Ctrl+K changes the target only.
     for (before, search, after) in [
@@ -2122,14 +2391,63 @@ fn tables_by_the_keys() {
         ),
         (
             table,
+            "tab",
+            "| Post | Watch |\n| --- | --- |\n| East | Late |\n| ‸ |  |",
+        ),
+        (
+            table,
             "enter",
-            "| Post | Watch |\n| --- | --- |\n| East | L‸ate |",
+            "| Post | Watch |\n| --- | --- |\n| East | Late |\n|  | ‸ |",
+        ),
+        ("| Po‸st |\n| --- |", "enter", "| Post |\n| --- |\n| ‸ |"),
+        (
+            "> | Post |\n> | --- |\n> | La‸te |",
+            "enter",
+            "> | Post |\n> | --- |\n> | Late |\n> | ‸ |",
         ),
     ]);
+    // A short row in the middle ends at its last cell.
+    bench.set("‸Dusk\n\n| A | B |\n| --- | --- |\n| C |\n| D | E |");
+    let short = bench.cell_at("C");
+    bench.click_at(short);
+    bench.press("tab");
+    assert_eq!(bench.cell(), Some((2, 0)));
+    // Up, Down and Enter stop at the last cell of the short row.
+    for (from, key) in [("B", "down"), ("B", "enter"), ("E", "up")] {
+        let from = bench.cell_at(from);
+        bench.click_at(from);
+        bench.press(key);
+        assert_eq!(bench.cell(), Some((1, 0)), "{key}");
+    }
+    // Enter in an empty last row ends the table: the next words are a paragraph under it, in the
+    // same quote or item.
+    let plain = table.replace('‸', "");
+    let [quote, item] = ["> ", "  "].map(|lead| plain.replace('\n', &format!("\n{lead}")));
+    for (above, below, typed) in [
+        (plain.clone(), "", "\n\nGold."),
+        (plain.clone(), "\n", "\n\nGold.\n"),
+        (plain.clone(), "\n\nAt dawn", "\n\nGold.\n\nAt dawn"),
+        (plain.clone(), "\n# Dawn", "\n\nGold.\n\n# Dawn"),
+        (format!("> {quote}"), "", "\n>\n> Gold."),
+        (format!("- Elm\n\n  {item}"), "", "\n\n  Gold."),
+    ] {
+        let words = format!("Dusk\n\n{above}{below}");
+        let after = format!("Dusk\n\n{above}{typed}");
+        bench.set(&format!("‸{words}"));
+        let late = bench.cell_at("Late");
+        bench.click_at(late);
+        bench.press("enter enter");
+        bench.type_text("Gold.");
+        bench.expect_words(&after);
+        bench.press("ctrl-z ctrl-z");
+        assert_eq!(bench.cell(), Some((2, 1)), "one step gives the row back");
+        bench.press("ctrl-y");
+        bench.type_text("Gold.");
+        bench.expect_words(&after);
+        bench.press("ctrl-z ctrl-z ctrl-z");
+        bench.expect_words(&words);
+    }
     // What cannot be done says why.
-    bench.set(table);
-    bench.press("enter");
-    assert!(bench.shows_text("Ctrl+Alt+Down adds a row."));
     bench.set("‸Before\n\n| Post | Watch |\n| --- | --- |\n| East |");
     let post = bench.cell_at("Post");
     bench.click_at(post);
@@ -2200,6 +2518,23 @@ fn tables_by_the_mouse() {
     bench.press("ctrl-b");
     bench.expect_words(&words.replace("gate | Bell", "**gate** | Bell"));
     bench.press("ctrl-z");
+    // A right click opens its cell, and the one menu there has the clipboard too.
+    let first = bench.text_bounds(|drawn| drawn == "First");
+    let first = first.expect("the first cell");
+    let first = point(first.left() + px(12.), first.center().y);
+    let right = pointer::click(first, MouseButton::Right, Modifiers::default(), 1);
+    bench.pointer_batch(right.into());
+    assert_eq!(bench.cell(), Some((1, 0)));
+    let (word, caret) = (bench.of("First"), bench.selection().start);
+    assert!(word < caret && caret < word + "First".len());
+    bench.expect_unclipped("Delete row");
+    bench.update(|_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string("Gold".into())));
+    bench.click("Paste");
+    let (before, after) = words.split_at(caret);
+    bench.expect_words(&format!("{before}Gold{after}"));
+    assert_eq!(bench.cell(), Some((1, 0)));
+    bench.press("ctrl-z");
+    bench.expect_words(words);
     // The menu of a cell: each act is one step.
     for (action, gone, stays) in [
         ("Delete row", "First", "Second"),

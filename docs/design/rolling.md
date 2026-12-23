@@ -3,8 +3,9 @@
 Status: built.
 
 The DM rolls a creature's or a character's attacks, saves, checks and damage
-without leaving the run, as in a tactics game. A stat block's or a sheet's
-actions are **tiles**. In a run a tile arms its action: each row shows the
+without leaving the run, as in a tactics game. A stat block prints each action
+whole, with its rolls in the line. A character's sheet shows its attacks as
+**tiles**. In a run an action or a tile arms: each row shows the
 chance to hit it, and a click on a row rolls against it. Enter applies the
 damage in Amount. Players roll their own dice: a party member's
 attack only targets the row, and the DM types what the player says. Outside a
@@ -42,11 +43,11 @@ The glossary names the two kinds of roll:
 
 ## Tiles
 
-In a stat block, each rules paragraph with an attack, a save DC or damage is a
-tile, in printed order; paragraphs next to each other share one row of tiles.
-The paragraph's text is in the tile's hover and keyboard focus, and in its
-accessible description, not under it. Spellcasting stays prose, with its spell
-links. A character's Actions page shows its attacks as tiles. A tile has an icon
+In a stat block, each rules paragraph with an attack, a save DC or damage has a
+row with its name and its roll, then the whole text, in printed order.
+Spellcasting stays prose, with its spell links. A character's sheet shows its
+attacks as tiles, on Party and in Lookup, with the rule in the tile's hover and
+keyboard focus. A tile has an icon
 (sword for an attack, shield for a save, fire for damage), its name, its number
 in a run (Ctrl+1 to Ctrl+9 arm it), its numbers (`+4 · 2d4+2 piercing, 1d6 fire`
 or `DC 12 Dexterity · 2d6 fire`), and, when the text says, where it lands and
@@ -199,8 +200,8 @@ instead.
 ### Checks, saves and skills
 
 A number in a table rolls at once in a run, and its result shows on the
-actor's row. Outside a run, a tile or a number previews: its result shows under
-the tiles, and nothing is saved.
+actor's row. Outside a run, a tile or a number previews: its result shows beside
+the action or the number, and nothing is saved.
 
 ## Engine and data
 

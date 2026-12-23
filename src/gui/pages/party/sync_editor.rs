@@ -120,19 +120,23 @@ pub(crate) fn panel(
     host: Host,
     sync: Option<&CombatSync>,
     name: &str,
-    party: Option<&super::State>,
+    party: Option<(&super::State, LastRead)>,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
+    let (party, read) = party.unzip();
     let unstarted = CombatSync::default();
     let sync = sync.unwrap_or(&unstarted);
     let mut column = kit::v_flex().gap(XS);
     if !sync.enabled {
-        return column.child(kit::help(match host {
-            Host::Party(_) => "Turn on Combat sync for the party to edit linked sheets. Each fight has its own sync setting.",
-            Host::Run(_) => "Choose Start combat sync to read and update all linked sheets in this fight.",
-        })).into_any_element();
+        let Some(read) = read else {
+            let help =
+                "Choose Start combat sync to read and update all linked sheets in this fight.";
+            return column.child(kit::help(help)).into_any_element();
+        };
+        let how = "Turn on Combat sync to change these values.";
+        return column.child(read.view(how)).into_any_element();
     }
     let in_party = matches!(host, Host::Party(_));
     if !in_party {
@@ -140,15 +144,17 @@ pub(crate) fn panel(
             &crate::encounter_run::view::sync_status(sync.state()),
         )));
     }
+    // On Party the header's Refresh reads this sheet too.
+    let refresh = (!in_party).then(|| {
+        Button::secondary(host.id("check-now"), "Refresh sheet")
+            .density(Density::Read)
+            .blocked(sync.busy().then_some("Wait for the current request."))
+            .on_click(host.press(cx, CombatSync::check_now))
+    });
     column = column.child(
         kit::h_flex()
             .gap(S)
-            .child(
-                Button::secondary(host.id("check-now"), "Read now")
-                    .density(Density::Read)
-                    .blocked(sync.busy().then_some("Wait for the current request."))
-                    .on_click(host.press(cx, CombatSync::check_now)),
-            )
+            .children(refresh)
             .child(kit::status(&state(sync)).whitespace_nowrap()),
     );
     if in_party {
@@ -156,7 +162,9 @@ pub(crate) fn panel(
     }
     let Some(editor) = sync.editor() else {
         let help = "If the first sheet read does not come, check the connection in Settings.";
-        return column.child(kit::help(help)).into_any_element();
+        return column
+            .child(read.map_or_else(|| kit::help(help), |read| read.view(help)))
+            .into_any_element();
     };
     let read_only = kit::Status::new(icons::READ_ONLY, READ_ONLY, c.sync.read_only);
     let read_only = (sync.read_only()).then(|| kit::status(&read_only));
@@ -178,6 +186,79 @@ pub(crate) fn panel(
         .children(form)
         .child(sections(host, sync, &editor, party, window, cx))
         .into_any_element()
+}
+
+/// The values that the last read brought, where the DM cannot change them now.
+pub(crate) struct LastRead {
+    pub editor: Option<std::sync::Arc<Editor>>,
+    pub age: String,
+}
+
+impl LastRead {
+    fn view(&self, how: &str) -> Div {
+        let words = kit::help(format!("Read {}. {how}", self.age));
+        kit::v_flex().child(words).children(self.facts())
+    }
+
+    pub fn offline(&self, cx: &Context<SplatRoot>) -> AnyElement {
+        let line = kit::wrapping_row()
+            .gap_x(XS)
+            .child(kit::help(format!("Read {}.", self.age)))
+            .child(super::connect("party-sync-connect", cx).small())
+            .child(kit::help("to change these values."));
+        let column = kit::v_flex().child(line);
+        column.children(self.facts()).into_any_element()
+    }
+
+    /// A zero says nothing, except where it counts what is left.
+    fn facts(&self) -> Option<Div> {
+        let editor = self.editor.as_ref()?;
+        let fact = |label: &str, step: &Step| {
+            let note = step.note.iter().map(|note| format!(" {note}"));
+            let words = format!("{}{}", step.value, note.collect::<String>());
+            let says = step.value != 0 || step.note.is_some();
+            says.then(|| kit::fact::fact_line(label, [words]))
+        };
+        let group = |title: &str, facts: Vec<Div>| {
+            let row = kit::wrapping_row().gap_x(L);
+            let row = (!facts.is_empty()).then(|| row.children(facts));
+            row.map(|row| {
+                kit::v_flex()
+                    .child(block_label(title.to_owned()))
+                    .child(row)
+            })
+        };
+        let life = editor.life.iter();
+        let mut life: Vec<_> = life.filter_map(|step| fact(&step.label, step)).collect();
+        let inspired = editor.inspiration == Some(true);
+        life.extend(inspired.then(|| kit::fact::fact_line("Inspiration", ["Yes"])));
+        let conditions = editor.conditions.iter().flatten();
+        let conditions = conditions.filter(|(.., on)| *on).map(|(_, name, _)| {
+            let level = editor.exhaustion.as_ref().filter(|_| *name == "Exhaustion");
+            let level = level.map_or_else(String::new, |step| format!(" {}", step.value));
+            kit::body_text(format!("{name}{level}"))
+        });
+        let sections = editor.sections.iter().map(|part| {
+            // The Equipment tab has the items. Here are the ones that lose charges.
+            let charges = part.id == INVENTORY;
+            let title = if charges { "Item charges" } else { &part.title };
+            let steps = part.things.iter().flat_map(|(name, steps)| {
+                let steps = steps
+                    .iter()
+                    .filter(|step| !charges || step.field == "charges");
+                steps.map(move |step| (if charges { name } else { &step.name }, step))
+            });
+            group(
+                title,
+                steps
+                    .filter_map(|(label, step)| fact(label, step))
+                    .collect(),
+            )
+        });
+        let column = kit::v_flex().children(group("Hit points", life));
+        let column = column.children(group("Sheet conditions", conditions.collect()));
+        Some(column.children(sections.flatten()))
+    }
 }
 
 pub(crate) const USE_SHEET: &str = "Use D&D Beyond’s value";
@@ -232,7 +313,7 @@ pub(crate) fn conflicts(
     block.into_any_element()
 }
 
-fn block_label(words: &'static str) -> Div {
+fn block_label(words: impl Into<gpui::SharedString>) -> Div {
     let words = kit::text(Type::Label, colors().muted, words);
     div().pt(L).pb(XS).child(words)
 }
@@ -271,6 +352,7 @@ fn step_row(
     )
     .well(well.max(stepper::well_for(window, digits)))
     .beside()
+    .of(step.note.clone())
     .blocked(sync.edit_blocker(&step.key))
     .on_enter_or_leave(kit::on_edit(cx, move |root, value: &i64| {
         host.with(root, |sync| sync.step(&changed, *value));

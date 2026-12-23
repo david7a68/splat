@@ -554,7 +554,7 @@ pub(super) fn bare_line(words: &str, at: usize) -> bool {
 /// Puts `text` after `lead` in place of whole `lines`, with the caret before it. A blank line parts
 /// it from the words above and below, which would take it in. The mark of an item in `lead` parts it
 /// from the words above.
-fn plain_lines(words: &str, lines: Range<usize>, lead: &str, text: &str) -> Rewrite {
+pub(super) fn plain_lines(words: &str, lines: Range<usize>, lead: &str, text: &str) -> Rewrite {
     let blank = as_blanks(lead);
     let blank = blank.trim_end();
     let marked = !after_indent(lead).is_empty();

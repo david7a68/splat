@@ -62,10 +62,7 @@ impl Map {
 
     /// The source byte at shown byte `at`, for the words on its left or on its right.
     pub fn at(&self, at: usize, left: bool) -> Option<usize> {
-        let before = |s: &Stretch| s.shown.end < at || (!left && s.shown.end == at);
-        let next = self.stretches.partition_point(before);
-        let stretch = self.stretches.get(next).or(self.stretches.last())?;
-        let offset = at.clamp(stretch.shown.start, stretch.shown.end) - stretch.shown.start;
+        let (stretch, offset) = self.stretch(at, left)?;
         Some(if stretch.exact {
             stretch.source.start + offset
         } else if offset * 2 < stretch.shown.len() {
@@ -73,6 +70,21 @@ impl Map {
         } else {
             stretch.source.end
         })
+    }
+
+    /// Where the words from shown byte `at` start in the source. A name that the note does not hold,
+    /// such as the label of a link to a session, starts where its link starts.
+    pub fn start(&self, at: usize) -> Option<usize> {
+        let (stretch, offset) = self.stretch(at, false)?;
+        Some(stretch.source.start + if stretch.exact { offset } else { 0 })
+    }
+
+    fn stretch(&self, at: usize, left: bool) -> Option<(&Stretch, usize)> {
+        let before = |s: &Stretch| s.shown.end < at || (!left && s.shown.end == at);
+        let next = self.stretches.partition_point(before);
+        let stretch = self.stretches.get(next).or(self.stretches.last())?;
+        let offset = at.clamp(stretch.shown.start, stretch.shown.end) - stretch.shown.start;
+        Some((stretch, offset))
     }
 
     fn shown(&self, at: usize) -> Option<usize> {

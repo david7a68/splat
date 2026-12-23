@@ -95,15 +95,7 @@ impl Ed<'_, '_> {
             return true;
         }
         match key {
-            Key::Menu => {
-                if self.context_menu(None) {
-                    return true;
-                }
-                let Some(cell) = cell else { return false };
-                let owner = (self.cx.entity_id(), self.model.revision());
-                menu::open_popup(table::menu_id(owner, cell), self.window, self.cx);
-                true
-            }
+            Key::Menu => self.context_menu(None),
             Key::Table(how) => {
                 let Some(cell) = cell else { return false };
                 self.table_action(Some(cell), table::Action::Insert(how));
@@ -210,15 +202,13 @@ impl Ed<'_, '_> {
                 true
             }
             Key::Markdown(MarkdownKey::Enter) if cell.is_some() => {
-                let took = self.dm(|model| model.move_cell(Move::Enter));
-                if took && self.model.active_cell() == cell {
-                    self.say_at_caret("Ctrl+Alt+Down adds a row.");
-                }
-                took
+                self.next_cell(Move::Enter);
+                true
             }
             Key::Markdown(key) => self.markdown_key(key) || key != MarkdownKey::Enter,
             Key::Tab(_) if escaped || self.picker.open.is_some() => false,
-            Key::Tab(back) if cell.is_some() => self.dm(|model| model.move_cell(Move::Tab(back))),
+            Key::Tab(true) if cell.is_some() => self.dm(|model| model.move_cell(Move::Tab(true))),
+            Key::Tab(_) if cell.is_some() => self.next_cell(Move::Tab(false)),
             Key::Tab(back) => {
                 let item = self.dm(|model| model.in_list_item());
                 if item && back {
@@ -288,6 +278,16 @@ impl Ed<'_, '_> {
         }
         self.settle();
         self.table_action(self.now_cell(cell).filter(|_| same), action);
+    }
+
+    /// Tab or Enter in a cell. `false`: the table cannot get a row.
+    fn next_cell(&mut self, how: Move) -> bool {
+        if self.dm(|model| model.move_cell(how)) {
+            return true;
+        }
+        let edit = self.dm(|model| model.end_row(how));
+        self.cx.notify();
+        self.edited(edit)
     }
 
     fn table_action(&mut self, cell: Option<Cell>, action: table::Action) {

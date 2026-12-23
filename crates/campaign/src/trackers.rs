@@ -102,7 +102,7 @@ pub enum Does {
 }
 
 impl Does {
-    fn parts(&self) -> (Vec<Change>, Option<&str>) {
+    pub fn parts(&self) -> (Vec<Change>, Option<&str>) {
         let own = |add, set| {
             let (tracker, instance) = (None, None);
             vec![Change {

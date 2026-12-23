@@ -212,7 +212,7 @@ impl ContentIndex {
             .entries
             .values()
             .chain(catalogue.duplicate_world())
-            .filter(|e| in_index(&e.entry))
+            .filter(|e| is_content(&e.entry))
             .map(|e| {
                 let mut entry = e.entry.clone();
                 let duplicate = claimed.contains_key(&entry.id);
@@ -323,6 +323,9 @@ impl ContentIndex {
 
     pub(super) fn index_words(&mut self) {
         let items = &self.items;
+        self.name_words = matching::LiteralIndex::new(items.len(), |at, add| {
+            name_words(&items[at], add);
+        });
         self.words = matching::SearchIndex::new(items.len(), |at, add| {
             search_words(&items[at], add);
         });
@@ -431,6 +434,21 @@ impl ContentIndex {
                 Self::load_after(&self.modules, self.campaign.as_ref(), Some(self)).map(Arc::new)
             }
         }
+    }
+
+    /// The index as it is once this file is at `path` with this name: where a link leads then.
+    pub(crate) fn after_move(&self, at: usize, path: &str, name: &str) -> Self {
+        let mut item = Item::clone(&self.items[at]);
+        if item.entry.id == world::note_id(&item.entry.path) {
+            item.entry.id = world::note_id(path);
+        }
+        path.clone_into(&mut item.entry.path);
+        name.clone_into(&mut item.entry.name);
+        item.lower = name.to_lowercase();
+        let mut next = self.clone();
+        next.items[at] = Arc::new(item);
+        next.tables = Arc::new(Tables::of(&next));
+        next
     }
 
     fn moved_files(&self) -> Vec<PathBuf> {
@@ -729,6 +747,7 @@ impl ContentIndex {
             self.errors.extend(item.property_fault());
         }
         self.words.replace(at, |add| search_words(&item, add));
+        self.name_words.replace(at, |add| name_words(&item, add));
         if item.in_world() {
             let doc = self.tables.world.binary_search(&at);
             let doc = doc.unwrap_or(self.world_facets.len());

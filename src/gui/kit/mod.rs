@@ -379,6 +379,10 @@ pub(crate) mod probe {
         });
     }
 
+    pub(super) fn note_match(bounds: Bounds<Pixels>, window: &mut gpui::Window) {
+        record("Current match".into(), None, bounds, window, false);
+    }
+
     pub(super) fn target(name: SharedString, role: Option<gpui::Role>) -> gpui::Canvas<()> {
         super::on_prepaint(move |bounds, window, _| record(name, role, bounds, window, false))
     }

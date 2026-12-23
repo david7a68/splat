@@ -209,9 +209,11 @@ pub(crate) fn document(
     ))
 }
 
+/// `above`: what stands above the text on one page with it.
 pub(super) fn render(
     root: &mut SplatRoot,
     view: NoteView,
+    above: Option<gpui::Div>,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> (AnyElement, Option<kit::NoteHandle>) {
@@ -240,7 +242,9 @@ pub(super) fn render(
                 },
             )),
         );
-        return (fault.into_any_element(), None);
+        let page = kit::v_flex().children(above).child(fault);
+        let page = kit::scroll_column("session-note-fault", page);
+        return (page.into_any_element(), None);
     };
     let state = &mut root.pages.sessions.note;
     let campaign = root.app.campaigns.active_id();
@@ -355,6 +359,10 @@ pub(super) fn render(
         None => editor,
     };
     let editor = editor.search_in(&find);
+    let editor = match above {
+        Some(above) => editor.above(above),
+        None => editor,
+    };
     let editor = if !in_panel && let Some(items) = previews(root) {
         let targets = Arc::clone(&items.targets);
         editor

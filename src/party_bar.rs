@@ -131,6 +131,16 @@ impl Glance {
         words.join(" · ")
     }
 
+    /// What supplies the HP. A character made by hand has the maximum until a fight or a rest.
+    pub fn hp_source(&self) -> Option<String> {
+        Some(match (&self.hp_from, self.hp_from.words()) {
+            (HpFrom::Fight, Some(fight)) => format!("from {fight}"),
+            (_, Some(source)) => format!("after {source}"),
+            _ if self.by_hand => return None,
+            _ => "from the sheet".into(),
+        })
+    }
+
     pub fn facts(&self) -> Vec<String> {
         let mut hp = vec![format!(
             "HP {}",
@@ -138,11 +148,7 @@ impl Glance {
         )];
         hp.extend(design::hp_word(self.hp, self.max_hp).map(|(_, word, _)| word.to_owned()));
         hp.extend((self.temp > 0).then(|| format!("Temp HP {}", self.temp)));
-        hp.extend(match (&self.hp_from, self.hp_from.words()) {
-            (HpFrom::Fight, Some(fight)) => Some(format!("from {fight}")),
-            (_, Some(source)) => Some(format!("after {source}")),
-            _ => (!self.by_hand).then(|| "from the sheet".into()),
-        });
+        hp.extend(self.hp_source());
         let dc = self.spell_dc.map(|dc| format!(" · Spell save DC {dc}"));
         let conditions: Vec<_> = self.conditions.iter().map(Condition::words).collect();
         vec![
@@ -292,6 +298,11 @@ mod tests {
             ..Glance::default()
         };
         let read = Some(9);
+        let words = |party: &[Glance]| crate::party::Party::default().glance_source(party).word;
+        assert_eq!(
+            words(&[member(read, true, HpFrom::Sheet)]),
+            "From the Party page"
+        );
         let mut party = vec![
             member(None, false, HpFrom::Sheet),
             member(read, true, HpFrom::Sheet),
@@ -304,6 +315,15 @@ mod tests {
         };
         assert_eq!(apart(&mut party), [false, false, true, false]);
         assert_eq!(common_source(&party), HpFrom::Fight);
+        party[2].first_name = "Oren".into();
+        assert_eq!(words(&party), "From the open fight, except Oren");
+        party[2].hp_from = HpFrom::LongRest;
+        party.push(member(read, false, HpFrom::Fight));
+        party.push(member(read, false, HpFrom::Tonight("Ambush".into())));
+        apart(&mut party);
+        assert_eq!(words(&party), "HP sources vary by character");
+        party.truncate(4);
+        party[2].hp_from = HpFrom::Sheet;
         party.push(member(read, false, HpFrom::Sheet));
         assert_eq!(apart(&mut party), [false, false, false, true, false]);
         assert_eq!(common_source(&party), HpFrom::Sheet);

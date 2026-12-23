@@ -133,7 +133,7 @@ impl Line {
         &self.targets
     }
 
-    pub(crate) fn resolved_targets<'a>(
+    pub fn resolved_targets<'a>(
         &'a self,
         index: &'a crate::lookup::ContentIndex,
         from: &'a crate::lookup::NoteFile,
@@ -806,6 +806,7 @@ mod tests {
                 .into(),
             source_text: 0,
             session_front: None,
+            session_links: None,
             properties: None,
         };
         let (body, lines) = indexed_note(&note, &Default::default(), &names);

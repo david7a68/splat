@@ -115,6 +115,7 @@ pub struct SaveBar {
     word: Status,
     unsaved: bool,
     local_draft: bool,
+    steady: bool,
     discard: Option<SharedString>,
     blocked: Option<SharedString>,
     key: bool,
@@ -131,6 +132,7 @@ impl SaveBar {
             word: Status::of(&save.status()),
             unsaved: save.word() == SaveWord::Unsaved,
             local_draft: false,
+            steady: false,
             discard: (save.changed && !save.conflict).then(|| "Discard".into()),
             blocked: save.blocked().map(|why| why.to_owned().into()),
             key: true,
@@ -144,6 +146,8 @@ impl SaveBar {
         key(bool),
         /// `Draft only` under `Unsaved`: the file has none of these words yet.
         local_draft,
+        /// The reason under the buttons has its line from the start, so that it moves no field.
+        steady(bool),
     }
     /// The words of Discard where another save bar can be on screen too.
     pub fn discard_words(mut self, words: &'static str) -> Self {
@@ -190,6 +194,9 @@ impl RenderOnce for SaveBar {
                     "Splat keeps a local draft. Choose Save to update the file.".into(),
                 )))
             });
+        let why = self.blocked.filter(|why| why != NO_CHANGES);
+        let why = why.map(super::secondary_text);
+        let room = self.steady.then(|| Type::Small.line_px());
         super::v_flex()
             .child(
                 super::h_flex()
@@ -202,10 +209,6 @@ impl RenderOnce for SaveBar {
                     .child(div().flex_1())
                     .child(save),
             )
-            .children(
-                self.blocked
-                    .filter(|why| why != NO_CHANGES)
-                    .map(super::secondary_text),
-            )
+            .child(div().min_h(room.unwrap_or_default()).children(why))
     }
 }

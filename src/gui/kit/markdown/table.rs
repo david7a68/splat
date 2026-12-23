@@ -11,9 +11,8 @@ use crate::gui::theme::{
 };
 use gpui::{
     AnyElement, App, Bounds, ContentMask, Display, Div, Element, ElementId, EntityId,
-    FlexDirection, GlobalElementId, InspectorElementId, IntoElement, LayoutId, MouseButton,
-    ParentElement, Pixels, SharedString, Style, Styled, StyledText, TextRun, Window, div, point,
-    prelude::*, px,
+    FlexDirection, GlobalElementId, InspectorElementId, IntoElement, LayoutId, ParentElement,
+    Pixels, SharedString, Style, Styled, StyledText, TextRun, Window, div, point, prelude::*, px,
 };
 use splat_content_ui::note_editor::table::{Cell, Delete, Insert, Table as Grid};
 use std::cell::RefCell;
@@ -38,11 +37,6 @@ pub(crate) struct Editor {
     pub act: Act,
 }
 
-pub(crate) fn menu_id(owner: Owner, cell: Cell) -> ElementId {
-    let Cell { table, row, column } = cell;
-    SharedString::from(format!("table-{owner:?}-{table}-{row}-{column}")).into()
-}
-
 const INSERTIONS: [(Insert, &str, &str); 4] = [
     (Insert::Above, "up", "Insert row above"),
     (Insert::Below, "down", "Insert row below"),
@@ -61,7 +55,6 @@ pub(crate) fn cell_menu(
     editor: &Editor,
     rectangular: bool,
     columns: usize,
-    separate: bool,
 ) -> menu::LayerMenu {
     let item = |label: &'static str, action: fn(Insert, Delete) -> Action, how, delete| {
         let act = editor.act.clone();
@@ -72,7 +65,7 @@ pub(crate) fn cell_menu(
         let item = item(label, |how, _| Action::Insert(how), how, Delete::Row)
             .key(kit::Chord::CtrlAlt(key).words())
             .blocked(how.blocked(cell, rectangular));
-        layer = layer.item(match separate && how == Insert::Above {
+        layer = layer.item(match how == Insert::Above {
             true => item.rule_before().heading_before("Table"),
             false => item,
         });
@@ -326,11 +319,6 @@ pub(super) fn draw(
             && let Some(bytes) = grid.words(grid.cell(row, position))
         {
             let cell = grid.cell(row, position);
-            let id = menu_id(editor.owner, cell);
-            let popup = menu::is_open(&id, window, cx).then(|| {
-                let layer = menu::LayerMenu::new(id.clone());
-                cell_menu(layer, cell, editor, rectangular, grid.columns(), false)
-            });
             let ruled = position > 0 && !(position == 1 && laid.scrolls);
             let rule = div().absolute().top_0().bottom_0().left(-TABLE_GAP / 2.0);
             let root = flex_row()
@@ -343,11 +331,6 @@ pub(super) fn draw(
                 .items_center()
                 .ty(role(row))
                 .text_color(c.text)
-                .on_mouse_down(MouseButton::Right, move |_, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    menu::open_popup(id.clone(), window, cx);
-                })
                 .when(ruled, |root| {
                     root.child(rule.w(HAIRLINE_WIDTH).bg(c.hairline))
                 });
@@ -387,8 +370,7 @@ pub(super) fn draw(
                 .when(position == 0, |root| root.child(insert(Insert::Below)))
                 .when(row == 0 && rectangular, |root| {
                     root.child(insert(Insert::Right))
-                })
-                .children(popup.map(|popup| div().absolute().bottom_0().w_full().child(popup)));
+                });
         }
         let index = row * table.columns + position;
         let skip = spelling.then(|| map.skip_spelling.clone());

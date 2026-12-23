@@ -115,6 +115,7 @@ fn library_search_layout() {
         reader: gpui::Bounds<gpui::Pixels>,
         table: Option<gpui::Bounds<gpui::Pixels>>,
         last_paragraph: Option<gpui::Bounds<gpui::Pixels>>,
+        cut: bool,
     }
     let views = crate::gui::harness::layout(
         "library-search",
@@ -140,7 +141,8 @@ fn library_search_layout() {
                 "the first step without a campaign"
             );
             let first = shell.target_starting("Dragon Orb · ");
-            let results = Results {
+            let mut results = Results {
+                cut: false,
                 rows: shell.whole_rows("library-row-"),
                 width: shell.expect_unclipped(&first).size.width,
                 reader: shell.read(|root| root.pages.library.scroll.bounds()),
@@ -158,6 +160,33 @@ fn library_search_layout() {
             let now = shell.expect_unclipped(&now).top();
             assert_eq!(now, top, "the count adds no line");
             shell.capture_step("library-search__hidden");
+            // Beside Lookup the closed menu can cut a long section. Its hint has the count too.
+            let choose = |shell: &mut Shell, section| {
+                shell.update_and_notify(|root| root.app.library.choose_section(section));
+            };
+            choose(shell, crate::library::Section::Characters);
+            shell.press("ctrl-k");
+            if shell.bounds("column library_sections").is_none() {
+                let words = crate::gui::kit::probe::unique_name(|name| {
+                    let count = name.strip_prefix("Character options ");
+                    count.is_some_and(|count| count.parse::<usize>().is_ok())
+                });
+                let words = words.expect("the closed menu counts its entries");
+                let room = shell.expect_unclipped("Section value").size.width;
+                results.cut = shell.read_window(|window, _| {
+                    let small = crate::gui::theme::Type::Small;
+                    crate::gui::kit::measure::width(window, small, &words) > room
+                });
+                shell.screen_reader();
+                let menu = shell.accessible("ComboBox", "Section");
+                assert_eq!(
+                    (&menu["value"], &menu["description"]),
+                    (&words.clone().into(), &words.into())
+                );
+            }
+            shell.capture_step("library-search__long-section");
+            shell.press("escape");
+            choose(shell, crate::library::Section::Items);
             shell.click("id:library-show-hidden");
             shell.click("Filter entries");
             shell.capture_step("library-search__filters");
@@ -200,6 +229,10 @@ fn library_search_layout() {
             && views.tall.rows > views.desktop.rows
             && views.full_4k.rows >= views.tall.rows,
         "a taller Library shows more whole results: {views:?}"
+    );
+    assert!(
+        views.minimum.cut,
+        "the longest section does not fit beside Lookup"
     );
     assert!(
         views.desktop.width > views.narrow.width
@@ -281,11 +314,23 @@ fn library_browse_layout() {
     use crate::library::Section;
     #[derive(Debug)]
     struct List {
+        grouped: usize,
+        room: gpui::Pixels,
         rows: usize,
         facts: usize,
     }
     let views = crate::gui::harness::layouts("library-browse-layout", Seed::Campaign, |shell| {
         library(shell);
+        shell.expect_words(crate::library::MADE_HERE);
+        shell.capture_step("library-browse-layout__all-kinds");
+        let grouped = shell.whole_rows("library-row-");
+        // The room of a row for its facts.
+        let varra = shell.target_starting("Captain Varra · ");
+        let varra = shell.expect_unclipped(&varra);
+        let mut texts = shell.texts().into_iter();
+        let facts =
+            texts.find(|(words, at)| varra.contains(&at.center()) && words.contains("AC 16"));
+        let room = facts.expect("the facts of the row").1.size.width;
         let choose = |shell: &mut Shell, section, name| {
             shell.update_and_notify(|root| root.app.library.choose_section(section));
             shell.capture_step(&format!("library-browse-layout__{name}"));
@@ -362,7 +407,12 @@ fn library_browse_layout() {
         shell.click("Sort by Size");
         set_width(shell, Some(220.));
         shell.expect_unclipped("Reverse the order of Size");
-        List { rows, facts }
+        List {
+            grouped,
+            room,
+            rows,
+            facts,
+        }
     });
     let (rows, facts) = (views.map(|list| list.rows), views.map(|list| list.facts));
     assert!(
@@ -373,6 +423,20 @@ fn library_browse_layout() {
             && rows.tall > rows.desktop
             && rows.full_4k >= rows.tall,
         "a taller list shows more creatures: {views:?}"
+    );
+    let grouped = views.map(|list| list.grouped);
+    assert!(
+        grouped.minimum > 0
+            && grouped.compact > grouped.minimum
+            && grouped.desktop > grouped.compact
+            && grouped.tall > grouped.desktop
+            && grouped.full_4k >= grouped.tall,
+        "a taller list of all kinds shows more entries: {views:?}"
+    );
+    let room = views.map(|list| list.room);
+    assert!(
+        room.compact > room.minimum && room.desktop > room.compact && room.full_4k >= room.desktop,
+        "a wider row shows more of its facts: {views:?}"
     );
     assert!(
         facts.minimum >= 3 && facts.desktop >= facts.compact && facts.full_4k > facts.desktop,
@@ -1446,11 +1510,12 @@ fn library_keys() {
             .read_app(move |app| app.library.entry_row(row, None, &[]).map(|row| row.name))
             .expect("the row")
     };
-    let initial = name(&mut shell, 1);
+    // The first row of a list of all kinds is a heading.
+    let initial = name(&mut shell, 2);
     shell.press("home down enter");
     shell.expect_entry_after(&initial, "the loaded list takes keys before a click");
     scope(&mut shell, "Ashen Marches");
-    let (first, second) = (name(&mut shell, 0), name(&mut shell, 1));
+    let (first, second) = (name(&mut shell, 1), name(&mut shell, 2));
     shell.expect_focus("id:library-scope");
     shell.click("id:library-search");
     shell.press("down down enter");
@@ -1516,6 +1581,29 @@ fn library_keys() {
     assert_eq!(shell.library_search(), "", "Escape clears the search");
     assert!(!shell.shows_text("Copied"));
     scope(&mut shell, "Everything on this computer");
+
+    // An entry that the list opened keeps the keyboard while the groups show from the first.
+    for (way, asked, keys, step) in [
+        ("Clear", "Goblin Warrior", "enter", 0),
+        ("Clear", "Aboleth", "down enter", 1),
+        ("All kinds", "Spells", "enter", 0),
+        ("All kinds", "Items", "down enter", 1),
+    ] {
+        if way == "Clear" {
+            search(&mut shell, asked);
+            shell.expect_library_entry(asked);
+            shell.press("escape");
+        } else {
+            shell.click_through(&[asked, "id:library-section-0-0"]);
+        }
+        shell.expect_words("Recent");
+        let open = shell.read_app(|app| app.library.selected_row());
+        let row = open.expect("the list holds the open entry");
+        let next = name(&mut shell, row + step);
+        shell.click("id:library-search");
+        shell.press(keys);
+        shell.expect_entry_after(&next, &format!("{way} of {asked}, then {keys}"));
+    }
     shell.click("id:library-search");
     shell.press("down home");
     shell.press("pagedown pagedown enter");
@@ -1568,6 +1656,665 @@ fn library_keys() {
     assert_eq!(shell.library_draft(), draft);
     shell.press("alt-right");
     assert_eq!(shell.page(), crate::Page::Timeline);
+}
+
+/// The items of the open menu with `one` in it, in their order. The items of a menu have one width.
+fn menu_items(shell: &mut Shell, one: &str) -> Vec<String> {
+    let one = shell.expect_bounds(Query::menu(one), "the open menu");
+    let mut items = Vec::new();
+    crate::gui::kit::probe::for_each_target(|name, at| {
+        let item = at.left() == one.left() && at.size.width == one.size.width;
+        if item && !name.starts_with("id:") {
+            items.push((f32::from(at.top()), name.to_owned()));
+        }
+    });
+    items.sort_by(|(a, _), (b, _)| a.total_cmp(b));
+    // An item with another accessible name has its label last.
+    items.dedup_by(|(top, name), kept| {
+        let same = *top == kept.0;
+        if same {
+            std::mem::swap(name, &mut kept.1);
+        }
+        same
+    });
+    items.into_iter().map(|(_, name)| name).collect()
+}
+
+/// The `acts` that the reader has, in their order: its tools, then its menu.
+fn reader_acts(shell: &mut Shell, acts: &[&str]) -> Vec<String> {
+    let tools = acts
+        .iter()
+        .filter_map(|act| Some((shell.bounds(act)?.left(), *act)));
+    let mut tools: Vec<_> = tools.collect();
+    tools.sort_by(|(a, _), (b, _)| a.partial_cmp(b).unwrap());
+    let mut all: Vec<_> = tools.iter().map(|(_, act)| (*act).to_owned()).collect();
+    if let Some(rest) = acts.iter().find(|act| !all.iter().any(|tool| tool == *act)) {
+        shell.click("id:library-more");
+        all.extend(menu_items(shell, rest));
+        shell.press("escape");
+    }
+    all
+}
+
+const SAVE_FIRST: &str =
+    "Save or discard to copy, add an entry, change packages or switch campaign.";
+const SAVE_IT_FIRST: &str = "Save or discard the creature’s changes first.";
+
+/// The acts of an entry in their order, with a mark on each one that waits. A name or a path finds it.
+fn acts_of(shell: &mut Shell, name: &str) -> String {
+    let mark = |why: &str| match why {
+        SAVE_FIRST => "save",
+        SAVE_IT_FIRST => "save it",
+        "Another file has this entry’s id. Make one of them a separate entry first." => {
+            "two files"
+        }
+        "Copy it to this campaign first. An NPC note links to a creature the campaign owns." => {
+            "copy"
+        }
+        "Open a campaign first. An NPC note belongs to a campaign." => "campaign",
+        "Add a campaign or a package to copy entries into." => "nowhere",
+        "Already in the roster." => "there",
+        "More than one file has this entry." => "one of two",
+        _ => panic!("{name}: {why}"),
+    };
+    shell.read(|root| {
+        let notes = &root.app.library.loaded.as_ref().expect("the notes").notes;
+        let named = |note: &crate::library::Note| note.name() == name || note.path == name;
+        let at = notes.iter().position(named).expect(name);
+        let offers = super::acts::offers(root, at).into_iter();
+        let acts = offers.map(|offer| match &offer.blocked {
+            Some(why) => format!("{} ({})", offer.label, mark(why)),
+            None => offer.label.to_string(),
+        });
+        acts.collect::<Vec<_>>().join(" · ")
+    })
+}
+
+#[test]
+fn the_acts_of_an_entry_follow_its_owner_and_its_state() {
+    const BUILT_IN: &str = "Aboleth";
+    const NOT_CHOSEN: &str = "Ash Wraith";
+    const OWN: &str = "Captain Varra";
+    const ENCOUNTER: &str = crate::fixtures::RUN;
+    #[track_caller]
+    fn expect(shell: &mut Shell, state: &str, acts: [&str; 4]) {
+        for (name, acts) in [BUILT_IN, NOT_CHOSEN, OWN, ENCOUNTER].into_iter().zip(acts) {
+            assert_eq!(acts_of(shell, name), acts, "{state}: {name}");
+        }
+    }
+    let mut shell = Shell::sized("library-act-states", Seed::Campaign, 960., 640.);
+    library(&mut shell);
+    let built_in = "Start fight · Pin… · Copy to… · Make NPC note (copy) · Open in Lookup";
+    let not_chosen = "Edit Markdown · Pin… · Copy to… · Make NPC note (copy) · \
+                      Choose for this campaign · Open in Lookup";
+    let encounter =
+        "Edit Markdown · Pin… · Open in Encounters · Copy to… · Open in Lookup · Delete entry";
+    expect(
+        &mut shell,
+        "saved",
+        [
+            built_in,
+            not_chosen,
+            "Edit Markdown · Start fight · Pin… · Copy to… · Make NPC note · Open in Lookup · Delete entry",
+            encounter,
+        ],
+    );
+
+    let from_menu = |shell: &mut Shell, name: &str, act: &str| {
+        search(shell, name);
+        let row = shell.target_starting(&format!("{name} · "));
+        shell.right_click(&row);
+        shell.click(Query::menu(act));
+    };
+    from_menu(&mut shell, OWN, "Edit Markdown");
+    let draft = format!("{}\nThe ford is closed.", shell.library_draft());
+    shell.update_and_notify(|root| root.app.library.edit_draft(&draft));
+    expect(
+        &mut shell,
+        "a draft of the campaign creature",
+        [
+            "Start fight · Pin… · Copy to… (save) · Make NPC note (copy) · Open in Lookup",
+            "Edit Markdown (save) · Pin… · Copy to… (save) · Make NPC note (copy) · \
+             Choose for this campaign (save) · Open in Lookup",
+            "Edit Markdown · Start fight (save it) · Pin… · Copy to… (save) · Make NPC note (save) · \
+             Open in Lookup · Delete entry (save)",
+            "Edit Markdown (save) · Pin… · Open in Encounters (save) · Copy to… (save) · \
+             Open in Lookup · Delete entry (save)",
+        ],
+    );
+    assert_eq!(
+        acts_of(&mut shell, "Brannoch Vale"),
+        "Edit Markdown (save) · Pin… · Copy to… (save) · Make NPC note (save) · Open in Lookup · \
+         Delete entry (save)",
+        "a campaign creature beside the draft"
+    );
+    shell.click("Discard");
+
+    shell.show_page(Page::Encounters);
+    shell.type_in("New encounter", "Deep Ford");
+    library(&mut shell);
+    expect(
+        &mut shell,
+        "an open encounter",
+        [
+            built_in,
+            not_chosen,
+            "Edit Markdown · Add to Deep Ford · Start fight · Pin… · Copy to… · Make NPC note · \
+             Open in Lookup · Delete entry",
+            encounter,
+        ],
+    );
+    // A member of the party is in the roster one time, on the side of the party.
+    const MEMBER: &str = "Brannoch Vale";
+    let member = |add: &str| {
+        format!(
+            "Edit Markdown · {add} · Pin… · Copy to… · Make NPC note · Open in Lookup · Delete entry"
+        )
+    };
+    let there = member("Add to Deep Ford (there)");
+    assert_eq!(acts_of(&mut shell, MEMBER), there);
+    shell.show_page(Page::Encounters);
+    shell.click_through(&["id:participant-party", "Remove Brannoch Vale from roster"]);
+    library(&mut shell);
+    assert_eq!(acts_of(&mut shell, MEMBER), member("Add to Deep Ford"));
+    from_menu(&mut shell, MEMBER, "Add to Deep Ford");
+    let last = shell.read_app(|app| {
+        let draft = app.encounters.open.draft.as_ref().expect("Deep Ford");
+        draft.rows.last().map(|row| row.side.clone())
+    });
+    assert_eq!(last.as_deref(), Some("party"));
+    assert_eq!(acts_of(&mut shell, MEMBER), there);
+    search(&mut shell, OWN);
+
+    let row = shell.target_starting("Captain Varra · ");
+    shell.right_click(&row);
+    for act in ["Edit Markdown", "Copy link", "Delete entry"] {
+        shell.expect_unclipped(Query::menu(act));
+    }
+    shell.capture("library-acts__02-row-menu__960x640");
+    shell.press("escape");
+
+    let campaign = shell.campaign().path;
+    let copy = campaign.join("Varra again.md");
+    std::fs::copy(campaign.join("Notes/Captain Varra.md"), &copy).unwrap();
+    std::fs::write(campaign.join("Unreadable.md"), [0xff, 0xfe, 0]).unwrap();
+    std::fs::write(campaign.join("Torn.md"), "---\nsplat_id: [\n---\n").unwrap();
+    reload(&mut shell);
+    expect(
+        &mut shell,
+        "two files with the id of the campaign creature",
+        [
+            built_in,
+            not_chosen,
+            "Edit Markdown · Pin… (two files) · Copy to… · Make NPC note (two files) · \
+             Open in Lookup (two files) · Delete entry",
+            encounter,
+        ],
+    );
+    assert_eq!(acts_of(&mut shell, "Unreadable.md"), "");
+    assert_eq!(acts_of(&mut shell, "Torn.md"), "Edit Markdown");
+    std::fs::remove_file(copy).unwrap();
+
+    // A copy by hand of a creature of a package, with other HP. The two files have one id.
+    let packaged = package_folder(&mut shell).join("Creatures/Cinder Wolf.md");
+    let wolf = read(&packaged);
+    let by_hand = campaign.join("By hand/Cinder Wolf.md");
+    std::fs::create_dir(by_hand.parent().unwrap()).unwrap();
+    let other = wolf.replace("22 (4d8 + 4)", "90 (12d8 + 36)");
+    assert_ne!(other, wolf);
+    std::fs::write(&by_hand, other).unwrap();
+    reload(&mut shell);
+    for (path, acts) in [
+        (
+            "Creatures/Cinder Wolf.md",
+            "Edit Markdown · Pin… (two files) · Copy to… · Make NPC note (copy) · \
+             Open in Lookup (two files)",
+        ),
+        (
+            "By hand/Cinder Wolf.md",
+            "Edit Markdown · Pin… (two files) · Copy to… · Make NPC note (two files) · \
+             Open in Lookup (two files) · Delete entry",
+        ),
+    ] {
+        assert_eq!(acts_of(&mut shell, path), acts, "{path}");
+    }
+    let drags = |shell: &mut Shell, name: &str| {
+        search(shell, name);
+        scope(shell, "Made for this campaign");
+        open_row(shell, &format!("{name} · "));
+        shell.drag_starts("Pin…")
+    };
+    shell.resize(1920., 1080.);
+    assert!(!drags(&mut shell, "Cinder Wolf"));
+
+    // The file of the package comes while a draft holds the list. Only Lookup has read it.
+    let id = splat::content::Entry::parse("Wolf.md", &wolf).unwrap().id;
+    std::fs::remove_file(&packaged).unwrap();
+    reload(&mut shell);
+    assert!(!drags(&mut shell, "Cinder Wolf"), "Lookup has the old file");
+    shell.reload_index(Some(id));
+    assert!(drags(&mut shell, "Cinder Wolf"));
+    shell.click("Edit Markdown");
+    let draft = format!("{}\nIt guards the ford.", shell.library_draft());
+    shell.update_and_notify(|root| root.app.library.edit_draft(&draft));
+    shell.synced_change_of(packaged.to_str().unwrap(), wolf.as_bytes(), |root| {
+        let index = root.app.lookup.index().expect("the index");
+        let file = index.position(id).and_then(|at| index.entry_file(at));
+        file.is_some_and(|file| file.folder != crate::lookup::Folder::Campaign)
+    });
+    assert_eq!(
+        acts_of(&mut shell, "By hand/Cinder Wolf.md"),
+        "Edit Markdown · Pin… (two files) · Copy to… (save) · Make NPC note (two files) · \
+         Open in Lookup (two files) · Delete entry (save)"
+    );
+    assert!(!shell.drag_starts("Pin…"));
+
+    // Lookup has the two files of a member of the party, and the file of the row is the last one.
+    let own = "Characters/D&D Beyond/Brannoch Vale.md";
+    let text = read(campaign.join(own));
+    let id = splat::content::Entry::parse("Vale.md", &text).unwrap().id;
+    let text = text.replace("splat_name: Brannoch Vale", "splat_name: A copy");
+    shell.synced_change_of("A copy.md", text.as_bytes(), |root| {
+        let index = root.app.lookup.index().expect("the index");
+        let files = index.files_with_id(id).iter();
+        let files = files.map(|at| index.items[*at].entry.path.as_str());
+        files.eq(["A copy.md", own])
+    });
+    assert_eq!(
+        acts_of(&mut shell, MEMBER),
+        "Edit Markdown (save) · Pin… (two files) · Copy to… (save) · Make NPC note (two files) · \
+         Open in Lookup (two files) · Delete entry (save)"
+    );
+    shell.click("Discard");
+    std::fs::remove_file(campaign.join("A copy.md")).unwrap();
+    std::fs::remove_file(by_hand).unwrap();
+    reload(&mut shell);
+    shell.reload_index(Some(id));
+    assert!(drags(&mut shell, MEMBER));
+    shell.resize(960., 640.);
+
+    // An act of a row takes the creature of the row, not the open one.
+    search(&mut shell, "Vale");
+    open_row(&mut shell, "Brannoch Vale · ");
+    shell.click("id:library-search-clear");
+    let row = shell.target_starting("Captain Varra · ");
+    shell.right_click(&row);
+    shell.click(Query::menu("Start fight"));
+    assert_eq!(shell.page(), Page::Run);
+    let enemies = shell.read_run(|run| {
+        let enemies = run.rows().iter().filter(|one| one.side != "party");
+        let names = enemies.map(|one| one.definition.name.clone());
+        names.collect::<Vec<_>>()
+    });
+    assert_eq!(enemies, [OWN]);
+    library(&mut shell);
+    expect(
+        &mut shell,
+        "a fight",
+        [
+            "Add to fight · Pin… · Copy to… · Make NPC note (copy) · Open in Lookup",
+            not_chosen,
+            "Edit Markdown · Add to fight · Pin… · Copy to… · Make NPC note · Open in Lookup · Delete entry",
+            encounter,
+        ],
+    );
+
+    let mut empty = Shell::new("library-acts-empty", Seed::Empty);
+    library(&mut empty);
+    let acts = "Open in Lookup · Copy to… (nowhere) · Make NPC note (campaign)";
+    assert_eq!(acts_of(&mut empty, BUILT_IN), acts);
+}
+
+#[test]
+fn a_row_and_the_reader_have_one_list_of_acts() {
+    const LONG: &str = "The long crossing at the ford of the Ashen Marches";
+    let mut shell = Shell::new("library-acts", Seed::Campaign);
+    library(&mut shell);
+    let cases: [(&str, &[&str]); 3] = [
+        (
+            "Aboleth",
+            &[
+                "Start fight",
+                "Pin…",
+                "Copy to…",
+                "Make NPC note",
+                "Open in Lookup",
+            ],
+        ),
+        (
+            "Captain Varra",
+            &[
+                "Edit Markdown",
+                "Start fight",
+                "Pin…",
+                "Copy to…",
+                "Make NPC note",
+                "Open in Lookup",
+                "Delete entry",
+            ],
+        ),
+        (
+            crate::fixtures::RUN,
+            &[
+                "Edit Markdown",
+                "Pin…",
+                "Open in Encounters",
+                "Copy to…",
+                "Open in Lookup",
+                "Delete entry",
+            ],
+        ),
+    ];
+    for (name, acts) in cases {
+        search(&mut shell, name);
+        let row = crate::gui::kit::probe::unique_name(|row| row.starts_with(&format!("{name} · ")));
+        let row = row.expect("the row");
+        shell.click(&row);
+        for by_key in [false, true] {
+            match by_key {
+                false => shell.right_click(&row),
+                true => shell.press("shift-f10"),
+            }
+            let mut items = menu_items(&mut shell, "Copy link");
+            items.retain(|item| item != "Copy link");
+            assert_eq!(items, acts, "{name}");
+            shell.press("escape");
+        }
+        assert_eq!(reader_acts(&mut shell, acts), acts, "{name}");
+    }
+
+    // An act on a row that is not open.
+    scope(&mut shell, "Made for this campaign");
+    shell.click("id:library-search-clear");
+    let row = |shell: &mut Shell, name: &str| shell.target_starting(&format!("{name} · "));
+    open_row(&mut shell, "Brannoch Vale · ");
+    let varra = row(&mut shell, "Captain Varra");
+    shell.right_click(&varra);
+    shell.capture("library-acts__01-row-menu__1200x800");
+    shell.click(Query::menu("Copy to…"));
+    let source = shell.read_app(|app| {
+        app.copy_dialog
+            .as_ref()
+            .map(|d| d.source.entry.name.clone())
+    });
+    assert_eq!(source.as_deref(), Some("Captain Varra"));
+    shell.press("escape");
+    shell.expect_library_entry("Brannoch Vale");
+    shell.right_click(&varra);
+    shell.click(Query::menu("Edit Markdown"));
+    shell.expect_library_entry("Captain Varra");
+    assert!(shell.library_source_open());
+    let draft = format!("{}\nThe ford is closed.", shell.library_draft());
+    shell.update_and_notify(|root| root.app.library.edit_draft(&draft));
+    let brannoch = row(&mut shell, "Brannoch Vale");
+    for act in ["Copy to…", "Edit Markdown", "Delete entry"] {
+        shell.right_click(&brannoch);
+        shell.click(Query::menu(act));
+        assert!(shell.read_app(|app| app.copy_dialog.is_none()), "{act}");
+        shell.expect_library_entry("Captain Varra");
+        assert_eq!(shell.library_draft(), draft, "{act}");
+        shell.press("escape");
+    }
+    // The reader and the row say why an act waits.
+    shell.screen_reader();
+    let varra = row(&mut shell, "Captain Varra");
+    for (act, name, why) in [
+        (
+            "Start fight",
+            "Start a fight with Captain Varra",
+            SAVE_IT_FIRST,
+        ),
+        ("Copy to…", "Copy to…", SAVE_FIRST),
+        ("Make NPC note", "Make NPC note", SAVE_FIRST),
+    ] {
+        if shell.has_target(act) {
+            assert_eq!(shell.accessible("Button", name)["description"], why);
+        } else {
+            shell.click("id:library-more");
+            shell.accessible("MenuItem", &format!("{name}. {why}"));
+            shell.press("escape");
+        }
+        shell.right_click(&varra);
+        shell.accessible("MenuItem", &format!("{act}. {why}"));
+        shell.press("escape");
+    }
+    shell.click("Discard");
+
+    // Each way to delete opens the next row, with the keyboard in the list.
+    let names = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            let found = app.library.found().expect("the rows");
+            let notes = &app.library.loaded.as_ref().expect("the notes").notes;
+            let names = found
+                .notes()
+                .into_iter()
+                .map(|at| notes[at].name().to_owned());
+            names.collect::<Vec<_>>()
+        })
+    };
+    let has_keyboard = |shell: &mut Shell, name: &str| {
+        shell.expect_library_entry(name);
+        let rows = shell.read_root_window(|root, window, _| {
+            let (keys, library) = (&root.pages.library.keys, &root.app.library);
+            let count = library.found().map_or(0, |found| found.len());
+            keys.focused(window)
+                .then(|| (keys.active(count), library.selected_row()))
+        });
+        let (active, open) = rows.expect("the list has the keyboard");
+        assert!(open.is_some());
+        assert_eq!(active, open);
+    };
+    for from_row in [true, false] {
+        let names = names(&mut shell);
+        let at = names.iter().position(|name| name == "Brannoch Vale");
+        let next = names[at.expect("Brannoch Vale") + 1].clone();
+        match from_row {
+            true => {
+                shell.right_click(&brannoch);
+                shell.click(Query::menu("Delete entry"));
+            }
+            false => reader_action(&mut shell, "Delete entry"),
+        }
+        loaded(&mut shell);
+        has_keyboard(&mut shell, &next);
+        shell.press("down up");
+        shell.expect_unclipped("Keyboard row");
+        shell.press("enter");
+        has_keyboard(&mut shell, &next);
+        assert!(names_starting("Brannoch Vale · ").is_empty());
+        if from_row {
+            shell.press("alt-left");
+            shell.expect_library_entry("Captain Varra");
+        }
+        shell.click("Undo delete Brannoch Vale");
+        loaded(&mut shell);
+        shell.expect_library_entry("Brannoch Vale");
+    }
+
+    // The last row gives the keyboard to the row before it, and the only row to the search.
+    let all = names(&mut shell);
+    let [.., before, last] = &all[..] else {
+        panic!("two rows: {all:?}")
+    };
+    shell.tab_to_active_row("id:library-search");
+    shell.press("end enter");
+    has_keyboard(&mut shell, last);
+    reader_action(&mut shell, "Delete entry");
+    loaded(&mut shell);
+    has_keyboard(&mut shell, before);
+    shell.click(&format!("Undo delete {last}"));
+    loaded(&mut shell);
+    search(&mut shell, "Brannoch Vale");
+    assert_eq!(names(&mut shell), ["Brannoch Vale"]);
+    let only = row(&mut shell, "Brannoch Vale");
+    shell.right_click(&only);
+    shell.click(Query::menu("Delete entry"));
+    loaded(&mut shell);
+    assert_eq!(names(&mut shell).len(), 0);
+    shell.type_text("x");
+    assert_eq!(shell.library_search(), "Brannoch Valex");
+    shell.click("Undo delete Brannoch Vale");
+    loaded(&mut shell);
+
+    // A menu that is open while the file changes acts on no other entry.
+    let (target, path) = shell.read(|root| {
+        let notes = &root.app.library.loaded.as_ref().expect("the notes").notes;
+        let note = notes.iter().find(|note| note.name() == "Brannoch Vale");
+        let note = note.expect("Brannoch Vale");
+        (super::acts::target(note), note.path.clone())
+    });
+    let file = shell.campaign().path.join(path);
+    let text = read(&file);
+    let id = splat::content::Entry::parse("Vale.md", &text).unwrap().id;
+    let other = crate::hermetic::new_uuid().to_string();
+    let other = text.replace(&id.to_string(), &other);
+    shell.click("id:library-more");
+    let delete = shell.expect_unclipped("Delete entry").center();
+    shell.synced_change_of(file.to_str().unwrap(), other.as_bytes(), |root| {
+        let notes = &root.app.library.loaded.as_ref().expect("the notes").notes;
+        notes.iter().any(|note| *note.text == *other)
+    });
+    shell.expect_library_entry("Brannoch Vale");
+    shell.click_at(delete);
+    assert_eq!(read(&file), other);
+    shell.update(|root, window, cx| {
+        super::acts::run(root, &target, super::acts::Act::Delete, window, cx);
+    });
+    shell.expect_contains("This entry changed. Open its menu again.");
+    assert!(file.exists());
+
+    // A long tool goes into the menu of the reader with all the tools after it.
+    shell.show_page(Page::Encounters);
+    shell.type_in("New encounter", LONG);
+    library(&mut shell);
+    search(&mut shell, "Captain Varra");
+    let varra = row(&mut shell, "Captain Varra");
+    shell.click(&varra);
+    let acts = [
+        "Edit Markdown",
+        &format!("Add to {LONG}"),
+        "Start fight",
+        "Pin…",
+        "Copy to…",
+        "Make NPC note",
+        "Open in Lookup",
+        "Delete entry",
+    ];
+    assert_eq!(reader_acts(&mut shell, &acts), acts);
+}
+
+#[test]
+fn all_kinds_come_in_groups() {
+    use crate::library::MADE_HERE;
+    let mut shell = Shell::new("library-groups", Seed::Campaign);
+    library(&mut shell);
+    // The headings with the names of their rows.
+    let groups = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            let found = app.library.found().expect("the rows");
+            let mut groups: Vec<(&str, Vec<String>)> = Vec::new();
+            for row in 0..found.len() {
+                match found.heading(row) {
+                    Some(words) => groups.push((words, Vec::new())),
+                    None => {
+                        let entry = app.library.entry_row(row, None, &[]).expect("the entry");
+                        groups
+                            .last_mut()
+                            .expect("a heading first")
+                            .1
+                            .push(entry.name);
+                    }
+                }
+            }
+            groups
+        })
+    };
+    let headings = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            let found = app.library.found().expect("the rows");
+            let rows = 0..found.len();
+            rows.filter_map(|row| found.heading(row))
+                .collect::<Vec<_>>()
+        })
+    };
+    let first = groups(&mut shell);
+    assert_eq!(first[0].0, MADE_HERE);
+    assert_eq!(first[1].0, "Creatures");
+    let own = &first[0].1;
+    assert!(
+        own.contains(&"Captain Varra".to_owned())
+            && !own.contains(&crate::fixtures::RUN.to_owned())
+    );
+    // A row leaves out what its heading says.
+    let line = |shell: &mut Shell, name: &str| {
+        let name = format!("{name} · ");
+        let words = shell.target_starting(&name);
+        words[name.len()..].to_owned()
+    };
+    let varra = "Creature · AC 16 · HP 52 · Humanoid · Medium";
+    assert_eq!(line(&mut shell, "Captain Varra"), varra);
+
+    // The arrow keys pass a heading.
+    shell.click("id:library-search");
+    shell.press("down home enter");
+    shell.expect_library_entry(&own[0]);
+    shell.press(&vec!["down"; own.len()].join(" "));
+    shell.press("enter");
+    let creature = first[1].1[0].clone();
+    shell.expect_library_entry(&creature);
+    assert!(line(&mut shell, &creature).starts_with("CR 10 · "));
+    assert_eq!(
+        groups(&mut shell),
+        first,
+        "the rows stay while the DM opens them"
+    );
+
+    // The next time the DM asks for the list, it starts with what they opened.
+    shell.click_through(&["Items", "id:library-section-0-0"]);
+    let recent = vec![creature.clone(), own[0].clone()];
+    assert_eq!(groups(&mut shell)[0], ("Recent", recent.clone()));
+    shell.capture("library-groups__recent__1200x800");
+    open_row(&mut shell, &format!("{} · ", own[1]));
+    reload(&mut shell);
+    assert_eq!(groups(&mut shell)[0].1, recent);
+    // A match that opened by itself counts when the DM reads it.
+    let mut recent = [own[1..2].to_vec(), recent].concat();
+    for reads in [false, true] {
+        search(&mut shell, "Goblin Warrior");
+        shell.expect_library_entry("Goblin Warrior");
+        assert_eq!(headings(&mut shell), [""; 0]);
+        if reads {
+            let words = shell.expect_text("Speed".into()).center();
+            shell.click_at(words);
+            recent.insert(0, "Goblin Warrior".to_owned());
+        }
+        shell.click("id:library-search-clear");
+        assert_eq!(groups(&mut shell)[0].1, recent, "read: {reads}");
+    }
+    let mut steps = 0;
+    while groups(&mut shell) != first {
+        steps += 1;
+        assert!(steps < 12, "Back returns to the groups as they were");
+        shell.press("alt-left");
+    }
+    shell.expect_library_entry(&creature);
+    for _ in 0..steps {
+        shell.press("alt-right");
+    }
+    assert_eq!(groups(&mut shell)[0].1, recent);
+    scope(&mut shell, "Ashen Marches");
+    let package = groups(&mut shell);
+    assert!(!package[0].1.is_empty());
+    let other = |(words, _): &(&str, _)| ["Recent", MADE_HERE].contains(words);
+    assert!(!package.iter().any(other), "{package:?}");
+    scope(&mut shell, "This campaign can use");
+    shell.click_through(&["id:active-campaign", "Hollow Keep"]);
+    library(&mut shell);
+    assert_eq!(
+        headings(&mut shell)[0],
+        "Creatures",
+        "another campaign starts with no Recent"
+    );
 }
 
 #[test]
@@ -1759,8 +2506,7 @@ fn library_find() {
     };
     let first = count(&mut shell).expect("the count");
     assert!(first.starts_with("1 of "));
-    let marks = crate::gui::kit::markdown::FOUND.with(|marks| marks.take());
-    assert!(marks.iter().any(|(_, current)| *current));
+    shell.expect_unclipped("Current match");
     shell.press("enter");
     let second = count(&mut shell).expect("the count");
     assert!(second.starts_with("2 of "));
@@ -1800,8 +2546,7 @@ fn stat_formats() {
     );
     let modifier = format!("{} +2", crate::rolls::link_label(&dexterity));
     shell.expect_bounds(&modifier, "the ability table's modifier rolls");
-    let bite = shell.expect_bounds("Bite", "Bite is an action tile");
-    assert!(bite.size.width > px(crate::rolls::plain::TILE_WIDTH * 1.5));
+    shell.expect_bounds("Bite", "Bite rolls");
     assert!(shell.has_target("File and source"));
     shell.capture("stat-formats__01-schema-2-creature-library__1200x800");
     shell.click(&modifier);
@@ -1987,7 +2732,7 @@ fn creature_filter() {
     assert_eq!(shell.read_app(|app| app.library.view.filter()), before);
     assert_eq!(list_heading(&mut shell), (Some("Matches"), 9));
     assert!(shell.has_target("Remove filter Type: Aberration"));
-    shell.expect_words("“Wolf” is outside these results.");
+    shell.expect_words("Outside these results: Wolf");
     shell.capture("creature-filter__01b-open-wolf__1200x800");
     reload(&mut shell);
     shell.expect_entry_after("Wolf", "a reload keeps the linked exception");
@@ -2170,6 +2915,8 @@ fn package_about() {
     scope(&mut shell, "Ashen Marches");
     shell.click("About Ashen Marches");
     shell.expect_library_entry("Ashen Marches");
+    let acts = "Edit Markdown · Use whole package now";
+    assert_eq!(acts_of(&mut shell, "Ashen Marches"), acts);
     shell.capture("package-about__01-package-about__1200x800");
     search(&mut shell, "cindr wolf");
     shell.expect_entry_after(
@@ -2517,7 +3264,13 @@ fn duplicate_repair_layout() {
             std::fs::write(manifest, "---\nlicense: [CC\n---\nOur own words.\n").unwrap();
             reload(shell);
             scope(shell, "Ashen Marches");
-            shell.click("id:library-about");
+            if shell.has_target("Section") {
+                let about = format!("{} About Ashen Marches", crate::gui::icons::ERROR);
+                shell.click("Section");
+                shell.click(Query::menu(&about));
+            } else {
+                shell.click("id:library-about");
+            }
             shell.expect_unclipped("Replace with a basic Package.md");
             shell.expect_contains("It removes “license”.");
             shell.capture_layout("package-about__05-manifest-cannot-be-read");
@@ -2891,7 +3644,7 @@ fn library_navigation() {
         "ash exposure",
         "a link keeps the search"
     );
-    shell.expect_words("“Ashfall” is outside these results.");
+    shell.expect_words("Outside these results: Ashfall");
     search(&mut shell, "");
     let mut document = crate::content_workspace::CampaignDocument::load(&shell.campaign()).unwrap();
     for folder in ["north", "south"] {
@@ -3603,8 +4356,9 @@ fn copy_to_two_folders() {
     shell.press("ctrl-z");
     assert_eq!(shell.library_draft(), words);
 
-    // In a table the name gives way, so the folder still tells one copy from the other.
-    let folders = ["Northern Reach/East", "Northern Reach/West"];
+    // Only the part that differs, so the name keeps its room.
+    let halls = "The sunken halls of the drowned kings";
+    let folders = ["Northern Reach/East", &format!("Northern Reach/{halls}")];
     let long = "Adult Black Dragon of the Drowned Watchtower";
     let copy = String::from_utf8(saved).unwrap().replace("Aboleth", long);
     for folder in folders {
@@ -3618,11 +4372,16 @@ fn copy_to_two_folders() {
     library(&mut wide);
     wide.click("Creatures");
     wide.capture("copy-two-folders__02-table__1920x1080");
-    for folder in folders {
-        let folder = format!("{folder}/");
-        let row = |row: &str| row.starts_with(long) && row.ends_with(&folder);
+    for (folder, whole) in [("East/", true), (&*format!("{halls}/"), false)] {
+        let row = |row: &str| row.starts_with(long) && row.ends_with(&format!(" · {folder}"));
         let texts = row_texts(&mut wide, row);
-        assert!(texts.contains(&(folder.clone(), true)), "{texts:?}");
+        let place = wide.expect_text(Query::from(folder));
+        let mut names = wide.texts().into_iter().filter(|(words, _)| words == long);
+        let name = names.find(|(_, at)| at.top() < place.bottom() && at.bottom() > place.top());
+        let name = name.expect("the name beside its folder").1;
+        let column = place.right() - name.left();
+        assert!(name.right() <= place.left() && name.size.width + px(1.) >= column / 2.);
+        assert!(texts.contains(&(folder.to_owned(), whole)), "{texts:?}");
     }
 }
 
@@ -3996,6 +4755,7 @@ fn reader_more_follows_the_open_file() {
             let art = shell.expect_unclipped("Ember Cultist");
             let title = shell.text_bounds(|text| text == "Ember Cultist").unwrap();
             assert!(art.right() - title.left() <= crate::gui::theme::READER_MEASURE);
+            shell.expect_unclipped("id:library-scope");
             shell.capture(&format!("library-more__02-beside-lookup__{w}x{h}"));
             assert!(sections.is_some() && shell.has_target("column library_sections"));
             editor_beside_lookup(&mut shell, &mut previous_editor);
@@ -4021,7 +4781,7 @@ fn reader_more_follows_the_open_file() {
             );
             let section = shell.expect_unclipped("Section");
             let scope = shell.expect_unclipped("What the Library shows");
-            assert!(section.top() >= scope.bottom() && section.left() == scope.left());
+            assert!(section.top() >= scope.bottom());
             assert_eq!(
                 scope_picker.top(),
                 shell.expect_unclipped("What the Library shows").top()

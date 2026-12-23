@@ -120,6 +120,7 @@ impl NoteFile {
 
 pub type WorldGroups = BTreeMap<(u8, String), Vec<(usize, usize)>>;
 
+#[derive(Clone)]
 pub struct Item {
     pub entry: Entry,
     lower: String,
@@ -132,6 +133,8 @@ pub struct Item {
     origin: Origin,
     /// A plain note's role, and its session's front matter.
     note: Option<(Role, Option<u64>)>,
+    /// The lower-case properties of a session note that hold a link.
+    session_links: Option<String>,
     duplicate_identity: bool,
     lower_body: String,
     mention_end: usize,
@@ -318,6 +321,8 @@ pub struct ContentIndex {
     pub(crate) session_names: Arc<HashMap<String, String>>,
     words: matching::SearchIndex,
     link_words: std::sync::OnceLock<matching::LiteralIndex>,
+    /// The name and the aliases of each item, each on a line that starts with a line break.
+    name_words: matching::LiteralIndex,
     bodies: Arc<crate::body_search::Bodies>,
     world_words: matching::LiteralIndex,
     world_facets: imbl::Vector<creature_filter::Facets>,
@@ -384,7 +389,8 @@ impl Item {
             .and_then(|reading| line_in(&reading.summary))
             .or_else(|| matching::match_line(facts.as_deref()?.lines(), terms))
             .or_else(|| {
-                let body = crate::note_editor::comments::without_comments(&entry.body);
+                let body = splat::content::generated::searched_body(entry);
+                let body = crate::note_editor::comments::without_comments(&body);
                 let body = presentation::reading_body(Some(entry), &body);
                 let sections = presentation::entry_sections(Some(entry), &body, &entry.name);
                 let styled =
@@ -407,18 +413,26 @@ impl Item {
             })
     }
 
-    /// How well the name or an alias fits the words, and the alias that fits best.
-    fn literal_name(&self, words: &str) -> Option<(u8, Option<&str>)> {
-        let title = matching::name_rank(&self.lower, words).map(|tier| (tier, None));
+    fn aliases(&self) -> Vec<&str> {
         let aliases = self.in_world().then(|| world::aliases(&self.entry));
-        let aliases = aliases.into_iter().flatten().filter_map(|alias| {
-            let tier = matching::name_rank(&alias.to_lowercase(), words)?;
-            Some((tier, Some(alias)))
-        });
-        title
-            .into_iter()
-            .chain(aliases)
-            .min_by_key(|(tier, _)| *tier)
+        aliases.unwrap_or_default()
+    }
+
+    /// How well the name or an alias fits, and the alias that fits best.
+    fn best_name<T: Ord>(&self, fit: impl Fn(&str) -> Option<T>) -> Option<(T, Option<&str>)> {
+        let title = fit(&self.lower).map(|best| (best, None));
+        let aliases = self.aliases().into_iter();
+        let aliases = aliases.filter_map(|alias| Some((fit(&alias.to_lowercase())?, Some(alias))));
+        let names = title.into_iter().chain(aliases);
+        names.min_by(|(a, _), (b, _)| a.cmp(b))
+    }
+
+    fn literal_name(&self, words: &str) -> Option<(u8, Option<&str>)> {
+        self.best_name(|name| matching::name_rank(name, words))
+    }
+
+    pub fn name_fit(&self, words: &str) -> Option<((u8, usize), Option<&str>)> {
+        self.best_name(|name| matching::name_fit(name, words))
     }
 
     pub fn name_match(&self, words: &str) -> Option<(u8, bool)> {
@@ -441,7 +455,7 @@ impl Item {
             None => typed.name_with_words(&self.lower, words),
         }
     }
-    fn in_world(&self) -> bool {
+    pub fn in_world(&self) -> bool {
         self.is_world_note() || self.entry.kind == "world"
     }
 
@@ -541,7 +555,7 @@ impl Item {
         }
     }
 
-    fn property_fault(&self) -> Option<String> {
+    pub(crate) fn property_fault(&self) -> Option<String> {
         let words = self.properties.as_ref()?.error.as_ref()?;
         Some(format!("{}: {words}", self.entry.path))
     }
@@ -557,7 +571,21 @@ fn file_keys(path: &str) -> [String; 2] {
     [stem, path]
 }
 
-fn in_index(entry: &Entry) -> bool {
+/// The shortest end of a path that only it has among `all`.
+pub fn own_end<'a>(path: &'a str, all: &[&str]) -> Option<&'a str> {
+    let only = |end: &&str| {
+        let ends = |other: &&&str| {
+            let rest = other.strip_suffix(end);
+            rest.is_some_and(|rest| rest.is_empty() || rest.ends_with('/'))
+        };
+        !end.is_empty() && all.iter().filter(ends).count() == 1
+    };
+    let starts = path.rmatch_indices('/').map(|(slash, _)| slash + 1);
+    starts.chain([0]).map(|start| &path[start..]).find(only)
+}
+
+/// Content that Lookup has and that a copy can take: no owner’s manifest and no source archive.
+pub fn is_content(entry: &Entry) -> bool {
     !["package", "campaign", "reference"].contains(&entry.kind.as_str())
 }
 
@@ -641,7 +669,7 @@ pub fn world_stat_blocks<'a>(
     let named = |name: &str| {
         let found = catalogue.links().files_named(name).into_iter();
         let found = found.filter_map(|entry| catalogue.entries.get(&entry.id));
-        let found = found.filter(|found| in_index(&found.entry));
+        let found = found.filter(|found| is_content(&found.entry));
         let found = found.map(|found| (&found.entry, found.private));
         let others = others.get(name).into_iter().flatten();
         let found = found.chain(others.map(|entry| (entry, true)));
@@ -731,6 +759,17 @@ fn search_words(item: &Item, add: &mut dyn FnMut(&str)) {
     }
 }
 
+/// The names that a link can use. A transcript has none.
+fn name_words(item: &Item, add: &mut dyn FnMut(&str)) {
+    if item.note_role() == Some(Role::Transcript) {
+        return;
+    }
+    add(&format!("\n{}", item.lower));
+    for alias in item.aliases() {
+        add(&alias.to_lowercase());
+    }
+}
+
 fn world_words(item: &Item, add: &mut dyn FnMut(&str)) {
     add(&item.lower);
     add(&item.lower_body);
@@ -753,6 +792,7 @@ fn link_texts(item: &Item, add: &mut dyn FnMut(&str)) {
     if item.is_private() {
         if item.note_role() == Some(Role::Session) {
             add(&item.lower_body);
+            item.session_links.iter().for_each(|words| add(words));
         }
         add(&item.entry.body.to_lowercase());
         crate::link_rename::escaped_paths(&item.entry.body, add);
@@ -864,6 +904,7 @@ fn note_item(
     words.push_str(&splat::content::uses::without_comments(&note.body));
     let item = Item {
         note: Some((note.role, note.session_front)),
+        session_links: note.session_links,
         lines,
         source_text: Some(note.source_text),
         properties: note.properties,
@@ -883,6 +924,7 @@ impl Item {
             name_shared: false,
             origin: Origin::Own,
             note: None,
+            session_links: None,
             duplicate_identity: false,
             mention_end: lower_body.len(),
             lower_body,
@@ -1182,17 +1224,7 @@ impl ContentIndex {
         if !own(&at) || folders.len() < 2 {
             return None;
         }
-        let only = |end: &&str| {
-            let ends = |other: &&&str| {
-                let rest = other.strip_suffix(end);
-                rest.is_some_and(|rest| rest.is_empty() || rest.ends_with('/'))
-            };
-            !end.is_empty() && folders.iter().filter(ends).count() == 1
-        };
-        let here = folder(at);
-        let starts = here.rmatch_indices('/').map(|(slash, _)| slash + 1);
-        let mut ends = starts.chain([0]).map(|start| &here[start..]);
-        Some(ends.find(only).unwrap_or(path(at)))
+        Some(own_end(folder(at), &folders).unwrap_or(path(at)))
     }
     pub(crate) fn plain_properties(&self, path: &str) -> Option<&Arc<world::properties::Cached>> {
         let item = &self.items[self.position(world::note_id(path))?];
