@@ -22,9 +22,27 @@ pub fn key(word: &str) -> String {
     }
 }
 
+/// Words of the game that a dictionary does not have, or has with no plural.
+const GAME: &str = "\
+    aasimar ac aoe artificer battlemap beholder bladesinger callout cantrip cha cp crit \
+    darkvision dc demiplane dex dm dragonborn drow elemental ep feywild firbolg githyanki \
+    githzerai gm gnoll greataxe greatsword handaxe hexcrawl homebrew homebrewed hp illithid \
+    kenku lich loremaster medusa metagame metagaming minis multiclass multiclassing npc \
+    oneshot owlbear ranger reroll rpg shadowfell spellbook spellcaster spellcasting \
+    statblock str tabaxi tiefling ttrpg underdark warforged wikilink worldbuilding xp";
+
+/// A known word, its possessive, or the plural of a word of the game or of a name.
 pub fn accepted(word: &str, extra: impl Fn(&str) -> bool) -> bool {
     let lower = key(word);
-    extra(&lower) || lower.strip_suffix("'s").is_some_and(extra) || dictionary().check(word, &lower)
+    let game = |word: &str| GAME.split(' ').any(|game| game == word);
+    let known = |word: &str| game(word) || extra(word);
+    let one = lower.strip_suffix("'s").unwrap_or(&lower);
+    let plural = |end: &str| {
+        // The dictionary has the plurals of its own words: `thes` is no word.
+        let one = one.strip_suffix(end);
+        one.is_some_and(|one| game(one) || (extra(one) && !dictionary().check(one, one)))
+    };
+    known(&lower) || known(one) || dictionary().check(word, &lower) || plural("s") || plural("es")
 }
 
 /// For these links the displayed words are also the destination.
@@ -230,6 +248,22 @@ mod tests {
     fn dictionary_and_campaign_words() {
         assert!(accepted("bridge", |_| false) && !accepted("brdge", |_| false));
         assert!(suggestions("brdge").iter().any(|s| s == "bridge"));
+        // Words of the game, and the forms of a name. A word of a book is known, its `s` is not.
+        let book = |word: &str| ["zyrrith", "the", "bridge"].contains(&word);
+        for known in [
+            "DM",
+            "NPCs",
+            "DCs",
+            "githyanki",
+            "statblocks",
+            "Zyrriths",
+            "Zyrrith’s",
+        ] {
+            assert!(accepted(known, book), "{known}");
+        }
+        for wrong in ["thes", "bridgs", "Zyrrit", "dmm"] {
+            assert!(!accepted(wrong, book), "{wrong}");
+        }
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join(FILE);
         let mut file = File::open(root.path());

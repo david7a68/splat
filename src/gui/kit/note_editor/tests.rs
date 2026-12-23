@@ -2590,8 +2590,26 @@ fn spelling_marks_and_corrections() {
     let mut bench = Bench::over(Shell::new("note-spelling", Seed::Campaign));
     let words = "Cross the **brdge**. `zzcode` [gate](zzurl) 2d20\n\nFind Zyrrith.\n\n| Watch |\n| --- |\n| brdge |";
     bench.load(words);
+    assert_eq!(wavy(&mut bench), 0, "the DM only reads");
+    bench.click_word("Cross");
     assert_eq!(wavy(&mut bench), 3, "two words of prose and one cell");
+    // A word that the DM still writes is not wrong yet. It is when the caret leaves it.
+    bench.press("ctrl-home");
+    for (typed, marks) in [("mons", 3), ("ter", 3), (" brigd", 3), (" ", 4)] {
+        bench.type_text(typed);
+        assert_eq!(wavy(&mut bench), marks, "after {typed:?}");
+    }
+    bench.press("left left backspace");
+    assert_eq!(wavy(&mut bench), 3, "also in the middle of a word");
+    bench.press("left ctrl-home");
+    assert_eq!(wavy(&mut bench), 4, "the caret left it");
+    bench.load(words);
+    // No mark while the keyboard is in another place, but its menu keeps it.
+    bench.click("Next control");
+    assert_eq!(wavy(&mut bench), 0);
+    bench.click_word("Cross");
     bench.right("Zyrrith");
+    assert_eq!(wavy(&mut bench), 3, "under the menu");
     bench.click("Add to campaign words");
     assert_eq!(wavy(&mut bench), 2);
     let file = bench.campaign().path.join(splat_content_ui::spelling::FILE);
@@ -2631,6 +2649,7 @@ fn spelling_marks_and_corrections() {
     // Undo of the added word leaves the corrections; Ctrl+Z leaves the word.
     bench.click("Undo add “Zyrrith”");
     assert!(!file.exists());
+    bench.click_word("Cross");
     assert_eq!(wavy(&mut bench), 1);
     bench.expect_words(&words.replace("brdge", "bridge"));
 }

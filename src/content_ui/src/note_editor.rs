@@ -674,6 +674,12 @@ impl NoteModel {
         })
     }
 
+    /// The last act was an edit, and the caret is still at its end.
+    pub fn writes(&self) -> bool {
+        let caret = self.selection().is_some_and(|now| now.range().is_empty());
+        caret && self.since == Since::Edit
+    }
+
     pub fn style_source(&self) -> (&str, usize) {
         let Some(seat) = self.seat().filter(|_| self.fresh_line().is_none()) else {
             return ("", 0);

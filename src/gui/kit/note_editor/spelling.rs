@@ -63,7 +63,8 @@ impl NoteState {
     pub(super) fn paint_spelling(&self, window: &mut Window, cx: &mut App) {
         use BlockKind::{Code, Html, Managed};
         let model = &self.model;
-        let (Some(view), Some(seat)) = (model.display(), model.seat()) else {
+        let (Some(marks), Some(view), Some(seat)) = (&self.marks, model.display(), model.seat())
+        else {
             return;
         };
         if matches!(model.seat_kind(), Some(Managed | Code | Html)) {
@@ -74,7 +75,12 @@ impl NoteState {
         let Some(lines) = field::AreaLines::visible(input, area, view.text.len()) else {
             return;
         };
-        let skip = |word: &Range<usize>| spelling::skipped(&self.skip_spelling, word);
+        // The word at the caret is not finished while the DM writes it.
+        let caret = model.writes().then(|| view.selection.head.get());
+        let skip = |word: &Range<usize>| {
+            caret.is_some_and(|at| word.start <= at && at <= word.end)
+                || spelling::skipped(&self.skip_spelling, word)
+        };
         let bad = spelling::check(view.text, lines.shown.clone(), skip, window, cx);
         for range in bad {
             let map = model.projection();
@@ -88,7 +94,7 @@ impl NoteState {
             }
             lines.each(self.input.read(cx), &range, |part| {
                 let cell = model.active_cell();
-                self.marks.draw(part, Some(source.clone()), cell, window);
+                marks.draw(part, Some(source.clone()), cell, window);
             });
         }
     }
@@ -125,12 +131,14 @@ impl Ed<'_, '_> {
             open.and_then(|at| field::character_at_point(&self.s.input, at, self.window, self.cx));
         let model = &self.model;
         let caret = model.selection().map(|now| now.head.get());
-        let mark = self.marks.find(|mark| match (point, caret) {
-            (Some(point), _) => mark.bounds.contains(&point),
-            (None, Some(at)) if drawn.is_none() => self
-                .now_range(&mark.range)
-                .is_some_and(|range| range.start <= at && at <= range.end),
-            _ => false,
+        let mark = self.marks.as_ref().and_then(|marks| {
+            marks.find(|mark| match (point, caret) {
+                (Some(point), _) => mark.bounds.contains(&point),
+                (None, Some(at)) if drawn.is_none() => self
+                    .now_range(&mark.range)
+                    .is_some_and(|range| range.start <= at && at <= range.end),
+                _ => false,
+            })
         });
         let mark = mark.and_then(|mark| {
             let range = self.now_range(&mark.range)?;
