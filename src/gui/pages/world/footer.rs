@@ -41,7 +41,7 @@ pub(crate) fn protect(root: &mut SplatRoot) {
     ];
 }
 
-fn guard() -> Guard {
+pub(crate) fn guard() -> Guard {
     Guard {
         blocked: None,
         allow: |root| {

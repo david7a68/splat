@@ -2060,6 +2060,13 @@ Below 100% zoom, the editor stays at full size and **Done** shows the smaller ca
 Show the saved card and give it the keyboard.
 End the visit before placing a note, choosing an Undo step, changing campaigns or closing.
 
+On a text card, **Make a World note…** opens a name field with the first line selected.
+Use the name for the note heading. If the first line already says that name, as text or a heading,
+use it once. Keep the other words as written. With a different title, keep the whole card below it.
+Resolve a draft of that card first. Replace the text with the note on the same card and keep its arrows.
+One Undo restores the original canvas and removes the new note. Check both files and any new uses of
+the note before doing either. A change of campaign folder ends the canvas history.
+
 A new text card has the width of a note card. At each visit, fit its height to the lines up to 280 px
 if the saved height is within 2 px of that fit. Keep a different saved size. Scroll long text.
 

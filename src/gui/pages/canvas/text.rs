@@ -189,6 +189,28 @@ impl State {
         self.edit_text(name, id);
     }
 
+    pub(super) fn make_note(&mut self, id: &str) {
+        self.select(Some(id.to_owned()));
+        let Some(tab) = self.tab() else { return };
+        let Some(name) = tab.board.card(id).and_then(Card::note_name) else {
+            return;
+        };
+        if self
+            .active
+            .text
+            .held
+            .contains_key(&(tab.board.name().to_owned(), id.to_owned()))
+        {
+            self.error = Some("Review the text card draft before making a note.".into());
+            return;
+        }
+        let field = super::Field::MakeNote {
+            id: id.to_owned(),
+            revision: tab.board.revision(),
+        };
+        self.open_form(field, name.to_owned());
+    }
+
     pub(super) fn open_text(&mut self, id: &str) {
         if let Some(name) = self.active.current.clone() {
             self.edit_text(&name, id);
@@ -339,7 +361,8 @@ impl State {
             format!("text/{board}/{id}"),
             format!("Discarded the text card draft from {board}."),
             "Undo discard text",
-            move |state| {
+            move |root| {
+                let state = &mut root.pages.canvas;
                 if matches!(&state.mode, Mode::Text(v) if v.card.board == board && v.card.id == id)
                 {
                     return Err(format!("This text card is already open on {board}.canvas."));

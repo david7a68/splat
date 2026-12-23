@@ -961,10 +961,16 @@ fn with_menu(
                 .collect()
         } else {
             let card = id.clone();
+            let source = id.clone();
             vec![
                 kit::MenuItem::new("Edit text").on_click(seen(cx, revision, move |root| {
                     root.pages.canvas.open_text(&card)
                 })),
+                kit::MenuItem::new("Make a World note…").on_click(seen(
+                    cx,
+                    revision,
+                    move |root| root.pages.canvas.make_note(&source),
+                )),
             ]
         };
         let scroll = &root.pages.canvas.tab().unwrap().view.scroll;
