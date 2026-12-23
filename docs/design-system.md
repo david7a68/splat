@@ -335,7 +335,7 @@ Read the part's doc comment and its callers. See
 | Choose and inspect an entry | `Keys::toggle_on_space` gives Space to the box and leaves Enter and click to the row | What to tick and what to open |
 | Align a pinned save row | [`FormLayout::groups_width`](../src/gui/kit/panes/forms.rs) gives the header and groups the same width | Which form owns the row |
 | Fold a branch in a measured list | [`ListPlaces::splice`](../src/gui/kit/list_place.rs) updates the list and its saved position together | Supply the range of rows to remove and the number to insert |
-| Follow a row during refresh | [`Keys::track_active`](../src/gui/kit/key_list.rs) keeps the scroll position. A heading gives way to the row after it | Name the open object with `start_at` on every draw. Use `suggest` for a ranked default, lazy `RowIds` for large searches and `set_active` to reveal a row. Pass the total to `opens_as_it_moves` to navigate beyond a preview |
+| Follow a row during refresh | [`Keys::track_active`](../src/gui/kit/key_list.rs) keeps the scroll position. A heading gives way to the row after it | Name the open object with `start_at` on every draw. Use `suggest` for a ranked default, lazy `RowIds` for large searches and `set_active` to reveal a row. Use `with_reader` for a reader beside the list. Pass the total to `opens_as_it_moves` to navigate beyond a preview |
 | Search a `ChoiceList` | [`picker::Indexed`](../src/gui/kit/picker.rs) searches the index and reads visible rows. `Picker::initial_search` resumes a search after creating an object | Index, revision, exclusions and optional action preview. Use `Detail::Suffix` to keep a distinguishing folder or number visible |
 | Choose a World type or parent | [`world_type`](../src/gui/kit/world_type.rs) lists the built-in types, searches campaign types and checks locations | Field or creation action, current choice including any unavailable place, and destination |
 | Offer another way to create from the same search | [`create_alternate`](../src/gui/kit/picker.rs) of a `Picker` or a `Hosted` adds a choice after Create | Label and action for the typed words |
@@ -452,7 +452,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Spell (`spell`) | `spell::compact(id, spell, above, fight)` for a card, combat panel or character sheet, `spell::facts(spell)` for the facts in one run | The labelled facts go above the description, and the classes below them on a muted line. `Concentration` shows only when it is `Yes`. In a fight, school and classes come after the rules. Label the printed level of an upcast spell just above its description. Apply creature exceptions to the cast and keep the printed spell intact. Keep the imported description and casting facts for a character’s own spell. When only the sheet attack gives its range, use it on the card and in both open sheet views |
 | Rows (`list`) | `Row::new(id, name).height(px).grows().steady().selected(bool).unsaved(bool).bind(&keys, at, view).object(..).drags(..).on_click(f).child(..)`, `two_line_row(id, title, detail, selected)`, `list::two_lines(title, detail)`, `list::title(words, selected, terms)`, `list::detail(words, line)`; `selected_look(element)`, `selected_mark()`, `unsaved_mark(id)` | List rows with hover, selection and focus. `grows` makes `height` a minimum, for words that wrap. `steady` draws the focus ring inside the edge. `list::detail` draws the sign of a fault before its words |
 | Tree lists (`list`) | `TreeRow::Plain`, `TreeRow::Fold(Option<FoldHeading>)`, then `.show(width, depth, row)`, `.compact(row, depth)` or `.inset(depth)`; `tree_heading(title, count, first, fold)` | Use it with `Keys::tree(node, set_open)`. The arrow folds the branch and the name selects the row. Left and Right move between parent and child or fold and expand a branch. Pass the width clear of the scroll bar; the row receives the width left after the indent, arrow and gap. Siblings share one column, leaves included |
-| Key list (`key_list`) | `Keys::new(count, page, \|root\| &mut KeyList, \|root, row, window, cx\| ..)` (the last one returns `false` when the page refused the pressed row), then `.rows(index, commands)` or `.indexed(index)`, `.toggle_on_space(f)`, `.start_at(id)`, `.opens_as_it_moves(total, f)`, `.tree(node, set_open)`, `.menus_on(\|id\| bool)`, `.no_menus()`, `.keeps_enter(\|root\| bool)`; `RowCommand::keyed(RowAction, words, act)` or `::menu(words, act)`; draw with `.field(search_field, cx)` and `.list(..)`, `.fill(..)`, `.column(..)`, `.strip(..)` or `.measured(..)` | A link in a row takes the press with any modifiers. Ctrl+click on the row itself only opens beside. The active row follows a newly opened object and comes into view when the keyboard returns. While a search field has the keyboard, the live row has the fill and the bar at its left and no frame. A press, a key or an action that names a row takes priority. Use `KeyList::loading` for a list that is still loading. Every list of a page, and a long list with a search. A list can be a `strip` at one width and a `fill` at another. See [Key lists](#key-lists) |
+| Key list (`key_list`) | `Keys::new(count, page, \|root\| &mut KeyList, \|root, row, window, cx\| ..)` (the last one returns `false` when the page refused the pressed row), then `.rows(index, commands)` or `.indexed(index)`, `.toggle_on_space(f)`, `.start_at(id)`, `.with_reader(beside, may_leave)`, `pane_step::reader(element)`, `.opens_as_it_moves(total, f)`, `.tree(node, set_open)`, `.menus_on(\|id\| bool)`, `.no_menus()`, `.keeps_enter(\|root\| bool)`; `RowCommand::keyed(RowAction, words, act)` or `::menu(words, act)`; draw with `.field(search_field, cx)` and `.list(..)`, `.fill(..)`, `.column(..)`, `.strip(..)` or `.measured(..)` | A link in a row takes the press with any modifiers. Ctrl+click on the row itself only opens beside. The active row follows a newly opened object and comes into view when the keyboard returns. While a search field has the keyboard, the live row has the fill and the bar at its left and no frame. A press, a key or an action that names a row takes priority. Use `KeyList::loading` for a list that is still loading. Every list of a page, and a long list with a search. A list can be a `strip` at one width and a `fill` at another. See [Key lists](#key-lists) |
 | Virtual list (`virtual_list`) | `uniform_column(id, &UniformListScrollHandle, count, visible_rows(cx, \|root, at, window, cx\| Option<row>))`, `measured_column(id, &ListState, \|at, window, cx\| AnyElement)`, `placed_rows(..)` | A long list that builds only the rows in view, in a column that keeps its bar's lane. Use `uniform_column` when every row has one height and `measured_column` when rows have their own; `splice` the `ListState` when the rows change |
 | List place (`list_place`) | `root.pages.lists.keep(&PlaceKey, &handle, count, \|row\| Some(RowKey::of(&id)))` | The row at a list's top, kept by the window for each list, campaign and view ([Lists and rows](#lists-and-rows)). Use `measured(&key, &state, rebuilt, ids)` for a measured list. It reads the order only on a rebuild |
 | Key table (`key_table`) | `key_table::actions! { pub(super) Action, KEYS { Next [Chord::Ctrl("enter")] => "Next turn", } }` or `KeyRow::new(action, chords, words)`; `key_table::find(KEYS, key, modifiers, ctrl)` in a key listener, or `key_table::bindings(KEYS, \|action\| .., cx)` for GPUI actions; `Section::new(heading, KEYS)`, `::in_mode(heading, when, KEYS)` or `::in_field(heading, when, KEYS)` for the Keys panel | Keys as tables: each row is an action, its chords and its words. A key exists only as a row: the dispatch and the Keys panel read the same rows. The design lint refuses a `KeyBinding` made elsewhere (`key-by-hand`). `gui::keys` holds the common and navigation tables (`APP_KEYS`, `PAGE_KEYS`) and each page's sections. A test refuses one keystroke in two rows that are live together on a page (`key_table::clashes`). The app's Escape and Ctrl+Z rows give the order of every press of those keys (`Section::orders`), so one page row of such a key under them is no clash |
@@ -860,14 +860,18 @@ save row in place through the first write so that it stays in reach on long form
 Every list of a page uses `kit::Keys`: one Tab stop, one active row, and the same keys everywhere. F1
 shows them. A page keeps no second active row or scroll for such a list.
 
-- Up, Down, Page Up, Page Down, Home and End move the active row into view. Enter or Space opens it.
+- Up, Down, Page Up, Page Down, Home and End move the active row into view. When the reader is beside
+  the list, it shows that row after a pause of 100 ms. Steps less than 100 ms apart skip the rows
+  in between. The list keeps the keyboard. Enter opens the row and goes into the reader. Space opens the row and
+  stays in the list. When the reader takes the place of the list, wait for Enter or Space to open it.
   Shift+F10, the Menu key or a right-click opens its commands. In a list whose object has the command,
   F2 renames, Delete removes, Ctrl+C copies the link, Alt+Up and Alt+Down move the row, and Ctrl+Enter
   does the alternate act. Ctrl+click or a middle click opens the object in Lookup when it has that
   command. A link in a row takes the press itself, including Ctrl+click and middle click. In a tree, Left and
   Right fold and unfold, or go to the parent or the first child.
-- From the list's search field, Up, Down and Enter move and open as in the list, and only the Menu key
-  and Ctrl+Enter reach the row's commands. The other keys edit the words.
+- From the list's search field, Up, Down, Page Up and Page Down move as in the list. Enter opens
+  the row and leaves the keyboard in the search field. Only the Menu key and Ctrl+Enter reach the
+  row's commands. The other keys edit the words.
 - When a search runs beside the frame, the old rows stay until the new ones come. Enter is for the words: give
   `.keeps_enter(f)`, keep the key, and open the best match when its rows come. Other words end it. A click, or
   Enter after an arrow key, opens the row that the DM chose at once, and that object stays open.
@@ -882,8 +886,11 @@ shows them. A page keeps no second active row or scroll for such a list.
   values, or the file cannot be read). On refusal the open object gets the ring and comes into view if the list shows it.
   Otherwise the ring stays on the pressed row. A press on the open object is no refusal, also with unsaved values.
 - `.start_at(id)` names the open object: the keyboard enters the list there, and a refused press goes back there.
-  Give it the object that the pane shows, from the condition that the pane uses. `.opens_as_it_moves(total, f)`
-  opens each row that the keys reach. Use `suggest` for a ranked default and `replace_results` when the source
+  Give it the object that the pane shows, from the condition that the pane uses. With
+  `.with_reader(beside, may_leave)`, mark the reader's controls with `pane_step::reader`. When a draft
+  keeps the reader, show the reason, leave the draft open and keep the ring on the row the arrow chose.
+  Check the reader even when another pane covers it. Name the hidden note and let the DM open it again.
+  `.opens_as_it_moves(total, f)` opens each row that the keys reach at once. Use `suggest` for a ranked default and `replace_results` when the source
   restores the chosen row from new results. A resize that changes the column count keeps the active row in view.
 - `Keys::rows` gives every object a menu, `.menus_on(|id| ..)` only some, and `.no_menus()` none.
   Use `indexed` when the list has no commands. One target decides which rows have the button and which
@@ -1169,8 +1176,9 @@ buttons step through the places the DM visited in this window.
 
 - A place is a page with its open World note and passage, session, saved encounter or group, run, Library
   entry, event, sheet or inventory, or its Campaign, Settings or Encounters tab. The window records the place
-  that it shows, so every way to move counts. Scrolling, moving the caret and a preview do not. One search in
-  the Library is one visit while the DM types.
+  that it shows, so every way to move counts. Scrolling and moving the caret do not. One search in the
+  Library is one visit while the DM types. Walking through a list with the keys is one visit.
+  Back returns to the place before the walk. Forward returns to the last row the reader showed.
 - A place in Party has the current member, and whether the DM opened the sheet. Back opens no sheet that the DM
   did not open: beside Lookup it brings back the list. When the member left the party, both are gone.
 - A step opens its place as a link does. Unsaved work stays, and its page says why it holds. A place whose
@@ -2269,7 +2277,12 @@ rest under **Other notes**. A search keeps the two parts. Enter takes no note of
 note has a better name or the same name, also when only a part of it is typed. **Clear value** comes last while
 there is a value. **Add member** leaves out the members. A new note for a place has the same rule as the list: a location or a note of the campaign's own type.
 With words in the search, offer **Create** with the field's type, and **Create by type…** for another one. That
-form shows the path, the template and the place, and only **Create and link** writes. The button of a list opens
+form shows the path, the template and the place, and only **Create and link** writes. World and Lookup share one
+form per campaign and source note. It stays in memory until creation succeeds, the DM discards it or Splat closes.
+The reader can follow the arrows. The source keeps its Unsaved mark and shows the same form on return, also
+after a rename. If the source goes missing, the footer offers to copy the name or discard the draft.
+
+The button of a list opens
 a menu with **Add another…** and `Remove <name>` for each link. An open menu keeps each row with its link when
 the file changes the order. A write to a list keeps the raw text of the other
 links, and refuses when the list changed since the DM saw it. One plan (`Creation` in `src/world/creation.rs`) says what
@@ -3946,8 +3959,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   with its bar and state, temporary HP, AC, PP, Ins and DC. `Guest`, `By hand`, a sync state and the conditions that
   hold now follow the class; hover and the accessible name give them in full, with the sheet's conditions during a
   fight. Use `—` for a missing number.
-- The ribbon has one keyboard stop. Left and Right move, Home and End reach the ends, and Enter opens the member
-  (`Keys::strip`). Scrolling alone keeps the open sheet. A choice from the picker, the party bar or the DM
+- The ribbon has one keyboard stop (`Keys::strip`). Left and Right move. Home and End reach the ends.
+  The sheet follows after a pause. Enter goes to its tabs or the Name field of a member made by hand.
+  Scrolling alone keeps the open sheet. A choice from the picker, the party bar or the DM
   screen brings the card into view.
 - Below 720 px, for example beside Lookup, the members are a list (`Keys::fill`). Each is one row: who at the left,
   and the card's numbers at the right. Up and Down move.

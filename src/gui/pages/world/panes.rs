@@ -59,7 +59,7 @@ pub(super) fn render(
             .child(kit::rule().mb(theme::S));
     }
     column
-        .child(div().flex_1().min_h_0().child(pane))
+        .child(kit::pane_step::reader(div().flex_1().min_h_0().child(pane)))
         .into_any_element()
 }
 
