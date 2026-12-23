@@ -1015,7 +1015,7 @@ impl Sessions {
             _ => "Reminder added.",
         };
         let undo = format!("Undo add {kind} “{name}”");
-        let added = self.insert_line(said.to_owned(), undo, |body| {
+        let added = self.insert_planned(said.to_owned(), undo, |body| {
             *body = add_scene(body, words)?;
             Ok(())
         });
@@ -1023,7 +1023,6 @@ impl Sessions {
             self.acts.refuse(format!("“{name}” was not added. {why}"));
             return false;
         }
-        self.reveal_added();
         self.scenes.folded = Some(false);
         true
     }

@@ -378,6 +378,14 @@ fn a_check_plans_its_fight_before_the_first_one_to_come() {
         assert_eq!(road.page.undo("to the plan"), None);
         assert_eq!(road.page.file(0), before);
     }
+    // The note has no plan section: the act makes one and says so.
+    let mut road = Road::new("");
+    let own = road.page.file(0).replace("Plan for tonight", "On the road");
+    road.page.write(0, &own);
+    road.plan("Shrine").unwrap();
+    let said = "to the plan. Splat added the section “Plan for tonight”.";
+    assert_eq!(road.page.undo(said), None);
+    assert_eq!(road.page.file(0), own);
     // A long rest names the paused fight, which keeps its HP.
     let mut road = Road::new("");
     let paused = SavedRunInfo {

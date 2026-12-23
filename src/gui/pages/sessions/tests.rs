@@ -264,6 +264,7 @@ fn plain_evening_states() {
     let mut shell = Shell::new("plain-evening", Seed::Plain);
     shell.click("Session");
     expect_fights(&mut shell);
+    shell.expect_unclipped("Open task: Talk to Hobb the Miller about the ropes");
     shell.capture("plain-evening__01-session-tonight__1200x800");
     shell.click_through(&["Plan", "Road to the ford"]);
     let before = shell.expect_unclipped("Note text");

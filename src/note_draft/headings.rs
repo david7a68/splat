@@ -271,10 +271,16 @@ impl Headings<'_> {
         let found = self.list.iter().enumerate();
         found
             .filter(move |(_, heading)| heading.key == name)
-            .map(|(at, Heading { lines, .. })| Section {
-                heading: lines.clone(),
-                words: lines.end..self.section_end(at).max(lines.end),
-            })
+            .map(|(at, _)| self.section_of(at))
+    }
+
+    /// The section of the heading at this place in the list.
+    pub fn section_of(&self, at: usize) -> Section {
+        let heading = self.list[at].lines.clone();
+        Section {
+            words: heading.end..self.section_end(at).max(heading.end),
+            heading,
+        }
     }
 
     pub fn blocks(&self, range: Range<usize>) -> impl Iterator<Item = Block<'_>> {

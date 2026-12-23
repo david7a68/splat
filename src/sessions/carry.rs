@@ -19,8 +19,7 @@ use std::{collections::BTreeMap, collections::HashMap, fs, path::Path, sync::Arc
 use uuid::Uuid;
 
 const DRAFT_LINE: &str = "> This draft was written automatically. Check it against your memory.";
-const RECAP: &str = "Recap of last time";
-use crate::sessions::{WHAT_HAPPENED, plan_heading};
+use crate::sessions::{PLAN, RECAP, Section, WHAT_HAPPENED, plan_section, said_of_plan};
 const PARTS: [&str; 3] = ["recap", "plan", "threads"];
 
 pub(super) fn threads_heading(found: &Headings<'_>) -> &'static str {
@@ -46,11 +45,11 @@ fn carried(text: &str) -> Carried {
         .unwrap_or_default()
 }
 
-fn units(found: &Headings<'_>, heading: &str) -> Vec<String> {
+fn units(found: &Headings<'_>, section: Option<Section>) -> Vec<String> {
     let body = found.body();
     let comments = Commented::of(body);
     let source: Vec<_> = body.lines().collect();
-    let words = found.section(heading).map_or(0..0, |section| section.words);
+    let words = section.map_or(0..0, |section| section.words);
     let (mut units, mut next) = (Vec::new(), 0);
     for block in found.blocks(words) {
         if block.number < next || comments.holds(block.lines.start) {
@@ -102,7 +101,7 @@ impl Source {
             .map_err(|_| format!("Splat cannot read {name}’s note."))?;
         let played = super::plan::played_in(book.events(), Some(note.id), plan.saved_runs, true);
         let found = headings(body_of(&text));
-        let mut threads = units(&found, threads_heading(&found));
+        let mut threads = units(&found, found.section(threads_heading(&found)));
         threads.retain(|unit| !task_parts(unit).is_some_and(|(done, _)| done));
         Ok(Self {
             id: note.id,
@@ -201,8 +200,8 @@ impl Offer {
             _ => Recap::Later,
         };
         let found = headings(body);
-        let fresh = |part, heading, lines: &[String]| -> Vec<String> {
-            let held = units(&found, heading);
+        let fresh = |part, section, lines: &[String]| -> Vec<String> {
+            let held = units(&found, section);
             let has: std::collections::HashSet<_> = held.iter().map(|unit| bare(unit)).collect();
             let new = lines
                 .iter()
@@ -211,8 +210,12 @@ impl Offer {
         };
         let offer = Self {
             recap,
-            plan: fresh("plan", &plan_heading(&found), &source.plan),
-            threads: fresh("threads", threads_heading(&found), &source.threads),
+            plan: fresh("plan", plan_section(&found), &source.plan),
+            threads: fresh(
+                "threads",
+                found.section(threads_heading(&found)),
+                &source.threads,
+            ),
         };
         (!offer.listed().is_empty()).then_some(offer)
     }
@@ -257,12 +260,15 @@ fn carry(text: &str, source: &Source) -> Result<(String, String), ActFault> {
         let tail = if old.end < body.len() { "\n" } else { "" };
         body.replace_range(old, tail);
     }
-    let found = headings(&body);
-    let (plan, threads) = (plan_heading(&found), threads_heading(&found));
+    let mut said = offer.result(source);
+    if !offer.plan.is_empty() {
+        said = said_of_plan(&body, said);
+    }
+    let threads = threads_heading(&headings(&body));
     let mut parts = carried(text).carried_parts;
     for (part, heading, block) in [
         (PARTS[0], RECAP, recap),
-        (PARTS[1], &*plan, offer.plan.join("\n")),
+        (PARTS[1], PLAN, offer.plan.join("\n")),
         (PARTS[2], threads, offer.threads.join("\n")),
     ] {
         if holds_open_code(&block) {
@@ -272,8 +278,12 @@ fn carry(text: &str, source: &Source) -> Result<(String, String), ActFault> {
             )));
         }
         if !block.is_empty() {
-            let at = add_below(&mut body, heading, &block);
-            inserted_in(&body, heading, at)?;
+            let place = |found: &Headings<'_>| match heading {
+                PLAN => plan_section(found),
+                _ => found.section(heading),
+            };
+            let at = add_below(&mut body, place, heading, &block);
+            inserted_in(&body, place, at)?;
         }
         if !block.is_empty() || part == PARTS[0] && offer.recap == Recap::Kept {
             parts.push(part.to_owned());
@@ -289,7 +299,7 @@ fn carry(text: &str, source: &Source) -> Result<(String, String), ActFault> {
         ("carried_parts", Some(Value::Sequence(parts))),
     ];
     let text = patch_fields(&whole, &fields).map_err(|_| ActFault::LineChanged)?;
-    Ok((text, offer.result(source)))
+    Ok((text, said))
 }
 
 impl Sessions {
@@ -800,14 +810,37 @@ mod tests {
         assert!(text.contains("## Recap of last time\n\nMy own words.\n\n## Plan"));
         assert_eq!(text.matches("about the ropes").count(), 1);
         assert!(words.ends_with("2 plan lines and 2 open threads. Your recap was kept."));
-        // So it is under a plan heading of another level, or with the DM's own name.
-        for heading in ["### Plan for tonight\n", "## Prep\n"] {
-            let own = own.replace("## Plan for tonight\n", heading);
-            let (written, _) = carry(&own, &source).unwrap();
-            let found = headings(body_of(&written));
-            let lines = units(&found, &plan_heading(&found));
-            assert_eq!(lines.len(), source.plan.len(), "{heading} {lines:?}");
+        // So it is under a plan heading of another level, or with the DM's own name, also below a
+        // story heading and a plan inside the secrets.
+        let secret = "## Secrets and clues\n\n### The plan\n\n- [ ] Betray them\n\n## Prep";
+        for heading in [
+            "### Plan for tonight",
+            "## Prep",
+            "## The duke’s plan\n\nA story.\n\n## Prep",
+            secret,
+        ] {
+            let own = own.replace("## Plan for tonight", heading);
+            let (written, said) = carry(&own, &source).unwrap();
+            let plan = format!(
+                "\n\n{heading}\n\n{here}- [[Ford Ambush]]\n- [ ] [[Shrine of Cinders]]\n\n## What happened"
+            );
+            assert!(written.contains(&plan), "{heading:?} in {written:?}");
+            let again = usize::from(heading.contains("Plan for tonight"));
+            assert_eq!(
+                written.matches("Plan for tonight").count(),
+                again,
+                "{written:?}"
+            );
+            assert!(said.ends_with("Your recap was kept."), "{said}");
         }
+        // With no plan section the lines get one, and the result says so.
+        let road = own.replace("## Plan for tonight", "## On the road");
+        let (written, said) = carry(&road, &source).unwrap();
+        assert!(written.contains("## Plan for tonight\n\n- [[Ford Ambush]]\n"));
+        assert!(
+            said.ends_with("Splat added the section “Plan for tonight”."),
+            "{said}"
+        );
     }
 
     #[test]

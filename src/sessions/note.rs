@@ -296,28 +296,44 @@ impl Sessions {
 
     pub(super) fn insert_line(
         &mut self,
-        words: String,
         undo: String,
-        insert: impl FnOnce(&mut String) -> Result<(), NotShown>,
+        insert: impl FnOnce(&mut String) -> Result<String, NotShown>,
     ) -> Result<(), String> {
         let (Some(draft), Some(session)) = (&mut self.draft, self.selected) else {
             return Err("Open a session first, then add it.".to_owned());
         };
+        let mut said = String::new();
         let act = draft.insert(session, |body| {
             let mut body = body.to_owned();
-            insert(&mut body)?;
+            said = insert(&mut body)?;
             Ok(body)
         });
-        self.note_done(words, undo, act.map_err(|fault| fault.words().to_owned())?);
+        self.note_done(said, undo, act.map_err(|fault| fault.words().to_owned())?);
+        Ok(())
+    }
+
+    /// A line for the plan. The result says when the plan section is new.
+    pub(super) fn insert_planned(
+        &mut self,
+        said: String,
+        undo: String,
+        insert: impl FnOnce(&mut String) -> Result<(), NotShown>,
+    ) -> Result<(), String> {
+        self.insert_line(undo, |body| {
+            let said = said_of_plan(body, said);
+            insert(body)?;
+            Ok(said)
+        })?;
+        self.reveal_added();
         Ok(())
     }
 
     pub fn add_to_note(&mut self, words: &str, name: String) -> bool {
         let mut end = 0;
         let said = format!("Added “{name}” to the notes.");
-        let added = self.insert_line(said, format!("Undo add {name}"), |body| {
+        let added = self.insert_line(format!("Undo add {name}"), |body| {
             end = insert_in_note(body, words);
-            Ok(())
+            Ok(said)
         });
         match added {
             Ok(()) => self.gv_show_in_note(end),
@@ -350,11 +366,9 @@ impl Sessions {
     pub fn add_link_to_plan(&mut self, link: &str) -> Result<(), String> {
         let (line, name) = (format!("- {link}"), plain_links(link));
         let said = format!("Added “{name}” to the plan.");
-        self.insert_line(said, format!("Undo add {name}"), |body| {
+        self.insert_planned(said, format!("Undo add {name}"), |body| {
             insert_in_plan(body, &line)
-        })?;
-        self.reveal_added();
-        Ok(())
+        })
     }
 
     pub fn gv_open_link(

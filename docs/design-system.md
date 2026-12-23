@@ -2779,9 +2779,15 @@ caret, or at the end of what the editor shows.
 
 ### The session's plan
 
-The note is the plan, and shows it whole. Its plan section is **Plan for tonight**, at any heading level. Without
-that heading it is the first heading below the title with one of the words plan, prep, preparation, scenes or
-tonight. Splat adds its lines there, and adds `## Plan for tonight` when the note has no plan section.
+The note is the plan, and shows it whole. One function finds the plan section, for each reader and writer
+(`sessions::plan_section`). It is **Plan for tonight**, at any heading level. Without that heading it is the first
+heading whose whole text is one of these, in any case: Plan, The plan, Tonight, Tonight’s plan, Plan for the
+session, Session plan, Prep, Session prep, Preparation, Scenes. A level 1 heading is a title and does not count.
+A heading inside Recap, Secrets and clues, What happened, Open threads, Next time or Loot and rewards does not
+count.
+
+Splat adds its lines at the end of the plan section. When the note has none, the act adds `## Plan for tonight` at
+the end of the note, and its result says so. The empty **Plan** names the most used headings.
 
 **Plan** lists what is planned and what happened: first the session's Timeline events in story order, then the
 scenes, fights and groups of the plan section in the order of the note. One **Plan** heading with a count

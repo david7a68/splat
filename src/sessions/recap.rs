@@ -120,31 +120,22 @@ fn recap_preview(body: &str, processed: impl FnOnce() -> Option<String>) -> Opti
 
 fn recap_prose(body: &str, processed: impl FnOnce() -> Option<String>) -> Option<String> {
     let shared = crate::sessions::shareable_words(body);
-    let body = shared.as_ref();
-    let found = crate::sessions::headings(body);
-    if let Some(words) = written_prose(&found) {
+    if let Some(words) = written_prose(&crate::sessions::headings(&shared)) {
         return Some(words);
     }
     if let Some(words) = processed() {
         return Some(words);
     }
-    let plan = crate::sessions::plan_heading(&found);
-    let mut skipped: Vec<_> = ["Recap of last time", &plan]
+    let found = crate::sessions::headings(body);
+    let skipped: Vec<_> = [crate::sessions::RECAP, crate::sessions::SECRETS]
         .into_iter()
         .flat_map(|name| found.sections(name))
-        .map(|section| section.words)
+        .chain(crate::sessions::plan_section(&found))
         .collect();
-    skipped.sort_by_key(|range| range.start);
-    let mut skipped = skipped.into_iter().peekable();
+    let is_skipped = |at| skipped.iter().any(|section| section.words.contains(&at));
     found
         .blocks(0..body.len())
-        .filter(|block| {
-            let at = block.lines.start;
-            while skipped.peek().is_some_and(|range| range.end <= at) {
-                skipped.next();
-            }
-            !skipped.peek().is_some_and(|range| range.contains(&at))
-        })
+        .filter(|block| !is_skipped(block.lines.start))
         .find_map(|block| {
             let crate::sessions::Kind::Words(line) = block.kind else {
                 return None;
@@ -285,6 +276,15 @@ mod tests {
             (
                 "## Plan for tonight\n- [ ] A\n\n@\n\n^\nB.\n\n## Open threads\n\nC.\n",
                 "C.",
+            ),
+            // The plan is one section: not the title, and not a second name beside it.
+            (
+                "# Prep\n## History\n- [ ] We met.\n## Prep\n- [ ] A\n",
+                "We met.",
+            ),
+            (
+                "## Secrets and clues\n### Plan for tonight\nA.\n## Prep\nWe met.\n",
+                "We met.",
             ),
             ("^\nWe won.\n\n@\nWe ran.", "We ran."),
             ("^\nWe won.\n\n@\n", ""),

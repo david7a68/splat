@@ -208,6 +208,8 @@ fn the_note_shows_its_plan() {
     let shell = &mut shell;
     new_session_on_page(shell, "The Crossing");
     set_plan_text(shell, "- [ ] Pay the ferryman\n");
+    let recap = "## Recap of last time\n";
+    shell.replace_in_note(recap, &format!("{recap}\nThe ropes burned.\n"));
     shell.click("Play session");
     shell.show_page(Page::Sessions);
     for heading in ["Secrets and clues", "What happened"] {
@@ -217,6 +219,23 @@ fn the_note_shows_its_plan() {
     shell.press("ctrl-f");
     shell.type_text("ferryman");
     shell.expect_words("1 of 1");
+    shell.press("escape");
+
+    // A note with no plan section: the panel names the headings that it reads, and Add makes one.
+    let own = "The ferry leaves at dusk.\n";
+    set_note(shell, own);
+    expect_fights(shell);
+    shell.click("Plan");
+    shell.expect_contains("Splat reads the plan under “Plan for tonight”");
+    shell.capture("session-plan-in-note__no-plan-section__1200x800");
+    shell.click_through(&["Add a fight", "Shrine of Cinders"]);
+    shell.expect_contains("Splat added the section “Plan for tonight”.");
+    let link = "[[Encounters/Shrine of Cinders|Shrine of Cinders]]";
+    let made = format!("{own}\n## Plan for tonight\n\n- {link}\n");
+    shell.expect_note(&made, "the fight has a section");
+    shell.capture("session-plan-in-note__section-added__1200x800");
+    shell.click("Undo add Shrine of Cinders");
+    shell.expect_note(own, "the section goes with the fight");
 }
 
 /// An added row comes into view between the Add strip and the footer with its Undo.

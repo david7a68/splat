@@ -3,7 +3,8 @@
 use super::{
     ActFault, Clip, DEFAULT_FOLDER, Draft, DraftState, NewNote, Note, Recording, Template, body_of,
     clip::new_recording_path, create_note, folder_setting, insert_in_note, insert_in_plan,
-    list_templates, parts_of, plain_links, recording_title, update_details, without_own_heading,
+    list_templates, parts_of, plain_links, recording_title, said_of_plan, update_details,
+    without_own_heading,
 };
 use crate::design::{self, SaveWord, Status, colors, icons, memo::Changed};
 use crate::processing::settings::{ProcessingSettings, SettingsLink};

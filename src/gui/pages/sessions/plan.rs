@@ -19,6 +19,10 @@ use gpui::{
 use std::{cell::Cell, collections::HashMap, rc::Rc};
 use uuid::Uuid;
 
+/// The most used of the names that `sessions::plan_section` reads.
+const PLAN_HEADINGS: &str =
+    "Splat reads the plan under “Plan for tonight”, “Plan”, “Prep”, “Scenes” or “Tonight”.";
+
 /// A menu over the draft stops before the editor's scroll bar.
 pub(super) fn menu_lane() -> Pixels {
     theme::SCROLL_BAR_WIDTH + kit::note_editor::frame_inset()
@@ -183,10 +187,11 @@ pub(super) fn render(
     });
     let empty = lines.is_empty() && scene.is_none() && footer.is_empty();
     let empty = empty.then(|| {
-        kit::secondary_text(match carry {
+        let first = match carry {
             true => "Choose Carry over to bring in last time’s notes.",
             false => "Nothing planned yet.",
-        })
+        };
+        [first, PLAN_HEADINGS].map(kit::secondary_text)
     });
     let shares = placement == Placement::Above && root.app.sessions.gv_event_open();
     let share = shares.then(|| {
@@ -206,7 +211,7 @@ pub(super) fn render(
         .children(changes)
         .children(lines)
         .children(rows.xp.clone().map(small))
-        .children(empty)
+        .children(empty.into_iter().flatten())
         .children(scene);
     let column = kit::scroll_column("session-plan", content)
         .fit()

@@ -99,8 +99,11 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
 - Open **Lookup** on the right with **Ctrl+K**. Select **Play session** to open the
   **DM screen**. **Return to play** takes you back to the same live section
   even if you opened another draft.
-- Write the plan in the note, under **Plan for tonight** or a heading of your own such as
-  `## Prep`.
+- Write the plan in the note, under **Plan for tonight**. Splat also reads a heading of
+  your own at level 2 or below: `Plan`, `The plan`, `Tonight`, `Tonight’s plan`,
+  `Plan for the session`, `Session plan`, `Prep`, `Session prep`, `Preparation` or
+  `Scenes`. The first one is the plan. If the note has none, Splat adds
+  `Plan for tonight` when you add a fight or a scene, and says so.
 - Select **Plan** above the draft to see its rows and the session’s events. It stays open
   when you change sessions. With an event open, choose **More note space**
   to make room for writing, or **More plan space** to restore the split.

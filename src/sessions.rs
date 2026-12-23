@@ -493,14 +493,18 @@ pub struct NotShown {
     pub in_code: bool,
 }
 
-pub fn inserted_in(body: &str, section: &str, range: Range<usize>) -> Result<(), NotShown> {
+/// Checks that the words at `range` stand in the section that `place` finds.
+pub fn inserted_in(
+    body: &str,
+    place: impl Fn(&Headings<'_>) -> Option<Section>,
+    range: Range<usize>,
+) -> Result<(), NotShown> {
     let found = headings(body);
     let in_code = found
         .code()
         .iter()
         .any(|code| code.start < range.start && code.contains(&range.start));
-    let inside = found
-        .section(section)
+    let inside = place(&found)
         .is_some_and(|found| found.words.start <= range.start && range.end <= found.words.end);
     if in_code || !inside {
         return Err(NotShown { in_code });
@@ -530,8 +534,14 @@ pub fn bare(line: &str) -> &str {
     task_parts(line).map_or_else(|| item().unwrap_or(line).trim(), |(_, words)| words)
 }
 
-pub fn add_below(body: &mut String, heading: &str, block: &str) -> Range<usize> {
-    if let Some(section) = section(body, heading) {
+/// Puts `block` at the end of the section that `place` finds, else under a new `heading`.
+pub fn add_below(
+    body: &mut String,
+    place: impl Fn(&Headings<'_>) -> Option<Section>,
+    heading: &str,
+    block: &str,
+) -> Range<usize> {
+    if let Some(section) = place(&headings(body)) {
         return put_below(body, section.words, block);
     }
     let gap = match body.as_str() {
@@ -609,8 +619,7 @@ fn after_title(found: &Headings<'_>, is_title: impl FnOnce(&str) -> bool) -> usi
 }
 
 fn first_prompt(found: &Headings<'_>, start: usize) -> Option<Range<usize>> {
-    let plan = found.section(&plan_heading(found));
-    let plan = plan.map(|section| section.heading.start);
+    let plan = plan_section(found).map(|section| section.heading.start);
     empty_sections(found)
         .into_iter()
         .filter(|range| range.start >= start)
@@ -756,20 +765,57 @@ pub fn section_text(body: &str, heading: &str) -> Option<String> {
 
 pub const PLAN: &str = "Plan for tonight";
 
-/// The heading of the plan in this note: `Plan for tonight`, else the first one that says it in
-/// the DM's own words. A title is no plan.
-pub fn plan_heading(found: &Headings<'_>) -> String {
-    const WORDS: [&str; 5] = ["plan", "prep", "preparation", "scenes", "tonight"];
-    let says = |heading: &&splat_content_ui::note_draft::headings::Heading| {
-        let words = heading.words.to_lowercase();
-        let mut words = words.split(|c: char| !c.is_alphanumeric());
-        heading.level > 1 && words.any(|word| WORDS.contains(&word))
+/// The plan of a note: `Plan for tonight`, else the first section with one of the DM's own names
+/// for it. A title is no plan, and nor is a heading inside another section that Splat knows.
+/// All that reads or writes the plan takes its place from here.
+pub fn plan_section(found: &Headings<'_>) -> Option<Section> {
+    const OWN: [&str; 10] = [
+        "Plan",
+        "The plan",
+        "Tonight",
+        "Tonight's plan",
+        "Plan for the session",
+        "Session plan",
+        "Prep",
+        "Session prep",
+        "Preparation",
+        "Scenes",
+    ];
+    const OTHERS: [&str; 7] = [
+        "Recap",
+        RECAP,
+        SECRETS,
+        WHAT_HAPPENED,
+        THREAD_HEADINGS[0],
+        THREAD_HEADINGS[1],
+        REWARDS,
+    ];
+    let own = || {
+        let mut other_end = 0;
+        found.iter().enumerate().find_map(|(at, heading)| {
+            let name = heading.words.replace('’', "'");
+            let is_in = |names: &[&str]| names.iter().any(|one| one.eq_ignore_ascii_case(&name));
+            if heading.lines.start < other_end {
+                return None;
+            }
+            if is_in(&OTHERS) {
+                other_end = found.section_end(at);
+            }
+            (heading.level > 1 && is_in(&OWN)).then(|| found.section_of(at))
+        })
     };
-    let own = found.iter().find(says);
-    let own = own.filter(|_| found.section(PLAN).is_none());
-    own.map_or(PLAN, |heading| &heading.words).to_owned()
+    found.section(PLAN).or_else(own)
 }
 
+/// What an act says after it adds to the plan of `body`: `said`, and the section that it makes.
+pub fn said_of_plan(body: &str, said: String) -> String {
+    match plan_section(&headings(body)) {
+        Some(_) => said,
+        None => format!("{said} Splat added the section “{PLAN}”."),
+    }
+}
+
+pub const RECAP: &str = "Recap of last time";
 pub const SECRETS: &str = "Secrets and clues";
 
 pub fn shareable_words(body: &str) -> std::borrow::Cow<'_, str> {
@@ -792,9 +838,8 @@ pub fn shareable_words(body: &str) -> std::borrow::Cow<'_, str> {
 
 pub fn insert_in_plan(body: &mut String, words: &str) -> Result<(), NotShown> {
     let mut out = body.clone();
-    let plan = plan_heading(&headings(body));
-    let at = add_below(&mut out, &plan, words.trim());
-    inserted_in(&out, &plan, at)?;
+    let at = add_below(&mut out, plan_section, PLAN, words.trim());
+    inserted_in(&out, plan_section, at)?;
     *body = out;
     Ok(())
 }
@@ -1009,7 +1054,7 @@ impl PlanEntry {
 
 pub fn plan_entries_in(headings: &Headings<'_>) -> Vec<PlanEntry> {
     let body = headings.body();
-    let Some(plan) = headings.section(&plan_heading(headings)) else {
+    let Some(plan) = plan_section(headings) else {
         return Vec::new();
     };
     let comments = crate::note_editor::comments::Commented::of(body);
@@ -1706,14 +1751,15 @@ pub const REWARDS_NOT_READ: &str =
 
 fn add_rewards(text: &str, id: &str, block: &str) -> Result<(String, usize), &'static str> {
     let mut after = text.to_owned();
-    let block_at = add_below(&mut after, REWARDS, block.trim_end()).start;
+    let place = |found: &Headings<'_>| found.section(REWARDS);
+    let block_at = add_below(&mut after, place, REWARDS, block.trim_end()).start;
     let read = outline(&after);
     let mut matching = read.iter().filter(|found| !found.review && found.id == id);
     let ours = matching
         .next()
         .is_some_and(|found| found.range == (block_at..block_at + block.len()))
         && matching.next().is_none();
-    match inserted_in(&after, REWARDS, block_at..block_at + block.len()) {
+    match inserted_in(&after, place, block_at..block_at + block.len()) {
         Err(NotShown { in_code: true, .. }) => return Err(REWARDS_IN_CODE),
         Err(_) => return Err(REWARDS_NOT_READ),
         Ok(()) if !ours => return Err(REWARDS_NOT_READ),
@@ -2654,7 +2700,7 @@ mod tests {
             proptest::prop_oneof![
                 proptest::sample::select(vec![
                     "# What happened", "## What happened", "### What happened ##", "## Plan for tonight",
-                    "## Plan for tonight ", "#", "##", "What happened", "---", "===", "```", "~~~",
+                    "## Plan for tonight ", "# Prep", "## Prep", "### The plan", "## Secrets and clues", "#", "##", "What happened", "---", "===", "```", "~~~",
                     "    # Indented", "> # Quoted", "- # Listed", "1. ## Numbered", "<div>",
                     "# Read the dial", "", "A kite rose.", "é", "\t# Tab", "#tag",
                 ]).prop_map(str::to_owned),
@@ -2753,16 +2799,38 @@ mod tests {
         insert_in_plan(&mut body, "- [[B]]").unwrap();
         let both = "## Plan for tonight\n\n- [[A]]\n- [[B]]\n\n\n## What happened\n\n";
         assert_eq!(body, both);
-        // The DM's own name for the plan takes the line. A title, or a longer word, is no plan.
-        for heading in ["## Prep", "### Tonight’s plan"] {
-            let note = |lines| format!("# The plan of a king\n\n## Plants\n\n{heading}\n\n{lines}");
-            let mut own = note("- [ ] A\n\n## Notes\n");
+        // The first of the DM's own names for the plan is the plan. A title, a story heading and
+        // a heading inside another section are not.
+        let secret = "## Secrets and clues\n\n### The plan\n\n- [ ] Betray them\n\n";
+        for (before, heading) in [
+            ("# Prep\n\n## History\n\n- [ ] Old\n\n", "## Prep"),
+            (
+                "## The duke’s plan\n\n## Scenes from the war\n\n",
+                "### TONIGHT’S plan",
+            ),
+            (secret, "## Tonight's plan"),
+            ("## Prep\n\n- [ ] Old\n\n", "### Plan for tonight"),
+        ] {
+            let note = |lines| format!("{before}{heading}\n\n{lines}\n## Prep\n\n- [ ] Z\n");
+            let mut own = note("- [ ] A\n");
             insert_in_plan(&mut own, "- [[B]]").unwrap();
-            assert_eq!(own, note("- [ ] A\n- [[B]]\n\n## Notes\n"));
+            assert_eq!(own, note("- [ ] A\n- [[B]]\n"));
+            assert_eq!(plan_lines(&own).len(), 2, "{own}");
+            assert_eq!(said_of_plan(&own, "Added.".into()), "Added.");
         }
-        let mut other = "## Next time\n\n".to_owned();
-        insert_in_plan(&mut other, "[[A]]").unwrap();
-        assert!(other.contains("[[A]]"));
+        // Without a plan the act makes the section, and says so.
+        for none in [
+            "",
+            "The ferry leaves.\n",
+            "## On the road\n\n- [ ] A\n",
+            secret,
+        ] {
+            let mut made = none.to_owned();
+            insert_in_plan(&mut made, "- [[B]]").unwrap();
+            assert!(made.starts_with(none) && made.ends_with("## Plan for tonight\n\n- [[B]]\n"));
+            let said = "Added. Splat added the section “Plan for tonight”.";
+            assert_eq!(said_of_plan(none, "Added.".into()), said);
+        }
         // An open code block above the plan or in it: the line would be code. Nothing changes.
         for fenced in [
             "## Recap of last time\n\n```\nsignal\n\n## Plan for tonight\n\n- [[Bridge]]\n",
