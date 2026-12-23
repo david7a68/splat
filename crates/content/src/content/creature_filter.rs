@@ -235,12 +235,14 @@ pub enum Number {
 pub type Range = (Option<f64>, Option<f64>);
 
 impl Number {
-    /// The number, and the word that a text has for it.
-    pub fn named(word: &str) -> Option<(Self, &str)> {
+    /// The words that name a number which stands after them: the number of an entry that the index
+    /// has, if there is one, and the word that a text has for it.
+    pub fn named(word: &str) -> Option<(Option<Self>, &str)> {
         match word {
-            "cr" | "challenge" => Some((Self::Challenge, word)),
-            "level" | "lvl" => Some((Self::Level, "level")),
-            "ac" => Some((Self::Armor, word)),
+            "cr" | "challenge" => Some((Some(Self::Challenge), word)),
+            "level" | "lvl" => Some((Some(Self::Level), "level")),
+            "ac" => Some((Some(Self::Armor), word)),
+            "dc" | "hp" | "xp" => Some((None, word)),
             _ => None,
         }
     }
