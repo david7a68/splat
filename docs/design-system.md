@@ -3156,16 +3156,32 @@ DM screen; a fight or a recording starts play without it.
 - **Compact grid.** The columns share the width down to 720 px (`MIN_GRID_WIDTH`). Below that, all 12 columns
   keep their place and the grid scrolls in both directions. The play bar, warnings and grid controls stay
   outside the scroll. A wide tile wraps its text to the part of the tile in view.
-- Each grid keeps its own position. Bring a tile into view when it gets the keyboard, when the DM adds it, and
-  after a move or resize by key. An open side panel keeps the active tile in view. When the panel closes, the
-  earlier position returns unless the DM moved the grid.
+- Each grid keeps its own position, and `Done` gives back the one from before Arrange. That position moves only
+  when it shows no part of the tile that had the keyboard last, or not the title of one that Arrange added.
+  Bring a tile into view when it gets the keyboard, when the DM adds it, and after a move or resize by key. An
+  open side panel keeps the active tile in view. When the panel closes, the earlier position returns unless the
+  DM moved the grid.
 - In Play the wheel moves the innermost column with room in that direction, then the grid. Alt+wheel pans over
   any tile, and Alt+Shift+wheel pans sideways. Alt+Up and Alt+Down pan vertically, Alt+PageUp and Alt+PageDown
   sideways. In Arrange a plain wheel moves the grid. A narrow grid shows the sideways gesture and keys in the
   band.
-- Keep a chosen row height on this computer for all campaigns. `Automatic` clears it. Without a choice, fit the
-  starter's seven rows to the window while tiles stand as in the starter. Other layouts start at 72 px and grow
-  until the last used row, and at least 12 rows, fill the room.
+- Keep a chosen row height on this computer for all campaigns. `Automatic` clears it. Without a choice, the used
+  rows of each layout fit the window (`fit_rows`), and a grid scrolls only when they do not fit at 48 px. An
+  empty grid counts the starter's seven rows. The rows leave room for the fight strip and one line of results,
+  so a result moves no tile; in Play an older result takes one more line. Arrange holds the count of rows from
+  its start, so that a change of one tile leaves the others as they are. `Done` fits them again.
+- **A new tile or pin goes where the DM sees it** (`placement::best`). Pin, `Add tile` and `Add Current section
+  tile` ask the same function. For each place it makes the act on a copy of the grid (`placement::outcome`) and
+  reads where the page then draws each tile: the fitted rows, the results and the scroll that shows the new tile,
+  or after Arrange the view that `Done` gives back. A change of the page's layout changes `viewport::Room::draw`
+  with it. The first difference between two places decides:
+  1. It covers no tile that the DM watches: Party, Current section, Fight, Lookup and the session's log.
+  2. The fewest titles go out of view or under the new tab. A pin may cover a pin.
+  3. The view stays where it is.
+  4. Party, Current section, Fight and Lookup keep their usual size.
+  5. The rows keep the most height, so the other tiles keep theirs.
+  6. It covers no pin, then takes no part of a tile: free room and an empty tile come first.
+  7. The new tile is whole in the view, then as large as can be.
 - An empty grid says `This grid has no tiles. Choose Arrange to add one.`
 - **The band.** One `Read` row at the page's bottom edge, outside the grid's scroll, holds the grid names, the
   latest D&D Beyond roll and `Arrange`. While the names need more than a third of the width, the current name
@@ -3184,16 +3200,17 @@ The page plays its grid or arranges it. Each handler checks at the event that th
 that mode (`tile::on`, `acts_on`), so a control that the last frame painted does nothing after a change. Each
 write names its target and changes the newest valid layout; a target that is gone refuses the write.
 
-- **Play.** Tiles act. The DM can pin a reference, add or remove a tab, and add a Current section tile from the
-  band. An empty tile offers `Remove empty tile`. A tile with content is moved, resized, split and removed in
-  Arrange.
-- **Arrange.** `Arrange` starts it; `Done`, Enter on a tile and Escape end it. It works without a session. Tiles
-  show their content without live controls, links or editors, and Play's selection and scroll stay as they were.
-  A tile has a hairline frame outside its text edge, so its title keeps its place in both modes. The title line
-  ends with Add tab, Tile actions, the settings gear and `Remove tile`; a small tile puts them in Tile actions.
-  Guidance stands above the grid, and a free cell shows a faint dot. When Lookup or Trackers needs the grid's
-  Lookup tile, offer `Done and open Lookup` or `Done and open Trackers`. An open form of Arrange keeps its
-  changes in a local draft.
+- **Play.** Tiles act. The DM can pin a reference, also beside a tile that gives it half of its place, add or
+  remove a tab, and add a Current section tile from the band. An empty tile offers `Remove empty tile`. A tile
+  with content is moved, resized and removed in Arrange.
+- **Arrange.** `Arrange` starts it; `Done`, Enter on a tile and Escape end it. Then the tile that had the
+  keyboard last has it, else the first title in view, or `Arrange` in a grid with no tiles. It works without a
+  session. Tiles show their content without live controls, links or editors, and Play's selection and scroll stay
+  as they were. A tile has a hairline frame outside its text edge, so its title keeps its place in both modes.
+  The title line ends with Add tab, Tile actions, the settings gear and `Remove tile`; a small tile puts them in
+  Tile actions. Guidance stands above the grid, and a free cell shows a faint dot. When Lookup or Trackers needs
+  the grid's Lookup tile, offer `Done and open Lookup` or `Done and open Trackers`. An open form of Arrange keeps
+  its changes in a local draft.
   - **Move.** Drag the tile's body. An outline at whole cells follows the pointer with the tile's title: accent
     where the tile can go, warning with `Taken by “Party”.` where it cannot. When each of two tiles fits the
     other's place, the outline says `Swap with “Party”` and the release swaps them. A drag near the edge pans
@@ -3205,7 +3222,7 @@ write names its target and changes the newest valid layout; a target that is gon
     Name the obstacle or the least span when a key cannot act. F2 renames the grid.
   - **Add.** `Add tile` lists the kinds, each with one muted line that says what it shows (`Spec::about`), then
     **Entry** and an empty tile. Section asks for a heading and Quick actions for its actions first; Cancel
-    leaves the grid as it was. A new tile takes the first free place for its default span and gets the keyboard.
+    leaves the grid as it was. The new tile gets the keyboard.
   - **Grids.** `Add grid` makes `Grid N`, shows it and opens Rename (`Keep Grid N`, `Rename`). `⋯` holds
     `Rename…` and `Remove grid`. The last grid cannot be removed (`A DM screen has at least one grid.`). `Row
     height` has a stepper, a typed value that goes to the nearest step, and `Automatic`.
@@ -3362,12 +3379,13 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - Pin from Lookup, World, Library or the Session outline. A map of the grid shows each place as a button; its
   menu chooses another grid without a change of the grid in play. Name the entry above it and the place in words
   (`Below Clues`).
-- In Play a tile's whole area adds a tab and a free area adds a tile. In Arrange the centre adds a tab, and an
-  edge splits the tile when each part fits its tabs.
+- The centre of a tile adds a tab, an edge splits the tile when each part fits its tabs, and a free area adds a
+  tile. The map opens on the place that `Add tile` takes too (`placement::best`).
 - When a tile holds the pin already, its centre offers **Select existing tab**. Choose a free area for a second
   copy.
 - Arrows move by position, Page Up and Page Down visit each place in order, and Enter, a double-click or **Pin
-  here** pins. Escape goes back without a write. A drag of an entry over the grid shows the same places.
+  here** pins. Escape goes back without a write. A drag of an entry over the grid in Play adds a tab over a
+  tile's whole area, and a tile over a free one.
 - A pin to a section needs one heading of that name, checked again at the pin. When the layout changed, say
   `The grid changed. Refresh the map and choose again.`
 - On the DM screen, bring the chosen tile into view. On another page, name the entry, the grid and a neighbour

@@ -1,6 +1,6 @@
 //! Arrange: the DM moves, resizes, swaps, adds and removes the tiles of a grid.
 use super::settings::{self, Field, SettingsKind};
-use super::{GAP, Gauge, Titles, acts_on, on_grid, tabs};
+use super::{GAP, Gauge, Titles, acts_on, on_grid, placement, tabs, viewport};
 use crate::gui::theme::{self, Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::screen::{self, Grid, Kind, Place, Rect, ShownGrid, Span, TabKey, Tile, TileKey, Title};
@@ -20,10 +20,7 @@ pub(super) fn addable() -> [Kind; 9] {
         Kind::Due,
         Kind::CurrentScene,
         Kind::Rolls,
-        Kind::Section(screen::Section {
-            target: screen::Target::ThisSession,
-            heading: crate::sessions::WHAT_HAPPENED.to_owned(),
-        }),
+        Kind::Section(screen::Section::log()),
         Kind::Lookup,
     ]
 }
@@ -63,6 +60,8 @@ pub(crate) struct State {
     pub(super) gauge: Option<Gauge>,
     drawn: Rc<Cell<(Point<Pixels>, Point<Pixels>)>>,
     pub(super) scroll: gpui::ScrollHandle,
+    /// The `Arrange` button, which has the keyboard again when the page shows no tile.
+    button: Option<gpui::FocusHandle>,
 }
 
 impl State {
@@ -127,7 +126,12 @@ pub(super) fn guidance(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
     Some(bar.into_any_element())
 }
 
-pub(super) fn set(root: &mut SplatRoot, on: bool, window: &Window, cx: &mut Context<SplatRoot>) {
+pub(super) fn set(
+    root: &mut SplatRoot,
+    on: bool,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
     let state = &mut root.pages.screen;
     if state.arranging == on || (on && root.app.screen.screen().is_err()) {
         return;
@@ -136,11 +140,59 @@ pub(super) fn set(root: &mut SplatRoot, on: bool, window: &Window, cx: &mut Cont
     state.arranging = on;
     super::tiles_hidden(root);
     root.place_lookup(window, cx);
+    if !on {
+        done(root, window, cx);
+    }
     cx.notify();
 }
 
-pub(super) fn arrange_button(temporary: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
+/// Give back the view from before Arrange, and the keyboard to the tile that had it last.
+fn done(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
+    let shown = super::shown(root);
+    let mut worked = None;
+    for (id, grid) in &mut root.pages.screen.loaded().grids {
+        let last = grid.end_arrange();
+        if shown.as_ref().is_some_and(|shown| shown.grid.id == *id) {
+            worked = last;
+        }
+    }
+    let tile = shown.and_then(|shown| {
+        let grid = &shown.grid;
+        let before = root.pages.screen.grid(&grid.id).active.take();
+        let now = viewport::Scene::of(root, grid, window, cx).now;
+        let (worked, added) = worked.unzip();
+        let shows = |tile: &&&Tile| {
+            let added = added == Some(true) && Some(&tile.id) == worked.as_ref();
+            now.stays_for(&tile.id, added)
+        };
+        let tiles = grid.reading_order();
+        let of = |id: Option<&String>| tiles.iter().find(|tile| Some(&tile.id) == id);
+        let tile = of(worked.as_ref())
+            .or_else(|| of(before.as_ref()).filter(shows))
+            .or_else(|| tiles.iter().find(|tile| now.titled(&tile.id)))
+            .or_else(|| tiles.iter().find(shows))
+            .or(tiles.first())?;
+        Some((shown.key(&tile.id), shows(&tile)))
+    });
+    match tile {
+        Some((key, true)) => {
+            tabs::focus(root, &key, window, cx);
+            kit::focus::restored(&root.pages.screen.tile(&key, cx).focus, window, cx);
+        }
+        Some((key, false)) => focus(root, &key, window, cx),
+        None => window.focus(&button_focus(root, cx), cx),
+    }
+}
+
+pub(super) fn button_focus(root: &mut SplatRoot, cx: &gpui::App) -> gpui::FocusHandle {
+    let button = &mut root.pages.screen.arrange.button;
+    button.get_or_insert_with(|| cx.focus_handle()).clone()
+}
+
+pub(super) fn arrange_button(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
+    let temporary = root.app.screen.temporary();
     kit::Button::quiet("screen-arrange", "Arrange")
+        .track(&button_focus(root, cx))
         .blocked(temporary.then_some(super::ARRANGE_WAITS))
         .density(Density::Read)
         .on_click(cx.listener(|root, _, window, cx| set(root, true, window, cx)))
@@ -203,7 +255,7 @@ pub(super) fn band(
     let new_tile = tabs::Destination::NewTile(grid.clone());
     let add_tile = tabs::catalog(add_tile, new_tile, None, shown.grid.has_lookup(), cx);
     let add_tile = add_tile.item(empty);
-    let height = super::fit_rows(root, Some(&shown.grid), window);
+    let height = super::fit_rows(root, &shown.grid, window, cx);
     let well = kit::stepper::well_for(window, 3);
     let range = i64::from(screen::RowHeight::LEAST)..=i64::from(screen::RowHeight::MOST);
     let height = height.get().into();
@@ -281,33 +333,12 @@ pub(super) fn add(
     };
     match asks {
         Some((field, pick)) => settings::open(root, field, pick, window, cx),
-        None => match add_to_free_space(root, grid, kind) {
+        None => match placement::add(root, grid, kind, window, cx) {
             Ok(key) => focus(root, &key, window, cx),
             Err(why) => root.app.screen.acts.refuse(why),
         },
     }
     cx.notify();
-}
-
-pub(super) fn add_to_free_space(
-    root: &mut SplatRoot,
-    grid: &str,
-    kind: Option<Kind>,
-) -> Result<TileKey, String> {
-    let usual = Span { cols: 4, rows: 6 };
-    let span = kind.as_ref().map_or(usual, |kind| kind.spec().default);
-    let screen = root.app.screen.screen().map_err(|why| why.headline())?;
-    let held = screen
-        .grid(grid)
-        .ok_or("This grid is no longer in DM screen.json.")?;
-    let tile = Tile::of(held.first_free(span), kind);
-    let key = TileKey {
-        grid: grid.to_owned(),
-        tile: tile.id.clone(),
-    };
-    root.app.screen.add_tile(grid, tile)?;
-    root.pages.screen.grid(grid).reveal = Some(key.tile.clone());
-    Ok(key)
 }
 
 pub(super) fn focus(root: &mut SplatRoot, key: &TileKey, window: &mut Window, cx: &mut gpui::App) {

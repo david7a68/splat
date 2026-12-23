@@ -17,6 +17,13 @@ impl RowHeight {
         Self((px + Self::STEP / 2) / Self::STEP * Self::STEP)
     }
 
+    /// The tallest height at which `rows` rows, each with its gap, fit in `room`.
+    pub fn fit(room: f32, rows: u32, gap: f32) -> Self {
+        let step = f32::from(Self::STEP);
+        let whole = (((room + gap) / rows as f32 - gap) / step).floor() * step;
+        Self::new(whole as i64)
+    }
+
     pub fn px(self) -> f32 {
         self.0.into()
     }
@@ -48,10 +55,6 @@ impl Kept {
         let id = self.shown.get(&campaign);
         let at = id.and_then(|id| screen.grids.iter().position(|grid| grid.id == *id));
         at.unwrap_or(0)
-    }
-
-    pub fn row_height(&self) -> RowHeight {
-        RowHeight::new(self.row_height.unwrap_or(72).into())
     }
 
     pub fn tab(&self, campaign: Uuid, key: &super::TileKey) -> Option<&str> {
