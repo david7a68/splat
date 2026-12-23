@@ -531,7 +531,7 @@ pub(super) fn entries_column(
         .view(&library.query());
     match &reveal {
         Some(Reveal::Place(Some(place))) => root.pages.lists.restore(*place),
-        Some(Reveal::Start) => root.pages.lists.forget(&key),
+        Some(Reveal::Start | Reveal::Top) => root.pages.lists.forget(&key),
         _ => {}
     }
     let height = columns.row_height();

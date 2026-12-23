@@ -83,8 +83,10 @@ pub struct Place {
 /// Where the list scrolls to.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Reveal {
-    /// The first row, for a new order.
+    /// The first row, which is the active one of a new order.
     Start,
+    /// The top. The open entry is the active row.
+    Top,
     Row,
     Place(Option<design::list_place::ListPlace>),
 }
@@ -184,9 +186,9 @@ impl Library {
             let other = old.is_none_or(|(((old, _), _), _)| old.0 != place.0);
             // The DM did not choose a preview, so the groups show from the first.
             let preview = self.open.is_some() && self.opened_by == OpenedBy::Preview;
-            let start = plain && preview && old.is_some() && !asked;
-            if (other || start) && self.reveal.is_none() {
-                self.reveal = Some(if start { Reveal::Start } else { Reveal::Row });
+            let top = plain && preview && old.is_some() && !asked;
+            if (other || top) && self.reveal.is_none() {
+                self.reveal = Some(if top { Reveal::Top } else { Reveal::Row });
             }
             let ctx = self.ctx.as_ref();
             let found = self

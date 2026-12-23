@@ -1528,9 +1528,10 @@ an empty section and an empty heading. A group with one row has its count in the
 last five entries that the DM opened, then `Made for this campaign`, then the kinds in the order of the
 sections. An entry has one row, in the first group that holds it. World notes and encounters have a page of
 their own, so they stay under their kind. Rows keep their places while the DM opens entries. `Recent` changes
-when the DM asks for other rows. An entry that the list opened by itself counts when the DM reads it. Another
-campaign starts with no `Recent`. The keyboard passes the headings. A row leaves out the source or the kind
-that its heading says.
+when the DM asks for other rows. An entry that the list opened by itself counts when the DM reads it. While
+such an entry is open, the groups show from the first, and the entry stays the active row. Another campaign
+starts with no `Recent`. The keyboard passes the headings. A row leaves out the source or the kind that its
+heading says.
 
 `About <package>` is the first row of a package's sections, and the first item of their menu. It opens the
 manifest, which is no entry and is never counted as one. Its mark is the error icon for a manifest that cannot

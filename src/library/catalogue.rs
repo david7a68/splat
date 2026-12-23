@@ -38,7 +38,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
 };
 use uuid::Uuid;
 
@@ -136,35 +136,58 @@ pub fn name_list(names: &[String]) -> String {
     splat_campaign::and_list(shown)
 }
 
-/// The shortest end of a file's folder that no other file has: `East/`, or `…/East/Old/`. Two files
-/// of one folder have their file names.
-fn path_end(path: &str, others: &[&str]) -> String {
+/// For each file, the shortest end of its folder that no other file here has: `East/`, or
+/// `…/East/Old/`. Two files of one folder have their file names.
+fn path_ends(paths: &[&str]) -> Vec<String> {
     fn folder(path: &str) -> &str {
         path.rsplit_once('/').map_or("", |(folder, _)| folder)
     }
-    let beside = others.iter().any(|other| folder(other) == folder(path));
-    let place = |path: &str| {
-        if beside {
-            path.len()
+    // The shortest end comes first.
+    fn ends(path: &str) -> impl Iterator<Item = &str> {
+        let parts = path.rmatch_indices('/').map(|(at, _)| at + 1);
+        parts.chain([0]).map(|at| &path[at..])
+    }
+    let mut same_folder = HashMap::new();
+    let mut folders = HashMap::new();
+    let mut files = HashMap::new();
+    for path in paths {
+        *same_folder.entry(folder(path)).or_insert(0) += 1;
+        for end in ends(folder(path)) {
+            *folders.entry(end).or_insert(0) += 1;
+        }
+        for end in ends(path) {
+            *files.entry(end).or_insert(0) += 1;
+        }
+    }
+    let end = |path: &&str| {
+        let beside = same_folder[folder(path)] > 1;
+        let (whole, counts) = match beside {
+            true => (*path, &files),
+            false => (folder(path), &folders),
+        };
+        let end = ends(whole).find(|end| counts[end] == 1).unwrap_or(whole);
+        let cut = if end != whole && end.contains('/') {
+            "…/"
         } else {
-            folder(path).len()
+            ""
+        };
+        match end {
+            _ if beside => format!("{cut}{end}"),
+            "" => "Main folder/".to_owned(),
+            _ => format!("{cut}{end}/"),
         }
     };
-    let own: Vec<_> = path[..place(path)].rsplit('/').collect();
-    let same = |other: &&str| {
-        let other = other[..place(other)].rsplit('/');
-        own.iter().zip(other).take_while(|(a, b)| *a == b).count()
-    };
-    let shown = others.iter().map(same).max().unwrap_or_default() + 1;
-    let mut end: Vec<_> = own.iter().take(shown).rev().copied().collect();
-    if shown > 1 && shown < own.len() {
-        end.insert(0, "…");
-    }
-    match end.join("/") {
-        end if beside => end,
-        end if end.is_empty() => "Main folder/".to_owned(),
-        end => format!("{end}/"),
-    }
+    paths.iter().map(end).collect()
+}
+
+/// What the rows of one name need to know of each other. One read of the notes serves every draw.
+#[derive(Default)]
+struct SameName {
+    count: usize,
+    /// A package or the campaign has one.
+    editable: bool,
+    /// The end of the folder of each note that is not the only one of its owner.
+    ends: HashMap<usize, String>,
 }
 
 /// An encounter lists this creature, or the slot of this NPC.
@@ -504,6 +527,7 @@ pub struct Loaded {
     problems: BTreeMap<usize, Vec<problems::Problem>>,
     broken: Mutex<problems::Broken>,
     index: OnceLock<index::LibraryIndex>,
+    same_names: Mutex<HashMap<String, Arc<SameName>>>,
 }
 
 impl Loaded {
@@ -605,6 +629,7 @@ impl Loaded {
             let _ = self.index.set(index);
         }
         self.spells.clear();
+        self.same_names.get_mut().unwrap().clear();
         self.broken.get_mut().unwrap().stale.insert(at);
     }
 
@@ -742,6 +767,32 @@ impl Loaded {
             }
     }
 
+    fn same_name(&self, name: &str) -> Arc<SameName> {
+        let name = name.to_lowercase();
+        let mut known = self.same_names.lock().unwrap();
+        if let Some(same) = known.get(&name) {
+            return Arc::clone(same);
+        }
+        let mut same = SameName::default();
+        let mut own = HashMap::<OwnerKey, Vec<usize>>::new();
+        for &at in self.at(What::Name, &name) {
+            #[cfg(any(test, feature = "test-support"))]
+            splat::content::work::entry_work(splat::content::work::EntryWork::Compare);
+            let note = &self.notes[at];
+            // The other notes only have a file of this name.
+            if note.name().to_lowercase() == name {
+                same.count += 1;
+                same.editable |= note.owner.editable();
+                own.entry(note.owner.key()).or_default().push(at);
+            }
+        }
+        for notes in own.into_values().filter(|notes| notes.len() > 1) {
+            let paths: Vec<_> = notes.iter().map(|&at| &*self.notes[at].path).collect();
+            same.ends.extend(notes.into_iter().zip(path_ends(&paths)));
+        }
+        Arc::clone(known.entry(name).or_insert(Arc::new(same)))
+    }
+
     /// The nearest heading before the note's, under the same parent, whose name is there once.
     /// A note with the name of its parent has the one after it.
     fn near_heading(&self, at: usize) -> Option<String> {
@@ -781,17 +832,9 @@ impl Loaded {
         facts: impl Fn(usize, &Entry) -> (String, String),
     ) -> RowLine {
         let note = &self.notes[at];
-        let named = |other: &&Note| other.name().to_lowercase() == note.name().to_lowercase();
-        let peers = self.at(What::Name, &note.name().to_lowercase()).iter();
-        let peers = peers
-            .filter(|&&peer| peer != at)
-            .map(|&peer| &self.notes[peer]);
-        let mut peers = peers.filter(named);
-        let shared = peers.clone().next().is_some();
+        let same = self.same_name(note.name());
         let source = match &note.owner {
-            Owner::Builtin => peers
-                .any(|peer| peer.owner.editable())
-                .then_some(BUILTIN_SHORT),
+            Owner::Builtin => same.editable.then_some(BUILTIN_SHORT),
             Owner::Package(module) if scope == Some(Scope::Package(module.id)) => None,
             Owner::Campaign(_) if scope == Some(Scope::Campaign) => None,
             owner => Some(owner.source()),
@@ -815,11 +858,7 @@ impl Loaded {
             }
         };
         let folder = match &note.owner {
-            Owner::Campaign(_) => {
-                let here = peers.filter(|peer| peer.owner.key() == note.owner.key());
-                let here: Vec<_> = here.map(|peer| peer.path.as_str()).collect();
-                (!here.is_empty()).then(|| path_end(&note.path, &here))
-            }
+            Owner::Campaign(_) => same.ends.get(&at).cloned(),
             Owner::Package(module) => {
                 let mut owners = self.owners.iter();
                 owners
@@ -828,12 +867,15 @@ impl Loaded {
             }
             Owner::Builtin => None,
         };
-        // Rules of one chapter can have one name: the heading near each tells them apart.
+        // Rules of one chapter can have one name: the heading near each tells them apart. A note
+        // under no heading reads no other note here.
+        let under = note.entry.as_ref().map(|e| e.fields.conversion_heading());
+        let under = under.is_some_and(|heading| heading.parent.is_some());
         let twins = self.at(What::Name, &note.name().to_lowercase()).iter();
         let twins = twins.filter(|&&twin| twin != at && self.notes[twin].owner == note.owner);
         let mut twins = twins.filter_map(|&twin| Some((twin, self.notes[twin].entry.as_ref()?)));
-        let same = twins.any(|(twin, entry)| facts(twin, entry).0 == words);
-        let near = same.then(|| self.near_heading(at)).flatten();
+        let twin = under && twins.any(|(twin, entry)| facts(twin, entry).0 == words);
+        let near = twin.then(|| self.near_heading(at)).flatten();
         let source = source.map(|source| format!(" · {source}"));
         RowLine {
             mark: None,
@@ -841,7 +883,7 @@ impl Loaded {
             rest,
             source: near.into_iter().chain(source).collect(),
             folder,
-            shared,
+            shared: same.count > 1,
         }
     }
 

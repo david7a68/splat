@@ -1658,11 +1658,28 @@ fn a_row_names_the_end_of_its_folder_that_no_other_file_has() {
         let note = |(path, _): &(&str, &str)| {
             Note::read(Owner::Campaign(campaign.clone()), path, rule("Ada"))
         };
-        let loaded = Loaded::fixture(case.iter().map(note).collect());
-        for (at, (path, end)) in case.iter().enumerate() {
+        let mut loaded = Loaded::fixture(case.iter().map(note).collect());
+        let folder = |loaded: &Loaded, at| {
             let place = (Scope::Uses, Section::Rules);
             let line = loaded.row_line(at, (place, None), None);
-            assert_eq!(line.folder.unwrap_or_default(), *end, "{path}");
+            line.folder.unwrap_or_default()
+        };
+        for (at, (path, end)) in case.iter().enumerate() {
+            assert_eq!(folder(&loaded, at), *end, "{path}");
         }
+        // A new file changes the ends once. The next draws compare no notes.
+        let compared = || view::entry_work_done()[view::EntryWork::Compare as usize];
+        let before = compared();
+        assert!(before > 0);
+        assert_eq!(folder(&loaded, 0), case[0].1);
+        assert_eq!(compared(), before);
+        let path = format!("Second/{}", case[0].0);
+        let second = loaded.push(note(&(&path, "")));
+        let end = folder(&loaded, second);
+        assert!(
+            end.starts_with("Second/") || end.starts_with("…/Second/"),
+            "{end}"
+        );
+        assert_ne!(folder(&loaded, 0), end);
     }
 }
