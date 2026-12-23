@@ -1,19 +1,22 @@
 //! The values of a note: what they say, their fields and pickers, and the form that adds the
 //! note to a fight.
 use super::choices::ValueChoices;
-use super::{Host, Item, SplatRoot, go, on_note, relationships};
+use super::{Host, Item, SplatRoot, go, images, on_note, relationships};
 use crate::gui::pages::world::{on_key, on_words, world};
 use crate::gui::{icons, kit, theme};
 use crate::lookup::ContentIndex;
 use crate::requests::Ask;
 use crate::world::reader::{Adding, FieldState, PickAct, ValueShown};
-use crate::world::{InlineField, edit, is_link_list};
+use crate::world::{InlineField, WorldType, edit, is_link_list};
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement, Pixels, SharedString, Styled, Window, div,
     prelude::*, px,
 };
 use std::path::Path;
 use uuid::Uuid;
+
+/// The choice that opens the relationships as the file has them.
+pub(super) const AS_TEXT: &str = "Relationships as text";
 
 const LABEL_COLUMN: Pixels = px(88.0);
 const FIELD_WIDTH: Pixels = px(208.0);
@@ -70,7 +73,7 @@ pub(super) fn values(
 ) -> gpui::Div {
     let id = item.entry.id;
     let writable = edit::editable(item, index);
-    let picture = found_image(item, index).is_some();
+    let picture = field_image(item, index).is_some();
     let reader = host.reader(root);
     let form = reader.form;
     let rows = match item.entry.kind == "world" {
@@ -125,7 +128,19 @@ pub(super) fn values(
             continue;
         }
         if writable && (row.value == ValueShown::NotSet || shows) && !open {
-            let item = kit::MenuItem::new(label).blocked(row.blocked);
+            let words = match key {
+                "image" => {
+                    unset.extend(images::items(host, id, label, row.blocked.as_deref(), cx));
+                    format!("{label} path")
+                }
+                "relationships" => {
+                    let relate = on_note(cx, host, id, |reader, _| reader.press_relate());
+                    unset.push(kit::MenuItem::new("Relationship…").on_click(relate));
+                    AS_TEXT.to_owned()
+                }
+                _ => label.to_owned(),
+            };
+            let item = kit::MenuItem::new(words).blocked(row.blocked);
             unset.push(match menu {
                 Some(field) => item.on_click(move |_, window, cx| {
                     kit::menu::open_popup(choices_id(host, field), window, cx);
@@ -154,6 +169,9 @@ pub(super) fn values(
             let button = kit::Button::value(change_id(host, key), words).name(name);
             let button = button.track(&stop).hint(row.label);
             choices(host, item, field, button, cx).into_any_element()
+        } else if let ValueShown::Relationships(all) = row.value {
+            let button = kit::IconButton::new(change_id(host, key), icons::DOWN, name);
+            relationships::shown(host, id, all, index, (button.track(&stop), press), cx)
         } else if let ValueShown::Words(words) = &row.value
             && key != "image"
         {
@@ -222,6 +240,7 @@ pub(super) fn values(
     let under = under.into_iter().map(|part| div().pt(theme::S).child(part));
     column = column.children(under);
     column = column.children(creation);
+    column = column.children(relationships::form(root, host, id, cx));
     column.children(fight(root, host, item, index, cx))
 }
 
@@ -374,6 +393,9 @@ fn shown(
         }
         ValueShown::NotSet => words(Small, c.muted, "not set".into()).into_any_element(),
         ValueShown::NotRead => words(Small, c.result.warning, "not read".into()).into_any_element(),
+        ValueShown::Relationships(all) => {
+            relationships::links(host, id, all, index, cx).into_any_element()
+        }
         ValueShown::Words(text) if key == "image" => {
             let target = crate::world::image_target(&item.entry).unwrap_or(&text);
             let lost = crate::world::image_words(&index.image(target), target, str::to_owned);
@@ -384,7 +406,8 @@ fn shown(
     div().min_w_0().child(value).into_any_element()
 }
 
-fn found_image<'a>(item: &'a Item, index: &'a ContentIndex) -> Option<(&'a str, &'a Path)> {
+/// The picture that the field of the note names.
+fn field_image<'a>(item: &'a Item, index: &'a ContentIndex) -> Option<(&'a str, &'a Path)> {
     let target = crate::world::image_target(&item.entry).filter(|_| item.entry.kind == "world")?;
     match index.image(target) {
         crate::world::ImageFound::Found(path) => Some((target, path)),
@@ -392,13 +415,36 @@ fn found_image<'a>(item: &'a Item, index: &'a ContentIndex) -> Option<(&'a str, 
     }
 }
 
-/// The picture of the note, for the end of its title line.
-pub(super) fn picture(host: Host, item: &Item, index: &ContentIndex) -> Option<AnyElement> {
-    let (name, path) = found_image(item, index)?;
+const FACE: Pixels = px(72.0);
+const BANNER: Pixels = px(160.0);
+
+/// The picture of the note: at the end of its title, or over the title of a place. A person and a
+/// place show the first picture of their text too.
+pub(super) fn picture(
+    host: Host,
+    item: &Item,
+    index: &ContentIndex,
+) -> (Option<AnyElement>, Option<AnyElement>) {
+    use kit::markdown::PictureForm;
+    let kind = crate::world::world_type(&item.entry);
+    let person = kind == WorldType::NPC || kind.as_str() == "creature";
+    let place = kind == WorldType::LOCATION;
+    let path = match person || place {
+        true => index.picture(item),
+        false => field_image(item, index),
+    };
+    let Some((name, path)) = path else {
+        return (None, None);
+    };
     let id = host.id(format!("world-image-{}", item.entry.id));
-    let size = theme::XXL * 3.0;
-    let picture = kit::markdown::image_preview(id, path.to_owned(), name.to_owned(), size);
-    Some(div().flex_none().child(picture).into_any_element())
+    let form = match (person, place) {
+        (true, _) => PictureForm::Portrait(FACE),
+        (_, true) => PictureForm::Banner(BANNER),
+        _ => PictureForm::Whole(theme::XXL * 3.0),
+    };
+    let picture = kit::markdown::image_preview(id, path.to_owned(), name.to_owned(), form);
+    let picture = Some(div().flex_none().child(picture).into_any_element());
+    if place { (None, picture) } else { (picture, None) }
 }
 
 /// The notes that a place's name can mean, with a button that writes the whole path.

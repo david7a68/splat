@@ -93,6 +93,8 @@ pub struct Facts {
     pub kind: String,
     facts: Vec<(String, String)>,
     pub line: String,
+    /// The picture of a World note.
+    pub picture: Option<std::path::PathBuf>,
     pub spell: Option<crate::library::reader::SpellDisplay>,
 }
 
@@ -168,6 +170,7 @@ impl ContentIndex {
                 let item = &self.items[at];
                 let mut facts = Facts::of(item);
                 facts.name = self.name_of(item).to_owned();
+                facts.picture = self.picture(item).map(|(_, path)| path.to_path_buf());
                 Some(Card::Object(facts))
             }
             Destination::Several { .. } => Some(Card::Many),

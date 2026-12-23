@@ -581,7 +581,7 @@ fn slashed(path: &Path) -> String {
 
 /// Save `image` where the campaign keeps the images of `note`, and name that folder. An image that
 /// is in the campaign gives its link only. The first bytes give its kind.
-fn attach(
+pub(crate) fn attach(
     campaign: &Path,
     note: &Path,
     image: kit::NewImage,
@@ -1099,19 +1099,24 @@ impl CampaignLinks {
         })
     }
 
-    pub fn proposed_place(&self, repair: bool, cx: &App) -> Option<Uuid> {
+    pub fn proposed_place(
+        &self,
+        kind: Option<&WorldType>,
+        repair: bool,
+        cx: &App,
+    ) -> Option<Uuid> {
         let (Host::World(id), _) = self.owner.as_ref()? else {
             return None;
         };
         let index = self.index()?;
+        // The DM chooses a type after this for a new note of any type.
+        let kind = kind.unwrap_or(&WorldType::NONE);
         let place = if self.world_directory && !repair {
             let root = self.root.upgrade()?;
-            root.read(cx)
-                .app
-                .world_page
-                .place_for_new(&index, Some(*id))
+            let page = &root.read(cx).app.world_page;
+            page.place_for_new(&index, kind, Some(*id))
         } else {
-            SuggestedPlace::of(&index, *id)
+            SuggestedPlace::of(&index, *id).filter(|_| SuggestedPlace::suits(kind))
         };
         place?.id(&index)
     }

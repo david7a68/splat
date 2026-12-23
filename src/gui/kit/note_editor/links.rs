@@ -491,13 +491,17 @@ impl Ed<'_, '_> {
         if let Stage::Create(new) = &stage {
             naming = Some(links.entry_name(new.definition.kind(), &new.task));
         }
+        let kind = match &stage {
+            Stage::Create(new) => Some(new.definition.kind()),
+            _ => None,
+        };
         let focus_field = naming.is_some() || selection;
         let place = naming.map(|name| {
             if let (Some(list), Some(name)) = (&list, &name) {
                 list.set_words(&name.words, self.cx);
             }
             let place = name.map(|name| name.place);
-            let place = place.unwrap_or_else(|| links.proposed_place(repair, self.cx));
+            let place = place.unwrap_or_else(|| links.proposed_place(kind.as_ref(), repair, self.cx));
             Rc::new(Cell::new(place))
         });
         self.picker.end();

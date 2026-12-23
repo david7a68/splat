@@ -76,6 +76,8 @@ pub const WARN: &str = "\u{E4E0}"; // WARNING
 pub const ERROR: &str = "\u{E4E4}"; // WARNING_OCTAGON
 pub const AUDIO: &str = "\u{E802}"; // WAVEFORM
 pub const CLOSE: &str = "\u{E4F6}"; // X
+pub const PERSON: &str = "\u{E4C2}"; // USER
+pub const PLACE: &str = "\u{E316}"; // MAP_PIN
 pub const HISTORY_BACK: &str = "\u{E058}"; // ARROW_LEFT
 
 /// Marks of the kit, by their Phosphor names.

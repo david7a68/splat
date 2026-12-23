@@ -2,6 +2,7 @@
 mod choices;
 mod connections;
 mod note;
+pub(super) mod images;
 mod relationships;
 mod sections;
 mod values;
@@ -544,13 +545,19 @@ pub(crate) fn render_reader(
     let values = values::values(root, host, item, index, window, cx);
     let top = kit::v_flex().flex_1().min_w_0().child(title).child(values);
     let top = kit::flex_row().items_start().gap(theme::M).child(top);
-    let top = top.children(values::picture(host, item, index));
-    column = column.child(top.max_w(theme::LIST_MEASURE));
+    let (portrait, banner) = values::picture(host, item, index);
+    let top = kit::v_flex()
+        .w_full()
+        .max_w(theme::LIST_MEASURE)
+        .gap(theme::M)
+        .children(banner)
+        .child(top.children(portrait));
+    column = column.child(images::takes(top, host, item, index, cx));
 
     let log = host.reader(root).log_view(item, index);
     let reader = host.reader(root);
     let field_open = reader.types();
-    let form_open = reader.form || field_open;
+    let form_open = reader.form || field_open || reader.relating.is_some();
     let page = host.rest(root);
     let owner = (campaign.id, id);
     let jump = host.jump(root);

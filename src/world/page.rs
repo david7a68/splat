@@ -264,6 +264,8 @@ pub struct ListRow {
     pub detail: String,
     /// The part of the detail that a search result keeps.
     pub kept: String,
+    /// What the DM has to know of its state. A person who is alive says nothing.
+    pub status: String,
 }
 
 #[derive(Default)]
@@ -638,8 +640,12 @@ impl WorldPage {
     pub fn place_for_new(
         &self,
         index: &ContentIndex,
+        kind: &WorldType,
         source: Option<Uuid>,
     ) -> Option<SuggestedPlace> {
+        if !SuggestedPlace::suits(kind) {
+            return None;
+        }
         let id = match self.at.layout {
             Layout::Directory(Some(scope)) => scope.place,
             _ => source?,
@@ -654,7 +660,8 @@ impl WorldPage {
             }
             return;
         }
-        let place = index.and_then(|index| self.place_for_new(index, self.at.note));
+        let of = WorldType::from_words(kind);
+        let place = index.and_then(|index| self.place_for_new(index, &of, self.at.note));
         let name = index.and_then(|index| self.search_name(index).map(str::to_owned));
         self.begin_form(kind, &name.unwrap_or_default(), place);
     }
@@ -806,7 +813,8 @@ impl WorldPage {
             Ok(npc) => {
                 let card = GeneratedCard {
                     campaign: self.campaign.unwrap_or_default(),
-                    place: self.place_for_new(index, self.at.note).map(Arc::new),
+                    place: self.place_for_new(index, &WorldType::NPC, self.at.note)
+                        .map(Arc::new),
                     npc,
                     problems: tables.problems,
                     sources: tables.sources,
@@ -1486,27 +1494,30 @@ fn list_row(index: &ContentIndex, position: usize) -> ListRow {
     let duplicate = index.duplicate_world.contains_key(&entry.path);
     let name = if duplicate { file } else { &entry.name }.to_owned();
     let status = world::status(entry);
+    let usual = status.eq_ignore_ascii_case("alive");
+    let status = if usual { "" } else { status }.to_owned();
     if let Some(fault) = index.note_faults().of_note(position) {
         let words = format!("{} {fault}", icons::WARN);
         return ListRow {
             name,
             detail: words.clone(),
             kept: words,
+            status: String::new(),
         };
     }
     if index.shared_folder(position).is_some() {
         return ListRow {
             name,
-            detail: joined([&*entry.path, status]),
+            detail: entry.path.clone(),
             kept: entry.path.clone(),
+            status,
         };
     }
     let detail = if world::stories::is_story(item) {
         let target = index.stories.targets(position).next();
-        let target = target.map(|at| index.shown_name(at));
-        joined([status, target.as_deref().unwrap_or_default()])
+        target.map(|at| index.shown_name(at)).unwrap_or_default()
     } else if entry.kind == "world" {
-        joined([&*world::date_words(entry).unwrap_or_default(), status])
+        world::date_words(entry).unwrap_or_default()
     } else {
         String::new()
     };
@@ -1514,6 +1525,7 @@ fn list_row(index: &ContentIndex, position: usize) -> ListRow {
         name,
         detail,
         kept: String::new(),
+        status,
     }
 }
 

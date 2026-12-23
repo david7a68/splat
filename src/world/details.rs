@@ -139,7 +139,7 @@ impl InlineField {
     }
 }
 
-fn escape_item(words: &str) -> String {
+pub(super) fn escape_item(words: &str) -> String {
     words.replace('\\', "\\\\").replace(';', "\\;")
 }
 
@@ -150,7 +150,7 @@ pub fn add_relationship(words: &str, link: &str) -> Option<String> {
     Some(completed)
 }
 
-fn list_items(words: &str) -> Vec<String> {
+pub(super) fn list_items(words: &str) -> Vec<String> {
     let mut items = Vec::new();
     let mut current = String::new();
     let mut chars = words.chars().peekable();
@@ -182,6 +182,44 @@ pub fn named_relationship(words: &str) -> Option<(&str, &str)> {
         && !target.contains(['[', ']', '\n'])
         && !target.split(['|', '#']).next()?.trim().is_empty())
     .then_some((name, link))
+}
+
+/// One relationship of a note as the DM reads it: its word, and the note that its link names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Related {
+    pub word: String,
+    /// The name of the note. A relationship without a link has none.
+    pub name: String,
+    pub to: Option<usize>,
+    /// The words in the file, which tell this relationship from the others.
+    pub held: String,
+}
+
+impl Related {
+    pub fn title(&self) -> String {
+        [&*self.word, &*self.name].join(" ").trim().to_owned()
+    }
+}
+
+pub fn relationships(entry: &Entry, index: &crate::lookup::ContentIndex) -> Vec<Related> {
+    let values = world_field(entry, "relationships").map(splat::content::formats::one_or_many);
+    let one = |held: &str| {
+        let whole = held.trim();
+        let link = whole.starts_with("[[") && whole.ends_with("]]");
+        let (word, link) = named_relationship(whole).unwrap_or(match link {
+            true => ("", whole),
+            false => (whole, ""),
+        });
+        let to = index.named_relationship_target(link);
+        let shown = to.map(|at| index.shown_name(at));
+        Related {
+            word: word.to_owned(),
+            name: shown.unwrap_or_else(|| super::link_name(&link.into(), "")),
+            to,
+            held: held.to_owned(),
+        }
+    };
+    values.into_iter().flatten().map(one).collect()
 }
 
 pub fn image_target(entry: &Entry) -> Option<&str> {

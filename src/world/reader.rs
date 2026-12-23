@@ -248,6 +248,7 @@ pub enum ValueShown {
     NotRead,
     Words(String),
     Groups(Vec<(String, Option<usize>)>),
+    Relationships(Vec<Related>),
 }
 
 pub struct ValueRow {
@@ -258,6 +259,14 @@ pub struct ValueRow {
 }
 
 type RunId = (Uuid, Uuid);
+
+/// The form of a new relationship: the word that the DM types before the choice of a note.
+pub struct Relating {
+    pub note: Uuid,
+    pub word: String,
+    /// The form opens now and takes the keyboard.
+    pub focus: bool,
+}
 
 /// The form that adds the shown note to a fight.
 #[derive(Clone, Default)]
@@ -331,6 +340,7 @@ pub struct Reader {
     links_from: Option<(Uuid, u64)>,
     pub picker: Option<Picker>,
     pub adding: Option<Adding>,
+    pub relating: Option<Relating>,
     pub many: Option<LinkChoice>,
     /// A jump in a note. It can name the note that it is for.
     pub passage: Option<(Option<Uuid>, Passage)>,
@@ -439,6 +449,7 @@ impl Reader {
         self.focus_field = None;
         self.many = None;
         self.picker = None;
+        self.relating = None;
     }
 
     /// Whether the reader shows the result of `object` beside the note `open`.
@@ -952,6 +963,7 @@ impl Reader {
         let stamp = self.log_as();
         let texts = self.texts.clone();
         let (mut word, mut made) = (String::new(), None);
+        let making = plan.as_ref().and_then(PlannedNote::words);
         let written = texts.write(&campaign, &entry.path, entry.id, |now| {
             let value = if list {
                 let target = |value: &Value| index.world_value_target(value);
@@ -985,6 +997,9 @@ impl Reader {
             );
             if self.showing() != Some(entry.id) {
                 word = format!("{}: {word}", entry.name);
+            }
+            if let Some(making) = &making {
+                word = format!("{word} {making}");
             }
             Ok(after.unwrap_or_else(|| now.to_owned()))
         });
@@ -1129,12 +1144,14 @@ impl Reader {
         if held(&Entry::parse(&entry.path, &now)?, key) != held(entry, key) {
             return Err(crate::library::NOTE_CHANGED.into());
         }
+        let place = plan.within().map(|place| format!(" It is in {place}."));
         let made = plan.make(&self.texts, &campaign)?;
+        let place = place.unwrap_or_default();
         let change = Change {
             campaign: campaign.id,
             path: entry.path.clone(),
             undo: WriteUndo::unchanged(campaign.path.join(&entry.path), now),
-            word: format!("Created “{}”. Saved in {}.", made.name, made.relative),
+            word: format!("Created “{}”. Saved in {}.{place}", made.name, made.relative),
             label: format!("Undo create {}", made.name),
             created: vec![made],
         };
@@ -1313,6 +1330,62 @@ impl Reader {
         if !self.field_unsaved(field) {
             self.set_field_text(field, words);
             self.save_field(field);
+        }
+    }
+
+    /// Opens the form of a new relationship. Words that wait in the text of the value come first.
+    pub fn press_relate(&mut self) {
+        if let Some(note) = self.showing() {
+            self.relating = match self.relation_words() {
+                Ok(_) => Some(Relating {
+                    note,
+                    word: String::new(),
+                    focus: true,
+                }),
+                Err(why) => return self.acts.refuse(why),
+            };
+        }
+    }
+
+    /// The relationships of the shown note as its text field has them.
+    fn relation_words(&self) -> Result<String, String> {
+        let (_, index, at) = self.shown().ok_or(NOT_SHOWN)?;
+        match self.field_unsaved(InlineField::Relationships) {
+            true => Err(TAKEN.into()),
+            false => Ok(InlineField::Relationships.read(&index.items[at].entry)),
+        }
+    }
+
+    /// Adds the relationship that the form names, with the note `to`.
+    pub fn relate(&mut self, to: usize) -> Result<(), String> {
+        let (_, index, _) = self.shown().ok_or(NOT_SHOWN)?;
+        let word = &self.relating.as_ref().ok_or(NOT_SHOWN)?.word;
+        let now = self.relation_words()?;
+        let before = match now.trim() {
+            "" => String::new(),
+            now => format!("{now}; "),
+        };
+        let words = format!("{before}{}", details::escape_item(word.trim()));
+        let words = add_relationship(&words, &index.link_to(to));
+        let words = words.filter(|_| !word.trim().is_empty());
+        let words = words.ok_or("Type how they are related before you choose a note.")?;
+        self.relating = None;
+        self.choose_words(InlineField::Relationships, &words);
+        Ok(())
+    }
+
+    /// Takes one relationship out, by its words in the file.
+    pub fn unrelate(&mut self, held: &str) {
+        let done = self.relation_words().and_then(|now| {
+            let mut items = details::list_items(&now);
+            let at = items.iter().position(|item| item == held.trim());
+            items.remove(at.ok_or(NOT_SHOWN)?);
+            let items = items.iter().map(|item| details::escape_item(item));
+            Ok(items.collect::<Vec<_>>().join("; "))
+        });
+        match done {
+            Ok(words) => self.choose_words(InlineField::Relationships, &words),
+            Err(why) => self.acts.refuse(why),
         }
     }
 
@@ -2011,6 +2084,9 @@ impl Reader {
                     };
                     match words.trim().is_empty() {
                         true => ValueShown::NotSet,
+                        false if field == InlineField::Relationships => {
+                            ValueShown::Relationships(details::relationships(entry, index))
+                        }
                         false => ValueShown::Words(words),
                     }
                 }

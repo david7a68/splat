@@ -144,6 +144,8 @@ pub(super) struct PlannedNote {
     name: String,
     kind: WorldType,
     place: Option<Value>,
+    /// The name of that place.
+    within: Option<String>,
 }
 
 impl PlannedNote {
@@ -158,13 +160,25 @@ impl PlannedNote {
         let relative = planned_entry(campaign, Some(index), &new.name, &new.kind)?;
         let place = |id| SuggestedPlace::picked(index, id)?.checked_link(campaign, index);
         let place = new.place.map(|id| place(id).ok_or(PLACE_CHANGED));
+        let within = new.place.and_then(|id| SuggestedPlace::picked(index, id));
         let planned = Self {
+            within: within.map(|place| place.name),
             relative,
             name: new.name,
             kind: new.kind,
             place: place.transpose()?,
         };
         Ok((link, planned))
+    }
+
+    pub(super) fn within(&self) -> Option<&str> {
+        self.within.as_deref()
+    }
+
+    /// What the result says of the new note. The DM sees where it went.
+    pub(super) fn words(&self) -> Option<String> {
+        let place = self.within.as_ref()?;
+        Some(format!("Made “{}” in {place}.", entry_title(&self.name)))
     }
 
     pub(super) fn make(
