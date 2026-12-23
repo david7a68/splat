@@ -54,7 +54,7 @@ pub enum ItemKey {
     Start,
 }
 
-fn item(words: &'static str, action: ListAction, blocked: Option<&'static str>) -> RowItem {
+fn item(words: &'static str, action: ListAction, blocked: Option<&str>) -> RowItem {
     let key = match words {
         _ if matches!(action, ListAction::StartDraft(_)) => Some(ItemKey::Start),
         START_FIGHT => Some(ItemKey::Start),
@@ -84,6 +84,16 @@ pub struct ListRow {
     pub kind: RowKind,
 }
 
+impl ListRow {
+    pub fn start_blocked(&self) -> Option<String> {
+        self.items
+            .iter()
+            .find(|item| item.key == Some(ItemKey::Start))?
+            .blocked
+            .clone()
+    }
+}
+
 pub enum RowKind {
     Draft {
         id: Uuid,
@@ -104,7 +114,6 @@ pub enum RowKind {
         budgets: Option<String>,
         xp: Option<String>,
         difficulty: Option<&'static str>,
-        start_blocked: Option<&'static str>,
         reason: Option<&'static str>,
         open: bool,
         planned: Option<String>,
@@ -831,11 +840,11 @@ impl Snapshot {
         let (reason, start_blocked) = match (open, going) {
             (true, _) => (
                 Some("This fight is open."),
-                Some("This fight is open. Choose Back to fight."),
+                Some("This fight is open. Choose Back to fight.".to_owned()),
             ),
             (_, true) => (
                 Some("This fight is unfinished."),
-                Some("This fight is unfinished. Resume it in In progress."),
+                Some("This fight is unfinished. Resume it in In progress.".to_owned()),
             ),
             _ => (None, page.saved_blocked(template)),
         };
@@ -847,7 +856,11 @@ impl Snapshot {
         let label = self.template_label(template);
         let rating = hard.rating.as_ref().filter(|_| !going);
         let items = vec![
-            item(START_FIGHT, ListAction::Run(path.clone()), start_blocked),
+            item(
+                START_FIGHT,
+                ListAction::Run(path.clone()),
+                start_blocked.as_deref(),
+            ),
             item("Edit encounter", ListAction::Edit(path.clone()), None),
             item("Duplicate", ListAction::Duplicate(note.clone()), None),
             item(
@@ -874,7 +887,6 @@ impl Snapshot {
                     let missing = hard.missing.as_ref().filter(|_| !going);
                     missing.map(crate::difficulty::Missing::short)
                 }),
-                start_blocked,
                 reason,
                 open,
                 planned,

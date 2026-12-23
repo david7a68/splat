@@ -32,6 +32,7 @@ enum Fight {
 }
 
 struct Participants {
+    folder: PathBuf,
     rows: Vec<(Fighter, u64)>,
     automatic_hp: Vec<usize>,
 }
@@ -371,11 +372,23 @@ impl Encounters {
             return self.new_fight(editor).err();
         }
         let template = self.snapshot.as_ref()?.templates.first_with_id(id)?;
-        self.saved_blocked(template).map(str::to_owned)
+        self.saved_blocked(template)
     }
 
-    pub(super) fn saved_blocked(&self, template: &Template) -> Option<&'static str> {
-        self.plan_blocked().or_else(|| template.start_blocked())
+    fn fight_folder(&self) -> Result<PathBuf, String> {
+        if let Some(reason) = self.plan_blocked() {
+            return Err(reason.into());
+        }
+        self.snapshot
+            .as_ref()
+            .ok_or(STILL_READING)?
+            .runs_directory(self.active.as_ref().ok_or(STILL_READING)?)
+    }
+
+    pub(super) fn saved_blocked(&self, template: &Template) -> Option<String> {
+        self.fight_folder()
+            .err()
+            .or_else(|| template.start_blocked().map(str::to_owned))
     }
 
     pub(super) fn resume_blocked(&self, target: &RunTarget) -> Option<String> {
@@ -391,27 +404,35 @@ impl Encounters {
         runs.resolve(&directory, id).err().map(|why| why.message())
     }
 
-    pub fn unplanned_blocked(&self, fight: &crate::world::StartFight) -> Option<&'static str> {
+    pub fn unplanned_blocked(&self, fight: &crate::world::StartFight) -> Option<String> {
         let party = self
             .snapshot
             .as_ref()
             .is_some_and(|s| s.party().next().is_some());
-        self.plan_blocked()
-            .or((!party && fight.creature.is_none()).then_some(EMPTY))
+        self.fight_folder()
+            .err()
+            .or_else(|| (!party && fight.creature.is_none()).then(|| EMPTY.to_owned()))
+    }
+
+    fn check_draft(&self, editor: &Open, draft: &Encounter, new: bool) -> Result<(), String> {
+        if editor.creature.as_ref().is_some_and(CreatureDraft::dirty) {
+            return Err(BLOCKED_BY_CREATURE.into());
+        }
+        if !new && !draft.dirty() {
+            return Ok(());
+        }
+        let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
+        if let Some(fault) = draft.fault(snapshot) {
+            return Err(fault.words);
+        }
+        Ok(())
     }
 
     fn new_fight(&self, editor: &Open) -> Result<Fight, String> {
         let draft = editor.draft.as_ref().ok_or(STILL_READING)?;
         let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
-        if let Some(reason) = self.plan_blocked() {
-            return Err(reason.into());
-        }
-        if editor.creature.as_ref().is_some_and(CreatureDraft::dirty) {
-            return Err(BLOCKED_BY_CREATURE.into());
-        }
-        if let Some(fault) = draft.fault(snapshot) {
-            return Err(fault.words);
-        }
+        let folder = self.fight_folder()?;
+        self.check_draft(editor, draft, true)?;
         if draft.rows.is_empty() {
             return Err(EMPTY.into());
         }
@@ -431,13 +452,18 @@ impl Encounters {
             placed = end;
             rows.push((fighter, count));
         }
-        Ok(Fight::New(Participants { rows, automatic_hp }))
+        Ok(Fight::New(Participants {
+            folder,
+            rows,
+            automatic_hp,
+        }))
     }
 
     pub fn start_button(&self) -> Option<Start> {
         self.start_of(&self.open, &self.saved_runs())
     }
 
+    // Lists use the last read. The act reads the files again before it writes anything.
     pub(super) fn start_of(&self, editor: &Open, runs: &SavedRuns) -> Option<Start> {
         let draft = editor.draft.as_ref()?;
         let run = self.run.as_ref();
@@ -467,16 +493,16 @@ impl Encounters {
                 "Start a fight from this encounter.",
             ),
         };
-        let creature = editor.creature.as_ref().is_some_and(CreatureDraft::dirty);
         let fight = match paused {
             None => self.new_fight(editor),
-            Some(_) if creature => Err(BLOCKED_BY_CREATURE.into()),
-            Some(_) if open => Ok(Fight::Return),
-            Some(run) => {
+            Some(run) => self.check_draft(editor, draft, false).and_then(|()| {
+                if open {
+                    return Ok(Fight::Return);
+                }
                 let target = run.target();
                 self.resume_blocked(&target)
                     .map_or(Ok(Fight::Resume(target)), Err)
-            }
+            }),
         };
         let follows = run.is_some_and(|run| run.source == draft.id);
         Some(Start {
@@ -582,7 +608,11 @@ impl Encounters {
             return Err("The encounter changed on disk. Reload it before running.".into());
         }
         let entry = draft.entry()?;
-        let Participants { rows, automatic_hp } = roster;
+        let Participants {
+            folder,
+            rows,
+            automatic_hp,
+        } = roster;
         let mut setup = draft.saved_form().clone();
         for row in &mut setup.rows {
             if let Some(reference) = &mut row.creature
@@ -605,7 +635,6 @@ impl Encounters {
         let options = &snapshot.options;
         run.set_sides(Sides::from_encounter(&draft.more.sides));
         run.inspiration = options.rules.inspiration();
-        let folder = snapshot.runs_directory(campaign)?;
         run.configure_storage(campaign.id, &folder, options.rules.initiative.clone())?;
         if draft.more.combat_sync && campaign.dndbeyond_campaign_id.is_some() {
             run.keep_party_synced();
@@ -630,7 +659,7 @@ impl Encounters {
         self.read_now()?;
         let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
         if let Some(reason) = self.unplanned_blocked(fight) {
-            return Err(reason.into());
+            return Err(reason);
         }
         let mut draft = Encounter::for_party(snapshot);
         if let Some(id) = fight.creature {

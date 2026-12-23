@@ -6,7 +6,7 @@ use crate::difficulty::creature_xp;
 use crate::encounter_run::{GroupMember, MemberFault};
 use crate::file_batch::Print;
 use splat::content::list_formats;
-use splat_session_records::encounters::PlanNames;
+use splat_session_records::encounters::{DraftFight, PlanNames};
 
 #[derive(Default)]
 pub(super) struct GroupList {
@@ -250,6 +250,25 @@ impl Encounters {
             names: names.into(),
         };
         self.plan_kept.get_or(revision, || built).clone()
+    }
+
+    /// Read the editor of just this row. A draft changes neither the index nor the plan links.
+    pub fn draft_fight(&self, id: Uuid) -> Option<DraftFight> {
+        let draft = self
+            .editor(id)
+            .filter(|editor| editor.kept())?
+            .draft
+            .as_ref()?;
+        let snapshot = self.snapshot.as_ref()?;
+        let (_, summary) = snapshot.roster(&draft.rows, &draft.more);
+        Some(DraftFight {
+            name: match draft.title() {
+                "" => "Untitled".into(),
+                name => name.into(),
+            },
+            summary,
+            difficulty: snapshot.difficulty(&draft.rows, &draft.more.sides, None),
+        })
     }
 
     pub fn plan_fights(&self) -> Vec<PlanFight> {

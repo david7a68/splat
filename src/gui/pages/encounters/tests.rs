@@ -138,6 +138,21 @@ fn a_draft_resumes_its_fight_and_waits_for_another() {
     ready(&mut shell);
     let old = shell.read_app(|app| app.encounters.paused_run().unwrap().id.unwrap());
     open_encounter(&mut shell, "Bridge Ambush");
+    let bridge = shell.note("Encounters/Bridge Ambush.md");
+    let saved = std::fs::read(&bridge).unwrap();
+    shell.click("Encounter name");
+    shell.press("ctrl-a backspace");
+    assert_eq!(shell.draft_name().as_deref(), Some(""));
+    shell.click("Back to encounters");
+    shell.press("ctrl-enter");
+    shell.expect_words("Enter an encounter name.");
+    assert!(
+        !shell.encounter_editor_open(),
+        "a blocked resume opened the editor"
+    );
+    assert_eq!(std::fs::read(&bridge).unwrap(), saved);
+    shell.click("Resume Untitled");
+    shell.replace_in("Encounter name", "Bridge Ambush");
     shell.replace_in("Read-aloud and notes", "Raise the drawbridge.");
     shell.click("Back to encounters");
     let menu = shell.read_app(|app| {

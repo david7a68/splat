@@ -230,6 +230,7 @@ impl SplatRoot {
             if window.window_handle() != this_window {
                 return;
             }
+            let _ = root.update(cx, |root, _| root.places.pressed());
             let key = &event.keystroke;
             // A timed result that this key starts is born now, not at the last frame.
             ctx.tick_clock();
@@ -1018,6 +1019,7 @@ impl SplatRoot {
         let alt = window.modifiers().alt;
         let surface = surface
             .key_context("SplatRoot")
+            .capture_any_mouse_down(cx.listener(|root, _, _, _| root.places.pressed()))
             .capture_any_mouse_down(move |event, window, cx| {
                 kit::roll_link::dismiss(&ctx, window);
                 kit::link_card::pressed(window, cx);

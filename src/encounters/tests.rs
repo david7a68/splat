@@ -1054,9 +1054,33 @@ fn a_fight_with_one_creature_uses_only_the_encounter_that_it_would_write() {
         let names = desk.page.saved_names();
         (run.source, names.len())
     };
+    let path = "Encounters/Fight with Scout.md";
+    let manifest = desk.text("Campaign.md");
+    let broken = manifest.replace(
+        "splat_schema: 2",
+        "splat_schema: 2\nsplat_run_folder: ../Runs",
+    );
+    desk.write("Campaign.md", &broken);
+    desk.read();
+    desk.page.new_group();
+    desk.alone().name = "Keep this group".into();
+    desk.page.start_fight_with(&fight, &active);
+    assert!(
+        !desk.holds(path),
+        "wrote an encounter before checking the run folder"
+    );
+    let why = desk.page.take_refusal().unwrap();
+    assert_eq!(why, "Run folders cannot contain “..”.");
+    assert_eq!(
+        desk.page.unplanned_blocked(&fight).as_deref(),
+        Some(why.as_str())
+    );
+    assert_eq!(desk.alone().name, "Keep this group");
+    desk.page.discard();
+    desk.write("Campaign.md", &manifest);
+    desk.read();
     let first = start(&mut desk);
     assert_eq!(start(&mut desk), first, "the same encounter again");
-    let path = "Encounters/Fight with Scout.md";
     desk.open(path);
     let key = desk.keys()[0].clone();
     desk.page.set_count(&key, &Ok(3));

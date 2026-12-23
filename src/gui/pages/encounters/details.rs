@@ -88,7 +88,6 @@ pub(super) fn pane(
         }
         RowKind::Ready {
             context,
-            start_blocked,
             reason,
             open,
             plans,
@@ -97,7 +96,7 @@ pub(super) fn pane(
             let start = kit::Button::primary(name_id(format!("start:{path}")), "Start fight")
                 .icon(icons::RUN)
                 .key(list::key_words(ItemKey::Start))
-                .blocked(*start_blocked)
+                .blocked(row.start_blocked())
                 .on_click(act(cx, ListAction::Run(path.to_owned())));
             let back = open.then(|| {
                 kit::Button::quiet("ledger-back-to-run", BACK_TO_FIGHT)
@@ -111,7 +110,7 @@ pub(super) fn pane(
                 .children(back)
                 .child(more);
             body = body.child(title(&row.name, context)).child(line);
-            if let Some(words) = reason.or(*start_blocked) {
+            if let Some(words) = reason.map(str::to_owned).or_else(|| row.start_blocked()) {
                 body = body.child(kit::secondary_text(words)).child(kit::gap(S));
             }
             if !plans.is_empty() {

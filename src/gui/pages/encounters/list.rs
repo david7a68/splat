@@ -627,12 +627,11 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
     let c = colors();
     let keys = keys(column.lines.len());
     let chosen = root.pages.encounters.list.keys.active(column.lines.len()) == Some(at);
-    let icon =
-        |id: String, icon, words: String, blocked: Option<&'static str>, action, cx: &mut _| {
-            kit::IconButton::new(name_id(id), icon, words)
-                .blocked(blocked)
-                .on_click(act(cx, action))
-        };
+    let icon = |id: String, icon, words: String, blocked: Option<String>, action, cx: &mut _| {
+        kit::IconButton::new(name_id(id), icon, words)
+            .blocked(blocked)
+            .on_click(act(cx, action))
+    };
     let number = |words: Option<&str>, width| {
         let words = words.unwrap_or("—").to_owned();
         kit::text(Type::Body, c.muted, words)
@@ -681,7 +680,6 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
             budgets,
             xp,
             difficulty,
-            start_blocked,
             planned,
             ..
         } => {
@@ -707,7 +705,7 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
             let words = format!("Start fight for {}", row.name);
             let start = ListAction::Run(path.to_owned());
             let id = format!("ready-start:{path}");
-            let start = icon(id, icons::RUN, words, *start_blocked, start, cx);
+            let start = icon(id, icons::RUN, words, row.start_blocked(), start, cx);
             let words = format!("Edit {}", row.name);
             let edit = ListAction::Edit(path.to_owned());
             let edit = icon(format!("edit:{path}"), icons::EDIT, words, None, edit, cx);

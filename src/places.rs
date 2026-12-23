@@ -100,6 +100,7 @@ fn leave(trail: &mut Trail<Place>, place: Place) {
 pub(crate) struct Places {
     trail: Trail<Place>,
     here: Option<Place>,
+    following: bool,
 }
 
 impl Places {
@@ -142,6 +143,11 @@ impl Places {
         here.is_some_and(|here| matches!(here.item, Item::Sheet(_)))
     }
 
+    /// Until another press, a reveal or a change of owner belongs to the history step.
+    pub(crate) fn pressed(&mut self) {
+        self.following = false;
+    }
+
     pub(crate) fn observe(&mut self, app: &Splat) {
         let Some(now) = app.place() else {
             return;
@@ -159,7 +165,7 @@ impl Places {
                         && now.item.page() == Page::Library
                         && matches!(&here.item, Item::Library(place) if place.preview)
             };
-            if !now.is_some_and(replaced) {
+            if !self.following && !now.is_some_and(replaced) {
                 leave(&mut self.trail, here);
             }
         }
@@ -202,7 +208,9 @@ impl Places {
             return false;
         };
         let page = app.page;
-        if !app.open_place(target) {
+        let opened = app.open_place(target);
+        self.following = true;
+        if !opened {
             // A draft holds its page on another item. Stop at the visit that shows now.
             let mut passed = self.trail.ahead(step).take(offset);
             match passed.position(|place| page != app.page && app.shows(place)) {
@@ -213,13 +221,6 @@ impl Places {
         for _ in 0..=offset {
             let here = self.here.take();
             self.here = self.trail.go(step, here, |_| Some(())).map(|(at, ())| at);
-        }
-        if let Some(Place {
-            item: Item::Ledger(section),
-            ..
-        }) = &mut self.here
-        {
-            *section = app.encounter_section;
         }
         self.trail.retain(|place| place.title(app).is_some());
         true
@@ -445,7 +446,6 @@ impl Splat {
                 self.encounters.return_to(None);
                 self.encounter_search_origin = None;
                 self.encounter_section = *section;
-                self.reveal_encounter();
                 true
             }
             Item::Inventory => self.open_party_inventory(),

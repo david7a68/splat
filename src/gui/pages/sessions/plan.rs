@@ -887,7 +887,12 @@ impl Draw<'_> {
         let plan = self.plan;
         let fight = &plan.fights[at];
         let running = plan.open_encounter == Some(fight.id);
-        let (words, strong) = fight_words(fight, day, running);
+        let shown = fight_words(plan, fight, line.name, day, running);
+        let line = Line {
+            name: shown.name,
+            ..line
+        };
+        let (words, strong) = (shown.words, shown.strong);
         let saved = fight.saved.as_ref();
         let second = if saved.is_some() && !running {
             kit::status(&kit::Status::new(icons::RUN, words, colors().muted)).into_any_element()
@@ -910,7 +915,7 @@ impl Draw<'_> {
                 .into_any_element()
         });
         let details = line.open.then(|| {
-            let members = fight.summary.members.iter();
+            let members = shown.members.iter();
             let to =
                 kit::markdown::link_index_of(cx).and_then(|index| index.destination_of(fight.id));
             let read = id(format!("plan-read-encounter-{}", line.key));

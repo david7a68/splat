@@ -106,16 +106,21 @@ fn coming(rows: &Rows, book: &Book, plan: &Plan<'_>, index: Option<&ContentIndex
         })
     });
     let planned = rows.list.iter().map(|row| {
+        let mut name = row.name.clone();
         let (kind, what) = match &row.what {
             What::Fight(at, day) => {
                 let fight = &plan.fights[*at];
                 let running = plan.open_encounter == Some(fight.id);
-                let (words, strong) = fight_words(fight, day.as_deref(), running);
+                let shown = fight_words(plan, fight, name, day.as_deref(), running);
+                name = shown.name;
                 let start = (!running).then(|| match &fight.saved {
                     Some(saved) => Act::Resume(saved.target()),
                     None => Act::Start(fight.path.clone()),
                 });
-                ("fight", ComingWhat::Fight(fight.id, words, strong, start))
+                (
+                    "fight",
+                    ComingWhat::Fight(fight.id, shown.words, shown.strong, start),
+                )
             }
             What::Group(at) => {
                 let group = plan.groups[*at].clone();
@@ -127,7 +132,7 @@ fn coming(rows: &Rows, book: &Book, plan: &Plan<'_>, index: Option<&ContentIndex
         };
         Coming {
             key: format!("{kind}-{}", row.name.to_lowercase()),
-            name: row.name.clone(),
+            name,
             what,
         }
     });

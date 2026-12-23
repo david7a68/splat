@@ -229,6 +229,14 @@ fn plan_add_reveals_its_row() {
     shell.expect_unclipped("More actions for Shrine of Cinders");
     shell.expect_unclipped("Undo add Shrine of Cinders");
     assert!(shell.has_text(|words| words.starts_with("5 party · ")));
+    shell.click_through(&["More actions for Shrine of Cinders", "Edit encounter"]);
+    shell.update_and_notify(|root| root.app.encounters.set_count("actor_cultist_1", &Ok(3)));
+    shell.click("Back to session");
+    shell.expect_contains("Draft · 5 party · 4 × Ember Cultist · XP 800");
+    shell.click_through(&["More actions for Shrine of Cinders", "Edit encounter"]);
+    shell.update_and_notify(|root| root.app.encounters.set_count("actor_cultist_1", &Ok(1)));
+    shell.click("Back to session");
+    assert!(shell.has_text(|words| words.starts_with("5 party · 2 × Ember Cultist · XP 400")));
     let note = shell.expect_unclipped("Note text");
     let rules = probe::find_all("Plan row rule");
     assert!(!rules.is_empty() && rules.iter().all(|rule| rule.right() == note.right()));
@@ -1995,4 +2003,43 @@ fn every_visit_finds_one_editor() {
             assert_eq!(notes(), before, "{case}");
         }
     }
+
+    // A delayed reveal after Back belongs to that step, even when a group changed owners.
+    let child = id_of(&read("Encounter Groups/Shrine Reserve.md"));
+    shell.update_and_notify(|root| {
+        let app = &mut root.app;
+        root.places = Places::default();
+        app.encounters = Default::default();
+        app.encounters.refresh_now(&campaign, &[]);
+        app.page = Page::Encounters;
+        assert!(app.encounters.return_to(Some(child)));
+        root.places.observe(app);
+        app.page = Page::Timeline;
+        root.places.observe(app);
+        assert!(app.encounters.return_to(Some(parent)));
+        app.encounters.read_owned_groups();
+        app.encounters
+            .edit_group(child, |g| g.name = "Changed inside".into());
+        app.encounters.back();
+    });
+    shell.press("alt-left");
+    assert_eq!(shell.read_app(|app| app.encounters.open.id()), Some(parent));
+    shell.update_and_notify(|root| {
+        root.app.encounters.back();
+        root.app.encounters.reveal = Some(crate::encounters::Reveal::Note(
+            child,
+            crate::EncounterSection::Groups,
+        ));
+    });
+    shell.settle();
+    assert_eq!(
+        shell.read_app(|app| app.encounter_section),
+        crate::EncounterSection::Groups
+    );
+    shell.press("alt-right");
+    assert_eq!(shell.page(), Page::Timeline, "Forward survived the reveal");
+    shell.press("alt-left");
+    shell.click("DM screen");
+    shell.press("alt-right");
+    assert_eq!(shell.page(), Page::Screen, "a new visit ends Forward");
 }

@@ -1076,7 +1076,8 @@ buttons step through the places the DM visited in this window.
 - The hint names the destination, and the shortcut only where it acts. An arrow with nowhere to go is dim and
   says why. Right-click, Shift+F10 or the Menu key opens the visits in that direction, nearest first, under
   their pages. When two titles are equal, the row says where each one is.
-- A jump keeps the skipped visits in the other direction. A new visit clears Forward.
+- A jump keeps the skipped visits in the other direction. A new visit clears Forward. After a step, a page or row
+  that Splat reveals belongs to that step until the next key or mouse press.
 - Lookup keeps its own history. The keys step Lookup's while the keyboard is in Lookup, and the mouse's
   buttons while the pointer is over it. The arrows in the rail always step the window's.
 
@@ -2159,9 +2160,11 @@ or on Encounters. While the list
 waits for that note, the previous row takes no commands. Duplicate selects
 the copy’s name for typing. Enter resumes a draft. Ctrl+Enter uses the editor’s fight action. Save and
 resume an existing fight or save and start a new one. `Start another fight` always starts a new one.
-Before any write, check the roster for a new fight or the exact saved file for Resume. A second file
+Before any write, check the draft for Save, the roster and run folder for a new fight, or the exact
+saved file for Resume. A second file
 with the same fight ID blocks Resume. Use the draft’s roster even from History, a plan or a tile.
-The selected draft says why a start is blocked. Resume opens the editor for repairs.
+The plan and DM screen mark a draft with `Draft` and show its name, roster and difficulty. A paused
+fight keeps its own state. The selected draft says why a start is blocked. Resume opens the editor for repairs.
 A draft of a group keeps only a
 reference to its unedited encounter. If the file is missing, keep the draft until the file returns.
 

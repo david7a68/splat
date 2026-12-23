@@ -400,6 +400,18 @@ impl Snapshot {
     }
 
     fn preview(&self, entry: &Entry, rows: &[Row], plan: &Plan) -> (Preview, Summary) {
+        let (roster, summary) = self.roster(rows, plan);
+        let (notes, loot, _) = notes_and_loot(&list_formats::prose(entry));
+        let preview = Preview {
+            file: crate::lookup::NoteFile::of(entry),
+            roster,
+            notes: notes.trim_end().into(),
+            loot,
+        };
+        (preview, summary)
+    }
+
+    pub(super) fn roster(&self, rows: &[Row], plan: &Plan) -> (Vec<(u64, Participant)>, Summary) {
         let mut summary = Summary::default();
         let mut characters = BTreeSet::new();
         let mut grouped = BTreeMap::new();
@@ -458,14 +470,7 @@ impl Snapshot {
             summary.facts.push("Changed");
         }
         roster.sort_by(|(_, a), (_, b)| (&a.side, &a.name).cmp(&(&b.side, &b.name)));
-        let (notes, loot, _) = notes_and_loot(&list_formats::prose(entry));
-        let preview = Preview {
-            file: crate::lookup::NoteFile::of(entry),
-            roster,
-            notes: notes.trim_end().into(),
-            loot,
-        };
-        (preview, summary)
+        (roster, summary)
     }
 
     fn read_groups(&mut self, campaign: Uuid) {
