@@ -126,17 +126,19 @@ fn row(
         .gap(S)
         .child(kit::text(Type::Name, c.text, label.to_owned()).max_w_full())
         .children(is_active.then(|| kit::status(&Status::new(icons::OK, "Current", c.text))));
-    let missing = (!campaign.path.is_dir()).then(|| {
-        div()
-            .id(id("campaign-folder", campaign_id))
-            .child(kit::status(&folder_status(&campaign.path)))
-            .with_tooltip(campaign.path.display().to_string())
-    });
+    let missing = !campaign.path.is_dir();
+    let url = kit::file::file_url(&campaign.path).filter(|_| !missing);
+    let missing = missing.then(|| kit::status(&folder_status(&campaign.path)));
     let error = campaigns.manifest_error(campaign_id);
     let block = kit::v_flex()
         .flex_1()
         .min_w_0()
         .child(name)
+        .child(
+            kit::text::path_line(Type::Small, c.muted, campaign.path.display().to_string())
+                .id(id("campaign-path", campaign_id))
+                .with_tooltip(campaign.path.display().to_string()),
+        )
         .children(missing)
         .children(error.map(|error| kit::text(Type::Small, c.result.error, error.to_owned())));
     let button = |key: &str, text: &'static str| {
@@ -182,7 +184,22 @@ fn row(
         .gap(S)
         .child(linked);
     let more = kit::IconButton::more(id("campaign-more", campaign_id), label).blocked(lock);
-    let mut menu = MenuButton::icon(id("campaign-menu", campaign_id), more);
+    let menu_id = id("campaign-menu", campaign_id);
+    let mut menu = MenuButton::icon(menu_id.clone(), more);
+    if let Some(url) = url {
+        menu = menu.item(MenuItem::new("Open folder").on_click(move |_, _, cx| cx.open_url(&url)));
+    }
+    let path = campaign.path.display().to_string();
+    menu = menu.item(MenuItem::new("Copy path").on_click(cx.listener(
+        move |root, _, window, cx| {
+            root.copied = Some(kit::Copied::write(
+                "campaign-path".into(),
+                path.clone(),
+                window,
+                cx,
+            ));
+        },
+    )));
     let notice = super::archives::notice(root, campaign_id);
     let age = notice.as_ref().map(|(_, age)| *age);
     let clean = kit::clicked(cx, move |r| super::archives::open(r, campaign_id, age));
@@ -208,6 +225,11 @@ fn row(
         .children(edit)
         .child(menu);
     kit::v_flex()
+        .on_mouse_down(gpui::MouseButton::Right, move |_, window, cx| {
+            if lock.is_none() {
+                kit::menu::open_popup(menu_id.clone(), window, cx);
+            }
+        })
         .child(kit::h_flex().gap(L).pt(XS).child(block).child(actions))
         .child(status)
         .into_any_element()

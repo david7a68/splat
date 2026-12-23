@@ -254,6 +254,11 @@ fn remove_campaign_and_undo() {
     add_from_switcher(&mut shell);
     let second = shell.read_app(|app| app.campaigns.all()[1].clone());
     let count = shell.read_app(|app| app.campaigns.all().len());
+    shell.right_click(&format!("id:campaign-more-{}", second.id));
+    shell.expect_unclipped("Open folder");
+    shell.click("Copy path");
+    let path = second.path.display().to_string();
+    assert_eq!(shell.clipboard_text(), Some(path));
     shell.click(&format!("id:campaign-more-{}", second.id));
     shell.capture("settings__13-campaign-row-menu__1200x800");
     shell.click("Remove from Splat");

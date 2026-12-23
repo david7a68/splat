@@ -4218,9 +4218,9 @@ apply](#how-settings-apply) for saving.
 - From two reader measures of width, the campaigns and the account stand side by side, each with its own scroll
   and footer. Below that, they stand in one column, campaigns first. The state of the campaigns lock shows its
   reason under the heading.
-- A row gives the campaign's name, `Current` or `Open`, its link to D&D Beyond, and its folder only when that is
-  missing. Add the folder to names that repeat. The row's menu has the rest: `Clean up archives…` and
-  `Remove from Splat`.
+- A row gives the campaign's name, `Current` or `Open`, the path of its folder and its link to D&D Beyond. A
+  missing folder says so. Add the folder to names that repeat. The row's menu, also on a right-click, has the
+  rest: `Open folder`, `Copy path`, `Clean up archives…` and `Remove from Splat`.
 - **Add campaign.** `Add campaign…` in the header opens the form and moves the keyboard to it. The order is
   name, folder, what Splat does with the folder, then `Cancel` and `Create campaign`. Splat reads a typed folder
   when the DM leaves the field or presses Enter, and says `Splat will make this folder.` or `This folder has a
