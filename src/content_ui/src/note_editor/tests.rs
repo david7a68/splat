@@ -669,10 +669,6 @@ proptest! {
         let mut first = doc.words.to_string();
         for ((kind, a, b, flag), own) in steps.into_iter().zip('А'..) {
             let words = doc.words.to_string();
-            if words.contains("|]]") {
-                // The parser gives the words after an empty label two times.
-                break;
-            }
             let kept = doc.model.stamp(());
             let items: Vec<_> = segments(&words).into_iter().filter(|part| part.mark.is_some()).collect();
             let item = items.get(a % items.len().max(1));
