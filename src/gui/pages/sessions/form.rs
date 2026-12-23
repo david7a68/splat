@@ -31,7 +31,8 @@ fn input(
                     _ => return,
                 };
                 let _ = step.update(cx, |root, cx| {
-                    root.app.sessions.gv_step_date(forward);
+                    let app = &mut root.app;
+                    app.sessions.gv_step_date(forward, &app.timeline);
                     cx.stop_propagation();
                     cx.notify();
                 });
@@ -134,7 +135,7 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
     }
     let number = kit::field("Number", None, None, number).w(L * 6.0).pb(S);
     // The line under the date always has words, so nothing moves while the DM types.
-    let day = sessions.form_day(form).map(Date::words);
+    let day = sessions.form_day(form, &root.app.timeline).map(Date::words);
     let day = day.unwrap_or_else(|| "3 January or 2027-01-03".to_owned());
     let date = kit::field("Date", Some(day.into()), None, date)
         .w(L * 12.0)

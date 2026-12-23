@@ -401,7 +401,8 @@ fn carry_whole_scenes_and_open_threads() {
     let planned = "- [ ] Ask [[Rowan]]\n- [ ] Cross";
     shell.replace_in_note(planned, &planned.replacen("[ ]", "[x]", 1));
     new_session(&mut shell, "Morning");
-    shell.click_through(&["Carry over", "Play session"]);
+    // The open form leaves the act in reach.
+    shell.click_through(&["Edit date", "Carry over", "Cancel", "Play session"]);
     let body = note_words(&mut shell);
     let plan = crate::sessions::section_text(&body, "Plan for tonight");
     assert_eq!(plan.as_deref(), Some(dusk), "once and whole");
@@ -1215,6 +1216,7 @@ fn a_form_creates_and_edits_a_session() {
     std::fs::write(&path, &outside).unwrap();
     shell.click("Save and close");
     assert_eq!(read(), outside);
+    assert_eq!(shell.session_form().date, "4 march", "the words stay");
     shell.expect_unclipped("Keep editing");
     std::fs::write(&path, before).unwrap();
     assert!(shell.click_to_close("Save and close"));

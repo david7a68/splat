@@ -261,17 +261,12 @@ impl Sessions {
         if self.place().is_some_and(|place| place.session == id) {
             return Some(Stage::InPlay);
         }
-        if book.shape().fought(id) || self.was_played(id) {
+        let written = self.folder_read.was_played(id);
+        if book.shape().fought(id) || self.ended.contains(&id) || written == Some(true) {
             return Some(Stage::Played);
         }
-        let read = self.folder_read.was_played(id).is_some();
-        let at = self.place_of(id).filter(|_| read)?;
+        let at = self.place_of(id).filter(|_| written.is_some())?;
         (at == 0 || self.past_date(at) == Some(false)).then_some(Stage::Planned)
-    }
-
-    /// The note or the end of its play says so, without its fights on the Timeline.
-    pub(super) fn was_played(&self, id: Uuid) -> bool {
-        self.ended.contains(&id) || self.folder_read.was_played(id) == Some(true)
     }
 
     /// The word of a row. Most rows of a long list were played: only the others say it.

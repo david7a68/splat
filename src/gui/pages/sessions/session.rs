@@ -104,7 +104,8 @@ pub(super) fn render(
     let room = if shares { available - before } else { edge };
     // What the fields in the header say stands over `Last time`. The line has its room also without
     // the two, so nothing moves.
-    let details = root.app.sessions.details_line().map(|line| {
+    let details = root.app.sessions.details_line(&root.app.timeline);
+    let details = details.map(|line| {
         let ink = match line {
             Ok(_) => colors().muted,
             Err(_) => colors().result.warning,
