@@ -1010,7 +1010,7 @@ fn grid(
         tiles.push(place.into_any_element());
     }
     let content = if let Some(titles) = titles {
-        arrange::board(root, &shown, &titles, gauge, &handle, tiles, window, cx)
+        arrange::board(root, &shown, &titles, gauge, &handle, tiles, cx)
     } else if tiles.is_empty() {
         let words = "This grid has no tiles. Choose Arrange to add one.";
         let words = kit::text(Type::Body, colors().muted, words);

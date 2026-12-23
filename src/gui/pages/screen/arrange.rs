@@ -525,7 +525,6 @@ pub(super) fn board(
     gauge: Gauge,
     scroll: &gpui::ScrollHandle,
     tiles: Vec<AnyElement>,
-    window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let room = f32::from(scroll.bounds().size.height);
@@ -546,7 +545,7 @@ pub(super) fn board(
             gauge,
             shown.grid.tiles.iter().map(|tile| tile.place).collect(),
         ))
-        .children(add_here(root, shown, gauge, window, cx))
+        .children(add_here(root, shown, gauge, cx))
         .children(edges(root, shown, titles, gauge, cx))
         .children(tiles)
         .children(outline(root, shown, titles, gauge))
@@ -609,7 +608,6 @@ fn add_here(
     root: &mut SplatRoot,
     shown: &ShownGrid,
     gauge: Gauge,
-    window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let state = &root.pages.screen.arrange;

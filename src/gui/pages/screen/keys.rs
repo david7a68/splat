@@ -107,9 +107,13 @@ pub(crate) const ARRANGE_KEYS: &[KeyRow<Act>] = &[
     KeyRow::new(
         Act::Arrange,
         &[Chord::ShiftArrows],
-        "Change the tile\u{2019}s size",
+        "Change the tile\u{2019}s size, or move its edge",
     ),
-    KeyRow::new(Act::Arrange, &[Chord::Plain("delete")], "Remove the tile"),
+    KeyRow::new(
+        Act::Arrange,
+        &[Chord::Plain("delete")],
+        "Remove the tile, or the tab with the keyboard",
+    ),
     KeyRow::new(Act::Arrange, &[Chord::Plain("enter")], "Done"),
     KeyRow::new(
         Act::Arrange,
