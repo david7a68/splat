@@ -762,27 +762,31 @@ impl Texts {
         self.store.borrow_mut().drafts = drafts;
     }
 
-    pub(super) fn writing_files<'a>(
+    /// The first file with unsaved words that an act on a note cannot leave alone: the words name
+    /// the note, or the act writes the file. The path is empty for words that have no file yet.
+    pub(super) fn unsaved_file(
         &self,
+        target: &super::files::Target,
+        index: &ContentIndex,
         campaign: Uuid,
-        mut paths: impl Iterator<Item = &'a str>,
-    ) -> bool {
+        writes: &HashSet<&str>,
+    ) -> Option<String> {
         let store = self.store.borrow();
-        let dirty: HashSet<_> = store
-            .unsaved(campaign)
-            .map(|text| &*text.relative)
-            .collect();
-        paths.any(|path| dirty.contains(path))
-    }
-
-    pub(super) fn protects(&self, target: &super::files::Target, campaign: Uuid) -> bool {
-        let store = self.store.borrow();
-        store.drafts.iter().any(|draft| target.in_draft(draft))
-            || store.unsaved(campaign).any(|text| {
-                text.id == target.id
-                    || text.relative == target.path
-                    || target.linked(&text.relative, text.draft.body.as_str())
-            })
+        let drafts = store.drafts.iter().filter_map(|draft| {
+            let note = draft.note.filter(|_| draft.path.is_empty());
+            let at = note.and_then(|note| index.position(note));
+            let path = at.map_or(&*draft.path, |at| &index.items[at].entry.path);
+            let written = !draft.words.is_empty() && writes.contains(path);
+            (written || target.in_draft(draft)).then_some(path)
+        });
+        let texts = store.unsaved(campaign).filter(|text| {
+            text.id == target.id
+                || text.relative == target.path
+                || writes.contains(&*text.relative)
+                || target.linked(&text.relative, text.draft.body.as_str())
+        });
+        let mut paths = drafts.chain(texts.map(|text| &*text.relative));
+        paths.next().map(str::to_owned)
     }
 
     pub fn unsaved(&self, campaign: Uuid) -> Vec<(Uuid, String, String)> {

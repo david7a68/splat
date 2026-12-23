@@ -28,6 +28,7 @@ pub use passage::Passage;
 pub mod properties;
 #[path = "world/reader.rs"]
 pub mod reader;
+pub use crate::link_rename::rename_links_with;
 pub use reader::*;
 #[path = "world/related.rs"]
 pub mod related;
@@ -581,33 +582,6 @@ pub(crate) fn redirect_links(text: &str, target_id: impl Fn(&str) -> Option<Uuid
             Some(format!("[[{id}{heading}|{words}]]"))
         });
     })
-}
-
-pub fn rename_links_with(
-    words: &str,
-    mut new_name: impl FnMut(&str) -> Option<String>,
-) -> (String, usize) {
-    use splat::content::links::{Inside, LinkText};
-    let mut count = 0;
-    let after = outside_code(words, |part, output| {
-        map_links(part, output, |(range, embed, target, words)| {
-            let (name, heading) = name_and_heading(target);
-            if LinkText::of(target).event().is_some() {
-                return None;
-            }
-            let new = new_name(name)?;
-            count += 1;
-            let written = part[range.clone()].trim_start_matches('!');
-            let bar = Inside::of(&written[2..written.len() - 2]).bar();
-            let words = words.as_ref().map(|words| format!("{bar}{words}"));
-            let embed = if *embed { "!" } else { "" };
-            Some(format!(
-                "{embed}[[{new}{heading}{}]]",
-                words.unwrap_or_default()
-            ))
-        });
-    });
-    (after, count)
 }
 
 pub fn link_words(target: &str, names: &HashMap<String, String>) -> String {

@@ -3,6 +3,7 @@ use super::file_fault::{FileFault, read_note};
 use crate::link_rename::{PlannedEdits, Renames};
 use serde::Deserialize;
 use serde_json::value::RawValue;
+use splat::content::links::with_edits;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -54,7 +55,7 @@ pub(super) fn plan(
     let names = match list(root) {
         Ok(names) => names,
         Err(why) => {
-            edits.include(root, FOLDER.into(), Err(why));
+            edits.keep(FOLDER, why);
             return;
         }
     };
@@ -62,16 +63,22 @@ pub(super) fn plan(
         let path = match relative(&name) {
             Ok(path) => path,
             Err(why) => {
-                edits.include(root, format!("{name}.canvas"), Err(why));
+                edits.keep(&format!("{name}.canvas"), why);
                 continue;
             }
         };
+        let mut stays = Vec::new();
         let edit = read_note(root, &path).and_then(|before| {
             let card = |file: &str| (file == from).then(|| to.to_owned());
-            let after = relinked(&before, id, &card, &|words| renames.changed(&path, words))?;
+            // The words of a card are a body: `---` starts no properties in them.
+            let mut words = |words: &str| {
+                let edits = renames.in_body(&path, words, &mut stays);
+                (!edits.is_empty()).then(|| with_edits(words, &edits))
+            };
+            let after = relinked(&before, id, &card, &mut words)?;
             Ok(after.map(|after| (before, after)))
         });
-        edits.include(root, path, edit);
+        edits.include(root, path, edit, stays);
     }
 }
 
@@ -97,31 +104,30 @@ struct Node<'a> {
     note_id: Option<Uuid>,
 }
 
-/// What a word of a card becomes, when it changes.
-type Becomes<'a> = &'a dyn Fn(&str) -> Option<String>;
-
 /// The canvas with other files in the cards of the note and other links in the text cards.
 fn relinked(
     text: &str,
     id: Uuid,
-    card: Becomes<'_>,
-    words: Becomes<'_>,
+    card: &dyn Fn(&str) -> Option<String>,
+    words: &mut dyn FnMut(&str) -> Option<String>,
 ) -> Result<Option<String>, String> {
     let board: Canvas<'_> =
         serde_json::from_str(text).map_err(|error| format!("Cannot read the canvas. {error}"))?;
     let mut out = String::new();
     let mut copied = 0;
     for node in board.nodes {
-        let (raw, becomes) = match node.kind.as_str() {
-            "file" if node.note_id.is_none_or(|note| note == id) => (node.file, card),
-            "text" => (node.text, words),
+        let is_file = node.kind == "file" && node.note_id.is_none_or(|note| note == id);
+        let raw = match node.kind.as_str() {
+            "file" if is_file => node.file,
+            "text" => node.text,
             _ => continue,
         };
         let Some(raw) = raw.map(RawValue::get) else {
             continue;
         };
         let held = serde_json::from_str::<String>(raw).ok();
-        let Some(new) = held.and_then(|held| becomes(&held)) else {
+        let new = held.and_then(|held| if is_file { card(&held) } else { words(&held) });
+        let Some(new) = new else {
             continue;
         };
         let start = raw.as_ptr() as usize - text.as_ptr() as usize;

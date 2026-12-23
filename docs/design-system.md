@@ -2232,11 +2232,13 @@ unsaved text or field blocks the last two with its reason.
 
 **Rename** asks for the name in a dialog, with the current name selected. It moves the file in its folder and
 updates the title, each link that leads to the note and the cards on every canvas in one act with one Undo.
-A link can stand in any note, in `Timeline.md`, in a text card of a canvas or in a session folder outside the
-campaign. A link that also means another note stays. A property that uses the name as plain text also stays, and
-the result names its file. **Rename and keep alias** also keeps the old name as an alias. A refusal shows beside
-the field and the dialog stays open. When a Timeline event uses the name as plain text for its place, name that
-file and move nothing.
+A link can stand in any note, in `Timeline.md`, in a text card of a canvas or in a session note outside the
+campaign, also in a comment. A link in code stays, and so does a link that also means another note. Each new link
+leads to the note after the move: when the new name leads to another file from there, write the path from the
+root of the campaign. The result names each file that keeps the old name and each file or folder that Splat
+could not read. **Rename and keep alias** also keeps the old name as an alias. A refusal shows beside the field
+and the dialog stays open. Rename and its Undo wait for unsaved words in each file that they write, and name that
+file. When a property or a Timeline event uses the name as plain text, name that file and move nothing.
 
 **Delete** refuses while another note, a session or a draft uses the note. Show the first three files as links,
 with **Copy file list** for all of them. Then open the next note of the list, or the previous one. An Undo of a

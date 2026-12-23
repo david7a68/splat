@@ -1,6 +1,8 @@
 use super::*;
 use crate::content::{
+    formats::comments,
     layout::{Cell, Flag, content_lines},
+    links::{Edit, with_edits},
     list_formats::machine,
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -185,17 +187,27 @@ impl Row {
             .map(|(line, _)| line)
     }
 
+    /// Where the id of an event without one goes in the file. A day has no place for it before
+    /// it has a line for Splat.
+    fn id_place(&self) -> Option<Edit> {
+        let id = &self.event.id;
+        if self.event.kind != Kind::Day {
+            let end = self.head.range.start + self.head.value.len();
+            return Some((end..end, format!(" ^{id}")));
+        }
+        const MARK: &str = "%% splat";
+        let line = self.owned(Field::Machine).next()?;
+        let at = line.range.start + line.value.find(MARK)? + MARK.len();
+        Some((at..at, format!(" id={id}")))
+    }
+
     fn words(&self, text: &str) -> String {
         let mut words = text[self.range()].to_owned();
-        let end = self.head.value.len();
-        if self.missing_id && self.event.kind == Kind::Day {
-            let id = format!("%% splat id={}", self.event.id);
-            match self.owned(Field::Machine).next() {
-                Some(_) => words = words.replacen("%% splat", &id, 1),
-                None => words.insert_str(end, &format!("\n{id} %%")),
-            }
-        } else if self.missing_id {
-            words.insert_str(end, &format!(" ^{}", self.event.id));
+        if self.missing_id {
+            let id = || format!("\n%% splat id={} %%", self.event.id);
+            let end = self.head.range.start + self.head.value.len();
+            let (at, id) = self.id_place().unwrap_or_else(|| (end..end, id()));
+            words.insert_str(at.start - self.head.range.start, &id);
         }
         if let Some((_, digits)) = written_day(&self.head.value) {
             let padded = words[digits.clone()].starts_with('0');
@@ -744,38 +756,67 @@ pub fn not_read_back<'a>(events: &'a [Event], read: &[Event]) -> Option<&'a Even
     })
 }
 
-/// The Timeline with other words, when `change` gives some. The words of a check are a value, so
-/// they are read and written as one. The link of a `Session` line names a session and stays.
-pub fn map_words(text: &str, change: impl Fn(&str) -> Option<String>) -> Option<String> {
-    let mut after = String::new();
-    let (mut copied, mut changed) = (0, false);
-    let mut copy = |words: &str, new: Option<String>| {
-        changed |= new.is_some();
-        after.push_str(new.as_deref().unwrap_or(words));
+/// The Timeline with the edits that `find` gives for its words, and whether a day keeps its title.
+///
+/// The link of a `Session` line names a session, so it stays. A value changes inside its own words.
+/// Where that gives other words than an edit of the value (an escape, a quote), the value is
+/// written again. The id of an event that has none comes from its title, so the event gets that id
+/// with the new title; a day with no line for Splat has no place for one, and its title stays.
+pub fn map_words(text: &str, mut find: impl FnMut(&str) -> Vec<Edit>) -> (Option<String>, bool) {
+    let mut found = find(text).into_iter().peekable();
+    let mut before = |end: usize| {
+        let next = || found.next_if(|(at, _)| at.start < end);
+        std::iter::from_fn(next).collect::<Vec<_>>()
     };
-    for row in rows(text).0 {
+    let (mut edits, mut title_stays) = (Vec::new(), false);
+    let rows = if text.contains('[') {
+        rows(text).0
+    } else {
+        Vec::new()
+    };
+    for row in &rows {
+        edits.extend(before(row.head.range.start));
+        let title = before(row.head.range.end);
+        let id = row.id_place().filter(|_| row.missing_id);
+        if title.is_empty() || !row.missing_id || id.is_some() {
+            edits.extend(id.filter(|_| !title.is_empty()));
+            edits.extend(title);
+        } else {
+            title_stays = true;
+        }
         for (line, field) in &row.lines {
-            let Some((label, value, at)) = labelled(&line.value) else {
+            let Some((_, value, at)) = labelled(&line.value) else {
                 continue;
             };
-            let new = match field {
-                Field::Session => None,
-                Field::Checks if Check::read(label, String::new()).is_some() => {
-                    change(&scalar(value))
-                        .map(|words| serde_json::to_string(&words).unwrap_or_default())
-                }
-                _ => continue,
-            };
             let start = line.range.start + at;
-            let plain = &text[copied..start];
-            copy(plain, change(plain));
-            copy(value, new);
-            copied = start + value.len();
+            edits.extend(before(start));
+            let own = before(start + value.len());
+            match field {
+                Field::Session => {}
+                Field::Checks | Field::Other => {
+                    let words = scalar(value);
+                    let after = with_edits(&words, &find(&words));
+                    let inside = own
+                        .iter()
+                        .map(|(at, new)| (at.start - start..at.end - start, new));
+                    let inside: Vec<_> = inside.map(|(at, new)| (at, new.clone())).collect();
+                    if scalar(&with_edits(value, &inside)) == after {
+                        edits.extend(own);
+                    } else if after != words {
+                        let comment = comments(value).first().map_or(0, |comment| comment.len());
+                        let end = value[..value.len() - comment].trim_end().len();
+                        let new = serde_json::to_string(&after).unwrap_or_default();
+                        edits.push((start..start + end, new));
+                    }
+                }
+                _ => edits.extend(own),
+            }
         }
     }
-    let plain = &text[copied..];
-    copy(plain, change(plain));
-    changed.then_some(after)
+    edits.extend(before(text.len()));
+    edits.sort_by_key(|(at, _)| at.start);
+    let after = (!edits.is_empty()).then(|| with_edits(text, &edits));
+    (after, title_stays)
 }
 
 #[cfg(test)]
@@ -1032,26 +1073,56 @@ mod tests {
         for key in ["", "null", "~", "12"] {
             assert_eq!(parse(&rolled(key)).0[0].checks_table.as_deref(), Some(key));
         }
-        let plain = rolled("road").replace("\"3 · Rain.\"", "3 · [[Wolf]] howls: twice.");
-        let lynx = |words: &str| {
-            let after = words.replace("[[Wolf]]", "[[Lynx]]");
-            (after != words).then_some(after)
+    }
+
+    #[test]
+    fn another_name_in_a_link_leaves_each_other_word_and_each_id() {
+        let wolf = |words: &str| {
+            let names = words.match_indices("[[Wolf").map(|(at, _)| at + 2..at + 6);
+            names.map(|at| (at, "Lynx's".to_owned())).collect()
         };
-        // Each other text of the file is as the DM wrote it, and a session keeps its link.
-        let plain = plain.replace("**Road**", "**To [[Wolf]]**").replace(
-            "  %% splat",
-            "  - Session: [[Wolf]]\n  - Notes: By [[Wolf]].\n    And [[Wolf]].\n  %% splat",
-        ) + "\nMy words on [[Wolf]].\n";
-        let renamed = map_words(&plain, lynx).unwrap();
-        let expected = plain
-            .replace("[[Wolf]]", "[[Lynx]]")
-            .replace("Session: [[Lynx]]", "Session: [[Wolf]]")
+        let text = "\
+At [[Wolf]].
+
+- Travel: **To [[Wolf]]** ^t-road
+  - Check at 0h: 3 · [[Wolf]] howls: twice. # Words, because of the colon
+  - Check at 6h: 3 · [[Wolf]] howls. # Keep this secret
+  - Check at 24h: \"17 · \\\"5 gp\\\" for [[Wolf]].\" # Keep this too
+  - Check at 48h: '9 · [[Wolf]].'  # And this
+  - Session: [[Wolf]]
+  - Notes: By [[Wolf]].
+    And [[Wolf]].
+  %% splat order=3 %%
+
+## Day 1: By [[Wolf]]
+%% splat order=4 %%
+
+- Travel: By [[Wolf]]
+
+My words on [[Wolf]].
+";
+        let ids = |text: &str| parse(text).0.into_iter().map(|e| e.id).collect::<Vec<_>>();
+        let [_, day, travel] = &ids(text)[..] else {
+            panic!("three events");
+        };
+        let expected = text
+            .replace("[[Wolf", "[[Lynx's")
+            .replace("Session: [[Lynx's", "Session: [[Wolf")
+            .replace("'9 · [[Lynx's]].'", "\"9 · [[Lynx's]].\"")
+            .replace("%% splat order=4", &format!("%% splat id={day} order=4"))
             .replace(
-                "3 · [[Lynx]] howls: twice.",
-                "\"3 · [[Lynx]] howls: twice.\"",
+                "- Travel: By [[Lynx's]]",
+                &format!("- Travel: By [[Lynx's]] ^{travel}"),
             );
-        assert_eq!(renamed, expected);
-        assert_eq!(map_words(&renamed, lynx), None);
+        let after = map_words(text, wolf);
+        assert_eq!(after, (Some(expected.clone()), false));
+        assert_eq!(ids(&expected), ids(text));
+        assert_eq!(map_words(&expected, wolf), (None, false));
+        // Without a line for Splat, a day would get one, and that moves the lines below it.
+        let day = "## Day 1: By [[Wolf]]\n\n- Travel: [[Wolf]]\n";
+        let (after, title_stays) = map_words(day, wolf);
+        assert!(title_stays);
+        assert_eq!(ids(&after.unwrap()), ids(day));
     }
 
     #[test]

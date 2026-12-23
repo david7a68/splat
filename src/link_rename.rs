@@ -1,8 +1,13 @@
 //! The one rename of `[[links]]` across a campaign's notes. Each file is its own guarded write;
 //! a file that changed or cannot be written is kept and named.
 use crate::file_act::{self, WriteUndo};
+use splat::content::{
+    links::{Edit, Inside, LinkText, with_edits},
+    uses::link_spans,
+};
 use std::{
     collections::BTreeMap,
+    ops::Range,
     path::{Path, PathBuf},
 };
 
@@ -39,30 +44,182 @@ impl LinkReport {
     }
 }
 
-/// Whether a Markdown link in a note leads to the renamed file.
-type LeadsTo<'a> = &'a dyn Fn(&str, &str) -> bool;
+/// The file of a link, and the property that holds it.
+#[derive(Clone, Copy)]
+pub struct Place<'a> {
+    pub path: &'a str,
+    pub key: Option<&'a str>,
+}
 
-/// The new name of a link, from its file, its name and whether it is in the properties.
-type NewName<'a> = &'a dyn Fn(&str, &str, bool) -> Option<String>;
+/// The new name of a link, or why a link that must change stays.
+pub type Follows = Result<Option<String>, String>;
+
+type NewName<'a> = &'a dyn Fn(Place<'_>, &str) -> Follows;
+
+/// Asked with the file, the destination of a Markdown link, and whether it is in `<…>`.
+type NewDestination<'a> = &'a dyn Fn(&str, &str, bool) -> Follows;
 
 #[derive(Clone, Copy)]
 pub struct Renames<'a> {
     pub link: NewName<'a>,
-    pub markdown: Option<(LeadsTo<'a>, &'a str)>,
+    pub markdown: Option<NewDestination<'a>>,
 }
 
 impl Renames<'_> {
-    /// The words of the file at `path` with other links, when it has one that changes.
+    fn ask(follows: Follows, stays: &mut Vec<String>) -> Option<String> {
+        follows.unwrap_or_else(|why| {
+            stays.push(why);
+            None
+        })
+    }
+
+    /// The words of a note with other links, when it has one that changes.
     pub(crate) fn changed(self, path: &str, words: &str) -> Option<String> {
         let renamed = renamed_in(words, path, self);
         (renamed.count > 0).then_some(renamed.text)
     }
+
+    /// The edits of Markdown words that have no properties.
+    pub(crate) fn in_body(self, path: &str, words: &str, stays: &mut Vec<String>) -> Vec<Edit> {
+        if !words.contains('[') {
+            return Vec::new();
+        }
+        let marks = Marks::of(words);
+        let place = Place { path, key: None };
+        let mut edits = link_edits(words, &marks.code, |name| {
+            Self::ask((self.link)(place, name), stays)
+        });
+        if let Some(markdown) = self.markdown {
+            edits.extend(marks.destinations.into_values().filter_map(|(at, angled)| {
+                let new = Self::ask(markdown(path, &words[at.clone()], angled), stays)?;
+                Some((at, new))
+            }));
+            edits.sort_by_key(|(at, _)| at.start);
+        }
+        edits
+    }
+
+    fn in_properties(self, path: &str, front: &str, stays: &mut Vec<String>) -> Vec<Edit> {
+        let mut edits = Vec::new();
+        let (mut start, mut key) = (0, None);
+        for line in front.split_inclusive('\n') {
+            key = splat::content::line_key(line).or(key);
+            if line.contains("[[") {
+                let key = Some(key.as_deref().unwrap_or_default());
+                let mut marks = Marks::default();
+                marks.read(line, line.len() - line.trim_start().len()..line.len());
+                let found = link_edits(line, &marks.code, |name| {
+                    Self::ask((self.link)(Place { path, key }, name), stays)
+                });
+                let moved = |(at, new): Edit| (start + at.start..start + at.end, new);
+                edits.extend(found.into_iter().map(moved));
+            }
+            start += line.len();
+        }
+        edits
+    }
 }
 
-pub fn by_name<'a>(old: &'a str, new: &'a str) -> impl Fn(&str, &str, bool) -> Option<String> + 'a {
-    move |_, name, _| name.eq_ignore_ascii_case(old).then(|| new.to_owned())
+pub fn by_name<'a>(old: &'a str, new: &'a str) -> impl Fn(Place<'_>, &str) -> Follows + 'a {
+    move |_, name| Ok(name.eq_ignore_ascii_case(old).then(|| new.to_owned()))
 }
 
+/// The code in some Markdown and the destination of each Markdown link, also in a comment. Links
+/// with one definition share its destination.
+#[derive(Default)]
+struct Marks {
+    code: Vec<Range<usize>>,
+    destinations: BTreeMap<usize, (Range<usize>, bool)>,
+}
+
+impl Marks {
+    fn of(words: &str) -> Self {
+        let mut marks = Self::default();
+        marks.read(words, 0..words.len());
+        marks
+    }
+
+    fn read(&mut self, words: &str, part: Range<usize>) {
+        use pulldown_cmark::{Event, LinkType, Tag};
+        let within = |at: Range<usize>| part.start + at.start..part.start + at.end;
+        for (event, at) in crate::note_editor::parse(&words[part.clone()]) {
+            let at = within(at);
+            match event {
+                Event::Code(_) | Event::Start(Tag::CodeBlock(_)) => self.code.push(at),
+                Event::Html(_) | Event::InlineHtml(_) => {
+                    if let Some(open) = words[at.clone()].find("<!--") {
+                        let start = at.start + open + 4;
+                        let rest = &words[start..part.end];
+                        self.read(words, start..start + rest.find("-->").unwrap_or(rest.len()));
+                    }
+                }
+                Event::Start(Tag::Link {
+                    link_type,
+                    dest_url,
+                    ..
+                }) if !matches!(link_type, LinkType::WikiLink { .. }) => {
+                    let borrowed = splat_content::markdown_events::borrowed_range;
+                    if let Some(at) = borrowed(&dest_url, &words[part.clone()]).map(within) {
+                        let angled = words[..at.start].ends_with('<');
+                        self.destinations.insert(at.start, (at, angled));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// The edits that give each `[[link]]` outside `code` another name. The rest of a link stays.
+fn link_edits(
+    words: &str,
+    code: &[Range<usize>],
+    mut new_name: impl FnMut(&str) -> Option<String>,
+) -> Vec<Edit> {
+    let mut edits = Vec::new();
+    let mut from = 0;
+    let end = words.len();
+    for code in code.iter().chain([&(end..end)]) {
+        let mut start = from;
+        for line in words[from..code.start.max(from)].split_inclusive('\n') {
+            for (at, inside) in link_spans(line, "[[") {
+                let target = Inside::of(inside).target;
+                if target.trim().is_empty() || LinkText::of(target).event().is_some() {
+                    continue;
+                }
+                let name = target.split('#').next().unwrap_or_default();
+                let at = start + at.start + 2 + (name.len() - name.trim_start().len());
+                let name = name.trim();
+                edits.extend(new_name(name).map(|new| (at..at + name.len(), new)));
+            }
+            start += line.len();
+        }
+        from = from.max(code.end);
+    }
+    edits
+}
+
+/// The words with another name in each `[[link]]` that `new_name` changes, and how many it changed.
+pub fn rename_links_with(
+    words: &str,
+    new_name: impl FnMut(&str) -> Option<String>,
+) -> (String, usize) {
+    let edits = link_edits(words, &Marks::of(words).code, new_name);
+    (with_edits(words, &edits), edits.len())
+}
+
+/// A name or a path as the destination of a Markdown link.
+pub(crate) fn encoded(name: &str, angled: bool) -> String {
+    let mut words = name.replace('%', "%25");
+    for c in [' ', '(', ')', '<', '>'] {
+        if !angled {
+            words = words.replace(c, &format!("%{:02X}", c as u8));
+        }
+    }
+    words
+}
+
+#[derive(Default)]
 pub struct PlannedEdits {
     changes: Vec<(Linking, String)>,
     kept: Vec<Kept>,
@@ -84,14 +241,35 @@ impl PlannedEdits {
         root: &Path,
         path: String,
         edit: Result<Option<(String, String)>, String>,
+        stays: Vec<String>,
     ) {
-        match edit {
-            Ok(Some((text, after))) => {
-                let root = root.to_owned();
-                self.changes.push((Linking { root, path, text }, after));
-            }
-            Ok(None) => {}
-            Err(reason) => self.kept.push(Kept { path, reason }),
+        let why = edit.as_ref().err().cloned();
+        for reason in why.into_iter().chain(stays) {
+            self.keep(&path, reason);
+        }
+        if let Ok(Some((text, after))) = edit {
+            let root = root.to_owned();
+            self.changes.push((Linking { root, path, text }, after));
+        }
+    }
+
+    /// Names a file in the result, one time.
+    pub(crate) fn keep(&mut self, path: &str, reason: String) {
+        if self.kept.iter().all(|kept| kept.path != path) {
+            let path = path.to_owned();
+            self.kept.push(Kept { path, reason });
+        }
+    }
+
+    pub(crate) fn plan(&mut self, files: Vec<Linking>, renames: Renames<'_>) {
+        for Linking { root, path, text } in files {
+            let Renamed {
+                text: after,
+                count,
+                stays,
+            } = renamed_in(&text, &path, renames);
+            let edit = (count > 0).then_some((text, after));
+            self.include(&root, path, Ok(edit), stays);
         }
     }
 
@@ -117,73 +295,44 @@ impl PlannedEdits {
 struct Renamed {
     text: String,
     count: usize,
-    /// The changed properties would not read (a quote in the new name), so they stay.
-    properties_stay: bool,
+    /// Why some of its links stay.
+    stays: Vec<String>,
 }
 
 /// The byte order mark's length, the properties and the body. A code fence in one region cannot
 /// hide a link in the other.
-fn parts(text: &str) -> (usize, &str, &str) {
+pub(crate) fn parts(text: &str) -> (usize, &str, &str) {
     let words = text.strip_prefix('\u{feff}').unwrap_or(text);
     let (front, body) = crate::session_notes::split_note(words).unwrap_or(("", words));
     (text.len() - words.len(), front, body)
 }
 
 fn renamed_in(text: &str, path: &str, renames: Renames<'_>) -> Renamed {
-    use crate::world::{properties::Properties, rename_links_with};
+    use crate::world::properties::Properties;
     let text = &*splat_content::normalise_line_endings(text);
     let (bom, front, body) = parts(text);
-    let link = |front: bool| move |name: &str| (renames.link)(path, name, front);
-    let (mut words, mut count) = rename_links_with(body, link(false));
-    if let Some((leads, new_stem)) = renames.markdown {
-        let (after, changed) = moved_links(&words, new_stem, |to| leads(path, to));
-        words = after;
-        count += changed;
-    }
-    let (mut properties, in_properties) = rename_links_with(front, link(true));
-    let properties_stay = in_properties > 0
-        && matches!(
-            Properties::read(Some(&properties)),
-            Properties::Unread { .. }
-        );
-    if properties_stay {
+    let mut stays = Vec::new();
+    let mut in_front = renames.in_properties(path, front, &mut stays);
+    let mut properties = with_edits(front, &in_front);
+    let unread = |front: &str| matches!(Properties::read(Some(front)), Properties::Unread { .. });
+    if !in_front.is_empty() && unread(&properties) {
+        in_front.clear();
         properties = front.to_owned();
-    } else {
-        count += in_properties;
+        stays.push(PROPERTIES_STAY.to_owned());
     }
+    let in_body = renames.in_body(path, body, &mut stays);
+    let body = with_edits(body, &in_body);
     Renamed {
-        text: format!("{}{properties}{words}", &text[..bom]),
-        count,
-        properties_stay,
+        text: format!("{}{properties}{body}", &text[..bom]),
+        count: in_front.len() + in_body.len(),
+        stays,
     }
-}
-
-/// The place of each destination of a Markdown link, and whether it is in angle brackets. Links
-/// with one definition share its destination.
-fn destinations(words: &str) -> BTreeMap<usize, (&str, bool)> {
-    use pulldown_cmark::{Event, LinkType, Tag};
-    let links = crate::note_editor::parse(words).filter_map(|(event, _)| {
-        let Event::Start(Tag::Link {
-            link_type,
-            dest_url,
-            ..
-        }) = event
-        else {
-            return None;
-        };
-        if matches!(link_type, LinkType::WikiLink { .. }) {
-            return None;
-        }
-        let range = splat_content::markdown_events::borrowed_range(&dest_url, words)?;
-        let angled = words[..range.start].ends_with('<');
-        Some((range.start, (&words[range], angled)))
-    });
-    links.collect()
 }
 
 pub(crate) fn escaped_paths(words: &str, add: &mut dyn FnMut(&str)) {
     if words.contains('%') && (words.contains("](") || words.contains("]:")) {
-        for (destination, _) in destinations(words).into_values() {
+        for (at, _) in Marks::of(words).destinations.into_values() {
+            let destination = &words[at];
             if destination.contains('%')
                 && let Some(link) = splat::content::links::RelativePath::of(destination)
             {
@@ -193,29 +342,7 @@ pub(crate) fn escaped_paths(words: &str, add: &mut dyn FnMut(&str)) {
     }
 }
 
-fn moved_links(words: &str, new_stem: &str, leads: impl Fn(&str) -> bool) -> (String, usize) {
-    let in_angles = new_stem.replace('%', "%25");
-    let mut bare = in_angles.clone();
-    for c in [' ', '(', ')', '<', '>'] {
-        bare = bare.replace(c, &format!("%{:02X}", c as u8));
-    }
-    let mut out = String::with_capacity(words.len());
-    let (mut copied, mut count) = (0, 0);
-    for (start, (destination, angled)) in destinations(words) {
-        if let Some(stem) = splat::content::links::RelativePath::stem_range(destination)
-            && leads(destination)
-        {
-            out.push_str(&words[copied..start + stem.start]);
-            out.push_str(if angled { &in_angles } else { &bare });
-            copied = start + stem.end;
-            count += 1;
-        }
-    }
-    out.push_str(&words[copied..]);
-    (out, count)
-}
-
-const PROPERTIES_STAY: &str = "Its properties name the old name, and Splat could not change them so that they still read. Change them in Obsidian.";
+pub(crate) const PROPERTIES_STAY: &str = "Its properties name the old name, and Splat could not change them so that they still read. Change them in Obsidian.";
 
 #[allow(
     clippy::disallowed_methods,
@@ -260,19 +387,10 @@ impl LinkEdits {
             .sum()
     }
 
-    pub fn plan(files: Vec<Linking>, mut kept: Vec<Kept>, renames: Renames<'_>) -> PlannedEdits {
-        let mut changes = Vec::new();
-        for file in files {
-            let renamed = renamed_in(&file.text, &file.path, renames);
-            if renamed.properties_stay {
-                let (path, reason) = (file.path.clone(), PROPERTIES_STAY.to_owned());
-                kept.push(Kept { path, reason });
-            }
-            if renamed.count > 0 {
-                changes.push((file, renamed.text));
-            }
-        }
-        PlannedEdits { changes, kept }
+    pub fn plan(files: Vec<Linking>, renames: Renames<'_>) -> PlannedEdits {
+        let mut edits = PlannedEdits::default();
+        edits.plan(files, renames);
+        edits
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -345,9 +463,8 @@ mod tests {
             };
             paths.iter().map(file).collect::<Vec<_>>()
         };
-        let rename = |files, old: &str, new: &str| {
-            LinkEdits::plan(files, Vec::new(), names(&by_name(old, new))).write()
-        };
+        let rename =
+            |files, old: &str, new: &str| LinkEdits::plan(files, names(&by_name(old, new))).write();
         let kept = |report: &LinkReport| {
             report
                 .kept
@@ -396,12 +513,18 @@ mod tests {
         let rule = by_name("Old", "Rook's");
         let note = "---\nrelated: '[[Old]]'\n---\nSee [[Old]].\n";
         let renamed = renamed_in(note, "A.md", names(&rule));
-        assert!(renamed.properties_stay && renamed.count == 1);
+        assert_eq!(
+            (&*renamed.stays, renamed.count),
+            (&[PROPERTIES_STAY.into()][..], 1)
+        );
         assert_eq!(renamed.text, note.replace("See [[Old]]", "See [[Rook's]]"));
-        let leads = |_: &str, to: &str| to.split('#').next() == Some("Places/Old.md");
+        let markdown = |_: &str, to: &str, angled: bool| {
+            let leads = to.split('#').next() == Some("Places/Old.md");
+            Ok(leads.then(|| to.replace("Old", &encoded("Gull (old)", angled))))
+        };
         let renames = Renames {
-            link: &|_, _, _| None,
-            markdown: Some((&leads, "Gull (old)")),
+            link: &by_name("Old", "Gull"),
+            markdown: Some(&markdown),
         };
         for (old, new) in [
             (
@@ -414,7 +537,15 @@ mod tests {
                 "[c][inn] and [inn]\n\n[inn]: Places/Old.md#Door",
                 "[c][inn] and [inn]\n\n[inn]: Places/Gull%20%28old%29.md#Door",
             ),
-            ("`[d](Places/Old.md)`", "`[d](Places/Old.md)`"),
+            // Code stays. A link in a comment follows.
+            (
+                "``[[Old]] ` [d](Places/Old.md)`` [[Old]]\n\n    [[Old]]\n",
+                "``[[Old]] ` [d](Places/Old.md)`` [[Gull]]\n\n    [[Old]]\n",
+            ),
+            (
+                "%% [[Old]] %% <!-- [[ Old |it]] -->\n\n<!--\nBy [d](<Places/Old.md>), `[[Old]]`\n-->\n",
+                "%% [[Gull]] %% <!-- [[ Gull |it]] -->\n\n<!--\nBy [d](<Places/Gull (old).md>), `[[Old]]`\n-->\n",
+            ),
             (
                 "[e](Places/Old.md \"see [e](Places/Old.md)\")",
                 "[e](Places/Gull%20%28old%29.md \"see [e](Places/Old.md)\")",

@@ -22,6 +22,7 @@ pub(crate) fn protect(root: &mut SplatRoot) {
     drafts.extend(root.pages.world.thread_uses(campaign.id));
     drafts.extend(app.sessions.draft_uses(&campaign.path, &app.timeline));
     drafts.extend(app.encounters.draft_uses());
+    drafts.extend(root.pages.canvas.label_uses());
     if app.library.dirty()
         && let Some(file) = app.library.open_file()
     {

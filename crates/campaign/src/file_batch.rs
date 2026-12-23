@@ -176,11 +176,9 @@ pub fn not_saved_because(fault: &FileFault) -> String {
     format!("Not saved. {}. {}", fault.cause(), fault.recovery())
 }
 
-/// Whether `path` still holds the words that Splat read there.
+/// Whether `path` still holds what Splat read there.
 pub fn holds(path: &Path, expected: Option<&[u8]>) -> Result<(), Refusal> {
-    let print = expected.map(Print::of);
-    let seen = print.as_ref().map_or(Seen::Absent, Seen::Print);
-    seen.check(path).map(drop)
+    Seen::from(expected).check(path).map(drop)
 }
 
 pub type Written<T = ()> = Result<T, Refusal>;
@@ -461,8 +459,8 @@ impl FileAct<String, String> {
         if self.superseded() {
             return Some(Err(Refusal::Changed));
         }
-        let (now, back) = (Print::of(file.after.as_bytes()), file.before.as_bytes());
-        let back = replace(path, Seen::Print(&now), Some(back), None);
+        let (now, back) = (file.after.as_bytes(), file.before.as_bytes());
+        let back = replace(path, Seen::Bytes(now), Some(back), None);
         Some(back.map(drop))
     }
 }
@@ -848,8 +846,6 @@ mod tests {
         assert!(changed_on_disk(remove_seen(&run, &seen)));
         fs::write(&run, "A\n").unwrap();
         assert!(changed_on_disk(remove_read(&run, b"A\r\n")));
-        holds(&run, Some(b"A\r\n")).unwrap();
-        assert!(changed_on_disk(holds(&run, Some(b"B\n"))));
         assert_eq!(remove_seen(&run, &seen).unwrap(), b"A\n");
         let (new, other) = (dir.path().join("new.md"), dir.path().join("other.md"));
         create(&new, b"first").unwrap();

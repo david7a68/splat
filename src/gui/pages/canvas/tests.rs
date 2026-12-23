@@ -7,6 +7,7 @@ use crate::gui::pages::sessions::tests::{
     new_session, new_session_on_page, note_words, session_file,
 };
 use crate::gui::theme::{FOCUS_WIDTH, HAIRLINE_WIDTH, S, SCROLL_BAR_WIDTH, Type, TypeFace, XS};
+use crate::world::files::{Note, Rename};
 use gpui::{point, px};
 use serde_json::json;
 use splat::character::stable_id;
@@ -2149,6 +2150,20 @@ fn an_arrow_label_is_never_written_over_an_outside_change() {
             let kept = changed && leave != "reload";
             assert_eq!(shell.has_target("Resume label"), kept, "{leave}");
             if kept {
+                // A rename of the note writes each canvas, so it waits for the label.
+                let refused = shell.update(|root, _, _| {
+                    crate::gui::pages::world::protect(root);
+                    let index = root.app.lookup.index().unwrap();
+                    let note = Note::of(&index, stable_id(MARA)).unwrap();
+                    let words = "Mara Vane".into();
+                    let files = &mut root.app.world_page.files;
+                    files.rename = Some(Rename { note, words });
+                    files.submit_rename(false);
+                    files.rename = None;
+                    files.error.take()
+                });
+                let waits = format!("{BOARD} has unsaved words. Save or discard them first.");
+                assert_eq!(refused, Some(waits));
                 shell.click("Resume label");
                 shell.press("ctrl-a ctrl-c");
                 shell.expect_clipboard(&words, leave);

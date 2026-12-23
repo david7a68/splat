@@ -120,6 +120,7 @@ impl NoteFile {
 
 pub type WorldGroups = BTreeMap<(u8, String), Vec<(usize, usize)>>;
 
+#[derive(Clone)]
 pub struct Item {
     pub entry: Entry,
     lower: String,
@@ -541,7 +542,7 @@ impl Item {
         }
     }
 
-    fn property_fault(&self) -> Option<String> {
+    pub(crate) fn property_fault(&self) -> Option<String> {
         let words = self.properties.as_ref()?.error.as_ref()?;
         Some(format!("{}: {words}", self.entry.path))
     }
