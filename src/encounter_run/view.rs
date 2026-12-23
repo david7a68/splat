@@ -47,6 +47,8 @@ pub fn other_effects(
         .collect()
 }
 
+pub const ONE_FIRST: &str = "Choose one creature first.";
+
 /// One act on each of the rows, as one step.
 pub fn on_each(mut commands: Vec<Command>) -> Command {
     match commands.len() {
@@ -410,6 +412,15 @@ impl Run {
         ));
     }
 
+    /// Alt+C. It waits for one creature, as the button does.
+    pub fn concentrate_by_key(&mut self) {
+        if self.several().is_some() {
+            self.error = Some(ONE_FIRST.into());
+        } else {
+            self.toggle_concentration(self.key_row());
+        }
+    }
+
     pub fn toggle_half(&mut self, index: usize) {
         if !self.can_toggle_half(index) {
             return;
@@ -437,10 +448,9 @@ impl Run {
         }
     }
 
-    /// How many creatures the panel is about, if more than one. Edit is about one.
+    /// How many creatures the panel is about, if more than one.
     pub fn several(&self) -> Option<usize> {
-        let count = self.targets().len();
-        (count > 1 && !self.page.corrects(self.page.selected)).then_some(count)
+        Some(self.targets().len()).filter(|count| *count > 1)
     }
 
     pub(super) fn damage_share(&self, row: usize, amount: i64) -> i64 {
@@ -544,13 +554,17 @@ impl Run {
         };
         let typed = self.typed(key, Field::Effect).unwrap_or_default().trim();
         let typed = typed.to_owned();
-        // A target that has the condition keeps it.
-        let read = super::Condition::read(&typed);
-        let has = |c: &super::Condition| c.name().eq_ignore_ascii_case(read.name());
         let mut rows = self.subjects();
-        rows.retain(|row| read.is_effect() || !self.rows()[*row].conditions.iter().any(has));
-        if rows.is_empty() {
-            rows.push(index);
+        if rows.len() > 1 {
+            // A target that has the condition keeps it, with its time.
+            let read = super::Condition::read(&typed);
+            let name = read.name();
+            rows.retain(|row| !self.rows()[*row].conditions.iter().any(|c| c.named(name)));
+            if rows.is_empty() {
+                let why = format!("Each target has {name}. Choose one creature to change it.");
+                self.effect_refused = Some((typed, why));
+                return;
+            }
         }
         let commands = rows.into_iter();
         let commands =

@@ -420,6 +420,11 @@ fn a_spellbook_spends_rolls_and_targets_from_the_card() {
     };
     let bolt = || Query::under("run-reader", "Lightning Bolt");
     on_run(&mut shell, |run| run.select(mage));
+    // A long card opens at its actions, and not at its start.
+    shell.expect_target("Active section: Actions", "where the card opens");
+    let id = shell.read_run(|run| super::panel::body_id(run, Panel::Reference, mage));
+    let scroll = shell.read(|root| root.pages.run.panel_scroll(&id));
+    assert!(scroll.offset().y < px(0.0), "the start is above the view");
     shell.click("Spells");
     shell.capture("run-spells__05-spells__1200x800");
     shell.click(Query::under("run-reader", "Prestidigitation"));
@@ -774,6 +779,7 @@ fn fight_layouts() {
         assert_eq!(scroll.offset().y, px(0.0));
         // Arming, rolling and a half move nothing.
         let still = card(shell, "AC 12");
+        let init = shell.expect_bounds("Init +1", "the card at its start");
         shell.press("ctrl-2");
         dice(shell, &[9, 10, 3, 4]);
         shell.click_through(&[WOLF, OTHER]);
@@ -795,6 +801,7 @@ fn fight_layouts() {
         assert_eq!(controls.map(|name| shell.expect_unclipped(name)), before);
         enter_is_on(shell, "Apply");
         assert_eq!(card(shell, "Ember Cultist · AC 12").top(), still.top());
+        assert_eq!(shell.expect_bounds("Init +1", "the same card"), init);
         whole(
             shell,
             &[

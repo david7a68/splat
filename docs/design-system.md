@@ -2843,7 +2843,7 @@ creature that acts. Under the rule stands one line with its AC, saves and speed,
 which scrolls. A stat block opens at its actions the first time in a fight, and later where the DM left it.
 
 Each number stands under the name of its own creature (`Run::card_apart`). While an action has another target,
-the top is about the target, with its AC (`AC 13 · Bite by Cinder Wolf 1`), and the name of the actor comes first
+the top is about the target (an attack adds its AC: `AC 13 · Bite by Cinder Wolf 1`), and the name of the actor comes first
 in the line over its stat block. Beside Lookup the actor's name comes before its actions. The help on how to use
 an action shows until the first one of the fight. The place of the action keeps its room, so that a click on an
 action or a target moves nothing.
@@ -2851,7 +2851,8 @@ action or a target moves nothing.
 **One subject.** Amount, Conditions, Edit and Effect are always about the creature that the panel names. With
 several targets the title counts them (`4 targets`), and a condition or an effect goes to each of them as one
 step, as the damage does (`Run::subjects`). A condition that only some have says `2 of 4 targets`, and a press
-gives it to the others. Edit and Concentrate wait for one creature.
+gives it to the others. A target that has it keeps it, with its time. Concentrate waits for one creature, also
+by Alt+C. Edit opens for one, and stays open under its name when a second target comes (`Edit Ember Cultist`).
 A key or a menu that opens one of them for another row selects that row (`Run::bring`). An action that waits
 for its saves is put aside then, with `Resume <action>`.
 
@@ -2894,7 +2895,7 @@ Amount takes no letter.
   empty field or Escape leaves it.
 - In Conditions, the arrows move in the grid and letters go to the condition that starts with them. Space changes
   the condition. Enter changes it and gives the keyboard back to Amount.
-- `C`, `E`, Alt+C (concentration), Alt+A (the row's turns) and Alt+S (`Cast`) act on the keyboard's row.
+- `C`, `E`, Alt+C (concentration, with one target at most), Alt+A (the row's turns) and Alt+S (`Cast`) act on the keyboard's row.
 - In Edit each value has the shared stepper. The maximum is locked while the sheet's sync is on. `Heal` shows
   only in Setup.
 - The live total opens in place from the initiative number, or in Edit. One draft belongs to both. A wrong
