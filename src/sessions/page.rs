@@ -305,6 +305,9 @@ impl Sessions {
     pub fn poll(&mut self, ctx: &StateContext, active: Option<&Campaign>, book: &mut Book) {
         if self.campaign.as_ref().map(|c| (c.id, &c.path)) != active.map(|c| (c.id, &c.path)) {
             self.open_campaign(active);
+        } else if self.campaign.as_ref() != active {
+            // Only its name or its link is another.
+            self.campaign = active.cloned();
         }
         self.acts.open(self.page_shown());
         self.link_book(book);

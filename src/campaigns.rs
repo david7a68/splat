@@ -68,6 +68,9 @@ impl AddAction {
     }
 }
 
+/// A campaign as Splat held it, and the other name that its file gives.
+type NewName = (Campaign, String);
+
 #[derive(Default)]
 pub struct Campaigns {
     store: Option<Store>,
@@ -80,6 +83,9 @@ pub struct Campaigns {
     manifest_errors: HashMap<Uuid, String>,
     /// The path and words of each manifest as Splat last read them.
     held_manifests: std::cell::RefCell<HashMap<Uuid, (String, String)>>,
+    names_due: bool,
+    /// The files that are read for their names. A slow drive holds only its own campaign.
+    names: HashMap<Uuid, mpsc::Receiver<Option<NewName>>>,
     /// The campaign whose package choices are not saved.
     pub selection_draft: Option<Uuid>,
     owner: FormOwner,
@@ -781,6 +787,56 @@ impl Campaigns {
         }
     }
 
+    /// Read the name in each `Campaign.md` at the next poll: another app can have changed it.
+    pub fn check_names(&mut self) {
+        self.names_due = true;
+    }
+
+    /// Each campaign takes the name that its file gives. The link, the folder and a file with a
+    /// fault wait for `reload_from_disk`.
+    pub fn poll_names(&mut self, ctx: &crate::state_context::StateContext) {
+        if std::mem::take(&mut self.names_due) {
+            let files = self.held_manifests.get_mut();
+            for campaign in &self.data.campaigns {
+                let id = campaign.id;
+                if let Some((file, _)) = files.get(&id)
+                    && !self.manifest_errors.contains_key(&id)
+                    && !self.names.contains_key(&id)
+                {
+                    let (campaign, file) = (campaign.clone(), file.clone());
+                    let read = ctx.background(move || other_name(campaign, &file));
+                    self.names.insert(id, read);
+                }
+            }
+        }
+        let mut found = Vec::new();
+        self.names.retain(|_, read| {
+            let answer = read.try_recv();
+            let waits = answer == Err(mpsc::TryRecvError::Empty);
+            found.extend(answer.ok().flatten());
+            waits
+        });
+        for (then, name) in found {
+            let mut data = self.data.clone();
+            // A save since then has read the file itself.
+            if let Some(campaign) = data.campaigns.iter_mut().find(|now| **now == then) {
+                campaign.name = name;
+                self.replace_data(data);
+            }
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn reading_names(&self) -> bool {
+        self.names_due || !self.names.is_empty()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn wait_for_names(&mut self) {
+        let reads = self.names.values_mut();
+        reads.for_each(crate::state_context::wait_for_answer);
+    }
+
     fn read_manifests(&mut self, data: &mut UserData) {
         self.manifest_errors.clear();
         for campaign in &mut data.campaigns {
@@ -869,8 +925,14 @@ impl Campaigns {
                 self.links.changed(id);
             }
         }
-        if self.editing().is_some_and(|id| self.campaign(id).is_none()) {
-            self.show_form(FormOwner::Local);
+        let Some(id) = self.editing() else { return };
+        let Some(name) = self.campaign(id).map(|saved| saved.name.clone()) else {
+            return self.show_form(FormOwner::Local);
+        };
+        // A name that the DM did not change follows the file.
+        if self.fields.name.trim() == self.fields.given {
+            self.fields.name.clone_from(&name);
+            self.fields.given = name;
         }
     }
 
@@ -1146,6 +1208,13 @@ fn links_to(campaign: &Campaign, remote_id: &str) -> bool {
         == Some(remote)
 }
 
+fn other_name(campaign: Campaign, file: &str) -> Option<NewName> {
+    let text = std::fs::read_to_string(campaign.path.join(file)).ok()?;
+    let entry = splat::content::Entry::parse(file, &text).ok()?;
+    let own = entry.kind == "campaign" && entry.id == campaign.id;
+    (own && entry.name != campaign.name).then(|| (campaign, entry.name.clone()))
+}
+
 fn discover_folder(path: &Path) -> Result<Option<Campaign>, String> {
     let root = path
         .canonicalize()
@@ -1321,6 +1390,105 @@ mod tests {
         campaigns.reload_from_disk();
         campaigns.save_form().unwrap();
         assert_eq!(name(&campaigns), "My draft");
+    }
+    /// The window comes back after another program wrote the file of North.
+    #[test]
+    fn a_campaign_takes_the_name_in_its_file_when_the_window_comes_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut campaigns = Campaigns::at(dir.path().join("settings.json"));
+        for name in ["North", "South"] {
+            campaigns.set_form_name(name);
+            campaigns.set_form_path(&dir.path().join(name).to_string_lossy());
+            campaigns.save_form().unwrap();
+        }
+        let ctx = crate::state_context::StateContext::new();
+        let back = |campaigns: &mut Campaigns| {
+            campaigns.check_names();
+            campaigns.poll_names(&ctx);
+            campaigns.wait_for_names();
+            campaigns.poll_names(&ctx);
+            assert!(!campaigns.reading_names());
+            let names = campaigns.all().iter().map(|campaign| &*campaign.name);
+            names.collect::<Vec<_>>().join(", ")
+        };
+        let ids = [0, 1].map(|at: usize| campaigns.all()[at].id);
+        let folders = ["North", "South"].map(|name| dir.path().join(name));
+        let [file, other] = folders.each_ref().map(|at| at.join("Campaign.md"));
+        let words = std::fs::read_to_string(&file).unwrap();
+        let named = |name: &str| {
+            let words = words.replace("splat_name: North", &format!("splat_name: {name}"));
+            words.replace("splat_schema: 2", "splat_schema: 2\ntags: [keep]")
+        };
+        let kept = |campaigns: &Campaigns| ids.map(|id| campaigns.acts.of(id).is_some());
+        for (change, text, list, undo) in [
+            ("other words", named("North"), "North, South", [true; 2]),
+            ("a name", named("Outside"), "Outside, South", [false, true]),
+            (
+                "a fault",
+                "---\nsplat_id: [\n---\n".into(),
+                "Outside, South",
+                [true; 2],
+            ),
+            ("no name", named("''"), "Outside, South", [true; 2]),
+            (
+                "the file of another campaign",
+                std::fs::read_to_string(&other).unwrap(),
+                "Outside, South",
+                [true; 2],
+            ),
+            (
+                "a name and a link",
+                named("Linked").replace("campaign_id: null", "campaign_id: '12'"),
+                "Linked, South",
+                [false, true],
+            ),
+        ] {
+            for id in ids {
+                let undo = |_: &mut Campaigns| Ok(());
+                campaigns.acts.done(id, "Done.", "Undo", undo);
+            }
+            std::fs::write(&file, text).unwrap();
+            assert_eq!(back(&mut campaigns), list, "{change}");
+            assert_eq!(kept(&campaigns), undo, "{change}");
+        }
+        let discovered = CampaignDocument::discover(&folders[0]).unwrap().unwrap();
+        assert_eq!(discovered.dndbeyond_campaign_id.as_deref(), Some("12"));
+        assert_eq!(campaigns.all()[0].dndbeyond_campaign_id, None);
+        let link = Some("34".into());
+        let refused = campaigns.write_link(ids[0], link, None).unwrap_err();
+        assert!(refused.contains("changed on disk"), "{refused}");
+
+        // The form follows the file until the DM types a name.
+        let away = dir.path().join("away");
+        std::fs::rename(&folders[0], &away).unwrap();
+        assert_eq!(back(&mut campaigns), "Linked, South", "no folder");
+        std::fs::rename(&away, &folders[0]).unwrap();
+        std::fs::write(&file, named("Third")).unwrap();
+        campaigns.start_edit(&campaigns.all()[0].clone(), false);
+        assert_eq!(back(&mut campaigns), "Third, South");
+        assert_eq!(campaigns.form_words().0, "Third");
+        assert!(campaigns.form_unchanged());
+        campaigns.set_form_name("Mine");
+        std::fs::write(&file, named("Fourth")).unwrap();
+        assert_eq!(back(&mut campaigns), "Fourth, South");
+        assert_eq!(campaigns.form_words().0, "Mine");
+        assert!(campaigns.save_form().is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), named("Fourth"));
+
+        // A save during the read has the last word, and a fault waits for the reload.
+        std::fs::write(&file, named("Fifth")).unwrap();
+        campaigns.check_names();
+        campaigns.poll_names(&ctx);
+        campaigns.wait_for_names();
+        campaigns.reload_from_disk();
+        campaigns.save_form().unwrap();
+        campaigns.poll_names(&ctx);
+        assert_eq!(campaigns.all()[0].name, "Mine");
+        std::fs::remove_file(&file).unwrap();
+        campaigns.reload_from_disk();
+        std::fs::write(&file, named("Sixth")).unwrap();
+        assert_eq!(back(&mut campaigns), "North, South");
+        assert!(campaigns.manifest_error(ids[0]).is_some());
     }
     #[test]
     fn unregistering_keeps_package_names_and_finding_a_folder_restores_one_registration() {

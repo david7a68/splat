@@ -1258,8 +1258,10 @@ fn a_new_note_takes_a_free_path_that_was_promised() {
     let picked = SuggestedPlace::picked(&index, gate).unwrap();
     let kept = serde_yaml_ng::to_value(&picked).unwrap();
     let kept: SuggestedPlace = serde_yaml_ng::from_value(kept).unwrap();
+    // The campaign can have another name than when the index was read.
+    let renamed = Campaign::local(campaign.id, "Renamed", &campaign.path);
     let save = |index: &ContentIndex| {
-        create_placed(&campaign, Some(index), Some(&kept), "Nerava", &npc, "")
+        create_placed(&renamed, Some(index), Some(&kept), "Nerava", &npc, "")
     };
     let original = desk.read(place);
     for changed in [

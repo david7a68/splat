@@ -1579,7 +1579,8 @@ impl SuggestedPlace {
     }
 
     fn checked_link(&self, campaign: &Campaign, index: &ContentIndex) -> Option<Value> {
-        if index.campaign.as_ref() != Some(campaign) {
+        let own = index.campaign.as_ref()?;
+        if (own.id, &own.path) != (campaign.id, &campaign.path) {
             return None;
         }
         let entry = self.resolve(index)?;
