@@ -4475,8 +4475,12 @@ mod tests {
         run.undo();
         assert_eq!(json(&run), ended);
         assert_eq!(run.undo_label(), "Undo: 2 loot rolls on gems");
+        // A dead creature that leaves the fight still gives its loot and its XP.
+        let rewards = run.rewards();
         run.play(Command::Continue);
+        run.play(Command::Remove(1));
         run.play(Command::End(String::new()));
+        assert_eq!(run.rewards(), rewards);
         assert!(run.undo_continues() && run.last_log() == "Ended in round 1.");
     }
 

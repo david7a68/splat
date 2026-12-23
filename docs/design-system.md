@@ -3497,7 +3497,7 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 ### Run tile
 
 - **Fight** gives one line for each side with its count and HP states (`Party 4 · 1 bloodied`), the turn
-  reminders, and who is at 0 HP or bloodied. The strip above the page gives the round and turn. Enter or a press
+  reminders, and who of those that take turns is at 0 HP or bloodied. The strip above the page gives the round and turn. Enter or a press
   opens the Run page. Without a fight, offer `Open Encounters`.
 
 ### Quick-action tile and Due tile
