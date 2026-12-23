@@ -135,7 +135,7 @@ impl Tab {
         matches!(selection.mode, Selected::Arrow(_)).then_some(&selection.id)
     }
 
-    fn suggest(&mut self, shifted: gpui::Point<Pixels>) -> Placement {
+    fn suggest(&mut self, shifted: gpui::Point<Pixels>) -> Site {
         self.view.suggest(
             &self.board,
             Self::cards(self.selection.as_ref()).map(|s| s.id.as_str()),
@@ -192,27 +192,27 @@ enum Mode {
 
 #[derive(Clone)]
 enum Placement {
-    Add { at: (i32, i32), via: Site },
+    Add {
+        site: Site,
+        from: Option<viewport::Pull>,
+    },
     Reconnect(String),
 }
 
 impl Placement {
     fn pull(&self) -> Option<&viewport::Pull> {
         match self {
-            Self::Add {
-                via: Site::Arrow(from),
-                ..
-            } => Some(from),
+            Self::Add { from, .. } => from.as_ref(),
             _ => None,
         }
     }
 }
 
 #[derive(Clone)]
-enum Site {
-    Suggest(AutoPan),
-    DoubleClick,
-    Arrow(viewport::Pull),
+struct Site {
+    at: (i32, i32),
+    /// Only a suggested position can move the board.
+    pan: Option<AutoPan>,
 }
 
 #[derive(Clone)]
@@ -292,8 +292,8 @@ impl State {
     fn proposal(&mut self) -> Option<((i32, i32), gpui::Point<Pixels>)> {
         let here = self.tab()?.view.place();
         let Mode::Search(Placement::Add {
-            at,
-            via: Site::Suggest(pan),
+            site: Site { at, pan: Some(pan) },
+            ..
         }) = &mut self.mode
         else {
             return None;
@@ -977,8 +977,8 @@ pub(super) fn add_note(root: &mut SplatRoot) {
     if state.adding() {
         state.search().refocus();
     } else if let Some(tab) = state.tab_mut() {
-        let placement = tab.suggest(Default::default());
-        search(root, placement);
+        let site = tab.suggest(Default::default());
+        search(root, Placement::Add { site, from: None });
     } else if !matches!(state.mode, Mode::Form(_)) {
         state.open_form(Field::Name(None), String::new());
     }
@@ -1109,7 +1109,10 @@ fn place_note(root: &mut SplatRoot, item: &Item, placement: Option<Placement>) {
     let Some(tab) = root.pages.canvas.tab_mut() else {
         return;
     };
-    let placement = placement.unwrap_or_else(|| tab.suggest(Default::default()));
+    let placement = placement.unwrap_or_else(|| Placement::Add {
+        site: tab.suggest(Default::default()),
+        from: None,
+    });
     match put(root, &entry.path, typed, placement) {
         Ok((id, _)) => {
             root.pages.canvas.search().placed();
@@ -1131,10 +1134,10 @@ fn put(
     let tab = state.tab_mut().ok_or("Open a canvas first.")?;
     let done = match placement {
         Placement::Reconnect(id) => tab.board.reconnect(&id, file, note).map(|()| id),
-        Placement::Add { at, .. } => {
+        Placement::Add { site, from } => {
             let size = (viewport::CARD_WIDTH, viewport::CARD_HEIGHT);
-            let from = placement.pull().map(viewport::Pull::start);
-            tab.board.place(file, note, at, size, from)
+            let from = from.as_ref().map(viewport::Pull::start);
+            tab.board.place(file, note, site.at, size, from)
         }
     };
     let undo = tab.board.placement_undo();

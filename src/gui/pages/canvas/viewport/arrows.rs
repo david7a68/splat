@@ -379,7 +379,7 @@ pub(super) fn landing(
                     from.connect(root, &target.id);
                 }
             } else {
-                from.search(root, layout.position(at));
+                from.search(root, Some(layout.position(at)));
             }
             cx.notify();
         }),

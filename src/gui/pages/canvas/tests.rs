@@ -1228,6 +1228,50 @@ fn new_notes_start_in_their_world_template() {
 
 #[test]
 fn a_double_click_places_a_card() {
+    for act in ["escape", "resize", "pan"] {
+        let width = if act == "resize" { 1920. } else { 1200. };
+        let mut shell = world(&format!("canvas-linked-{act}"), width, 800.);
+        let view =
+            |shell: &mut Shell| shell.read(|root| root.pages.canvas.tab().unwrap().view.place());
+        write(&mut shell, "Setting.md", "At the landing.");
+        shell.reload_index(None);
+        let original = read(&mut shell, BOARD);
+        let start = view(&mut shell);
+        shell.right_click("Card Mara Venn");
+        shell.click("Add linked note…");
+        let proposed = view(&mut shell);
+        let before = shell.expect_unclipped("New card position");
+        if act == "resize" {
+            shell.resize(960., 640.);
+            let preview = shell.expect_unclipped("New card position");
+            assert_ne!(preview, before);
+            shell.insert_text("Setting");
+            shell.press("enter");
+            let placed = shell.expect_unclipped("Canvas card Setting");
+            assert_eq!(
+                placed.dilate(FOCUS_WIDTH).origin,
+                preview.dilate(HAIRLINE_WIDTH).origin
+            );
+            let saved = board(&mut shell);
+            let edge = saved.edges().last().unwrap();
+            assert_eq!(edge.from, "mara");
+            assert_eq!(edge.to, saved.cards().last().unwrap().id);
+        } else {
+            assert_ne!(proposed, start);
+            let expected = if act == "pan" {
+                pan(&mut shell, -32., 0.);
+                let chosen = view(&mut shell);
+                assert_ne!(chosen, proposed);
+                chosen
+            } else {
+                start
+            };
+            shell.press("escape");
+            shell.expect_no_target("Find or create a note", "Escape cancels linked placement");
+            assert_eq!(view(&mut shell), expected, "{act}");
+            assert_eq!(read(&mut shell, BOARD), original);
+        }
+    }
     for act in ["Fit", "Zoom out", "pan"] {
         let mut shell = world(&format!("canvas-cancel-{act}"), 1200., 800.);
         let view =
@@ -1519,6 +1563,26 @@ fn cards_and_arrows_by_key_and_menu() {
         shell.drag(handle.center(), to);
         assert_eq!(board(&mut shell).edges().len(), 2, "{label}");
         shell.click("Undo add arrow");
+    }
+
+    // The vertical line is clear of both quarter points but its hover label reaches them.
+    file["nodes"][1]["x"] = json!(0);
+    file["nodes"][1]["y"] = json!(312);
+    for label in ["", "The last ferry leaves at sunset"] {
+        file["edges"][0]["label"] = json!(label);
+        write(&mut shell, BOARD, &file.to_string());
+        shell.focus_window_again();
+        let mara = shell.expect_unclipped("Canvas card Mara Venn");
+        hover(&mut shell, mara.center());
+        assert_eq!(
+            shell.has_target("Drag from bottom of Mara Venn"),
+            label.is_empty(),
+            "reserve the full hover label"
+        );
+        if !label.is_empty() {
+            hover(&mut shell, point(mara.center().x, mara.bottom() + px(18.)));
+            assert!(shell.shows_text(label));
+        }
     }
 
     // The top dot would cover the earlier card’s Open control.

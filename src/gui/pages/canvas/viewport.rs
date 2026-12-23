@@ -98,13 +98,22 @@ impl Pull {
         Ok(())
     }
 
-    fn search(&self, root: &mut SplatRoot, at: (i32, i32)) {
+    fn search(&self, root: &mut SplatRoot, at: Option<(i32, i32)>) {
         root.pages.canvas.select(Some(self.source.id.clone()));
+        let site = match at {
+            Some(at) => Site { at, pan: None },
+            None => root
+                .pages
+                .canvas
+                .tab_mut()
+                .unwrap()
+                .suggest(Point::default()),
+        };
         super::search(
             root,
             Placement::Add {
-                at,
-                via: Site::Arrow(self.clone()),
+                site,
+                from: Some(self.clone()),
             },
         );
     }
@@ -174,7 +183,7 @@ impl State {
         board: &Board,
         selected: Option<&str>,
         shifted: Point<Pixels>,
-    ) -> Placement {
+    ) -> Site {
         let Some(layout) = &self.layout else {
             let x = board
                 .cards()
@@ -182,9 +191,9 @@ impl State {
                 .map(|card| card.x.saturating_add(card.width).saturating_add(GAP))
                 .max()
                 .unwrap_or(0);
-            return Placement::Add {
+            return Site {
                 at: (x, 0),
-                via: Site::Suggest(AutoPan {
+                pan: Some(AutoPan {
                     by: Point::default(),
                     to: self.place(),
                 }),
@@ -197,9 +206,9 @@ impl State {
             - (point(px(at.0 as f32), px(at.1 as f32)) * layout.scale
                 + layout.origin(&self.scroll));
         self.pan(shift);
-        Placement::Add {
+        Site {
             at,
-            via: Site::Suggest(AutoPan {
+            pan: Some(AutoPan {
                 by: shift + shifted,
                 to: self.place(),
             }),
@@ -968,13 +977,7 @@ fn with_menu(
                 if let Err(why) = pull.check(root) {
                     return super::error(root, why);
                 }
-                let tab = root.pages.canvas.tab_mut().unwrap();
-                if let Placement::Add { at, .. } =
-                    tab.view
-                        .suggest(&tab.board, Some(&pull.source.id), Point::default())
-                {
-                    pull.search(root, at);
-                }
+                pull.search(root, None);
             }));
         let actions = actions.chain([linked]);
         let mut seen = std::collections::HashMap::new();
@@ -1338,11 +1341,12 @@ fn background(
         let free = matches!(state.mode, Mode::Browse) || state.adding();
         let point = state.viewport().point(window.mouse_position());
         if event.click_count() == 2 && free && current {
-            let via = match &state.mode {
-                Mode::Search(Placement::Add { via: via @ Site::Arrow(_), .. }) => via.clone(),
-                _ => Site::DoubleClick,
+            let from = match &state.mode {
+                Mode::Search(placement) => placement.pull().cloned(),
+                _ => None,
             };
-            super::search(root, Placement::Add { at: layout.position(point), via });
+            let site = Site { at: layout.position(point), pan: None };
+            super::search(root, Placement::Add { site, from });
             cx.notify();
         } else if matches!(state.mode, Mode::Browse) {
             state.select(None);
@@ -1465,7 +1469,10 @@ pub(super) fn render(
             .as_ref()
             .is_some_and(|layout| !layout.picker(view(), Some(at)).1)
     {
-        root.pages.canvas.mode = Mode::Search(tab.suggest(by));
+        let next = tab.suggest(by);
+        if let Mode::Search(Placement::Add { site, .. }) = &mut root.pages.canvas.mode {
+            *site = next;
+        }
     }
     let view = view();
     let tab = root.pages.canvas.tab().expect("the open canvas");
@@ -1766,7 +1773,7 @@ fn floating(
     };
     if let Mode::Search(placement) = &root.pages.canvas.mode {
         let position = match placement {
-            Placement::Add { at, .. } => Some(*at),
+            Placement::Add { site, .. } => Some(site.at),
             Placement::Reconnect(_) => None,
         };
         let (rect, over) = layout.picker(view, position);
