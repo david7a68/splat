@@ -1870,11 +1870,11 @@ card, A draws an arrow, Delete removes the card and Shift+F10 opens its menu. A 
 and its release saves it. The card menu has **Copy note** (the full Markdown with unsaved edits), **Copy note
 file**, **Copy note link** and **Remove from canvas**. To remove a card removes its arrows and keeps the note.
 Clear the selection and give the keyboard to the board. A second Delete does nothing. Name the card and
-count its arrows in the result. Each removal has its own Undo. Cards return in their original stacking
-order, whichever card the DM restores first. An arrow returns when both cards are back. A rename in
-World keeps these results. If the file changes outside Splat, explain why Undo ended.
-Escape on the title and a click on empty space also clear the selection. After a rename, a change of
-Place or closing Overview, leave the editor and return the keyboard to the visible title or the board.
+count its arrows in the result. Each removal has its own Undo. Add the removed card back to the
+current file. Restore an arrow when both its cards are back. Keep unrelated edits, including changes
+from outside Splat. If the card is already back, explain why Undo cannot add it.
+Escape on the title and a click on empty space close the editor, keep the draft and clear the selection.
+After a rename, a change of Place or closing Overview, return the keyboard to the visible title or the board.
 
 A card whose file is gone says `Check the note path` with **Reconnect**. When a moved note has the same ID,
 write its name in that search and wait for the DM to choose. Never find a card by its title alone: two files can

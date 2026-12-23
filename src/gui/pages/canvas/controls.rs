@@ -210,7 +210,7 @@ pub(super) fn remove(root: &mut SplatRoot, id: &str, revision: Revision) {
         return;
     };
     let Some(tab) = state.tab() else { return };
-    let Some(key) = tab.removal_key() else { return };
+    let key = tab.removal_key();
     let object = format!("{key}/{id}");
     let words = match removed {
         0 => format!("Removed “{name}”."),
@@ -219,11 +219,9 @@ pub(super) fn remove(root: &mut SplatRoot, id: &str, revision: Revision) {
     };
     let undo = format!("Undo remove “{name}”");
     let id = id.to_owned();
-    let owner = tab.board.removal_history();
+    let owner = tab.opened;
     state.active.acts.done(object, words, undo, move |state| {
-        let tab = state
-            .tab_mut()
-            .filter(|tab| tab.board.removal_history() == owner);
+        let tab = state.tab_mut().filter(|tab| tab.opened == owner);
         let tab = tab.ok_or("The canvas changed. Open it again.")?;
         tab.board.restore(&id)?;
         state.select(Some(id.clone()));
@@ -321,7 +319,7 @@ pub(super) fn draw_arrow(
     if !tab.board.card(id).is_some_and(crate::canvas::Card::note) || tab.board.cards().len() < 2 {
         return;
     }
-    tab.selection = Some(id.to_owned());
+    tab.selection = Some(super::Selection::new(id.to_owned()));
     state.reset();
     state.mode = Mode::Target;
     if keyboard {
@@ -399,9 +397,9 @@ fn card_controls(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRoot
     let words = ("canvas-overview", icons::SCREEN, "Overview");
     let toggle = small_button(words, hint, (width < px(320.), Some(overview)), toggle);
     row = row.child(card_picker(root, picking, cx)).child(toggle);
-    let id = tab.selection.clone().filter(|id| {
+    let id = tab.selected().filter(|id| {
         !overview && !searching && tab.board.card(id).is_some_and(crate::canvas::Card::note)
-    });
+    }).map(str::to_owned);
     let Some(id) = id else {
         return row.into_any_element();
     };
@@ -561,14 +559,14 @@ pub(super) fn footer(
     let faults = [&state.read_error, &state.error].into_iter().flatten();
     let faults = faults.map(|why| (kit::Tone::Error, why.clone()));
     let warning = state.tab().and_then(|tab| tab.board.warning());
-    let warning = warning.map(|words| (kit::Tone::Warning, words));
+    let warning = warning.map(|words| (kit::Tone::Warning, words.to_owned()));
     let line = |(tone, words)| kit::Message::new(tone, words).small().into_any_element();
     let mut lines: Vec<_> = faults.chain(warning).map(line).collect();
     let here = state.tab();
     let here = here.filter(|tab| tab.acted == Some(tab.board.revision()));
     let here = here.map(super::Tab::key);
     let open: Vec<_> = state.active.open.values().map(super::Tab::key).collect();
-    let removed = state.tab().and_then(super::Tab::removal_key);
+    let removed = state.tab().map(super::Tab::removal_key);
     let acts = state.active.acts.shown(|owner| {
         if owner.starts_with("removed/") {
             removed.as_deref() == Some(owner)

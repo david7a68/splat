@@ -412,41 +412,11 @@ impl Layout {
     }
 }
 
-/// Positions include the hidden items. A second removal must not renumber the first.
+/// Each position belongs to the file at the time of removal.
 #[derive(Default)]
-struct Missing(Vec<(usize, Value)>);
-
-impl Missing {
-    /// Rebuild the stacking order, then set aside the items that are still missing.
-    fn split(&self, live: &mut Vec<Value>, hide: impl Fn(&Value) -> bool) -> Self {
-        let mut kept = std::mem::take(live).into_iter();
-        let mut all = Vec::with_capacity(kept.len() + self.0.len());
-        for (at, item) in &self.0 {
-            all.extend(kept.by_ref().take(at.saturating_sub(all.len())));
-            all.push(item.clone());
-        }
-        all.extend(kept);
-        let mut missing = Vec::new();
-        for (at, item) in all.into_iter().enumerate() {
-            if hide(&item) {
-                missing.push((at, item));
-            } else {
-                live.push(item);
-            }
-        }
-        Self(missing)
-    }
-}
-
-enum Removals {
-    None,
-    Pending {
-        since: Revision,
-        nodes: Missing,
-        arrows: Missing,
-        original: Option<Arc<[u8]>>,
-    },
-    ChangedOutside,
+struct Missing {
+    nodes: HashMap<String, (usize, Value)>,
+    arrows: HashMap<String, (usize, Value)>,
 }
 
 pub struct Wrote {
@@ -460,7 +430,7 @@ pub struct Board {
     path: PathBuf,
     bytes: Vec<u8>,
     receipt: Receipt,
-    removals: Removals,
+    missing: Missing,
     layout: Revised<Layout>,
     pub wrote: Option<Wrote>,
 }
@@ -494,7 +464,7 @@ impl Board {
         Ok(Self {
             name: name.to_owned(),
             receipt: Receipt::watch(&path),
-            removals: Removals::None,
+            missing: Missing::default(),
             path,
             bytes: Vec::new(),
             layout: Revised::default(),
@@ -505,7 +475,6 @@ impl Board {
     /// Read the file again. A failed read leaves the last good layout, whose bytes still guard
     /// the next edit. The answer says whether the file changed.
     pub fn refresh(&mut self) -> Result<bool, String> {
-        let written = self.receipt.ended();
         self.receipt = Receipt::watch(&self.path);
         let bytes =
             fs::read(&self.path).map_err(|error| FileFault::read(&self.path, &error).message())?;
@@ -513,9 +482,6 @@ impl Board {
             return Ok(false);
         }
         self.layout = Revised::new(Layout::read(&self.name, &bytes)?);
-        if !written && matches!(self.removals, Removals::Pending { .. }) {
-            self.removals = Removals::ChangedOutside;
-        }
         self.bytes = bytes;
         Ok(true)
     }
@@ -579,16 +545,10 @@ impl Board {
         cards.find(|card| card.note_id.is_none_or(|id| id == note))
     }
 
-    pub fn warning(&self) -> Option<String> {
-        if matches!(self.removals, Removals::ChangedOutside) {
-            return Some(format!(
-                "{}.canvas changed outside Splat. You can no longer undo earlier card removals.",
-                self.name
-            ));
-        }
+    pub fn warning(&self) -> Option<&'static str> {
         let file = &self.layout.document;
         (file.nodes.len() != self.cards().len() || file.edges.len() != self.edges().len())
-            .then(|| "This canvas has items Splat keeps but cannot show.".to_owned())
+            .then_some("This canvas has items Splat keeps but cannot show.")
     }
 
     fn record(&mut self, act: FileAct, (did, verb): (&str, &str), object: &str) {
@@ -645,27 +605,13 @@ impl Board {
         verb: (&str, &str),
         object: &str,
     ) -> Result<(), String> {
-        let act = self.install(before, layout, None)?;
+        let act = self.install(before, layout)?;
         self.record(act, verb, object);
         Ok(())
     }
 
-    fn install(
-        &mut self,
-        before: Option<Vec<u8>>,
-        layout: Layout,
-        original: Option<&[u8]>,
-    ) -> Result<FileAct, String> {
-        let mut bytes = layout.document.text()?.into_bytes();
-        if let Some(original) = original
-            && Layout::read(&self.name, original)?
-                .document
-                .text()?
-                .as_bytes()
-                == bytes
-        {
-            bytes = original.to_vec();
-        }
+    fn install(&mut self, before: Option<Vec<u8>>, layout: Layout) -> Result<FileAct, String> {
+        let bytes = layout.document.text()?.into_bytes();
         let after = Some(bytes.clone());
         let act = FileAct::write(vec![Change {
             path: self.path.clone(),
@@ -735,68 +681,69 @@ impl Board {
         })
     }
 
-    pub fn removal_history(&self) -> Option<Revision> {
-        match self.removals {
-            Removals::Pending { since, .. } => Some(since),
-            _ => None,
-        }
-    }
-
     pub fn remove_card(&mut self, id: &str) -> Result<usize, String> {
         self.require(id)?;
-        let count = self.layout.document.edges.len();
-        self.set_removed(id, true)?;
-        Ok(count - self.layout.document.edges.len())
+        let mut doc = self.layout.document.clone();
+        let at = doc
+            .nodes
+            .iter()
+            .position(|n| n["id"] == id)
+            .expect("a drawn card");
+        let node = doc.nodes.remove(at);
+        let mut arrows = Vec::new();
+        for (at, arrow) in std::mem::take(&mut doc.edges).into_iter().enumerate() {
+            if arrow["fromNode"] == id || arrow["toNode"] == id {
+                arrows.push((arrow["id"].as_str().unwrap().to_owned(), (at, arrow)));
+            } else {
+                doc.edges.push(arrow);
+            }
+        }
+        self.install(Some(self.bytes.clone()), Layout::of(doc)?)?;
+        let count = arrows.len();
+        self.missing.nodes.insert(id.to_owned(), (at, node));
+        self.missing.arrows.extend(arrows);
+        Ok(count)
     }
 
     pub fn restore(&mut self, id: &str) -> Result<(), String> {
-        self.set_removed(id, false)
-    }
-
-    fn set_removed(&mut self, id: &str, remove: bool) -> Result<(), String> {
-        let mut document = self.layout.document.clone();
-        let empty = Missing::default();
-        let (since, nodes, arrows, original) = match &self.removals {
-            Removals::Pending {
-                since,
-                nodes,
-                arrows,
-                original,
-            } => (*since, nodes, arrows, original.clone()),
-            _ => {
-                let original = (document.text()?.as_bytes() != self.bytes)
-                    .then(|| Arc::from(self.bytes.as_slice()));
-                (self.revision(), &empty, &empty, original)
-            }
-        };
-        let mut hidden: HashSet<_> = nodes
-            .0
-            .iter()
-            .filter_map(|(_, node)| node["id"].as_str())
-            .collect();
-        if remove {
-            hidden.insert(id);
-        } else if !hidden.remove(id) {
-            return Err("This card is no longer available to restore.".into());
+        self.refresh()?;
+        let mut doc = self.layout.document.clone();
+        if doc.nodes.iter().any(|n| n["id"] == id) {
+            return Err("This card is already on the canvas.".into());
         }
-        let missing = |id: &Value| id.as_str().is_some_and(|id| hidden.contains(id));
-        let nodes = nodes.split(&mut document.nodes, |node| missing(&node["id"]));
-        let arrows = arrows.split(&mut document.edges, |edge| {
-            missing(&edge["fromNode"]) || missing(&edge["toNode"])
-        });
-        let finished = hidden.is_empty();
-        let source = if finished { original.as_deref() } else { None };
-        self.install(Some(self.bytes.clone()), Layout::of(document)?, source)?;
-        self.removals = if finished {
-            Removals::None
-        } else {
-            Removals::Pending {
-                since,
-                nodes,
-                arrows,
-                original,
+        let (at, node) = self
+            .missing
+            .nodes
+            .get(id)
+            .ok_or("This card is no longer available.")?;
+        doc.nodes.insert((*at).min(doc.nodes.len()), node.clone());
+
+        let ids: HashSet<_> = doc.nodes.iter().map(|n| &n["id"]).collect();
+        let mut ready: Vec<_> = self
+            .missing
+            .arrows
+            .iter()
+            .filter(|(_, (_, edge))| {
+                ids.contains(&edge["fromNode"]) && ids.contains(&edge["toNode"])
+            })
+            .collect();
+        ready.sort_unstable_by_key(|(_, (at, _))| *at);
+        let mut live = std::mem::take(&mut doc.edges).into_iter();
+        let seen: HashSet<_> = live.as_slice().iter().map(|e| e["id"].clone()).collect();
+        for (_, (at, edge)) in &ready {
+            if !seen.contains(&edge["id"]) {
+                doc.edges
+                    .extend(live.by_ref().take(at.saturating_sub(doc.edges.len())));
+                doc.edges.push(edge.clone());
             }
-        };
+        }
+        doc.edges.extend(live);
+        let returned: Vec<_> = ready.into_iter().map(|(id, _)| id.clone()).collect();
+        self.install(Some(self.bytes.clone()), Layout::of(doc)?)?;
+        self.missing.nodes.remove(id);
+        for id in returned {
+            self.missing.arrows.remove(&id);
+        }
         Ok(())
     }
 
