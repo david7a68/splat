@@ -10,6 +10,10 @@ use std::rc::Rc;
 
 type Rect = Bounds<Pixels>;
 
+pub(super) fn minimum() -> Pixels {
+    theme::MIN_TARGET + theme::FOCUS_WIDTH * 2.
+}
+
 #[derive(Clone)]
 pub(super) struct Layout {
     pub revision: Revision,
@@ -22,6 +26,7 @@ pub(super) struct Layout {
 
 struct Grid {
     spread: Rect,
+    last: Point<Pixels>,
     cell: Size<Pixels>,
     cards: HashMap<(i32, i32), Vec<usize>>,
     groups: Vec<usize>,
@@ -38,16 +43,19 @@ fn bounds(card: &Card) -> Rect {
 impl Grid {
     fn new(board: &Board) -> Self {
         let mut spread = board.cards().first().map(bounds).unwrap_or_default();
+        let mut last = spread.origin;
         let mut cell = size(px(CARD_WIDTH as f32), px(CARD_HEIGHT as f32));
         for card in board.cards() {
             let rect = bounds(card);
             spread = spread.union(&rect);
+            last = last.max(&rect.origin);
             if !matches!(card.content, Content::Group { .. }) {
                 cell = cell.max(&rect.size);
             }
         }
         let mut layout = Self {
             spread,
+            last,
             cell,
             cards: HashMap::new(),
             groups: Vec::new(),
@@ -117,7 +125,8 @@ impl Layout {
         let margin = point(S, S);
         let spread = self.grid.spread;
         self.shift = (margin - spread.origin * scale).max(&origin);
-        let end = spread.bottom_right() * scale + self.shift + margin;
+        let targets = self.grid.last * scale + point(minimum(), minimum());
+        let end = (spread.bottom_right() * scale).max(&targets) + self.shift + margin;
         let room = Point::from(self.room);
         self.extent = end.max(&(room + self.shift - origin)).into();
         scroll.set_offset(origin - self.shift);
@@ -126,10 +135,15 @@ impl Layout {
     pub fn zoom(&mut self, act: super::Zoom, anchor: Point<Pixels>, scroll: &ScrollHandle) {
         use super::Zoom;
         let spread = self.grid.spread;
-        let room = self.room;
-        let fit = ((room.width - S * 2.) / spread.size.width)
-            .min((room.height - S * 2.) / spread.size.height)
-            .clamp(0.01, 1.);
+        let room = self
+            .room
+            .map(|side| (side - S * 2.).max(minimum() + px(1.)));
+        let last = self.grid.last - spread.origin;
+        let fit = (room.width / spread.size.width)
+            .min(room.height / spread.size.height)
+            .min((room.width - minimum()) / last.x)
+            .min((room.height - minimum()) / last.y)
+            .min(1.);
         let under = self.world(anchor - scroll.offset());
         let scale = match act {
             Zoom::Fit => fit,
@@ -145,8 +159,7 @@ impl Layout {
 
     pub fn rect(&self, card: &Card) -> Rect {
         let rect = bounds(card);
-        let minimum = theme::MIN_TARGET + theme::FOCUS_WIDTH * 2.;
-        let of = rect.size.map(|v| (v * self.scale).max(minimum));
+        let of = rect.size.map(|v| (v * self.scale).max(minimum()));
         Rect::new(rect.origin * self.scale + self.shift, of)
     }
 
@@ -155,13 +168,13 @@ impl Layout {
     pub fn editor(&self, card: &Card, view: Rect) -> Rect {
         let mut rect = self.rect(card);
         let room = view.inset(S);
-        if rect.intersects(&view)
-            && room.size.width > Pixels::ZERO
-            && room.size.height > Pixels::ZERO
-        {
+        if room.size.width > Pixels::ZERO && room.size.height > Pixels::ZERO {
+            let visible = rect.intersects(&view);
             rect.size = bounds(card).size.min(&room.size);
-            let last = room.bottom_right() - rect.size.into();
-            rect.origin = rect.origin.clamp(&room.origin, &last.max(&room.origin));
+            if visible {
+                let last = room.bottom_right() - rect.size.into();
+                rect.origin = rect.origin.clamp(&room.origin, &last.max(&room.origin));
+            }
         }
         rect
     }
@@ -212,17 +225,23 @@ impl Layout {
     }
 
     pub fn candidates(&self, view: Rect) -> Vec<usize> {
-        let view = view.dilate(theme::MIN_TARGET);
+        let view = view.dilate(minimum());
         let (x, y) = self.grid.cell_of(self.world(view.origin));
         let (right, bottom) = self.grid.cell_of(self.world(view.bottom_right()));
-        let cells = (y - 1..=bottom).flat_map(|row| (x - 1..=right).map(move |col| (col, row)));
         let mut order = self.grid.groups.clone();
-        order.extend(
-            cells
-                .filter_map(|cell| self.grid.cards.get(&cell))
-                .flatten()
-                .copied(),
-        );
+        let cards = &self.grid.cards;
+        let (rows, cols) = (y - 1..=bottom, x - 1..=right);
+        // At Fit the gaps between distant islands can cover millions of empty cells.
+        if rows.size_hint().0.saturating_mul(cols.size_hint().0) > cards.len() {
+            for ((col, row), ids) in cards {
+                if rows.contains(row) && cols.contains(col) {
+                    order.extend_from_slice(ids);
+                }
+            }
+        } else {
+            let cells = rows.flat_map(|row| cols.clone().map(move |col| (col, row)));
+            order.extend(cells.filter_map(|cell| cards.get(&cell)).flatten().copied());
+        }
         order[self.grid.groups.len()..].sort_unstable();
         order
     }

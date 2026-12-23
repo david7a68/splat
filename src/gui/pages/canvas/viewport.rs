@@ -24,6 +24,7 @@ const DRAG_THRESHOLD: f64 = 2.;
 
 #[derive(Default)]
 pub(super) struct State {
+    host: Option<crate::Page>,
     scroll: ScrollHandle,
     gesture: kit::scroll::Gesture,
     layout: Option<Rc<geometry::Layout>>,
@@ -37,7 +38,8 @@ pub(super) struct State {
     hand: Rc<Cell<Option<Point<Pixels>>>>,
 }
 
-/// Only direct navigation may move the view: a pan, zoom, or an explicit jump.
+/// Only direct navigation may move the view: a pan, zoom, an explicit jump
+/// or opening the selected card on the other page.
 /// Placing a new card needs a jump only if none of it is on screen. Selection,
 /// focus, editing and writes (including Undo) never ask to scroll.
 #[derive(Clone)]
@@ -87,7 +89,9 @@ impl State {
     }
 
     pub(super) fn width(&self) -> Pixels {
-        self.scroll.bounds().size.width / self.scale()
+        let step = px((CARD_WIDTH + GAP) as f32);
+        let shown = (step * self.scale()).max(geometry::minimum());
+        self.scroll.bounds().size.width / shown * step
     }
 
     pub(super) fn place(&self) -> super::CanvasTarget {
@@ -256,7 +260,8 @@ pub(super) fn zoom_key(
     }
     let ctrl = held.control || held.secondary(cx);
     let act = match key.key.as_str() {
-        "1" | "!" if held.shift && !ctrl && !held.alt => Zoom::Fit,
+        "!" if !ctrl && !held.alt => Zoom::Fit,
+        "1" if held.shift && !ctrl && !held.alt => Zoom::Fit,
         _ if !ctrl || held.alt => return false,
         "0" => Zoom::Actual,
         "=" | "+" => Zoom::By(1.25),
@@ -461,7 +466,7 @@ fn header(
     }
     let open_note = owner.clone().filter(|_| drawn.compact);
     let (pressed, click) = (focus.clone(), id.clone());
-    let at = drawn.rect.origin;
+    let at = layout.rect(drawn.card).origin;
     let drag = Drag {
         revision,
         id: id.clone(),
@@ -1061,10 +1066,12 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    let page = root.app.page;
     let state = root.pages.canvas.viewport();
+    let changed_page = state.host.replace(page).is_some_and(|last| last != page);
     let (scroll, gesture) = (state.scroll.clone(), state.gesture.clone());
     let hand = state.hand.clone();
-    let request = state.reveal.take();
+    let mut request = state.reveal.take();
     let previous = state.layout.clone();
     state.motion.take_if(|motion| match &motion.keys {
         Some((title, ..)) => !title.is_focused(window),
@@ -1078,6 +1085,9 @@ pub(super) fn render(
     let Some(board) = super::board(root) else {
         return div().into_any_element();
     };
+    if changed_page && request.is_none() {
+        request = super::selected(root).map(|id| Reveal::Jump(id.to_owned()));
+    }
     let room = scroll.bounds().size;
     let layout = match previous {
         Some(layout) if layout.revision == board.revision() && layout.room == room => layout,
@@ -1180,7 +1190,10 @@ pub(super) fn render(
     let gesture =
         |root: &mut SplatRoot, at, factor, window: &Window, cx: &mut Context<SplatRoot>| {
             let view = root.pages.canvas.viewport();
-            if view.scroll.bounds().contains(&at) && !kit::menu::any_open(window, cx) {
+            if view.scroll.bounds().contains(&at)
+                && !kit::menu::any_open(window, cx)
+                && !kit::dialog::any_open(window, cx)
+            {
                 if !cx.has_active_drag() {
                     view.zoom(Zoom::By(factor), Some(at));
                     cx.notify();

@@ -268,6 +268,21 @@ fn obsidian_canvas_layout() {
             shell.click("Fit");
             shell.capture_step("world-canvas-obsidian__fit");
             if shell.size() == gpui::size(px(960.), px(640.)) {
+                let card = shell.expect_unclipped("Canvas card Setting");
+                shell.click("River.png");
+                let image = shell.expect_unclipped("Full-size image");
+                let ctrl = gpui::Modifiers {
+                    control: true,
+                    ..Default::default()
+                };
+                shell.scroll(
+                    image.center(),
+                    gpui::ScrollDelta::Pixels(point(px(0.), px(40.))),
+                    ctrl,
+                );
+                assert!(shell.expect_unclipped("Full-size image").size.width > image.size.width);
+                shell.press("escape");
+                assert_eq!(shell.expect_unclipped("Canvas card Setting"), card);
                 shell.click_starting("Actual size");
                 shell.click("Card Setting");
                 shell.press("shift-f10");
@@ -353,6 +368,10 @@ fn obsidian_canvas_layout() {
                     examined(shell)
                 );
             }
+            board(shell).add("Tiny.md", None, 60000, 0, 60, 60).unwrap();
+            shell.focus_window_again();
+            shell.click("Fit");
+            shell.expect_unclipped("Card Tiny.md");
             count
         },
     );
@@ -964,7 +983,6 @@ fn the_pointer_moves_a_card_and_the_view() {
     // The session shows the same canvas, card and Undo.
     new_session_on_page(&mut shell, "The last ferry");
     shell.choose_menu("Left panel view", "Canvas");
-    shell.click("Show selected card · Lighthouse");
     shell.expect_unclipped("Insert link to Lighthouse");
     shell.expect_target("Undo move card", "the last act of this canvas");
     shell.click("World");
@@ -990,7 +1008,10 @@ fn the_pointer_moves_a_card_and_the_view() {
         );
         let card = shell.expect_bounds("Card Mara Venn", "the title stays under the pointer");
         assert_eq!(card.center(), to, "a drop keeps the grip point");
-        shell.press("enter escape");
+        shell.press("enter");
+        shell.expect_unclipped("Canvas note text");
+        assert_eq!(shell.expect_unclipped("Card Old quay"), quay);
+        shell.press("escape");
         assert_eq!(
             shell.expect_unclipped("Card Old quay"),
             quay,
@@ -1003,6 +1024,20 @@ fn the_pointer_moves_a_card_and_the_view() {
             "Undo keeps the view"
         );
     }
+    shell.drag(from, point(from.x, area.bottom() - px(100.)));
+    shell.press("enter");
+    let start = shell.expect_unclipped("Card Mara Venn").center();
+    let before = board(&mut shell);
+    shell.drag(start, start + point(px(32.), px(0.)));
+    let after = board(&mut shell);
+    let position = |board: &Board| {
+        let card = board.card("mara").unwrap();
+        (card.x, card.y)
+    };
+    let (x, y) = position(&before);
+    assert_eq!(position(&after), (x + 32, y), "dragging the raised editor");
+    shell.click("Undo move card");
+    shell.drag(point(from.x, area.bottom() - px(100.)), from);
     let original = read(&mut shell, BOARD);
     shell.click("Card Mara Venn");
     let quay = shell.expect_unclipped("Card Old quay").origin;
@@ -1069,6 +1104,8 @@ fn zoom_keeps_the_pointer_and_the_file_coordinates() {
     assert_eq!(quay(&mut shell).size, original_card.size);
     shell.press("shift-1");
     let fit = quay(&mut shell);
+    shell.press("ctrl-0 !");
+    assert_eq!(quay(&mut shell), fit, "Linux sends ! for Shift+1");
     shell.expect_unclipped("Canvas card Nell");
     shell.expect_unclipped("Canvas card Bridge toll");
     shell.capture("world-canvas__zoom__1200x800");
@@ -1103,6 +1140,12 @@ fn zoom_keeps_the_pointer_and_the_file_coordinates() {
     shell.press("ctrl-z");
     assert_eq!(quay(&mut shell), fit);
     assert_eq!(read(&mut shell, BOARD), original);
+    shell.right_click("Card Old quay");
+    shell.expect_unclipped(Query::menu("Remove from canvas"));
+    shell.press("escape right");
+    assert_eq!(board(&mut shell).card("quay").unwrap().x, 328);
+    shell.press("ctrl-z");
+    assert_eq!(quay(&mut shell), fit);
     let at = fit.origin + point(fit.size.width + px(8.), px(0.));
     shell.click_at_count(at, 2);
     let picker = shell
@@ -1122,6 +1165,25 @@ fn zoom_keeps_the_pointer_and_the_file_coordinates() {
         "the added card takes the picker's place"
     );
     assert_eq!(quay(&mut shell), fit);
+    new_session_on_page(&mut shell, "A narrow crossing");
+    shell.choose_menu("Left panel view", "Canvas");
+    let edge = shell.expect_unclipped("Resize canvas column").center();
+    let left = shell.expect_unclipped("Canvas area").left();
+    shell.drag(edge, point(left + px(250.), edge.y));
+    shell.click_starting("Actual size");
+    pick_card(&mut shell, "Mara Venn");
+    shell.press("!");
+    shell.expect_unclipped("Card Bridge toll");
+    shell.press("escape");
+    let start = shell.expect_unclipped("Card Mara Venn").center();
+    let marker = shell.expect_unclipped("Card Old quay");
+    shell.drag(start, start + point(px(20.), px(20.)));
+    shell.capture("session-canvas__narrow-fit__1200x800");
+    assert_eq!(
+        shell.expect_unclipped("Card Old quay"),
+        marker,
+        "a selection keeps a narrow board still"
+    );
 }
 
 #[test]

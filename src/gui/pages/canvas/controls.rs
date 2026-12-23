@@ -1,7 +1,7 @@
 //! The controls above a canvas, its short forms and its results.
 use super::{Field, Form, Mode, Subject, board, properties, selected, title};
 use crate::design::memo::Revision;
-use crate::gui::theme::{Density, FORM_WIDTH, S, XS};
+use crate::gui::theme::{CONTROL_HEIGHT, Density, FORM_WIDTH, S, XS};
 use crate::gui::{SplatRoot, icons, kit};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Pixels, Styled, Window, div, px};
 use splat_content::matching::choices::ChoiceList;
@@ -108,7 +108,11 @@ fn zoom(scale: f32, cx: &Context<SplatRoot>) -> impl IntoElement {
     let less = kit::IconButton::new("canvas-less", icons::SUBTRACT, "Zoom out")
         .hint("Zoom out · Ctrl+−")
         .on_click(click(Zoom::By(0.8)));
-    let percent = format!("{:.0}%", scale * 100.);
+    let percent = if scale < 0.01 {
+        "<1%".to_owned()
+    } else {
+        format!("{:.0}%", scale * 100.)
+    };
     let actual = kit::Button::quiet("canvas-actual", percent.clone())
         .name(format!("Actual size · {percent}"))
         .compact()
@@ -380,6 +384,10 @@ fn card_controls(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRoot
             .on_click(kit::clicked(cx, super::add_note))
     };
     let mut row = kit::wrapping_row().gap_x(S).gap_y(XS).flex_none();
+    // In a narrow Session column, selecting a card must not push the board down.
+    if width < px(420.) {
+        row = row.min_h(CONTROL_HEIGHT * 2. + XS);
+    }
     row = row.child(add.compact());
     let tab = root.pages.canvas.tab();
     let Some(tab) = tab.filter(|tab| !tab.board.cards().is_empty()) else {

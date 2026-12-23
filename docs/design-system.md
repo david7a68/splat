@@ -1831,8 +1831,7 @@ Folder groups show the path with a `/` after it, and notes directly in the campa
 ### Canvases
 
 **Canvases** takes the space of both World columns. The Session page shows the same canvases in its **Canvas**
-panel, with the same cards, selection, position, edits and Undo. A canvas works before the first session. On a
-page change, scroll just enough to show the selected card.
+panel, with the same cards, selection, position, edits and Undo. A canvas works before the first session.
 
 Put the canvas names and **New canvas** in one row. The canvas menu has **Rename canvas…**, **Reload canvases**
 and **Remove canvas**, which keeps all World notes and has an Undo. A name field keeps its words only while it
@@ -1892,6 +1891,7 @@ save.
 
 **Move around.** Keep one position and zoom per open board, shared by World and Session. Only a pan, zoom
 or deliberate jump moves the view. **Cards**, a link, Ctrl+Alt+arrows and Back or Forward go to a card.
+Opening the other page goes to the selected card with the least movement needed.
 When the selected title is out of view, its name beside the actions goes back to it. Show a newly added
 card if it is wholly outside the view. Leave the board still for a drop, an edit, Escape, Undo and a
 change on disk. At the edge, bring the open editor inside the view. Keep the other cards in place.
