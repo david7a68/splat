@@ -664,12 +664,12 @@ fn plan_scene_field() {
     shell.type_in(field, "");
     shell.press("ctrl-a backspace enter");
     shell.expect_words("Type the scene first.");
-    shell.type_text("Goblin Wave");
+    shell.type_text("Meet the ferryman");
     shell.press("escape");
     shell.expect_no_target(field, "Escape closes the field");
     shell.click_through(&["Add a scene", "Rest", "Plan short rest"]);
     assert!(note_words(shell).contains("- [ ] Short rest"));
-    assert_eq!(words(shell).as_deref(), Some("Goblin Wave"));
+    assert_eq!(words(shell).as_deref(), Some("Meet the ferryman"));
     shell.click("Templates");
     assert!(!shell.update(|root, window, cx| root.should_close(window, cx)));
     shell.expect_no_target("Save and close", "a save does not add the scene");
@@ -684,8 +684,8 @@ fn plan_scene_field() {
         "the end of the plan is out of view"
     );
     shell.press("enter");
-    assert!(note_words(shell).contains("- [ ] Goblin Wave"));
-    shell.expect_unclipped("Open task: Goblin Wave");
+    assert!(note_words(shell).contains("- [ ] Meet the ferryman"));
+    shell.expect_unclipped("Open task: Meet the ferryman");
     shell.type_text("Hunt the");
     shell.type_in("Link a note", "cinder wolf");
     shell.capture("session-plan-scenes__09-scene-link__960x640");
@@ -1251,21 +1251,21 @@ fn a_tick_of_a_scene_is_an_edit_of_the_note() {
     let mut shell = Shell::new("session-scene-tick", Seed::Campaign);
     let shell = &mut shell;
     new_session_on_page(shell, TITLE);
-    set_plan_text(shell, "- [ ] Goblin Wave\n");
+    set_plan_text(shell, "- [ ] Meet the ferryman\n");
     flush(shell);
     let (note, before) = (note_words(shell), saved(shell));
     let done = before.replace("- [ ] Meet", "- [x] Meet");
-    shell.click("Open task: Goblin Wave");
+    shell.click("Open task: Meet the ferryman");
     shell.press("ctrl-s");
     assert_eq!(saved(shell), done);
     shell.press("ctrl-z ctrl-s");
     assert_eq!(saved(shell), before);
 
     fail_writes(shell, true);
-    shell.click("Open task: Goblin Wave");
+    shell.click("Open task: Meet the ferryman");
     shell.press("ctrl-s");
     shell.expect_contains("Disk is full");
-    shell.expect_unclipped("Done task: Goblin Wave");
+    shell.expect_unclipped("Done task: Meet the ferryman");
     assert_eq!(saved(shell), before);
     shell.press("ctrl-\\");
     let row = format!("id:session-row-{}", shell.selected_session().unwrap());
@@ -1277,7 +1277,7 @@ fn a_tick_of_a_scene_is_an_edit_of_the_note() {
     assert_eq!(saved(shell), done);
 
     let outside = done.replace("## What happened", "## What happened\n\nObsidian");
-    shell.click("Done task: Goblin Wave");
+    shell.click("Done task: Meet the ferryman");
     fs::write(session_file(shell), &outside).unwrap();
     shell.press("ctrl-s");
     assert_eq!(saved(shell), outside);
