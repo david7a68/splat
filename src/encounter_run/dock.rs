@@ -589,7 +589,11 @@ impl Run {
         let from = Applied::Field {
             number,
             also: self.page.also.clone(),
-            shares: self.dock.shares.clone(),
+            // As the act applied them: Undo puts the save aside, and its marks count no more.
+            shares: match self.typed_for_one() {
+                true => BTreeMap::new(),
+                false => self.dock.shares.clone(),
+            },
         };
         let shares = self.amount_shares(press);
         self.spend(from, &shares, press, Share::Full)

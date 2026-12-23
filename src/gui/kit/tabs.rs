@@ -20,6 +20,7 @@ pub struct Segmented {
     options: Vec<(SharedString, SharedString)>,
     chosen: usize,
     small: bool,
+    listed: bool,
     on_select: Option<OnSelect>,
 }
 
@@ -85,6 +86,24 @@ pub fn step(forward: bool, window: &mut Window, cx: &mut App) -> bool {
         .is_some_and(|row| row.step(forward, window, cx))
 }
 
+/// Keep Ctrl+Tab for a picker without building a segment for every choice.
+pub fn menu_row(
+    id: impl Into<ElementId>,
+    count: usize,
+    chosen: usize,
+    select: impl Fn(&usize, &mut Window, &mut App) + 'static,
+    window: &Window,
+    cx: &mut App,
+) {
+    super::layer::of(window, cx).tabs.push(Row {
+        id: id.into().to_string().into(),
+        focus: Vec::new(),
+        count,
+        chosen,
+        on_select: Some(std::rc::Rc::new(select)),
+    });
+}
+
 impl Segmented {
     pub fn new(
         id: impl Into<ElementId>,
@@ -114,6 +133,7 @@ impl Segmented {
                 .collect(),
             chosen,
             small: false,
+            listed: false,
             on_select: None,
         }
     }
@@ -122,6 +142,56 @@ impl Segmented {
 
     pub fn in_menu(self, window: &Window, cx: &mut App) {
         self.register(Vec::new(), window, cx);
+    }
+
+    fn id_for(&self, key: &SharedString) -> ElementId {
+        ElementId::from((self.id.clone(), key.clone()))
+    }
+
+    fn handles(&self, window: &mut Window, cx: &mut App) -> Vec<FocusHandle> {
+        let options = self.options.iter().enumerate();
+        let handles = options.map(|(at, (key, _))| {
+            let tab = at == self.chosen || (at == 0 && self.chosen >= self.options.len());
+            super::focus::own_handle(&self.id_for(key), window, cx).tab_stop(tab)
+        });
+        handles.collect()
+    }
+
+    /// One button in place of the row. It shows the chosen tab, and its menu has them all.
+    pub(super) fn listed(mut self, listed: bool) -> Self {
+        self.listed = listed;
+        self
+    }
+
+    fn list_button(&self) -> super::Button {
+        let chosen = self.options.get(self.chosen).or(self.options.first());
+        let words = chosen.map(|(_, words)| words.clone()).unwrap_or_default();
+        super::Button::quiet((self.id.clone(), "list-button"), words)
+            .icon_after(crate::gui::icons::DOWN)
+    }
+
+    pub(super) fn list_width(&self, window: &Window) -> gpui::Pixels {
+        self.list_button().width(window)
+    }
+
+    fn list(&self, focus: &[FocusHandle]) -> super::MenuButton {
+        let mut button = self.list_button();
+        button.press.keyboard = focus.get(self.chosen).or(focus.first()).cloned();
+        let list = super::MenuButton::new((self.id.clone(), "list"), button);
+        let tabs = self.options.iter().enumerate().map(|(at, (key, words))| {
+            let select = self.on_select.clone().filter(|_| at != self.chosen);
+            let tab = focus[at].clone();
+            super::MenuItem::keyed(key.clone(), words.clone())
+                .checked(at == self.chosen)
+                .on_click(move |_, window, cx| {
+                    // Also after a click, as on a tab in the row.
+                    window.focus(&tab, cx);
+                    if let Some(select) = &select {
+                        select(&at, window, cx);
+                    }
+                })
+        });
+        tabs.fold(list, super::MenuButton::item)
     }
 
     fn register(&self, focus: Vec<FocusHandle>, window: &Window, cx: &mut App) -> Row {
@@ -198,41 +268,46 @@ pub(crate) fn segment(
 
 impl RenderOnce for Segmented {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let id_for = |key: &SharedString| ElementId::from((self.id.clone(), key.clone()));
-        let focus: Vec<_> = self
-            .options
-            .iter()
-            .enumerate()
-            .map(|(at, (key, _))| {
-                let tab = at == self.chosen || (at == 0 && self.chosen >= self.options.len());
-                super::focus::own_handle(&id_for(key), window, cx).tab_stop(tab)
-            })
-            .collect();
-        // A tab that goes gives the keyboard to the chosen one.
+        let focus = self.handles(window, cx);
+        // Where a tab has the keyboard, the chosen one has it: after a choice in the row or in its
+        // list, when one takes the place of the other, and when a tab goes.
         let last = ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "last".into());
         let last = window.use_keyed_state(last, cx, |_, _| Vec::new());
         let last = last.update(cx, |last, _| std::mem::replace(last, focus.clone()));
-        let gone = |tab: &FocusHandle| tab.is_focused(window) && !focus.contains(tab);
-        if let Some(chosen) = focus.get(self.chosen).filter(|_| last.iter().any(gone)) {
+        let mut tabs = last.iter().chain(&focus);
+        if let Some(chosen) = focus.get(self.chosen)
+            && !chosen.is_focused(window)
+            && tabs.any(|tab| tab.is_focused(window))
+        {
             window.focus(chosen, cx);
         }
         let tabs = self.register(focus.clone(), window, cx);
         let keys = move |event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut App| {
             let key = &event.keystroke;
+            // The open list has its own keys.
+            let on_tab = tabs.focus.iter().any(|tab| tab.is_focused(window));
             if let Some(step) =
                 super::key_table::find(KEYS, &key.key, key.modifiers, key.modifiers.secondary(cx))
+                && on_tab
             {
                 tabs.step(step == TabKey::Next, window, cx);
                 cx.stop_propagation();
             }
         };
+        let frame = super::flex_row()
+            .id(self.id.clone())
+            .flex_wrap()
+            .on_key_down(keys);
+        if self.listed {
+            return frame.child(self.list(&focus));
+        }
         let segments = self
             .options
             .iter()
             .enumerate()
             .map(|(index, (key, words))| {
                 let chosen = index == self.chosen;
-                let id = id_for(key);
+                let id = self.id_for(key);
                 let segment = segment(id.clone(), words, chosen, self.faces());
                 let ring = super::focus::Ring::Border;
                 let mut segment = super::focus::tab_stop(segment, &focus[index], ring, window, cx);
@@ -242,10 +317,6 @@ impl RenderOnce for Segmented {
                 let segment = target(segment, words.clone());
                 target(segment, element_name(&id))
             });
-        super::flex_row()
-            .id(self.id.clone())
-            .flex_wrap()
-            .on_key_down(keys)
-            .children(segments)
+        frame.children(segments)
     }
 }

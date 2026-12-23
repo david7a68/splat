@@ -108,29 +108,17 @@ pub(crate) fn page_empty(
     super::kit::empty_state(icon, title, page.says(then), Some(action))
 }
 
-/// Only pages with a New command show or handle Ctrl+N.
-pub(super) struct NewItem {
-    pub(super) label: &'static str,
-    open: fn(&mut SplatRoot),
-}
-
-pub(super) fn new_item(page: Page) -> Option<NewItem> {
-    let (label, open): (_, fn(&mut SplatRoot)) = match page {
+/// Ctrl+N on the pages that do not have [`super::kit::Header`] yet.
+fn claim_new(page: Page, window: &Window, cx: &mut Context<SplatRoot>) {
+    let (words, open): (_, fn(&mut SplatRoot)) = match page {
         Page::Sessions => ("New session or template", sessions::new_item),
         Page::Encounters => ("New encounter or group", encounters::new_item),
-        Page::World => ("New note or add a note to the canvas", |root| {
-            if root.app.world_page.view() == crate::world::page::View::Canvases {
-                canvas::add_note(root);
-            } else if let Some(index) = root.app.lookup.index() {
-                root.app.world_page.press_new("note", Some(&index));
-            }
-        }),
         Page::Timeline => ("Choose an event to add", timeline::new_item),
         Page::Party => (party::NEW_CHARACTER, party::new_item),
-        Page::Library => ("New entry", library::new_item),
-        _ => return None,
+        _ => return,
     };
-    Some(NewItem { label, open })
+    let press = super::kit::on_act(cx, open);
+    super::kit::new_key::claim(words, press, window, cx);
 }
 
 /// The keys of the page shown, on its page area: they work while the area or a control in it has the
@@ -138,20 +126,19 @@ pub(super) fn new_item(page: Page) -> Option<NewItem> {
 pub(crate) fn keys(
     root: &SplatRoot,
     area: Stateful<Div>,
+    window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Stateful<Div> {
     let page = root.app.page;
-    let area = match new_item(page) {
-        Some(action) => area.on_action(cx.listener(
-            move |root, _: &super::keys::NewItem, window, cx| {
-                if root.app.content_page() == Some(page) && !root.modal_open(window, cx) {
-                    (action.open)(root);
-                    cx.notify();
-                }
-            },
-        )),
-        None => area,
-    };
+    claim_new(page, window, cx);
+    let shell = cx.entity();
+    // The act updates the shell itself, so the shell is only read here.
+    let area = area.on_action(move |_: &super::keys::NewItem, window, cx| {
+        let root = shell.read(cx);
+        if root.app.content_page() == Some(page) && !root.modal_open(window, cx) {
+            super::kit::new_key::press(window, cx);
+        }
+    });
     match page {
         Page::Run => run::page_keys(area, cx),
         Page::Library => library::page_keys(area, cx),

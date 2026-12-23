@@ -1,8 +1,8 @@
 //! The form that makes the note that a value names, and the picker of a new member.
 use super::choices::ValueChoices;
-use super::{Host, SplatRoot, kit, on_note, place_choices, theme};
+use super::{Host, SplatRoot, kit, new_place_choices, on_note, theme};
 use crate::lookup::ContentIndex;
-use crate::world::{self, reader::FieldCreation, reader::PickAct};
+use crate::world::{self, Creation, reader::FieldCreation, reader::PickAct};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window};
 use uuid::Uuid;
 
@@ -22,16 +22,23 @@ pub(super) fn creation(
     name: &str,
 ) -> Option<FieldCreation> {
     let (_, index) = super::super::world(root)?;
+    let id = |place: world::SuggestedPlace| place.id(&index);
+    let near = |note| world::SuggestedPlace::of(&index, note).and_then(id);
     let place = match host {
-        Host::World => root.app.world_page.place_for_new(&index, Some(source)),
-        Host::Lookup => world::SuggestedPlace::of(&index, source),
+        Host::World => {
+            let place = root.app.world_page.place_for_new(&index, Some(source));
+            place.and_then(id)
+        }
+        Host::Lookup => near(source),
     };
-    let mut place = place.and_then(|place| place.id(&index));
-    if key == "in" && place == Some(source) {
-        let above = index.place_of(source);
-        place = above.map(|at| index.items[at].entry.id);
+    let mut new = FieldCreation::of(key, name, place)?;
+    // A place in this note cannot hold its new place. The place that this note is in can.
+    let loops = |place| world::place_loops(&index, (source, key), &new, place);
+    if place.is_some_and(loops) {
+        let above = index.place_of(source).map(|at| index.items[at].entry.id);
+        new.place = above.and_then(near).filter(|place| !loops(*place));
     }
-    FieldCreation::of(key, name, place)
+    Some(new)
 }
 
 /// Changes the open form of the value `key`.
@@ -63,15 +70,15 @@ pub(super) fn preview(
             kit::Answer::Took
         },
     );
-    let path = world::new_entry_path(Some(index), &creation.name, &creation.kind);
-    let destination = world::entry_path_problem(index, &path).map_or(Ok(path), Err);
+    let destination = Creation::of(index, id, key, creation).made(index);
+    let destination = destination.map(|(path, _)| path);
     let words = format!("{} · {}", creation.name, world::type_label(&creation.kind));
     let exclude = if key == "in" { id } else { Uuid::nil() };
     let place = kit::world_type::place(
         host.id("world-link-place"),
         kit::world_type::Place::Id(creation.place),
         index,
-        place_choices(exclude),
+        new_place_choices(exclude),
         cx,
         move |root, place| change(root, host, key, |creation| creation.place = place),
     );
@@ -105,10 +112,7 @@ pub(super) fn add_member(
     guild: Uuid,
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement + use<> {
-    let people = ValueChoices {
-        key: "member",
-        leave_out: vec![guild],
-    };
+    let people = ValueChoices::new("member", [guild]);
     kit::Picker::new(host.id("world-add-member"), "Add member", people, cx)
         .placeholder("Add member")
         .search_name("Find an NPC")

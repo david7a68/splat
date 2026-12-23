@@ -73,10 +73,14 @@
   itself opens the note.
 - Select **Add field** at the end of the line for a value that the entry does
   not have yet: a place, a group, a status, a stat block or a home base.
-  Choosing a result saves that field. **Create location** or **Create organization**
+  Choosing a result saves that field. A place can be a location or a note of
+  your own type, such as `region`. If a note has the name but cannot be the
+  value, Splat tells you its type. **Create location** or **Create organization**
   saves the link and creates the note at the path shown. **Create by type…**
   keeps the name so you can choose another type, check the template and set
   a place. **Create and link** saves both changes. **Undo** reverses them together.
+  When the value already links to a note that is not there yet, **Create** makes
+  that note and keeps your link.
 - To fill several values, choose **Add field → Edit text fields**. Use Tab to
   go to the next field. Press Enter or select **Done** to close them.
 - A field saves when you press Enter, Escape or Ctrl+S, and when you go to
@@ -211,7 +215,7 @@ In **Directory**, choose a place and **Only here** to add several notes to
 the same place. For example, open Bellhaven and create Beacon Hall, then
 Fog Market. Both belong to Bellhaven. Outside a place in Directory, Splat
 suggests the current location or the place of the open note. Choose another
-place or select **Clear place** to remove it.
+place, or select **Clear place** at the end of the list to remove it.
 In Lookup and **Add note** on a canvas, choose a place for a typed note
 after you enter its name. A new search clears that choice. A generated NPC
 keeps its place when you leave the card.
@@ -294,16 +298,21 @@ encounter, you can add it to the plan.
    enable the note under **House rules in play** and save.
 3. Press Ctrl+T to open **Trackers**. Press it again to return to your
    reference or close the panel if it was closed before. Splat remembers
-   your place in Trackers. Ctrl+K takes you to the Lookup search.
+   your place in Trackers. When a notice is due, Trackers opens at the top.
+   Ctrl+K takes you to the Lookup search.
 
 If the tracker data block contains a YAML comment, the form names the file.
 Select **Open note** to make changes there. Splat leaves the whole block
 alone, even on Undo. You can still change counts and use the buttons.
 
 Use the quick actions to change a tracker. To set a value directly, select the
-value, type the number and press Enter. A tracker with `per` has one line
-per name. A value that crosses a mark raises a **Due** notice. Review the
-suggested rolls and changes. For a table with several names, Trackers shows
+value, type the number and press Enter or leave the field. Escape cancels.
+You can switch programs and come back to finish typing.
+An action that asks for an amount waits for Enter. A tracker with `per` has
+one line per name. A value that crosses a mark raises a **Due** notice.
+If you cannot see it, select **Show** at the top to clear the filter
+and go to the notice. Review the suggested rolls and changes.
+For a table with several names, Trackers shows
 who rolls next and how many rolls you made. Select **Done** to apply the checked
 changes or **Dismiss** from the menu to skip them. Undo restores your choices.
 See an [example house-rule note](design/world-examples/heralds-tournament.md).
@@ -321,7 +330,8 @@ result in Trackers or on the DM screen to record it as a Major event. You
 can edit the result in the event's Notes. Use **Undo** on a result to reverse
 that action while Splat is open. If later changes depend on it, select
 **Review delete…** to see them, then **Cancel** or **Delete together**. To remove
-an older action, open the tracker's history in its house-rule note.
+an older action, open the tracker's history in its house-rule note. Press
+Escape to return to the tracker.
 
 ## Prepare and award loot
 

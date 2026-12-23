@@ -534,7 +534,10 @@ impl ManifestRepair {
         let Self { module, path, .. } = self;
         let folder = content::read_folder(&module.path)?;
         if manifest_path_in(&folder, module) != *path {
-            return Err("The package files changed. Reload before writing the manifest.".into());
+            let reload = crate::design::RELOAD;
+            return Err(format!(
+                "The package files changed. {reload}, then write the manifest."
+            ));
         }
         let seen = self.seen.as_deref();
         let text = seen.unwrap_or_default();
@@ -1939,7 +1942,10 @@ impl CampaignDocument {
             if let Some(previous) = previous
                 && !document.campaign.same_metadata(previous)
             {
-                return Err("Campaign settings changed on disk. Reload before saving.".into());
+                let reload = crate::design::RELOAD;
+                return Err(format!(
+                    "Campaign settings changed on disk. {reload}, then save."
+                ));
             }
             Self::with_metadata(&document.text, campaign)?
         };
@@ -2269,8 +2275,9 @@ pub fn check_destination(root: &Path, id: Uuid, private: bool) -> Result<(), Str
     };
     if manifest.id != id || manifest.kind != kind || claims.next().is_some() {
         return Err(format!(
-            "Check {}. The destination owner changed. Reload its registration before copying.",
-            manifest.path
+            "Check {}. The destination owner changed. {} before you copy.",
+            manifest.path,
+            crate::design::RELOAD
         ));
     }
     Ok(())
@@ -2654,7 +2661,11 @@ impl CopyPlan {
         for id in copying {
             let entry = &catalogue.entries[&id].entry;
             let (path, text) = catalogue.files.get(&id).ok_or_else(|| {
-                format!("{} has no readable file. Reload and try again.", entry.name)
+                format!(
+                    "{} has no readable file. {}, then try again.",
+                    entry.name,
+                    crate::design::RELOAD
+                )
             })?;
             if !path
                 .ancestors()
@@ -2767,7 +2778,7 @@ impl CopyPlan {
             && fs::read_to_string(path).map_err(splat_content::file_fault::on_read(path))?
                 != self.source_text
         {
-            return Err("The source changed on disk. Reload it and review a new copy.".into());
+            return Err("The source changed on disk. Close this and start the copy again.".into());
         }
         Ok(())
     }

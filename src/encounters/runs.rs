@@ -218,6 +218,13 @@ impl Encounters {
         }
     }
 
+    /// Whether the act that opened a fight asks to take its end away. The caller does it now.
+    pub fn take_continue(&mut self) -> bool {
+        let asks = self.asks.len();
+        self.asks.retain(|ask| !matches!(ask, Ask::ContinueRun));
+        self.asks.len() < asks
+    }
+
     pub fn restore_run(&mut self, path: &Path, campaign: &Campaign) {
         if self.run.is_some() {
             return;

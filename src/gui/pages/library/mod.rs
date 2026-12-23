@@ -204,7 +204,7 @@ pub(crate) fn render(
     root.app.library.begin(&root.ctx, &mut root.app.campaigns);
     let width = f32::from(root.page_width(window, cx));
     let index = link_index(root);
-    let header = header::render(root, index.as_ref(), width, cx);
+    let header = header::render(root, index.as_ref(), window, cx);
     let body = body(root, index.as_ref(), width, window, cx);
     div()
         .id("library-page")
@@ -289,6 +289,14 @@ fn dismiss(
     cx.notify();
 }
 
+/// Read the entries and the packages again.
+fn try_again(id: &'static str, cx: &Context<SplatRoot>) -> kit::Button {
+    let again = kit::Button::secondary(id, "Try again").density(theme::Density::Read);
+    again.on_click(kit::clicked(cx, |root: &mut SplatRoot| {
+        root.app.library.reload(&root.ctx, &root.app.campaigns);
+    }))
+}
+
 fn body(
     root: &mut SplatRoot,
     index: Option<&Arc<ContentIndex>>,
@@ -300,9 +308,9 @@ fn body(
     if library.loaded.is_none() {
         let error = library.load_error.clone().filter(|_| !library.loading());
         return match error {
-            Some(error) => {
-                kit::Message::new(kit::Tone::Error, format!("Error: {error}")).into_any_element()
-            }
+            Some(error) => kit::Message::new(kit::Tone::Error, format!("Error: {error}"))
+                .action(try_again("library-retry", cx))
+                .into_any_element(),
             None => kit::h_flex()
                 .gap(theme::S)
                 .child(kit::icon(

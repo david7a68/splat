@@ -189,12 +189,15 @@ fn sections_list(
         stops.len(),
         |root: &mut SplatRoot| &mut root.pages.library.sections,
         move |root: &mut SplatRoot, row, _, cx| {
+            cx.notify();
             match stops.get(row) {
                 Some(Some(None)) => root.app.library.open_about(),
-                Some(Some(Some(section))) => root.app.library.choose_section(*section),
-                _ => return,
+                Some(Some(Some(section))) => {
+                    root.app.library.choose_section(*section);
+                    true
+                }
+                _ => false,
             }
-            cx.notify();
         },
     )
     .start_at(open)
@@ -608,12 +611,13 @@ fn entry_keys(root: &mut SplatRoot, count: usize, reveal: Option<&Reveal>) -> ki
         |root: &mut SplatRoot, row, window, cx| {
             let library = &mut root.app.library;
             let Some(at) = library.found().and_then(|found| found.note(row)) else {
-                return;
+                return false;
             };
-            library.press(at);
+            let taken = library.press(at);
             let pressed = !library.dirty() && !root.pages.library.keys.focused(window);
             root.pages.library.find_after_open = pressed.then(|| super::reading(root)).flatten();
             cx.notify();
+            taken
         },
     )
     .rows(

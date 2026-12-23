@@ -185,8 +185,9 @@ pub enum Focus {
 
 fn not_there(file: &EntryFile) -> String {
     format!(
-        "Library cannot find this entry in {}. Reload and try again.",
-        file.path
+        "Library cannot find this entry in {}. {}, then try again.",
+        file.path,
+        crate::design::RELOAD
     )
 }
 
@@ -380,8 +381,7 @@ impl Library {
                         Ok(Ok(loaded)) => self.accept(loaded, campaigns),
                         Ok(Err(error)) => self.load_error = Some(error),
                         Err(_) => {
-                            self.load_error =
-                                Some("Library loading stopped. Reload to retry.".into());
+                            self.load_error = Some("Library loading stopped.".into());
                         }
                     }
                 }
@@ -573,28 +573,31 @@ impl Library {
     }
 
     /// A press on a row. An unsaved draft stays, and the entry opens beside it.
-    pub fn press(&mut self, at: usize) {
+    /// False when the draft of another entry holds the page, and Lookup cannot show this one.
+    pub fn press(&mut self, at: usize) -> bool {
         if self.dirty() {
-            self.peek_at(at);
-        } else {
-            self.form = Form::Closed;
-            self.reveal = None;
-            self.show(at, OpenedBy::Dm);
+            return self.peek_at(at) || self.open == Some(at);
         }
+        self.form = Form::Closed;
+        self.reveal = None;
+        self.show(at, OpenedBy::Dm);
+        true
     }
 
-    fn peek_at(&mut self, at: usize) {
-        let Some(note) = self.note(at) else { return };
-        match entry_file(note) {
-            Some(file) => self.peek = Some(Peek::File(file)),
-            None => {
-                let why = format!(
-                    "Save or discard the open draft to inspect {}. Lookup cannot read this file.",
-                    note.path
-                );
-                self.acts.refuse(why);
-            }
-        }
+    fn peek_at(&mut self, at: usize) -> bool {
+        let Some(note) = self.note(at) else {
+            return false;
+        };
+        let Some(file) = entry_file(note) else {
+            let why = format!(
+                "Save or discard the open draft to inspect {}. Lookup cannot read this file.",
+                note.path
+            );
+            self.acts.refuse(why);
+            return false;
+        };
+        self.peek = Some(Peek::File(file));
+        true
     }
 
     pub fn peek_id(&self) -> Option<Uuid> {
@@ -747,9 +750,10 @@ impl Library {
                 .refuse("Save or discard your changes before editing the note."),
             Some(Wanted::Edit { id, .. }) => match loaded.only_entry(id) {
                 Some(at) => self.open_to_edit(at),
-                None => self
-                    .acts
-                    .refuse("Library cannot find the note. Reload and check its file."),
+                None => self.acts.refuse(format!(
+                    "Library cannot find the note. {}, then check its file.",
+                    crate::design::RELOAD
+                )),
             },
             Some(Wanted::Repair(path)) => {
                 let here = |note: &Note| {

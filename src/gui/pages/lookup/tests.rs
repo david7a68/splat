@@ -689,7 +689,7 @@ fn a_missing_place_survives_recovery_until_cleared() {
         shell.click_through(&["Save NPC", "Place for new note"]);
         shell.capture(&format!("lookup-recover-place__{label}__960x640"));
         if label == "World" {
-            shell.click(Query::child("world-new-place", "clear", "Clear place"));
+            shell.click(Query::child("world-new-place", "removal", "Clear place"));
         } else {
             shell.click("Clear place");
         }

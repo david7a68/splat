@@ -877,19 +877,29 @@ impl WorldPage {
 
 /// The notes that Splat cannot read.
 impl WorldPage {
-    pub fn press_repair(&mut self, campaign: &Campaign, path: &str) {
+    /// False when Splat cannot read the file. Then the pane keeps what it shows.
+    pub fn press_repair(&mut self, campaign: &Campaign, path: &str) -> bool {
         self.follow_campaign(campaign.id);
-        self.open_view(View::Reader);
-        let kept = self.repairs.iter_mut().find(|repair| repair.path == path);
-        if let Some(repair) = kept {
-            repair.follow_disk(campaign);
+        let kept = |repair: &Repair| repair.path == path && repair.dirty();
+        let read = if self.repairs.iter().any(kept) {
+            None
         } else {
             match Repair::open(campaign, path) {
-                Ok(repair) => self.repairs.push(repair),
-                Err(why) => return self.acts.refuse(why),
+                Ok(repair) => Some(repair),
+                Err(why) => {
+                    self.acts.refuse(why);
+                    return false;
+                }
             }
-        }
+        };
+        self.open_view(View::Reader);
+        self.repairs.extend(read);
         self.open = Open::Repair(path.to_owned());
+        // The file can hold the words of the draft now. It is no draft then, and stays open.
+        if let Some(repair) = self.open_repair_mut() {
+            repair.follow_disk(campaign);
+        }
+        true
     }
 
     pub fn open_repair(&self) -> Option<&Repair> {

@@ -44,20 +44,14 @@ pub(crate) fn render(
     root: &mut SplatRoot,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> (AnyElement, Option<kit::Button>) {
+) -> AnyElement {
     let app = &mut root.app;
     let drafts = app.recovery.drafts_mut();
     let packages = &mut app.campaign_content;
     let Some(active) = packages.prepare(&root.ctx, &app.campaigns, drafts) else {
-        let words = kit::body_text("Select a campaign first.");
-        return (words.into_any_element(), None);
+        return kit::body_text("Select a campaign first.").into_any_element();
     };
     let (save, loading) = (packages.save_state(), packages.loading());
-    let reload = |root: &mut SplatRoot| {
-        let app = &mut root.app;
-        app.campaign_content.reload(&root.ctx, &app.campaigns);
-        app.lookup.check_files();
-    };
     let mut faults = kit::v_flex();
     if matches!(active.path.try_exists(), Ok(false)) {
         faults = faults.child(missing_folder(&active, cx));
@@ -87,7 +81,11 @@ pub(crate) fn render(
             }
             if save.is_none() {
                 let again = Button::secondary("content-retry", "Try again");
-                message = message.action(again.on_click(kit::clicked(cx, reload)));
+                message = message.action(again.on_click(kit::clicked(cx, |root| {
+                    let app = &mut root.app;
+                    app.campaign_content.reload(&root.ctx, &app.campaigns);
+                    app.lookup.check_files();
+                })));
             }
         }
         faults = faults.child(message);
@@ -121,17 +119,27 @@ pub(crate) fn render(
     if lists_show {
         pane = pane.child(kit::rule()).child(lists(root, room, window, cx));
     }
-    let body = div()
+    div()
         .id("campaign-content-keys")
         .key_context("CampaignPackages")
         .size_full()
         .child(pane.messages(messages(root, cx)))
-        .into_any_element();
-    let reload = save.map(|_| {
-        let hint = "Read this campaign’s package choices and entries from disk again";
-        kit::title::reload("content-reload", hint, kit::clicked(cx, reload))
-    });
-    (body, reload)
+        .into_any_element()
+}
+
+/// The main act of the page: a package comes from the Library’s form.
+pub(crate) fn add_package(root: &SplatRoot, cx: &Context<SplatRoot>) -> Button {
+    Button::secondary("content-add-package", "Add package…")
+        .icon(crate::gui::icons::ADD)
+        .blocked(root.app.library.page_locked())
+        .hint("Opens Manage packages in the Library")
+        .on_click(cx.listener(|root, _, _, cx| {
+            let library = &mut root.app.library;
+            if library.page_locked().is_none() {
+                library.open_package_form(crate::library::PackageFocus::Folder);
+                root.show_page(crate::Page::Library, cx);
+            }
+        }))
 }
 
 fn missing_folder(
@@ -311,6 +319,7 @@ fn changes(
         move |root, at, _, cx| {
             toggle(root, at);
             cx.notify();
+            true
         },
     );
     let draw = move |root: &mut SplatRoot, at: usize, _: &mut Window, cx: &mut Context<_>| {
@@ -357,7 +366,10 @@ fn held_changes(
         rows.len(),
         (room / height) as usize,
         |root: &mut SplatRoot| &mut root.pages.campaigns.held_changes,
-        move |root, at, _, cx| open_change(root, first + at, cx),
+        move |root, at, _, cx| {
+            open_change(root, first + at, cx);
+            true
+        },
     );
     let draw = move |root: &mut SplatRoot, at: usize, _: &mut Window, cx: &mut Context<_>| {
         let at = first + at;
@@ -471,6 +483,7 @@ fn lists(
             content(root).module = shown.get(at).map(|row| row.id);
             root.pages.campaigns.entries.reset();
             cx.notify();
+            true
         },
     )
     .start_at(Some(
@@ -552,25 +565,9 @@ fn lists(
             .into_any_element(),
     );
     let packages = keys.column("content-packages", "Packages", root, items, window, cx);
-    let add = Button::quiet("content-add-package", "Add package…")
-        .blocked(root.app.library.page_locked())
-        .density(Density::Read)
-        .hint("Opens Manage packages in the Library")
-        .on_click(cx.listener(|root, _, _, cx| {
-            let library = &mut root.app.library;
-            if library.page_locked().is_none() {
-                library.open_package_form(crate::library::PackageFocus::Folder);
-                root.show_page(crate::Page::Library, cx);
-            }
-        }));
-    let title = kit::wrapping_row().justify_between();
     let left = kit::v_flex()
         .gap(XS)
-        .child(
-            title
-                .child(kit::text::group_label("Packages", 0))
-                .child(add),
-        )
+        .child(list_head("Packages".into(), 0))
         .child(packages);
     let column = kit::EdgeColumn::new(
         kit::edge::PACKAGES,
@@ -684,9 +681,11 @@ fn entries(
         root.pages.campaigns.entries.page(height, 1),
         |root: &mut SplatRoot| &mut root.pages.campaigns.entries,
         move |root: &mut SplatRoot, at, window, cx| {
-            if let Some(&entry) = acted.get(at) {
+            let entry = acted.get(at);
+            if let Some(&entry) = entry {
                 open(entry)(root, window, cx);
             }
+            entry.is_some()
         },
     );
     if let Some(package) = package {

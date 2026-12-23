@@ -6,11 +6,12 @@ This reference describes how Splat behaves across pages. The
 
 ## Navigation and narrow windows
 
-- The campaign switcher stays above the pages in the sidebar. **DM screen** comes first: while a
-  session is played it shows the party and the open fight as tiles on a grid. With no session in
-  play, choose **Resume session** if Splat closed during play, **Resume** for a paused fight,
-  **Play session** for the current note, **New session** or **Arrange**. If several fights are
-  paused, **Paused fights** opens the list.
+- The campaign switcher stays above the pages in the sidebar. **DM screen** comes first: it
+  shows the party, your notes and the open fight as tiles on a grid. The bar over the grid names
+  the session that the tiles show. Before play the tiles read its note. Choose **Play session** to
+  write in it, or **Resume session** if Splat closed during play. The `⋯` menu has
+  **New session…**. A paused fight has **Resume fight** in the bar, and **Paused fights** opens the
+  list of several. A fight that you start there starts play first.
 - **Encounters** includes the builder, initiative setup, live fight and results. Open another page
   to leave a fight open: the strip at the top shows the turn, **Next turn**, **Undo turn** and the
   way back. To put a fight aside, choose **Pause fight** on the run page. Resume it from
@@ -32,7 +33,8 @@ This reference describes how Splat behaves across pages. The
 - **Lookup** (Ctrl+K) opens beside any page. In a note, Ctrl+K links the words selected on one
   line, changes the link at the caret, or resumes an unfinished `[[` link or a Create command.
   Everywhere else, Ctrl+K goes to the search with its words selected, so your next words are a new
-  search. Escape or the **Close** button closes the panel. From Trackers, Ctrl+K returns to Lookup.
+  search. Escape or the **Close** button closes the panel. Escape in a history opened from
+  Trackers returns to the tracker first. From Trackers, Ctrl+K returns to Lookup.
   If Notes is waiting, closing Lookup brings Notes back.
 - Lookup shows five results above the reader, or all six if exactly six match. Choose **Show all**
   or press Down past the last result for the rest. Each result marks the search's words and shows

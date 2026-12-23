@@ -180,8 +180,19 @@ fn give_keyboard(to: &FocusHandle, window: &mut Window, cx: &mut App) {
     window.focus(to, cx);
 }
 
-/// The focused element left the window: an open layer keeps the keyboard, else the page has it.
+/// The layer that opens now gives the keyboard to this control of its own, not to its first one.
+pub fn starts_at(control: &FocusHandle, window: &mut Window, cx: &mut App) {
+    if open(window, cx).is_some_and(|popup| popup.focus_in) {
+        give_keyboard(control, window, cx);
+    }
+}
+
+/// The focused element left the window. A field that this frame drew anew takes the keyboard back.
+/// Else an open layer keeps it, else the page has it.
 pub fn take_lost_focus(page: &FocusHandle, window: &mut Window, cx: &mut App) {
+    if let Some(take) = super::field::names(window, cx).anew.take() {
+        return take(window, cx);
+    }
     let layer = open(window, cx).filter(|popup| popup.drawn);
     let to = layer.and_then(|popup| popup.frame_focus.clone());
     window.focus(&to.unwrap_or_else(|| page.clone()), cx);
@@ -357,6 +368,11 @@ fn reveal_row(row: gpui::Bounds<Pixels>, window: &mut Window, cx: &mut App) {
 }
 
 pub fn raised() -> Div {
+    floating_bar().child(super::layer::raised_mark())
+}
+
+/// A toolbar floats over its content without taking the pane and tab keys.
+pub fn floating_bar() -> Div {
     let c = colors();
     div()
         .bg(c.raised)
@@ -364,20 +380,30 @@ pub fn raised() -> Div {
         .border_color(c.rule)
         .rounded(RADIUS_LAYER)
         .shadow_lg()
-        .child(super::layer::raised_mark())
 }
 
 pub(super) fn open_from(
     container: Div,
     id: &ElementId,
     match_width: bool,
-    content: impl IntoElement,
+    content: impl IntoElement + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
+    open_fitting(container, id, match_width, |_| content, window, cx)
+}
+
+/// `content` gets the height that the layer can use.
+pub(super) fn open_fitting<E: IntoElement>(
+    container: Div,
+    id: &ElementId,
+    match_width: bool,
+    content: impl FnOnce(gpui::Pixels) -> E + 'static,
     window: &mut Window,
     cx: &mut App,
 ) -> Div {
     use gpui_component::{FocusTrapElement, scroll::ScrollableElement as _};
     let layer = id.clone();
-    let content = content.into_any_element();
     let focused = window.focused(cx);
     let popup = state(window, cx);
     let scroll = popup.scroll.clone();
@@ -411,7 +437,7 @@ pub(super) fn open_from(
             .occlude()
             .role(gpui::Role::Menu)
             .child(asks.0)
-            .child(body.child(content))
+            .child(body.child(content(tallest)))
             .child(asks.1)
             .when(bar, |frame| {
                 let bar = div()
@@ -438,7 +464,7 @@ pub(super) fn open_from(
 
 pub fn layer_for(
     id: &ElementId,
-    content: impl IntoElement,
+    content: impl IntoElement + 'static,
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement {
@@ -720,7 +746,7 @@ type Content = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
 
 #[derive(IntoElement)]
 pub struct MenuButton {
-    id: ElementId,
+    pub(super) id: ElementId,
     trigger: MenuTrigger,
     field: Option<super::TextField>,
     heading: Option<SharedString>,
@@ -765,11 +791,49 @@ impl MenuButton {
         }
     }
 
-    pub(super) fn at_text_edge(mut self) -> Self {
+    pub(super) fn map_button(mut self, map: impl FnOnce(super::Button) -> super::Button) -> Self {
         if let MenuTrigger::Button(button) = self.trigger {
-            self.trigger = MenuTrigger::Button(button.at_text_edge());
+            self.trigger = MenuTrigger::Button(map(button));
         }
         self
+    }
+
+    pub(super) fn at_text_edge(self) -> Self {
+        self.map_button(super::Button::at_text_edge)
+    }
+
+    /// A status shows its icon alone, with its words in the hint.
+    pub(super) fn brief(mut self) -> Self {
+        if let MenuTrigger::Status(link) = self.trigger {
+            self.trigger = MenuTrigger::Status(link.brief());
+        }
+        self
+    }
+
+    pub(super) fn width(&self, window: &Window) -> Pixels {
+        match &self.trigger {
+            MenuTrigger::Link(link) => link.width(window),
+            MenuTrigger::Button(button) => button.width(window),
+            MenuTrigger::Status(link) => {
+                let glyph = self.status_glyph();
+                link.width(window) + XS + super::measure::icon_width(window, Type::Small, glyph)
+            }
+        }
+    }
+
+    /// The part of the width that [`Self::brief`] takes away.
+    pub(super) fn words_width(&self, window: &Window) -> Pixels {
+        match &self.trigger {
+            MenuTrigger::Status(link) => link.words_width(window),
+            _ => px(0.0),
+        }
+    }
+
+    fn status_glyph(&self) -> &'static str {
+        match self.popover {
+            Some(_) => icons::INFO,
+            None => icons::DOWN,
+        }
     }
 
     pub fn link(id: impl Into<ElementId>, trigger: super::Link) -> Self {
@@ -835,10 +899,9 @@ impl RenderOnce for MenuButton {
         let id = self.id.clone();
         let toggle =
             move |_: &ClickEvent, window: &mut Window, cx: &mut App| toggle(&id, window, cx);
+        let glyph = self.status_glyph();
         let trigger = match self.trigger {
             MenuTrigger::Status(link) => {
-                let details = self.popover.is_some();
-                let glyph = if details { icons::INFO } else { icons::DOWN };
                 link.opens(open, glyph).on_click(toggle).into_any_element()
             }
             MenuTrigger::Link(link) => link.expanded(open).on_click(toggle).into_any_element(),
@@ -979,13 +1042,6 @@ pub(super) struct ChoiceFrame {
     pub one_line: bool,
     pub shortcut: Option<SharedString>,
     pub ty: Type,
-}
-
-pub fn title_width(window: &Window, words: &str) -> Pixels {
-    super::measure::width(window, Type::Title, words)
-        + S
-        + super::measure::icon_width(window, Type::Body, icons::DOWN)
-        + HAIRLINE_WIDTH * 2.
 }
 
 impl ChoiceFrame {
