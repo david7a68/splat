@@ -203,6 +203,13 @@ impl ListDetail {
         .list(size, list)
     }
 
+    /// The detail on a page too narrow for its lists. A field in it has one path in both, so the
+    /// keyboard comes back to it when the page gets narrow.
+    pub fn alone(id: impl Into<ElementId>, detail: impl IntoElement) -> Self {
+        let (id, columns) = (id.into(), Vec::new());
+        Self { id, columns }.column(None, div().child(detail))
+    }
+
     pub fn list(self, size: EdgeColumn, content: impl IntoElement) -> Self {
         let list = div()
             .pr(Self::LIST_GUTTER)

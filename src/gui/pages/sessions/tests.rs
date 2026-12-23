@@ -1457,6 +1457,14 @@ fn each_way_out_of_templates_leads_to_the_open_session() {
     shell.type_text("eon");
     let name = |app: &crate::Splat| app.sessions.gv_new_template_name().map(str::to_owned);
     assert_eq!(shell.read_app(name).as_deref(), Some("Dungeon"));
+    // Lookup opens on the way: Templates come back without their list beside the form.
+    shell.press("ctrl-alt-3 ctrl-k");
+    shell.click("id:nav-back");
+    shell.expect_bounds("All templates", "the narrow page");
+    shell.type_text("s");
+    assert_eq!(shell.read_app(name).as_deref(), Some("Dungeons"));
+    shell.press("ctrl-k");
+    shell.click("Template name");
     shell.press("escape");
     assert_eq!(shell.read_app(name), None, "Escape leaves the form");
     shell.click_through(&["Customize this template", "Template text"]);
@@ -2422,9 +2430,11 @@ fn a_recorder_that_stops_says_why() {
     new_session_on_page(&mut shell, "Camp");
     shell.click_through(&["Record", "Start recording"]);
     shell.choose_menu("Left panel view", "Recordings");
+    let mut retries = Vec::new();
     for rename in [false, true] {
         recorder_health(&mut shell, Health::Stopped("device busy".to_owned()));
         let retry = shell.target_starting("Record again:");
+        retries.push(retry.clone());
         if rename {
             // The details form has the header, and the question has its place there too.
             shell.click_through(&["id:session-actions-button", "Rename…", &retry]);
@@ -2445,8 +2455,9 @@ fn a_recorder_that_stops_says_why() {
     }
     // Not before the stop: no recording has this act while another one runs.
     shell.click_through(&["Cancel", "Stop recording"]);
-    let again = shell.has_text(|text| text.starts_with("Record again"));
-    assert!(!again, "the later recording settled each one before it");
+    for retry in &retries {
+        shell.expect_no_target(retry, "the later recording settled each one before it");
+    }
     assert!(shell.has_text(|text| text.starts_with("Reason: ") && text.contains("device busy")));
     // The question that opens on the way back has the keyboard, not a half-typed scene behind it.
     let note = note_words(&mut shell);
