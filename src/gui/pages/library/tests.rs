@@ -3600,6 +3600,7 @@ fn builtin_reader_text() {
         for expected in ["ARMOR CLASS", "STR", "SAVE", "Vampiric Connection."] {
             assert!(text.contains(expected), "{expected}: {text}");
         }
+        shell.expect_bounds("Dexterity save +5", "each save has its number");
         let tile = shell.expect_bounds("Umbral Dagger", "the Umbral Dagger tile");
         assert!(
             words
