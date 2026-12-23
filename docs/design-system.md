@@ -734,8 +734,8 @@ rule keep their place when the DM changes the page or opens a side panel.
 - **Left:** the page's name, its views as tabs, a count in a few plain words, and a state that opens what
   it names. **Right:** at most two quiet acts, the main act, then `⋯` with the rare acts.
 - When the room ends, the header gives up one part at a time: the last quiet act first (it goes into
-  `⋯`), then the count, the row of tabs (it becomes a drop-down, and Ctrl+Tab works as before), and the words of the state (its icon
-  stays, and the hint has the words). The title is cut last. The main act always shows.
+  `⋯`), then the count, the row of tabs (it becomes a drop-down with the same keys), and the words of the
+  state (its icon stays, and the hint has the words). The title is cut last. The main act always shows.
 - The main act is what the DM comes to the page to make. A page without one has no framed button.
 - A count of nothing says nothing: hand in `None`.
 - No header has a reload action. Splat reads changed files again when the DM comes back to its window.
