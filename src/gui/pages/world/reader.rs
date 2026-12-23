@@ -264,12 +264,6 @@ impl Jump {
         recent_mut(&mut self.visits, key, limit, Default::default)
     }
 
-    /// The control behind a Log line or a field that just closed.
-    pub(crate) fn back(&self, window: &Window) -> Option<gpui::FocusHandle> {
-        let log = || self.log_origin.back(window);
-        self.form_origin.back(window).or_else(log)
-    }
-
     pub(crate) fn scroll(&mut self, id: Uuid) -> gpui::ScrollHandle {
         self.visit(id).scroll.clone()
     }
@@ -1178,8 +1172,7 @@ fn log_field(
                 reader.set_log_words(words);
             }
         }))
-        .on_enter(enter)
-        .on_escape(escape);
+        .on_enter(enter);
     let add = if reminder { "Log and clear" } else { "Add" };
     let add = kit::Button::secondary(host.id("world-log-add"), add)
         .density(read)
@@ -1196,7 +1189,10 @@ fn log_field(
     let reminder = view.reminder;
     let reminder = reminder.map(|words| kit::secondary_text(format!("DM only · {words}")).w_full());
     let focus = focus_of(&mut host.jump(root).log, cx);
-    kit::wrapping_row()
+    kit::pane_step::form(Default::default(), escape)
+        .flex_row()
+        .flex_wrap()
+        .items_center()
         .gap(theme::S)
         .pt(theme::S)
         .max_w(theme::READER_MEASURE)

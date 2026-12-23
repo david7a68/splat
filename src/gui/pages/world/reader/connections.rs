@@ -74,7 +74,8 @@ pub(super) fn note_questions(
     let title = format!("Answer questions ({})", questions.len());
     let mut section = kit::QuietSection::new(key, title);
     for (row, question) in questions.iter().take(8).enumerate() {
-        let words = kit::Link::new(("world-note-question", row), question.words.clone())
+        let place = ("world-note-question", row);
+        let words = kit::Link::new(place, question.words.clone())
             .wrap()
             .on_click(on_note(
                 cx,
@@ -82,7 +83,17 @@ pub(super) fn note_questions(
                 id,
                 go_excerpt(id, question.source),
             ));
-        let row = super::super::checks::question_row(page, index, question, row, words, focus, cx);
+        let next = kit::pane_step::neighbor(row, questions.len().min(8) - 1)
+            .map(|at| ("world-note-question", at));
+        let row = super::super::checks::question_row(
+            page,
+            index,
+            question,
+            (place, next),
+            words,
+            focus,
+            cx,
+        );
         section = section.child(row);
     }
     if questions.len() > 8 {

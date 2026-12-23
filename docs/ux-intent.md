@@ -312,8 +312,11 @@ aligned. Session notes and transcripts follow the width the DM chooses.
 read-only and unsupported states where the DM looks. Use words or icons as well
 as colour. Explain why a control is unavailable.
 
-**7. Let the DM rule.** At 0 HP, show the value and leave the participant in
-the turn order. The DM decides who is absent and what a condition changes.
+**7. Let the DM rule.** At 0 HP, show the value. A monster leaves the turn order
+in the same step, because the DM goes to the next creature that can act. One
+press gives its turns back, and a campaign can turn the rule off. A creature on
+the party's side keeps its turns. The DM decides who is absent and what a
+condition changes.
 
 ## 6. Design direction constraints
 
@@ -479,9 +482,9 @@ a change with the [GUI tests](development.md#gui-tests).
 | T18.2 | A line reaches an entry’s Log in ≤ 4 from a done scene, and one Undo takes back that line |
 | T18.3 | `Carry over` adds the recap link, the plan lines and the threads in 1. It keeps the DM’s words and a written recap, and its Undo gives the note back as it was |
 | T18.4 | A note the DM did not act on does not change. A new session with no carry-over is the template, and the last session's note changes only by the DM's own acts |
-| T19.1 | Ctrl+T opens Trackers at its previous place. A second press restores the previous Lookup view or closes the panel if it was closed. Ctrl+K opens Lookup with its search selected, even after Trackers |
+| T19.1 | Ctrl+T opens Trackers at its previous place, or at the top when a notice is due. If the last control is out of view there, Search takes the keyboard. A second press restores the previous Lookup view or closes the panel if it was closed. Ctrl+K opens Lookup with its search selected, even after Trackers |
 | T19.2 | A quick action takes 1, with Undo. The opposite action corrects a value in 1. A press that raises a Due row keeps the pressed action under the pointer. `Add to Timeline` makes a Major event from the act |
-| T19.3 | A value that passes a mark raises a Due row above the trackers and the rail’s count, on every page. With no house rule note in play the rail says nothing |
+| T19.3 | A value that passes a mark raises a Due row above the trackers and the rail’s count, on every page. Trackers names the first hidden notice and offers Show without moving the list. With no house rule note in play the rail says nothing |
 | T19.4 | Case D, beside the Session page: three notices with four rolls and the result line are in view with no scroll |
 | T19.5 | The Timeline’s day count raises a day mark’s Due row, and raising it writes nothing. Days that pass in one step are one row that says how many. A clock that goes back takes the row away and keeps what was done |
 | T19.6 | The house rule note’s reader lists the note’s problems and each tracker’s history. An entry can be removed, with Undo. A file changed on disk or an unreadable `Trackers.md` writes nothing and says so |

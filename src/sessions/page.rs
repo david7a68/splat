@@ -75,9 +75,9 @@ pub use plan::{
     fight_words, in_party_order, scene_logs,
 };
 pub use plan_order::{Item, RowId};
-pub(in crate::sessions) use recap::written_prose;
 pub use recap::{Comparison, LastTimeView};
 use recap::{excerpt_source, recorded_events, words_to_read};
+pub(in crate::sessions) use recap::{plain_words, written_prose};
 pub use recordings::{
     Live, Notice, ProcessBlock, Reading, RecordRequest, clock, processing_llm,
     recording_destination,
@@ -98,7 +98,6 @@ pub enum View {
 enum Agenda {
     #[default]
     Closed,
-    FocusAdd,
     Open,
 }
 
@@ -271,7 +270,6 @@ pub struct Sessions {
     rewards: rewards::Rewards,
     reads: plan::Reads,
     add_names: Option<Arc<plan::AddNames>>,
-    plan_row_focus: Option<plan_order::RowId>,
     pub group_session: Option<Uuid>,
     tonight_links: Option<TonightLinks>,
     no_groups: PlannedGroups,
@@ -303,8 +301,11 @@ impl Sessions {
     }
 
     pub fn poll(&mut self, ctx: &StateContext, active: Option<&Campaign>, book: &mut Book) {
-        if self.campaign.as_ref().map(|c| (c.id, &c.path)) != active.map(|c| (c.id, &c.path)) {
+        if self.campaign.as_ref().map(Campaign::place) != active.map(Campaign::place) {
             self.open_campaign(active);
+        } else if self.campaign.as_ref() != active {
+            // Only its name or its link is another.
+            self.campaign = active.cloned();
         }
         self.acts.open(self.page_shown());
         self.link_book(book);
@@ -586,6 +587,11 @@ impl Sessions {
             .or_else(|| place.map(|place| place.label.clone()))
     }
 
+    /// The campaign has no session, and none that is gone is open: each place offers the first one.
+    pub fn gv_none_yet(&self) -> bool {
+        self.notes.is_empty() && self.selected.is_none()
+    }
+
     pub fn gv_selected(&self) -> Option<Uuid> {
         self.selected
     }
@@ -834,14 +840,6 @@ impl Sessions {
 
     pub fn gv_event_open(&self) -> bool {
         self.scenes.open.is_some()
-    }
-
-    pub fn gv_take_plan_focus(&mut self) -> bool {
-        let focus = self.agenda == Agenda::FocusAdd;
-        if focus {
-            self.agenda = Agenda::Open;
-        }
-        focus
     }
 
     pub fn gv_group_opened(&mut self) {
@@ -1341,8 +1339,19 @@ mod tests {
             poll(&mut sessions);
             splat_campaign::file_batch::fail_read(None);
             assert_eq!(read(), written);
+            // An editor saves the same words with other line endings, and Sessions reads them.
+            let converted = written.replace('\n', "\r\n");
+            fs::write(&path, &converted).unwrap();
+            sessions.last_check = None;
+            poll(&mut sessions);
+            poll(&mut sessions);
+            let shown = open(&mut sessions, &|_| ());
+            assert_eq!(shown.file_text(), Some(&*converted));
             let again = undo(&mut sessions, &overwrite);
-            assert_eq!(again, None, "an unreadable file keeps the Undo");
+            assert_eq!(
+                again, None,
+                "an unreadable file and other line endings keep the Undo"
+            );
             sessions.flush();
             assert_eq!(read(), theirs);
             assert_eq!(words(&mut sessions), mine);

@@ -92,9 +92,9 @@ pub fn matching_passage(event: &Event, needle: &str) -> Option<(DetailReveal, St
         return None;
     }
     passages(event).find_map(|(field, text)| {
-        let (at, line) = crate::sessions::folder_read::matching_passage(text, needle, 7)?;
+        let (hit, line) = crate::sessions::folder_read::excerpt(text, needle)?;
         let field = match field {
-            DetailReveal::Notes(_) => DetailReveal::Notes(at),
+            DetailReveal::Notes(_) => DetailReveal::Notes(hit.start),
             other => other,
         };
         Some((field, line))
@@ -120,8 +120,7 @@ pub struct TimelinePage {
     words: Option<(Seen, LiteralIndex)>,
     pub selected: Option<String>,
     pub focus_title: bool,
-    pub scroll_to: Option<usize>,
-    pub opened: bool,
+    opened: bool,
     pub narrow: bool,
     campaign: Option<Uuid>,
     place_help: Option<(u64, String, PlaceHelp)>,
@@ -288,18 +287,42 @@ impl TimelinePage {
     }
 
     /// Keep new events and events opened from another page visible until the filters change.
-    pub fn reveal(&mut self, id: &str, book: &Book) {
-        self.scroll_to = book.position(id);
-        if self.scroll_to.is_some()
-            && !self.filters.all()
-            && self.exceptions().insert(id.to_owned())
-        {
-            self.rows = None;
+    pub fn reveal(&mut self, id: &str, book: &mut Book) {
+        book.reveal = book.position(id).map(|_| id.to_owned());
+        self.select(book.reveal.clone());
+        if book.reveal.is_some() {
+            self.include(id);
         }
-        self.select(Some(id.to_owned()));
     }
 
-    pub fn reveal_new(&mut self, id: &str, book: &Book) {
+    fn include(&mut self, id: &str) {
+        if !self.filters.all() && self.exceptions().insert(id.to_owned()) {
+            self.rows = None;
+        }
+    }
+
+    /// An Undo can point at another row without replacing the open form.
+    /// On the first visit only, start at the end if no act asked for a row.
+    pub fn take_reveal(&mut self, book: &mut Book) -> Option<String> {
+        let first = !self.opened;
+        self.opened |= !book.events().is_empty();
+        let Some(id) = book.reveal.take() else {
+            return book.events().last().filter(|_| first).map(|e| e.id.clone());
+        };
+        if book.position(&id).is_none() {
+            if self.selected.as_ref() == Some(&id) {
+                self.select(None);
+            }
+            return None;
+        }
+        if self.selected.as_ref() != Some(&id) {
+            self.include(&id);
+            self.selected.get_or_insert_with(|| id.clone());
+        }
+        Some(id)
+    }
+
+    pub fn reveal_new(&mut self, id: &str, book: &mut Book) {
         self.reveal(id, book);
         self.focus_title = true;
     }
@@ -308,7 +331,7 @@ impl TimelinePage {
     pub fn open_written(
         &mut self,
         id: &str,
-        book: &Book,
+        book: &mut Book,
         query: &str,
         excerpt: Option<&crate::lookup::panel_view::Excerpt>,
     ) {
@@ -590,9 +613,9 @@ mod tests {
         }
         search(&mut page, "wolf");
         assert_eq!(*page.view(&book), [1]);
-        page.reveal(&gate, &book);
+        page.reveal(&gate, &mut book);
         let added = book.add(Kind::Event, None);
-        page.reveal_new(&added, &book);
+        page.reveal_new(&added, &mut book);
         assert_eq!(page.filters.search, "wolf", "the DM's filters stay");
         assert_eq!(*page.view(&book), [1, 5, 6]);
         search(&mut page, "toll");
@@ -603,11 +626,15 @@ mod tests {
 
     #[test]
     fn a_search_opens_the_event_at_the_words_it_found() {
-        let book = story();
+        let mut book = story();
         let mut page = TimelinePage::default();
         let road = book.events()[1].id.clone();
+        let reeds = "\nAsk [him](World/Reeds.md) and [[Reeds]].";
+        book.edit_event(&road, |event| event.notes.push_str(reeds));
+        let named = book.events()[1].notes.rfind("Reeds").unwrap();
         for (search, target) in [
             ("toll", Some(DetailReveal::Notes(11))),
+            ("reeds", Some(DetailReveal::Notes(named))),
             ("wolf", Some(DetailReveal::Check(0))),
             ("old road", None),
         ] {
@@ -615,7 +642,7 @@ mod tests {
             page.open_match(road.clone(), &book);
             assert_eq!(page.selected.as_deref(), Some(road.as_str()));
             assert!(page.reveal_detail.take() == target.map(|target| (road.clone(), target)));
-            page.open_written(&road, &book, search, None);
+            page.open_written(&road, &mut book, search, None);
             assert!(page.reveal_detail.take() == target.map(|target| (road.clone(), target)));
         }
         let text: Arc<str> = written_text(&book.events()[1]).into();
@@ -627,7 +654,7 @@ mod tests {
             let at = text.find(words).unwrap();
             let text = text.clone();
             let shown = crate::lookup::panel_view::Excerpt { text, at };
-            page.open_written(&road, &book, "", Some(&shown));
+            page.open_written(&road, &mut book, "", Some(&shown));
             let target = target.map(|target| (road.clone(), target));
             assert!(page.reveal_detail.take() == target, "{words}");
         }

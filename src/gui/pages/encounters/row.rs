@@ -55,6 +55,10 @@ pub(super) fn lines(root: &SplatRoot, table: Table) -> Vec<RowLine> {
     }
 }
 
+fn close_changes(root: &mut SplatRoot) {
+    root.app.encounters.open.expanded = None;
+}
+
 fn toggle(root: &mut SplatRoot, key: &str) {
     let page = &mut root.app.encounters;
     page.toggle_row(key);
@@ -177,9 +181,14 @@ pub(super) fn row(
         };
         let change = on_row(key, cx, |page, key, count| page.set_count(key, count));
         let name = format!("How many of {}", line.name);
-        kit::Stepper::new(id("count"), name, line.count as i64, 1..=most as i64)
+        let count = kit::Stepper::new(id("count"), name, line.count as i64, 1..=most as i64)
             .well(kit::stepper::well_for(window, 3))
-            .review(root.app.encounters.typed(key, "count"), change)
+            .review(root.app.encounters.typed(key, "count"), change);
+        if open {
+            count.on_escape(kit::on_act(cx, close_changes))
+        } else {
+            count
+        }
     });
 
     let edit = if line.gone.is_some() {
@@ -256,17 +265,21 @@ pub(super) fn row(
         .gap(S)
         .children(stepper)
         .child(text);
-    let mut block = kit::v_flex()
-        .child(
-            kit::h_flex()
-                .gap(S)
-                .min_h(Density::Scan.row())
-                .py(XS)
-                .child(kit::target(facts, format!("Facts of row {}", at + 1)))
-                .child(div().flex_none().child(action))
-                .child(row_menu(id("menu"), &line.name, items)),
-        )
-        .children(line.fault.clone().map(wrong));
+    let mut block = if open {
+        kit::pane_step::form(Default::default(), kit::on_act(cx, close_changes))
+    } else {
+        kit::v_flex()
+    }
+    .child(
+        kit::h_flex()
+            .gap(S)
+            .min_h(Density::Scan.row())
+            .py(XS)
+            .child(kit::target(facts, format!("Facts of row {}", at + 1)))
+            .child(div().flex_none().child(action))
+            .child(row_menu(id("menu"), &line.name, items)),
+    )
+    .children(line.fault.clone().map(wrong));
     if open {
         block = if line.gone.is_some() {
             let packages = line.gone.as_ref().is_some_and(|gone| gone.check_packages);
@@ -280,15 +293,14 @@ pub(super) fn row(
     let added = page.row_added.take_if(|added| added == key).is_some();
     let state = &mut root.pages.encounters;
     let shown = added || state.reveal.take_if(|reveal| reveal == key).is_some();
-    let block = place(block.id(id("drop")), drag, open, cx);
+    let block = place(block.id(id("drop")), drag, cx);
     kit::reveal::revealed(block, shown.then_some(Align::Least))
 }
 
-/// The row as a drop target, with the keys that move it and close its form.
+/// The row as a drop target, with the keys that move it.
 fn place(
     block: gpui::Stateful<Div>,
     row: Dragged,
-    open: bool,
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
     let (key, table, at) = (row.key.clone(), row.table, row.at);
@@ -313,23 +325,15 @@ fn place(
                      event: &gpui::KeyDownEvent,
                      window: &mut Window,
                      cx: &mut Context<SplatRoot>| {
-        let stroke = &event.keystroke;
         if kit::menu::any_open(window, cx) {
             return;
         }
-        let escape = stroke.key == "escape" && !stroke.modifiers.modified();
-        let page = &mut root.app.encounters;
-        if open
-            && escape
-            && !kit::field::clears_on_escape(window)
-            && root.pages.encounters.other_side.is_none()
-        {
-            page.open.expanded = None;
-        } else if let Some(up) = kit::key_list::move_up(event, cx) {
-            page.move_row(&row.key, if up { &RowMove::Up } else { &RowMove::Down });
-        } else {
+        let Some(up) = kit::key_list::move_up(event, cx) else {
             return;
-        }
+        };
+        root.app
+            .encounters
+            .move_row(&row.key, if up { &RowMove::Up } else { &RowMove::Down });
         cx.stop_propagation();
         cx.notify();
     };
@@ -561,6 +565,7 @@ fn stat_row(
         });
         let stepper = kit::Stepper::new(id(word), format!("{}: {word}", stat.label), number, range)
             .well(STAT_WELL)
+            .on_escape(kit::on_act(cx, close_changes))
             .review(typed.map(|(_, words)| words), change);
         line = line.child(if set { stepper } else { stepper.change() });
     }
@@ -598,6 +603,7 @@ fn starting(root: &SplatRoot, key: &str, cx: &mut Context<SplatRoot>) -> Div {
             let id = name_id(format!("roster-number:{field}:{key}"));
             kit::Stepper::new(id, value.label, now, 0..=i64::MAX)
                 .well(px(64.0))
+                .on_escape(kit::on_act(cx, close_changes))
                 .review(
                     page.typed(key, field),
                     on_row(key, cx, move |page, key, number| {
@@ -684,6 +690,7 @@ fn conditions(
         .name("Other effect")
         .focus(focus)
         .clearable(name_id(format!("clear-effect:{key}")), "Clear effect")
+        .keeps_on_escape()
         .placeholder("Other effect…")
         .on_change(on_row(key, cx, |page, key, words: &str| {
             page.type_in(key, "effect", (!words.is_empty()).then(|| words.into()));

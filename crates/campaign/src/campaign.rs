@@ -27,6 +27,11 @@ impl Campaign {
         }
     }
 
+    /// What its notes belong to. The name and the link can change under an open note.
+    pub fn place(&self) -> (Uuid, &Path) {
+        (self.id, &self.path)
+    }
+
     pub fn same_metadata(&self, other: &Self) -> bool {
         let path = self.path.clone();
         *self

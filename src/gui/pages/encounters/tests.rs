@@ -133,6 +133,24 @@ fn a_draft_resumes_its_fight_and_waits_for_another() {
     assert_eq!(files(), before);
     shell.expect_contains("Keep one file for this fight.");
     shell.capture("encounter-drafts__duplicate-save__1200x800");
+    // Enter can do nothing on that fight. Its row still has the keyboard, and Delete is for it.
+    let encounters = shell.read_app(|app| app.encounters.saved_names());
+    shell.press("home down");
+    let active = |shell: &mut Shell| {
+        shell.read(|root| {
+            let list = &root.pages.encounters.list;
+            let column = list.column.as_ref().unwrap();
+            let at = list.keys.active(column.lines.len()).unwrap();
+            column.row(at).unwrap().id.clone()
+        })
+    };
+    let fight = active(&mut shell);
+    assert!(fight.starts_with("run:"), "{fight}");
+    shell.press("enter");
+    assert_eq!(active(&mut shell), fight, "the pressed row");
+    shell.press("delete");
+    let left = shell.read_app(|app| app.encounters.saved_names());
+    assert_eq!(left, encounters, "Delete takes no other row");
 
     let mut shell = Shell::new("another-draft-start", Seed::Campaign);
     ready(&mut shell);
@@ -299,6 +317,9 @@ fn encounter_list() {
     // where nothing changed searches nothing.
     let tested = || splat_content::matching::NAMES_TESTED.with(|tested| tested.replace(0));
     shell.type_in("Search encounters, groups and fights by name", "group 1");
+    shell.press("ctrl-,");
+    shell.click("Encounters");
+    shell.expect_focus("id:encounters-list-search");
     tested();
     shell.type_text("9");
     let names = tested();
@@ -1514,6 +1535,10 @@ fn a_rows_changes_are_edited_in_its_form() {
     );
     shell.replace_in("AC: amount", "-");
     shell.press("escape");
+    shell.expect_no_target(
+        "Done with changes",
+        "Escape keeps the unfinished amount and closes the row",
+    );
     shell = shell.reopen("run-overrides");
     ready(&mut shell);
     if !shell.has_target("Done with changes") {
@@ -1905,8 +1930,24 @@ fn the_encounters_loot_list() {
     shell.click(&menu);
     shell.press("r escape enter e enter");
     assert_eq!(loot(&mut shell), added);
+    shell.expect_focus(&format!("the encounter loot line {line}"));
     shell.press("escape");
+    shell.expect_focus(&menu);
     shell.click("Undo add loot");
+    for replacement in ["", "A brass key"] {
+        shell.type_in("Add loot to the encounter", "Veilglass");
+        shell.press("enter");
+        shell.click(&menu);
+        shell.press("e enter ctrl-a backspace");
+        shell.type_text(replacement);
+        shell.press("escape");
+        shell.expect_focus("Add item to the encounter");
+        if !replacement.is_empty() {
+            assert_eq!(loot(&mut shell).last().unwrap(), replacement);
+            shell.click(&format!("Remove the encounter loot line {line}"));
+        }
+        assert_eq!(loot(&mut shell), before);
+    }
     let words = "a key wrapped in blue thread";
     shell.type_in("Add loot to the encounter", words);
     shell.click("Add item to the encounter");
@@ -2085,6 +2126,19 @@ fn the_encounters_loot_list() {
     assert_eq!(loot(&mut shell).len(), left.len() + 1);
     shell.click("Back to participants");
     let line = format!("the encounter loot line {}", left.len() + 1);
+    for picker in [
+        "Add item to the encounter",
+        "Roll on a table for the encounter",
+    ] {
+        shell.click(picker);
+        shell.press("enter");
+        shell.expect_no_target("Back to participants", "Enter toggles the picker");
+        shell.press("enter");
+        shell.expect_unclipped("Back to participants");
+        shell.press("escape");
+        shell.expect_no_target("Back to participants", "Escape leaves only the picker");
+        shell.expect_unclipped(picker);
+    }
     shell.replace_in(&line, "A topaz");
     shell.press("ctrl-s");
     let path = shell.note(&format!("Encounters/{}.md", crate::fixtures::RUN));
@@ -3156,14 +3210,8 @@ fn an_npc_is_found_and_added_by_its_name() {
 #[test]
 fn use_it_offers_a_creature_from_an_unused_package() {
     crate::hermetic::closed::repeatable_uuids(1);
-    let home = tempfile::tempdir().expect("a test folder");
+    let (home, world) = crate::gui::harness::open_fixture("use-it", Seed::Campaign);
     let root = home.path().join("use-it");
-    let world = crate::fixtures::World::build(
-        &root,
-        &crate::gui::harness::character_cache(),
-        "use-it",
-        Seed::Campaign,
-    );
     let relative = "Creatures/Gloam Stalker.md";
     let text = splat_content::content::formats::fixture(
         relative,

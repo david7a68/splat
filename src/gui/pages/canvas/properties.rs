@@ -104,7 +104,7 @@ fn shown_value(value: ValueShown, index: &ContentIndex) -> (String, Option<Uuid>
             });
             names.collect::<Vec<_>>().join(", ")
         }
-        ValueShown::NotSet => "Not set".to_owned(),
+        ValueShown::NotSet => "Set place".to_owned(),
         ValueShown::NotRead => "Not read".to_owned(),
         ValueShown::Missing(name) => {
             format!("{} {name} · Not found", crate::gui::icons::WARN)
@@ -125,9 +125,15 @@ fn place_picker(
         owner.campaign, owner.board, owner.card
     );
     let choices = reader::place_choices(id);
-    kit::Picker::new(ElementId::Name(name.into()), "Change Place", choices, cx)
-        .one_line()
-        .density(Density::Read)
+    let id = ElementId::Name(name.into());
+    let picker = kit::Picker::new(id.clone(), "Change Place", choices, cx);
+    let picker = if unset {
+        let set = kit::Button::quiet((id, "set"), words.clone()).density(Density::Read);
+        picker.on_value(div(), set)
+    } else {
+        picker.one_line().density(Density::Read)
+    };
+    picker
         .chosen(words, chosen)
         .search_name("Find a location")
         .removal((!unset).then_some("Clear value"))
@@ -178,11 +184,16 @@ pub(super) fn render(
             continue;
         }
         let change = place && !super::connect_mode(root) && (active || !unset);
-        let (mut words, chosen) = shown_value(row.value, &index);
-        let value = if change {
-            if unset {
-                words = "Choose a place".to_owned();
+        if unset && !change {
+            // Keep the same room for the picker when there is no type beside it.
+            if type_row.is_none() {
+                height += line;
+                fields = fields.child(kit::gap(line));
             }
+            continue;
+        }
+        let (words, chosen) = shown_value(row.value, &index);
+        let value = if change {
             let owner = Subject::new(root, card, &campaign, item);
             place_picker(owner, (words, chosen, unset), cx)
         } else {

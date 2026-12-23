@@ -227,9 +227,9 @@ fn note_steps_keep_each_outside_line_at_its_own_place() {
         page.it.draft.as_mut().unwrap().follow_disk();
         let rows = Rc::new(read(page.words(), &targets));
         if act == 3 {
-            let ids: Vec<_> = rows.list.iter().map(|r| r.id.clone().unwrap()).collect();
+            let ids: Vec<_> = rows.list.iter().map(|r| r.id.clone()).collect();
             page.it
-                .move_row(&mut Book::default(), &rows, "A", &ids, (0, 2));
+                .move_row(&mut Book::default(), &rows, "A", &ids, (0, 2, 0));
             after[6..10].rotate_left(1);
         } else if act == 4 {
             page.it.remove_row(&rows.list[1]);
@@ -525,7 +525,7 @@ fn a_check_plans_its_fight_before_the_first_one_to_come() {
     road.open(0);
     let rows = Rc::default();
     let page = &mut road.page.it;
-    page.move_row(&mut road.book, &rows, "Wolves", &drawn, (2, 4));
+    page.move_row(&mut road.book, &rows, "Wolves", &drawn, (2, 4, 0));
     assert!(road.page.refusal().contains("The plan changed."));
     assert_eq!(ids(&road.book), ids(&outside));
     // The line would be code: the note stays, and the reason shows.

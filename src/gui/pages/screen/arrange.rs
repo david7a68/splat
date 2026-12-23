@@ -167,9 +167,11 @@ fn done(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         };
         let tiles = grid.reading_order();
         let of = |id: Option<&String>| tiles.iter().find(|tile| Some(&tile.id) == id);
+        let titled = |tile: &&&Tile| now.titled(&tile.id);
         let tile = of(worked.as_ref())
+            .or_else(|| of(before.as_ref()).filter(titled))
+            .or_else(|| tiles.iter().find(titled))
             .or_else(|| of(before.as_ref()).filter(shows))
-            .or_else(|| tiles.iter().find(|tile| now.titled(&tile.id)))
             .or_else(|| tiles.iter().find(shows))
             .or(tiles.first())?;
         Some((shown.key(&tile.id), shows(&tile)))
@@ -275,7 +277,9 @@ pub(super) fn band(
         .on_click(kit::clicked(cx, |root| {
             root.app.screen_kept.row_height = None
         }));
-    let mut done = kit::Button::primary("screen-arrange-done", "Done").density(Density::Read);
+    let mut done = kit::Button::primary("screen-arrange-done", "Done")
+        .track(&button_focus(root, cx))
+        .density(Density::Read);
     if grid_width >= px(screen::MIN_GRID_WIDTH) {
         done = done.key("Enter");
     }

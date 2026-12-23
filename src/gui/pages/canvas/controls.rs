@@ -1,10 +1,12 @@
 //! The controls above a canvas, its short forms and its results.
 use super::{Field, Form, Mode, Subject, board, properties, selected, title};
+use crate::canvas::{Card, Content};
 use crate::design::memo::Revision;
 use crate::gui::theme::{Density, FORM_WIDTH, S, XS};
 use crate::gui::{SplatRoot, icons, kit};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Pixels, Styled, Window, div, px};
 use splat_content::matching::choices::ChoiceList;
+use std::collections::HashMap;
 
 pub(super) const TABS: &str = "campaign-canvas-tabs";
 const CARDS: &str = "canvas-cards";
@@ -14,7 +16,48 @@ const REMOVE: &str = "Remove from canvas";
 pub(super) struct Cards {
     source: Option<(Revision, Option<u64>)>,
     choices: ChoiceList<String>,
-    rows: Vec<(String, String, String)>,
+    rows: Vec<kit::PickerRow<String>>,
+}
+
+fn list_names(root: &SplatRoot, cards: &[&Card]) -> Vec<(String, String)> {
+    let index = root.app.lookup.index();
+    let mut names = Vec::with_capacity(cards.len());
+    let mut groups = HashMap::<String, Vec<usize>>::new();
+    for (at, card) in cards.iter().enumerate() {
+        let note = index.as_ref().zip(super::resolve(&root.app, card));
+        let title = note.map_or_else(
+            || card.caption(),
+            |(index, at)| index.items[at].entry.name.as_str(),
+        );
+        let folder = note.and_then(|(index, at)| index.shared_folder(at));
+        let name = match (&card.content, title.trim()) {
+            (Content::Group { .. }, "") => "Unnamed group",
+            (Content::Text(words), _) if words.trim().is_empty() => "Empty card",
+            (_, "") => "Empty card",
+            (_, name) => name,
+        };
+        let end = folder.map_or_else(String::new, |folder| format!("({folder})"));
+        let full = if end.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{name} {end}")
+        };
+        groups.entry(full).or_default().push(at);
+        names.push((name.to_owned(), end));
+    }
+    for (name, group) in &groups {
+        if group.len() > 1 {
+            let numbers = (1..).filter(|n| !groups.contains_key(&format!("{name} {n}")));
+            for (&at, numbered) in group.iter().zip(numbers) {
+                let end = &mut names[at].1;
+                if !end.is_empty() {
+                    end.push(' ');
+                }
+                end.push_str(&numbered.to_string());
+            }
+        }
+    }
+    names
 }
 
 fn index_cards(root: &mut SplatRoot) {
@@ -24,16 +67,29 @@ fn index_cards(root: &mut SplatRoot) {
     if root.pages.canvas.cards.source == source {
         return;
     }
-    let mut rows = Vec::with_capacity(board.cards().len());
-    let choices = ChoiceList::new(board.cards().iter().map(|card| {
-        let name = title(root, &card.id);
-        let kind = super::note::card_type(root, &card.id).unwrap_or_default();
-        let words = format!("{name}\n{}\n{kind}", card.file);
-        let mut detail = format!("{} · {}, {}", card.file, card.x, card.y);
-        if !kind.is_empty() {
-            detail = format!("{kind} · {detail}");
-        }
-        rows.push((card.id.clone(), name, detail));
+    let mut cards: Vec<_> = board.cards().iter().collect();
+    cards.sort_by_key(|card| (card.y, card.x));
+    let mut rows = Vec::with_capacity(cards.len());
+    let names = list_names(root, &cards);
+    let choices = ChoiceList::new(cards.into_iter().zip(names).map(|(card, (name, end))| {
+        use kit::picker::Detail;
+        let kind = super::note::card_type(root, &card.id);
+        let row = kit::PickerRow {
+            key: card.id.clone(),
+            words: name.into(),
+            detail: if end.is_empty() {
+                kind.clone().map(|words| Detail::Words(words.into()))
+            } else {
+                Some(Detail::Suffix(end.into(), kind.clone().map(Into::into)))
+            },
+        };
+        let words = format!(
+            "{}\n{}\n{}",
+            row.title(),
+            card.file,
+            kind.unwrap_or_default()
+        );
+        rows.push(row);
         (card.id.clone(), words, None)
     }));
     root.pages.canvas.cards = Cards {
@@ -49,35 +105,42 @@ fn names(root: &SplatRoot) -> Option<(Revision, &ChoiceList<String>)> {
 }
 
 fn tabs(
-    root: &SplatRoot,
+    root: &mut SplatRoot,
     width: Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let state = &root.pages.canvas;
+    let state = &mut root.pages.canvas;
     let Some(current) = state.active.current.clone() else {
         return div().into_any_element();
     };
-    if state.names.len() <= 6 {
-        let chosen = state.names.iter().position(|name| *name == current);
-        let names = state.names.clone();
-        let choices = names.clone().into_iter().map(|name| (name.clone(), name));
-        let tabs = kit::Segmented::keyed(TABS, choices, chosen.unwrap_or(0))
-            .small()
-            .on_select(cx.listener(move |root, at: &usize, _, cx| {
-                root.pages.canvas.load(names[*at].clone());
-                cx.notify();
-            }));
-        if tabs.width(window) <= width {
-            return tabs.into_any_element();
+    let count = state.names.len();
+    let chosen = state.name_choices.place(&current).unwrap_or(0);
+    // Even empty tabs need their two insets. Bound the work before measuring words.
+    let tabs = (S * 2. * count as f32 <= width)
+        .then(|| kit::Segmented::new(TABS, state.names.iter().cloned(), chosen).small())
+        .filter(|tabs| tabs.width(window) <= width);
+    let collapsed = tabs.is_none();
+    let revision = state.name_choices.revision();
+    let select = kit::on_edit(cx, move |root: &mut SplatRoot, at: &usize| {
+        let state = &mut root.pages.canvas;
+        if state.name_choices.revision() == revision {
+            state.load(state.names[*at].clone());
+            if collapsed {
+                state.viewport().focus_board();
+            }
         }
-        tabs.in_menu(window, cx);
+    });
+    if let Some(tabs) = tabs {
+        return tabs.on_select(select).into_any_element();
     }
+    kit::tabs::menu_row(TABS, count, chosen, select, window, cx);
     let choices = kit::picker::Indexed::new(names);
     kit::Picker::new("canvas-switch", "Choose canvas", choices, cx)
         .chosen(current.clone(), Some(current))
+        .focus(state.blank.take_board_focus())
         .one_line()
-        .width(width)
+        .width(width.min(px(280.)))
         .on_pick(|root, pick, _, cx| {
             if let kit::Pick::Row(name) = pick {
                 root.pages.canvas.load(name);
@@ -139,7 +202,7 @@ fn submit(root: &mut SplatRoot) {
     match root.pages.canvas.submit() {
         Ok(Some(note)) => super::from_world(root, &note),
         Ok(None) => {}
-        Err(why) => super::error(root, why),
+        Err(why) => *root.pages.canvas.form_error() = Some(why),
     }
 }
 
@@ -177,22 +240,29 @@ fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
         .focus(focus)
         .focus_selected(focus)
         .on_change(kit::on_edit(cx, |root: &mut SplatRoot, words: &str| {
-            if let Some(form) = root.pages.canvas.form_mut() {
+            let state = &mut root.pages.canvas;
+            if let Some(form) = state.form_mut() {
                 words.clone_into(&mut form.words);
-                root.pages.canvas.error = None;
+                *state.form_error() = None;
             }
         }))
-        .on_enter(kit::on_act(cx, submit))
-        .on_escape(kit::on_act(cx, super::cancel));
+        .on_enter(kit::on_act(cx, submit));
     let back = cancel("canvas-cancel", cx);
     let ok = kit::Button::primary("canvas-submit", commit).compact();
     let ok = ok.on_click(kit::clicked(cx, submit));
-    let form = kit::v_flex()
+    let form = kit::pane_step::form(Default::default(), kit::on_act(cx, super::cancel))
         .gap(XS)
-        .flex_none()
-        .child(kit::secondary_text(heading).truncate())
-        .child(input)
-        .child(kit::button::inline_form_actions(back, ok).flex_none());
+        .flex_none();
+    let form = if let Mode::Form(name) = &root.pages.canvas.mode {
+        let error = name.name_error.clone().map(Into::into);
+        let input = div().w_full().max_w(px(240.)).child(input);
+        form.max_w(FORM_WIDTH)
+            .child(kit::field(heading, None, error, input).pb_0())
+    } else {
+        form.child(kit::secondary_text(heading).truncate())
+            .child(input)
+    };
+    let form = form.child(kit::button::inline_form_actions(back, ok).flex_none());
     Some(form.into_any_element())
 }
 
@@ -349,28 +419,20 @@ fn card_picker(root: &SplatRoot, picking: bool, cx: &mut Context<SplatRoot>) -> 
         let cards = &root.pages.canvas.cards;
         Some((cards.source?, &cards.choices))
     })
-    .row_at(|root, at| {
-        let (key, words, detail) = &root.pages.canvas.cards.rows[at];
-        kit::PickerRow {
-            key: key.clone(),
-            words: words.clone().into(),
-            detail: Some(kit::picker::Detail::Words(detail.clone().into())),
-        }
-    });
+    .row_at(|root, at| root.pages.canvas.cards.rows[at].clone());
     if picking && let Some(id) = selected(root) {
         choices = choices.excluding(id.to_owned());
     }
     let (label, value) = match picking {
         true => ("Choose target", "Target"),
-        false => ("Cards", "Cards"),
+        false => ("Find a card", "Find a card"),
     };
     kit::Picker::new(CARDS, label, choices, cx)
         .one_line()
         .search_name("Find by name, type or file")
-        .choices_width(FORM_WIDTH)
         .chosen(value, None)
         .density(Density::Read)
-        .width(px(84.))
+        .width(px(112.))
         .on_pick(|root, pick, _, cx| {
             if let kit::Pick::Row(id) = pick {
                 super::jump(root, None, &id);
@@ -551,6 +613,20 @@ pub(super) fn render(
     };
     let reload = kit::clicked(cx, |root: &mut SplatRoot| root.pages.canvas.reload());
     let Some(board) = board(root) else {
+        if root.pages.canvas.empty_page() {
+            let first = kit::empty_state(
+                icons::LINK,
+                "Connect your notes on a canvas",
+                "Map a faction’s allies or plan the scenes for your next session.",
+                Some(head),
+            );
+            return kit::v_flex()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .child(first)
+                .into_any_element();
+        }
         let reload = kit::IconButton::new("canvas-reload", icons::REFRESH, "Reload canvases")
             .on_click(reload);
         return head.child(reload).into_any_element();

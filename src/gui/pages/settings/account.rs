@@ -75,18 +75,20 @@ pub(super) fn render(
         ),
         (_, words) => words.map(|words| Message::new(Tone::Error, words).into_any_element()),
     };
-    let mut column = kit::v_flex()
-        .key_context(super::super::save::scope(
-            super::super::save::Single::Account,
-        ))
-        .max_w(READER_MEASURE)
-        .pl(S)
-        .gap(XS)
-        .when(!first, |c| c.pt(L))
-        .child(kit::group_heading("D&D Beyond account", 0, true))
-        .child(status)
-        .children(help.map(kit::help))
-        .children(problem);
+    let scope = super::super::save::scope(super::super::save::Single::Account);
+    let mut column = if open {
+        kit::pane_step::form(scope, kit::on_act(cx, close_sign_in))
+    } else {
+        kit::v_flex().key_context(scope)
+    }
+    .max_w(READER_MEASURE)
+    .pl(S)
+    .gap(XS)
+    .when(!first, |c| c.pt(L))
+    .child(kit::group_heading("D&D Beyond account", 0, true))
+    .child(status)
+    .children(help.map(kit::help))
+    .children(problem);
     if open {
         column = column.child(
             Link::new("account-sign-in-link", "Open D&D Beyond sign-in")

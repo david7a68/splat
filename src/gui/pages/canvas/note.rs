@@ -242,7 +242,12 @@ fn editor(
         handle.set_caret(at, window, cx);
     }
     // A new note waits for the index. The DM can write somewhere else by then.
-    if !new || root.focus.is_focused(window) {
+    if !new
+        || state
+            .board_focus
+            .as_ref()
+            .is_some_and(|board| board.is_focused(window))
+    {
         handle.focus(window, cx);
     }
     if new && !view.words.is_empty() {

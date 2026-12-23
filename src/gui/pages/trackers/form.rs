@@ -68,8 +68,9 @@ pub(super) fn menu(
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
     let id = trigger(key);
-    let back = state.resume.get() && state.last.borrow().as_ref() == Some(&id);
+    let resume = state.resume.get();
     let handle = state.stop(&id, window, cx);
+    let back = resume && !state.resume.get();
     let button = kit::IconButton::more(id, name).track(&handle);
     let action = |delete| {
         let next = neighbour.map_or_else(|| NEW.into(), |next| trigger(next));

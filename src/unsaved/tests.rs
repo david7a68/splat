@@ -82,11 +82,10 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
                 campaign: Some(campaign),
             };
             shell.update_and_notify(|root| {
-                root.app.copy_dialog = Some(crate::copy_dialog::CopyDialog::new(
-                    source,
-                    &root.app.campaigns,
-                    &root.ctx,
-                ))
+                let (campaigns, ctx) = (&root.app.campaigns, &root.ctx);
+                let mut dialog = crate::copy_dialog::CopyDialog::new(source, campaigns, ctx);
+                dialog.name = "Long winter".into();
+                root.app.copy_dialog = Some(dialog);
             });
             local("library-copy")
         }
@@ -254,7 +253,7 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
 
 // Only an open entry has been claimed by the editor in this window. A file
 // still holding the pending bytes after a restart does not count.
-fn checkpoint(shell: &mut Shell, key: &str) -> Option<serde_json::Value> {
+pub(crate) fn checkpoint(shell: &mut Shell, key: &str) -> Option<serde_json::Value> {
     shell.update(|root, _, _| {
         root.checkpoint();
         root.app.recovery.files().find_map(|file| {
@@ -331,7 +330,7 @@ fn unfinished_work_follows_its_editor() {
     blocked.expect_unclipped("Copy · Long night");
     blocked.expect_unclipped("Trackers · Changes left unchecked");
     blocked.press("escape");
-    blocked.click("Keep draft");
+    blocked.click("Cancel");
     blocked.press("ctrl-q");
     blocked.click_starting("DM screen · ");
     blocked.click("id:screen-section-heading");

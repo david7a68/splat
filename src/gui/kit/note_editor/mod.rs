@@ -698,13 +698,12 @@ impl RenderOnce for NoteEditor {
         }
         let editor = state.read(cx);
         let (keys, drop) = (focused || self.typed_here, editor.holds_drop());
-        let context = if editor.picker.open.is_some() {
-            "NoteEditor LinkPicker"
+        let mut context = field::input_context(NOTE_EDITOR, editor.input.read(cx).is_composing());
+        if editor.picker.open.is_some() {
+            context.add("LinkPicker");
         } else if editor.escape_armed {
-            "NoteEditor NoteEscaped"
-        } else {
-            NOTE_EDITOR
-        };
+            context.add("NoteEscaped");
+        }
         let frame = if in_page || fill {
             // The mark stands in the inset.
             let own = !self.marked_by_caller;

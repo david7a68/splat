@@ -111,7 +111,6 @@ impl Run {
 
     pub(super) fn try_command(&mut self, command: Command) -> bool {
         use Command as C;
-        let turn = matches!(command, C::Begin | C::Next | C::Continue);
         let keeps_keyboard = matches!(
             command,
             C::Initiative(..) | C::Health(..) | C::Bonus(..) | C::RollNpcs(_)
@@ -127,7 +126,9 @@ impl Run {
         if let Some(key) = noted {
             self.take_typed(&key, Field::Note);
             self.page.focus = Some(FocusTarget::Row(key, RowFocus::Note));
-        } else if turn || (self.page.lookup_open && !keeps_keyboard) {
+        } else if self.steps.last().is_some_and(|step| step.starts_turn)
+            || (self.page.lookup_open && !keeps_keyboard)
+        {
             self.follow_with_keyboard();
         }
         true
@@ -160,7 +161,7 @@ impl Run {
     }
 
     fn beside_in_order(&self, row: usize, delta: isize) -> Option<usize> {
-        let order = &self.state.order;
+        let order = self.state.listed();
         let at = order.iter().position(|i| *i == row)?;
         Some(order[at.saturating_add_signed(delta).min(order.len() - 1)])
     }
@@ -183,7 +184,7 @@ impl Run {
     }
 
     /// What the DM types for the one target of a save is what it loses.
-    fn typed_for_one(&self) -> bool {
+    pub(super) fn typed_for_one(&self) -> bool {
         self.amount_typed() && self.save_caster().is_some() && self.page.also.is_empty()
     }
 
@@ -344,8 +345,37 @@ impl Run {
         }
     }
 
-    pub fn toggle_presence(&mut self, index: usize) {
-        self.run_command(Command::Presence(index, !self.rows()[index].present));
+    /// What Alt+A and the row menu do about the turns of the row: words, a hint and the act.
+    pub fn turns_action(&self, row: usize) -> (&'static str, &'static str, Command) {
+        let p = &self.rows()[row];
+        let dead = self.state.phase == Phase::Running && p.hp() == Some(0) && !p.of_party();
+        match (p.present, dead, p.out_at_zero) {
+            (false, ..) => (
+                "Mark present",
+                "Give this participant turns again",
+                Command::Presence(row, true),
+            ),
+            (true, false, _) => (
+                "Mark absent",
+                "Skip this participant’s turns until marked present",
+                Command::Presence(row, false),
+            ),
+            (true, true, true) => (
+                "Keep its turns",
+                "It acts at 0 HP",
+                Command::Turns(row, true),
+            ),
+            (true, true, false) => (
+                "Skip its turns",
+                "It leaves the turn order while it is at 0 HP",
+                Command::Turns(row, false),
+            ),
+        }
+    }
+
+    pub fn toggle_turns(&mut self, row: usize) {
+        let (.., command) = self.turns_action(row);
+        self.run_command(command);
     }
 
     pub fn toggle_concentration(&mut self, index: usize) {
@@ -370,8 +400,8 @@ impl Run {
     }
 
     pub fn targets(&self) -> Vec<usize> {
-        let order = self.state.order.iter().copied();
-        order.filter(|index| self.is_target(*index)).collect()
+        let rows = self.state.listed().into_iter();
+        rows.filter(|index| self.is_target(*index)).collect()
     }
 
     pub(super) fn damage_share(&self, row: usize, amount: i64) -> i64 {
@@ -743,17 +773,6 @@ pub fn ordinal(place: usize) -> String {
 }
 
 pub const CONFLICT_ADVICE: &str = "Choose which values to keep, or close and choose next time.";
-
-pub fn presence_action(present: bool) -> (&'static str, &'static str) {
-    if present {
-        (
-            "Mark absent",
-            "Skip this participant’s turns until marked present",
-        )
-    } else {
-        ("Mark present", "Give this participant turns again")
-    }
-}
 
 pub fn concentration_mark() -> (String, crate::design::Color) {
     (

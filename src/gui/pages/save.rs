@@ -51,7 +51,7 @@ impl Focus {
     pub(crate) fn read(root: &SplatRoot, window: &Window, cx: &App) -> Self {
         if window.focused(cx).is_none() || root.focus.is_focused(window) {
             // The page area can take typed words for the session note.
-            return if super::sessions::note::page_text(root).is_some() {
+            return if super::sessions::note::page_text(root, window).is_some() {
                 Self::SessionNote
             } else {
                 Self::Navigation

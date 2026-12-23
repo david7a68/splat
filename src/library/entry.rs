@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 pub const OPEN_NEEDS_ONE_FILE: &str =
     "Another file has this entry’s id. Make one of them a separate entry first.";
-const LINKS_NOT_CHANGED: &str = "No links were changed. This entry changed on disk since it was renamed. Reload from disk, then rename it again.";
+const LINKS_NOT_CHANGED: &str = "No links were changed. This entry changed on disk since it was renamed. Choose Reload from disk in Settings, then rename it again.";
 const SEVERAL_FILES: &str = "Several files have this entry’s ID. Choose one in Library.";
 
 /// What goes on when the file under the draft is found, or is in no folder.
@@ -264,19 +264,24 @@ impl Library {
     }
 
     pub fn set_source(&mut self, source: bool) {
-        let Some(note) = self.open_note().filter(|note| note.fault.is_none()) else {
-            return;
-        };
-        if self.source == source {
+        if self.source == source || self.open_note().is_none_or(|note| note.fault.is_some()) {
             return;
         }
-        let broken = note.error.is_some();
         self.use_reader();
         self.dismiss_links();
         self.acts.changed("scope");
-        self.source = source;
+        match source {
+            true => self.show_source(),
+            false => (self.source, self.focus) = (false, None),
+        }
+    }
+
+    /// Show the entry as Markdown. The editor has the keyboard, at the line to repair if there is one.
+    pub(super) fn show_source(&mut self) {
+        let broken = self.open_note().is_some_and(|note| note.error.is_some());
         let line = self.problem_line().filter(|_| broken);
-        self.focus = source.then(|| line.map_or(Focus::Kept, Focus::Line));
+        self.source = true;
+        self.focus = Some(line.map_or(Focus::Kept, Focus::Line));
     }
 
     /// Go on with the draft that waits.
@@ -413,6 +418,17 @@ impl Library {
             Ok(None) if single => Some(DiskChange::Looking(then)),
             Ok(text) => Some(DiskChange::at_path(text)),
         };
+    }
+
+    /// Why nothing can add the open entry: its file is not as the Library read it.
+    pub fn add_refused(&self) -> Option<String> {
+        let note = self.open_note()?;
+        let now = read_disk(note.owner.root()?, &note.path);
+        let same = now.is_ok_and(|text| text.as_deref() == Some(note.text.as_str()));
+        (!same).then(|| {
+            let (name, path) = (note.name(), &note.path);
+            format!("Could not add “{name}”. Check {path} and try again, or reload the Library.")
+        })
     }
 
     pub fn disk_words(&self) -> Option<String> {

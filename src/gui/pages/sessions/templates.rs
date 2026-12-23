@@ -70,10 +70,9 @@ fn list(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         rows.len(),
         |root: &mut SplatRoot| &mut root.pages.sessions.template_keys,
         move |root: &mut SplatRoot, row, _, cx| {
-            if let Some((name, _)) = shown.get(row) {
-                root.app.sessions.gv_choose_template(name);
-                cx.notify();
-            }
+            cx.notify();
+            let name = shown.get(row).map(|(name, _)| name);
+            name.is_some_and(|name| root.app.sessions.gv_choose_template(name))
         },
     )
     .start_at(chosen.clone())
@@ -185,7 +184,7 @@ fn editor(
         let help = if crate::sessions::world_template(&name) {
             "World fills {{title}}, {{date}}, {{date:YYYY-MM-DD}} and {{time}} for each new note of this type."
         } else {
-            "World uses a template named for the type and replaces the default session heading. Use {{title}}, {{date}}, {{date:YYYY-MM-DD}} and {{time}}. Only sessions fill {{number}} and {{campaign}}."
+            "Splat fills {{title}}, {{number}}, {{date}}, {{time}} and {{campaign}} in each new session."
         };
         let header = kit::v_flex().gap(S).pb(S);
         kit::Pane::editor("template", header.child(kit::help(help)).child(line), words)

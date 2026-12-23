@@ -99,17 +99,6 @@ pub(crate) fn the_race_session(shell: &mut Shell) {
     });
 }
 
-/// The jump must show the control and give it the keyboard, even after a pointer press.
-pub(crate) fn expect_focus(shell: &mut Shell, name: &str) {
-    shell.settle();
-    let target = shell.expect_bounds(name, "the notice control");
-    let focused = crate::gui::kit::probe::focused();
-    assert!(
-        focused.is_some_and(|(bounds, view)| bounds == target && bounds.intersect(&view) == bounds),
-        "{name} must have focus in view, got {focused:?} for {target:?}"
-    );
-}
-
 /// Press `name` in the Trackers view, scrolled into view first.
 pub(crate) fn press_in_view(shell: &mut Shell, name: &str) {
     let target = shell
@@ -197,7 +186,7 @@ fn the_first_house_rule() {
     use crate::trackers::view::{MAKE_HOUSE_RULE, RULES_ROUTE};
     let mut empty = Shell::new("trackers-no-campaign", Seed::Empty);
     empty.press("ctrl-t");
-    expect_focus(&mut empty, "id:trackers-campaign");
+    empty.expect_focus("id:trackers-campaign");
     empty.click("Library");
     empty.click("id:trackers-campaign");
     assert_eq!(empty.page(), crate::Page::Settings);
@@ -210,7 +199,7 @@ fn the_first_house_rule() {
     shell.click("id:nav-lookup");
     assert!(shell.lookup_open() && !shell.trackers_open());
     shell.press("ctrl-t");
-    expect_focus(&mut shell, "New tracker");
+    shell.expect_focus("New tracker");
     shell.capture("trackers__00-no-house-rules__1200x800");
     let mut campaign = shell.campaign();
     let root = campaign.path.with_file_name("Moved campaign");
@@ -259,6 +248,7 @@ fn the_first_house_rule() {
         .all(|w| words.contains(w)),
         "{words}"
     );
+    shell.expect_focus("More actions for Suspicion");
     shell.capture("trackers__00b-made-a-house-rule__1200x800");
     shell.click("Undo new tracker");
     assert!(!root.join("House rules.md").exists());
@@ -269,7 +259,7 @@ fn the_first_house_rule() {
     let make = format!("id:run-make-rule-{}", shell.campaign().id);
     shell.click(&make);
     shell.expect_bounds("Good deed", "Trackers shows the example tracker");
-    shell.expect_unclipped("Edit rule");
+    shell.expect_focus("Edit rule");
     assert_eq!(shell.page(), crate::Page::Campaign);
     shell.expect_bounds(
         "Undo add house rule note",
@@ -377,7 +367,7 @@ fn change_a_tracker() {
     shell.type_in("Remind me at", "1");
     shell.type_in("Message", "Send a guard");
     shell.click("Save tracker");
-    expect_focus(&mut shell, "More actions for Suspicion");
+    shell.expect_focus("More actions for Suspicion");
     shell.click("+1");
     let view = shell.read(|root| root.pages.trackers.hold.scroll.bounds());
     let up = gpui::ScrollDelta::Pixels(gpui::point(px(0.0), view.size.height));
@@ -435,7 +425,7 @@ fn change_a_tracker() {
     );
     shell.choose_menu("More actions for Rations", "Delete tracker");
     assert_eq!(read(), original, "remove only Rations");
-    expect_focus(&mut shell, "More actions for Suspicion");
+    shell.expect_focus("More actions for Suspicion");
     shell.click("Undo delete tracker");
     assert_eq!(read(), both, "restore Rations");
     shell.choose_menu("More actions for Rations", "Edit tracker…");
@@ -534,7 +524,7 @@ fn quick_actions_amounts_and_values() {
     shell.press("ctrl-t");
     assert!(!shell.trackers_open());
     shell.press("ctrl-t");
-    expect_focus(&mut shell, "Enter room");
+    shell.expect_focus("Enter room");
     shell.click("Enter room");
     shell.press("ctrl-z ctrl-z");
     assert_eq!(
@@ -554,7 +544,48 @@ fn quick_actions_amounts_and_values() {
     let read = move |root: &crate::gui::SplatRoot| rules(root) != before;
     shell.outside_change_of("Tournament.md", swapped.as_bytes(), read);
     shell.press("ctrl-t");
-    expect_focus(&mut shell, "Enter room");
+    shell.expect_focus("Enter room");
+
+    let field = "Set value: Crowd Favor";
+    // A press must still hit the result it started on, even when leaving the field adds a result.
+    press_in_view(&mut shell, "Enter room");
+    press_in_view(&mut shell, field);
+    shell.type_text("7");
+    let undo = "Undo: Enter room";
+    let at = shell.expect_unclipped(undo).center();
+    shell.mouse(
+        crate::gui::harness::MouseInput::Down,
+        at,
+        Default::default(),
+    );
+    assert_eq!(value(&mut shell, "favor", None), 0);
+    assert_eq!(shell.expect_unclipped(undo).center(), at);
+    shell.release(at);
+    assert_eq!(value(&mut shell, "race_clock", None), 0);
+    assert_eq!(value(&mut shell, "favor", None), 7);
+    shell.click("Undo: Crowd Favor change");
+    press_in_view(&mut shell, field);
+    shell.type_text("7");
+    shell.click("Crowd loves it");
+    assert_eq!(value(&mut shell, "favor", None), 8);
+    shell.press("ctrl-z");
+    assert_eq!(value(&mut shell, "favor", None), 7);
+    shell.press("ctrl-z");
+    assert_eq!(value(&mut shell, "favor", None), 0);
+
+    press_in_view(&mut shell, field);
+    shell.type_text("-1");
+    shell.press("tab");
+    shell.click("Crowd loves it");
+    assert_eq!(value(&mut shell, "favor", None), 1);
+    assert_eq!(typed(&mut shell).as_deref(), Some("-1"));
+    let reason = "Nothing was recorded for Crowd Favor. Crowd Favor cannot go below 0.";
+    shell.expect_text(Query::under("trackers-scroll", reason));
+    shell.capture("trackers__refused-value__1200x800");
+    shell.replace_in(field, "3");
+    assert!(!shell.shows_text(reason));
+    shell.press("escape");
+    shell.click("Undo: Crowd loves it");
 
     // An action that asks: a typo keeps the field, Escape closes it, Enter applies it.
     let ledger = ledger_file(&mut shell);
@@ -592,6 +623,11 @@ fn quick_actions_amounts_and_values() {
         let name = format!("Done: Bell at {at} · Elapsed race time");
         shell.expect_bounds(&name, "each Bell has its own name");
     }
+    press_in_view(&mut shell, "Done: Bell at 20 · Elapsed race time");
+    assert_eq!(shell.due_count(), 1);
+    shell.expect_focus("Roll Rival Track");
+    shell.press("ctrl-z");
+    assert_eq!(shell.due_count(), 2);
     shell.click("Undo: Fight minute");
     assert_eq!(
         (value(&mut shell, "race_clock", None), shell.due_count()),
@@ -602,6 +638,7 @@ fn quick_actions_amounts_and_values() {
     press_in_view(&mut shell, "Set value: Crowd Favor");
     shell.type_text("7");
     shell.press("enter");
+    shell.expect_focus("Set value: Crowd Favor");
     press_in_view(&mut shell, "Enter room");
     shell.click("1 older result");
     shell.capture("trackers__02b-a-typed-value__1200x800");
@@ -619,6 +656,7 @@ fn quick_actions_amounts_and_values() {
     press_in_view(&mut shell, "Crowd loves it");
     shell.click("Add to Timeline");
     assert_eq!(events(&mut shell), count + 1);
+    shell.expect_focus(Query::under("lookup-panel", "Show event"));
     let undo_add = || Query::under("lookup-panel", "Undo add Crowd loves it");
     shell.expect_no_target("Add to Timeline", "the event is there");
     // The Timeline page takes the event away, brings it back, and takes it away again.
@@ -666,6 +704,116 @@ fn quick_actions_amounts_and_values() {
     assert!(!left.contains("Crowd loves it") && events(&mut shell) == count);
     shell.expect_bounds("Add to Timeline", "the act can be added again");
     assert_eq!(value(&mut shell, "favor", None), 1);
+
+    // Leaving an edited value records it once. A closed panel still has global Undo.
+    let unchanged = fs::read(&ledger).unwrap();
+    press_in_view(&mut shell, field);
+    shell.type_text("2");
+    shell.focus_window_again();
+    assert_eq!(fs::read(&ledger).unwrap(), unchanged);
+    shell.type_text("5");
+    assert_eq!(typed(&mut shell).as_deref(), Some("25"));
+    shell.press("escape");
+    assert_eq!(fs::read(&ledger).unwrap(), unchanged);
+
+    for leave in ["tab", "click", "another", "ctrl-t", "close", "ctrl-k"] {
+        press_in_view(&mut shell, field);
+        shell.type_text("7");
+        match leave {
+            "click" => shell.click("Find a tracker"),
+            "another" => press_in_view(&mut shell, "Set value: Elapsed race time"),
+            "close" => shell.click("Close Trackers panel"),
+            _ => shell.press(leave),
+        }
+        assert_eq!(value(&mut shell, "favor", None), 7, "{leave}");
+        if leave == "another" {
+            assert_eq!(typed(&mut shell).as_deref(), Some("0"));
+            shell.press("escape");
+        }
+        assert_eq!(typed(&mut shell), None);
+        if shell.trackers_open() {
+            shell.click("Undo: Crowd Favor change");
+        } else {
+            if leave == "ctrl-k" {
+                shell.press("escape");
+            }
+            if leave == "ctrl-t" {
+                use crate::gui::pages::sessions::tests::note_words;
+                let note = note_words(&mut shell);
+                shell.type_text("The gate");
+                assert_ne!(note_words(&mut shell), note);
+                shell.press("ctrl-z");
+                assert_eq!(note_words(&mut shell), note);
+                assert_eq!(value(&mut shell, "favor", None), 7);
+            }
+            shell.click("id:nav-Timeline");
+            shell.press("ctrl-z");
+            shell.expect_contains("Trackers · Crowd Favor changed to 7. Press again to undo.");
+            assert_eq!(value(&mut shell, "favor", None), 7, "{leave}");
+            shell.press("ctrl-z");
+            assert_eq!(value(&mut shell, "favor", None), 1, "{leave}");
+            shell.press("ctrl-t");
+        }
+        assert_eq!(value(&mut shell, "favor", None), 1, "{leave}");
+    }
+    let before = fs::read(&ledger).unwrap();
+    press_in_view(&mut shell, field);
+    shell.press("tab");
+    assert_eq!(typed(&mut shell), None);
+    press_in_view(&mut shell, field);
+    shell.type_text("7x");
+    shell.press("tab");
+    shell.expect_contains("Type a whole number");
+    assert_eq!(typed(&mut shell).as_deref(), Some("7x"));
+    shell.press("escape");
+    assert_eq!(typed(&mut shell), None);
+    press_in_view(&mut shell, field);
+    shell.type_text("8");
+    shell.press("escape");
+    assert_eq!(fs::read(&ledger).unwrap(), before);
+
+    // When the field goes away, the unwritten number and its reason stay together.
+    for (number, leave, reason) in [
+        ("-1", "field", "Crowd Favor cannot go below 0."),
+        ("2x", "search", "Type a whole number."),
+        ("-2", "close", "Crowd Favor cannot go below 0."),
+    ] {
+        press_in_view(&mut shell, field);
+        shell.type_text(number);
+        match leave {
+            "field" => {
+                press_in_view(&mut shell, "Set value: Elapsed race time");
+                assert_eq!(typed(&mut shell).as_deref(), Some("0"));
+                shell.press("escape");
+            }
+            "search" => shell.type_in("Find a tracker", "time"),
+            _ => shell.press("ctrl-t ctrl-t"),
+        }
+        let words = if number == "2x" {
+            format!("“{number}” was not set for Crowd Favor. {reason}")
+        } else {
+            format!("You entered “{number}”. Nothing was recorded for Crowd Favor. {reason}")
+        };
+        shell.expect_contains(&words);
+        assert_eq!(fs::read(&ledger).unwrap(), before);
+        if leave == "search" {
+            shell.capture_step("trackers__unwritten-value");
+            shell.click("Clear tracker search");
+        }
+    }
+
+    // A failed write needs an explicit retry, even after the file is repaired.
+    press_in_view(&mut shell, field);
+    shell.type_text("9");
+    fs::write(&ledger, "unreadable ledger").unwrap();
+    shell.press("tab");
+    let why = "Nothing was recorded for Crowd Favor. Trackers.md cannot be read: Trackers.md has no properties block at its top.";
+    shell.expect_text(Query::under("trackers-scroll", why));
+    fs::write(&ledger, &before).unwrap();
+    shell.click("Try again");
+    assert_eq!(typed(&mut shell).as_deref(), Some("9"));
+    shell.press("ctrl-t");
+    assert_eq!(fs::read(&ledger).unwrap(), before);
 }
 
 /// A notice: its jump, its rolls, its changes, Done and Undo, at the smallest window.
@@ -677,13 +825,46 @@ fn a_notice_from_its_mark_to_done() {
     shell.press("ctrl-t");
     shell.click("Events");
     shell.capture("trackers__02-trackers-beside-the-plan__960x640");
+    // Put the button against the top edge. Two clicks at the same point must both act.
+    let button = shell.expect_bounds("Cistern or Sands", "raise another Bell");
+    shell.update_and_notify(|root| {
+        let scroll = &root.pages.trackers.hold.scroll;
+        let top = scroll.offset().y + scroll.bounds().top() - button.top();
+        scroll.set_offset(gpui::point(px(0.0), top));
+    });
+    let at = shell.expect_unclipped("Cistern or Sands");
+    shell.click_at(at.center());
+    assert_eq!(shell.expect_unclipped("Cistern or Sands"), at);
+    shell.click_at(at.center());
+    assert_eq!(shell.due_count(), 2);
+    shell.press("ctrl-z ctrl-z");
+    assert_eq!(shell.due_count(), 0);
     shell.click("Cistern or Sands");
     assert_eq!(shell.due_count(), 1);
     for name in ["Undo: Cistern or Sands", "Show notice", "Add to Timeline"] {
         shell.expect_unclipped(name);
     }
+    shell.expect_unclipped("id:trackers-show-due");
+    shell.expect_text(Query::under("trackers-sign", "Bell is due"));
+    shell.capture("trackers__hidden-bell__960x640");
+    shell.press("ctrl-t ctrl-t");
+    shell.expect_focus("Cistern or Sands");
+    shell.expect_unclipped("Roll Rival Track");
+    shell.expect_no_target("id:trackers-show-due", "the Bell is in view");
+    let menu = "More actions for Seals";
+    for _ in 0..30 {
+        shell.press("tab");
+        if crate::gui::kit::probe::focused().map(|(bounds, _)| bounds) == shell.bounds(menu) {
+            break;
+        }
+    }
+    shell.expect_focus(menu);
+    shell.expect_unclipped("id:trackers-show-due");
+    shell.press("ctrl-t ctrl-t");
+    shell.expect_unclipped("Roll Rival Track");
+    shell.expect_focus("Find a tracker");
     shell.click("Show notice");
-    expect_focus(&mut shell, "Roll Rival Track");
+    shell.expect_focus("Roll Rival Track");
     shell.capture("trackers__03-trackers-a-notice__960x640");
     // A physical die: a wrong one rolls nothing.
     let field = "Enter a roll for Rival Track";
@@ -718,7 +899,7 @@ fn a_notice_from_its_mark_to_done() {
                 break;
             }
         }
-        expect_focus(&mut shell, name);
+        shell.expect_focus(name);
     }
     shell.scroll_into_view("Roll Rival Track");
     shell.click("Review delete…");
@@ -731,11 +912,16 @@ fn a_notice_from_its_mark_to_done() {
     assert_eq!(shell.due_count(), 1);
     press_in_view(&mut shell, "Done: Bell");
     assert_eq!(shell.due_count(), 0);
+    shell.expect_focus("Find a tracker");
     shell.press("ctrl-t");
     shell.press("ctrl-t");
-    expect_focus(&mut shell, "Find a tracker");
+    shell.expect_focus("Find a tracker");
     shell.click("Undo: Bell done");
     assert_eq!(shell.due_count(), 1);
+    shell.type_in("Find a tracker", "favor");
+    shell.expect_no_target("Roll Rival Track", "the filter hides the Bell");
+    shell.click("id:trackers-show-due");
+    shell.expect_focus("Roll Rival Track");
 
     // Two tables with one heading: each button names its place and its die.
     let root = shell.campaign().path;
@@ -749,9 +935,54 @@ fn a_notice_from_its_mark_to_done() {
         ["rival_track", "wander_early"].map(|key| rules.table_name(key)) == ["Encounters"; 2]
     });
     shell.click("First due notice");
-    expect_focus(&mut shell, "Roll Encounters (1, 1d6)");
+    shell.expect_focus("Roll Encounters (1, 1d6)");
     press_in_view(&mut shell, "Roll Encounters (2, 1d8)");
     assert!(shell.has_text(|words| words.starts_with("Encounters: ")));
+    // A later action replaces the result. The heading still offers the hidden notice.
+    press_in_view(&mut shell, "Crowd loves it");
+    shell.expect_text(Query::under("trackers-sign", "Bell is due"));
+    shell.expect_unclipped("id:trackers-show-due");
+    shell.click("id:trackers-show-due");
+    shell.expect_focus("Roll Encounters (1, 1d6)");
+
+    // Open at the first notice even after using the last button far below it.
+    press_in_view(&mut shell, "Take seal: Convicts");
+    shell.press("ctrl-t ctrl-t");
+    shell.expect_focus("Find a tracker");
+    assert_eq!(
+        shell.read(|root| root.pages.trackers.hold.scroll.offset().y),
+        px(0.0)
+    );
+    shell.expect_contains("A Brown Bear enters the Pit");
+    press_in_view(&mut shell, "Lose seal: Convicts");
+    shell.click_through(&["id:nav-trackers", "id:nav-trackers"]);
+    shell.expect_focus("Find a tracker");
+    shell.expect_contains("A Brown Bear enters the Pit");
+    assert_eq!(shell.due_count(), 1);
+    shell.click("Roll Encounters (1, 1d6)");
+    press_in_view(&mut shell, "Crowd loves it");
+    shell.click("id:trackers-acts-older");
+    shell.expect_bounds("Undo: Lose seal", "older results share the short pane");
+    shell.click("id:trackers-show-due");
+    shell.expect_focus("Roll Encounters (1, 1d6)");
+    shell.expect_contains("A Brown Bear enters the Pit");
+    shell.capture("trackers__show-long-notice__960x640");
+
+    press_in_view(&mut shell, "Cistern or Sands");
+    assert_eq!(shell.due_count(), 2);
+    shell.expect_text(Query::under(
+        "trackers-sign",
+        "Bell at 20 · Elapsed race time is due",
+    ));
+    shell.click("id:trackers-show-due");
+    shell.expect_contains("A Brown Bear enters the Pit");
+    shell.expect_text(Query::under(
+        "trackers-sign",
+        "Bell at 40 · Elapsed race time is due",
+    ));
+    shell.capture("trackers__second-bell__960x640");
+    shell.click("id:trackers-show-due");
+    shell.expect_contains("The Cistern floods");
 }
 
 /// The histories under the rule's note: long ones build the rows in view only, in each reader,
@@ -774,7 +1005,7 @@ fn histories_in_the_readers() {
         )],
     );
     press_in_view(&mut shell, "History of Seals");
-    expect_focus(&mut shell, "Seals history");
+    shell.expect_focus("Seals history");
     for words in ["Take seal: Keyring +1", "Take seal: Old Guard +1"] {
         shell.expect_words(words);
     }
@@ -787,8 +1018,17 @@ fn histories_in_the_readers() {
     shell.click("Undo delete Take seal: Keyring +1");
     assert_eq!(value(&mut shell, "seals", Some("Keyring")), 1);
     shell.click("id:lookup-back");
-    expect_focus(&mut shell, "History of Seals");
+    shell.expect_focus("History of Seals");
     shell.press("enter");
+    shell.click("id:tracker-history-c-01de5ea1-more");
+    shell.press("escape");
+    assert!(!shell.trackers_open(), "the menu took the first Escape");
+    shell.press("escape");
+    shell.expect_focus("History of Seals");
+    shell.press("enter ctrl-k escape");
+    assert!(!shell.lookup_open(), "Escape in the search closes Lookup");
+    shell.press("ctrl-t");
+    press_in_view(&mut shell, "History of Seals");
 
     let long = (0..600).map(|at| {
         let label = format!("Seal {at:04}");
@@ -905,6 +1145,8 @@ fn tracker_panel_layout() {
             shell.expect_unclipped("Set value: Rations");
             shell.expect_unclipped("History of Rations");
             press_in_place(shell, "Buy", 1);
+            shell.expect_unclipped("id:trackers-show-due");
+            shell.capture_step("tracker-panel__hidden");
             press_in_place(shell, "Eat", 0);
             press_in_place(shell, "Buy", 1);
             let undone = shell.expect_bounds("Buy", "before Undo").top();
@@ -975,12 +1217,22 @@ fn tracker_panel_layout() {
                 root.app.trackers.rules.def("supply_79").is_some()
             });
             shell.capture_step("tracker-panel__supplies");
-            (panel, shell.whole_rows("tracker-more-supply_"))
+            let rows = shell.whole_rows("tracker-more-supply_");
+            let menu = "More actions for Supply 79";
+            shell.type_in("Find a tracker", "Supply 79");
+            shell.choose_menu(menu, "Edit tracker…");
+            shell.click("Save tracker");
+            shell.expect_no_target("Clear tracker search", "Save clears the filter");
+            shell.expect_focus(menu);
+            (panel, rows)
         },
     );
+    assert!(sizes.narrow.0.width < sizes.desktop.0.width);
+    assert_eq!(sizes.desktop.0.width, sizes.full_4k.0.width);
     for (smaller, larger) in [
         (sizes.minimum, sizes.narrow),
         (sizes.compact, sizes.desktop),
+        (sizes.desktop, sizes.tall),
         (sizes.desktop, sizes.full_4k),
     ] {
         assert!(smaller.0.height < larger.0.height);

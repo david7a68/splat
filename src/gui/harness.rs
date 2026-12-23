@@ -28,6 +28,8 @@ mod fixture;
 mod profile;
 mod renderer;
 
+pub(crate) use fixture::open as open_fixture;
+
 /// Measurements of one populated state. Compare equal heights to isolate width and vice versa.
 #[derive(Debug)]
 #[must_use = "compare what the DM can see or do across window sizes"]
@@ -310,7 +312,7 @@ impl Shell {
         let started = profile::start();
         crate::hermetic::closed::repeatable_uuids(first_uuid(name));
         crate::hermetic::closed::clear_next_folder();
-        let (home, world) = fixture::open(name, seed);
+        let (home, world) = open_fixture(name, seed);
         let app = world.app();
         let fixture = profile::micros(started);
         let mut shell = Self::over(app, home, window);
@@ -523,6 +525,26 @@ impl Shell {
             }
             let reads = self.read_app(background_reads);
             if reads.iter().all(|(busy, _)| !busy) {
+                if matches!(frames, Settle::Input { .. }) {
+                    self.read_root_window(|root, window, cx| {
+                        // Previews can be drawings with no controls. The page itself
+                        // accepts fight keys and, after a blank press, words for Notes.
+                        if root.pages.reader.preview.is_some() {
+                            return;
+                        }
+                        let page = root.app.page;
+                        let focus = window.focused(cx).expect("Input left no keyboard focus");
+                        assert!(
+                            focus.is_rendered(window)
+                                && (focus != root.focus
+                                    || page == crate::Page::Run
+                                    || super::pages::sessions::note::page_text(root, window)
+                                        .is_some()),
+                            "Input left no control with the keyboard on {page:?}, {:?}",
+                            window.context_stack()
+                        );
+                    });
+                }
                 return;
             }
             assert!(pass < 10, "background reads did not settle");
@@ -1056,6 +1078,20 @@ impl Shell {
         kit::probe::whole_targets(&format!("id:{id_prefix}"), window)
     }
 
+    /// The jump must show the control and give it the keyboard, even after a pointer press.
+    #[track_caller]
+    pub(crate) fn expect_focus<'a>(&mut self, name: impl Into<Query<'a>>) {
+        self.settle();
+        self.own_frame();
+        let name = name.into();
+        let target = name.bounds("the control");
+        let focused = kit::probe::focused();
+        assert!(
+            focused.is_some_and(|(bounds, view)| bounds == target && bounds.intersect(&view) == bounds),
+            "{name:?} must have focus in view, got {focused:?} for {target:?}"
+        );
+    }
+
     /// The whole control is in view. This never scrolls.
     #[track_caller]
     pub(crate) fn expect_unclipped<'a>(&mut self, name: impl Into<Query<'a>>) -> Bounds<Pixels> {
@@ -1463,12 +1499,12 @@ impl Shell {
         let edge = point(bounds.left(), bounds.center().y);
         assert!(
             self.has_ink(picture, edge, color),
-            "no focus color at the edge of {target} ({bounds:?})"
+            "this color is not at the edge of {target} ({bounds:?})"
         );
     }
 
     /// Whether `picture` of this window has `color` at `at`, give or take 8 of 255.
-    fn has_ink(
+    pub(crate) fn has_ink(
         &mut self,
         picture: &image::RgbaImage,
         at: Point<Pixels>,
@@ -1567,6 +1603,14 @@ impl Shell {
         assert_ne!(self.index_generation(), old, "a new index landed");
     }
 
+    pub(crate) fn resize(&mut self, width: f32, height: f32) {
+        self.in_window(|window, cx| {
+            window.resize(gpui::size(px(width), px(height)));
+            window.bounds_changed(cx);
+        });
+        self.settle();
+    }
+
     pub(crate) fn size(&mut self) -> Size<Pixels> {
         self.read_window(|window, _| window.viewport_size())
     }
@@ -1586,7 +1630,7 @@ type Wait = fn(&mut crate::Splat);
 /// The reads on other threads that `settle` waits for, whether each is in flight, and how to
 /// block until the next frame can take its result. A new read whose result changes what a page
 /// shows goes here.
-fn background_reads(app: &crate::Splat) -> [(bool, Wait); 7] {
+fn background_reads(app: &crate::Splat) -> [(bool, Wait); 8] {
     let packages = app.page == crate::Page::Campaign
         && app.campaign_tab() == crate::CampaignTab::Packages
         && app.campaign_content.reading_packages(&app.campaigns);
@@ -1596,6 +1640,9 @@ fn background_reads(app: &crate::Splat) -> [(bool, Wait); 7] {
     [
         (app.campaigns.checking_folder(), |app| {
             app.campaigns.wait_for_folder()
+        }),
+        (app.campaigns.reading_names(), |app| {
+            app.campaigns.wait_for_names()
         }),
         (packages, |app| app.campaign_content.wait_for_packages()),
         (library, |app| app.library.wait_for_load()),

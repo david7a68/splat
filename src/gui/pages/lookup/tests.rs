@@ -254,7 +254,7 @@ press ctrl-k end space      | [wolf ] Cinder Wolf, row 1, search",
     );
     shell.press("escape");
     shell.click("Library");
-    // The list shows an entry that the results do not hold among its own kind, with no words.
+    // As in Lookup, a link keeps the words, and no row is marked when the results do not hold the entry.
     follow_ways(
         &mut shell,
         "\
@@ -267,9 +267,9 @@ type storm notes             | [storm notes] Storm Notes, row 0, search
 row Storm Notes ·            | [storm notes] Storm Notes, row 0, search
 click Items                  | [storm notes] -, no row, search
 click id:library-show-hidden | [storm notes] Storm Notes, row 0, search
-link Acid Arrow              | [] Acid Arrow, row 0, entry
+link Acid Arrow              | [storm notes] Acid Arrow, no row, entry
 press alt-left               | [storm notes] Storm Notes, row 0, entry
-press alt-right              | [] Acid Arrow, row 0, entry",
+press alt-right              | [storm notes] Acid Arrow, no row, entry",
     );
 }
 
@@ -661,6 +661,7 @@ fn a_missing_place_survives_recovery_until_cleared() {
     shell.world_entry("Places/Moor.md", "location", "");
     shell.reload_index(None);
     shell.click_through(&["New ▾", "Generate NPC"]);
+    shell.expect_focus("NPC name");
     shell.type_in("Place for new note", "Moor");
     shell.press("enter");
     shell.replace_in("NPC name", "The ferryman");

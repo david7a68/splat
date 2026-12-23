@@ -897,6 +897,10 @@ fn a_note_made_for_a_link_goes_only_while_nothing_else_uses_it() {
     desk.show(HOB);
     desk.reader.discard_log();
     desk.hold();
+    // An editor saved the same words with other line endings.
+    let endings = |words: &str| words.replace('\n', "\r\n");
+    desk.put(HOB, &endings(&linked));
+    desk.put(ford, &endings(&made));
     let object = object(desk.campaign().id, desk.item(HOB).entry.id, "");
     let id = desk.reader.acts.of(&object).unwrap().id;
     design::acts::undo(&mut desk.reader, |reader| &mut reader.acts, id);
@@ -953,6 +957,7 @@ fn a_note_made_for_a_link_goes_only_while_nothing_else_uses_it() {
     };
     undo(&mut lookup);
     assert_eq!((desk.exists(ford), desk.exists(ferry)), (true, false));
+    desk.put(ford, &endings(&desk.read(ford)));
     undo(&mut desk.reader);
     assert_eq!((desk.exists(ford), desk.read(HOB)), (false, both));
 }
@@ -1317,6 +1322,11 @@ fn a_rename_takes_its_links_along_and_undo_takes_them_back() {
     assert!(changed.contains("changed"), "{changed}");
     desk.load();
     desk.files.rename = Some(Rename { note, words });
+    // The campaign gets another name: the form and the index stay.
+    let other = Campaign::local(desk.campaign().id, "Renamed", desk.dir.path());
+    (desk.files).follow(Some(&other), Some(&desk.index), false);
+    (desk.reader).follow_index(Some(&other), Some(&desk.index), false);
+    assert!(desk.files.index.is_some() && desk.reader.index.is_some());
     desk.files.submit_rename(true);
     let changed = desk.files.error.take().unwrap();
     assert!(changed.contains("changed"), "{changed}");
@@ -1347,6 +1357,10 @@ fn a_rename_takes_its_links_along_and_undo_takes_them_back() {
         .discard(campaign, desk.item("Paths.md").entry.id)
         .unwrap();
     desk.put(quay, r#"{"title":"From sync"}"#);
+    // Other line endings are no other words, in the renamed note and in a note that links to it.
+    for path in [new, "Paths.md"] {
+        desk.put(path, &desk.read(path).replace('\n', "\r\n"));
+    }
     desk.undo_file().unwrap();
     let kept = desk.files.acts.newest_first().next().unwrap();
     assert!(kept.words.contains("Quay.canvas"), "{}", kept.words);
@@ -1457,8 +1471,10 @@ fn a_new_note_takes_a_free_path_that_was_promised() {
     let picked = SuggestedPlace::picked(&index, gate).unwrap();
     let kept = serde_yaml_ng::to_value(&picked).unwrap();
     let kept: SuggestedPlace = serde_yaml_ng::from_value(kept).unwrap();
+    // The campaign can have another name than when the index was read.
+    let renamed = Campaign::local(campaign.id, "Renamed", &campaign.path);
     let save = |index: &ContentIndex| {
-        create_placed(&campaign, Some(index), Some(&kept), "Nerava", &npc, "")
+        create_placed(&renamed, Some(index), Some(&kept), "Nerava", &npc, "")
     };
     let original = desk.read(place);
     for changed in [
@@ -1481,7 +1497,7 @@ fn a_new_note_takes_a_free_path_that_was_promised() {
     assert_eq!(desk.index.place_of(made.id), desk.index.position(gate));
 
     // Undo of a new note: another NPC, a new link or other words in the file keep it.
-    desk.files.record(&campaign, made, None);
+    desk.files.record(&renamed, made, None);
     let path = "NPCs/Nerava.md";
     let written = desk.read(path);
     desk.put("Other.md", "---\nsource: '[[Nerava]]'\n---\n");
@@ -1490,7 +1506,7 @@ fn a_new_note_takes_a_free_path_that_was_promised() {
     desk.put(path, &(written.clone() + "From Obsidian.\n"));
     assert!(desk.undo_file().is_err());
     assert!(desk.read(path).ends_with("From Obsidian.\n"));
-    desk.put(path, &written);
+    desk.put(path, &written.replace('\n', "\r\n"));
     desk.undo_file().unwrap();
     assert!(!desk.exists(path));
 
