@@ -87,6 +87,21 @@ pub(super) fn one_letter(words: &str) -> bool {
     words.len() == 1 && !words.starts_with(|c: char| c.is_ascii_digit())
 }
 
+/// It stands for itself: `3` is not the start of `30`.
+pub(super) fn is_number(word: &str) -> bool {
+    word.bytes().all(|c| c.is_ascii_digit())
+}
+
+/// A number with its sign or its parts is one thing: `+1`, `1/4`, `5.2.1`.
+fn is_whole(token: &str) -> bool {
+    let digits = token.trim_start_matches(['+', '-', '−']);
+    let digit = |c: char| c.is_ascii_digit();
+    digits.starts_with(digit)
+        && digits.ends_with(digit)
+        && digits.chars().all(|c| digit(c) || "/.,".contains(c))
+        && !is_number(token)
+}
+
 fn parts(tokens: &[(String, bool)]) -> Vec<Part> {
     let mut parts = Vec::new();
     let mut rest = tokens.iter().peekable();
@@ -104,6 +119,9 @@ fn parts(tokens: &[(String, bool)]) -> Vec<Part> {
                 Some((number, word)) => Part::Number(number, range, format!("{word} {next}")),
                 None => Part::Together(format!("{token} {next}")),
             });
+        } else if is_whole(token.trim_end_matches(SIGNS)) {
+            let number = token.trim_end_matches(SIGNS);
+            parts.push(Part::Together(number.to_owned()));
         } else {
             // `keeper's` is the word `keeper`.
             let letters = words(token).all(one_letter);
@@ -181,6 +199,10 @@ mod tests {
             ("level 3: fiend", "Level[level 3] fiend"),
             ("potion 2d4", "potion 2d4"),
             ("2 goblins", "2 goblins"),
+            ("+1 longsword", "[+1] longsword"),
+            ("longsword, +1.", "longsword [+1]"),
+            ("srd 5.2.1", "srd [5.2.1]"),
+            ("1/4", "[1/4]"),
             ("level-3 spell", "level 3 spell"),
             ("\"delayed blast", "[delayed blast]"),
             ("cr:3 undead", "undead +"),

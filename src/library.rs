@@ -130,6 +130,9 @@ pub struct Library {
     sorts: HashMap<Section, Sort>,
     found: Option<(list::Query, Arc<index::Found>)>,
     search: index::Search,
+    /// Enter waits for the rows of this search.
+    enter: Option<list::Query>,
+    entered: bool,
     pub reveal: Option<Reveal>,
     /// Where the list was, for the history.
     pub list_place: Option<design::list_place::ListPlace>,
@@ -324,12 +327,12 @@ impl Library {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn busy(&self) -> bool {
-        self.pending.is_some() || self.search.busy()
+        self.pending.is_some() || self.search.busy() && !self.search.held
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn wait_for_load(&mut self) {
-        self.search.wait(std::time::Duration::from_secs(60));
+        self.search.wait();
         if let Some(load) = &mut self.pending {
             crate::state_context::wait_for_answer(load);
         }
@@ -546,6 +549,7 @@ impl Library {
     fn show(&mut self, at: usize, by: OpenedBy) {
         if by != OpenedBy::Preview {
             self.wanted = None;
+            self.enter = None;
         }
         self.show_again(at, by);
     }
@@ -580,7 +584,13 @@ impl Library {
         }
         self.form = Form::Closed;
         self.reveal = None;
-        self.show(at, OpenedBy::Dm);
+        // The rows that come can leave out this one, which the DM chose from the rows before them.
+        let by = if self.rows_wait() {
+            OpenedBy::Link
+        } else {
+            OpenedBy::Dm
+        };
+        self.show(at, by);
         true
     }
 

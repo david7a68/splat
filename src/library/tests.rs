@@ -1596,16 +1596,20 @@ fn the_index_finds_what_a_read_of_every_note_finds() {
         let (own, hidden, ranked) = found(words, &filter, Section::Glossary);
         assert!(hidden > 0, "{words}: the other kinds have matches");
         assert_eq!(own + hidden, all, "{words}");
-        let rows = if words.contains(':') { 0 } else { own };
-        assert_eq!(ranked, rows, "{words}");
+        assert_eq!(ranked, own, "{words}");
     }
+    let (own, _, ranked) = found("class:wizard", &Filter::default(), Section::Spells);
+    assert!(
+        own > 0 && ranked == 0,
+        "facts alone give no rank: {own} {ranked}"
+    );
     // The index follows a save.
     bench.library.choose_section(Section::All);
     find(&mut bench, "");
     bench.draft("Lantern.md", "It shines on the bridge.");
     bench.library.save();
     assert_eq!(find(&mut bench, "shines bridge"), ["Lantern"]);
-    // The rows of the old words stay while the search runs. Enter waits for the new ones.
+    // The rows of the old words stay while the search runs.
     bench.library.set_search("sleep bridge");
     bench.library.begin(&bench.ctx, &mut bench.campaigns);
     let best = |bench: &Bench| {
@@ -1615,7 +1619,7 @@ fn the_index_finds_what_a_read_of_every_note_finds() {
     };
     assert!(bench.library.searching_bodies());
     assert_eq!(best(&bench), "Lantern");
-    bench.library.end_search();
+    bench.frame();
     assert_eq!(best(&bench), "Hollow");
     find(&mut bench, "");
     bench.open("Den/Hollow.md");

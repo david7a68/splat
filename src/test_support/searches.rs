@@ -42,9 +42,14 @@ const FIREBALL: &[&str] = &[
     "Delayed Blast Fireball",
     "Necklace of Fireballs",
 ];
+const MAGIC: &[&str] = &[
+    "Ammunition, +1, +2, or +3",
+    "Armor, +1, +2, or +3",
+    "Shield, +1, +2, or +3",
+];
 const GRAPPLE: &[&str] = &["Grappled [Condition]", "Grappler", "Grappling"];
 const UNDEAD: &[&str] = &["Mummy", "Swarm of Crawling Claws", "Wight"];
-const STEP: &[&str] = &["Creating a Background"];
+const STEP: &[&str] = &["Creating a Background, Step 3: Choose Skill Proficiencies"];
 
 pub const SEARCHES: &[Search] = &[
     // The words of a DM.
@@ -71,13 +76,33 @@ pub const SEARCHES: &[Search] = &[
     row("spell scroll", "L", &["Spell Scroll"]),
     row("level 3: fiend", "L", &["Level 3: Fiend Spells"]),
     row("the who", "L", &["The Who"]),
+    row("The Raven", "L", &["The Raven", "Raven", "Raven"]),
+    row("raven", "L", &["Raven", "Raven", "The Raven"]),
     // A pair is a fact, or the words together. It is not two words apart.
     row("cr 3", "L", &["CR 3"]).never(STEP),
-    row("cr 1/4", "L", &[]).never(STEP),
+    row("cr 1/4", "L", &["Animated Flying Sword", "Axe Beak"]).never(STEP),
     row("cr 3-5 undead", "LF", &["Ghost", "Mummy"]),
     row("ac 14 undead", "LF", &["Skeleton", "Wight"]).only(),
     row("level 0 fire", "L", &["Fire Bolt"]),
     row("ledger cr 3", "L", &["Keeper’s ledger"]).only(),
+    row("swim env:underdark cr:5-10", "F", &["Aboleth"]).only(),
+    row("darkvision deep", "F", &["Aboleth", "Chuul"]),
+    row("darkvision fire", "F", &["Adult Brass Dragon"]).never(&["Aboleth"]),
+    // A number has its sign, and it is no part of the version of a source.
+    row("+1", "L", MAGIC).never(&["Longsword"]),
+    row(
+        "+1 longsword",
+        "L",
+        &[
+            "Magic Item Categories",
+            "Figurine of Wondrous Power",
+            "Luck Blade",
+        ],
+    )
+    .only(),
+    row("fireball 8d6", "L", &["Fireball"]).only(),
+    row("srd 5.2.1 longsword", "L", &["Longsword"]),
+    row("flying dragon", "LF", &["Adult Black Dragon"]),
     // Words that the DM has not finished.
     row("cr", "L", &["CR 3"]),
     row("dragon a", "LF", &["Adult Black Dragon"]),
@@ -101,6 +126,10 @@ pub fn write_campaign(root: &Path) {
         "splat_type: npc\nsplat_occupation: Abbess\n",
         "Keeps the ledger of the drowned.",
     );
+    for name in ["Raven", "The Raven"] {
+        let path = format!("NPCs/{name}.md");
+        world(&path, name, "splat_type: npc\n", "A thief of the port.");
+    }
     world(
         "NPCs/The Who.md",
         "The Who",

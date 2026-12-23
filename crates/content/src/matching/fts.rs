@@ -1,4 +1,4 @@
-use crate::matching::shelf::Form;
+use crate::matching::shelf::{Form, ends_in_number, in_number};
 use crate::matching::{Rank, Typed, asked::stem, words};
 use fst::{Automaton, IntoStreamer, Set, SetBuilder, Streamer, automaton::Str};
 use levenshtein_automata::LevenshteinAutomatonBuilder as Builder;
@@ -28,6 +28,40 @@ fn literal(text: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// The text with a sign at both ends of each number. The text index has no words, so this tells a
+/// number from a part of a longer one.
+fn with_ends(text: &str) -> std::borrow::Cow<'_, str> {
+    const END: char = '\x03';
+    let is_digit = |c: char| c.is_ascii_digit();
+    if !text.contains(is_digit) {
+        return text.into();
+    }
+    let mut out = String::with_capacity(text.len() + 16);
+    let mut digit = false;
+    for (at, c) in text.char_indices() {
+        if is_digit(c) != digit && !in_number(text, at) {
+            out.push(END);
+        }
+        digit = is_digit(c);
+        out.push(c);
+    }
+    if digit {
+        out.push(END);
+    }
+    out.into()
+}
+
+/// The table that finds these words anywhere in a text, and what to ask it.
+fn anywhere(words: &str) -> (&'static str, String) {
+    // A number has its ends, so also one digit has three characters.
+    if words.chars().nth(2).is_none() && !ends_in_number(words) {
+        return (TERMS, letters_key(words));
+    }
+    let words = with_ends(words);
+    let words = literal(&words).replace('"', "\"\"");
+    (LITERALS, format!("\"{words}\""))
+}
+
 // SQLite truncates tokens at 32 KiB, even inside a UTF-8 character. Leave
 // room for the word marker. Literal searches keep the entire text.
 fn token(word: &str) -> &str {
@@ -47,8 +81,6 @@ pub fn insert(
             set.insert(word.to_owned());
         }
     }
-    // The end of a text is a sign after its last number.
-    let text = &format!("{text}\n");
     // The trigram tokenizer needs three characters. Index individual
     // characters and pairs as separate keys in the position-free table.
     let mut last = None;
@@ -62,7 +94,7 @@ pub fn insert(
     db.prepare_cached("INSERT INTO terms(rowid,body) VALUES(?,?)")?
         .execute(params![id, terms])?;
     db.prepare_cached("INSERT INTO literals(rowid,body) VALUES(?,?)")?
-        .execute(params![id, literal(text)])?;
+        .execute(params![id, literal(&with_ends(text))])?;
     Ok(())
 }
 
@@ -78,32 +110,18 @@ pub fn remove(db: &Connection, id: i64) -> Result<()> {
 
 /// The rows whose text has one of the forms.
 pub fn holding(db: &Connection, forms: &[Form], mut found: impl FnMut(i64)) -> Result<()> {
-    // The text index has no words, so the sign after a number tells it from a longer one.
-    const AFTER: &str = " \n.,;:)]!?-–—+*_|%'’\"”";
-    let quoted = |words: &str| format!("\"{}\"", literal(words).replace('"', "\"\""));
-    let mut terms = Vec::new();
-    let mut literals = Vec::new();
-    for form in forms {
-        match form {
-            Form::Start(word) => terms.push(format!("\"w{}\"*", token(word))),
-            Form::Word(word) => terms.push(format!("\"w{}\"", token(word))),
-            Form::Text(words) if words.bytes().all(|c| c.is_ascii_digit()) => {
-                terms.push(format!("\"w{words}\""));
-            }
-            Form::Text(words) if words.chars().nth(2).is_none() => terms.push(letters_key(words)),
-            Form::Text(words) if form.is_number() => {
-                let after = AFTER
-                    .chars()
-                    .map(|after| quoted(&format!("{words}{after}")));
-                literals.extend(after);
-            }
-            Form::Text(words) => literals.push(quoted(words)),
-        }
-    }
-    for (sql, all) in [(TERMS, terms), (LITERALS, literals)] {
-        if !all.is_empty() {
-            let mut stmt = db.prepare_cached(sql)?;
-            let mut rows = stmt.query([all.join(" OR ")])?;
+    let asked = forms.iter().map(|form| match form {
+        Form::Start(word) => (TERMS, format!("\"w{}\"*", token(word))),
+        Form::Word(word) => (TERMS, format!("\"w{}\"", token(word))),
+        Form::Text(words) => anywhere(words),
+    });
+    let asked: Vec<_> = asked.collect();
+    for table in [TERMS, LITERALS] {
+        let own = asked.iter().filter(|(own, _)| *own == table);
+        let own: Vec<_> = own.map(|(_, query)| query.as_str()).collect();
+        if !own.is_empty() {
+            let mut stmt = db.prepare_cached(table)?;
+            let mut rows = stmt.query([own.join(" OR ")])?;
             while let Some(row) = rows.next()? {
                 found(row.get(0)?);
             }
@@ -220,7 +238,8 @@ impl Vocabulary {
     /// The words with the stem of this one that do not start with it.
     pub(super) fn forms(&self, word: &str, out: &mut BTreeSet<String>) {
         let stem_of = stem(word);
-        if stem_of.len() < 3 {
+        // `fly` and `flying` share two letters. Two letters that are a word have no other form.
+        if stem_of.len() < 2 || stem_of.len() == 2 && stem_of == word {
             return;
         }
         let mut add = |known: &str| {
@@ -258,17 +277,10 @@ impl Vocabulary {
             }
             Ok(())
         };
-        if q.chars().nth(2).is_none() {
-            read(TERMS, letters_key(q), Rank::typed(7))?;
-        } else {
-            read(
-                LITERALS,
-                format!("\"{}\"", literal(q).replace('"', "\"\"")),
-                Rank::typed(7),
-            )?;
-        }
-        // A single word and its prefixes were already found as literals.
-        let single = words(q).next() == Some(q);
+        let (table, query) = anywhere(q);
+        read(table, query, Rank::typed(7))?;
+        // A single word and its prefixes were already found as literals, but not a part of a number.
+        let single = words(q).next() == Some(q) && !q.contains(|c: char| c.is_ascii_digit());
         let mut exact = Vec::new();
         let mut prefix = Vec::new();
         let mut fuzzy = Vec::new();

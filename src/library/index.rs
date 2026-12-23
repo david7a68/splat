@@ -10,7 +10,6 @@ use crate::state_context::StateContext;
 use splat::content::creature_filter::{Choices, Facet, Facets, FactIndex, Filter};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
-use std::time::Duration;
 use uuid::Uuid;
 
 /// A list: its scope and its section.
@@ -58,10 +57,11 @@ pub struct PackageCount {
 pub struct LibraryIndex {
     shelf: Shelf,
     bodies: Arc<crate::body_search::Bodies>,
-    facets: Vec<Option<Facets>>,
+    // A save while a search runs copies the index, so the large lists share what did not change.
+    facets: imbl::Vector<Option<Facets>>,
     sections: Vec<Section>,
     origins: Vec<Origin>,
-    keys: Vec<Vec<(String, u64)>>,
+    keys: imbl::Vector<Vec<(String, u64)>>,
     order: Vec<u32>,
     /// Where each note stands in `order`. Each list has this order, so a search finds a note in
     /// a list and reads no other row.
@@ -161,6 +161,9 @@ type Question = (Revision, Place, String, Filter);
 pub struct Search {
     waits: Option<(Arc<Question>, mpsc::Receiver<Option<Found>>)>,
     one_at_a_time: Arc<Mutex<()>>,
+    /// Test only: each search runs beside the frame, and its answer waits.
+    #[cfg(any(test, feature = "test-support"))]
+    pub held: bool,
 }
 
 impl Search {
@@ -168,15 +171,18 @@ impl Search {
         self.waits.is_some()
     }
 
-    /// Wait for the rows, but no longer than this.
-    pub fn wait(&mut self, limit: Duration) {
-        if let Some((_, answer)) = &mut self.waits
-            && let Ok(found) = answer.recv_timeout(limit)
-        {
-            let (send, ready) = mpsc::channel();
-            let _ = send.send(found);
-            *answer = ready;
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn wait(&mut self) {
+        if let Some((_, answer)) = self.waits.as_mut().filter(|_| !self.held) {
+            crate::state_context::wait_for_answer(answer);
         }
+    }
+
+    fn held(&self) -> bool {
+        #[cfg(any(test, feature = "test-support"))]
+        return self.held;
+        #[cfg(not(any(test, feature = "test-support")))]
+        false
     }
 
     /// The rows for a search. None while the old rows stay (`keep`) until the new ones are there.
@@ -190,7 +196,9 @@ impl Search {
         filter: &Filter,
         keep: bool,
     ) -> Option<Found> {
-        let many = index.order.len() > crate::body_search::INLINE_LIMIT || index.bodies.has_edits();
+        let many = index.order.len() > crate::body_search::INLINE_LIMIT
+            || index.bodies.has_edits()
+            || self.held();
         let Some(ctx) = ctx.filter(|_| many && !query.is_empty()) else {
             self.waits = None;
             return Some(index.find(place, query, filter));
@@ -199,12 +207,13 @@ impl Search {
         if let Some((question, answer)) = &self.waits
             && **question == asked
         {
-            match answer.try_recv() {
-                Err(mpsc::TryRecvError::Empty) => {}
-                answer => {
-                    self.waits = None;
-                    return answer.ok().flatten();
-                }
+            let answer = match self.held() {
+                true => Err(mpsc::TryRecvError::Empty),
+                false => answer.try_recv(),
+            };
+            if !matches!(answer, Err(mpsc::TryRecvError::Empty)) {
+                self.waits = None;
+                return answer.ok().flatten();
             }
         } else {
             let question = Arc::new(asked);
@@ -226,7 +235,7 @@ impl Search {
 impl LibraryIndex {
     pub(super) fn new(loaded: &Loaded) -> Self {
         let notes = &loaded.notes;
-        let facets: Vec<_> = notes
+        let facets: imbl::Vector<_> = notes
             .iter()
             .map(|note| note.entry.as_ref().and_then(Facets::of))
             .collect();
@@ -266,10 +275,10 @@ impl LibraryIndex {
     pub(super) fn follow(&mut self, loaded: &Loaded, at: usize, moved: bool) {
         let note = &loaded.notes[at];
         if at == self.facets.len() {
-            self.facets.push(None);
+            self.facets.push_back(None);
             self.sections.push(Section::All);
             self.origins.push(Origin::Book);
-            self.keys.push(Vec::new());
+            self.keys.push_back(Vec::new());
             self.order.push(number(at));
         }
         let facets = note.entry.as_ref().and_then(Facets::of);
@@ -301,9 +310,9 @@ impl LibraryIndex {
     }
 
     fn list(&mut self, loaded: &Loaded) {
-        let keys = &self.keys;
+        let keys: Vec<_> = self.keys.iter().collect();
         self.order
-            .sort_by(|&a, &b| (&keys[a as usize], a).cmp(&(&keys[b as usize], b)));
+            .sort_by(|&a, &b| (keys[a as usize], a).cmp(&(keys[b as usize], b)));
         self.rows.resize(self.order.len(), 0);
         for (row, &at) in self.order.iter().enumerate() {
             self.rows[at as usize] = number(row);
@@ -463,18 +472,21 @@ impl LibraryIndex {
             false => self.shelf.search(asked, &()),
         });
         let everything = self.place((scope, Section::All));
-        let every = || {
+        // Words find the notes of each source. Facts alone read the shortest list, which can be
+        // the notes of one source.
+        let candidates_in = |list: &[u32]| -> Vec<u32> {
+            if let Some(answer) = &answer {
+                return answer.typed.iter().chain(&answer.close).collect();
+            }
             let lists = [
-                Some(Postings::one(&everything)),
+                Some(Postings::one(list)),
                 self.shelf.facts.filter_candidates(filter),
                 self.shelf.facts.term_candidates(&facts),
             ];
-            Postings::narrowest(lists, |_| None).expect("the list is a source")
+            let shortest = Postings::narrowest(lists, |_| None);
+            shortest.expect("the list is a source").into_owned()
         };
-        let candidates: Vec<u32> = match &answer {
-            Some(answer) => answer.typed.iter().chain(&answer.close).collect(),
-            None => every().into_owned(),
-        };
+        let candidates = candidates_in(&everything);
         let mut found: Vec<(Rank, Origin, u32, u32)> = Vec::new();
         for &candidate in &candidates {
             let at = candidate as usize;
@@ -491,18 +503,16 @@ impl LibraryIndex {
             });
         }
         found.sort_unstable();
-        let count = |list: &[u32]| {
+        let count = |list: &[u32], candidates: &[u32]| {
             let others = candidates.iter().map(|&at| at as usize);
             let others = others.filter(|&at| accepts(list, at).is_some());
             others.count() - found.len()
         };
         let hidden = (words || by_name).then(|| {
-            let kinds = count(&everything);
+            let kinds = count(&everything, &candidates);
             if found.is_empty() && kinds == 0 && scope != Scope::All {
-                (
-                    HiddenBy::Sources,
-                    count(&self.place((Scope::All, Section::All))),
-                )
+                let all = self.place((Scope::All, Section::All));
+                (HiddenBy::Sources, count(&all, &candidates_in(&all)))
             } else {
                 (HiddenBy::Kind, kinds)
             }

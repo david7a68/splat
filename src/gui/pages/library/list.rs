@@ -449,6 +449,9 @@ pub(super) fn entries_column(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    if root.app.library.take_entered() {
+        find_after_open(root, window);
+    }
     let gutters = kit::ListDetail::LIST_GUTTER * if compact { 1.0 } else { 2.0 };
     let columns = Columns::new(&root.app.library, gutters, width, window);
     let count = root.app.library.found().map_or(0, |found| found.len());
@@ -611,6 +614,12 @@ impl kit::RowIds for EntryIds {
     }
 }
 
+/// After a press from the search field, Ctrl+F there finds in the entry that opened.
+fn find_after_open(root: &mut SplatRoot, window: &Window) {
+    let pressed = !root.app.library.dirty() && !root.pages.library.keys.focused(window);
+    root.pages.library.find_after_open = pressed.then(|| super::reading(root)).flatten();
+}
+
 /// The list shows a row for the DM (`reveal`): that row is active then.
 fn entry_keys(root: &mut SplatRoot, count: usize, reveal: Option<&Reveal>) -> kit::Keys<SplatRoot> {
     let library = &root.app.library;
@@ -623,27 +632,26 @@ fn entry_keys(root: &mut SplatRoot, count: usize, reveal: Option<&Reveal>) -> ki
     }
     let lead = library.leading_row().filter(|row| *row < count);
     let open = library.selected_row();
+    let shown = library.rows();
     let keys = kit::Keys::new(
         count,
         10,
         |root: &mut SplatRoot| &mut root.pages.library.keys,
-        |root: &mut SplatRoot, row, window, cx| {
+        move |root: &mut SplatRoot, row, window, cx| {
             let library = &mut root.app.library;
-            let mut row = row;
-            if library.searching_bodies() && library.leading_row() == Some(row) {
-                library.end_search();
-                row = 0;
-            }
-            let Some(at) = library.found().and_then(|found| found.note(row)) else {
+            // The row that the DM saw, also when another answer came after it.
+            let pressed = shown.as_ref().and_then(|rows| rows.id(row));
+            let note = pressed.and_then(|id| library.rows()?.note_of(&id));
+            let Some(at) = note else {
                 return false;
             };
             let taken = library.press(at);
-            let pressed = !library.dirty() && !root.pages.library.keys.focused(window);
-            root.pages.library.find_after_open = pressed.then(|| super::reading(root)).flatten();
+            find_after_open(root, window);
             cx.notify();
             taken
         },
     )
+    .keeps_enter(|root: &mut SplatRoot| root.app.library.keep_enter())
     .start_at(open.and_then(|row| library.rows()?.id(row)))
     .rows(
         |root: &mut SplatRoot| Rc::new(EntryIds(root.app.library.rows())),

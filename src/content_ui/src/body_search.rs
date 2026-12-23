@@ -442,7 +442,7 @@ mod tests {
     #[test]
     fn indexed_prose_ranks_like_text_and_keeps_storage_out() {
         let note = entry(
-            "# Reader\n\nA **silver** ink cloud! [Grapple](invisible). O’Brien. Côté. %% splat slot=actor_wolf_1 %%\n\n`%% visible %%`\n\n<!-- splat:yaml path=test -->\n\n```yaml\nsecret: hidden\n```\n\nAfterword.\n\n## Splat data\n\nPrivate.",
+            "# Reader\n\nA **silver** ink cloud, 15 DC 150! [Grapple](invisible). O’Brien. Côté. %% splat slot=actor_wolf_1 %%\n\n`%% visible %%`\n\n<!-- splat:yaml path=test -->\n\n```yaml\nsecret: hidden\n```\n\nAfterword.\n\n## Splat data\n\nPrivate.",
         );
         let dir = tempfile::tempdir().unwrap();
         let mut bodies = Bodies::new(std::iter::once((3, Some(dir.path()), &note)));
@@ -454,7 +454,7 @@ mod tests {
         let _ = bodies.search(&Typed::new(""));
         assert!(cache.lock().unwrap().is_none(), "no query needs a store");
         let text = prose(&note).to_lowercase();
-        let shown = "ink cloud,grpaple,graple,cloud of ink,clo si,o’brien,côté,!,cl,afterword,visible,grxppxe,\",or,-";
+        let shown = "ink cloud,grpaple,graple,cloud of ink,clo si,o’brien,côté,!,cl,afterword,visible,grxppxe,\",or,-,dc 15,dc 150,15,5,50";
         let hidden = "hidden,secret,private,invisible,actor_wolf_1";
         for q in shown.split(',').chain(hidden.split(',')) {
             let typed = Typed::new(q);
@@ -471,5 +471,50 @@ mod tests {
         assert!(bodies.search(&Typed::new("violet")).contains_key(&3));
         assert!(bodies.search(&Typed::new("ink")).is_empty());
         assert_eq!(writes(), before);
+    }
+
+    #[test]
+    fn a_save_keeps_what_the_words_and_numbers_of_a_note_find() {
+        let dir = tempfile::tempdir().unwrap();
+        let notes = [
+            "Climb it with `DC 15`, or wait.",
+            "DC 15… or 5.",
+            "Area 1.2",
+            "DC 150 for 1,500 gp",
+            "2d6+1 damage, +15 to hit, 15/day",
+            "From the SRD 5.2.1.",
+        ];
+        let notes = notes.map(|text| {
+            let mut note = entry(text);
+            note.kind = "world".into();
+            note
+        });
+        let rows = notes.iter().enumerate();
+        let mut bodies = Bodies::new(rows.map(|(at, note)| (at, Some(dir.path()), note)));
+        for saved in [false, true] {
+            for (at, note) in notes.iter().enumerate().filter(|_| saved) {
+                bodies.change(at, Some(note));
+            }
+            for (words, expected) in [
+                ("dc 15", &[0, 1][..]),
+                ("dc 1", &[]),
+                ("15", &[0, 1, 4]),
+                ("+15", &[4]),
+                ("+1", &[4]),
+                ("1", &[4]),
+                ("2", &[4]),
+                ("1.2", &[2]),
+                ("5", &[1]),
+                ("5.2.1", &[5]),
+                ("5.2", &[]),
+                ("150", &[3]),
+                ("1,500 gp", &[3]),
+                ("500", &[]),
+            ] {
+                let found = bodies.holding(&[Form::Text(words.into())]);
+                let found: Vec<_> = found.iter().collect();
+                assert_eq!(found, expected, "{words}, saved: {saved}");
+            }
+        }
     }
 }

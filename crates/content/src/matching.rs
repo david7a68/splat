@@ -164,7 +164,7 @@ impl Typed {
         if name.is_some_and(|rank| !rank.typo) {
             return name;
         }
-        if !self.phrase.is_empty() && text.contains(&self.phrase) {
+        if !self.phrase.is_empty() && shelf::has_words(text, &self.phrase) {
             return Some(Rank::typed(from));
         }
         match self.in_text(text) {

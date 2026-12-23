@@ -133,11 +133,28 @@ impl Library {
         self.search.busy()
     }
 
-    /// Enter asks for the best match of the words as typed, so it does not take a row of the words
-    /// before them.
-    pub fn end_search(&mut self) {
-        self.search.wait(std::time::Duration::from_secs(1));
-        self.find_rows();
+    /// The rows that show can be those of the words before.
+    pub(super) fn rows_wait(&self) -> bool {
+        let shown = self.found.as_ref().map(|(asked, _)| asked);
+        self.view.searching() && (self.search.busy() || shown != Some(&self.query()))
+    }
+
+    /// Enter before the DM chose a row asks for the best match of the words as typed. While their
+    /// rows are not there, it waits for them. Other words end it.
+    pub fn keep_enter(&mut self) -> bool {
+        let waits = self.rows_wait();
+        self.enter = waits.then(|| self.query());
+        waits
+    }
+
+    /// The rows came, and Enter opened the one it is for.
+    pub fn take_entered(&mut self) -> bool {
+        std::mem::take(&mut self.entered)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn hold_search(&mut self, held: bool) {
+        self.search.held = held;
     }
 
     pub fn query(&self) -> Query {
@@ -177,6 +194,7 @@ impl Library {
         if old.is_some() && !asked && matches!(self.reveal, Some(Reveal::Place(_))) {
             self.reveal = None;
         }
+        self.enter.take_if(|asked| *asked != query);
         let index = loaded.index();
         let keep = old.is_some_and(|(_, found)| found.of(index));
         if !(asked && keep) || self.search.busy() {
@@ -191,6 +209,13 @@ impl Library {
                 }
                 let found = index.sorted(loaded, found, *sort);
                 self.found = Some((query, Arc::new(found)));
+            }
+        }
+        if !self.search.busy() && self.enter.take().is_some() {
+            let row = self.leading_row().unwrap_or(0);
+            if let Some(at) = self.found().and_then(|found| found.note(row)) {
+                self.entered = self.press(at);
+                return;
             }
         }
         let linked = self.opened_by == OpenedBy::Link
