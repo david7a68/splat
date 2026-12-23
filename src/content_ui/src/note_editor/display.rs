@@ -547,9 +547,11 @@ impl NoteModel {
         let parts = segments_with(&words, self.managed);
         let own = &parts[owner(&parts, start)];
         let item = own.kind == BlockKind::Item || own.style_start < own.text.start;
-        let inside = (item && !line.starts_with([' ', '\t']))
-            || (own.kind == BlockKind::Table && !line.starts_with('|'))
-            || words[own.text.clone()].trim_start().starts_with('>');
+        let first = line.trim_start_matches([' ', '\t']);
+        let quote = words[own.text.clone()].trim_start().starts_with('>');
+        let inside = (item && first == line)
+            || (own.kind == BlockKind::Table && !first.starts_with('|'))
+            || (quote && !first.starts_with('>'));
         if !inside || own.text.start >= start {
             return None;
         }

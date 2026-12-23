@@ -179,7 +179,7 @@ fn hidden(words: &str) -> Vec<String> {
     out
 }
 
-pub(super) fn applied(words: &str, edit: &Edit) -> String {
+fn applied(words: &str, edit: &Edit) -> String {
     let mut after = words.to_owned();
     after.replace_range(edit.range.clone(), &edit.text);
     after
@@ -356,7 +356,8 @@ fn declared(words: &str, proposal: &Proposal) -> Option<bool> {
         }
         HeadingGone => {
             for shown in &mut before {
-                if edit.range.contains(&shown.at) && !shown.mark() {
+                let heading = matches!(shown.kind, Some(TagEnd::Heading(_)));
+                if heading && edit.range.contains(&shown.at) {
                     shown.kind = None;
                 }
             }

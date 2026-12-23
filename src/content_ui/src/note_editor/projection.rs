@@ -557,6 +557,14 @@ fn keep_outside(ranges: &mut Vec<Range<usize>>, mut protected: Vec<Range<usize>>
     });
 }
 
+/// The column after the start of a line. A tab goes to the next column of four.
+fn column(line: &str) -> usize {
+    line.chars().fold(
+        0,
+        |at, ch| if ch == '\t' { (at / 4 + 1) * 4 } else { at + 1 },
+    )
+}
+
 #[derive(Default)]
 pub(super) struct Marks {
     pub pairs: Vec<Pair>,
@@ -571,7 +579,8 @@ impl Marks {
         let mut marks = Self::default();
         let mut comments = comments::Marks::of(words);
         let mut inlines: Vec<Pair> = Vec::new();
-        let (mut items, mut broke) = (0_usize, false);
+        // The items and quotes around: for an item, where its words start after the quote marks.
+        let (mut around, mut broke) = (Vec::<Option<usize>>::new(), false);
         // The end of the quote marks on each line, by the start of the line.
         let mut quoted: HashMap<usize, usize> = HashMap::new();
         let mut texts = Vec::new();
@@ -647,7 +656,7 @@ impl Marks {
                 &mut broke,
                 matches!(event, Event::SoftBreak | Event::HardBreak),
             );
-            if items > 0 && (block || after_break) {
+            if around.iter().any(Option::is_some) && (block || after_break) {
                 let line = line_start(words, range.start);
                 let before = &words[line..range.start];
                 // The parser starts an escaped letter after its escape.
@@ -660,8 +669,24 @@ impl Marks {
                 }
             }
             match event {
-                Event::Start(Tag::Item) => items += 1,
-                Event::End(TagEnd::Item) => items = items.saturating_sub(1),
+                Event::Start(Tag::Item) => {
+                    let own = raw.trim_start_matches([' ', '\t', '\n', '>']);
+                    let start = range.end - own.len();
+                    let line = line_start(words, start);
+                    let from = quoted.get(&line).map_or(line, |&to| to.min(start));
+                    let mark = own.find([' ', '\t', '\n']).unwrap_or(own.len());
+                    let rest = own[mark..].trim_start_matches([' ', '\t']);
+                    let column = |at: usize| column(&words[line..at]);
+                    let mark = column(start + mark);
+                    let gap = column(range.end - rest.len()) - mark;
+                    let gap = if gap > 4 || rest.is_empty() || rest.starts_with('\n') {
+                        1
+                    } else {
+                        gap
+                    };
+                    around.push(Some(mark + gap - column(from)));
+                }
+                Event::End(TagEnd::Item | TagEnd::BlockQuote(_)) => _ = around.pop(),
                 Event::Start(Tag::Heading { .. }) => {
                     let lead = raw.len() - raw.trim_start_matches('#').len();
                     let rest = raw[lead..].trim_start_matches([' ', '\t']);
@@ -672,8 +697,8 @@ impl Marks {
                 // A quote has one `>` on each of its lines, after those of the quotes around it.
                 Event::Start(Tag::BlockQuote(_)) => {
                     let mut line = line_start(words, range.start);
-                    let column =
-                        range.start - quoted.get(&line).map_or(line, |&to| to.min(range.start));
+                    let indent = around.last().copied().flatten().unwrap_or(0);
+                    around.push(None);
                     for text in words[line..range.end].split_inclusive('\n') {
                         let end = line + text.len();
                         let from = match quoted.get(&line) {
@@ -682,8 +707,10 @@ impl Marks {
                             _ => line.max(range.start),
                         };
                         let rest = words[from..end].trim_start_matches([' ', '\t']);
-                        // After more blanks than the first line has and three, it is a letter.
-                        if end - from - rest.len() <= column + 3
+                        let blanks =
+                            column(&words[line..end - rest.len()]) - column(&words[line..from]);
+                        // After more blanks than the item around it has and three, it is a letter.
+                        if blanks <= indent + 3
                             && let Some(rest) = rest.strip_prefix('>')
                         {
                             let rest = rest.strip_prefix([' ', '\t']).unwrap_or(rest);
@@ -795,6 +822,15 @@ mod tests {
             ("[ford](gate.md) at", "ford", "渡", "[渡](gate.md) at"),
             ("**Mara** left", "Mara", "", " left"),
             ("> one\n> two", "\n", "", "> onetwo"),
+            // Three blanks more than the item around it, and a `>` is a letter.
+            ("  > `5\n    >= 1`", "\n", "", "  > `5    >= 1`"),
+            (
+                "- a\n\n   > `5\n      >= 1`",
+                "5\n",
+                "5",
+                "- a\n\n   > `5      >= 1`",
+            ),
+            ("- a\n\n   > `5\n     > 1`", "5\n", "5", "- a\n\n   > `51`"),
             ("one\n## **two**", "\n", " ", "one **two**"),
             ("> a\n> ## %%no%%[b](c)", "\n", " ", "> a %%no%%[b](c)"),
             ("> one\n> two", "one\n", "start\n", "> start\n> two"),
