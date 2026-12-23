@@ -312,8 +312,11 @@ aligned. Session notes and transcripts follow the width the DM chooses.
 read-only and unsupported states where the DM looks. Use words or icons as well
 as colour. Explain why a control is unavailable.
 
-**7. Let the DM rule.** At 0 HP, show the value and leave the participant in
-the turn order. The DM decides who is absent and what a condition changes.
+**7. Let the DM rule.** At 0 HP, show the value. A monster leaves the turn order
+in the same step, because the DM goes to the next creature that can act. One
+press gives its turns back, and a campaign can turn the rule off. A creature on
+the party's side keeps its turns. The DM decides who is absent and what a
+condition changes.
 
 ## 6. Design direction constraints
 

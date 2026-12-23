@@ -2471,8 +2471,16 @@ is armed the column says `HIT` and gives the chance to hit.
   beside HP and lets the rows shrink to 28 px (32 px from 760 px wide). Else the states go below the name.
 - The name takes at most 432 px. Keep a copy number or a tag when a name is cut, and give the whole name on
   hover.
+- `State::listed` gives the rows in the order on screen, and the keyboard goes through the same list: in Setup
+  the order of the file, then the order of the turns.
+- A row that takes no turns is dimmed and goes to the end of the list: an absent row, and a monster at 0 HP
+  (`State::sits_out`). It keeps its place in the order, so its turns come back there. A creature of the party
+  at 0 HP keeps its place and its colours, and its row counts the death saves (`2 failed 1 saved`, each with its
+  mark; a narrow row keeps the marks and the numbers).
 - A star, a blue fill and a bar at the edge mark the current turn, and a chevron the next one. The selection has
   its own mark and fill. The row that the keyboard is on has a ring when it is not the selected row.
+- `State::turn_after` says who is next, for the chevron, for `Next: …` and for `Next turn`. A creature that
+  waits to move to a lower total can be next again. That is a new turn: targets, shares and Amount clear.
 - Show current and maximum HP above a thin bar, with temporary HP as a shield, its own number and its own part
   of the bar. HP is bold on the current row and when it is damaged. The card uses the same display
   (`roster::life`).
@@ -2503,10 +2511,14 @@ sync state. The hover and the accessible name hold every word. Each part has its
 A press on a part acts on its own row and changes no target and no amount. One that opens Conditions or Correct
 selects its row. A roll's result goes under the states when the row is 52 px or taller, else beside them.
 
-**Row menu.** The button, a right-click and Shift+F10 open one menu. It starts with what the armed action, a
-question, a reroll, a defence, a due save, a number not applied or a counter offers for this row, each under a
-heading. Then
-`Conditions`, `Correct`, `Tag`, concentration, `Mark absent` or `Mark present`, and `Read <condition>`.
+**Row menu.** The button, a right-click and Shift+F10 open one menu. The key first brings the row into view. The
+menu starts with what the armed action, a question, a reroll, a defence, a due save, a number not applied or a
+counter offers for this row, each under a heading. Then `Conditions`, `Correct`, `Tag`, concentration, the row's
+turns and `Read <condition>`.
+
+- **The row's turns** (`Run::turns_action`, Alt+A). `Mark absent` or `Mark present`. For a monster at 0 HP,
+  `Keep its turns` or `Skip its turns`. The campaign's rule makes the first choice when the monster dies, in the
+  same step as the damage. When the row that has the turn becomes absent, the turn goes on in the same step.
 
 **Setup.** Each row has the name, `Roll` for an NPC, the initiative field, the two arrows for a tie, the place,
 `Here` and the menu on one line. The second line gives the tag, side, HP, AC, PP and states, and `Shared roll`
@@ -2532,8 +2544,10 @@ when several present rows have one roll. Keep every slot when it is empty, so no
 
 The fight's header has the turn, the round and `Next turn` on one line, then `Pause fight`, `End fight…`,
 `Add to fight` and the party sync button, then the notices with Undo and Redo at their right. Cut a long name
-before any control. `Next turn` shows its `Ctrl+Enter` only from 560 px and never beside Lookup. When nobody is
-present, `Next turn` is blocked and the heading says what to do.
+before any control. `Next turn` shows its `Ctrl+Enter` only from 560 px and never beside Lookup. When no row can
+take a turn, `Next turn` is blocked, and the reason with what to do (`State::no_turns`) stands in the place of
+`Next: …`, here and on the run strip (`Run::next_words`). The heading keeps the name of a creature that died on
+its own turn. With no current turn it shows the reason itself.
 
 The notice line shows, in this order: `Recording silence`, the first sync conflict or error with a link that
 opens it, the turn's reminders and who is next. A signed-out party shows its state with `Connect D&D Beyond`.
@@ -2606,7 +2620,7 @@ Amount takes no letter.
   empty field or Escape leaves it.
 - In Conditions, the arrows move in the grid and letters go to the condition that starts with them. Space changes
   the condition. Enter changes it and gives the keyboard back to Amount.
-- `C`, `E`, Alt+C (concentration), Alt+A (absent) and Alt+S (`Cast`) act on the keyboard's row.
+- `C`, `E`, Alt+C (concentration), Alt+A (the row's turns) and Alt+S (`Cast`) act on the keyboard's row.
 - In Correct each value has the shared stepper. The maximum is locked while the sheet's sync is on. `Heal` shows
   only in Setup.
 - The live total opens in place from the initiative number, or in Correct. One draft belongs to both. A wrong
@@ -2645,6 +2659,9 @@ and its reason.
 | `recharge 6`, `recharge 5–6` | A recharge on a d6 |
 | `at 20` | A reminder when the turn passes that count |
 | `, start of turn`, `, end of Mara’s turn` | The turn that moves the rounds, uses or recharge. With no time it covers one turn |
+
+The round keeps the count that it reached (`State::count`). It only falls in a round, so each count is said one
+time, whatever the DM does to the totals. A count above the first creature is said with the first turn.
 
 An official condition's name with a time is that condition with a count. One state machine moves an effect:
 `effect::Time` holds its states and `Effect::step` is its one move function. A stat block gives its own counters
@@ -3593,7 +3610,7 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 ### Run tile
 
 - **Fight** gives one line for each side with its count and HP states (`Party 4 · 1 bloodied`), the turn
-  reminders, and who is at 0 HP or bloodied. The strip above the page gives the round and turn. Enter or a press
+  reminders, and who of those that take turns is at 0 HP or bloodied. The strip above the page gives the round and turn. Enter or a press
   opens the Run page. Without a fight, offer `Open Encounters`.
 
 ### Quick-action tile and Due tile
