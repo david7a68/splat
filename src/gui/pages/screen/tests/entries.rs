@@ -369,7 +369,14 @@ fn links_in_a_pin_open_in_lookup_and_ctrl_pins_them() {
 /// The tile says who a person is before the words of the note. Lookup changes the note.
 #[test]
 fn a_pinned_person_says_who_they_are() {
-    let mut shell = world("screen-entries-people", SIZES[1]);
+    // At the smallest window the first words of the note, or the way to write them, still show.
+    for (size, name) in [((960., 640.), "960x640"), (SIZES[1], "1920x1080")] {
+        pinned_people(size, name);
+    }
+}
+
+fn pinned_people(size: (f32, f32), name: &str) {
+    let mut shell = world("screen-entries-people", size);
     shell.flat_note("Locations/North Gate.md", "splat_type: location", "");
     let facts = "splat_type: npc\nsplat_occupation: toll keeper\nsplat_status: alive\n\
                  splat_in: '[[North Gate]]'";
@@ -387,13 +394,15 @@ fn a_pinned_person_says_who_they_are() {
         assert!(at(words) < at("Counts every cart."), "{words}: {shown}");
     }
     assert!(!shown.contains("File and source"), "{shown}");
-    shell.capture("screen-entries-people__01-facts__1920x1080");
+    shell.expect_tile_text("pins", "Counts every cart.", "the first words show");
+    shell.capture(&format!("screen-entries-people__01-facts__{name}"));
     shell.press("1 enter");
     shell.expect_entry("Ives", "Enter opens the note where it can change");
     shell.click("tab Mira");
     shell.expect_tile_text("pins", "Nothing written yet.", "a blank note says so");
     shell.expect_tile_text("pins", "NPC", "and what it is");
-    shell.capture("screen-entries-people__02-blank__1920x1080");
+    shell.expect_unclipped("Write here");
+    shell.capture(&format!("screen-entries-people__02-blank__{name}"));
     shell.click("Write here");
     shell.expect_entry("Mira", "the note opens");
     shell.type_text("Sells rope.");

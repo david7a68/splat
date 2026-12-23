@@ -245,8 +245,11 @@ pub(crate) fn plain(
     let kind = kit::secondary_text(super::type_words(item)).pr(theme::XS);
     let mut line = vec![read_fact(None, kind)];
     if item.entry.kind == "world" {
-        let rows = reader.value_rows(item, index).into_iter();
-        for row in rows.filter(|row| PLAIN.contains(&row.key) && row.value != ValueShown::NotSet) {
+        let rows = reader.value_rows_of(item, index, |key| PLAIN.contains(&key));
+        for row in rows {
+            if row.value == ValueShown::NotSet {
+                continue;
+            }
             let shown = shown(&ids, true, item, row.key, row.value, index, &mut open);
             line.push(read_fact(None, div().min_w_0().pr(theme::XS).child(shown)));
         }

@@ -2082,6 +2082,16 @@ impl Reader {
     }
 
     pub fn value_rows(&self, item: &Item, index: &ContentIndex) -> Vec<ValueRow> {
+        self.value_rows_of(item, index, |_| true)
+    }
+
+    /// The rows of the wanted keys. The links of the others are not resolved.
+    pub fn value_rows_of(
+        &self,
+        item: &Item,
+        index: &ContentIndex,
+        wanted: impl Fn(&str) -> bool,
+    ) -> Vec<ValueRow> {
         let entry = &item.entry;
         let definition = world_type(entry).definition();
         let editable = edit::editable(item, index);
@@ -2097,7 +2107,7 @@ impl Reader {
             .chain(fields)
             .filter(|key| !FIRST_VALUES.contains(key));
         let rows = FIRST_VALUES.iter().copied().chain(others);
-        let rows = rows.filter_map(|key| {
+        let rows = rows.filter(|key| wanted(key)).filter_map(|key| {
             let field = InlineField::of_key(key);
             let blocked = details::unread(entry, key);
             let value = match field {

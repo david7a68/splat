@@ -555,7 +555,13 @@ impl WorldPage {
             self.reader.show_passage(Some(id), target);
             self.press_note(id);
         } else {
+            let named = target.is_none() && !self.at.search.trim().is_empty();
             self.open_passage(id, target);
+            if named {
+                // The name matches, so the note opens without the mark of an earlier search.
+                self.visits.restore(self.campaign, id, None);
+                self.at.passage = None;
+            }
         }
     }
 

@@ -139,7 +139,7 @@ impl NoteHandle {
         self.0.update(cx, |state, _| state.reveal = Some(to));
     }
 
-    /// A passage that a search found keeps its mark until the text changes or another one shows.
+    /// A passage that a search found keeps its mark until the text changes or another search ends it.
     pub(crate) fn show_match(&self, bytes: Range<usize>, window: &mut Window, cx: &mut App) {
         self.show_passage(bytes.clone(), window, cx);
         self.0.update(cx, |state, _| {

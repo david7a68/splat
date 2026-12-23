@@ -1113,7 +1113,14 @@ pub(crate) fn lookup_header(
         .into_iter()
         .collect();
     if changes && !root.app.lookup.reader.edits_values() {
-        let edit = on_note(cx, host, id, |reader, _| reader.edit_values());
+        // The controls stand at the top of the note, which can be far above the view.
+        let edit = act(cx, move |root, _, _, window, cx| {
+            let reader = host.reader(root);
+            if reader.showing() == Some(id) {
+                reader.edit_values();
+                kit::pane_step::request((type_menu_id(host), 0u32).into(), window, cx);
+            }
+        });
         first.push(kit::MenuItem::new("Edit fields").on_click(edit));
     }
     let menu = super::files::title_menu(root, host, item, campaign, first, &more, cx);
@@ -1459,6 +1466,13 @@ fn properties(host: Host, item: &Item) -> Option<gpui::Div> {
     Some(column.child(section))
 }
 
+fn type_menu_id(host: Host) -> &'static str {
+    match host {
+        Host::World => "world-make-type",
+        Host::Lookup => "lookup-make-type",
+    }
+}
+
 fn type_menu(
     host: Host,
     item: &Item,
@@ -1466,10 +1480,6 @@ fn type_menu(
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
     let id = item.entry.id;
-    let menu = match host {
-        Host::World => "world-make-type",
-        Host::Lookup => "lookup-make-type",
-    };
     let action = match item.is_world_note() {
         true => kit::world_type::Action::Change("Plain note".into(), "Give this note a type"),
         false => {
@@ -1477,14 +1487,20 @@ fn type_menu(
             kit::world_type::Action::Change(kind, "Change type")
         }
     };
-    kit::world_type::menu_for(menu, action, window, cx, move |root, kind, _, _| {
-        super::footer::protect(root);
-        if host.reader(root).showing() == Some(id)
-            && let Some((_, index)) = super::world(root)
-        {
-            host.reader(root).make_type(&kind);
-            host.settle(root, &index);
-        }
-        kit::Answer::Took
-    })
+    kit::world_type::menu_for(
+        type_menu_id(host),
+        action,
+        window,
+        cx,
+        move |root, kind, _, _| {
+            super::footer::protect(root);
+            if host.reader(root).showing() == Some(id)
+                && let Some((_, index)) = super::world(root)
+            {
+                host.reader(root).make_type(&kind);
+                host.settle(root, &index);
+            }
+            kit::Answer::Took
+        },
+    )
 }

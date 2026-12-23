@@ -372,10 +372,14 @@ impl NoteState {
         self.passage = Some((target(&self.model), bytes, until));
     }
 
+    /// A mark with an end goes with the caret too. The mark of a search has none: it stays while the
+    /// text is the one that was searched.
     pub(super) fn passage(&self, cx: &App) -> Option<Range<usize>> {
         let (kept, bytes, until) = self.passage.as_ref()?;
-        let now = cx.background_executor().now();
-        let shows = until.is_none_or(|until| now < until) && *kept == target(&self.model);
+        let shows = match until {
+            Some(until) => cx.background_executor().now() < *until && *kept == target(&self.model),
+            None => self.model.read(kept).is_some(),
+        };
         shows.then(|| bytes.clone())
     }
 
