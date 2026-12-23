@@ -233,13 +233,7 @@ impl kit::PickerSource<SplatRoot> for ValueChoices {
         self.key != "creature"
     }
 
-    fn preselect(
-        &self,
-        root: &SplatRoot,
-        found: &Option<Matches>,
-        words: &str,
-        _: bool,
-    ) -> Option<usize> {
+    fn preselect(&self, root: &SplatRoot, found: &Option<Matches>, words: &str) -> Option<usize> {
         let Some(found) = found.as_ref().filter(|found| !found.words.is_empty()) else {
             return Some(0);
         };

@@ -463,9 +463,22 @@ impl Ed<'_, '_> {
             mode,
             local: selection.then(|| anchors(self.model.source())),
             subject: String::new(),
-            found: Cell::new((0, 0)),
+            near: Vec::new(),
+            more: Cell::new(false),
         };
         let view = self.cx.new(|_| view);
+        if mode == Mode::Notes {
+            // The page can be in use now, for example while it draws.
+            let (words, view) = (self.model.source().to_owned(), view.clone());
+            let (links, around) = (links.clone(), range.clone());
+            self.cx.defer(move |cx| {
+                let near = links.near((&words[..around.start], &words[around.end..]), cx);
+                view.update(cx, |view, cx| {
+                    view.near = near;
+                    cx.notify();
+                });
+            });
+        }
         let picker = Picker {
             editor: self.cx.weak_entity(),
             focus: self.cx.focus_handle(),
@@ -1074,9 +1087,8 @@ pub(super) fn key(state: &Entity<NoteState>, key: Key, window: &mut Window, cx: 
         return saves;
     };
     let stroke = gpui::Keystroke::parse(stroke).expect("a key");
-    // Enter with rows and none chosen writes no new line into the typed words.
-    let held = |cx: &mut App| !list.words(cx).trim().is_empty() && list.count(cx) > 0;
-    list.key(&stroke, window, cx) || (enter && held(cx))
+    // Enter writes no new line into the typed words, also while the notes are still loading.
+    list.key(&stroke, window, cx) || (enter && !list.words(cx).trim().is_empty())
 }
 
 fn open_picker(state: &Entity<NoteState>, window: &mut Window, cx: &mut App) -> Option<Open> {

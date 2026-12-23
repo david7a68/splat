@@ -136,6 +136,4 @@ pub enum NamePlace {
     Command(&'static WorldDefinition, String),
 }
 
-pub const BEST: usize = 8;
-
 pub type NoteLinks = Rc<crate::gui::links::CampaignLinks>;
