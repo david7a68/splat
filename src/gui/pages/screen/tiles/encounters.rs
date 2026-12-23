@@ -1,7 +1,7 @@
 //! The plan's fights and groups that are still to come.
 use super::super::listed_fight;
 use super::super::tile::{Control, Room, RowAct, RowContent, RowControls, View};
-use crate::encounter_run::{RunGroup, RunTarget, Standing};
+use crate::encounter_run::{Run, RunGroup, RunTarget, Standing};
 use crate::encounters::ListAction;
 use crate::gui::pages::sessions::with_plan;
 use crate::gui::theme::{Density, MIN_TARGET, S, Type, TypeFace as _, XS, colors};
@@ -26,7 +26,9 @@ pub(super) fn view(room: &mut Room) -> View {
         let index = index.as_deref();
         let rows = sessions.plan_rows(shown, book, plan.files(), index);
         let coming = rows.map(|rows| coming(&rows, book, plan, index));
-        (coming, plan.blocked.map(str::to_owned))
+        // A fight that ended goes on by the Timeline.
+        let unsettled = book.conflict().then_some(Run::UNSETTLED);
+        (coming, plan.blocked.or(unsettled).map(str::to_owned))
     });
     let Some((coming, blocked)) = found else {
         return View::empty(NOTHING_LEFT, None);

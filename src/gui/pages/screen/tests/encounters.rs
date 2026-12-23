@@ -271,8 +271,11 @@ fn a_fight_from_the_screen_takes_its_session_in_play() {
         shell.type_in("Session title", "The mill");
         shell.click("DM screen");
         let refuses = |shell: &mut Shell, why: &str| {
+            let waits = play_places(shell);
+            assert!(waits[0].is_none() && waits[1].is_some());
             fight_by(shell, way);
-            assert_eq!(now(shell), (Page::Screen, None), "{way}: {why}");
+            assert_eq!(shell.page(), Page::Screen, "{way}: {why}");
+            assert_eq!(play_places(shell), waits, "{way}: {why}");
             assert!(
                 !shell.read_app(|app| app.encounters.has_run()),
                 "{way}: {why}"
@@ -347,6 +350,19 @@ fn a_fight_from_the_screen_takes_its_session_in_play() {
             assert_eq!(now(&mut shell), (Page::Run, session), "{way} in play");
             shell.expect_absent(started, "play goes on");
         }
+        if at == 0 {
+            // In play there is no offer to resume, and the page still names the session.
+            shell.click("Session");
+            shell.update_and_notify(|root| root.app.sessions.open(newer));
+            fs::rename(&path, &away).unwrap();
+            shell.refresh_sessions();
+            shell.click("DM screen");
+            click_in(&mut shell, TILE, "Open Session");
+            let shown = (shell.page(), shell.selected_session());
+            assert_eq!(shown, (Page::Sessions, session), "in play too");
+            shell.expect_contains("Splat cannot find the note of “Session 1: Ash on the Road”.");
+            shell.capture("screen-fight-plays__05-in-play__1920x1080");
+        }
     }
 
     let mut shell = Shell::sized(NAME, Seed::Groups, SIZES[1].0, SIZES[1].1);
@@ -358,6 +374,50 @@ fn a_fight_from_the_screen_takes_its_session_in_play() {
         shell.expect_absent("Play of “", "no play starts");
         pause(&mut shell);
     }
+}
+
+/// Continue fight asks the Timeline. While the Timeline cannot answer, the fight stays ended and
+/// no play starts.
+#[test]
+fn a_fight_that_stays_ended_starts_no_play() {
+    let mut shell = tonight("screen-fight-ended", SIZES[1]);
+    let session = shell.selected_session();
+    shell.click_through(&["End play", "DM screen"]);
+    let file = shell.read_app(|app| app.timeline.path().unwrap().to_owned());
+    let text = fs::read_to_string(&file).unwrap();
+    shell.update_app(|app| {
+        let id = app.timeline.events()[0].id.clone();
+        let words = "The cult fled.";
+        app.timeline
+            .edit_event(&id, |event| event.notes = words.into());
+    });
+    fs::write(&file, format!("{text}\nA line of another app.\n")).unwrap();
+    for when in ["the press finds the change", "the tile knows it"] {
+        fight_by(&mut shell, "Continue");
+        assert_eq!(shell.page(), Page::Screen, "{when}");
+        assert!(!shell.read_app(|app| app.encounters.has_run()), "{when}");
+        assert_eq!(play_places(&mut shell), [None, None], "{when}");
+        let says = footer_words(&mut shell);
+        assert!(says.contains("Settle it on the Timeline page"), "{says}");
+    }
+    shell.capture("screen-fight-ended__01-timeline__1920x1080");
+    shell.click_through(&["Session", "Resume play"]);
+    assert_eq!(shell.explicit_play(), session, "End play keeps its Undo");
+    shell.click_through(&["End play", "DM screen"]);
+
+    shell.update_app(|app| app.timeline.reload());
+    fight_by(&mut shell, "Continue");
+    assert_eq!((shell.page(), shell.explicit_play()), (Page::Run, session));
+    let state = |shell: &mut Shell| shell.read_run(|run| (run.ended(), run.state().round));
+    assert_eq!(
+        state(&mut shell),
+        (false, 1),
+        "the fight goes on in its round"
+    );
+    shell.click_through(&["End fight…", "id:run-end-confirm"]);
+    assert_eq!(state(&mut shell), (true, 1));
+    shell.click("Undo: end fight");
+    assert_eq!(state(&mut shell), (false, 1), "End has its own Undo");
 }
 
 #[test]

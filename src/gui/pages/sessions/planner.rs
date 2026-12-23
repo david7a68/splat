@@ -776,8 +776,8 @@ fn resume(root: &mut SplatRoot, offer: &Resume, cx: &mut Context<SplatRoot>) {
 
 /// The words of an offer to resume, and the name of its session as it is now.
 fn last_played(root: &mut SplatRoot, offer: &Resume) -> (String, String) {
-    let note = root.app.sessions.gv_note_of(offer.session);
-    let label = note.map_or_else(|| offer.label.clone(), sessions::Note::label);
+    let name = root.app.sessions.gv_name_of(offer.session);
+    let label = name.unwrap_or_else(|| offer.label.clone());
     // The title of the note is its first section.
     let section = offer
         .section
@@ -976,14 +976,12 @@ pub(crate) fn play_bar(
     let playing = on == OnScreen::Playing(id);
     let sessions = &mut root.app.sessions;
     let date = sessions.gv_note_of(id).map(|note| note.date.clone());
-    let label = match sessions.gv_note_of(id) {
-        Some(note) => note.label(),
-        None => {
-            let place = sessions.live_place().or(sessions.resume_offer());
-            let label = place.map_or("Session", |place| &place.label);
-            format!("{label} · Note missing")
-        }
-    };
+    let mut label = sessions
+        .gv_name_of(id)
+        .unwrap_or_else(|| "Session".to_owned());
+    if date.is_none() {
+        label.push_str(" · Note missing");
+    }
     let prep = action("play-prep", "Prep")
         .icon(icons::HISTORY_BACK)
         .on_click(cx.listener(move |root, _, _, cx| {

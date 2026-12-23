@@ -578,6 +578,14 @@ impl Sessions {
         self.notes.get(at)
     }
 
+    /// The name of a session. Splat keeps it for the one in play, or that waits, when its file is
+    /// gone.
+    pub fn gv_name_of(&self, id: Uuid) -> Option<String> {
+        let place = self.place().filter(|place| place.session == id);
+        self.label_of(id)
+            .or_else(|| place.map(|place| place.label.clone()))
+    }
+
     pub fn gv_selected(&self) -> Option<Uuid> {
         self.selected
     }

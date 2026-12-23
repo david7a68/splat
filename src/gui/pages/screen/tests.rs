@@ -24,6 +24,7 @@ use crate::gui::kit::NoteHandle;
 use crate::gui::pages::sessions::tests::{change_note_outside, load_note_from_disk, session_file};
 use crate::gui::theme::{MIN_TARGET, Type, TypeFace, XS};
 use crate::screen::{Kind, View};
+use crate::sessions::page::play::Resume;
 use gpui::{Bounds, Modifiers, Pixels, px};
 use std::fs;
 use std::ops::Range;
@@ -296,6 +297,14 @@ fn words_in(shell: &mut Shell, id: &str) -> String {
 fn painted_in(shell: &mut Shell, title: &str) -> String {
     let tile = tile(shell, title);
     words_in_box(shell, tile)
+}
+
+/// The session in play and the one that waits, also when their files are gone.
+fn play_places(shell: &mut Shell) -> [Option<Resume>; 2] {
+    shell.read_app(|app| {
+        let places = [app.sessions.live_place(), app.sessions.resume_offer()];
+        places.map(|place| place.cloned())
+    })
 }
 
 fn footer_words(shell: &mut Shell) -> String {

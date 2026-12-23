@@ -3204,10 +3204,11 @@ one session that every tile reads:
   section where play ended.
 - **Open note**, **Open Session** and the plan go to the session in the bar, in place of what the Session page
   showed. A form with words stays a draft. While another note waits for a choice, **Open note** says so and stays.
+  The page of a session whose file is gone names the session and says so.
 - The Fights tile, the bar, `⋯` and **Start fight** in Lookup start a fight by one act (`screen::start_fight`). Before
   play it takes the session of the bar in play, at the section of the bar, and the page of the fight says
-  `Play of “…” started.` Splat reads the folder again at the press. When play or the fight cannot start, nothing
-  changes, and the result says why.
+  `Play of “…” started.` Splat reads the folder again at the press, and **Continue fight** asks the Timeline.
+  When play or the fight cannot start, or the fight stays ended, nothing changes, and the result says why.
 - `Resume fight · <name>` is for one paused fight. `Paused fights (N)` opens the choice in Encounters. Resume runs
   the same checks as the plan and says why it refuses.
 - A file that Splat cannot read shows its fault under the bar, in the place of the grid.

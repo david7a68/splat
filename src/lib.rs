@@ -1283,11 +1283,29 @@ impl Splat {
         open: impl FnOnce(&mut encounters::Encounters, &persistence::Campaign),
     ) -> Result<Option<(Uuid, String)>, String> {
         let play = self.sessions.play_with_fight()?;
-        self.fight_opened(open)
-            .map_err(|why| why.unwrap_or_else(|| "The fight did not start.".to_owned()))?;
+        let opened = self.fight_opened(open).and_then(|()| self.fight_goes_on());
+        opened.map_err(|why| why.unwrap_or_else(|| "The fight did not start.".to_owned()))?;
         // An encounter that waits for the DM opens its editor, not a fight.
         let play = play.filter(|_| self.encounters.go_to_run.is_some());
         Ok(play.map(|play| self.sessions.fight_plays(play)))
+    }
+
+    /// Continue fight takes the end away now, so that play starts only with a fight that goes on.
+    /// A fight that is still ended closes again.
+    fn fight_goes_on(&mut self) -> Result<(), Option<String>> {
+        if !self.encounters.take_continue() {
+            return Ok(());
+        }
+        self.continue_run();
+        let Some(run) = self.encounters.run().filter(|run| run.ended()) else {
+            return Ok(());
+        };
+        let why = run.continue_blocked.map(str::to_owned);
+        self.encounters.go_to_run = None;
+        if let Some(campaign) = self.campaigns.active_campaign() {
+            self.close_shown_run(&campaign);
+        }
+        Err(why)
     }
 
     /// `Err`: the fight did not open, with the reason where there is one.

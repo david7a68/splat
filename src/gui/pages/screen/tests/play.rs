@@ -184,7 +184,7 @@ fn a_paused_fight_resumes_from_the_screen() {
     shell.click("More actions for this session");
     let resume = shell.target_starting("Resume fight · ");
     shell.click(&*resume);
-    assert_eq!(shell.explicit_play(), None, "no fight, no play");
+    assert_eq!(play_places(&mut shell), [None, None], "no fight, no play");
     assert_eq!(
         shell.page(),
         Page::Screen,
