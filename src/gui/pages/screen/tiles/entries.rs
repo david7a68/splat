@@ -273,7 +273,8 @@ pub(super) fn preview(index: &ContentIndex, at: usize, room: &Room) -> AnyElemen
         let facts = facts
             .iter()
             .map(|(label, value)| format!("{label} {value}"));
-        let facts: Vec<_> = facts.collect();
+        let kind = (item.entry.kind == "item").then(|| card.kind.clone());
+        let facts: Vec<_> = kind.into_iter().chain(facts).collect();
         if !facts.is_empty() {
             column = column.child(kit::secondary_text(facts.join(" · ")));
         }

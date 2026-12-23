@@ -238,8 +238,8 @@ fn subtitle(line: &RowLine) -> Div {
     })
 }
 
-/// A name in a table, its fault, and what tells it from another entry of its name. The name gives
-/// way to a folder.
+/// A name in a table, its fault, and what tells it from another entry of its name. Beside a folder
+/// the name keeps at least half of the width.
 fn named(title: Div, mark: Option<impl IntoElement>, line: &RowLine) -> Div {
     let folder = line.folder.as_ref().filter(|_| line.shared);
     let source = line.source.trim_start_matches(" · ");
@@ -252,12 +252,12 @@ fn named(title: Div, mark: Option<impl IntoElement>, line: &RowLine) -> Div {
     let title = title.when(folder.is_none() && beside.is_some(), |title| {
         title.flex_none().max_w(relative(0.7))
     });
-    let folder = folder.map(|folder| {
-        let folder = kit::text::path_line(Type::Small, colors().muted, folder.clone());
-        folder.flex_none().max_w(relative(0.8))
-    });
     let name = kit::h_flex().gap(S).child(title).children(mark);
-    name.children(beside).children(folder)
+    let name = name.children(beside);
+    let Some(folder) = folder else { return name };
+    let folder = kit::text::path_line(Type::Small, colors().muted, folder.clone());
+    let folder = folder.flex_none().max_w(relative(0.5)).pl(S);
+    kit::h_flex().child(name.min_w_0()).child(folder)
 }
 
 /// How the rows of one kind show its facts.
@@ -449,6 +449,9 @@ pub(super) fn entries_column(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    if root.app.library.take_entered() {
+        find_after_open(root, window);
+    }
     let gutters = kit::ListDetail::LIST_GUTTER * if compact { 1.0 } else { 2.0 };
     let columns = Columns::new(&root.app.library, gutters, width, window);
     let count = root.app.library.found().map_or(0, |found| found.len());
@@ -531,16 +534,18 @@ pub(super) fn entries_column(
         .view(&library.query());
     match &reveal {
         Some(Reveal::Place(Some(place))) => root.pages.lists.restore(*place),
-        Some(Reveal::Start) => root.pages.lists.forget(&key),
+        Some(Reveal::Start | Reveal::Top) => root.pages.lists.forget(&key),
         _ => {}
     }
     let height = columns.row_height();
     let scroller = kit::list_place::Rows(&handle, height);
     root.pages.lists.keep(&key, &scroller, count, |row| {
-        let note = library.found()?.note(row)?;
-        Some(kit::RowKey::of(
-            &library.loaded.as_ref()?.notes[note].file(),
-        ))
+        let found = library.found()?;
+        if let Some(words) = found.heading(row) {
+            return Some(kit::RowKey::of(&words));
+        }
+        let note = &library.loaded.as_ref()?.notes[found.note(row)?];
+        Some(kit::RowKey::of(&note.file()))
     });
     let selected = library.selected_row();
     let place = root.pages.lists.place(&key);
@@ -554,6 +559,10 @@ pub(super) fn entries_column(
     let row_keys = keys.clone();
     let rows = kit::virtual_list::visible_rows(cx, move |root, row, _, cx| {
         let library = &root.app.library;
+        if let Some(words) = library.found()?.heading(row) {
+            let heading = kit::text::group_label(words, 0).items_end();
+            return Some(heading.h(height).px(S).pb(XS).into_any_element());
+        }
         let facts: Vec<_> = columns.facts.iter().map(|(fact, _)| *fact).collect();
         let entry = library.entry_row(row, index.as_deref(), &facts)?;
         let (at, open) = (entry.at, library.selected() == Some(entry.at));
@@ -582,7 +591,8 @@ pub(super) fn entries_column(
                 .id(id("entry"))
                 .w_full()
                 .with_tooltip(entry.hover)
-                .child(line),
+                .child(line)
+                .into_any_element(),
         )
     });
     let rows = keys.fill("library-entries", "Entries", root, rows, cx);
@@ -611,6 +621,12 @@ impl kit::RowIds for EntryIds {
     }
 }
 
+/// After a press from the search field, Ctrl+F there finds in the entry that opened.
+fn find_after_open(root: &mut SplatRoot, window: &Window) {
+    let pressed = !root.app.library.dirty() && !root.pages.library.keys.focused(window);
+    root.pages.library.find_after_open = pressed.then(|| super::reading(root)).flatten();
+}
+
 /// The list shows a row for the DM (`reveal`): that row is active then.
 fn entry_keys(root: &mut SplatRoot, count: usize, reveal: Option<&Reveal>) -> kit::Keys<SplatRoot> {
     let library = &root.app.library;
@@ -623,22 +639,26 @@ fn entry_keys(root: &mut SplatRoot, count: usize, reveal: Option<&Reveal>) -> ki
     }
     let lead = library.leading_row().filter(|row| *row < count);
     let open = library.selected_row();
+    let shown = library.rows();
     let keys = kit::Keys::new(
         count,
         10,
         |root: &mut SplatRoot| &mut root.pages.library.keys,
-        |root: &mut SplatRoot, row, window, cx| {
+        move |root: &mut SplatRoot, row, window, cx| {
             let library = &mut root.app.library;
-            let Some(at) = library.found().and_then(|found| found.note(row)) else {
+            // The row that the DM saw, also when another answer came after it.
+            let pressed = shown.as_ref().and_then(|rows| rows.id(row));
+            let note = pressed.and_then(|id| library.rows()?.note_of(&id));
+            let Some(at) = note else {
                 return false;
             };
             let taken = library.press(at);
-            let pressed = !library.dirty() && !root.pages.library.keys.focused(window);
-            root.pages.library.find_after_open = pressed.then(|| super::reading(root)).flatten();
+            find_after_open(root, window);
             cx.notify();
             taken
         },
     )
+    .keeps_enter(|root: &mut SplatRoot| root.app.keep_library_enter())
     .start_at(open.and_then(|row| library.rows()?.id(row)))
     .rows(
         |root: &mut SplatRoot| Rc::new(EntryIds(root.app.library.rows())),

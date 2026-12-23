@@ -1,7 +1,9 @@
 //! The rows of the link picker: notes, headings and blocks of a note, note types, commands.
 use super::commands::{Command, commands};
-use super::link_source::{BEST, NoteKey, NoteLinks};
+use super::link_source::{NoteKey, NoteLinks};
 use crate::gui::kit::picker::{Detail, PickerRow, PickerSource};
+use crate::gui::links::offers::BEST;
+use crate::lookup::NoteFile;
 use crate::world::{BUILTINS, WorldDefinition, WorldType};
 use gpui::SharedString;
 use splat_content_ui::note_draft::headings::LinkHeading;
@@ -18,12 +20,17 @@ pub(crate) enum Mode {
 
 pub(crate) struct LinkView {
     pub links: NoteLinks,
+    /// The file that the link stands in.
+    pub from: Option<NoteFile>,
     pub mode: Mode,
     /// The headings and blocks of the note itself, for a link that starts with `#`.
     pub local: Option<Vec<String>>,
     /// The new note's name while its type is chosen, or the key of the typed command.
     pub subject: String,
-    pub found: Cell<(usize, usize)>,
+    /// The notes of tonight: the rows while no words are typed.
+    pub near: Vec<NoteKey>,
+    /// The list has more matches than it shows.
+    pub more: Cell<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -38,20 +45,17 @@ pub(crate) enum LinkKey {
 #[derive(Default)]
 pub(crate) struct Found {
     rows: Vec<(LinkKey, SharedString, Detail)>,
+    second_part: Option<(usize, &'static str)>,
     creates: bool,
     ranked: bool,
-    /// The row that Enter takes at once.
-    first: Option<usize>,
-    /// Only prose holds the words: create, unless the DM opened the list on chosen words.
-    prose: bool,
+    /// The row that Enter takes.
+    enter: usize,
 }
 
 impl Found {
     fn of(rows: Vec<(LinkKey, SharedString, Detail)>) -> Self {
-        let first = Some(0);
         Self {
             rows,
-            first,
             ..Self::default()
         }
     }
@@ -69,17 +73,14 @@ impl PickerSource<LinkView> for Rows {
     }
 
     fn find(&self, view: &LinkView, words: &str) -> Found {
-        view.found.set((0, 0));
+        view.more.set(false);
         let creates = |query: &str| {
             !query.is_empty() && !crate::lookup::filters::Query::parse(query).filtered()
         };
         match view.mode {
             Mode::Notes => sections(view, words).unwrap_or_else(|| {
                 let query = view.links.link_text(words).name;
-                Found {
-                    creates: creates(query),
-                    ..notes(view, query)
-                }
+                notes(view, query, creates(query) && !view.links.loading())
             }),
             Mode::Types => {
                 let choices = view.links.custom_types();
@@ -140,11 +141,16 @@ impl PickerSource<LinkView> for Rows {
         found.ranked
     }
 
-    fn preselect(&self, _: &LinkView, found: &Found, _: &str, opened: bool) -> Option<usize> {
-        if found.prose {
-            return (!opened).then_some(found.rows.len());
-        }
-        found.first
+    fn preselect(&self, _: &LinkView, found: &Found, _: &str) -> Option<usize> {
+        Some(found.enter)
+    }
+
+    fn suggests(&self, view: &LinkView) -> bool {
+        view.mode == Mode::Notes
+    }
+
+    fn second_part(&self, found: &Found) -> Option<(usize, &'static str)> {
+        found.second_part
     }
 
     fn rows(&self, _: &LinkView, found: &Found, range: Range<usize>) -> Vec<PickerRow<LinkKey>> {
@@ -162,28 +168,20 @@ impl PickerSource<LinkView> for Rows {
     }
 }
 
-fn notes(view: &LinkView, query: &str) -> Found {
-    let found = (!query.is_empty()).then(|| view.links.find(query, BEST));
-    let (hits, total) = found.unwrap_or_default();
-    view.found.set((hits.len(), total));
-    let best = hits.first().and_then(|hit| hit.rank);
-    let tie = best.is_some() && hits.get(1).is_some_and(|hit| hit.rank == best);
-    let prose = best.is_none() && !hits.is_empty();
-    let rows = hits.into_iter().map(|hit| {
-        let kind = hit.kind.filter(|_| tie && hit.rank == best);
-        let mut words = hit.row.words;
-        for more in hit.alias.into_iter().chain(kind) {
-            words = format!("{words} · {more}").into();
-        }
-        let detail = hit.row.detail.unwrap_or(Detail::Words("".into()));
-        (LinkKey::Note(hit.row.key), words, detail)
+fn notes(view: &LinkView, query: &str, creates: bool) -> Found {
+    let offers = view.links.offers(&view.near, query);
+    view.more.set(offers.more);
+    let enter = offers.enter(creates);
+    let rows = offers.rows.into_iter().map(|row| {
+        let detail = row.detail.unwrap_or(Detail::Words("".into()));
+        (LinkKey::Note(row.key), row.words, detail)
     });
     Found {
         rows: rows.collect(),
+        second_part: offers.second_part,
+        creates,
         ranked: true,
-        first: (!tie).then_some(0),
-        prose,
-        ..Found::default()
+        enter,
     }
 }
 
@@ -193,7 +191,7 @@ fn sections(view: &LinkView, words: &str) -> Option<Found> {
     let (file, anchors) = if typed.name.is_empty() {
         (None, view.local.clone()?)
     } else {
-        let (key, found) = view.links.sections(typed.name)?;
+        let (key, found) = view.links.sections(typed.name, view.from.as_ref())?;
         (Some(key), found)
     };
     let mut seen = std::collections::HashMap::new();
@@ -210,9 +208,8 @@ fn sections(view: &LinkView, words: &str) -> Option<Found> {
         })
         .collect();
     found.sort_by_key(|(rank, ..)| *rank);
-    let total = found.len();
+    view.more.set(found.len() > BEST);
     found.truncate(BEST);
-    view.found.set((found.len(), total));
     let rows = found.into_iter().map(|(_, anchor, count)| {
         let detail = match &file {
             _ if count > 1 => Detail::Words("First match. Use a block ID for others.".into()),

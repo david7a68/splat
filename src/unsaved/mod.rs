@@ -173,6 +173,7 @@ impl Splat {
         self.sessions.recover(drafts);
         self.timeline.recover(drafts);
         self.world_page.recover(drafts, &campaign);
+        pages.canvas.recover_text(drafts, campaign.id);
         pages.world.recover_threads(drafts, campaign.id);
         self.lookup.recover(drafts);
         pages.editor_drafts.recover(drafts);
@@ -642,7 +643,8 @@ impl Splat {
     }
 
     pub(crate) fn world_note_unsaved(&self, id: Uuid) -> bool {
-        self.world_page.reader.unsaved_in(id, Place::World)
+        self.world_page.reader.link_draft(id).is_some()
+            || self.world_page.reader.unsaved_in(id, Place::World)
             || self.lookup.reader.unsaved_in(id, Place::Lookup)
     }
 }

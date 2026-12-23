@@ -178,8 +178,8 @@ fn events_are_added_edited_moved_and_deleted() {
     shell.press("ctrl-n enter");
     let day = events(&mut shell)[0].id.clone();
     shell.right_click(&row(&day));
-    shell.click("Copy link · Splat only");
-    assert!(shell.shows_text("Copied · Splat only"));
+    shell.click("Copy day link for Splat");
+    assert!(shell.shows_text("Copied for Splat"));
 
     shell.click_through(&[ADD_TO, "No session", "Add long rest to Timeline"]);
     let rest = events(&mut shell)[1].clone();
@@ -246,15 +246,15 @@ fn events_are_added_edited_moved_and_deleted() {
     shell.click("Undo move Rest at the mill");
     assert_eq!(kinds(&mut shell), [Kind::Day, Kind::LongRest]);
 
-    // An active row can differ from the event open beside it.
+    // Space opens and stays on the list. A command before the pause takes the ring's row.
     shell.update(super::focus_list);
     for (keys, open, target) in [
-        ("home enter down", &day, &rest.id),
+        ("home space down", &day, &rest.id),
         ("alt-up", &rest.id, &rest.id),
         ("alt-down", &rest.id, &rest.id),
-        ("home enter down ctrl-, ctrl-alt-4", &day, &day),
+        ("home space down ctrl-, ctrl-alt-4", &day, &day),
         ("down alt-up", &rest.id, &rest.id),
-        ("down enter up", &day, &rest.id),
+        ("down space up", &day, &rest.id),
     ] {
         shell.press(keys);
         assert_eq!(selected(&mut shell).as_deref(), Some(open.as_str()));
@@ -494,7 +494,7 @@ fn session_notes_link_to_events() {
     shell.type_in("Show one session", "ash");
     shell.press("enter");
     assert_eq!(rows(&mut shell), [0]);
-    shell.click_through(&["Show one session", "Unassigned"]);
+    shell.click_through(&["Show one session", "No session"]);
     assert_eq!(rows(&mut shell), [1]);
     shell.click_through(&["Show one session", "All sessions"]);
 
@@ -548,7 +548,7 @@ fn add_to_keeps_the_live_session() {
     assert_eq!(current_session(&mut shell), Some(playing));
     shell.click("Add Travel");
     assert_eq!(events(&mut shell)[1].session, Some(other));
-    shell.click_through(&["Show one session", "Unassigned", "Add Travel"]);
+    shell.click_through(&["Show one session", "No session", "Add Travel"]);
     assert_eq!(events(&mut shell).last().unwrap().session, None);
     shell.click_through(&["Show one session", "All sessions", "Add Travel"]);
     let restored = selected(&mut shell).unwrap();
@@ -659,6 +659,13 @@ fn a_failed_save_and_a_disk_conflict_keep_both_versions() {
     let saved = fs::read_to_string(&path).unwrap();
     read_only(&mut shell, |shell| {
         shell.type_in("Where", "Old mill");
+        let open = selected(shell);
+        shell.press("enter up");
+        shell.wait(Duration::from_millis(150));
+        assert_eq!(selected(shell), open);
+        let first = ids(shell)[0].clone();
+        expect_active(shell, &first);
+        shell.expect_words("Kept the event open because it had unsaved changes.");
         shell.press("ctrl-s");
     });
     let failed = |shell: &mut Shell| shell.read_app(|app| app.timeline.not_saved());
@@ -824,6 +831,70 @@ fn event_notes_link_to_events_and_make_notes() {
     assert_eq!(notes(&mut shell, &day), "Dawn [[Ash Tower");
     assert!(!made.exists());
 
+    // A link with a path leads from the folder of the Timeline, also when the main folder has a
+    // note with that name: in the row, in the notes and where Lookup shows the notes.
+    let (near, root) = (file(&mut shell), shell.campaign().path);
+    assert_ne!(near.parent(), Some(&*root));
+    for name in ["Ferry", "Barge"] {
+        let note = format!("{name}.md");
+        fs::write(root.join(&note), "In the main folder.\n\n## Attic\n").unwrap();
+        let words = format!("The {name} by the river.\n\n## Dock\n");
+        fs::write(near.with_file_name(note), words).unwrap();
+    }
+    shell.reload_index(None);
+    shell.click(NOTES);
+    shell.press("ctrl-home");
+    shell.insert_text("By [[./Ferry|boat]] or by [barge](./Barge.md).\n");
+    for (link, words) in [
+        ("boat", "The Ferry by the river."),
+        ("barge", "The Barge by the river."),
+    ] {
+        shell.click(&row(&rest));
+        let at = shell.scroll_into_view(Query::under(format!("timeline-note-{day}"), link));
+        for press in [MouseInput::Down, MouseInput::Up] {
+            shell.mouse(press, at, Default::default());
+        }
+        assert!(shell.shows_text(words), "{link} in the row");
+        shell.click("Close Lookup");
+        shell.click(&row(&day));
+        shell.click(Query::under(format!("timeline-event-{day}-notes"), link));
+        assert!(shell.shows_text(words), "{link} in the notes");
+        shell.press("ctrl-k ctrl-a");
+        shell.type_text("by boat or by barge");
+        shell.click("id:lookup-result-0");
+        shell.click(link);
+        shell.settle();
+        assert!(shell.shows_text(words), "{link} in Lookup");
+        shell.click("Close Lookup");
+    }
+    shell.click(&row(&day));
+    shell.click(NOTES);
+    shell.press("ctrl-home");
+    shell.insert_text("[scow](./Barge.md) at dusk.\n");
+    shell.click(&row(&rest));
+    let at = shell.scroll_into_view(Query::under(format!("timeline-note-{day}"), "scow"));
+    for press in [MouseInput::Down, MouseInput::Up] {
+        shell.mouse(press, at, Default::default());
+    }
+    let shown = shell.shows_text("The Barge by the river.");
+    assert!(shown, "a Markdown link in the row, with no other link");
+    shell.click("Close Lookup");
+    shell.click(&row(&rest));
+    shell.click(NOTES);
+    shell.press("ctrl-end");
+    shell.type_text(" [[./Ferry#");
+    shell.expect_bounds("Link picker", "the headings of the note");
+    assert!(shell.shows_text("#Dock"));
+    assert!(!shell.shows_text("#Attic"));
+    shell.press("escape");
+    shell.press("ctrl-a");
+    shell.insert_text("![[./Barge]]");
+    shell.click(&row(&day));
+    shell.click(&row(&rest));
+    shell.capture("timeline__embed__960x640");
+    assert!(shell.shows_text("The Barge by the river."), "the embed");
+    shell.click(&row(&day));
+
     shell.click(NOTES);
     shell.press("ctrl-end");
     shell.type_text("]] [[Elm Hill");
@@ -891,6 +962,57 @@ fn notes_save_while_the_dm_types_and_at_the_close() {
     assert_eq!(event(&mut shell, &day).notes, notes);
 }
 
+#[test]
+fn journey_form_layout() {
+    let sizes = crate::gui::harness::layouts("journey-form", Seed::Campaign, |shell| {
+        add_road(shell);
+        shell.click("id:nav-Timeline");
+        shell.capture_step("timeline-days__empty");
+        shell.update_and_notify(|root| {
+            let book = &mut root.app.timeline;
+            book.add(Kind::Day, None);
+            let id = book.add(Kind::Travel, None);
+            book.edit_event(&id, |event| {
+                event.title = "Across the salt flats".into();
+                event.duration = "3 days".into();
+            });
+            book.save();
+        });
+        let id = &events(shell)[1].id;
+        shell.click(&row(id));
+        let table = format!("id:timeline-checks-{id}-table-button");
+        shell.expect_unclipped(&table);
+        shell.choose_menu(&table, "On the road");
+        shell.capture_layout("journey-form");
+        shell.expect_unclipped("Enter a roll for Day 1");
+        let all = shell.expect_unclipped("Roll all 3");
+        let title = shell.expect_bounds("Title", "the form");
+        let view = shell.read(|root| root.pages.timeline.form.bounds());
+        let beside = shell
+            .bounds(NOTES)
+            .is_some_and(|notes| notes.left() > title.right());
+        let fits = shell
+            .bounds("Enter a roll for Day 3")
+            .is_some_and(|last| last.bottom() < view.bottom());
+        (
+            all.size.width,
+            title.size.width,
+            shell.read(|root| root.pages.timeline.form.max_offset().y),
+            view.size.height,
+            beside && fits,
+        )
+    });
+    assert!(sizes.compact.0 < sizes.compact.1, "Roll all fits its words");
+    assert!(sizes.compact.1 < sizes.desktop.1);
+    assert!(sizes.minimum.2 > sizes.narrow.2 && sizes.compact.2 > sizes.desktop.2);
+    assert!(sizes.narrow.1 < sizes.desktop.1, "{sizes:?}");
+    assert!(sizes.desktop.3 < sizes.tall.3);
+    assert!(
+        sizes.full_4k.4,
+        "Notes beside the form and all checks in view"
+    );
+}
+
 /// The checks of a journey work in the plan and in the Timeline.
 #[test]
 fn a_journeys_checks() {
@@ -930,6 +1052,7 @@ fn a_journeys_checks() {
             event(&mut shell, &journey).checks_table.as_deref(),
             Some("road")
         );
+        assert!(!shell.shows_text("Changing tables keeps earlier rolls."));
         shell.type_in("Enter a roll for Day 1", "16");
         shell.type_in("Enter a roll for Day 2", "25");
         shell.click("Roll empty rows (1)");
@@ -944,6 +1067,7 @@ fn a_journeys_checks() {
         shell.click("Use roll for Day 1");
         let first = event(&mut shell, &journey).checks[0].clone();
         assert!(first.words.starts_with("16 · [[Bridge Ambush]]"));
+        shell.expect_words("Changing tables keeps earlier rolls.");
         shell.capture(&format!("travel-checks__{host}__1200x800"));
         shell.click("Clear the check for Day 1");
         assert_eq!(checks(&mut shell), [Some(48)]);
@@ -1152,7 +1276,7 @@ fn insert_after_the_same_event_by_mouse_menu_or_key() {
         assert_eq!(rows(&mut shell), [0, 4]);
         assert!(!shell.shows_text("1 outside filters"));
         if destination.is_none() {
-            shell.click_through(&["All", "Show one session", "Unassigned"]);
+            shell.click_through(&["All", "Show one session", "No session"]);
             assert_eq!(rows(&mut shell), [2]);
         }
     }
@@ -1372,9 +1496,34 @@ fn moving_and_adding_follow_the_event_on_disk() {
 #[test]
 fn a_long_timeline_opens_at_its_end_and_keeps_its_place() {
     let (mut shell, ids) = long_timeline("timeline-long", 60);
+    shell.press("ctrl-s");
     shell.expect_unclipped(&row(&ids[59]));
     assert!(shell.bounds(&row(&ids[0])).is_none());
     shell.click(&row(&ids[57]));
+    shell.press("up");
+    shell.wait(Duration::from_millis(70));
+    shell.press("up");
+    shell.wait(Duration::from_millis(60));
+    assert_eq!(selected(&mut shell).as_ref(), Some(&ids[57]));
+    shell.wait(Duration::from_millis(60));
+    assert_eq!(
+        selected(&mut shell).as_ref(),
+        Some(&ids[55]),
+        "the reader follows the last arrow"
+    );
+    expect_active(&mut shell, &ids[55]);
+    shell.press("down down enter");
+    shell.expect_focus("Title");
+    shell.press("enter");
+    shell.press("up ctrl-,");
+    shell.wait(Duration::from_millis(150));
+    assert_eq!(
+        selected(&mut shell).as_ref(),
+        Some(&ids[57]),
+        "the hidden page stays put"
+    );
+    shell.press("ctrl-alt-4");
+    expect_active(&mut shell, &ids[57]);
     let form = shell.expect_bounds("Kind of event", "the open event");
     shell.type_in("Search the timeline", "Stop 1");
     assert!(shell.bounds(&row(&ids[57])).is_none());
@@ -1507,6 +1656,8 @@ fn a_key_in_a_long_list_costs_the_rows_on_screen() {
             })
         };
         let wide = width(&mut shell);
+        shell.wait(Duration::from_millis(150));
+        assert_eq!(selected(&mut shell), None, "the list is alone");
         shell.press("enter");
         assert!(width(&mut shell) < wide);
         visits

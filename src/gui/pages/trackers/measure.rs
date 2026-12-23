@@ -1,20 +1,11 @@
 //! Text widths, and the room of an amount field.
 use crate::gui::kit::measure;
-use crate::gui::theme::{HAIRLINE_WIDTH, M, S, Type, TypeFace, colors};
-use gpui::{Pixels, TextRun, Window, px};
+use crate::gui::theme::{HAIRLINE_WIDTH, M, S, Type};
+use gpui::{Pixels, Window, px};
 
 pub(crate) use measure::exact_width as width;
 
-/// The number of lines of `words`, wrapped in `room`.
-pub(crate) fn lines(window: &Window, ty: Type, words: &str, room: Pixels) -> usize {
-    let run = TextRun {
-        len: words.len(),
-        font: ty.font(),
-        color: colors().text,
-        ..Default::default()
-    };
-    measure::lines(words, ty, &[run], room, window)
-}
+pub(crate) use measure::plain_lines as lines;
 
 /// The width of an amount field: a signed five-digit number, `Enter` and the padding.
 pub(crate) fn amount_width(window: &Window) -> Pixels {
