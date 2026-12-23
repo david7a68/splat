@@ -500,6 +500,10 @@ impl Splat {
                     return Err("Another rule now uses that tracker’s key.".into());
                 }
                 if let Some(made) = &made
+                    && made
+                        .files()
+                        .iter()
+                        .any(|file| file.before.is_none() && file.path == members.file)
                     && !made.superseded()
                     && made.verify().is_ok()
                 {

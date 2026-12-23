@@ -292,8 +292,16 @@ fn set_in_play(text: &str, ids: &[Uuid]) -> Result<String, String> {
     let rows: Vec<_> = ids.iter().filter_map(row).collect();
     let value = (!rows.is_empty()).then_some(Value::Sequence(rows));
     let lines: Vec<_> = text.lines().collect();
+    let end = lines
+        .iter()
+        .skip(1)
+        .position(|line| *line == "---")
+        .ok_or("Unclosed YAML frontmatter")?
+        + 1;
+    let front = &lines[..end];
+    let comments = "The house rule list in Campaign.md has comments. Take the comments out of the list, or change the list there. The file is unchanged.";
     if list.is_some()
-        && let Some(list) = in_play_lines(&lines)
+        && let Some(list) = in_play_lines(front)
     {
         let list_lines = &lines[list.clone()];
         let first = list_lines[1..]
@@ -308,8 +316,10 @@ fn set_in_play(text: &str, ids: &[Uuid]) -> Result<String, String> {
         }
         // The rewritten list cannot say which row a comment belongs to.
         if !formats::comments(&list_lines.join("\n")).is_empty() {
-            return Err("The house rule list in Campaign.md has comments. Take the comments out of the list, or change the list there. The file is unchanged.".into());
+            return Err(comments.into());
         }
+    } else if list.is_some() && !formats::comments(&front[1..].join("\n")).is_empty() {
+        return Err(comments.into());
     }
     formats::patch_model(text, &[(KEY, value)])
 }
@@ -871,6 +881,13 @@ mod tests {
         let plain = fs::read_to_string(dir.path().join("Campaign.md")).unwrap();
         let plain = plain + "\nsplat_in_play:\n- an example\n";
         let [a, b, c] = [1, 2, 3].map(Uuid::from_u128);
+        let quoted = format!("\n\"splat_in_play\":\n- id: {a} # Keep until winter\n---\n");
+        let commented = plain.replacen("\n---\n", &quoted, 1);
+        assert!(
+            set_in_play(&commented, &[])
+                .unwrap_err()
+                .contains("has comments")
+        );
         for (rows, has) in [
             (String::new(), vec![]),
             ("splat_in_play: []\n".into(), vec![]),

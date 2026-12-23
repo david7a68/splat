@@ -143,6 +143,25 @@ fn one_tracker_and_its_undo_keep_the_rest_of_the_file() {
     );
 }
 
+#[test]
+fn editing_a_list_does_not_move_its_comment_to_another_field() {
+    let raw = "  food:\n    name: Rations\n    quick:\n    - {label: Buy, add: 1}\n    # Eat at camp\n    - {label: Eat, add: -1}\n    goal: 10\n";
+    let value = serde_yaml_ng::from_str::<Value>(raw).unwrap()["food"].clone();
+    let piece = Piece {
+        value,
+        raw: raw.into(),
+        place: Place::default(),
+    };
+    let mut buttons = piece.value["quick"].clone();
+    buttons[0]["label"] = "Find".into();
+    assert_eq!(
+        piece.edit(&[("quick", Some(buttons))]).err().as_deref(),
+        Some(UNSAFE)
+    );
+    let edited = piece.edit(&[("goal", Some(11.into()))]).unwrap();
+    assert_eq!(edited.raw, raw.replace("goal: 10", "goal: 11"));
+}
+
 /// The DM writes blank lines and comments between trackers. Two go, in each order, and come back.
 #[test]
 fn trackers_between_blank_lines_and_comments_go_and_come_back() {
@@ -155,38 +174,80 @@ fn trackers_between_blank_lines_and_comments_go_and_come_back() {
         splat_encounters_ui::encounter_settings::house_rule_note_text(Uuid::nil(), "Rule");
     let (start, body) = template.split_once("> trackers:\n").unwrap();
     let end = &body[body.find("> ```").unwrap()..];
+    let row = |key| format!(">   {key}:\n>     name: Watch {key}\n");
+    let between =
+        |comment: &str| format!("{start}> trackers:\n{}{comment}{}{end}", row("a"), row("b"));
+    fs::write(&file, between("")).unwrap();
+    let a = open("a").unwrap().piece.unwrap();
+    write("a", None).unwrap();
+    let changed = read().replace(&row("b"), &format!(">   # B resets at dawn\n{}", row("b")));
+    fs::write(&file, &changed).unwrap();
+    let moved = write("a", Some(&a))
+        .err()
+        .is_none_or(|e| !e.contains(UNSAFE))
+        || read() != changed;
+    let mut wrong = Vec::new();
     for between in [">\n", "> \n", ">\n>\n", ">   # Next\n", ">\n>   # Next\n"] {
+        let comments = between.contains('#');
         for after in ["", ">\n> day_marks:\n>   feast: {name: Feast, day: 4}\n"] {
-            let row = |key| format!(">   {key}:\n>     name: Watch {key}\n");
             let rows = ["a", "b", "c"].map(row).join(between);
             let note = format!("{start}> trackers:\n{rows}{after}{end}");
             for (first, second) in ["ab", "ba", "ac", "ca", "bc", "cb"].map(|two| two.split_at(1)) {
-                let case = format!("{between:?}, {after:?}, {first} then {second}");
-                fs::write(&file, &note).unwrap();
-                let mut gone = Vec::new();
-                for key in [first, second] {
-                    let before = read();
-                    let piece = open(key).unwrap().piece;
-                    match write(key, None) {
-                        Ok(()) => gone.push((key, piece)),
-                        // The comment above the last tracker would be left alone.
-                        Err(why) => {
-                            assert!(between.contains('#') && read() == before, "{case}: {why}")
+                for reverse in [true, false] {
+                    let case =
+                        format!("{between:?}, {after:?}, {first} then {second}, reverse {reverse}");
+                    fs::write(&file, &note).unwrap();
+                    let mut gone = Vec::new();
+                    for key in [first, second] {
+                        let before = read();
+                        let piece = open(key).unwrap().piece.unwrap();
+                        let deleted = write(key, None);
+                        if comments && key == "c" {
+                            assert!(deleted.unwrap_err().contains(UNSAFE), "{case}");
+                            assert_eq!(read(), before, "{case}");
+                        } else {
+                            deleted.unwrap_or_else(|why| panic!("{case}: {why}"));
+                            assert!(open(key).unwrap().piece.is_none(), "{case}");
+                            gone.push((key, piece));
                         }
                     }
+                    if reverse {
+                        gone.reverse();
+                    }
+                    for (key, piece) in &gone {
+                        let before = read();
+                        let undo = write(key, Some(piece));
+                        if comments && !reverse && gone.len() == 2 && *key == "a" {
+                            if undo.err().is_none_or(|e| !e.contains(UNSAFE)) || read() != before {
+                                wrong.push(case.clone());
+                                break;
+                            }
+                            continue;
+                        }
+                        undo.unwrap_or_else(|why| panic!("{case}: {why}"));
+                        assert_eq!(open(key).unwrap().piece.unwrap().raw, piece.raw, "{case}");
+                    }
+                    let lines = |text: &str| {
+                        text.lines()
+                            .map(str::trim_end)
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    };
+                    if reverse || gone.len() == 1 {
+                        assert_eq!(lines(&read()), lines(&note), "{case}");
+                    } else if !comments {
+                        assert_eq!(
+                            *Entry::parse("Rule.md", &read()).unwrap().fields,
+                            *Entry::parse("Rule.md", &note).unwrap().fields,
+                            "{case}"
+                        );
+                    }
                 }
-                assert!(between.contains('#') || gone.len() == 2, "{case}");
-                for (key, piece) in gone.iter().rev() {
-                    write(key, piece.as_ref()).unwrap_or_else(|why| panic!("{case}: {why}"));
-                }
-                let lines = |text: &str| {
-                    text.lines()
-                        .map(str::trim_end)
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                };
-                assert_eq!(lines(&read()), lines(&note), "{case}");
             }
         }
     }
+    assert!(
+        !moved && wrong.is_empty(),
+        "moved the new comment: {moved}, misplaced an Undo: {wrong:?}"
+    );
 }

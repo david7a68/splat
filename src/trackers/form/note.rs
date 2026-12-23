@@ -38,7 +38,8 @@ fn block(lines: &[&str], key: &str) -> Option<Range<usize>> {
         .skip(end)
         .filter(|(_, line)| data(line))
     {
-        if indent(line) <= width {
+        let item = line.trim() == "-" || line.trim_start().starts_with("- ");
+        if indent(line) <= width && !item {
             break;
         }
         end = at + 1;
@@ -69,8 +70,19 @@ struct Place {
     next: Option<String>,
     /// The blank lines that go with it: below it, or above the last member.
     gap: usize,
-    /// The comments between it and the next member.
-    between: usize,
+    /// The lines that meet at the cut, and how many follow the member.
+    between: Vec<String>,
+    following: usize,
+}
+
+/// The lines starting at the first comment after the last field.
+fn trailing_comments<'a>(lines: &'a [&'a str]) -> &'a [&'a str] {
+    let start = lines.iter().rposition(data).map_or(0, |i| i + 1);
+    let lines = &lines[start..];
+    &lines[lines
+        .iter()
+        .take_while(|line| line.trim().is_empty())
+        .count()..]
 }
 
 impl Piece {
@@ -103,6 +115,13 @@ impl Piece {
                 .lines()
                 .map(|line| line.strip_prefix(&strip).unwrap_or(line))
                 .collect::<Vec<_>>();
+            for (key, _) in changes {
+                if let Some(range) = block(&body, key)
+                    && !formats::comments(&body[range].join("\n")).is_empty()
+                {
+                    return Err(UNSAFE.into());
+                }
+            }
             let wrapped = format!("---\n{}\n---\n", body.join("\n"));
             let changed = patch_fields(&wrapped, changes)?;
             let changed = changed[4..].strip_suffix("---\n").ok_or(UNSAFE)?;
@@ -121,7 +140,7 @@ impl Piece {
 
 /// Read and write the same block for edits and their Undo. A later edit to a sibling stays.
 pub(super) struct Members {
-    file: std::path::PathBuf,
+    pub(super) file: std::path::PathBuf,
     baseline: String,
     pub entry: Entry,
     fence: DataFence,
@@ -182,7 +201,12 @@ impl Members {
                     None if above.iter().any(data) => above.iter().rev().take_while(blank).count(),
                     None => 0,
                 };
-                let between = below.len() - next.map_or(0, |_| gap);
+                let below = &below[next.map_or(0, |_| gap)..];
+                let between = trailing_comments(above)
+                    .iter()
+                    .chain(below)
+                    .map(|line| (*line).to_owned())
+                    .collect();
                 Some(Piece {
                     value: value.clone(),
                     raw: format!("{}\n", lines[range.clone()].join("\n")),
@@ -190,6 +214,7 @@ impl Members {
                         next: next.map(str::to_owned),
                         gap,
                         between,
+                        following: below.len(),
                     },
                 })
             }
@@ -300,15 +325,24 @@ impl Members {
                     (at..at + 1, piece.raw.clone())
                 }
                 None => {
-                    let Place { next, gap, between } = &piece.place;
+                    let Place {
+                        next,
+                        gap,
+                        between,
+                        following,
+                    } = &piece.place;
                     let next = next
                         .as_ref()
                         .and_then(|next| block(&lines[group.clone()], next));
                     let end = next
                         .as_ref()
                         .map_or(group.end, |next| group.start + next.start);
-                    let above = lines[group.start..end].iter().rev();
-                    let at = end - above.take(*between).take_while(|line| !data(line)).count();
+                    if (piece.place.next.is_some() || *following != 0)
+                        && trailing_comments(&lines[group.start..end]) != between
+                    {
+                        return Err(UNSAFE.into());
+                    }
+                    let at = end.checked_sub(*following).ok_or(UNSAFE)?;
                     let (raw, gap) = (&piece.raw, "\n".repeat(*gap));
                     let words = match next {
                         Some(_) => format!("{raw}{gap}"),

@@ -287,6 +287,44 @@ fn the_first_house_rule() {
 }
 
 #[test]
+fn undo_the_first_tracker_in_a_copy_leaves_the_original_campaign_alone() {
+    let mut shell = Shell::new("trackers-copy", Seed::Campaign);
+    crate::gui::pages::encounters::tests::ready(&mut shell);
+    shell.press("ctrl-t");
+    shell.click("New tracker");
+    shell.type_text("Suspicion");
+    shell.click("Save tracker");
+    let mut copy = shell.campaign();
+    let original = copy.path.clone();
+    copy.path = original.with_file_name("Copied campaign");
+    fs::create_dir(&copy.path).unwrap();
+    let files = ["Campaign.md", "House rules.md"];
+    let before = files.map(|name| fs::read(original.join(name)).unwrap());
+    for name in files {
+        fs::copy(original.join(name), copy.path.join(name)).unwrap();
+    }
+    shell.update_and_notify(|view| {
+        view.app.campaigns.remove_from_splat(copy.id);
+        view.app.campaigns.open_for_test(&copy);
+        view.app.read_files_again();
+    });
+    if !shell.trackers_open() {
+        shell.press("ctrl-t");
+    }
+    shell.click("Undo new tracker");
+    assert_eq!(shell.campaign().path, copy.path);
+    for (name, bytes) in files.into_iter().zip(before) {
+        assert_eq!(
+            fs::read(original.join(name)).unwrap(),
+            bytes,
+            "Undo in a copy changed the original {name}"
+        );
+    }
+    let rule = fs::read_to_string(copy.path.join("House rules.md")).unwrap();
+    assert!(!rule.contains("Suspicion") && rule.contains("trackers:"));
+}
+
+#[test]
 fn change_a_tracker() {
     let mut shell = Shell::new("tracker-changes", Seed::Campaign);
     crate::gui::pages::encounters::tests::ready(&mut shell);
