@@ -1,6 +1,7 @@
 pub(crate) mod account;
 mod archives;
 pub(crate) mod campaign_list;
+pub(crate) mod ready;
 mod recording;
 #[cfg(test)]
 mod tests;
@@ -9,6 +10,7 @@ use crate::gui::kit;
 use crate::gui::theme::{Density, FORM_WIDTH, L, READER_MEASURE, S, SCROLL_BAR_WIDTH, XL, XS};
 use gpui::{
     AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
+    prelude::FluentBuilder,
 };
 #[derive(Default)]
 pub struct State {
@@ -19,6 +21,7 @@ pub struct State {
     pub(crate) cookie_help_open: bool,
     reload: Option<Reload>,
 
+    made: Option<ready::Made>,
     pub(crate) import_open: Option<bool>,
     pub(crate) scroll: gpui::ScrollHandle,
     pub(crate) reveal: Option<Reveal>,
@@ -69,27 +72,11 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     let here = tab == Some(crate::SettingsTab::Account);
     let asked = &mut root.pages.settings.reload;
     asked.take_if(|asked| !here || asked.campaign != open);
-    root.app.campaigns.poll_folder();
-    archives::poll(root, kit::menu::any_open(window, cx));
-}
-
-fn start_session(root: &SplatRoot) -> bool {
-    let sessions = &root.app.sessions;
-    !sessions.folder_missing()
-        && !sessions.gv_locked()
-        && sessions.gv_notes().is_empty()
-        && !sessions.gv_form_open()
-}
-
-fn session_action(root: &SplatRoot) -> &'static str {
-    let sessions = &root.app.sessions;
-    if sessions.folder_missing() || sessions.gv_locked() {
-        "Open Session"
-    } else if start_session(root) {
-        "New session"
-    } else {
-        "Continue session"
+    if root.app.campaigns.poll_folder() {
+        campaign_list::commit(root);
     }
+    ready::poll(root, window, cx);
+    archives::poll(root, kit::menu::any_open(window, cx));
 }
 
 pub(crate) fn footer(root: &SplatRoot, list: bool, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
@@ -124,30 +111,7 @@ pub(crate) fn footer(root: &SplatRoot, list: bool, cx: &mut Context<SplatRoot>) 
                 allow: |r| campaign_list::list_lock(r).is_none() && r.can_leave_campaign(),
             },
         ));
-        if let Some(name) = c.added.and_then(|id| c.campaign_label(id)) {
-            let session = kit::Button::primary_when(
-                c.all().len() == 1 && !c.form_open,
-                "campaign-session",
-                session_action(root),
-            )
-            .on_click(cx.listener(move |r, _, _, cx| {
-                r.app.sessions.gv_show_notes();
-                if start_session(r) {
-                    super::sessions::new_item(r);
-                }
-                r.show_page(crate::Page::Sessions, cx);
-            }));
-            let build = kit::Button::secondary("campaign-build", "Build an encounter").on_click(
-                kit::clicked(cx, |r| {
-                    r.app
-                        .encounters
-                        .asks
-                        .push(crate::requests::Ask::NewEncounter);
-                }),
-            );
-            let open = kit::Message::new(kit::Tone::Info, format!("“{name}” is open."));
-            lines.push(open.action(session).action(build).into_any_element());
-        }
+        lines.extend(ready::message(root, cx).map(IntoElement::into_any_element));
     } else {
         lines.extend(kit::acts(
             "campaign-link",
@@ -178,6 +142,7 @@ pub(crate) fn render_account(
         kit::v_flex()
             .w_full()
             .pl(S)
+            .when(!results.is_empty(), |line| line.pt(S))
             .children(results)
             .into_any_element(),
     );
@@ -313,7 +278,6 @@ pub(crate) fn render_add_campaign_form(
     let error = campaign_list::form_error_inline(root, cx);
     kit::v_flex()
         .w_full()
-        .pl(S)
         .child(form)
         .children(error)
         .into_any_element()

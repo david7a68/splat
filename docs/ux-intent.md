@@ -285,7 +285,7 @@ These describe need, not layout. Screens can merge or split.
 | **Campaign list** | Which campaigns exist, where? | `Open campaign` | Active campaign, folder state, link state | Details, remove | Scanning | None; invalid settings (read-only, blocked); folder unavailable; offline cached name; link conflict; blocked by draft or run |
 | **Copy review** | What exactly will this create? | `Create copy` | Destination, name, path; dependencies | Markdown preview | Scanning | Loading; no destination; plan stale; private dependency block; save error; complete with `Close` and `Copy another` |
 | **Unsaved on close** | What will I lose? | Return to the first item or press Escape to stay here | What is unsaved and where Keep editing will take me | Close and lose changes | Glanceable | Library draft; content draft; encounter draft; run failed to save; pending sync |
-| **First launch / no campaign** | What do I do first? | Add campaign | One next step; the Library still works | Connect D&D Beyond | Glanceable | No campaigns; none active; settings invalid |
+| **First launch / no campaign** | What is this, and what do I do first? | Create campaign | One next step; the Library still works | Connect D&D Beyond | Glanceable | No campaigns; none active; settings invalid |
 
 ## 5. Design principles
 

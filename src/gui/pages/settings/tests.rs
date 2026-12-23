@@ -312,34 +312,30 @@ fn add_the_first_campaign() {
     shell.update_app(|app| app.campaigns.set_form_path(""));
     shell.type_in("Campaign name", "Salt Road");
     assert!(shell.read_app(|app| app.campaigns.form_words().1.ends_with("Splat/Salt Road")));
-    shell.expect_unclipped("Clear");
-    shell.expect_words("Will create");
-    shell.click_through(&["Clear", "Undo clear"]);
+    shell.expect_words("Splat will make this folder.");
     shell.update_app(|app| app.campaigns.set_form_name("Salt Road North"));
     assert!(shell.read_app(|app| app.campaigns.form_words().1.ends_with("/Salt Road North")));
     shell.update_app(|app| {
         app.campaigns.set_form_name("Salt Road");
         app.campaigns.set_form_path(future.to_str().unwrap());
     });
-    shell.click_through(&["Clear", "Undo clear"]);
-    assert!(
-        shell.read_app(|app| app.campaigns.form_words() == ("Salt Road", future.to_str().unwrap()))
-            && !future.exists()
-    );
+    assert!(!future.exists());
     let path = folder.path().to_string_lossy().into_owned();
     std::fs::create_dir(folder.path().join("notes")).unwrap();
     shell.update_app(|app| app.campaigns.set_form_path(&path));
+    // One press of Enter reads the folder and makes the campaign in it.
     shell.click("Folder");
     shell.press("enter");
-    assert!(!folder.path().join("Campaign.md").exists());
-    shell.click("Add campaign");
     assert_eq!(shell.read_app(|app| app.campaigns.all().len()), 1);
     assert_eq!(
         shell.read_app(|app| app.campaigns.active_campaign().map(|c| c.name)),
         Some("Salt Road".to_owned())
     );
-    assert!(shell.has_target("Build an encounter"));
-    shell.expect_unclipped("New session");
+    assert!(shell.has_text(|text| text == "“Salt Road” is ready."));
+    shell.expect_unclipped("Build an encounter");
+    let first = shell.expect_unclipped("New session");
+    let keyboard = crate::gui::kit::probe::focused().unwrap().0;
+    assert!(first.contains(&keyboard.center()), "the first step");
     shell.capture("empty__07-campaign-added__1200x800");
     let added = shell.campaign();
     let manifest = added.path.join("Campaign.md");
@@ -353,14 +349,16 @@ fn add_the_first_campaign() {
     std::fs::write(&manifest, &before).unwrap();
     let duplicate = folder.path().join("Second.md");
     std::fs::write(&duplicate, &before).unwrap();
-    shell.click("Check folder");
+    shell.click("id:campaign-add");
     assert!(shell.has_text(|text| text.contains("Second.md")));
     std::fs::remove_file(duplicate).unwrap();
-    shell.click("Check folder");
+    shell.click("id:campaign-add");
+    // The DM asked to make a campaign. The folder has one, so Splat says so and waits.
+    assert!(shell.read_app(|app| app.campaigns.all().is_empty()));
     assert!(shell.read_app(|app| app.campaigns.form_words().0.is_empty()));
     shell.click("id:campaign-browse-add");
     shell.expect_unclipped("Open campaign");
-    assert!(shell.has_text(|text| text.contains("Campaign.md") && text.contains("Edit details")));
+    shell.expect_words("This folder has a campaign: Salt Road.");
     shell.click("id:campaign-add");
     assert_eq!(shell.campaign(), added);
     shell.expect_no_target("1 older result", "the same campaign returned");
@@ -373,11 +371,43 @@ fn add_the_first_campaign() {
     shell.type_text("Winter court");
     shell.click("Create session");
     let session = shell.read_app(|app| app.sessions.gv_selected().unwrap());
-    shell.click_through(&["Settings", "Continue session"]);
-    assert_eq!(
-        shell.read_app(|app| (app.page, app.sessions.gv_selected())),
-        (Page::Sessions, Some(session))
+    assert!(session != added.id);
+    shell.click("Settings");
+    shell.expect_no_target("id:campaign-session", "the steps show once");
+    // Another campaign with the name: a warning, and no lock.
+    shell.click("Add campaign");
+    shell.type_in("Campaign name", "salt road");
+    shell.expect_words("You already have a “Salt Road”.");
+    shell.capture("empty__08-name-in-use__1200x800");
+    shell.click_through(&["Cancel", "Undo clear"]);
+    assert_eq!(campaign_name(&mut shell), "salt road");
+}
+
+#[test]
+fn the_first_campaign_from_its_page() {
+    let mut shell = Shell::new("first-campaign", Seed::Empty);
+    shell.type_in("Campaign name", "Salt Road");
+    shell.press("enter");
+    assert_eq!(shell.page(), Page::Encounters);
+    assert!(shell.has_text(|text| text == "“Salt Road” is ready."));
+    shell.expect_no_target(
+        "Reload from disk",
+        "an empty page has nothing to read again",
     );
+    shell.capture("first-campaign__01-ready__1200x800");
+    let added = shell.campaign();
+    // The keyboard is on the first step.
+    shell.press("enter");
+    assert_eq!(shell.page(), Page::Sessions);
+    shell.expect_no_target("id:campaign-session", "the steps show once");
+    assert!(shell.read_app(|app| app.sessions.gv_form_open()));
+
+    // A folder with a campaign opens after one choice.
+    let mut shell = Shell::new("first-folder", Seed::Empty);
+    crate::hermetic::closed::next_folder(added.path.clone());
+    shell.click("Open an existing folder");
+    assert_eq!(shell.campaign().id, added.id);
+    assert_eq!(shell.page(), Page::Encounters);
 }
 #[test]
 fn local_add_stays_on_the_page_and_keeps_the_import_separate() {
@@ -388,9 +418,9 @@ fn local_add_stays_on_the_page_and_keeps_the_import_separate() {
     shell.replace_in("Campaign name", "Later import");
     shell.replace_in("Folder", "Sea cliffs");
     shell.update_app(|app| app.dndbeyond.reply_for_test(&[("91", "Salt Road")]));
-    shell.expect_target("Add campaign", "local Add survives a missing remote");
+    shell.expect_target("Create campaign", "local Add survives a missing remote");
     shell.type_in("Campaign name", "Local work");
-    shell.click("Clear");
+    shell.update_app(|app| app.campaigns.cancel_form());
     shell.update_app(|app| app.dndbeyond.reply_for_test(&[("9002", "Salt Road")]));
     open_import_list(&mut shell);
     shell.click("Add Salt Road from D&D Beyond");
@@ -404,7 +434,7 @@ fn local_add_stays_on_the_page_and_keeps_the_import_separate() {
         app.campaigns
             .set_form_path(&folder.path().to_string_lossy())
     });
-    shell.click_through(&["Check folder", "Add campaign"]);
+    shell.click("id:campaign-add");
     assert_eq!(shell.page(), Page::World);
     assert!(shell.campaign().dndbeyond_campaign_id.is_none());
     shell.show_page(Page::Settings);
@@ -786,7 +816,7 @@ fn signed_in_remote_list_and_link() {
     add_from_switcher(&mut shell);
     shell.update_app(|app| app.campaigns.set_form_path(&folder));
     // The folder gives the name, so the form gives the keyboard to the folder.
-    shell.click_through(&["Check folder", "Fold caret: Add campaign"]);
+    shell.click_through(&["Folder", "Campaign name", "Fold caret: Add campaign"]);
     assert!(!shell.has_target("Folder"), "the form is closed");
     shell.press("ctrl-n");
     let field = shell.expect_bounds("Folder", "the form is open");
@@ -816,8 +846,8 @@ fn signed_in_remote_list_and_link() {
     shell.update_app(|app| app.campaigns.set_form_path(""));
     assert_eq!(campaign_name(&mut shell), "Salt Road");
     shell.update_app(|app| app.campaigns.set_form_path(&folder));
-    shell.click_through(&["Check folder", "Folder"]);
-    shell.press("enter");
+    shell.click("id:campaign-add");
+    shell.click("id:campaign-add");
     assert_eq!(shell.campaign().id, open.id);
     assert_eq!(
         shell.campaign().dndbeyond_campaign_id.as_deref(),
@@ -840,7 +870,7 @@ fn campaign_copy_registered() {
     }
     let path = copy.to_string_lossy().into_owned();
     shell.update_app(|app| app.campaigns.set_form_path(&path));
-    shell.click_through(&["Check folder", "id:campaign-add"]);
+    shell.click_through(&["id:campaign-add", "id:campaign-add"]);
     shell.expect_bounds("Add as a new campaign", "a copy has a recovery action");
     shell.type_in("Campaign name", NAME);
     shell.expect_bounds("Add as a new campaign", "entering the name keeps the offer");
@@ -850,7 +880,7 @@ fn campaign_copy_registered() {
         "another folder must pass its own copy check",
     );
     shell.update_app(|app| app.campaigns.set_form_path(&path));
-    shell.click_through(&["Check folder", "id:campaign-add"]);
+    shell.click_through(&["id:campaign-add", "id:campaign-add"]);
     shell.click("Add as a new campaign");
     assert!(shell.read_app(|app| app.campaigns.all().iter().any(|c| c.name == NAME)));
     shell.expect_no_target("Campaign name", "registering a copy closes Add");

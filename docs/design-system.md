@@ -800,7 +800,7 @@ save row in place through the first write so that it stays in reach on long form
 
 - Give each field its help. Put choices such as `Choose for this campaign` before the last field.
   Keep a side action such as `Browse…` with its field.
-- A short form in Settings or Manage packages ends with `button::form_with_hint`: quiet Cancel or Clear at
+- A short form in Manage packages ends with `button::form_with_hint`: quiet Cancel or Clear at
   the text edge when there is something to cancel, then the `Small` reason or preview, then the named
   action at the right edge.
 - The form takes the width of its column, never past the clip.
@@ -1163,8 +1163,8 @@ dialog lists the work:
   leaves a warning, the window stays open on Packages.
 
 **The campaign switcher.** It is two `Small` lines high in the rail, and its menu extends over the page. Each
-campaign is one line. When two names are equal, the shortest folder suffix that tells them apart joins the
-name. A rule and then `Close campaign` and `Add campaign` follow the campaigns.
+campaign is one line. When two names are equal, the shortest folder suffix that tells them apart follows the
+name (`Quiet Harbor · quiet-harbor`). A rule and then `Close campaign` and `Add campaign` follow the campaigns.
 
 - A lock shows its reason first in the menu, with the drafts to finish, and blocks the campaign choices. The
   cause is an open fight, a recording, a running operation, a pending write, changed packages, run settings or
@@ -2488,7 +2488,8 @@ tables** writes a marker line above a table that has dice as its first heading.
 Encounters has a list on the left and the chosen file on the right. Each pane scrolls on its own, and the
 splitter keeps the width that the DM chose. When both panes do not fit beside each other, the details go below
 the list. One footer below both panes holds the results with their Undo and the fault of the run folder with
-`Edit run folder`. The header holds New encounter, New group and Reload from disk.
+`Edit run folder`. The header holds New encounter, New group and Reload from disk. An empty page has them not:
+its first act stands in the page.
 
 Call a saved fight a fight in controls, messages and help. Keep the names of files, folders and settings.
 
@@ -4220,11 +4221,19 @@ apply](#how-settings-apply) for saving.
 - A row gives the campaign's name, `Current` or `Open`, its link to D&D Beyond, and its folder only when that is
   missing. Add the folder to names that repeat. The row's menu has the rest: `Clean up archives…` and
   `Remove from Splat`.
-- **Add campaign.** `Add campaign…` in the header opens the form and moves the keyboard to it. With no
-  campaign yet the form is open, and the header has no button. A name makes a campaign; a folder that holds one opens it under its saved name. Say
-  `Will create` with the path. `Check folder` or `Browse…` reads a folder first, and the button says what it
-  will do (`AddAction`). A folder that copies a known campaign offers `Add as a new campaign`. With no campaign
-  yet the form stands open and has `Clear`, with Undo.
+- **Add campaign.** `Add campaign…` in the header opens the form and moves the keyboard to it. The order is
+  name, folder, what Splat does with the folder, then `Cancel` and `Create campaign`. Splat reads a typed folder
+  when the DM leaves the field or presses Enter, and says `Splat will make this folder.` or `This folder has a
+  campaign: X.` Then the button says `Open campaign` (`AddAction`). One press reads the folder and makes the
+  campaign. It never opens a campaign when the DM asked to make one. A name in use gives a warning and no lock.
+  A folder that copies a known campaign offers `Add as a new campaign`. `Cancel` has Undo.
+- **The first campaign.** Before it, each page that needs a campaign shows one start page: `Welcome to Splat`,
+  what Splat is for, one line about the page, and the form without `Cancel`. `Open an existing folder` opens a
+  campaign after one choice. When there are campaigns and none is open, the page lists them, and a press opens
+  one.
+- **The next steps.** A new campaign says `“X” is ready.` on the page where the DM made it, with `New session`
+  (which has the keyboard), `Add the party` and `Build an encounter`. The message shows once: it ends when the DM
+  goes to another page or starts an encounter.
 - **Edit details** opens in the row with the save row. Changes stay with their campaign when another form opens,
   and the row then says how to resume them.
 - **Add from D&D Beyond** lists the account's campaigns once connected. A linked one opens its campaign; another

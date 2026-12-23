@@ -15,7 +15,7 @@ fn an_unsubmitted_campaign_name_lasts_for_this_window() {
     let mut shell = Shell::new("campaign-name-at-risk", Seed::Empty);
     shell.block_draft_writes(None);
     shell.type_in("Campaign name", "Salt Road");
-    shell.click("Open the Library");
+    shell.click("Look at the Library first");
     assert_eq!(
         shell.read_app(|app| app.campaigns.form_words().0.to_owned()),
         "Salt Road"

@@ -249,11 +249,15 @@ pub(super) fn render(
     .blocked(page.reload_blocked());
     let reading = matches!(body, Body::Reading);
     let mut actions = Vec::new();
+    // An empty page has one first act. Splat reads new files when the DM comes back to its window.
+    let faults = !matches!(&body, Body::Empty(found) if found.is_empty());
     if !matches!(body, Body::Empty(_)) {
         actions.push(new("encounters-new", false, cx).into());
         actions.push(new("encounters-new-group", true, cx).into());
     }
-    actions.push(reload.into());
+    if faults {
+        actions.push(reload.into());
+    }
     let fixed = matches!(body, Body::Ledger(_));
     let content = match body {
         Body::Reading => {

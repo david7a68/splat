@@ -815,43 +815,65 @@ impl SplatRoot {
         cx.notify();
     }
 
+    /// The page before the first campaign, or while none is open.
     fn no_campaign(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let page = self.app.page;
-        let library = kit::Button::quiet("no-campaign-library", "Open the Library")
+        let first = self.app.campaigns.all().is_empty();
+        let words = if first {
+            "Look at the Library first"
+        } else {
+            "Open the Library"
+        };
+        let library = kit::Button::quiet("no-campaign-library", words)
             .icon(icons::LIBRARY)
             .on_click(cx.listener(|root, _, _, cx| root.show_page(Page::Library, cx)));
-        let (title, then, action) = if self.app.campaigns.all().is_empty() {
+        let (title, then, action) = if first {
+            let folder = kit::Button::quiet("no-campaign-folder", "Open an existing folder")
+                .icon(icons::phosphor::FOLDER)
+                .opens_form()
+                .on_click(kit::clicked(
+                    cx,
+                    pages::settings::campaign_list::open_folder,
+                ));
             let alone = self.app.settings.account() == crate::settings::Account::NotConnected;
             let connect = alone.then(|| {
                 kit::Button::quiet("no-campaign-connect", "Connect to D&D Beyond")
                     .opens_form()
                     .on_click(kit::clicked(cx, |root| root.app.open_sign_in()))
             });
+            let steps = [folder, library].into_iter().chain(connect);
             let form = v_flex()
                 .w_full()
                 .gap(theme::L)
                 .child(pages::settings::render_add_campaign_form(self, cx))
-                .child(kit::empty::steps([library].into_iter().chain(connect)));
+                .child(kit::empty::steps(steps));
             (
-                "No campaign yet",
-                "Splat keeps a campaign in a folder of Markdown notes. You can edit them in any editor too, and the Library works without one.",
-                form.into_any_element(),
+                "Welcome to Splat",
+                "Prepare sessions, run fights and keep your world in one place.",
+                form,
             )
         } else {
-            let label = self.app.campaigns.switcher_label().to_owned();
-            let open = kit::Button::primary("no-campaign-action", label)
-                .on_click(|_, window, cx| kit::menu::open_popup("active-campaign", window, cx));
             (
                 "No campaign open",
-                "Choose one of your campaigns to work in. The Library works without one.",
-                kit::empty::steps([open, library]).into_any_element(),
+                "Choose one of your campaigns. The Library also works without one.",
+                pages::settings::campaign_list::choices(self, cx)
+                    .child(kit::empty::steps([library])),
             )
         };
-        let empty = pages::page_empty(page, icons::CAMPAIGN, title, Some(then), action);
+        let body = v_flex()
+            .gap(theme::L)
+            .child(kit::body_text(page.says(None)))
+            .child(action);
+        let empty = kit::empty_state(icons::CAMPAIGN, title, then, Some(body));
         v_flex()
             .size_full()
             .child(kit::Header::new(page.name()).draw(self.page_width(window, cx), window, cx))
-            .child(empty)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .child(kit::scroll_column("no-campaign", empty)),
+            )
             .into_any_element()
     }
 
@@ -1053,6 +1075,7 @@ impl Render for SplatRoot {
             .child(row.child(page).children(side))
             .children(party_bar)
             .children(pages::screen::pin_footer(self, window, cx))
+            .children(pages::settings::ready::notice(self, cx))
             .children(self.file_notice(cx))
             .children(pages::sessions::render_banner(self, window, cx));
         places::observe(self, window, cx);

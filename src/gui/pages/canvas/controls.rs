@@ -605,7 +605,14 @@ pub(super) fn render(
         .icon(icons::ADD)
         .compact()
         .on_click(kit::clicked(cx, new_canvas));
-    head = if root.pages.canvas.names.is_empty() {
+    head = if root.pages.canvas.empty_page() {
+        let first = kit::Button::secondary("canvas-new", "New canvas").opens_form();
+        head.child(
+            first
+                .icon(icons::ADD)
+                .on_click(kit::clicked(cx, new_canvas)),
+        )
+    } else if root.pages.canvas.names.is_empty() {
         head.child(new)
     } else if space < px(288.) {
         let new = kit::IconButton::new("canvas-new", icons::ADD, "New canvas");
