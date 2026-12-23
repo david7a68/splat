@@ -531,6 +531,8 @@ pub struct ByHand {
     pub form: Option<Draft>,
     /// The member whose form a new character replaced. Cancel opens it again.
     back: Option<Uuid>,
+    /// The member that the form of a new character saved, while that form stays.
+    made: Option<Uuid>,
     /// The member whose form the DM changed, saved or got back, until the party writes the choice.
     pub(crate) chosen: Option<Uuid>,
     pub acts: Acts<ByHand>,
@@ -668,11 +670,19 @@ impl ByHand {
     pub fn add(&mut self) {
         if self.may_leave() && self.form.as_ref().is_none_or(|form| form.of.is_some()) {
             self.back = self.form.take().and_then(|form| form.id());
+            self.made = None;
             self.form = Some(Draft::of_new());
         }
     }
 
+    /// The form opened for a new character. The first save makes no other form of it.
+    pub fn opened_new(&self) -> bool {
+        let form = self.form.as_ref();
+        form.is_some_and(|form| form.id().is_none_or(|id| self.made == Some(id)))
+    }
+
     pub fn open(&mut self, id: Uuid) {
+        self.made = self.made.filter(|made| *made == id);
         self.form = self.member(id).map(|member| Draft {
             of: Some((id, member.path.clone(), member.text.clone())),
             saved: member.form.clone(),
@@ -753,7 +763,7 @@ impl ByHand {
     pub fn leave(&mut self) -> bool {
         let leave = self.may_leave();
         if leave {
-            self.form = None;
+            (self.form, self.made) = (None, None);
         }
         leave
     }
@@ -844,6 +854,9 @@ impl ByHand {
         match written {
             Ok((entry, _)) => {
                 self.reload();
+                if self.opened_new() {
+                    self.made = Some(entry.id);
+                }
                 self.open(entry.id);
                 self.chosen = Some(entry.id);
                 if let Some(draft) = &mut self.form {

@@ -42,9 +42,12 @@ pub(crate) fn result(
     focus: &gpui::FocusHandle,
     link: &RollLink,
 ) -> Option<gpui::Div> {
-    let ((key, rolled), words) = ctx?.get(SHOWN)?;
-    (key == *focus && rolled == *link)
-        .then(|| super::tooltip::anchored_named("number-result", words, "Roll result"))
+    let ctx = ctx?.clone();
+    let ((key, rolled), words) = ctx.get(SHOWN)?;
+    (key == *focus && rolled == *link).then(|| {
+        let away = move |window: &mut Window| dismiss(&ctx, window);
+        super::tooltip::pressable("number-result".into(), words, "Roll result", away)
+    })
 }
 
 pub fn armed_line(

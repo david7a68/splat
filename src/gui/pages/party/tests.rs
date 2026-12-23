@@ -55,19 +55,28 @@ impl Shell {
     }
 }
 
-/// The answer stands at its control: what was rolled, the dice, and the total that the rail shows.
+/// The answer stands at its control: this roll with this bonus, the dice, and the total that the
+/// rail shows. `roll` is how the rail names it (`Iselle Marrowind, Dagger: to hit`).
 #[track_caller]
-fn expect_answer(shell: &mut Shell, control: Bounds<Pixels>, what: &str) {
+fn expect_answer(shell: &mut Shell, control: Bounds<Pixels>, roll: &str, bonus: i64) -> String {
+    let detail = shell.read_app(|app| app.number_preview().unwrap().detail.clone());
+    assert!(detail.starts_with(roll), "{roll}: {detail}");
     let tip = shell.expect_unclipped("Roll result");
     let near = control.dilate(px(24.)).intersects(&tip);
     assert!(near && !control.intersects(&tip), "{control:?} {tip:?}");
     let texts = shell.texts();
     let mut texts = texts.iter().filter(|(_, at)| tip.contains(&at.center()));
     let answer = texts.find(|(words, _)| words.contains(" · d20 "));
-    let answer = &answer.expect("the dice").0;
-    assert!(answer.contains(what), "{what}: {answer}");
+    let answer = answer.expect("the dice").0.clone();
+    let total: i64 = answer.split(' ').next().unwrap().parse().unwrap();
+    let (what, die) = (roll.rsplit(": ").next().unwrap(), total - bonus);
+    let natural = format!(" · Natural {die}");
+    let natural = if matches!(die, 1 | 20) { &natural } else { "" };
+    let dice = format!("{total} {what}{natural} · d20 {die} + {bonus}");
+    assert_eq!(answer.lines().next(), Some(&*dice));
     let totals = answer.lines().filter_map(|line| line.split(" · ").next());
     shell.expect_words(&totals.collect::<Vec<_>>().join(" · "));
+    answer
 }
 
 /// The form of a new character closed, and its button has the keyboard.
@@ -457,6 +466,7 @@ fn linked_sheet_layout() {
                 "Current HP: 27 of 38",
                 "Spell slots, level 1: 3 of 4 left",
                 "Spell slots, level 2: 0 of 3 left",
+                "Wizard Reserve: 2 of 3 left",
             ] {
                 shell.expect_words(words);
             }
@@ -877,9 +887,13 @@ fn sheet_entries_keep_their_owner_and_keyboard() {
     });
     shell.click_through(&[&first, "Stat block", "Dagger"]);
     let dagger = shell.expect_unclipped("Dagger");
-    expect_answer(&mut shell, dagger, "to hit");
+    const DAGGER: &str = "Iselle Marrowind, Dagger: to hit";
+    let answer = expect_answer(&mut shell, dagger, DAGGER, 6);
     shell.expect_words("Elf · Wizard · Level 6");
     shell.capture("party-disclosures__03-first-dagger__1200x800");
+    shell.click("Dagger");
+    let next = expect_answer(&mut shell, dagger, DAGGER, 6);
+    assert_ne!(answer, next, "each press has its own dice");
     shell.read_changed("9100002", |sheet| {
         let mut staff = sheet.character.attacks[0].clone();
         staff["name"] = "Quarterstaff".into();
@@ -958,6 +972,11 @@ fn a_party_made_by_hand() {
         shell.read_app(|app| app.party.by_hand.form.as_ref().unwrap().form.name.clone()),
         "Ana Brightwater"
     );
+    // Enter saves, as Ctrl+S does. A refused one says why, and the keyboard stays in the field.
+    let focused = || crate::gui::kit::probe::focused().map(|(at, _)| at);
+    shell.press("enter");
+    shell.expect_words("Enter armor class.");
+    assert_eq!(focused(), shell.bounds("Name"));
     shell.replace_in("Level", "21");
     shell.expect_words("Level must be a whole number from 1 to 20.");
     shell.capture("party__13a-invalid-level__960x640");
@@ -971,14 +990,25 @@ fn a_party_made_by_hand() {
     ] {
         shell.replace_in(Query::under("party-hand-scroll:new", field), words);
     }
-    shell.click("Guest");
     shell.capture("party__13-new-character__960x640");
-    let name = shell.expect_bounds("Name", "before the first save");
+    let field = shell.expect_bounds("Passive perception", "before the first save");
+    assert_eq!(focused(), Some(field));
     shell.press("ctrl-s");
-    assert_eq!(shell.expect_bounds("Name", "after it"), name);
     let root = shell.campaign().path;
     let file = root.join("Characters/Ana Brightwater.md");
     assert!(file.exists(), "Ctrl+S writes the note");
+    assert_eq!(shell.expect_bounds("Passive perception", "after it"), field);
+    assert_eq!(focused(), Some(field), "the DM still writes in the field");
+    shell.press("backspace");
+    shell.type_text("4");
+    shell.press("enter");
+    let saved = |app: &crate::Splat| app.party.by_hand.members()[0].facts.perception;
+    assert_eq!(shell.read_app(saved), Some(14), "Enter saves the character");
+    assert_eq!(focused(), Some(field));
+    shell.press("backspace");
+    shell.type_text("3");
+    shell.click("Guest");
+    shell.press("ctrl-s");
     shell.read_app(|app| {
         let ana = &app.party.glances(&Default::default())[0];
         assert_eq!(
@@ -1976,14 +2006,13 @@ fn party_sheet_campaigns() {
 fn sheet_numbers_roll() {
     use crate::gui::kit::probe;
     let mut shell = party("party-rolls");
-    let (check, bonus) = shell.read_app(|app| {
+    let [check, bonus, stealth] = shell.read_app(|app| {
         let sheet = app
             .party
             .sheet(app.party.selected_sheet().unwrap())
             .unwrap();
-        ["strength_modifier", "skill_survival"]
+        ["strength_modifier", "skill_survival", "skill_stealth"]
             .map(|name| sheet.stat(name).unwrap())
-            .into()
     });
     let number = format!("Strength {}", crate::design::signed(check));
     let score = shell.expect_unclipped("party-score-strength");
@@ -1993,7 +2022,7 @@ fn sheet_numbers_roll() {
     shell.expect_no_target("Roll result", "closing the mode menu keeps the dice still");
     shell.click_at(score.center());
     let control = shell.expect_unclipped(&number);
-    expect_answer(&mut shell, control, "Strength check");
+    expect_answer(&mut shell, control, "Brannoch Vale: Strength check", check);
     shell.expect_words("Dwarf · Fighter · Level 6");
     shell.capture("party-rolls__02-check__1200x800");
     shell.click("id:rail-preview");
@@ -2014,8 +2043,20 @@ fn sheet_numbers_roll() {
         .expect("Tab reaches Survival");
     assert_eq!(bounds.intersect(&view), bounds, "Tab shows the whole roll");
     shell.press("enter");
-    expect_answer(&mut shell, bounds, "Survival");
+    let answer = expect_answer(&mut shell, bounds, "Brannoch Vale: Survival", bonus);
     shell.capture("party-rolls__03-skill__960x640");
+    // The answer covers the skill above. A press on it takes it away and rolls nothing.
+    let tip = shell.expect_unclipped("Roll result");
+    let stealth = format!("Stealth {}", crate::design::signed(stealth));
+    let covered = shell
+        .expect_bounds(&*stealth, "the skill above")
+        .intersect(&tip);
+    assert!(covered.size.height > px(8.), "{covered:?}");
+    shell.click_at(covered.center());
+    shell.expect_no_target("Roll result", "the press takes the answer away");
+    let kept = shell.read_app(|app| app.number_preview().unwrap().answer.clone());
+    assert_eq!(kept, answer, "the rail keeps the first roll");
+    assert_eq!(probe::focused().map(|(at, _)| at), Some(bounds));
 }
 
 /// The party bar on the Session page during the fixture's fight. The fight's HP and conditions

@@ -64,6 +64,34 @@ pub fn as_read(record: Arc<EntitySnapshot>) -> Option<Editor> {
     ] {
         sheet.groups.entry(key.into()).or_insert(value);
     }
+    // A pool of the import can lack the identity that a write needs.
+    for (name, pool) in &record.definition.splat_resources {
+        let Some(left) = now.resources.get(name) else {
+            continue;
+        };
+        let level = |prefix| Some(format!("level{}", name.strip_prefix(prefix)?));
+        let (key, field) = if let Some(level) = level("spell_slots_") {
+            ("slots".to_owned(), level)
+        } else if let Some(level) = level("pact_slots_") {
+            ("pact".to_owned(), level)
+        } else {
+            let id = name.trim_start_matches("feature_");
+            let own = |(key, label): &(&String, &String)| {
+                key.starts_with("limited/")
+                    && key.rsplit('/').next() == Some(id)
+                    && **label == pool.name
+            };
+            let known = sheet.labels.iter().find(own).map(|(key, _)| key.clone());
+            let key = known.unwrap_or_else(|| format!("limited/import/{id}"));
+            sheet.labels.insert(key.clone(), pool.name.clone());
+            (key, "uses".to_owned())
+        };
+        let group = sheet.groups.entry(key).or_insert_with(|| json!({}));
+        let spent = (pool.max - left).max(0);
+        if let Some(group) = group.as_object_mut() {
+            group.entry(field).or_insert(spent.into());
+        }
+    }
     sheet.record = Some(record);
     let read = CombatSync {
         desired: sheet.groups.clone(),

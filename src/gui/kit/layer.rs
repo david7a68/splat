@@ -144,7 +144,8 @@ pub fn attach(
     )
 }
 
-/// A layer that only shows: the pointer and the keys go to what is under it.
+/// A layer that only shows: the keys go to what is under it, and the pointer too when the layer
+/// does not block it.
 pub fn passive(id: &ElementId, layer: impl FnOnce(Pixels, Pixels) -> AnyElement + 'static) -> Div {
     let over = gpui::div().absolute().inset_0();
     placed(over, id, false, Origin::Passive, layer)

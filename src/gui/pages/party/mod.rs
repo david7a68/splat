@@ -365,8 +365,7 @@ pub(crate) fn render(
     let linked = campaign
         .as_ref()
         .is_some_and(|campaign| campaign.dndbeyond_campaign_id.is_some());
-    let form = root.app.party.by_hand.form.as_ref();
-    let form = form.is_some_and(|form| form.id().is_none());
+    let form = root.app.party.by_hand.opened_new();
     let page = root.focus.clone();
     let add = kit::focus::own_handle(&"party-new-character".into(), window, cx);
     let state = &mut root.pages.party;

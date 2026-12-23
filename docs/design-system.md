@@ -229,7 +229,8 @@ The Trackers label opens or closes the panel, as Ctrl+T does, even when a notice
 
 In a reader or on a Party sheet, outside a fight, show the total with its dice beside
 the pressed number until the next press (`13 to hit · d20 7 + 6`). An action tile on a sheet does the same.
-The answer belongs to its roll: when a read of the sheet puts another number there, the answer goes.
+The answer belongs to its roll: when a read of the sheet puts another number there, the answer goes. It can cover
+another number. A press on it takes it away and rolls nothing.
 Keep the control under the pointer or keyboard in place.
 Keep the result in the rail’s status area. Name the entry with `Roll`. Let the name wrap and
 include it in the hint. Below the name,
@@ -3732,9 +3733,10 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - **Find member** searches name, class and conditions. It shows only when the page can hide a member: the ribbon
   has more cards than fit, or the page is below 720 px.
 - HP comes from the open fight first, then from the session's fights or its long rest, then from the sheet. The
-  header's state names the source of most members once, when it is not the sheets, and the one member that differs
-  (`After the long rest, except Ana`). A card names a source only when that member's differs
-  (`Glance::mark_sources`). Sync edits the sheet's own value.
+  header's state names the source of most members once, when it is not the sheets. A card names a source only when
+  that member's differs (`Glance::mark_sources`). The party bar and the DM screen's tile have no room for that, so
+  their state names the one member that differs (`After the long rest, except Ana`, `Party::glance_source`). Sync
+  edits the sheet's own value.
 - The row menu of a linked member has `Copy sheet details`: what the import made of the sheet, for a report. The
   page shows none of it.
 - The header has the `Combat sync` switch, one button for the next step to the sheets, `New character` and the
@@ -3796,7 +3798,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - The form has Name, Level, Class, Armor class, Maximum HP, Initiative modifier, the three passive scores and
   **Guest**. It uses [the save row](#the-save-row) and Ctrl+S. The first wrong value shows under the row, on a
   line that is there from the start (`SaveBar::steady`), so no field moves. A value that is still missing shows
-  only after a Save (`ByHand::bar_state`). Escape leaves a new form with no words in it, as `Cancel` does, and
+  only after a Save (`ByHand::bar_state`). Enter in a field saves, as Ctrl+S does. The first save keeps the form and
+  the field with the keyboard (`ByHand::opened_new`). Escape leaves a new form with no words in it, as `Cancel` does, and
   the button that opens the form has the keyboard. A guest counts toward encounter budgets until removed.
 - A form with changes keeps its place: opening another member or New character says
   `Save or discard this character first.` Its words survive a close or crash.
@@ -3823,7 +3826,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   sheet beside them does. An unsent count keeps the number that the DM set and the limit of that moment, also in the
   draft (`Count`).
 - With sync off, without a connection and before the first read, the tab shows the values of the last read with
-  its age and the step that lets the DM change them (`LastRead`). It leaves out a zero that says nothing.
+  its age and the step that lets the DM change them (`LastRead`). It has each pool of the sheet, also one that sync
+  cannot write. It leaves out a zero that says nothing.
 - `Refresh party` reads the sheets and the open sheet's combat values. In the run, where the header has no such
   button, the panel has `Refresh sheet`.
 - A conflict shows both values with `Use D&D Beyond’s value` and `Send Splat’s value`, or
