@@ -286,6 +286,7 @@ mod tests {
                 "## Secrets and clues\n### Plan for tonight\nA.\n## Prep\nWe met.\n",
                 "We met.",
             ),
+            ("## Prep\n- [ ] A\n### Open threads\nWe met.\n", "We met."),
             ("^\nWe won.\n\n@\nWe ran.", "We ran."),
             ("^\nWe won.\n\n@\n", ""),
         ] {

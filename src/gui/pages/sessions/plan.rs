@@ -8,8 +8,8 @@ use crate::gui::{SplatRoot, icons, kit};
 use crate::lookup::NoteFile;
 use crate::rests::{AskedIn, Rest, Who};
 use crate::sessions::page::{
-    AddFile, FIGHT_SEARCH_FROM, Item, Plan, PlanAct, Reveal, Row, RowId, Rows, Scene, Sessions,
-    What, fight_words, in_party_order,
+    AddFile, FIGHT_SEARCH_FROM, Plan, PlanAct, Reveal, Row, RowId, Rows, Scene, Sessions, What,
+    fight_words, in_party_order,
 };
 use crate::timeline::{Book, FightStatus, Kind, checks as travel};
 use gpui::{
@@ -1063,8 +1063,7 @@ impl Draw<'_> {
         });
         let item = kit::MenuItem::new("Edit scene").icon(icons::EDIT);
         items.push(item.on_click(edit));
-        let nested = self.rows.list[at].item.as_ref();
-        items.push(match nested.map_or(0, Item::nested_lines) {
+        items.push(match self.rows.list[at].item.nested_lines() {
             0 => remove,
             nested => {
                 let lines = crate::design::count(nested, "nested line", "nested lines");
@@ -1124,7 +1123,7 @@ fn plan_rows(
         let scenes = rows.scenes();
         let folds = scenes > 0 && events.len() + rows.list.len() > scenes;
         let reveal = view.reveal.take();
-        let last = rows.list.iter().rposition(|row| row.item.is_some());
+        let last = rows.list.len().checked_sub(1);
         let folded = folds && view.folded.unwrap_or(overflow && !field);
         let fold = (folds && (overflow || view.folded.is_some())).then(|| {
             let words = crate::design::count(scenes, "scene", "scenes");

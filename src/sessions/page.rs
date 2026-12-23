@@ -900,9 +900,10 @@ impl Sessions {
         let Ok(body) = self.words_of(id) else {
             return self.no_groups.clone();
         };
-        let names = super::linked_names_in(&super::headings(body));
+        let plan = super::plan_entries_in(&super::headings(body));
         let targets = targets();
-        let groups = names.iter().filter_map(|link| targets.one_group(link));
+        let links = plan.iter().flat_map(|entry| &entry.links);
+        let groups = links.filter_map(|link| targets.one_group(&link.name));
         let groups = PlannedGroups::new(Arc::new(groups.collect()));
         self.tonight_links = Some(TonightLinks {
             read,

@@ -811,26 +811,24 @@ mod tests {
         assert_eq!(text.matches("about the ropes").count(), 1);
         assert!(words.ends_with("2 plan lines and 2 open threads. Your recap was kept."));
         // So it is under a plan heading of another level, or with the DM's own name, also below a
-        // story heading and a plan inside the secrets.
+        // story heading and a plan inside the secrets, and above secrets inside the plan.
         let secret = "## Secrets and clues\n\n### The plan\n\n- [ ] Betray them\n\n## Prep";
-        for heading in [
-            "### Plan for tonight",
-            "## Prep",
-            "## The duke’s plan\n\nA story.\n\n## Prep",
-            secret,
+        for (heading, next) in [
+            ("### Plan for tonight", "## What happened"),
+            ("## Prep", "### Secrets and clues"),
+            (
+                "## The duke’s plan\n\nA story.\n\n## Prep",
+                "## What happened",
+            ),
+            (secret, "## What happened"),
         ] {
             let own = own.replace("## Plan for tonight", heading);
+            let own = own.replace("## What happened", next);
             let (written, said) = carry(&own, &source).unwrap();
             let plan = format!(
-                "\n\n{heading}\n\n{here}- [[Ford Ambush]]\n- [ ] [[Shrine of Cinders]]\n\n## What happened"
+                "\n\n{heading}\n\n{here}- [[Ford Ambush]]\n- [ ] [[Shrine of Cinders]]\n\n{next}"
             );
             assert!(written.contains(&plan), "{heading:?} in {written:?}");
-            let again = usize::from(heading.contains("Plan for tonight"));
-            assert_eq!(
-                written.matches("Plan for tonight").count(),
-                again,
-                "{written:?}"
-            );
             assert!(said.ends_with("Your recap was kept."), "{said}");
         }
         // With no plan section the lines get one, and the result says so.

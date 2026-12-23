@@ -13,8 +13,7 @@ use crate::{
     saved_runs::SavedRuns,
     sessions::{
         ActFault, Draft, Headings, NoteUndo, PlanLine, PlanLink, TaskLine, add_scene, bare,
-        change_line, each_linked_name, linked_names_in, plain_links, plan_entries_in, ticked,
-        xp_in_note,
+        change_line, each_linked_name, plain_links, plan_entries_in, ticked, xp_in_note,
     },
     timeline::{self, Book, Kind, checks},
     world::StartFight,
@@ -143,8 +142,8 @@ pub struct Row {
     pub key: String,
     /// `None` for a row that cannot move.
     pub id: Option<RowId>,
-    /// `None` for a link outside the plan.
-    pub item: Option<Item>,
+    pub item: Item,
+    /// `None` for a scene.
     link: Option<PlanLink>,
 }
 
@@ -367,7 +366,7 @@ impl Rows {
             index.and_then(|i| Some(NoteFile::session(&i.campaign.as_ref()?.path, note.path?)));
 
         let mut played = played_in(events, note.session, runs, false);
-        // A group has one row, wherever the note links it.
+        // A group has one row, however often the plan links it.
         let mut groups = Vec::new();
         let mut read = |name: &str, scene: bool| {
             let (found, fight) = (targets.resolve(name), targets.has_fight(name));
@@ -428,22 +427,10 @@ impl Rows {
                 what: row.1,
                 key: format!("{id}-{nth}"),
                 id: moves.then(|| id.clone()),
-                item: Some(item.clone()),
+                item: item.clone(),
                 link: row.2,
             }));
         }
-        let outside = linked_names_in(note.headings).into_iter();
-        list.extend(outside.filter_map(|linked| {
-            let (name, what) = read(&linked, true)?;
-            Some(Row {
-                name,
-                what,
-                key: format!("note-{linked}"),
-                id: None,
-                item: None,
-                link: None,
-            })
-        }));
         number_scenes(&mut list);
 
         let last = timeline::last_play(events);
@@ -1067,19 +1054,13 @@ impl Sessions {
             format!("Undo remove {name}"),
             format!("“{name}” was not removed."),
         ];
-        if let (What::Scene(_), Some(item)) = (&row.what, &row.item) {
-            return self.change_plan(words, |text| {
-                let mut lines: Vec<_> = text.split('\n').collect();
-                lines.drain(item.stands_in(&lines)?);
-                Some(lines.join("\n"))
-            });
-        }
-        let Some(link) = &row.link else {
-            let why = "has no link in the plan. Check the rest of the note.";
-            return self.acts.refuse(format!("“{name}” {why}"));
-        };
         self.change_plan(words, |body| {
-            link.stands_in(body).then(|| unlink(body, link))
+            if let Some(link) = &row.link {
+                return link.stands_in(body).then(|| unlink(body, link));
+            }
+            let mut lines: Vec<_> = body.split('\n').collect();
+            lines.drain(row.item.stands_in(&lines)?);
+            Some(lines.join("\n"))
         });
     }
 
