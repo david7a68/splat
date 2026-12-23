@@ -335,7 +335,7 @@ Read the part's doc comment and its callers. See
 | Choose and inspect an entry | `Keys::toggle_on_space` gives Space to the box and leaves Enter and click to the row | What to tick and what to open |
 | Align a pinned save row | [`FormLayout::groups_width`](../src/gui/kit/panes/forms.rs) gives the header and groups the same width | Which form owns the row |
 | Fold a branch in a measured list | [`ListPlaces::splice`](../src/gui/kit/list_place.rs) updates the list and its saved position together | Supply the range of rows to remove and the number to insert |
-| Follow a row during refresh | [`Keys::track_active`](../src/gui/kit/key_list.rs) keeps the scroll position | Name the open object with `start_at` on every draw. Use `suggest` for a ranked default, lazy `RowIds` for large searches and `set_active` to reveal a row. Pass the total to `opens_as_it_moves` to navigate beyond a preview |
+| Follow a row during refresh | [`Keys::track_active`](../src/gui/kit/key_list.rs) keeps the scroll position. A heading gives way to the row after it | Name the open object with `start_at` on every draw. Use `suggest` for a ranked default, lazy `RowIds` for large searches and `set_active` to reveal a row. Pass the total to `opens_as_it_moves` to navigate beyond a preview |
 | Search a `ChoiceList` | [`picker::Indexed`](../src/gui/kit/picker.rs) searches the index and reads visible rows. `Picker::initial_search` resumes a search after creating an object | Index, revision, exclusions and optional action preview. Use `Detail::Suffix` to keep a distinguishing folder or number visible |
 | Choose a World type or parent | [`world_type`](../src/gui/kit/world_type.rs) lists the built-in types, searches campaign types and checks locations | Field or creation action, current choice including any unavailable place, and destination |
 | Offer another way to create from the same search | [`create_alternate`](../src/gui/kit/picker.rs) of a `Picker` or a `Hosted` adds a choice after Create | Label and action for the typed words |
@@ -1528,6 +1528,15 @@ entry list when it would crowd the source editor. Counts are for the whole scope
 an empty section and an empty heading. A group with one row has its count in the heading only. The total of
 `All kinds` is only in its accessible name.
 
+**All kinds comes in groups** while there is no search and no filter (`LibraryIndex::grouped`): `Recent`, the
+last five entries that the DM opened, then `Made for this campaign`, then the kinds in the order of the
+sections. An entry has one row, in the first group that holds it. World notes and encounters have a page of
+their own, so they stay under their kind. Rows keep their places while the DM opens entries. `Recent` changes
+when the DM asks for other rows. An entry that the list opened by itself counts when the DM reads it. While
+such an entry is open, the groups show from the first, and the entry stays the active row. Another campaign
+starts with no `Recent`. The keyboard passes the headings. A row leaves out the source or the kind that its
+heading says.
+
 `About <package>` is the first row of a package's sections, and the first item of their menu. It opens the
 manifest, which is no entry and is never counted as one. Its mark is the error icon for a manifest that cannot
 be read, and the warning icon for a deleted manifest or another problem. A choice of section closes an About with no draft. With a draft
@@ -1563,12 +1572,14 @@ Find in that entry.
 one line for each row, so a wider list never shows fewer facts. `Fact::of` has the facts of each kind in their
 order. The fact that sorts the list stays when others go (`facts::kept`). A missing value is `—`, and of a yes
 or no only the `Yes` shows. The source follows unless the scope says it (in a table only when two entries have
-one name), and then the folder that tells two files apart. The facts are cut first, and in a table the name
-gives way to the folder. When a filter fact matched, show it (`Class: Wizard`). When only the text matched,
-the second line is the kind and a short excerpt. A fault, or a folder that tells two entries apart, takes
-precedence over the excerpt. The folder comes last. Hover gives the name, every fact in full, also those that
-the row has no room for, the path and the excerpt. A built-in entry says `SRD` when a package or campaign
-entry has its name. An item whose source says nothing about attunement needs none.
+one name), and then the folder that tells two files apart. Of a folder in the campaign show only the end that
+differs: `East/`, or `…/East/Old/`. Two files in one folder show their file names. The facts are cut first,
+and in a table the name keeps at least half of the width beside a folder. When a filter fact matched, show it
+(`Class: Wizard`). When only the text matched, the second line is the kind and a short excerpt. A fault, or a
+folder that tells two entries apart, takes precedence over the excerpt. The folder comes last. Hover gives the
+name, every fact in full, also those that the row has no room for, the path and the excerpt. A built-in entry
+says `SRD` when a package or campaign entry has its name. An item whose source says nothing about attunement
+needs none.
 
 The names of the facts stand above the rows and sort them: one press sorts, one more turns the order around,
 and the arrow shows it. Entries without the fact come last in both orders, and equal ones go by name. Each
@@ -1590,8 +1601,8 @@ others open to read.
 A copy waits to open while the Library reads its files again. When the DM opens another entry, a form or
 another campaign, asks for other rows or undoes the copy in that time, the copy stays closed.
 
-Back and Forward put back the file, the scope, the section with its order, the filters, the search and the
-place in the list.
+Back and Forward put back the file, the scope, the section with its order, the filters, the search, the group
+`Recent` and the place in the list.
 
 **Files to fix.** The header's `<N> files need fixing` opens a menu with a link to each problem, five on a
 page with `Page <N>`, no wider than `READER_MEASURE`. A file counts once, however many faults it has, and a

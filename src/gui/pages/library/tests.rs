@@ -314,11 +314,23 @@ fn library_browse_layout() {
     use crate::library::Section;
     #[derive(Debug)]
     struct List {
+        grouped: usize,
+        room: gpui::Pixels,
         rows: usize,
         facts: usize,
     }
     let views = crate::gui::harness::layouts("library-browse-layout", Seed::Campaign, |shell| {
         library(shell);
+        shell.expect_words(crate::library::MADE_HERE);
+        shell.capture_step("library-browse-layout__all-kinds");
+        let grouped = shell.whole_rows("library-row-");
+        // The room of a row for its facts.
+        let varra = shell.target_starting("Captain Varra · ");
+        let varra = shell.expect_unclipped(&varra);
+        let mut texts = shell.texts().into_iter();
+        let facts =
+            texts.find(|(words, at)| varra.contains(&at.center()) && words.contains("AC 16"));
+        let room = facts.expect("the facts of the row").1.size.width;
         let choose = |shell: &mut Shell, section, name| {
             shell.update_and_notify(|root| root.app.library.choose_section(section));
             shell.capture_step(&format!("library-browse-layout__{name}"));
@@ -395,7 +407,12 @@ fn library_browse_layout() {
         shell.click("Sort by Size");
         set_width(shell, Some(220.));
         shell.expect_unclipped("Reverse the order of Size");
-        List { rows, facts }
+        List {
+            grouped,
+            room,
+            rows,
+            facts,
+        }
     });
     let (rows, facts) = (views.map(|list| list.rows), views.map(|list| list.facts));
     assert!(
@@ -406,6 +423,20 @@ fn library_browse_layout() {
             && rows.tall > rows.desktop
             && rows.full_4k >= rows.tall,
         "a taller list shows more creatures: {views:?}"
+    );
+    let grouped = views.map(|list| list.grouped);
+    assert!(
+        grouped.minimum > 0
+            && grouped.compact > grouped.minimum
+            && grouped.desktop > grouped.compact
+            && grouped.tall > grouped.desktop
+            && grouped.full_4k >= grouped.tall,
+        "a taller list of all kinds shows more entries: {views:?}"
+    );
+    let room = views.map(|list| list.room);
+    assert!(
+        room.compact > room.minimum && room.desktop > room.compact && room.full_4k >= room.desktop,
+        "a wider row shows more of its facts: {views:?}"
     );
     assert!(
         facts.minimum >= 3 && facts.desktop >= facts.compact && facts.full_4k > facts.desktop,
@@ -1479,11 +1510,12 @@ fn library_keys() {
             .read_app(move |app| app.library.entry_row(row, None, &[]).map(|row| row.name))
             .expect("the row")
     };
-    let initial = name(&mut shell, 1);
+    // The first row of a list of all kinds is a heading.
+    let initial = name(&mut shell, 2);
     shell.press("home down enter");
     shell.expect_entry_after(&initial, "the loaded list takes keys before a click");
     scope(&mut shell, "Ashen Marches");
-    let (first, second) = (name(&mut shell, 0), name(&mut shell, 1));
+    let (first, second) = (name(&mut shell, 1), name(&mut shell, 2));
     shell.expect_focus("id:library-scope");
     shell.click("id:library-search");
     shell.press("down down enter");
@@ -1549,6 +1581,29 @@ fn library_keys() {
     assert_eq!(shell.library_search(), "", "Escape clears the search");
     assert!(!shell.shows_text("Copied"));
     scope(&mut shell, "Everything on this computer");
+
+    // An entry that the list opened keeps the keyboard while the groups show from the first.
+    for (way, asked, keys, step) in [
+        ("Clear", "Goblin Warrior", "enter", 0),
+        ("Clear", "Aboleth", "down enter", 1),
+        ("All kinds", "Spells", "enter", 0),
+        ("All kinds", "Items", "down enter", 1),
+    ] {
+        if way == "Clear" {
+            search(&mut shell, asked);
+            shell.expect_library_entry(asked);
+            shell.press("escape");
+        } else {
+            shell.click_through(&[asked, "id:library-section-0-0"]);
+        }
+        shell.expect_words("Recent");
+        let open = shell.read_app(|app| app.library.selected_row());
+        let row = open.expect("the list holds the open entry");
+        let next = name(&mut shell, row + step);
+        shell.click("id:library-search");
+        shell.press(keys);
+        shell.expect_entry_after(&next, &format!("{way} of {asked}, then {keys}"));
+    }
     shell.click("id:library-search");
     shell.press("down home");
     shell.press("pagedown pagedown enter");
@@ -2081,8 +2136,8 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
     let [.., before, last] = &all[..] else {
         panic!("two rows: {all:?}")
     };
-    let end = row(&mut shell, last);
-    shell.click(&end);
+    shell.tab_to_active_row("id:library-search");
+    shell.press("end enter");
     has_keyboard(&mut shell, last);
     reader_action(&mut shell, "Delete entry");
     loaded(&mut shell);
@@ -2146,6 +2201,120 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
         "Delete entry",
     ];
     assert_eq!(reader_acts(&mut shell, &acts), acts);
+}
+
+#[test]
+fn all_kinds_come_in_groups() {
+    use crate::library::MADE_HERE;
+    let mut shell = Shell::new("library-groups", Seed::Campaign);
+    library(&mut shell);
+    // The headings with the names of their rows.
+    let groups = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            let found = app.library.found().expect("the rows");
+            let mut groups: Vec<(&str, Vec<String>)> = Vec::new();
+            for row in 0..found.len() {
+                match found.heading(row) {
+                    Some(words) => groups.push((words, Vec::new())),
+                    None => {
+                        let entry = app.library.entry_row(row, None, &[]).expect("the entry");
+                        groups
+                            .last_mut()
+                            .expect("a heading first")
+                            .1
+                            .push(entry.name);
+                    }
+                }
+            }
+            groups
+        })
+    };
+    let headings = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            let found = app.library.found().expect("the rows");
+            let rows = 0..found.len();
+            rows.filter_map(|row| found.heading(row))
+                .collect::<Vec<_>>()
+        })
+    };
+    let first = groups(&mut shell);
+    assert_eq!(first[0].0, MADE_HERE);
+    assert_eq!(first[1].0, "Creatures");
+    let own = &first[0].1;
+    assert!(
+        own.contains(&"Captain Varra".to_owned())
+            && !own.contains(&crate::fixtures::RUN.to_owned())
+    );
+    // A row leaves out what its heading says.
+    let line = |shell: &mut Shell, name: &str| {
+        let name = format!("{name} · ");
+        let words = shell.target_starting(&name);
+        words[name.len()..].to_owned()
+    };
+    let varra = "Creature · AC 16 · HP 52 · Humanoid · Medium";
+    assert_eq!(line(&mut shell, "Captain Varra"), varra);
+
+    // The arrow keys pass a heading.
+    shell.click("id:library-search");
+    shell.press("down home enter");
+    shell.expect_library_entry(&own[0]);
+    shell.press(&vec!["down"; own.len()].join(" "));
+    shell.press("enter");
+    let creature = first[1].1[0].clone();
+    shell.expect_library_entry(&creature);
+    assert!(line(&mut shell, &creature).starts_with("CR 10 · "));
+    assert_eq!(
+        groups(&mut shell),
+        first,
+        "the rows stay while the DM opens them"
+    );
+
+    // The next time the DM asks for the list, it starts with what they opened.
+    shell.click_through(&["Items", "id:library-section-0-0"]);
+    let recent = vec![creature.clone(), own[0].clone()];
+    assert_eq!(groups(&mut shell)[0], ("Recent", recent.clone()));
+    shell.capture("library-groups__recent__1200x800");
+    open_row(&mut shell, &format!("{} · ", own[1]));
+    reload(&mut shell);
+    assert_eq!(groups(&mut shell)[0].1, recent);
+    // A match that opened by itself counts when the DM reads it.
+    let mut recent = [own[1..2].to_vec(), recent].concat();
+    for reads in [false, true] {
+        search(&mut shell, "Goblin Warrior");
+        shell.expect_library_entry("Goblin Warrior");
+        assert_eq!(headings(&mut shell), [""; 0]);
+        if reads {
+            let words = shell.expect_text("Speed".into()).center();
+            shell.click_at(words);
+            recent.insert(0, "Goblin Warrior".to_owned());
+        }
+        shell.click("id:library-search-clear");
+        assert_eq!(groups(&mut shell)[0].1, recent, "read: {reads}");
+    }
+    let mut steps = 0;
+    while groups(&mut shell) != first {
+        steps += 1;
+        assert!(steps < 12, "Back returns to the groups as they were");
+        shell.press("alt-left");
+    }
+    shell.expect_library_entry(&creature);
+    for _ in 0..steps {
+        shell.press("alt-right");
+    }
+    assert_eq!(groups(&mut shell)[0].1, recent);
+    scope(&mut shell, "Ashen Marches");
+    let package = groups(&mut shell);
+    assert!(!package[0].1.is_empty());
+    let other = |(words, _): &(&str, _)| ["Recent", MADE_HERE].contains(words);
+    assert!(!package.iter().any(other), "{package:?}");
+    scope(&mut shell, "This campaign can use");
+    shell.click_through(&["id:active-campaign", "Hollow Keep"]);
+    library(&mut shell);
+    assert_eq!(
+        headings(&mut shell)[0],
+        "Creatures",
+        "another campaign starts with no Recent"
+    );
 }
 
 #[test]
@@ -4187,8 +4356,9 @@ fn copy_to_two_folders() {
     shell.press("ctrl-z");
     assert_eq!(shell.library_draft(), words);
 
-    // In a table the name gives way, so the folder still tells one copy from the other.
-    let folders = ["Northern Reach/East", "Northern Reach/West"];
+    // Only the part that differs, so the name keeps its room.
+    let halls = "The sunken halls of the drowned kings";
+    let folders = ["Northern Reach/East", &format!("Northern Reach/{halls}")];
     let long = "Adult Black Dragon of the Drowned Watchtower";
     let copy = String::from_utf8(saved).unwrap().replace("Aboleth", long);
     for folder in folders {
@@ -4202,11 +4372,16 @@ fn copy_to_two_folders() {
     library(&mut wide);
     wide.click("Creatures");
     wide.capture("copy-two-folders__02-table__1920x1080");
-    for folder in folders {
-        let folder = format!("{folder}/");
-        let row = |row: &str| row.starts_with(long) && row.ends_with(&folder);
+    for (folder, whole) in [("East/", true), (&*format!("{halls}/"), false)] {
+        let row = |row: &str| row.starts_with(long) && row.ends_with(&format!(" · {folder}"));
         let texts = row_texts(&mut wide, row);
-        assert!(texts.contains(&(folder.clone(), true)), "{texts:?}");
+        let place = wide.expect_text(Query::from(folder));
+        let mut names = wide.texts().into_iter().filter(|(words, _)| words == long);
+        let name = names.find(|(_, at)| at.top() < place.bottom() && at.bottom() > place.top());
+        let name = name.expect("the name beside its folder").1;
+        let column = place.right() - name.left();
+        assert!(name.right() <= place.left() && name.size.width + px(1.) >= column / 2.);
+        assert!(texts.contains(&(folder.to_owned(), whole)), "{texts:?}");
     }
 }
 
