@@ -114,6 +114,12 @@ fn events_are_added_edited_moved_and_deleted() {
     shell.type_text("Rest at the mill");
     shell.press("enter");
     assert!(list_focused(&mut shell));
+    shell.capture("timeline-events__named-rest__1200x800");
+    assert_eq!(
+        shell.read(|root| root.pages.timeline.list.active(2)),
+        Some(1),
+        "Enter returns to the named rest"
+    );
     assert_eq!(event(&mut shell, &rest.id).title, "Rest at the mill");
 
     shell.type_in("Session of this event", "Camp");
@@ -810,9 +816,20 @@ fn a_place_in_world_completes_where_and_outside_words_stay() {
         assert_eq!(on_disk(&path, "t-f3-road").place, place, "autosaved");
         place
     };
-    shell.replace_in("Where", "North");
+    shell.type_in("Where", "N");
+    shell.type_text("orth");
+    assert_eq!(
+        place(&mut shell),
+        "North",
+        "typing continues past the first match"
+    );
     shell.click_through(&["Similar places", "North ford bridge"]);
     assert_eq!(place(&mut shell), "North ford bridge");
+    shell.capture("timeline-where__completed__1200x800");
+    shell.press("ctrl-z");
+    assert_eq!(place(&mut shell), "North", "the choice is a field edit");
+    shell.press("ctrl-shift-z enter");
+    assert!(list_focused(&mut shell), "Enter leaves Where for the event");
     let saved = fs::read_to_string(&path).unwrap();
     assert!(saved.contains(prose) && saved.contains("^t-f3-road"));
 }
