@@ -245,31 +245,44 @@ pub(super) fn overrule(run: &Run, cx: &Context<SplatRoot>) -> Option<kit::Button
     Some(button)
 }
 
+/// One press can answer them all.
+pub(super) fn many_open_saves(run: &Run) -> bool {
+    run.targets().len() > 1 && run.next_save().is_some()
+}
+
+pub(super) fn refusal(run: &Run) -> Option<AnyElement> {
+    let reason = run.amount_refusal()?.to_owned();
+    let status = kit::Status::new(icons::WARN, reason.clone(), colors().result.warning);
+    Some(kit::target(kit::status(&status), reason).into_any_element())
+}
+
 pub(super) fn amount_feedback(
     run: &Run,
     panel: Panel,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
-    let (open, all) = (run.open_saves().len(), run.targets().len());
-    let fail = (open > 0 && all > 1).then(|| {
-        let words = match open == all {
+    if many_open_saves(run) {
+        let words = match run.open_saves().len() == run.targets().len() {
             true => "All failed",
-            false => "All others failed",
+            false => "Others failed",
         };
-        kit::Button::secondary("run-fail-saves", words)
+        let fail = kit::Button::secondary("run-fail-saves", words)
             .density(Density::Read)
             .fit()
             .hint("Record a failed save for each target that has none.")
-            .on_click(on_run(cx, Run::fail_open_saves))
-    });
-    let refusal = run.amount_refusal().map(|reason| {
-        let warning = colors().result.warning;
-        let status = kit::Status::new(icons::WARN, reason.to_owned(), warning);
-        kit::target(kit::status(&status), reason.to_owned())
-    });
-    if fail.is_some() || refusal.is_some() {
-        let line = kit::flex_row().flex_wrap().items_center().gap(theme::S);
-        return Some(line.children(fail).children(refusal).into_any_element());
+            .on_click(on_run(cx, Run::fail_open_saves));
+        // Over the card the line of the action has the words.
+        let apart = panel != Panel::Reference || run.page.hide_panel;
+        let hint = || {
+            let hint = run.target_hint(panel);
+            hint.map(|hint| kit::secondary_text(hint).into_any_element())
+        };
+        let words = apart.then(|| refusal(run).or_else(hint)).flatten();
+        let column = kit::v_flex().gap(theme::XS).children(words);
+        return Some(column.child(kit::h_flex().child(fail)).into_any_element());
+    }
+    if let Some(refusal) = refusal(run) {
+        return Some(refusal);
     }
     if let Some(button) = overrule(run, cx).filter(|_| !run.page.hide_panel) {
         return Some(kit::h_flex().child(button).into_any_element());

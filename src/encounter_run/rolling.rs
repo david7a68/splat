@@ -354,6 +354,9 @@ pub(super) fn save_bonus(entry: &Entry, ability: &str) -> Option<i64> {
 
 const SAVE_NEEDED: &str = "Save needed";
 
+/// The two answers to an open save, and if it is made.
+pub const SAVES: [(&str, bool); 2] = [("Failed", false), ("Saved", true)];
+
 pub(super) fn ask_ruling(name: &str, question: &str) -> String {
     format!("{name} · {question}. Right-click or press Shift+F10.")
 }

@@ -239,20 +239,28 @@ fn a_save_hits_each_target_by_its_own_result() {
     shell.click(CASTER);
     shell.press("ctrl-2");
     shell.click_through(&players);
-    dice(&mut shell, &[5, 4]);
+    dice(&mut shell, &[6, 4]);
+    let actor = shell.target_starting("Ember Cultist · AC");
+    let card = shell.expect_unclipped(&*actor);
     shell.click("Roll damage");
+    shell.expect_unclipped("All failed");
     shell.press("enter");
     let asks = shell.texts().into_iter();
-    let asks: Vec<_> = asks.filter(|(words, _)| words.contains("Save needed")).collect();
+    let asks: Vec<_> = asks
+        .filter(|(words, _)| words.contains("Save needed"))
+        .collect();
     assert_eq!(asks.len(), 1, "one refusal names them: {asks:?}");
     assert!(asks[0].0.ends_with(" and 1 more."), "{asks:?}");
+    shell.expect_unclipped(&*asks[0].0);
+    assert_eq!(shell.expect_unclipped(&*actor), card, "the card stays");
     shell.capture("run-rolls__07e-four-saves__1200x800");
     shell.press("f h");
     let open = shell.read_run(|run| run.open_saves());
     let who = shell.read_run(|run| run.rows()[open[0]].name.clone());
     whole(&mut shell, &[&*format!("Failed: the save of {who}")]);
     shell.click(&format!("Saved: the save of {who}"));
-    shell.click("All others failed");
+    assert_eq!(shell.expect_unclipped(&*actor), card, "the card stays");
+    shell.click("Others failed");
     assert!(shell.read_run(|run| run.open_saves().is_empty()));
     shell.capture("run-rolls__07f-saves-recorded__1200x800");
     shell.press("enter");
@@ -500,7 +508,7 @@ fn a_spellbook_spends_rolls_and_targets_from_the_card() {
     shell.press("escape");
     // The first roll of an action that recharges spends it, on the row and in the card.
     shell.click("Actions");
-    shell.scroll_into_view("Mark Cold Breath spent");
+    shell.scroll_into_view(Query::under("run-reader", "Mark Cold Breath spent"));
     on_run(&mut shell, |run| {
         let mut chips = run.chips(silver).into_iter();
         let breath = chips.position(|chip| chip.label.starts_with("Cold Breath"));
@@ -513,7 +521,7 @@ fn a_spellbook_spends_rolls_and_targets_from_the_card() {
     shell.scroll_into_view(&*menu);
     shell.capture("run-spells__10-recharge-spent__1200x800");
     shell.click(&menu);
-    whole(&mut shell, &["Mark Cold Breath ready"]);
+    shell.expect_unclipped(Query::menu("Mark Cold Breath ready"));
     assert!(!shell.shows_text("Roll the recharge of Cold Breath"));
     shell.press("escape escape");
     open_saved(&mut shell, RUN);

@@ -531,7 +531,11 @@ fn action_status(run: &Run, actions: bool, cx: &mut Context<SplatRoot>) -> impl 
     });
     if let Some(armed) = armed {
         let hint = || kit::roll_link::armed_hint(&armed).into_any_element();
-        let hint = super::dock::verdict(run).unwrap_or_else(hint);
+        // It takes the two lines that are there, so the card stays in its place.
+        let asks = super::dock::many_open_saves(run).then(|| super::dock::refusal(run));
+        let hint = super::dock::verdict(run)
+            .or(asks.flatten())
+            .unwrap_or_else(hint);
         return slot
             .child(div().pl(theme::S).pb(theme::XS).child(hint))
             .child(

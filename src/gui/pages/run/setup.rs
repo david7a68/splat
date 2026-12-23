@@ -260,9 +260,10 @@ fn row(
     let wrong = Run::invalid_total(&run.total_text(index)).then(|| {
         let words = kit::text(Type::Small, colors().result.warning, NO_TOTAL);
         // It ends under the end of its field.
-        kit::target(words, format!("{name}: {NO_TOTAL}"))
+        div()
             .flex_none()
             .pr(kit::IconButton::SIZE * 3.0 + PLACE + HERE)
+            .child(kit::target(words, format!("{name}: {NO_TOTAL}")))
     });
     let detail = kit::flex_row()
         .child(detail.flex_1().min_w_0())

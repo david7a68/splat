@@ -143,7 +143,7 @@ Moving the current participant takes effect after **Next turn**.
   Select **Roll damage** to see each target's share. A successful save can
   halve the damage or prevent it. When a player rolls at the table, select
   **Failed** or **Saved** on the row, or press F or H. The panel names the row
-  that the key answers for, and then goes to the next one. **All others
+  that the key answers for, and then goes to the next one. **Others
   failed** records the rest. If Splat needs a ruling, use the row menu. Click a mark or
   press H to change it. For one target, type the exact amount. For a group,
   type the full amount before halving. Check each row, then select **Apply**

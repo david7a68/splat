@@ -2984,7 +2984,7 @@ Undo. No roll and no save result stays beside a number that it did not make.
 
 **A save.** Click each target, the caster too. A creature with a modifier rolls at once. A player or a creature
 without one shows `Failed · Saved` on its row. `F` and `H` answer for the row that the action's hint names, and
-the keyboard goes to the next one. `All others failed` records the rest. A made save takes half or nothing by the
+the keyboard goes to the next one. `Others failed` records the rest. A made save takes half or nothing by the
 spell's rule. `Roll damage` rolls once for all targets, and `Reroll damage` keeps the marks. Each row shows its
 own share, and Enter applies them all. Damage waits while a target still needs a save, and one line names them.
 

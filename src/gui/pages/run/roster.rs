@@ -2,7 +2,7 @@
 use super::{in_row, in_run, measure, named, on_row, on_run_plain, on_value};
 use crate::design::{hp_state, hp_word};
 use crate::encounter_run::effect::{Move, Time};
-use crate::encounter_run::rolling::RowChoice;
+use crate::encounter_run::rolling::{RowChoice, SAVES};
 use crate::encounter_run::view;
 use crate::encounter_run::{
     Command, Condition, FocusTarget, Panel, Participant, Phase, RowFocus, Run,
@@ -492,7 +492,7 @@ impl States {
             );
         }
         if run.save_open(index) {
-            for (words, made) in [("Failed", false), ("Saved", true)] {
+            for (words, made) in SAVES {
                 let name = format!("{words}: the save of {who}");
                 first.push(part(words, c.accent).act(name, move |run, index| {
                     run.row_choice(index, RowChoice::Save(made));
