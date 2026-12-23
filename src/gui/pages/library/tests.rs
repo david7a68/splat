@@ -2038,7 +2038,8 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
     let [.., before, last] = &all[..] else {
         panic!("two rows: {all:?}")
     };
-    shell.press("end enter");
+    let end = row(&mut shell, last);
+    shell.click(&end);
     has_keyboard(&mut shell, last);
     reader_action(&mut shell, "Delete entry");
     loaded(&mut shell);
