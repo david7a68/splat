@@ -989,9 +989,13 @@ fn inline_value(line: &str, value: &Value) -> Option<String> {
 
 /// The key that a line of front matter starts, plain or in quotes.
 pub fn line_key(line: &str) -> Option<String> {
-    let raw = line.split_once(':')?.0;
-    let own = !line.starts_with([' ', '\t', '#', '-']);
-    own.then(|| serde_yaml_ng::from_str(raw).ok())?
+    if line.starts_with([' ', '\t', '#', '-']) {
+        return None;
+    }
+    match serde_yaml_ng::from_str(line.split_once(':')?.0) {
+        Ok(Value::String(key)) => Some(key),
+        _ => None,
+    }
 }
 
 /// True for a line that can belong to the key above it.

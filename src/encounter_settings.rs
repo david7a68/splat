@@ -264,7 +264,7 @@ fn in_play_lines(lines: &[&str]) -> Option<std::ops::Range<usize>> {
     let start = lines.iter().position(key)?;
     let below = lines[start + 1..].iter();
     let len = below.take_while(|line| below_key(line)).count();
-    let own = |line: &&str| !line.trim().is_empty() && !line.starts_with('#');
+    let own = |line: &&str| !line.trim().is_empty() && !line.trim_start().starts_with('#');
     let last = lines[start..=start + len].iter().rposition(own)?;
     Some(start..start + last + 1)
 }
@@ -893,6 +893,16 @@ mod tests {
             let refused = set_in_play(&commented, &[c]).unwrap_err();
             assert!(refused.contains("has comments"), "{refused}");
         }
+        let list = format!("\"splat_in_play\":\n  - id: {a}\n");
+        let text = |list: &str| {
+            plain.replacen(
+                "\n---\n",
+                &format!("\n{list}  # My tags\ntags: [dnd]\n---\n"),
+                1,
+            )
+        };
+        let added = set_in_play(&text(&list), &[a, c]).unwrap();
+        assert_eq!(added, text(&format!("{list}  - id: {c}\n")));
         for (rows, has) in [
             (String::new(), vec![]),
             ("splat_in_play: []\n".into(), vec![]),
