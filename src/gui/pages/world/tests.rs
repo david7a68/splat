@@ -247,7 +247,7 @@ fn world_list_and_new_npc() {
     assert!(!title(&mut shell), "another note's title has none");
     shell.click_starting("Watchkeeper · ");
     assert!(title(&mut shell), "the title has the mark again");
-    shell.click(undo);
+    shell.click_through(&["Recent actions", undo]);
     assert!(file.exists() && title(&mut shell));
     shell.expect_unclipped("Discard relationships");
     shell.click("Relationships");
@@ -632,7 +632,7 @@ fn world_places_change_and_undo() {
     shell.show_note(rook);
     shell.expect_bounds("Guard", "Rook's stat block shows before the Undo");
     let before = shell.index_generation();
-    shell.click("Undo change to Stat block");
+    shell.click_through(&["Recent actions", "Undo change to Stat block"]);
     shell.wait_until("the Undo's note loads again", |root| {
         root.app.lookup.index().map(|index| index.generation()) != before
     });
@@ -994,7 +994,7 @@ fn world_held_npc_row_discard_and_undo() {
     let wren_id = shell.read_app(|app| app.lookup.current_id().unwrap());
     let wren = shell.campaign().path.join("People/Wren Hallow.md");
     let written = std::fs::read(&wren).unwrap();
-    shell.click(undo);
+    shell.click_through(&["Recent actions", undo]);
     assert_eq!(
         std::fs::read(&wren).ok(),
         Some(written),

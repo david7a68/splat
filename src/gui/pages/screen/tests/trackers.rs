@@ -548,7 +548,9 @@ fn trackers_in_the_lookup_tile_and_the_timeline_result() {
     let undo = undo_named(&mut shell, "Undo add");
     shell.click(&undo);
     assert_eq!((events(&mut shell), clock(&mut shell)), (before, now));
-    shell.click_through(&["Recent actions", "Add to Timeline", "Show event"]);
+    shell.click("Recent actions");
+    shell.click(Query::under("current-result", "Add to Timeline"));
+    shell.click("Show event");
     assert_eq!(shell.page(), Page::Timeline);
     shell.click(&undo);
     shell.click("DM screen");

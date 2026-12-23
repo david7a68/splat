@@ -20,14 +20,14 @@ pub(super) struct Results {
     lines: RefCell<BTreeMap<ResultOrder, Line>>,
     newest: ResultOrder,
     shown: Option<Shown>,
-    expanded: bool,
-    available: bool,
+    available: Option<ResultOrder>,
 }
 
 struct Shown {
     focus: FocusHandle,
     _timer: Task<()>,
     hovered: bool,
+    expanded: bool,
 }
 
 pub(crate) fn begin(window: &Window, cx: &mut Context<SplatRoot>) {
@@ -40,24 +40,26 @@ pub(crate) fn begin(window: &Window, cx: &mut Context<SplatRoot>) {
 /// Done closes the result of the layout change, leaving its step with the screen.
 pub(crate) fn end(order: ResultOrder, window: &Window, cx: &mut App) {
     let results = &mut layer::of(window, cx).results;
-    if results.newest == order {
-        results.shown = None;
-        results.expanded = false;
+    if results.available == Some(order) {
+        hide(window, cx);
     }
+}
+
+pub(super) fn hide(window: &mut Window, cx: &mut App) {
+    layer::of(window, cx).results.shown = None;
+    window.refresh();
 }
 
 /// An action such as removing a pasted picture has no keyboard equivalent. The DM can
 /// ask to see the actions that still apply to the open objects, even after the timer.
 pub(crate) fn history(window: &Window, cx: &App) -> Option<Button> {
     let results = &layer::get(window, cx)?.results;
-    results.available.then(|| {
+    results.available.map(|_| {
         Button::quiet("show-results", "Recent actions")
             .density(Density::Read)
             .on_click(|_, window, cx| {
-                let shown = start(window, cx);
-                let results = &mut layer::of(window, cx).results;
-                results.expanded = true;
-                results.shown = Some(shown);
+                let shown = start(window, cx, true);
+                layer::of(window, cx).results.shown = Some(shown);
                 window.refresh();
             })
     })
@@ -93,7 +95,7 @@ pub(super) fn addition(window: &Window, cx: &App, order: ResultOrder, message: M
     }
 }
 
-fn start(window: &mut Window, cx: &mut App) -> Shown {
+fn start(window: &mut Window, cx: &mut App, expanded: bool) -> Shown {
     let timer = window.spawn(cx, async move |cx| {
         loop {
             cx.background_executor().timer(Duration::from_secs(8)).await;
@@ -102,10 +104,7 @@ fn start(window: &mut Window, cx: &mut App) -> Shown {
                 if shown.is_some_and(|s| s.hovered || s.focus.contains_focused(window, cx)) {
                     return true;
                 }
-                let results = &mut layer::of(window, cx).results;
-                results.shown = None;
-                results.expanded = false;
-                window.refresh();
+                hide(window, cx);
                 false
             });
             if !matches!(held, Ok(true)) {
@@ -117,44 +116,48 @@ fn start(window: &mut Window, cx: &mut App) -> Shown {
         focus: cx.focus_handle(),
         _timer: timer,
         hovered: false,
+        expanded,
     }
 }
 
 /// Render after the editors have contributed their lines, before a dialog covers the page.
 #[derive(IntoElement)]
-pub(crate) struct Overlay;
+pub(crate) struct Overlay {
+    pub(crate) screen: bool,
+}
 
 impl RenderOnce for Overlay {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let results = &mut layer::of(window, cx).results;
         let mut lines = results.lines.take();
-        if results.available == lines.is_empty() {
-            results.available = !lines.is_empty();
+        let available = lines.keys().next_back().copied();
+        if results.available.is_some() != available.is_some() {
             super::refresh_next_frame(window);
         }
-        let Some((&id, _)) = lines.last_key_value() else {
+        if results.available != available {
             results.shown = None;
-            results.expanded = false;
+            results.available = available;
+        }
+        let Some(id) = available else {
             return div().absolute().size_0().into_any_element();
         };
+        let latest = !lines[&id].dismissed;
         if id > results.newest {
             results.newest = id;
-            results.expanded = false;
-            let shown = start(window, cx);
+            let shown = start(window, cx, false);
             layer::of(window, cx).results.shown = Some(shown);
         }
         let results = &mut layer::of(window, cx).results;
-        if id < results.newest && !results.expanded {
+        if !latest && results.shown.as_ref().is_some_and(|s| !s.expanded) {
             results.shown = None;
         }
         let Some(shown) = results.shown.as_ref() else {
             return div().absolute().size_0().into_any_element();
         };
-        let latest = id == results.newest && !lines[&id].dismissed;
         let message = latest.then(|| lines.pop_last().unwrap().1.message);
         let count = lines.len();
         let additions = lines.values().all(|line| line.addition);
-        let open = count > 0 && results.expanded;
+        let open = count > 0 && shown.expanded;
         let earlier = (count > 0).then(|| {
             let words = match count {
                 _ if additions => format!("Earlier additions ({count})"),
@@ -166,18 +169,25 @@ impl RenderOnce for Overlay {
                 .density(Density::Read)
                 .on_click(move |_, window, cx| {
                     let results = &mut layer::of(window, cx).results;
-                    results.expanded = !open;
                     if open && !latest {
                         results.shown = None;
+                    } else if let Some(shown) = &mut results.shown {
+                        shown.expanded = !open;
                     }
                     window.refresh();
                 })
         });
         let row = super::h_flex()
             .gap(S)
-            .children(message.map(|line| div().flex_1().min_w_0().child(line.small())))
+            .children(message.map(|line| {
+                div()
+                    .id("current-result")
+                    .flex_1()
+                    .min_w_0()
+                    .child(line.current())
+            }))
             .children(earlier);
-        let mut body = super::v_flex().gap(S).py(S).child(row);
+        let mut body = super::v_flex().gap(S).py(S).pl(XS).child(row);
         if open {
             body = body.children(
                 lines
@@ -209,7 +219,15 @@ impl RenderOnce for Overlay {
             );
         super::v_flex()
             .absolute()
-            .bottom(Density::Read.row() + L + S + SCROLL_BAR_WIDTH + XS)
+            .bottom(
+                SCROLL_BAR_WIDTH
+                    + XS
+                    + if self.screen {
+                        Density::Read.row() + L + S
+                    } else {
+                        S
+                    },
+            )
             .left(L)
             .right(L)
             .items_start()

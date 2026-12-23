@@ -1057,7 +1057,9 @@ impl Render for SplatRoot {
             .children(pages::screen::pin_footer(self, window, cx))
             .children(self.file_notice(cx))
             .children(pages::sessions::render_banner(self, window, cx))
-            .child(kit::results::Overlay);
+            .child(kit::results::Overlay {
+                screen: self.app.page == crate::Page::Screen,
+            });
         places::observe(self);
         let rail = rail::render(self, window, cx);
         let rail = rail.when(inert, |rail| rail.opacity(0.6));

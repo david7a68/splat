@@ -2598,10 +2598,8 @@ fn zoom_keeps_the_pointer_and_the_file_coordinates() {
                     shell.click_at(title.center());
                     shell.press("delete");
                     let after = shell.expect_unclipped("Canvas area");
-                    assert!(
-                        title.bottom() > after.bottom() - SCROLL_BAR_WIDTH,
-                        "only when the result goes is the title fully visible: {title:?}, {area:?} to {after:?}"
-                    );
+                    assert_eq!(area, after, "the result leaves the canvas in place");
+                    assert!(title.bottom() <= after.bottom() - SCROLL_BAR_WIDTH);
                 }
                 "only" | "two" => {
                     if act == "two" {

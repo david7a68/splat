@@ -241,7 +241,7 @@ impl Cost {
         Some(Self {
             covers_watched: covered.is_some() && (watched || kinds().any(Kind::is_log)),
             lost,
-            scrolls: after.scroll != now.scroll,
+            scrolls: after.scroll != now.scroll || (after.scrolls && !now.scrolls),
             cramped: watched && zone.keep.is_some_and(|keep| !keep.holds(usual)),
             height: (scene.row(scene.grid) - scene.row(&grid)) as i64,
             covers_pin,

@@ -79,8 +79,8 @@ pub(crate) fn lines(
         let message = kit::Message::new(Tone::Warning, why.clone());
         lines.push((why, message.into_any_element()));
     }
-    if let Some(words) = said.words {
-        let mut message = kit::Message::new(Tone::Success, words.clone());
+    if let Some((receipt, words)) = said.words {
+        let mut message = kit::Message::new(Tone::Success, words);
         if let Some((order, undo)) = said.undo {
             let button = kit::Button::quiet(id("undo"), "Undo")
                 .name(undo.clone())
@@ -89,7 +89,7 @@ pub(crate) fn lines(
             message = message.action(kit::undo_button(button, press));
             kit::results::report(cx, order, message, false);
         } else {
-            lines.push((words, message.into_any_element()));
+            kit::results::report(cx, receipt, message, false);
         }
     }
     if let Some(fault) = said.fault {

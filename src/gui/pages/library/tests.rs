@@ -822,11 +822,15 @@ fn library_author() {
     shell.click("Markdown editor");
     shell.press("ctrl-end");
     shell.type_text(THIRD_WORDS);
+    let editor = shell.expect_unclipped("Markdown editor");
     shell.click("Discard");
     assert!(!shell.library_dirty());
-    let undo = shell.expect_unclipped("Undo discard of Ash Exposure");
-    let editor = shell.expect_unclipped("Markdown editor");
-    assert!(undo.top() >= editor.bottom());
+    shell.expect_unclipped("Undo discard of Ash Exposure");
+    assert_eq!(
+        shell.expect_unclipped("Markdown editor"),
+        editor,
+        "a result takes no editing room"
+    );
     shell.capture("library-author__07-library-draft-discarded__1200x800");
     shell.click("id:page-more-button-Library");
     shell.capture("library-author__08-package-actions__1200x800");
@@ -1442,6 +1446,7 @@ fn library_to_encounter_copy() {
     );
     shell.expect_unclipped("Open draft");
     shell.capture("library-to-encounter__03a-added-in-library__1200x800");
+    shell.click("Recent actions");
     shell.click("Undo copy Aboleth to The Emberfall Marches/Creatures");
     assert!(
         copied.is_file()
@@ -1476,7 +1481,10 @@ fn library_to_encounter_copy() {
     shell.click_through(&["Open draft", "Save encounter", "id:encounter-back"]);
     assert!(shell.read_app(|app| app.encounters.draft_name().is_none()));
     library(&mut shell);
-    shell.click("Undo copy Aboleth to The Emberfall Marches/Creatures");
+    shell.click_through(&[
+        "Recent actions",
+        "Undo copy Aboleth to The Emberfall Marches/Creatures",
+    ]);
     assert!(
         copied.is_file()
             && shell.has_text(|text| text.contains("The saved roster") && text.contains("Deep Ford.md")),

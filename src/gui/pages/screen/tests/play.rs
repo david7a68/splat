@@ -759,6 +759,7 @@ fn the_results_do_not_cover_the_grid() {
         shell.wait(wait);
         shell.expect_target("3 older results", "the pointer holds the results open");
         shell.pointer_batch(vec![pointer::hover(grid.origin)]);
+        shell.press("alt-1");
         shell.wait(wait);
         shell.expect_no_target("Window results", "the result goes away by itself");
         shell.expect_unclipped("Recent actions");
@@ -768,7 +769,7 @@ fn the_results_do_not_cover_the_grid() {
         );
         let notes = |app: &crate::Splat| app.screen.screen().unwrap().grid("notes").is_some();
         assert!(!shell.read_app(notes));
-        shell.press("escape ctrl-z");
+        shell.press("ctrl-z");
         assert!(
             shell.read_app(notes),
             "the keyboard still undoes the grid removal"

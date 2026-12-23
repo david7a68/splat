@@ -280,7 +280,7 @@ fn a_new_tile_is_seen_and_puts_nothing_out_of_view() {
         let look = |shell: &mut Shell, how: &str| {
             let (tiles, scrolls) = in_view(shell);
             let long = [tall, over, middle].contains(&file);
-            assert_eq!(scrolls, long, "{name}, {how}: a scroll bar");
+            assert_eq!(scrolls, long, "{name}, {how}: a scroll bar. {tiles:?}");
             tiles
         };
         let check = |shell: &mut Shell, before: &[(String, String)], place, words: &str| {

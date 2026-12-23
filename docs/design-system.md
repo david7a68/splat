@@ -1000,6 +1000,8 @@ The window shows the newest completed action above the foot of the page. It take
 note, list or grid. A newer result replaces it. **N older results** opens the earlier actions that
 still apply here. The message closes after about eight seconds unless the pointer or keyboard is on it.
 Returning to a note does not replay its message. Closing the message leaves Ctrl+Z available.
+**Recent actions** in the rail reopens actions for the objects in view. This includes actions with
+no keyboard equivalent, such as taking back the file of a pasted picture.
 
 **Undo.** The button says `Undo`. Its name and hint give the full action, such as `Undo delete Ash Wolf`.
 A button takes back its named step. Ctrl+Shift+Z restores that step, if it supports Redo. Ctrl+Z
@@ -1893,7 +1895,8 @@ wait.
 On Packages, `Save selections` stands directly below the header, before notices, the review and the lists, and
 stays in view. The notices, the review and the content issues share one scroll area above the lists. The package
 list and its entries take the height below them, and each scrolls in its own column. The footer
-shows a failed Save, then each chosen package that Splat cannot find. A page with no lists to show (the load failed) puts its error
+shows a failed Save, then each chosen package that Splat cannot find. A page with no lists to show
+(the load failed) puts its error
 at the top, where an empty state starts. A blank page with its only message at the bottom looks as if it did not
 load.
 
@@ -3278,8 +3281,8 @@ Obsidian keeps the vault's attachments, else beside the note. PNG, JPEG and WebP
 by name. The embeds of one act are one edit. The result's Undo removes the embed and the file while both are as
 Splat wrote them. An image that the campaign already holds is embedded with no copy.
 
-**Results.** A link or image that the editor added appears in the window's result line. The count
-of additions still opens their Undo buttons after the message closes. Refusals and unfinished NPCs
+**Results.** A link or image that the editor added appears in the window's result line. **Recent
+actions** still opens their Undo buttons after the message closes. Refusals and unfinished NPCs
 stay with the editor.
 
 **Templates.** The page has a list and an editor. **Sessions**, Escape, Alt+Left, the keys of the left panel and
@@ -3577,8 +3580,8 @@ one session that every tile reads:
 - Keep a chosen row height on this computer for all campaigns. `Automatic` clears it. Without a choice, the used
   rows of each layout fit the window (`fit_rows`), and a grid scrolls only when they do not fit at 48 px. An
   empty grid counts the starter's seven rows. The rows leave room for the fight strip.
-  Completed actions move no tile. Arrange holds the count of rows from
-  its start, so that a change of one tile leaves the others as they are. `Done` fits them again.
+  Completed actions move no tile. Arrange holds the count of rows from its start, so that a change of one
+  tile leaves the others as they are. `Done` fits them again.
 - **A new tile or pin goes where the DM sees it** (`placement::best`). Pin and `Add tile` ask the same function.
   For each place it makes the act on a copy of the grid (`placement::outcome`) and
   reads where the page then draws each tile: the fitted rows and the scroll that shows the new tile,
@@ -3586,7 +3589,7 @@ one session that every tile reads:
   with it. The first difference between two places decides:
   1. It covers no tile that the DM watches: Party, Current section, Fight, Lookup and the session's log.
   2. The fewest titles go out of view or under the new tab. A pin may cover a pin.
-  3. The view stays where it is.
+  3. The view stays where it is and needs no new vertical scroll bar.
   4. Party, Current section, Fight and Lookup keep their usual size.
   5. The rows keep the most height, so the other tiles keep theirs.
   6. It covers no pin, then takes no part of a tile: free room and an empty tile come first.
@@ -4158,9 +4161,9 @@ apply](#how-settings-apply) for saving.
   and the row then says how to resume them.
 - **Add from D&D Beyond** lists the account's campaigns once connected. A linked one opens its campaign; another
   offers `Add…`, and `Link to <campaign>` while the open campaign has no link.
-- An added copy, a removal and a discarded form each
-  have their own Undo. `Remove from Splat` changes only the registration and keeps the folder. Undo is refused
-  when the settings file or the folder no longer allows it, and it follows the campaign lock.
+- An added copy, a removal and a discarded form each have their own Undo. `Remove from Splat` changes only the
+  registration and keeps the folder. Undo is refused when the settings file or the folder no longer allows it,
+  and it follows the campaign lock.
 - **Archives.** Count spare copies in the background. Show the count older than 90 days, else 30, else 7, with
   `Clean up…`. The dialog names the folder, has the ages 7, 30, 90 and 365 days, lists the files, and says
   whether they go to the Trash or for good. `Keep the archives` comes first. The result names each file that

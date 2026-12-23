@@ -739,7 +739,7 @@ fn plan_rows_change_their_order() {
         assert_eq!(note_words(shell), crate::sessions::body_of(file));
         shell.expect_focus(&format!("id:plan-row-{}", row.key(0)));
     }
-    shell.click("Undo move Goblin Wave");
+    shell.click_through(&["Recent actions", "Undo move Goblin Wave"]);
     assert_eq!(read(), moved);
     shell.click_through(&["More actions for Goblin Wave", "Remove from plan"]);
     let dawn = RowId::Item {
@@ -757,7 +757,7 @@ fn plan_rows_change_their_order() {
     shell.click_through(&["Rest", "Add long rest to Timeline"]);
     shell.click_through(&["id:nav-Timeline", "id:nav-Session"]);
     assert_eq!(read(), without);
-    shell.click("Undo remove Goblin Wave");
+    shell.click_through(&["Recent actions", "Undo remove Goblin Wave"]);
     assert_eq!((read(), shell.event_count()), (moved.clone(), events + 1));
 
     // A sync moves another row. Only the move of Goblin Wave goes back.
@@ -1356,9 +1356,12 @@ fn plan_add_menu_layout() {
             shell.capture(&format!("session-plan-add-menu__fight-actions__{dims}"));
             let main = shell.expect_unclipped("Note text");
             shell.click("Remove from plan");
-            let undo = shell.expect_unclipped("Undo remove Bridge Ambush");
+            shell.expect_unclipped("Undo remove Bridge Ambush");
             let after = shell.expect_unclipped("Note text");
-            assert!(after.bottom() <= undo.top() && after.top() <= main.top());
+            assert!(
+                after.bottom() >= main.bottom() && after.top() <= main.top(),
+                "the result takes no height from the note"
+            );
             main.size
         },
     );

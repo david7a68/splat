@@ -507,6 +507,7 @@ fn recording_tab() {
     assert!(mine.contains("Keep the bard’s rhymes."));
     shell.click_through(&[
         "Use Splat’s own instructions: First pass: clean and mark",
+        "Dismiss this message",
         "Use Splat’s own instructions: Second pass: check and summarize",
     ]);
     assert_eq!(prompt(&mut shell, Prompt::Clean), defaults.0);

@@ -224,6 +224,7 @@ impl Room {
             view: (view.width.into(), view.height.into()),
             column,
             scroll: offset,
+            scrolls: most.y > px(0.),
         }
     }
 }
@@ -240,6 +241,7 @@ pub(super) struct Drawn {
     pub(super) view: (f32, f32),
     column: f32,
     pub(super) scroll: Point<Pixels>,
+    pub(super) scrolls: bool,
 }
 
 impl Drawn {

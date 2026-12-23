@@ -153,6 +153,7 @@ type Answer = Option<Result<(), Refused>>;
 
 /// The last rest, with each sheet's answer (`None` until it comes).
 struct Rested {
+    receipt: ResultOrder,
     campaign: Uuid,
     session: Option<Uuid>,
     rest: Rest,
@@ -165,7 +166,7 @@ struct Rested {
 
 #[derive(Default)]
 pub(crate) struct Said {
-    pub(crate) words: Option<String>,
+    pub(crate) words: Option<(ResultOrder, String)>,
     pub(crate) undo: Option<(ResultOrder, String)>,
     /// Why the last Undo took nothing back.
     pub(crate) undo_refused: Option<(ResultOrder, String)>,
@@ -272,7 +273,7 @@ impl crate::Splat {
         });
         let fault = faults.collect::<Vec<_>>().join(" ");
         Said {
-            words: (!words.is_empty()).then(|| words.join(" ")),
+            words: (!words.is_empty()).then(|| (done.receipt, words.join(" "))),
             undo,
             undo_refused,
             fault: (!fault.is_empty()).then_some(fault),
@@ -491,6 +492,7 @@ impl crate::Splat {
             sheets.push((sheet, answer));
         }
         self.rests.done = Some(Rested {
+            receipt: ResultOrder::issue(),
             campaign: ask.campaign,
             session: ask.session,
             rest: ask.rest,
