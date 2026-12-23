@@ -116,16 +116,22 @@ pub(super) fn render(
     let before = L * if aside { 12. } else { 23. };
     let shares = available - before >= theme::PANEL_MIN_WIDTH;
     let room = if shares { available - before } else { edge };
-    // A fault of the fields in the header stands over `Last time`. The line has its room also
-    // without the two, so nothing moves.
-    let fault = root.app.sessions.details_fault().map(|why| {
-        let why = kit::text::one_line(Type::Small, colors().result.warning, why);
-        kit::h_flex().absolute().inset_0().child(why)
+    // What the fields in the header say stands over `Last time`. The line has its room also without
+    // the two, so nothing moves.
+    let details = root.app.sessions.details_line(&root.app.timeline);
+    let details = details.map(|line| {
+        let ink = match line {
+            Ok(_) => colors().muted,
+            Err(_) => colors().result.warning,
+        };
+        let words = line.unwrap_or_else(str::to_owned);
+        let words = kit::text::one_line(Type::Small, ink, words);
+        kit::h_flex().absolute().inset_0().child(words)
     });
     let last = last.map(|last| last_time(root, last, room, cx));
-    let last = last.map(|line| line.when(fault.is_some(), |line| line.invisible()));
+    let last = last.map(|line| line.when(details.is_some(), |line| line.invisible()));
     let line = kit::h_flex().relative().min_h(Density::Read.control());
-    let line = line.flex_1().min_w_0().children(last).children(fault);
+    let line = line.flex_1().min_w_0().children(last).children(details);
     let mut line = Some(line);
     let recordings = recordings_button(root, cx);
     let toolbar = kit::wrapping_row()

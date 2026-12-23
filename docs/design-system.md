@@ -3008,11 +3008,14 @@ changes what is above it.
 **Details.** Number, title and date are one form with one save. **Rename…**, F2 on a session row and the date
 button open the whole form with the focus on the field that the DM asked for. The form takes the place of the
 picker, the date and the actions of the header. A running recording keeps its controls, and the question before
-a recording opens there too. The date takes `YYYY-MM-DD`; Up and Down step one day. A value that cannot be saved
-says why under the fields, on the line of **Last time**. That line has its room also in the first session, so
-nothing moves. **Save session**, Enter and Ctrl+S in a field save all three. Escape leaves the
-form and keeps its fields with the session. **Cancel** discards them, with Undo. The note saves on its own:
-while the form is open, its state says `Note saved`.
+a recording opens there too. The date takes `YYYY-MM-DD`, `today` or a day and a month, such as `3 January` or
+`Jan 3 2027`. Without a year a **Planned** session takes the next such day, and each other one the nearest. While
+the DM changes the date, the line of **Last time** gives the day in full. When the form cannot be saved, that line
+says why. It has its room also in the first session, so nothing moves. The file keeps `YYYY-MM-DD`, and a refused
+save keeps the words that the DM typed. Splat guesses nothing in a date that stands in the file. Up and Down step
+one day. **Save session**, Enter and Ctrl+S in a field save all three. Escape leaves the form and keeps
+its fields with the session. **Cancel** discards them, with Undo. The note saves on its own: while the form is
+open, its state says `Note saved`.
 
 **New session.** The form has **Title (optional)**, then **Number** and **Date** side by side where they fit,
 then **Template** with a preview of the headings. The template starts at the last one used in this campaign.
