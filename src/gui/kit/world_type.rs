@@ -158,9 +158,7 @@ fn with_types(
                 .rsplit_once('/')
                 .map_or("Campaign", |(folder, _)| folder);
             let mut detail = format!("{description} · {folder}/");
-            if world::uses_template(index, &kind)
-                && let Some(template) = world::template_hint(index, &kind)
-            {
+            if let Some(template) = world::template_hint(index, &kind) {
                 detail.push_str(&format!(" · {template}"));
             }
             item = item

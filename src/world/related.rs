@@ -284,6 +284,7 @@ pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
     }
     let members = index.members(item.entry.id);
     listed.extend(members);
+    let listed_here = listed.clone();
     let mut groups: BTreeMap<(u8, String), Vec<usize>> = BTreeMap::new();
     for &position in members {
         groups
@@ -347,6 +348,7 @@ pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
                 line.task.is_none() || index.items[source].note_role() != Some(Role::Session)
             })
             .filter(|line| !(said && line.label.is_none() && line.text == summary))
+            .filter(|line| !(listed_here.contains(&source) && line.only_places()))
             .collect();
         let from = &index.items[source];
         let file = crate::lookup::NoteFile::of(&from.entry);

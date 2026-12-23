@@ -628,6 +628,7 @@ pub struct Keys<V> {
     rows: Option<Rc<Rows<V>>>,
     /// The objects whose rows show a menu button.
     menus: Option<ShowsMenu>,
+    menus_over: bool,
     start: Option<SharedString>,
     follow: Follow<V>,
     tree: Option<Rc<Tree<V>>>,
@@ -644,6 +645,7 @@ impl<V> Clone for Keys<V> {
             page: self.page,
             rows: self.rows.clone(),
             menus: self.menus.clone(),
+            menus_over: self.menus_over,
             start: self.start.clone(),
             follow: match &self.follow {
                 Follow::Press => Follow::Press,
@@ -662,7 +664,8 @@ fn menu_id(list: &ElementId, id: &str) -> ElementId {
 
 impl<V: 'static> Keys<V> {
     pub fn listed(&self) -> super::list::Listed {
-        super::list::Listed::in_list(self.tree.is_some(), self.menus.is_some())
+        let room = self.menus.is_some() && !self.menus_over;
+        super::list::Listed::in_list(self.tree.is_some(), room)
     }
 
     /// `act` answers whether the page took the pressed row. False: it refused, and the keyboard
@@ -681,6 +684,7 @@ impl<V: 'static> Keys<V> {
             page,
             rows: None,
             menus: None,
+            menus_over: false,
             start: None,
             follow: Follow::Press,
             tree: None,
@@ -722,6 +726,13 @@ impl<V: 'static> Keys<V> {
 
     pub fn menus_on(mut self, shows: impl Fn(&str) -> bool + 'static) -> Self {
         self.menus = Some(Rc::new(shows));
+        self
+    }
+
+    /// The menu button lies over the end of its row, for the pointer and the keyboard. The words of
+    /// the row have the whole width.
+    pub fn menus_over(mut self) -> Self {
+        self.menus_over = true;
         self
     }
 
@@ -1186,10 +1197,14 @@ impl<V: 'static> Keys<V> {
                     menu(window, cx);
                     cx.stop_propagation();
                 });
-                end = end.child(match selected || expanded {
+                let shown = expanded || if keys.menus_over { ring } else { selected };
+                let slot = match shown {
                     true => div().child(trigger.listed()),
                     false => trigger.on_row_hover(),
-                });
+                };
+                end = end.child(slot.when(keys.menus_over, |slot| {
+                    slot.rounded(RADIUS_CONTROL).bg(c.raised)
+                }));
             }
             let mut frame = super::menu::shows_on_hover(div())
                 .id((list_id.clone(), format!("row-{at}")))

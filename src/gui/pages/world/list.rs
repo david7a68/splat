@@ -1,12 +1,13 @@
-//! The list of the World page: checks, notes in their groups, and the files to repair.
+//! The list of the World page: notes in their groups, the files to repair, and the checks under them.
 use super::{SplatRoot, on_words};
 use crate::gui::kit::RowIds as _;
 use crate::gui::kit::list::{TreeRow, tree_heading};
 use crate::gui::pages::filters;
 use crate::gui::{icons, kit, theme};
 use crate::lookup::{ContentIndex, filters::Query};
-use crate::world::Passage;
 use crate::world::page::{GroupKey, Layout, ListRow, Pane, Scope, View};
+use crate::world::reader::can_go_in;
+use crate::world::{Passage, SuggestedPlace};
 use gpui::{
     AnyElement, App, Context, InteractiveElement, IntoElement, ListAlignment, ListState,
     ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window,
@@ -21,7 +22,6 @@ use uuid::Uuid;
 #[derive(Clone, PartialEq)]
 enum Flat {
     Nothing(String),
-    Check(View, &'static str, String),
     Heading {
         key: GroupKey,
         count: usize,
@@ -42,17 +42,12 @@ enum Flat {
 }
 
 impl Flat {
-    fn check_id(title: &str) -> String {
-        format!("check:{title}")
-    }
-
     fn file_id(path: &str) -> String {
         format!("file:{path}")
     }
 
     fn id(&self) -> Option<SharedString> {
         match self {
-            Self::Check(_, title, _) => Some(Self::check_id(title).into()),
             Self::Note { id, .. } => Some(id.to_string().into()),
             Self::File { path, .. } => Some(Self::file_id(path).into()),
             _ => None,
@@ -143,7 +138,6 @@ struct Key {
     search: String,
     filter: Filter,
     folds: u64,
-    checks: Vec<(View, &'static str, String)>,
     repairs: Vec<Flat>,
 }
 
@@ -238,10 +232,7 @@ fn search_row(index: &ContentIndex, rows: &[Flat], search: &str) -> Option<usize
 fn rows(root: &mut SplatRoot, index: &ContentIndex, key: &Key) -> Vec<Flat> {
     let page = &mut root.app.world_page;
     let groups = page.groups(index);
-    let checks = key.checks.iter().cloned();
-    let mut rows: Vec<_> = checks
-        .map(|(view, title, detail)| Flat::Check(view, title, detail))
-        .collect();
+    let mut rows = Vec::new();
     let searching = !key.search.trim().is_empty();
     let stories = matches!(key.layout, Layout::Storylines | Layout::Reminders);
     if groups.is_empty()
@@ -254,7 +245,9 @@ fn rows(root: &mut SplatRoot, index: &ContentIndex, key: &Key) -> Vec<Flat> {
         } else {
             match key.layout {
                 Layout::Storylines => "No storylines yet.",
-                Layout::Reminders => "No reminders yet.",
+                Layout::Reminders => {
+                    "No reminders yet. In a storyline, type a line like “- [[Court]]: Ask about the seal.” under Reminders."
+                }
                 Layout::Directory(Some(_)) => "No notes in this place.",
                 _ => "No world notes yet.",
             }
@@ -347,7 +340,6 @@ pub(super) fn render(
         search: search.clone(),
         filter: filter.clone(),
         folds: page.folds,
-        checks: page.check_rows(),
         repairs: repairs(root),
     };
     let place = kit::PlaceKey::new("world-list", root.app.campaigns.active_id())
@@ -427,16 +419,10 @@ pub(super) fn render(
                 .child(div().flex_none().child(show)),
         )
     } else {
-        filter_bar.below(div())
+        filter_bar
     };
-    let open = open.or_else(|| {
-        if let Some(repair) = page.open_repair() {
-            return Some(Flat::file_id(&repair.path));
-        }
-        let checks = &root.pages.world.list.key.as_ref()?.checks;
-        let (_, title, _) = checks.iter().find(|(view, ..)| *view == page.view())?;
-        Some(Flat::check_id(title))
-    });
+    let open = open.or_else(|| Some(Flat::file_id(&page.open_repair()?.path)));
+    let checks = checks(page, cx);
     let mut keys = keys(count).start_at(open).with_reader(true, may_leave);
     if page.tree_shown() {
         keys = keys.tree(tree_node, |root, at, open| {
@@ -505,14 +491,38 @@ pub(super) fn render(
     kit::v_flex()
         .size_full()
         .child(kit::on_prepaint(move |bounds, _, _| {
-            measured.set(kit::KeyList::menu_row_width(bounds.size.width));
+            measured.set(kit::KeyList::menu_row_width(bounds.size.width) + kit::IconButton::SIZE);
         }))
         .child(div().pb(theme::XS).child(search))
         .child(div().pb(theme::XS).child(filter_bar))
         .children(create)
         .children(widened)
         .child(div().flex_1().min_h_0().child(list))
+        .children(checks)
         .into_any_element()
+}
+
+/// The questions and the things to check have one line under the notes, which does not scroll.
+fn checks(page: &crate::world::page::WorldPage, cx: &mut Context<SplatRoot>) -> Option<gpui::Div> {
+    let rows = page.check_rows();
+    let line = (!rows.is_empty()).then(kit::wrapping_row)?;
+    let buttons = rows.into_iter().enumerate();
+    let buttons = buttons.map(|(at, (view, title, count, detail))| {
+        kit::Button::quiet(("world-check", at), format!("{title} {count}"))
+            .name(format!("{title} · {detail}"))
+            .hint(detail)
+            .density(theme::Density::Scan)
+            .selected(page.view() == view)
+            // The arrows go on from here to the first note.
+            .on_click(cx.listener(move |root, _, window, cx| {
+                root.app.world_page.open_view(view);
+                let list = &mut root.pages.world.list.keys;
+                list.reset();
+                list.focus(window, cx);
+                cx.notify();
+            }))
+    });
+    Some(line.pt(theme::XS).gap(theme::XS).children(buttons))
 }
 
 /// The choices of one layout: its groups, its place, or journal and reminders. They get smaller when
@@ -685,7 +695,6 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
             cx.notify();
             let page = &mut root.app.world_page;
             match flat {
-                Flat::Check(view, ..) => page.open_view(*view),
                 Flat::Note { id, .. } => {
                     let target = index.position(*id).and_then(|at| {
                         let row = page.list_row(&index, at);
@@ -719,11 +728,62 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
                 kit::RowCommand::keyed(kit::RowAction::CopyLink, "Copy link", copy),
                 kit::RowCommand::keyed(kit::RowAction::Beside, "Open in Lookup", beside),
             ];
+            place_commands(root, id, &mut rows);
             super::files::commands(root, id, &mut rows);
             rows
         },
     )
     .menus_on(|id| id.parse::<Uuid>().is_ok())
+    .menus_over()
+}
+
+/// What the DM can do with the place of a row: a new note in it, or another place for it.
+fn place_commands(root: &SplatRoot, id: Uuid, rows: &mut Vec<kit::RowCommand<SplatRoot>>) {
+    let Some(index) = root.app.lookup.index() else {
+        return;
+    };
+    let Some(at) = index.position(id) else {
+        return;
+    };
+    if SuggestedPlace::eligible(&index, at) {
+        for (kind, label) in [("npc", "New NPC here…"), ("location", "New location here…")] {
+            rows.push(kit::RowCommand::menu(
+                label,
+                move |root: &mut SplatRoot, _, cx| {
+                    let index = root.app.lookup.index();
+                    let place = index.and_then(|index| SuggestedPlace::picked(&index, id));
+                    root.app.world_page.begin_form(kind, "", place);
+                    cx.notify();
+                },
+            ));
+        }
+    }
+    if crate::world::edit::editable(&index.items[at], &index) {
+        rows.push(kit::RowCommand::menu(
+            "Move to…",
+            move |root: &mut SplatRoot, _, cx| {
+                let Some(index) = root.app.lookup.index() else {
+                    return;
+                };
+                if let Some(at) = index.position(id) {
+                    let page = &mut root.app.world_page;
+                    page.press_open(&index, at, None);
+                    page.reader.open_item(&index.items[at]);
+                    page.reader.press_change("in");
+                }
+                cx.notify();
+            },
+        ));
+    }
+}
+
+/// A note dropped on a place goes there.
+fn drop_place(root: &SplatRoot, file: &kit::drag::Entry, place: Uuid) -> bool {
+    root.app.lookup.index().is_some_and(|index| {
+        let (note, place) = (index.at_entry_file(file).ok(), index.position(place));
+        let ends = note.zip(place);
+        ends.is_some_and(|(note, place)| can_go_in(&index, note, place))
+    })
 }
 
 fn draw(
@@ -739,13 +799,6 @@ fn draw(
         Flat::Nothing(message) => {
             kit::text(theme::Type::Body, theme::colors().muted, message.clone())
                 .py(theme::XS)
-                .into_any_element()
-        }
-        Flat::Check(view, title, detail) => {
-            let open = page.view() == *view;
-            kit::two_line_row(("world-check", at), *title, detail.clone(), open)
-                .bind(keys, at, entity.clone())
-                .height(px(40.0))
                 .into_any_element()
         }
         Flat::Heading {
@@ -810,11 +863,35 @@ fn draw(
                 )
             });
             let path = index.items[at_note].entry.path.clone();
-            div()
+            let place = div()
                 .id(("world-note-place", id.as_u128() as u64))
                 .tooltip(kit::tooltip::tip(SharedString::from(path)))
-                .child(row)
-                .into_any_element()
+                .child(row);
+            if !SuggestedPlace::eligible(&index, at_note) {
+                return place.into_any_element();
+            }
+            let (id, accepts, drops) = (*id, entity.clone(), entity.clone());
+            kit::drag::target(
+                place,
+                move |file: &kit::drag::Entry, cx| {
+                    let root = accepts.upgrade();
+                    root.is_some_and(|root| drop_place(root.read(cx), file, id))
+                },
+                |_| kit::drag::Mark::Into,
+                move |file, _, cx| {
+                    let _ = drops.update(cx, |root, cx| {
+                        let page = &mut root.app.world_page;
+                        if let Err(why) = page.reader.put_in(file.id, id) {
+                            page.acts.refuse(why);
+                        } else if page.selected().is_none() {
+                            // The result stands with a note.
+                            page.press_note(file.id);
+                        }
+                        cx.notify();
+                    });
+                },
+            )
+            .into_any_element()
         }
         Flat::File { path, cause, hover } => {
             let (open, c) = (page.repair_open(path), theme::colors());
@@ -873,7 +950,9 @@ fn note_row(
     let second = found.unwrap_or(words.detail);
     let selected = root.app.world_page.row_selected(id);
     let name = format!("{} · {second}", words.name);
-    let title = kit::list::title(words.name.clone(), selected, terms);
+    // The fill marks the open note. Bold words would be wider, and cut the name.
+    let title = kit::list::title(words.name.clone(), false, terms)
+        .when(words.away, |title| title.text_color(theme::colors().muted));
     let line = |detail: &str| {
         kit::list::detail(detail, |words, color| {
             kit::marked(theme::Type::Small, color, words.to_owned(), terms)
@@ -881,7 +960,11 @@ fn note_row(
     };
     let row = kit::Row::new(("world-note", id.as_u128() as u64), name)
         .selected(selected)
-        .unsaved(root.app.world_note_unsaved(id));
+        .unsaved(root.app.world_note_unsaved(id))
+        .drags(index.entry_file(at).map(|file| {
+            let ghost = kit::drag::Ghost::new(icons::WORLD, words.name.clone());
+            (file, ghost)
+        }));
     let plain = terms.is_empty() && words.kept.is_empty();
     if matches!(root.app.world_page.at.layout, Layout::Directory(_)) {
         let place = index.place_of(id);
@@ -899,7 +982,7 @@ fn note_row(
                 .children((!detail.is_empty()).then(|| line(&detail))),
         );
     }
-    let short = kit::measure::width(window, theme::Type::Strong, &words.name)
+    let short = kit::measure::width(window, theme::Type::Body, &words.name)
         + kit::measure::width(window, theme::Type::Small, &second)
         <= room;
     if second.is_empty() || plain && short {

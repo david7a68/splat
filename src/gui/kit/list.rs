@@ -18,6 +18,7 @@ use gpui::{
 pub struct Listed {
     /// The level in a tree, and whether the branch is open.
     tree: Option<(usize, Option<bool>)>,
+    /// The row keeps room at its end for the button of its menu.
     pub(super) menu: bool,
 }
 
@@ -236,10 +237,8 @@ impl TreeRow {
 
     pub fn show(self, width: Pixels, depth: usize, row: impl FnOnce(Pixels) -> Row) -> AnyElement {
         let room = Row::title_detail_width(width) - MIN_TARGET;
-        let step = [M, S]
-            .into_iter()
-            .find(|&step| self.fitted_inset(Self::LEVELS, step) <= room)
-            .unwrap_or(XS);
+        let fits = self.fitted_inset(Self::LEVELS, S) <= room;
+        let step = if fits { S } else { XS };
         let inset = self.fitted_inset(depth, step);
         self.inside(row(width - inset), depth, inset)
             .into_any_element()

@@ -1,6 +1,6 @@
 //! What the rest of the campaign says about a note: its connections, under it or beside it.
 use super::{Host, Item, SplatRoot, go, go_excerpt, on_note, relationships};
-use crate::gui::{kit, theme};
+use crate::gui::{icons, kit, theme};
 use crate::lookup::ContentIndex;
 use crate::world::page::{View, WorldPage};
 use crate::world::related::{FromGroup, PageFacts, RelatedFacts, related_facts};
@@ -65,7 +65,9 @@ pub(super) fn note_questions(
     focus: &mut Option<Uuid>,
     cx: &mut Context<SplatRoot>,
 ) -> Option<kit::Section> {
-    let questions = page.checks()?.questions.on(at);
+    // A line under `Open questions` that has no check box takes no answer here.
+    let questions = page.checks()?.questions.on(at).iter();
+    let questions: Vec<_> = questions.filter(|line| line.open_box.is_some()).collect();
     if questions.is_empty() {
         return None;
     }
@@ -371,14 +373,14 @@ fn from_group(
             let generation = index.generation();
             let make = can_link.then(|| {
                 let key = host.id(format!("world-link-mention-{source}-{}", origin.number));
-                let make = kit::Button::quiet(key, "Link mention")
-                    .density(theme::Density::Read)
-                    .on_click(cx.listener(move |root, _, _, cx| {
+                kit::IconButton::new(key, icons::LINK, "Link mention").on_click(cx.listener(
+                    move |root, _, _, cx| {
                         super::super::link_mention(root, host, to, id, origin, generation, cx);
-                    }));
-                kit::button::line([make])
+                    },
+                ))
             });
-            kit::v_flex().child(link).children(make)
+            let words = div().flex_1().min_w_0().child(link);
+            kit::flex_row().items_start().child(words).children(make)
         })
     })
 }

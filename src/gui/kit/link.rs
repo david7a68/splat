@@ -48,6 +48,11 @@ impl Link {
         self
     }
 
+    pub fn strong(mut self) -> Self {
+        self.ty = Type::Strong;
+        self
+    }
+
     pub fn width(&self, window: &Window) -> gpui::Pixels {
         super::measure::width(window, self.ty, &self.words).max(XL)
     }

@@ -569,6 +569,22 @@ pub fn create_or(
         .child(form_actions(cancel, create))
 }
 
+/// The same line before the DM typed a name: no fault yet, and the button waits.
+pub fn create_untried(
+    cancel: impl MessageAction,
+    create: Button,
+    (place, waits): (String, &'static str),
+) -> gpui::Div {
+    super::v_flex()
+        .gap(S)
+        .child(super::text::path_line(
+            Type::Small,
+            colors().muted,
+            format!("Will create a file in {place}"),
+        ))
+        .child(form_actions(cancel, create.blocked(Some(waits))))
+}
+
 pub fn inset_toolbar(first: Button) -> gpui::Div {
     let inset = first.lead_in();
     toolbar(first).pl(inset)

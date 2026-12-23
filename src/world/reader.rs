@@ -902,6 +902,21 @@ impl Reader {
         Ok(())
     }
 
+    /// Puts a note in a place, in its own file. The pane keeps the note that it shows.
+    pub fn put_in(&mut self, note: Uuid, place: Uuid) -> Result<(), String> {
+        let index = self.index.clone().ok_or(NOT_SHOWN)?;
+        let at = |id| index.position(id).ok_or(NOT_SHOWN);
+        let (at, to) = (at(note)?, at(place)?);
+        if !can_go_in(&index, at, to) {
+            return Err(NOT_SHOWN.into());
+        }
+        let link = picked_link(&index, to, false);
+        let object = self.link(&index.items[at], "in", Some(link), None, None)?;
+        let elsewhere = object.zip(self.showing().filter(|&shown| shown != note));
+        self.elsewhere.extend(elsewhere);
+        Ok(())
+    }
+
     pub fn press_table(&mut self, act: TableAct) {
         let Some((campaign, index, at)) = self.shown() else {
             return;
@@ -1050,6 +1065,18 @@ impl Reader {
         self.picker = None;
         Ok(())
     }
+}
+
+/// Whether a note can go to a place: not to itself, to a place in it, or to where it is.
+pub fn can_go_in(index: &ContentIndex, note: usize, place: usize) -> bool {
+    let entry = &index.items[note].entry;
+    let above = |&at: &usize| index.place_of(index.items[at].entry.id);
+    edit::editable(&index.items[note], index)
+        && details::unread(entry, "in").is_none()
+        && index.place_of(entry.id) != Some(place)
+        // Such a place is in no loop.
+        && super::SuggestedPlace::eligible(index, place)
+        && std::iter::successors(Some(place), above).all(|at| at != note)
 }
 
 /// The link fields: the value picker and a note made for a link.

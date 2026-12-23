@@ -744,6 +744,14 @@ fn world_long_lists_layout() {
         };
         shell.click_starting("Questions ·");
         shell.capture_layout("world-questions");
+        let name = shell.expect_bounds(Query::link("Keeper 01"), "the note heads its questions");
+        let words = shell.expect_bounds(Query::link("Where is chart 01?"), "a question");
+        let answers = ["01", "02"].map(|chart| {
+            let answer = format!("Answer Where is chart {chart}?");
+            shell.expect_bounds(answer.as_str(), "an answer button")
+        });
+        assert!(name.bottom() <= words.top() && name.left() < words.left());
+        assert!(answers[0].top() == words.top() && answers[0].right() == answers[1].right());
         let questions = rows(shell, "Where is chart");
         shell.type_in("Filter questions", "chart 12");
         shell.settle();
@@ -2757,6 +2765,61 @@ fn world_note_renamed_takes_the_file_name() {
 }
 
 #[test]
+fn world_rows_go_to_another_place() {
+    let mut shell = world_over("world-moves", Seed::Campaign, small_size());
+    let keep = shell.world_entry("Locations/Ashfall Keep.md", "location", "");
+    let hall = "  in: '[[Ashfall Keep]]'\n";
+    let hall = shell.world_entry("Locations/Long Hall.md", "location", hall);
+    let rook = shell.world_entry("NPCs/Rook Ambry.md", "npc", "");
+    shell.reload_index(None);
+    shell.open_note(keep);
+    let row = |id: Uuid| format!("id:world-note-{}", id.as_u128() as u64);
+    let place = |shell: &mut Shell, id: Uuid| {
+        shell.read_app(|app| {
+            let index = app.lookup.index().unwrap();
+            index.place_of(id).map(|at| index.items[at].entry.id)
+        })
+    };
+    let path = shell.campaign().path.join("NPCs/Rook Ambry.md");
+    let before = std::fs::read(&path).unwrap();
+    assert!(shell.drag_starts(&row(rook)), "a row drags");
+    shell.drag_target(&row(rook), &row(hall));
+    let said: Vec<_> = shell.visible_words().collect();
+    shell.reload_index(Some(rook));
+    assert_eq!(place(&mut shell, rook), Some(hall), "{said:?}");
+    shell.expect_world_note(keep, "the open note stays");
+    shell.capture("world-moves");
+    shell.click("Undo change to Place");
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        before,
+        "one Undo gives the file back"
+    );
+    let inside = shell.campaign().path.join("Locations/Ashfall Keep.md");
+    let whole = std::fs::read(&inside).unwrap();
+    shell.drag_target(&row(keep), &row(hall));
+    assert_eq!(
+        std::fs::read(&inside).unwrap(),
+        whole,
+        "a place does not go in itself"
+    );
+    shell.reload_index(Some(rook));
+    shell.right_click(&row(rook));
+    shell.click("Move to…");
+    shell.type_text("Long Hall");
+    shell.press("enter");
+    shell.reload_index(Some(rook));
+    assert_eq!(place(&mut shell, rook), Some(hall));
+    shell.right_click(&row(hall));
+    shell.click("New NPC here…");
+    let named = shell.read_app(|app| {
+        let form = app.world_page.new_form().unwrap();
+        (form.kind.clone(), form.place.as_ref().unwrap().name.clone())
+    });
+    assert_eq!(named, ("npc".into(), "Long Hall".into()));
+}
+
+#[test]
 fn world_note_duplicated_offers_each_repair() {
     let mut shell = world_over("world-note-duplicated", Seed::Campaign, default_size());
     let guard = note_id(&mut shell, "Guard");
@@ -2811,6 +2874,40 @@ fn world_at_960() {
     let mut shell = world("world-places", small_size());
     let rook = shell.world_entry("NPCs/Rook Ambry.md", "npc", "  in: '[[Ashfall Keep]]'\n");
     let keep = shell.world_entry("Locations/Ashfall Keep.md", "location", "");
+    let name = "Keeper of the Long Stair";
+    for (path, status) in [("Aldo", "alive"), (name, "dead")] {
+        let words =
+            format!("splat_type: npc\nsplat_status: {status}\nsplat_in: '[[Ashfall Keep]]'");
+        shell.flat_note(&format!("NPCs/{path}.md"), &words, "- [ ] Who knows?\n");
+    }
+    shell.reload_index(None);
+    let row = format!("{name} · dead");
+    let title = |shell: &mut Shell| {
+        let in_list = |text: &str, at: Bounds<_>| text == name && at.left() < px(300.);
+        shell.unique_text(in_list).unwrap().1
+    };
+    let before = title(&mut shell);
+    shell.expect_unclipped(row.as_str());
+    assert!(!shell.has_text(|text| text == "alive"), "an NPC is alive");
+    shell.capture("world-list");
+    shell.click(row.as_str());
+    shell.settle();
+    assert_eq!(
+        title(&mut shell),
+        before,
+        "the open note keeps the width of its name"
+    );
+    let rows = shell.expect_bounds("Notes", "the list");
+    let filter = shell.expect_bounds("Filter notes", "the filter");
+    let questions = shell.target_starting("Questions · ");
+    let questions = shell.expect_bounds(questions.as_str(), "the questions");
+    assert!(
+        rows.top() - filter.bottom() <= px(8.),
+        "{filter:?} {rows:?}"
+    );
+    assert!(questions.top() >= rows.bottom());
+    std::fs::remove_file(shell.campaign().path.join(format!("NPCs/{name}.md"))).unwrap();
+    std::fs::remove_file(shell.campaign().path.join("NPCs/Aldo.md")).unwrap();
     shell.reload_index(Some(rook));
     shell.click("Search the world");
     shell.press("down enter");
@@ -4592,6 +4689,13 @@ fn world_answers_stay_with_their_questions() {
         shell.press("escape");
         shell.expect_focus(question);
         shell.expect_unclipped(&format!("Save answer to {question}"));
+        let field = shell.expect_unclipped(&format!("Your answer to {question}"));
+        let words = shell.expect_unclipped(Query::link(question));
+        assert!(
+            (field.left() - words.left()).abs() <= px(1.),
+            "the answer stands under its question"
+        );
+        shell.expect_unclipped(&format!("Resolve: {question}"));
     }
     shell.expect_no_target("Answer Who sent Ira?", "an answer opens once");
     shell.click("Discard answer to Has Esen arrived?");
@@ -4846,11 +4950,19 @@ fn world_continuity() {
     }
     shell.click_through(&["Clear world search", "Outline"]);
     shell.click_through(&["New ▾", "NPC…"]);
+    shell.expect_words("Will create a file in Pilots/");
+    assert!(
+        !shell.has_text(|text| text == "Type a name first."),
+        "no fault yet"
+    );
     shell.type_text("Esen");
     shell.expect_contains("Esen.md already exists");
     shell.expect_unclipped("Open existing note");
     shell.press("enter");
-    shell.expect_contains("Esen.md already exists");
+    let taken = shell
+        .visible_words()
+        .filter(|words| words.contains("Esen.md already exists"));
+    assert_eq!(taken.count(), 1, "one fault, one line");
     shell.press("escape");
     shell.expect_bounds("Unsaved note: Esen", "Escape keeps the form");
     shell.click_starting("Ira · ");

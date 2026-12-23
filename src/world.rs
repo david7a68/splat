@@ -1044,13 +1044,9 @@ fn campaign_template<'a>(index: &'a ContentIndex, kind: &WorldType) -> Option<&'
         .map(String::as_str)
 }
 
+/// The campaign's own template for the type.
 pub fn template_hint(index: &ContentIndex, kind: &WorldType) -> Option<String> {
-    if let Some(name) = campaign_template(index, kind) {
-        Some(format!("Template · {name}"))
-    } else {
-        kind.definition()
-            .map(|_| format!("Built-in {} headings", type_label(kind)))
-    }
+    campaign_template(index, kind).map(|name| format!("Template · {name}"))
 }
 
 fn entry_fields(
@@ -1488,7 +1484,7 @@ pub fn unmake(
     )
 }
 
-const EMPTY_ENTRY_NAME: &str = "Type a name first.";
+pub const EMPTY_ENTRY_NAME: &str = "Type a name first.";
 const TAKEN_ENTRY_NAME: &str = " already exists. Change the name, then try again.";
 const INVALID_ENTRY_PATH: &str =
     "Use a visible file name in the campaign. Check each folder and the name before .md.";
@@ -1569,7 +1565,7 @@ impl SuggestedPlace {
         Self::at(index, index.position(id)?, true)
     }
 
-    pub(crate) fn eligible(index: &ContentIndex, at: usize) -> bool {
+    pub fn eligible(index: &ContentIndex, at: usize) -> bool {
         let entry = &index.items[at].entry;
         world_type(entry) == WorldType::LOCATION && Self::at(index, at, true).is_some()
     }

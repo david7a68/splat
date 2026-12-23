@@ -150,7 +150,6 @@ fn suggested_place(
     kit::h_flex()
         .w_full()
         .gap(theme::S)
-        .child(kit::secondary_text("Place"))
         .child(div().flex_1().min_w_0().child(menu))
         .children(place.map(|_| {
             kit::Button::quiet("world-clear-proposed", "Clear place")
@@ -179,11 +178,6 @@ fn new_form(
         .and_then(|campaign| index.campaign_file(campaign.id, &path))
         .filter(|&at| crate::world::is_world(&index.items[at]))
         .map(|at| index.items[at].entry.id);
-    let destination = if form.name.trim().is_empty() {
-        Err("Type a name first.".to_owned())
-    } else {
-        crate::world::destination(index, &form.name, &kind)
-    };
     let enter = |cx: &mut Context<SplatRoot>| {
         on_key(cx, move |root, campaign, index, _, _| {
             root.app.world_page.create(campaign, index);
@@ -233,28 +227,47 @@ fn new_form(
         );
         column = column
             .child(kit::field("Type (optional)", None, None, types))
-            .child(kit::help("Choose a type, enter your own or leave this blank for a plain note. For a quest, choose Storyline under Type. You can also start with New → Storyline."));
+            .child(kit::help(
+                "Leave this blank for a plain note. For a quest, choose Storyline.",
+            ));
     }
     let place = (!kind.is_none()).then(|| {
-        suggested_place(form.place.as_ref(), index, cx, move |root, place| {
+        let place = suggested_place(form.place.as_ref(), index, cx, move |root, place| {
             let page = &mut root.app.world_page;
             page.edit_form(|form| form.place = place);
-        })
+        });
+        kit::field("Place", None, None, place)
     });
+    let existing = existing.map(|note| {
+        kit::Button::quiet("world-new-existing", "Open existing note").on_click(act(
+            cx,
+            move |root, _, index, _, _| {
+                if index.position(note).is_some() {
+                    root.app.world_page.press_note(note);
+                }
+            },
+        ))
+    });
+    let actions = if form.name.trim().is_empty() {
+        let waits = crate::world::EMPTY_ENTRY_NAME;
+        if form.touched() {
+            kit::button::create_actions(cancel, create, Err(waits.to_owned()))
+        } else {
+            let folder = crate::world::new_entry_path(Some(index), "x", &kind);
+            let folder = folder
+                .rsplit_once('/')
+                .map(|(folder, _)| format!("{folder}/"));
+            let folder = folder.unwrap_or_else(|| "the campaign folder".to_owned());
+            kit::button::create_untried(cancel, create, (folder, waits))
+        }
+    } else {
+        let destination = crate::world::destination(index, &form.name, &kind);
+        kit::button::create_or(cancel, create, destination, existing)
+    };
     column
         .children(place)
         .children(crate::world::template_hint(index, &kind).map(kit::secondary_text))
-        .children(existing.map(|note| {
-            kit::Link::new("world-new-existing", "Open existing note").on_click(act(
-                cx,
-                move |root, _, index, _, _| {
-                    if index.position(note).is_some() {
-                        root.app.world_page.press_note(note);
-                    }
-                },
-            ))
-        }))
-        .child(kit::button::create_actions(cancel, create, destination).pt(theme::S))
+        .child(actions)
         .into_any_element()
 }
 
@@ -276,6 +289,10 @@ fn card_view(
         let page = &mut root.app.world_page;
         page.edit_card(|card| card.place = place.map(std::sync::Arc::new));
     });
+    let place = kit::h_flex()
+        .gap(theme::S)
+        .child(kit::secondary_text("Place"))
+        .child(place.flex_1().min_w_0());
     let template = crate::world::template_hint(index, &WorldType::NPC);
     let parts = kit::npc_card::npc_parts(
         ("world-npc-name".into(), "world-npc-reroll".into(), false),

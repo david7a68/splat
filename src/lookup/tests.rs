@@ -1061,7 +1061,11 @@ fn places_groups_and_events_connect_from_both_ends() {
         ),
         (
             "Places/The Arena.md",
-            &new_world("The Arena", arena, "- A list first.\n"),
+            &new_world(
+                "The Arena",
+                arena,
+                "- A list first.\n\nPart of the [[Ixdoash]].\n\nIt feeds [[Ixdoash]].\n",
+            ),
         ),
         ("Places/Ring.md", &loops[0]),
         ("Places/Rung.md", &loops[1]),
@@ -1132,6 +1136,14 @@ fn places_groups_and_events_connect_from_both_ends() {
             .map(|page| format!("{}: {}", page.name, page.detail))
             .collect::<Vec<_>>()
     };
+    let facts = world::related::related_facts(&index.items[at("Ixdoash")], &index);
+    let said = facts.from.iter().flat_map(|group| &group.pages);
+    let said = said.flat_map(|(_, _, lines)| lines.iter().map(|(words, _)| words.as_str()));
+    assert_eq!(
+        said.collect::<Vec<_>>(),
+        ["It feeds Ixdoash."],
+        "the place stands under Here, and a line that says only so does not come again"
+    );
     assert_eq!(
         relations("Zarel"),
         ["Guild: Leads", "Rook: Rook · Mentor of Zarel"]
