@@ -37,7 +37,7 @@ use save::{Fault, Storage};
 #[cfg(test)]
 use splat_campaign::encounter_run::Changes;
 pub use splat_campaign::encounter_run::{
-    AddedFrom, Carry, FightRow, MAX_PARTICIPANTS, NOBODY_PRESENT, Participant, Phase,
+    AddedFrom, Carry, FightRow, MAX_PARTICIPANTS, Participant, Phase,
 };
 pub use splat_campaign::encounter_run::{FightSummary, fight_summary, party_at_end};
 use splat_campaign::encounter_run::{Recovery, SheetShadow, read_saved_bytes};
@@ -439,7 +439,7 @@ impl Run {
             };
             rows.len() == self.rows().len()
                 && rows.iter().zip(self.rows()).enumerate().all(same)
-                && self.state.order.is_sorted()
+                && self.state.order.iter().copied().eq(0..rows.len())
         };
         !pending_forms
             && self.state.phase == Phase::Setup
@@ -678,7 +678,7 @@ impl Run {
         let after = (1..=order.len()).map(|step| order[(cursor + step) % order.len()]);
         after
             .filter(|_| self.state.phase == Phase::Running)
-            .find(|index| self.rows()[*index].present)
+            .find(|index| self.rows()[*index].takes_turns())
             .filter(|index| Some(*index) != self.current())
     }
 
@@ -768,7 +768,8 @@ impl Run {
         arrivals.find_map(|(first, arrival)| {
             let total = Some(arrival.initiative?);
             let mut order = self.state.order.iter().copied().rev();
-            let tied = |i: &usize| *i < start && rows[*i].present && rows[*i].initiative == total;
+            let tied =
+                |i: &usize| *i < start && rows[*i].takes_turns() && rows[*i].initiative == total;
             let before = roll_block_first(&self.state, order.find(tied)?);
             // A row that waits to move has no place yet.
             (self.state.moves_after_turn() != Some(before)).then_some((first, before))
@@ -876,7 +877,7 @@ impl Run {
 
     pub fn side_names(&self) -> Vec<String> {
         let mut sides: Vec<String> = Vec::new();
-        for p in self.rows() {
+        for (_, p) in self.state.here() {
             if !sides.contains(&p.side) {
                 sides.push(p.side.clone());
             }
@@ -885,7 +886,7 @@ impl Run {
     }
 
     pub fn arrivals_in_run(&self) -> BTreeMap<Uuid, (usize, Option<i64>)> {
-        let rows = self.rows().iter().enumerate();
+        let rows = self.state.here();
         rows.filter_map(|(index, p)| Some((p.added_from.as_ref()?.group_id, (index, p.initiative))))
             .collect()
     }
@@ -930,7 +931,7 @@ impl Run {
     }
 
     pub fn party_now(&self) -> BTreeMap<Uuid, FightRow> {
-        let players = self.rows().iter().filter(|p| is_player(p));
+        let players = self.state.here().map(|(_, p)| p).filter(|p| is_player(p));
         players
             .map(|p| (p.definition.id, FightRow::from(p)))
             .collect()
@@ -1271,7 +1272,7 @@ impl Run {
     }
     pub fn note_sheet_update(&mut self, lines: &[String]) {
         let (mut rows, mut sheets) = (BTreeSet::new(), Vec::new());
-        for (at, p) in self.rows().iter().enumerate() {
+        for (at, p) in self.state.here() {
             for words in lines.iter().filter_map(|line| line.strip_prefix(&p.name)) {
                 rows.insert(at);
                 let words = words.trim_start_matches([':', ' ']);
@@ -1465,6 +1466,7 @@ mod tests {
     use crate::combat_sync::SyncState;
     use effect::Move;
     use notes::Fix;
+    use splat_campaign::encounter_run::{NOBODY_ACTS, NOBODY_PRESENT};
 
     fn creature() -> Entry {
         Entry::parse("monster.md", &splat::content::formats::fixture("Fixture.md", &format!("splat_id: {}\nsplat_kind: creature\nsplat_name: Guard\nsplat_creature: {{type: humanoid, hit_points_text: '20 (3d8 + 7)'}}\nsplat_stats:\n  max_hp: {{value: 20}}\n  armor_class: {{value: 16}}\n  initiative: {{value: 2}}\nsplat_initial:\n  hp: 17\n  temporary_hp: 3\n  conditions: [Poisoned]\n  death_saves: {{successes: 1, failures: 0}}\n", Uuid::new_v4()), "\n## Actions\nSpear attack.\n").expect("schema-2 fixture")).unwrap()
@@ -1725,19 +1727,20 @@ mod tests {
         assert_eq!(saves(&run, 0), (Some(4), 0, 0));
     }
 
-    /// Every presence of three rows, three times over, from each row's turn.
+    /// Every set of three rows that act, three times over, from each row's turn. A row that does
+    /// not act is absent or a monster at 0 HP.
     #[test]
-    fn turns_follow_the_fixed_schedule_through_presence_and_undo() {
-        let schedule: Vec<(u64, usize)> = (1..=5)
+    fn turns_follow_the_fixed_schedule_through_presence_death_and_undo() {
+        let schedule: Vec<(u64, usize)> = (1..=9)
             .flat_map(|round| (0..3).map(move |row| (round, row)))
             .collect();
-        let present = |mask: u8, row: usize| mask & (1 << row) != 0;
-        let after = |slot: usize, mask| {
-            (slot + 1..schedule.len()).find(|&at| present(mask, schedule[at].1))
-        };
-        let expect = |run: &Run, slot, mask, case: &str| {
+        let acts = |mask: u8, row: usize| mask & (1 << row) != 0;
+        let after =
+            |slot: usize, mask| (slot + 1..schedule.len()).find(|&at| acts(mask, schedule[at].1));
+        let expect = |run: &Run, slot, mask, dead: bool, case: &str| {
             let (round, row) = schedule[slot];
-            let current = present(mask, row).then_some(row);
+            // The dead keep the turn on which they died. The absent have none.
+            let current = (dead || acts(mask, row)).then_some(row);
             let next = after(slot, mask).map(|at| schedule[at].1);
             let next = next.filter(|&row| Some(row) != current);
             let now = (run.state().round, run.current(), run.next_up());
@@ -1746,38 +1749,57 @@ mod tests {
                 (round, current, next),
                 "{case}, slot {slot}, {mask:03b}"
             );
+            let mut listed: Vec<usize> = (0..3).collect();
+            listed.sort_by_key(|&row| !acts(mask, row) && current != Some(row));
+            assert_eq!(run.state().listed(), listed, "{case}, {mask:03b}");
         };
-        for (start, first, second) in
-            (0..3).flat_map(|start| (0..8).flat_map(move |a| (0..8).map(move |b| (start, a, b))))
+        let masks = (0..8).flat_map(|a| (0..8).map(move |b| (a, b)));
+        let starts = [false, true].map(|dead| (0..3).map(move |start| (dead, start)));
+        for ((dead, start), (first, second)) in starts
+            .into_iter()
+            .flatten()
+            .flat_map(|start| masks.clone().map(move |masks| (start, masks)))
         {
-            let case = format!("start {start}, presence {first:03b}, {second:03b}, 111");
+            let case = format!("dead {dead}, start {start}, {first:03b}, {second:03b}, 111");
             let mut run = started();
             for _ in 0..start {
                 run.play(Command::Next);
             }
-            let (mut slot, mut previous) = (start, 0b111);
+            let (mut slot, mut now) = (start, 0b111);
             for mask in [first, second, 0b111] {
-                for row in 0..3 {
-                    if present(mask, row) != present(previous, row) {
-                        run.play(Command::Presence(row, present(mask, row)));
+                let changed = mask ^ now;
+                for row in (0..3).filter(|&row| acts(changed, row)) {
+                    let (was, before) = (slot, now);
+                    now ^= 1 << row;
+                    run.play(match (dead, acts(mask, row)) {
+                        (true, false) => Command::Damage(row, 99),
+                        (true, true) => Command::Heal(row, 5),
+                        (false, acts) => Command::Presence(row, acts),
+                    });
+                    // An absent row gives its turn away at once, when another one can take it.
+                    if !dead && !acts(now, schedule[slot].1) {
+                        slot = after(slot, now).unwrap_or(slot);
                     }
+                    expect(&run, slot, now, dead, &case);
+                    run.undo();
+                    expect(&run, was, before, dead, &case);
+                    run.redo();
+                    expect(&run, slot, now, dead, &case);
                 }
-                previous = mask;
-                expect(&run, slot, mask, &case);
                 let steps = run.step_count();
                 if let Some(next) = after(slot, mask) {
                     run.play(Command::Next);
-                    expect(&run, next, mask, &case);
+                    expect(&run, next, mask, dead, &case);
                     run.undo();
-                    expect(&run, slot, mask, &case);
+                    expect(&run, slot, mask, dead, &case);
                     run.play(Command::Next);
                     slot = next;
                 } else {
-                    let refused = run.apply(Command::Next);
-                    assert_eq!(refused, Err(NOBODY_PRESENT.into()), "{case}");
+                    let why = if dead { NOBODY_ACTS } else { NOBODY_PRESENT };
+                    assert_eq!(run.apply(Command::Next), Err(why.into()), "{case}");
                     assert_eq!(run.step_count(), steps, "refused Next, {case}");
                 }
-                expect(&run, slot, mask, &case);
+                expect(&run, slot, mask, dead, &case);
             }
         }
     }
@@ -1944,7 +1966,8 @@ mod tests {
         assert_eq!(run.row(2).conc_saves(), [10, 15], "Undo of a hit");
         run.play(Command::ConcSave(2, true));
         assert_eq!(run.conc_save_dc(2), Some(15), "in order");
-        // The damage dealt, not the HP it could take: 40 against 17 HP and 3 temporary HP.
+        // The damage dealt, also what temporary HP takes of it.
+        run.play(Command::TempHp(1, 30));
         run.play(Command::Damage(1, 40));
         assert_eq!(run.conc_save_dc(1), Some(20));
         let choices = |run: &Run| {
@@ -2084,14 +2107,313 @@ mod tests {
         run.undo();
         run.undo();
         assert_eq!(fly(&run), ["Fly 2 of 2", "Fly 1 of 1", "Shield 1 of 1"]);
-        // An absent row's count does not go down: its turn does not come.
-        run.play(Command::Condition(1, "Slowed 3 rounds".into()));
-        run.play(Command::Presence(1, false));
-        run.fixture_state().random = Random::controlled([1; 4]);
-        for _ in 0..4 {
-            run.play(Command::Next);
+        // What counts on the turn of a creature that is out. A dead one's place still passes, but
+        // it rolls no recharge. An absent or a removed one has no place, and what it did to
+        // another row stays there with its name.
+        run.play(Command::Condition(
+            2,
+            "Slowed 3 rounds, end of Guard 1’s turn".into(),
+        ));
+        let slowed = |run: &Run| {
+            let slowed = run.row(2).conditions.last().unwrap();
+            let name_of = |key: &str| Some(run.rows()[run.row_of(key)?].shown_name());
+            (slowed.words(), slowed.clock_words(name_of).unwrap())
+        };
+        let clock = "goes down at the end of Guard 1’s turn";
+        for (out, words) in [
+            (Command::Damage(0, 99), "Slowed · last round"),
+            (Command::Presence(0, false), "Slowed 3"),
+            (Command::Remove(0), "Slowed 3"),
+        ] {
+            run.play(out);
+            run.fixture_state().random = Random::controlled([]);
+            next_turns(&mut run, 4);
+            assert_eq!(slowed(&run), (words.to_owned(), clock.to_owned()));
+            assert_eq!(counters(&run)[1], "Fire Breath spent");
+            for _ in 0..5 {
+                run.undo();
+            }
+            assert_eq!(slowed(&run).0, "Slowed 3");
         }
-        assert_eq!(fly(&run)[3], "Slowed 3");
+    }
+
+    type ToZero = (&'static str, fn(&mut Run), &'static str);
+
+    /// Each way to 0 HP, for a monster and for an NPC of the party, under both campaign rules.
+    #[test]
+    fn at_zero_hp_concentration_ends_and_a_monster_leaves_the_turn_order() {
+        let set: fn(&mut Run) = |run| run.play(Command::Health(1, Some(0), Some(20)));
+        let ways: [ToZero; 5] = [
+            (
+                "damage",
+                |run| run.play(Command::Damage(1, 99)),
+                "99 damage to Guard 2, concentration ends",
+            ),
+            (
+                "Correct",
+                set,
+                "HP set to 0/20 on Guard 2, concentration ends",
+            ),
+            (
+                "Amount",
+                |run| {
+                    run.select(1);
+                    run.edit_amount("=0".into());
+                    run.enter();
+                },
+                "HP set to 0/20 on Guard 2, concentration ends",
+            ),
+            (
+                "one amount for two rows",
+                |run| {
+                    let hits = [(0, 9), (1, 18)].map(|(row, hit)| Command::Damage(row, hit));
+                    run.fixture_row(1).temporary_hp = 0;
+                    run.play(Command::Several(hits.into()));
+                },
+                "18 damage for 2 participants, concentration ends",
+            ),
+            (
+                "two hits on one row",
+                |run| {
+                    let hits = [9, 18].map(|hit| Command::Damage(1, hit));
+                    run.play(Command::Several(hits.into()));
+                },
+                "9 damage to Guard 2 and 18 damage to Guard 2, concentration ends",
+            ),
+        ];
+        let dir = tempfile::tempdir().unwrap();
+        for (way, act, label) in ways {
+            for (side, keep) in [("enemies", false), ("enemies", true), ("party", false)] {
+                let case = format!("{way}, {side}, keep {keep}");
+                let out = side == "enemies" && !keep;
+                let campaign = Uuid::new_v4();
+                let mut run = run();
+                run.fixture_row(1).side = side.into();
+                let rule = Initiative {
+                    dead_keep_turns: keep,
+                    ..Initiative::default()
+                };
+                run.configure_storage(campaign, dir.path(), rule).unwrap();
+                begin(&mut run);
+                run.play(Command::Concentrate(1, "Hold Person".into()));
+                let (up, down) = ([0, 1, 2], if out { [0, 2, 1] } else { [0, 1, 2] });
+                let stands = |run: &Run, up: [usize; 3]| {
+                    let order = (run.state().listed(), run.next_up(), run.current());
+                    assert_eq!(order, (up.into(), Some(up[1]), Some(0)), "{case}");
+                };
+                let dead = |run: &Run| {
+                    stands(run, down);
+                    let p = run.row(1);
+                    assert_eq!((p.hp(), p.concentrates()), (Some(0), false), "{case}");
+                    assert!(
+                        p.conc_saves().is_empty() && p.conc_spell().is_none(),
+                        "{case}"
+                    );
+                };
+                act(&mut run);
+                dead(&run);
+                assert_eq!(run.undo_label(), format!("Undo: {label}"), "{case}");
+                dead(&close_and_reopen(&mut run, campaign));
+                run.undo();
+                stands(&run, up);
+                assert_eq!(run.row(1).conc_spell(), Some("Hold Person"), "{case}");
+                run.redo();
+                dead(&run);
+                // Alt+A and the menu give the other choice, and one press takes it back.
+                let choice = match (side, keep) {
+                    ("party", _) => "Mark absent",
+                    (_, true) => "Skip its turns",
+                    (_, false) => "Keep its turns",
+                };
+                assert_eq!(run.turns_action(1).0, choice, "{case}");
+                run.toggle_turns(1);
+                stands(&run, if out { up } else { [0, 2, 1] });
+                run.toggle_turns(1);
+                dead(&run);
+                run.play(Command::Heal(1, 5));
+                stands(&run, up);
+            }
+        }
+    }
+
+    /// Row 1 holds row 2 with a spell and has an effect of its own. The DM takes a row out: in
+    /// Setup and in the fight, with the turn or not, alive, dead, absent.
+    #[test]
+    fn a_removed_creature_leaves_the_fight_and_undo_brings_all_of_it_back() {
+        type Case = (&'static str, bool, fn(&mut Run), usize, [usize; 2], usize);
+        let cases: [Case; 9] = [
+            ("in Setup", false, |_| {}, 1, [0, 2], 0),
+            ("another one", true, |_| {}, 1, [0, 2], 0),
+            ("the one on turn", true, |_| {}, 0, [1, 2], 1),
+            (
+                "the last one of the round, on turn",
+                true,
+                |run| drop(next_turns(run, 2)),
+                2,
+                [0, 1],
+                0,
+            ),
+            (
+                "a dead one",
+                true,
+                |run| run.play(Command::Damage(1, 99)),
+                1,
+                [0, 2],
+                0,
+            ),
+            (
+                "an absent one",
+                true,
+                |run| run.play(Command::Presence(1, false)),
+                1,
+                [0, 2],
+                0,
+            ),
+            (
+                "one that died on its turn",
+                true,
+                |run| run.play(Command::Damage(0, 99)),
+                0,
+                [1, 2],
+                1,
+            ),
+            (
+                "the one on turn, before a dead one",
+                true,
+                |run| run.play(Command::Damage(1, 99)),
+                0,
+                [1, 2],
+                2,
+            ),
+            (
+                "the last one that can act",
+                true,
+                |run| {
+                    run.play(Command::Damage(1, 99));
+                    run.play(Command::Presence(2, false));
+                },
+                0,
+                [1, 2],
+                1,
+            ),
+        ];
+        let dir = tempfile::tempdir().unwrap();
+        for (case, starts, prepare, row, order, current) in cases {
+            let mut run = run();
+            let campaign = stored(&mut run, dir.path());
+            for (row, total) in [20, 15, 10].into_iter().enumerate() {
+                run.play(Command::Initiative(row, Some(total)));
+            }
+            run.play(Command::Condition(1, "Bless 3 rounds".into()));
+            run.play(Command::Concentrate(1, "Hold Person".into()));
+            run.play(Command::Condition(
+                2,
+                "Held 9 rounds, end of Guard 2’s turn".into(),
+            ));
+            if starts {
+                run.play(Command::Begin);
+            }
+            prepare(&mut run);
+            run.select(row);
+            let (before, log) = (json(&run), run.log_len());
+            let gone = |run: &Run| {
+                let state = run.state();
+                assert_eq!(state.order, order, "{case}");
+                let turn = starts.then_some(current);
+                assert_eq!(run.current(), turn, "{case}");
+                assert!(state.here().all(|(other, _)| other != row), "{case}");
+                assert_ne!(run.page.selected, row, "{case}");
+                assert_eq!(run.rows().len(), 3, "the other rows keep their numbers");
+            };
+            run.play(Command::Remove(row));
+            gone(&run);
+            assert_eq!(run.log_len(), log + 1, "one line, {case}");
+            let label = format!("Undo: remove Guard {} from the fight", row + 1);
+            assert_eq!(run.undo_label(), label, "{case}");
+            gone(&close_and_reopen(&mut run, campaign));
+            run.undo();
+            assert_eq!(json(&run), before, "{case}");
+            run.redo();
+            gone(&run);
+            if !starts {
+                run.play(Command::Begin);
+            }
+            if run.apply(Command::Next).is_ok() {
+                assert_ne!(run.current(), Some(row), "{case}");
+            }
+        }
+    }
+
+    /// What would be lost with the creature stops its removal, by the menu and by Redo.
+    #[test]
+    fn a_creature_with_something_that_waits_stays_and_says_what() {
+        let typed = |run: &mut Run, field, words: &str| {
+            let key = run.row(1).key.clone();
+            run.type_in(&key, field, words);
+        };
+        let waits: [(&dyn Fn(&mut Run), &str); 6] = [
+            (
+                &|run| {
+                    run.select(1);
+                    run.edit_amount("7".into());
+                },
+                "Apply or clear 7 damage for Guard 2 first.",
+            ),
+            (
+                &|run| {
+                    run.select(1);
+                    run.edit_amount("7".into());
+                    run.select(0);
+                },
+                "Apply or clear 7 damage for Guard 2 first.",
+            ),
+            (
+                &|run| typed(run, Field::Note, "Fled"),
+                "Save or clear the DM note for Guard 2 first.",
+            ),
+            (
+                &|run| typed(run, Field::Effect, "Bless"),
+                "Add or clear the effect for Guard 2 first.",
+            ),
+            (
+                &|run| {
+                    linked(run, 1, "11");
+                    let sync = crate::combat_sync::CombatSync::simulated_conflict(11, 20, 1);
+                    run.syncs.insert(1, sync);
+                },
+                "Send or settle the D&D Beyond changes for Guard 2 first.",
+            ),
+            (
+                &|run| {
+                    run.play(Command::Remove(0));
+                    run.play(Command::Remove(2));
+                },
+                "A fight needs at least one participant.",
+            ),
+        ];
+        for (wait, why) in waits {
+            for redo in [false, true] {
+                let mut run = started();
+                if redo {
+                    run.play(Command::Remove(1));
+                    run.undo();
+                }
+                wait(&mut run);
+                if redo && run.next_step(true).is_none() {
+                    continue;
+                }
+                let before = json(&run);
+                let why = if redo {
+                    run.redo();
+                    format!("“remove Guard 2 from the fight” was not redone. {why}")
+                } else {
+                    run.remove_row(1);
+                    why.to_owned()
+                };
+                assert_eq!(run.error.as_ref(), Some(&why));
+                assert_eq!(json(&run), before, "{why}");
+            }
+        }
     }
 
     #[test]
@@ -2112,6 +2434,7 @@ mod tests {
         let rules = Initiative {
             grouping: Grouping::BySide,
             roster_ties: true,
+            dead_keep_turns: false,
         };
         run.configure_storage(campaign, dir.path(), rules).unwrap();
         let path = run.path().unwrap().to_path_buf();
@@ -2968,7 +3291,9 @@ mod tests {
         let turns = |run: &Run| {
             let state = run.state();
             let rows = run.rows().iter();
-            let places: Vec<_> = rows.map(|row| (row.initiative, row.present)).collect();
+            let places: Vec<_> = rows
+                .map(|row| (row.initiative, row.present, row.takes_turns()))
+                .collect();
             (state.round, run.current(), state.order.clone(), places)
         };
         let mut undone = 0;
@@ -2979,8 +3304,12 @@ mod tests {
             for turn in 0..24 {
                 let rows = run.rows().len();
                 let (row, total) = (pick(rows), 10 + 5 * pick(4) as i64);
-                let act = pick(10);
+                let act = pick(13);
                 trace.push((act, row, total));
+                // A removed row can only come back. Row 0 has the sheet.
+                if act > 7 && (row == 0 && act > 9 || !run.state().order.contains(&row)) {
+                    continue;
+                }
                 match act {
                     0 | 1 => read_sheet(&mut run, max, 5 + turn % 2),
                     2 => run.undo(),
@@ -2995,8 +3324,17 @@ mod tests {
                     4 | 5 if run.apply(Command::Next).is_err() => continue,
                     4 | 5 => {}
                     6 | 7 => run.play(Command::Presence(row, !run.row(row).present)),
+                    10 | 11 if run.row(row).hp() == Some(0) => run.play(Command::Heal(row, 5)),
+                    10 | 11 => run.play(Command::Damage(row, 99)),
+                    12 if run.apply(Command::Remove(row)).is_err() => continue,
+                    12 => {}
                     _ => run.play(Command::Initiative(row, Some(total))),
                 }
+                let turn = run.state().order[run.state().cursor];
+                let fair = run.row(turn).present || run.state().no_turns().is_some();
+                let here = |row: &usize| run.state().order.contains(row);
+                assert!(fair && here(&run.page.selected), "{trace:?}");
+                assert!(run.page.also.iter().all(here), "{trace:?}");
                 if act > 2 {
                     let before = stood.last().cloned();
                     stood.push(turns(&run));
@@ -3116,6 +3454,14 @@ mod tests {
         let notice = update(&mut run, &[5]);
         assert!(notice.contains("Prone removed"), "{notice}");
         assert_eq!(run.row(0).conditions, ["Frightened"]);
+        run.play(Command::Concentration(0, true));
+        let max = run.row(0).max_hp.unwrap();
+        read_full_sheet(&mut run, &sheet(max, &[5]));
+        let notice = run.notice.clone().unwrap();
+        assert!(
+            notice.contains("→ 0") && notice.contains("concentration ends"),
+            "{notice}"
+        );
         let p = run.fixture_row(0);
         p.conditions = vec![Condition::read("Exhaustion (2) 10 rounds")];
         let values = BTreeMap::from([("conditions".into(), serde_json::json!({"4": 3}))]);
@@ -3763,7 +4109,18 @@ mod tests {
         assert_eq!(offered(&late), [Some(3)]);
         late.member_joins(id, None);
         assert!(late.row(3).present && late.participant_count() == 4);
-        for _ in 0..3 {
+        // So does one whom the DM took out, with the same row and HP.
+        linked(&mut late, 3, "11");
+        late.play(Command::Remove(3));
+        assert!(late.linked_participants().is_empty() && late.party_now().is_empty());
+        assert_eq!(offered(&late), [Some(3)]);
+        late.member_joins(id, None);
+        assert_eq!(late.state().order, [0, 1, 2, 3]);
+        assert_eq!(
+            (hp_of(late.row(3)), late.linked_participants()),
+            ((Some(7), 2), vec![3])
+        );
+        for _ in 0..5 {
             late.undo();
         }
         assert_eq!((late.participant_count(), offered(&late)), (3, vec![None]));

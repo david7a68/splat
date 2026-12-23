@@ -148,9 +148,11 @@ impl Run {
     }
 
     pub(super) fn blank_initiative(&self, side: &str, bonus: Option<i64>) -> BlankInitiative {
-        let mut rows = self.rows().iter();
         let joins = self.initiative.grouping == Grouping::BySide
-            && rows.any(|p| p.npc && p.side == side && p.initiative.is_some());
+            && self
+                .state
+                .here()
+                .any(|(_, p)| p.npc && p.side == side && p.initiative.is_some());
         if joins {
             BlankInitiative::Side
         } else if bonus.is_some() {

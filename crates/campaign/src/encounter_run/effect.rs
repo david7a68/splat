@@ -339,9 +339,14 @@ pub fn turn(state: &mut super::State, edge: Edge, whose: usize) -> Result<Vec<St
     let Some(turn) = state.participants.get(whose).filter(|p| p.present) else {
         return Ok(Vec::new());
     };
-    let whose = turn.key.clone();
+    let (whose, acts) = (turn.key.clone(), turn.takes_turns());
     let mut lines = Vec::new();
-    for p in &mut state.participants {
+    // A creature that is out rolls no recharge and gets no uses back.
+    for p in state
+        .participants
+        .iter_mut()
+        .filter(|p| acts || p.key != whose)
+    {
         let (key, name) = (p.key.clone(), p.shown_name());
         for condition in &mut p.conditions {
             if let Condition::Effect(effect) = condition
@@ -377,6 +382,7 @@ pub fn passed(state: &super::State, from: Option<i64>, wrapped: bool, to: usize)
     state
         .participants
         .iter()
+        .filter(|p| p.takes_turns())
         .flat_map(|p| &p.conditions)
         .filter(|condition| {
             matches!(condition.time(), Some(Time::AtCount { at_count }) if crossed(at_count))

@@ -367,7 +367,11 @@ impl Run {
         step.travel(&mut state, forward);
         let file = self.file_now();
         let act = if forward { "redone" } else { "undone" };
-        if let Err(why) = self.write_state(&state, step.file.clone()) {
+        let written = match self.still_waits(&state) {
+            Some(why) => Err(why),
+            None => self.write_state(&state, step.file.clone()),
+        };
+        if let Err(why) = written {
             let why = format!("“{}” was not {act}. {why}", step.words);
             step.refused = Some(why.clone());
             self.steps.insert(at, step);
@@ -380,9 +384,9 @@ impl Run {
         if state.phase != Phase::Running || state.participants.len() < self.rows().len() {
             self.leave_amount();
         }
+        let turn = step::turn_starts(&step::turn(&self.state), &state);
         let was = self.install(state);
         let started = was != Phase::Running && self.state.phase == Phase::Running;
-        let turn = step.words == NEXT_STEP;
         self.notice = None;
         self.waiting = None;
         self.travel_numbers(&step, forward);
@@ -416,7 +420,7 @@ impl Run {
             && self.amount().is_empty()
             && self.keyboard_mark().is_none()
             && self.dock.shares.is_empty();
-        if (turn && (forward || untouched)) || (forward && started) {
+        if turn && (forward || (untouched && !started)) {
             self.follow_turn();
         }
         self.error = None;
@@ -441,18 +445,47 @@ impl Run {
         old.phase
     }
 
+    /// Why a row cannot leave the fight in `next`: something of it would be lost.
+    pub(super) fn still_waits(&self, next: &State) -> Option<String> {
+        let stays = |row: &usize| *row >= next.participants.len() || next.order.contains(row);
+        let row = *self.state.order.iter().find(|row| !stays(row))?;
+        let p = &self.rows()[row];
+        let mut numbers = self.waits_for(Some(&p.key));
+        let open = self.shares_to_leave();
+        numbers.extend(open.iter().filter(|it| it.row.as_ref() == Some(&p.key)));
+        let typed = |field| {
+            self.typed(&p.key, field)
+                .is_some_and(|it| !it.trim().is_empty())
+        };
+        let sync = self.syncs.get(&row);
+        let what = if let Some(number) = numbers.first() {
+            format!("Apply or clear {}", dock::amount_words(&number.words))
+        } else if typed(Field::Note) {
+            "Save or clear the DM note".into()
+        } else if typed(Field::Effect) {
+            "Add or clear the effect".into()
+        } else if sync.is_some_and(|sync| sync.preparing_rest()) {
+            "Take or cancel the rest".into()
+        } else if sync.is_some_and(|sync| sync.blocks_close() || sync.stranded()) {
+            "Send or settle the D&D Beyond changes".into()
+        } else {
+            return None;
+        };
+        Some(format!("{what} for {} first.", p.shown_name()))
+    }
+
     pub(super) fn forget_removed_participants(&mut self) {
-        let count = self.rows().len();
-        let keys: BTreeSet<String> = self.rows().iter().map(|p| p.key.clone()).collect();
+        let here: BTreeSet<usize> = self.state.order.iter().copied().collect();
+        let keys: BTreeSet<String> = self.state.here().map(|(_, p)| p.key.clone()).collect();
         self.page.effect_open.take_if(|key| !keys.contains(key));
         self.page
             .focus
             .take_if(|focus| matches!(focus, FocusTarget::Row(key, _) if !keys.contains(key)));
-        self.syncs.retain(|index, _| *index < count);
-        self.sync_shadows.retain(|index, _| *index < count);
-        self.page.keep_fields(count);
-        self.sheet_for = self.sheet_for.filter(|index| *index < count);
-        self.forget_removed_rollers();
+        self.syncs.retain(|row, _| here.contains(row));
+        self.sync_shadows.retain(|row, _| here.contains(row));
+        self.page.live_initiative.take_if(|row| !here.contains(row));
+        self.sheet_for.take_if(|row| !here.contains(row));
+        self.forget_removed_rollers(&here);
     }
 
     pub fn step_count(&self) -> usize {

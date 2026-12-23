@@ -1,7 +1,7 @@
 //! The live header: the turn, the round and the fight's actions; under them what needs the DM,
 //! the turn's reminders, who is next, Undo and Redo. The strip and Setup share its parts.
 use super::{measure, on_run};
-use crate::encounter_run::{NOBODY_PRESENT, Panel, Run};
+use crate::encounter_run::{Panel, Run};
 use crate::gui::kit::WithTooltip;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
@@ -197,14 +197,14 @@ pub(super) fn live(
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
     let c = colors();
-    let nobody = run.state().nobody_present();
+    let no_turns = run.state().no_turns();
     let scale = theme::RUN_REGULAR;
     let round = format!("Round {}", run.state().round);
     let size = px(scale.stat);
     let mut next = kit::Button::primary("run-next-turn", "Next turn")
         .icon(icons::NEXT)
         .density(Density::Glance)
-        .blocked(nobody.then_some(NOBODY_PRESENT));
+        .blocked(no_turns);
     if !run.page.lookup_open && width >= px(theme::RUN_COMPACT.max_width) {
         next = next.key("Ctrl+Enter");
     }
@@ -238,7 +238,10 @@ pub(super) fn live(
         None => div()
             .flex_1()
             .min_w_0()
-            .child(kit::body_text("Choose Mark present from a row menu."))
+            .child(kit::body_text(match no_turns {
+                Some(_) => "Choose Mark present from a row menu.",
+                None => "Choose Next turn to go on.",
+            }))
             .into_any_element(),
     };
     let next = next.on_click(cx.listener(

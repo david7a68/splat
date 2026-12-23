@@ -93,10 +93,6 @@ impl RunPage {
         self.wants_side_closed |= self.hide_panel;
     }
 
-    pub(super) fn keep_fields(&mut self, count: usize) {
-        self.live_initiative = self.live_initiative.filter(|row| *row < count);
-    }
-
     pub(super) fn clear_targets(&mut self) {
         self.also.clear();
         self.keyboard_row = None;
@@ -203,7 +199,7 @@ mod tests {
         run.open_initiative(1);
         assert!(run.page.inline_total(1));
         for (rows, open) in [(2, Some(1)), (1, None)] {
-            run.fixture_state().participants.truncate(rows);
+            run.fixture_state().order.retain(|row| *row < rows);
             run.forget_removed_participants();
             assert_eq!(
                 (run.page.live_initiative, run.page.focus.is_some()),

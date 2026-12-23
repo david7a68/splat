@@ -20,9 +20,16 @@ pub(super) struct Step {
     pub rest: [State; 2],
 }
 
-fn turn(state: &State) -> (Phase, u64, Option<usize>) {
+/// Whose turn it is, and in which round.
+pub(super) type Turn = (Phase, u64, Option<usize>);
+
+pub(super) fn turn(state: &State) -> Turn {
     let row = (state.phase != Phase::Setup).then(|| state.order[state.cursor]);
     (state.phase.clone(), state.round, row)
+}
+
+pub(super) fn turn_starts(before: &Turn, after: &State) -> bool {
+    after.phase == Phase::Running && *before != turn(after)
 }
 
 impl Step {
@@ -50,9 +57,12 @@ impl Step {
     }
 
     /// Whether the act changed whose turn it is, the order of the turns, or what they come from:
-    /// a total or who is present.
+    /// a total, who is present or who takes turns.
     pub fn turns(&self) -> bool {
-        let place = |row: &Option<Participant>| row.as_ref().map(|p| (p.initiative, p.present));
+        let place = |row: &Option<Participant>| {
+            let place = |p: &Participant| (p.initiative, p.present, p.takes_turns());
+            row.as_ref().map(place)
+        };
         let mut rows = self.rows.values();
         self.turned()
             || self.rest[0].order != self.rest[1].order

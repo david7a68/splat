@@ -262,7 +262,7 @@ fn row(
     let slot = |width: Pixels| div().w(width).flex_none();
     let here = kit::Checkbox::new(id("absent"), "Here", p.present)
         .name(format!("Here: {name}"))
-        .on_click(on_run(cx, move |run| run.toggle_presence(index)));
+        .on_click(on_run(cx, move |run| run.toggle_turns(index)));
     let place_words = rank.map(view::ordinal).unwrap_or_default();
     let place_name = format!("Place of {name}: {place_words}");
     let line = kit::h_flex()
@@ -369,6 +369,7 @@ fn menu(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> kit::MenuButton
     menu.item(item(-1).heading_before("Initiative roll"))
         .item(item(0))
         .item(item(1))
+        .item(roster::remove_item().on_click(on_command(cx, Command::Remove(index))))
 }
 
 fn detail(run: &Run, index: usize) -> Vec<(String, gpui::Hsla)> {

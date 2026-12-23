@@ -778,7 +778,7 @@ impl Run {
 
     pub fn player(&self, row: usize) -> bool {
         let p = &self.rows()[row];
-        p.side == "party" || super::is_player(p)
+        p.of_party()
     }
 
     pub fn target(&mut self, row: usize, mode: Option<Mode>) -> bool {
@@ -1648,19 +1648,18 @@ impl Run {
         self.clear_targets();
     }
 
-    pub(super) fn forget_removed_rollers(&mut self) {
-        let rows = self.rows().len();
-        self.sheet_inspiration.retain(|row, _| *row < rows);
+    pub(super) fn forget_removed_rollers(&mut self, here: &BTreeSet<usize>) {
+        self.sheet_inspiration.retain(|row, _| here.contains(row));
         let dock = &self.dock;
         let page = &self.page;
         let named = dock.saves.keys().chain(dock.badges.keys());
         let named = named.chain(&page.also).chain([&page.selected]).copied();
         let mut named = named.chain(dock.armed.iter().map(|armed| armed.actor));
-        let removed = named.any(|row| row >= rows);
+        let removed = named.any(|row| !here.contains(&row));
         drop(named);
         if removed {
             self.end_action();
-            self.page.select_row(self.current().unwrap_or(0));
+            self.page.select_row(self.state.order[self.state.cursor]);
         }
     }
 }
@@ -2058,6 +2057,21 @@ mod tests {
         assert_eq!(run.amount(), "15");
         run.damage(&[1, 1, 1, 1]);
         assert_eq!(run.amount(), "4", "a new roll replaces a typed amount");
+        // A second number that the DM types for the only target is exact too, also after Undo,
+        // which puts the save aside.
+        let mut one = started();
+        one.saves(breath(), &[(2, 14)], &[1, 2, 3, 5]);
+        one.leave_amount();
+        one.edit_amount("9".into());
+        for _ in 0..2 {
+            one.enter();
+            assert_eq!(
+                one.logged("9 damage to Guard 3, 3 from temporary HP; 11 HP left."),
+                1
+            );
+            one.undo();
+            assert_eq!(one.amount(), "9");
+        }
         // The arrow keys leave the save's targets, and its one number waits there.
         run.select(1);
         assert_eq!(run.amount(), "");

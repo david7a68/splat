@@ -2,7 +2,7 @@
 use super::measure;
 use crate::Page;
 use crate::encounter_run::view::sync_status;
-use crate::encounter_run::{NOBODY_PRESENT, Phase, Run};
+use crate::encounter_run::{Phase, Run};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, Window,
@@ -113,7 +113,7 @@ pub(crate) fn render_strip(
         kit::Button::secondary("run-strip-next-turn", "Next turn")
             .icon(icons::NEXT)
             .density(Density::Read)
-            .blocked(run.state().nobody_present().then_some(NOBODY_PRESENT))
+            .blocked(run.state().no_turns())
             .on_click(kit::clicked(cx, |root| {
                 if let Some(run) = root.app.encounters.run_mut() {
                     run.next_turn();
