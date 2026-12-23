@@ -1938,6 +1938,10 @@ fn change_words(label: &str, before: &str, after: &str) -> String {
 }
 
 pub fn npc_definition(mut stat: Entry, name: &str) -> Entry {
+    // An NPC with the numbers of a player character is still an NPC, and no second player.
+    for player in ["splat_external", "splat_party"] {
+        stat.fields.remove(player);
+    }
     stat.fields.insert("splat_run_npc_name".into(), name.into());
     stat
 }

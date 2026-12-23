@@ -2163,7 +2163,8 @@ creature keeps its row and its turn but adds no XP.
 **A row** shows its count, its name, then side and stats, and last its fault or its `Changed` link. Edit and the
 menu stand at the right edge. Drag a row, use the menu or press Alt+Up and Alt+Down to move it. The menu also
 has Open in Lookup, Duplicate, `Make it yours` (a package creature) or `Edit creature` (the campaign's own), and
-Remove. A party member counts once and has no Duplicate.
+Remove. A character with a sheet counts once and has no Duplicate. Other creatures keep their count on every
+side, including Party.
 
 **Add participants** has three tabs. Creatures searches by name and details, with filters and three orders: Name
 (Best match while the DM searches), CR and Recent. Hover over Add, or focus it, to see the fight after it:
@@ -2889,7 +2890,8 @@ too.
 **Adding.** Each kind has its own add button: day, travel, fight, short rest, long rest and major event.
 **Record fight** only writes the event; fights are planned in Sessions. **Add to** names the session that takes
 new events. A choice there holds until the DM leaves the page and does not change play. A new event opens with
-the focus on its title.
+the focus on its title. Enter in Title, How long or Where takes the keyboard to the open row, or to the
+event menu when the list is hidden. Choosing a place returns the keyboard to Where.
 
 **The form.** Title, kind, length, start and end, notes, place, session, and the event that it comes after. Days
 number themselves. The length takes words (`4 hours`, `1 day`, `half a day`); one that the clock cannot count
