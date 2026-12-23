@@ -1429,6 +1429,7 @@ fn plan_fight_picker_search() {
     let made = shell.campaign().path.join("Encounters/Ash Gate.md");
     assert!(made.is_file() && shell.page() == Page::Sessions);
     shell.expect_unclipped("Edit encounter Ash Gate");
+    shell.expect_words("No creatures yet.");
     shell.capture("session-plan__08-new-fight-row__1200x800");
     // A fight that the plan has says so. Its name makes no second one.
     shell.click(menu);

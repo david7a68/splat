@@ -886,8 +886,14 @@ impl Draw<'_> {
             name: shown.name,
             ..line
         };
-        let (words, strong) = (shown.words, shown.strong);
         let saved = shown.saved;
+        // An encounter with only its party is not ready: its next step is the editor.
+        let bare = fight.revision.is_some() && saved.is_none() && !running;
+        let bare = bare && shown.members.is_empty();
+        let (words, strong) = match bare && shown.words.is_empty() {
+            true => ("No creatures yet.".to_owned(), Vec::new()),
+            false => (shown.words, shown.strong),
+        };
         let second = if saved.is_some() && !running {
             kit::status(&kit::Status::new(icons::RUN, words, colors().muted)).into_any_element()
         } else {
@@ -906,9 +912,7 @@ impl Draw<'_> {
             Some(target) => PlanAct::Resume(target),
             None => PlanAct::StartFight(path.to_owned()),
         };
-        // An encounter with only its party is not ready: its next step is the editor.
-        let bare = fight.revision.is_some() && saved.is_none() && !running;
-        let button = if bare && shown.members.is_empty() {
+        let button = if bare {
             let start = kit::MenuItem::new("Start fight").icon(icons::RUN);
             items.insert(0, start.blocked(why).on_click(go(cx, to)));
             action(format!("plan-fight-edit-{}", line.key), "Edit")

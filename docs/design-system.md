@@ -3377,8 +3377,8 @@ facts, then the state. One row is open at a time. When both parts have rows, a q
   planned fight. A saved run offers **Resume fight**; **Start another fight** and **Delete the saved run** are
   in the menu. An open run shows its state and offers the way back on one row: the first plan line of its
   encounter during setup, then its event. Another plan of the same encounter keeps its roster and **Start fight**.
-  An open row lists the members. An encounter with only its party has **Edit** in place of **Start fight**,
-  which is then in its menu.
+  An open row lists the members. An encounter with only its party says `No creatures yet.` and has
+  **Edit** in place of **Start fight**, which is then in its menu.
 - **Played fight.** The row shows the outcome and the last round, then on opening the party's HP, the log, where
   it was, and links to the whole run and the Timeline.
 - **Group.** **Add to fight…** and **Edit**. The group editor opens in place.
