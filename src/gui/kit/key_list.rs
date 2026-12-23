@@ -64,6 +64,11 @@ struct Line {
 }
 
 impl KeyList {
+    pub(crate) fn moving(key: &Keystroke) -> bool {
+        ListCommand::from_key(key, false).is_some_and(|act| act != ListCommand::Open)
+            || super::key_table::find(TREE_KEYS, &key.key, key.modifiers, false).is_some()
+    }
+
     pub fn menu_room(column: impl IntoElement) -> Div {
         super::layer::scroll_room(column, FOCUS_WIDTH)
     }
@@ -750,8 +755,8 @@ impl<V: 'static> Keys<V> {
                 return None;
             }
             let row = (keys.rows.as_ref()?.index)(view).row_of(&id)?;
-            if may_leave(view) {
-                (keys.act)(view, row, window, cx);
+            if may_leave(view) && (keys.act)(view, row, window, cx) {
+                super::pane_step::preview((keys.owner)(view).id.clone()?, window, cx);
             }
             cx.notify();
             Some(())

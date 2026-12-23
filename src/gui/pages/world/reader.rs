@@ -19,7 +19,7 @@ use crate::world::reader::LogView;
 use crate::world::texts::{Place, TextState, TextView};
 use crate::world::{InlineField, Nav, Passage, Reader, edit, stories};
 pub(crate) use choices::{creation_place, new_place_choices, place_choices};
-pub(super) use connections::{CONNECTIONS_WIDTH, answering, connections, connections_width};
+pub(super) use connections::{CONNECTIONS_WIDTH, connections, connections_width};
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*,
     px,
@@ -35,6 +35,20 @@ pub(crate) const SUMMARY_LINE: FreshLine = FreshLine {
     before: "",
     then: "\n\n",
 };
+
+/// Words in the note or in a form that belongs to this reader.
+pub(super) fn holds_draft(root: &SplatRoot, campaign: Uuid, id: Uuid) -> bool {
+    let page = &root.app.world_page;
+    let reader = &page.reader;
+    reader.unsaved(id)
+        || reader.showing() == Some(id)
+            && reader
+                .picker
+                .as_ref()
+                .is_some_and(|picker| picker.creation.is_some())
+        || root.pages.world.threads.has_draft(campaign, id)
+        || page.has_answer_text(Some(id))
+}
 
 /// Runs an act on the reader while it still shows the note `id`, then goes where the act leads.
 fn on_note<E: ?Sized + 'static>(

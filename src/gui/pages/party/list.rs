@@ -114,7 +114,8 @@ pub(super) fn list(
     .start_at(current.clone())
     .with_reader(
         !narrow
-            && (root.app.party.selected_sheet().is_some() || root.app.party.by_hand.form.is_some()),
+            && (root.pages.party.inventory.shown.is_none()
+                || root.app.party.selected_sheet().is_some()),
         |_| true,
     )
     .rows(move |_| menus.clone(), commands)

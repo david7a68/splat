@@ -104,22 +104,9 @@ pub(super) fn note_questions(
                 }));
         section = section.child(kit::button::line([all]));
     }
-    Some(section.open(answering(page, index, at)))
-}
-
-pub(in crate::gui::pages::world) fn answering(
-    page: &WorldPage,
-    index: &ContentIndex,
-    at: usize,
-) -> bool {
-    page.has_answers()
-        && page.checks().is_some_and(|checks| {
-            checks
-                .questions
-                .on(at)
-                .iter()
-                .any(|row| page.answer_for(index, row).is_some())
-        })
+    let mut answers = questions.iter().map(|row| page.answer_for(index, row));
+    let writing = answers.any(|answer| answer.is_some());
+    Some(section.open(writing))
 }
 
 fn has_threads(root: &mut SplatRoot, item: &Item, index: &ContentIndex) -> bool {

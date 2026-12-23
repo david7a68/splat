@@ -361,6 +361,12 @@ fn world_location_folds_keep_the_list_in_place() {
     }
     shell.show_page(Page::World);
     shell.reload_index(None);
+    shell.expect_words("No note open");
+    shell.update(|root, window, cx| root.pages.world.list.keys.focus(window, cx));
+    shell.press("down");
+    shell.wait(std::time::Duration::from_millis(150));
+    let first = note_id(&mut shell, "Town 00");
+    shell.expect_world_note(first, "the empty reader follows the first arrow");
     let at = shell.expect_unclipped("Collapse Town 02").center();
     let scroll = |shell: &mut Shell, delta| {
         for _ in 0..6 {
@@ -407,6 +413,8 @@ fn world_location_folds_keep_the_list_in_place() {
         shell.expect_unclipped(&keeper).center().y,
         "Right opens a closed branch, then moves to its first child"
     );
+    shell.wait(std::time::Duration::from_millis(150));
+    shell.expect_world_note(child, "Right reached the child before Left");
     shell.press("left");
     shell.wait(std::time::Duration::from_millis(150));
     assert_eq!(
@@ -3384,6 +3392,19 @@ fn a_linked_note_is_made_only_by_create() {
     propose(&mut shell, "Change Leader", "Nerava");
     shell.type_in("Place for new note", "Quay");
     shell.press("enter");
+    shell.click("Search the world");
+    shell.press("down");
+    shell.wait(std::time::Duration::from_millis(150));
+    shell.expect_world_note(watch, "an arrow keeps the linked note draft open");
+    shell.expect_words("Kept the draft open because it had unsaved changes.");
+    let open = shell.target_starting("Bridge Watch ·");
+    assert_ne!(
+        shell.expect_unclipped("Keyboard row").center().y,
+        shell.expect_unclipped(&open).center().y,
+        "the ring moved past the draft"
+    );
+    shell.expect_unclipped("Create and link");
+    shell.capture("world-link-drafts__kept__1200x800");
     assert_eq!(current(), original, "the form leaves the source alone");
     let made = dir.join("Captains/Nerava.md");
     assert!(!made.exists(), "only Create and link can make the note");
@@ -3944,6 +3965,53 @@ fn ambiguous_links_end_when_either_reader_changes() {
 }
 
 #[test]
+fn one_walk_through_world_search_is_one_visit() {
+    let mut shell = world_over("world-walk", Seed::Campaign, default_size());
+    let notes = ["Ash", "Bay", "Cove", "Dune"].map(|name| {
+        shell.flat_note(
+            &format!("{name}.md"),
+            "splat_type: location",
+            "A vesperbell rings.",
+        )
+    });
+    shell.reload_index(None);
+    shell.type_in("Search the world", "vesperbell");
+    assert!(row_shown(&mut shell, "Ash"));
+    shell.update(|root, window, cx| root.pages.world.list.keys.focus(window, cx));
+    shell.press("enter");
+    shell.expect_world_note(notes[0], "Enter opens the first note");
+    shell.expect_no_target("Keyboard row", "Enter goes into the first reader");
+    shell.click_starting("Ash ·");
+    for id in &notes[1..] {
+        shell.press("down");
+        shell.wait(std::time::Duration::from_millis(150));
+        shell.expect_world_note(*id, "each pause shows its row");
+    }
+    let passage = shell.read_app(|app| app.world_page.passage());
+    assert_ne!(passage, 0, "the last search result opened at a passage");
+    shell.press("enter");
+    assert_eq!(shell.read_app(|app| app.world_page.passage()), passage);
+    shell.press("alt-left");
+    shell.expect_world_note(notes[0], "one Back goes before the walk");
+    shell.press("alt-right");
+    shell.expect_world_note(notes[3], "Forward goes to the final preview");
+    assert_eq!(shell.read_app(|app| app.world_page.passage()), passage);
+
+    shell.click("Search the world");
+    for id in [notes[2], notes[1]] {
+        shell.press("up");
+        shell.wait(std::time::Duration::from_millis(150));
+        shell.expect_world_note(id, "the field starts a new walk");
+    }
+    shell.press("enter");
+    shell.expect_focus("Search the world");
+    shell.press("alt-left");
+    shell.expect_world_note(notes[3], "Enter in the field adds no visit");
+    shell.press("alt-right");
+    shell.expect_world_note(notes[1], "Forward reaches the end of the new walk");
+}
+
+#[test]
 fn a_search_excerpt_keeps_its_occurrence_in_world() {
     for lookup in [false, true] {
         let mut shell = world("world-search-passage", default_size());
@@ -4208,6 +4276,13 @@ fn world_answers_stay_with_their_questions() {
     shell.click("Answer Who sent Ira?");
     shell.press("escape");
     shell.expect_focus("Answer Who sent Ira?");
+    shell.click("Answer Who sent Ira?");
+    shell.update(|root, window, cx| root.pages.world.list.keys.focus(window, cx));
+    shell.press("end");
+    shell.wait(std::time::Duration::from_millis(150));
+    shell.expect_world_note(ira, "a blank answer lets the reader follow");
+    assert!(!shell.read_app(|app| app.world_page.has_answers()));
+    shell.click_starting("Questions ·");
     for (question, words) in [
         ("Who sent Ira?", "  The ferryman"),
         ("Has Esen arrived?", "At dusk"),

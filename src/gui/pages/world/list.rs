@@ -430,9 +430,7 @@ pub(super) fn render(
         let (_, title, _) = checks.iter().find(|(view, ..)| *view == page.view())?;
         Some(Flat::check_id(title))
     });
-    let mut keys = keys(count)
-        .start_at(open)
-        .with_reader(!matches!(page.pane(index), Pane::Empty), may_leave);
+    let mut keys = keys(count).start_at(open).with_reader(true, may_leave);
     if page.tree_shown() {
         keys = keys.tree(tree_node, |root, at, open| {
             if let Some(Flat::Note { id, .. }) = root.pages.world.list.rows.all.get(at) {
@@ -625,15 +623,10 @@ fn may_leave(root: &mut SplatRoot) -> bool {
     let Some((campaign, index)) = super::world(root) else {
         return false;
     };
-    let page = &mut root.app.world_page;
+    let page = &root.app.world_page;
     let draft = match page.pane(&index) {
-        Pane::Note(at) => {
-            let id = index.items[at].entry.id;
-            page.reader.unsaved(id)
-                || root.pages.world.threads.has_draft(campaign.id, id)
-                || super::reader::answering(page, &index, at)
-        }
-        Pane::Checks(View::Questions) => page.has_answers(),
+        Pane::Note(at) => super::reader::holds_draft(root, campaign.id, index.items[at].entry.id),
+        Pane::Checks(View::Questions) => page.has_answer_text(None),
         Pane::Repair => page.open_repair().is_some_and(|repair| repair.dirty()),
         Pane::Creation => {
             page.card().is_some() || page.new_form().is_some_and(|form| form.touched())
@@ -641,7 +634,9 @@ fn may_leave(root: &mut SplatRoot) -> bool {
         _ => false,
     };
     if draft {
-        page.acts
+        root.app
+            .world_page
+            .acts
             .refuse("Kept the draft open because it had unsaved changes.");
     }
     !draft
@@ -667,7 +662,7 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
                         let row = page.list_row(&index, at);
                         rows.excerpt(at, &index, &row)?.1
                     });
-                    page.open_passage(*id, target);
+                    page.open_result(*id, target);
                 }
                 Flat::File { path, .. } => return page.press_repair(&campaign, path),
                 _ => return false,

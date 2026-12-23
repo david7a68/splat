@@ -855,17 +855,17 @@ Every list of a page uses `kit::Keys`: one Tab stop, one active row, and the sam
 shows them. A page keeps no second active row or scroll for such a list.
 
 - Up, Down, Page Up, Page Down, Home and End move the active row into view. When the reader is beside
-  the list, it shows that row after a pause of 100 ms. Holding a key skips the rows in between. The
-  list keeps the keyboard. Enter opens the row and goes into the reader. Space opens the row and
+  the list, it shows that row after a pause of 100 ms. Steps less than 100 ms apart skip the rows
+  in between. The list keeps the keyboard. Enter opens the row and goes into the reader. Space opens the row and
   stays in the list. When the reader takes the place of the list, wait for Enter or Space to open it.
   Shift+F10, the Menu key or a right-click opens its commands. In a list whose object has the command,
   F2 renames, Delete removes, Ctrl+C copies the link, Alt+Up and Alt+Down move the row, and Ctrl+Enter
   does the alternate act. Ctrl+click or a middle click opens the object in Lookup when it has that
   command. A link in a row takes the press itself, including Ctrl+click and middle click. In a tree, Left and
   Right fold and unfold, or go to the parent or the first child.
-- From the list's search field, Up and Down move as in the list. Enter opens the row and leaves the
-  keyboard in the search field. Only the Menu key and Ctrl+Enter reach the row's commands. The other
-  keys edit the words.
+- From the list's search field, Up, Down, Page Up and Page Down move as in the list. Enter opens
+  the row and leaves the keyboard in the search field. Only the Menu key and Ctrl+Enter reach the
+  row's commands. The other keys edit the words.
 - The active row follows its object. When rows move after a fold or a sync, the keyboard stays on the
   object and the list does not scroll. If it goes, take the next object or the last one left.
   A row with no object, such as a heading, is not a stop.
@@ -1154,8 +1154,9 @@ buttons step through the places the DM visited in this window.
 
 - A place is a page with its open World note and passage, session, saved encounter or group, run, Library
   entry, event, sheet or inventory, or its Campaign, Settings or Encounters tab. The window records the place
-  that it shows, so every way to move counts. Scrolling, moving the caret and a preview do not. One search in
-  the Library is one visit while the DM types.
+  that it shows, so every way to move counts. Scrolling and moving the caret do not. One search in the
+  Library is one visit while the DM types. Walking through a list with the keys is one visit.
+  Back returns to the place before the walk. Forward returns to the last row the reader showed.
 - A place in Party has the current member, and whether the DM opened the sheet. Back opens no sheet that the DM
   did not open: beside Lookup it brings back the list. When the member left the party, both are gone.
 - A step opens its place as a link does. Unsaved work stays, and its page says why it holds. A place whose

@@ -104,11 +104,19 @@ fn leave(trail: &mut Trail<Place>, place: Place) {
     trail.keep_last(KEPT);
 }
 
+#[derive(Default, PartialEq)]
+enum Arrival {
+    #[default]
+    Visit,
+    History,
+    Preview(gpui::ElementId),
+}
+
 #[derive(Default)]
 pub(crate) struct Places {
     trail: Trail<Place>,
     here: Option<Place>,
-    following: bool,
+    arrival: Arrival,
 }
 
 impl Places {
@@ -152,11 +160,18 @@ impl Places {
     }
 
     /// Until another press, a reveal or a change of owner belongs to the history step.
-    pub(crate) fn pressed(&mut self) {
-        self.following = false;
+    pub(crate) fn pressed(&mut self, moving: bool) {
+        if !moving || self.arrival == Arrival::History {
+            self.arrival = Arrival::Visit;
+        }
     }
 
+    #[cfg(test)]
     pub(crate) fn observe(&mut self, app: &Splat) {
+        self.observe_from(app, None);
+    }
+
+    pub(crate) fn observe_from(&mut self, app: &Splat, preview: Option<gpui::ElementId>) {
         let Some(now) = app.place() else {
             return;
         };
@@ -164,16 +179,22 @@ impl Places {
         if self.here.as_ref().is_some_and(same) {
             return;
         }
+        let next = preview.map_or(Arrival::Visit, Arrival::Preview);
+        let walking = matches!(next, Arrival::Preview(_)) && self.arrival == next;
+        if self.arrival != Arrival::History {
+            self.arrival = next;
+        }
         if let Some(here) = self.here.replace(now) {
             let now = self.here.as_ref();
             // A search previews its first match while the DM types: that is no visit.
             let replaced = |now: &Place| {
                 here.is(now)
                     || here.campaign == now.campaign
-                        && now.item.page() == Page::Library
-                        && matches!(&here.item, Item::Library(place) if place.preview)
+                        && (walking
+                            || now.item.page() == Page::Library
+                                && matches!(&here.item, Item::Library(place) if place.preview))
             };
-            if !self.following && !now.is_some_and(replaced) {
+            if self.arrival != Arrival::History && !now.is_some_and(replaced) {
                 leave(&mut self.trail, here);
             }
         }
@@ -217,7 +238,7 @@ impl Places {
         };
         let page = app.page;
         let opened = app.open_place(target);
-        self.following = true;
+        self.arrival = Arrival::History;
         if !opened {
             // A draft holds its page on another item. Stop at the visit that shows now.
             let mut passed = self.trail.ahead(step).take(offset);

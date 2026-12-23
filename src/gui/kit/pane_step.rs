@@ -177,6 +177,7 @@ pub(super) struct Drawn {
     back: Vec<(FocusHandle, FocusHandle, Option<ElementId>)>,
     home: Option<Home>,
     next: Option<ElementId>,
+    preview: Option<ElementId>,
     // A return can outlive the element, for example a value button replaced by its field.
     controls: HashMap<gpui::GlobalElementId, WeakFocusHandle>,
     fields: HashMap<ElementId, Field>,
@@ -190,6 +191,15 @@ pub(super) struct Drawn {
 /// expires at the end of the draw, before the next input.
 pub(crate) fn request(id: ElementId, window: &Window, cx: &mut App) {
     drawn(window, cx, |d| d.next = Some(id));
+}
+
+/// The list that opened this visit after a pause. The window consumes it after the draw.
+pub(super) fn preview(list: ElementId, window: &Window, cx: &mut App) {
+    drawn(window, cx, |d| d.preview = Some(list));
+}
+
+pub(crate) fn take_preview(window: &Window, cx: &mut App) -> Option<ElementId> {
+    drawn(window, cx, |d| d.preview.take())
 }
 
 pub(super) fn requested(id: &ElementId, window: &Window, cx: &mut App) -> bool {
