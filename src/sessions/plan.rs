@@ -13,7 +13,7 @@ use crate::{
     saved_runs::SavedRuns,
     sessions::{
         ActFault, Draft, Headings, NoteUndo, PlanLine, PlanLink, add_scene, bare, change_line,
-        linked_names_in, plain_links, plan_entries_in, ticked, xp_in_note,
+        plain_links, plan_entries_in, ticked, xp_in_note,
     },
     timeline::{self, Book, Kind, checks},
     world::SceneSession,
@@ -142,9 +142,8 @@ pub struct Row {
     pub key: String,
     /// `None` for a row that cannot move.
     pub id: Option<RowId>,
-    /// `None` for a link outside the plan.
-    pub item: Option<Item>,
-    link: Option<PlanLink>,
+    pub item: Item,
+    link: PlanLink,
 }
 
 pub enum What {
@@ -318,7 +317,7 @@ impl Rows {
         }
 
         let mut played = played_in(events, note.session, runs, false);
-        // A group has one row, wherever the note links it.
+        // A group has one row, however often the plan links it.
         let mut groups = Vec::new();
         let mut read = |name: &str, scene: bool| {
             let (found, fight) = (targets.resolve(name), targets.has_fight(name));
@@ -372,22 +371,10 @@ impl Rows {
                 what: row.1,
                 key: format!("{id}-{nth}"),
                 id: moves.then(|| id.clone()),
-                item: Some(item.clone()),
-                link: Some(row.2),
+                item: item.clone(),
+                link: row.2,
             }));
         }
-        let outside = linked_names_in(note.headings).into_iter();
-        list.extend(outside.filter_map(|linked| {
-            let (name, what) = read(&linked, true)?;
-            Some(Row {
-                name,
-                what,
-                key: format!("note-{linked}"),
-                id: None,
-                item: None,
-                link: None,
-            })
-        }));
 
         let last = timeline::last_play(events);
         let of_last = |event: &timeline::Event| event.is_in(note.session) && event.run == last;
@@ -419,7 +406,7 @@ impl Rows {
             What::Fight(at, _) => fight.is_none_or(|fight| fight == at),
             _ => false,
         };
-        self.list.iter().find(planned)?.link.as_ref()
+        Some(&self.list.iter().find(planned)?.link)
     }
 }
 
@@ -963,12 +950,8 @@ impl Sessions {
             format!("Undo remove {name}"),
             format!("“{name}” was not removed."),
         ];
-        let Some(link) = &row.link else {
-            let why = "has no link in the plan. Check the rest of the note.";
-            return self.acts.refuse(format!("“{name}” {why}"));
-        };
         self.change_plan(words, |body| {
-            link.stands_in(body).then(|| unlink(body, link))
+            row.link.stands_in(body).then(|| unlink(body, &row.link))
         });
     }
 

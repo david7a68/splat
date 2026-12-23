@@ -997,7 +997,7 @@ fn plan_rows(
         let events = shape.of_session(session);
 
         let reveal = view.reveal.take();
-        let last = rows.list.iter().rposition(|row| row.item.is_some());
+        let last = rows.list.len().checked_sub(1);
 
         let mut draw = Draw {
             rows,

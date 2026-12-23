@@ -2784,10 +2784,12 @@ The note is the plan, and shows it whole. One function finds the plan section, f
 heading whose whole text is one of these, in any case: Plan, The plan, Tonight, Tonight’s plan, Plan for the
 session, Session plan, Prep, Session prep, Preparation, Scenes. A level 1 heading is a title and does not count.
 A heading inside Recap, Secrets and clues, What happened, Open threads, Next time or Loot and rewards does not
-count.
+count. The plan ends at the next heading of its own level or higher, and at the first of these sections below it,
+at any level. Only the plan section gives planned fights and groups: a link elsewhere in the note plans nothing.
 
-Splat adds its lines at the end of the plan section. When the note has none, the act adds `## Plan for tonight` at
-the end of the note, and its result says so. The empty **Events** names the most used headings.
+Splat adds its lines at the end of the plan section, and refuses when the note would not show them. When the note
+has none, the act adds `## Plan for tonight` at the end of the note, and its result says so. The empty **Events**
+names the most used headings.
 
 **Scenes** are task lines of the note. The DM ticks, changes, orders and removes them in the note. A done task
 that links a World entry has **Add to Log** at the end of its line. It opens that entry's Log field with the

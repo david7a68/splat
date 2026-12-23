@@ -102,7 +102,9 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
 - Write the plan in the note, under **Plan for tonight**. Splat also reads a heading of
   your own at level 2 or below: `Plan`, `The plan`, `Tonight`, `Tonight’s plan`,
   `Plan for the session`, `Session plan`, `Prep`, `Session prep`, `Preparation` or
-  `Scenes`. The first one is the plan. If the note has none, Splat adds
+  `Scenes`. The first one is the plan. It ends where another section starts, such as
+  **Secrets and clues** or **Open threads**, also at a lower level. A fight or group that you
+  link elsewhere in the note is not planned. If the note has none, Splat adds
   `Plan for tonight` when you add a fight or a scene, and says so. Tick, change and
   move the scenes in the note.
 - Select **Events** above the draft to see the session’s events and planned fights. It stays open
