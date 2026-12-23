@@ -51,7 +51,14 @@ impl Creation {
         }
         let path = destination(index, name, kind)?;
         let at = index.position(note).ok_or(reader::NOT_SHOWN)?;
-        let mut held = held(&index.items[at].entry, key).iter();
+        let item = &index.items[at];
+        if !edit::editable(item, index) {
+            return Err(format!(
+                "Splat cannot change {}. Check the file first.",
+                item.entry.path
+            ));
+        }
+        let mut held = held(&item.entry, key).iter();
         let link = match held.any(|link| index.will_lead_to(link, &path, title)) {
             true => None,
             false => Some(new_note_link(index, title, &path)?),

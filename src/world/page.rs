@@ -549,6 +549,18 @@ impl WorldPage {
         self.open_passage(id, heading.map(Passage::Heading));
     }
 
+    /// Pressing the result that a pause just showed keeps its place in Back.
+    pub fn open_result(&mut self, id: Uuid, target: Option<Passage>) {
+        if self.row_selected(id)
+            && self.at.passage.as_ref().map(|jump| &jump.target) == target.as_ref()
+        {
+            self.reader.show_passage(Some(id), target);
+            self.press_note(id);
+        } else {
+            self.open_passage(id, target);
+        }
+    }
+
     pub fn open_passage(&mut self, id: Uuid, target: Option<Passage>) {
         self.reader.show_passage(Some(id), target);
         self.visit(id);
@@ -1056,6 +1068,13 @@ impl WorldPage {
 
     pub fn has_answers(&self) -> bool {
         !self.answers.is_empty()
+    }
+
+    /// The Questions view covers all notes. A reader keeps only its own answers.
+    pub fn has_answer_text(&self, note: Option<Uuid>) -> bool {
+        self.answers.iter().any(|draft| {
+            note.is_none_or(|id| draft.tick.note == id) && !draft.tick.answer.is_empty()
+        })
     }
 
     /// The answers whose question is not open in its note now, each with the questions there

@@ -140,7 +140,7 @@ fn top(
             line.child(kit::icon(icons::OK, Type::Small, c.muted).flex_none())
         })
         .child(kit::secondary_text(words).min_w_0());
-    let history = header::history(run, Density::Read, cx).flex_1();
+    let history = header::history(run, Density::Read, None, cx).flex_1();
     let actions = header::actions(run, None, width, cx).child(history.min_w(px(170.0)));
     let close = run.close_block().map(kit::secondary_text);
     kit::v_flex()
@@ -323,7 +323,7 @@ fn menu(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> kit::MenuButton
         })
     };
     let mut menu = kit::MenuButton::icon(row_menu_id(&p.key), more)
-        .item(kit::MenuItem::new("Correct").on_click(correct(None, cx)))
+        .item(kit::MenuItem::new("Edit").on_click(correct(None, cx)))
         .item(kit::MenuItem::new("Heal").on_click(correct(Some(RowFocus::Heal), cx)))
         .item(kit::MenuItem::new("Tag").on_click(correct(Some(RowFocus::Tag), cx)));
     if p.npc {
@@ -344,7 +344,7 @@ fn menu(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> kit::MenuButton
         };
         let roll = item("Roll initiative".to_owned(), InitiativeBy::Roll);
         menu = menu
-            .item(roll.heading_before("Every row of this creature"))
+            .item(roll.heading_before(format!("For every {}", p.definition.name)))
             .item(item(with("Initiative score", score), InitiativeBy::Score));
         let average = start::average_hp(p).map(|hp| hp.to_string());
         let dice = start::hp_dice(p).map(|dice| dice.to_string());

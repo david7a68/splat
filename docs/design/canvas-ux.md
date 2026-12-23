@@ -11,7 +11,7 @@ The choice opens the panel even when folded. Leave the session title, draft
 and Compare choice where they are. The existing panel toggle hides or
 restores the canvas. Keep the draft’s selection and scroll position.
 
-Use about two thirds of the available page for the canvas when the draft
+Use about half of the available page for the canvas when the draft
 can keep a readable width. Let the DM drag the splitter. Leave Plan with
 the draft so the canvas keeps its height. Use extra width to show more
 cards and extra height to show more rows of cards.

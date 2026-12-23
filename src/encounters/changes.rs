@@ -141,29 +141,89 @@ impl Encounters {
     }
 }
 
-pub(super) fn change_words(
-    values: &Overrides,
-    entry: &Entry,
-    side: &str,
-    missing_tables: &[String],
-) -> String {
-    let rows = values.rows(&Base::of(entry, side));
-    let by_hand = rows.iter().filter(|row| row.by_hand).count();
-    let mut words = Vec::new();
-    if values.changes_creature() || values.loot.is_none() {
-        words.push("Changed".to_owned());
+impl Row {
+    /// The link and the fold describe the same fields, including work still in the draft.
+    fn more_changes(
+        &self,
+        values: &Overrides,
+        entry: &Entry,
+        initial: &Mapping,
+        fault: Option<&String>,
+        typed: &[(&str, &str)],
+        ctx: &StateContext,
+    ) -> (String, Vec<String>) {
+        if values.is_empty() && initial.is_empty() && self.extra.is_empty() && typed.is_empty() {
+            return Default::default();
+        }
+        let mut words = values.conditions.clone();
+        let base = Base::of(entry, &self.side);
+        let mut problems = Vec::new();
+        let mut max = None;
+        for stat in &STATS {
+            let Some(change) = (stat.of)(values) else {
+                continue;
+            };
+            let alone = stat.alone(Some(change));
+            match alone.resolve(&base) {
+                Err(error) => problems.push(error),
+                Ok(now) if stat.key == "max_hp" => max = now.max_hp,
+                Ok(_) if stat.set.is_none() => words.extend(alone.table_bonuses(&base)),
+                Ok(_) => {
+                    for row in alone.rows(&base) {
+                        let how = if row.by_hand { " by hand" } else { "" };
+                        words.push(format!("{} {}{how}", row.label, row.changed));
+                    }
+                }
+            }
+        }
+        if values.note.is_some() {
+            words.push("Note".into());
+        }
+        for (field, label) in [("hp", "Starting HP"), ("temporary_hp", "Temp HP")] {
+            if let Some(value) = initial.get(field).and_then(Value::as_u64) {
+                words.push(format!("{label} {value}"));
+            }
+        }
+        if let Some(group) = self.extra.get("initiative_group").and_then(Value::as_str) {
+            words.push(format!("Group “{group}”"));
+        }
+        if let Some(error) = fault
+            && !problems.contains(error)
+        {
+            problems.push(error.clone());
+        }
+        problems.extend(check::starting_fault(initial, max));
+        if let Some(loot) = &values.loot {
+            words.push("Loot".into());
+            match crate::loot_editor::missing_in(ctx, Some(loot)).as_slice() {
+                [] => (),
+                [key] => problems.push(format!("no table {key}")),
+                keys => problems.push(format!("no tables {}", keys.join(", "))),
+            }
+        }
+        for &(row, field) in typed {
+            if row != self.key {
+                continue;
+            }
+            let label = match field {
+                "name" | "side" | "changed side" | "count" | "max_hp" => continue,
+                "hp" => "Starting HP",
+                "temporary_hp" => "Temp HP",
+                "quantity" => "loot quantity",
+                ROLL => {
+                    problems.push("Pending roll".into());
+                    continue;
+                }
+                _ => STATS
+                    .iter()
+                    .find(|s| s.key == field)
+                    .map_or(field, |s| s.label),
+            };
+            problems.push(format!("Finish {label}"));
+        }
+        words.extend(problems.iter().cloned());
+        (words.join(" · "), problems)
     }
-    if by_hand > 0 {
-        words.push(format!("{by_hand} to add by hand"));
-    }
-    if values.loot.is_some() {
-        words.push(match missing_tables {
-            [] => "Loot".to_owned(),
-            [key] => format!("Loot · no table {key}"),
-            keys => format!("Loot · no tables {}", keys.join(", ")),
-        });
-    }
-    words.join(" · ")
 }
 
 pub fn max_hp(entry: &Entry, changed: Option<&Resolved>) -> Option<i64> {
@@ -254,6 +314,7 @@ pub struct RowLine {
     pub facts: Vec<Fact>,
     pub gone: Option<Gone>,
     pub changed: Option<String>,
+    pub problems: Vec<String>,
     /// What is wrong with its changes.
     pub fault: Option<String>,
 }
@@ -273,8 +334,10 @@ impl Snapshot {
         &self,
         row: &Row,
         group: &str,
-        live: Option<&Party>,
-        tables: Option<&crate::loot_editor::Sources>,
+        open: bool,
+        (live, sync): (Option<&Party>, bool),
+        typed: &[(&str, &str)],
+        ctx: &StateContext,
     ) -> RowLine {
         let catalogue = &self.catalogue;
         let entry = row.entry(catalogue);
@@ -289,7 +352,12 @@ impl Snapshot {
             _ => None,
         };
         let side = row.side_now(group);
-        let mut facts = vec![side_fact(side)];
+        let mut facts = Vec::new();
+        if !group.is_empty() || side != "enemies" {
+            facts.push(side_fact(side));
+        }
+        let none = Mapping::new();
+        let initial = self.starting(row, sync).unwrap_or(&none);
         let sheet = live
             .zip(creature)
             .and_then(|(party, creature)| party.sheet(creature.character.as_deref()?));
@@ -297,9 +365,6 @@ impl Snapshot {
             let line = crate::party::sheet_line(sheet);
             facts.extend(line.split(" · ").map(fact));
         } else if let Some((entry, creature)) = entry.zip(creature) {
-            let synced = live.is_some() && creature.synced();
-            let none = Mapping::new();
-            let initial = if synced { &none } else { &row.initial };
             let stats = resolved.as_ref().and_then(|stats| stats.as_ref().ok());
             let stats = stat_facts(entry, creature.member.is_some(), stats, initial);
             facts.extend(stats.iter().map(|words| fact(words)));
@@ -308,7 +373,7 @@ impl Snapshot {
         if let Some(entry) = entry {
             let source = creature.and_then(|creature| creature.source.as_deref());
             facts.extend(source.map(fact));
-            if row.overrides.contains_key("name") {
+            if !open && row.overrides.contains_key("name") {
                 facts.push(fact(&format!("as {}", entry.name)));
             }
         }
@@ -340,20 +405,19 @@ impl Snapshot {
         });
         let npc =
             |entry| row.overrides.len() == 1 && self.npc_name_for(entry, &row.overrides).is_some();
-        let changed = entry
-            .filter(|entry| !row.overrides.is_empty() && !npc(entry))
-            .map(|entry| {
-                values.as_ref().map_or_else(
-                    |_| "Changed".into(),
-                    |values| {
-                        let missing = tables.zip(values.loot.as_deref()).map(|(tables, loot)| {
-                            let parts = content::loot::parts(loot);
-                            tables.missing(parts.iter().map(String::as_str))
-                        });
-                        change_words(values, entry, base_side, &missing.unwrap_or_default())
-                    },
-                )
-            });
+        let (more, problems) = entry
+            .zip(values.as_ref().ok())
+            .map(|(entry, values)| {
+                row.more_changes(values, entry, initial, fault.as_ref(), typed, ctx)
+            })
+            .unwrap_or_default();
+        let changed = if !more.is_empty() {
+            Some(more)
+        } else {
+            entry
+                .filter(|entry| !open && !row.overrides.is_empty() && !npc(entry))
+                .map(|_| "Changed".into())
+        };
         let indexed = entry.and_then(|entry| catalogue.entries.get(&entry.id));
         let own = creature
             .filter(|creature| !creature.party)
@@ -374,6 +438,7 @@ impl Snapshot {
             facts,
             gone,
             changed,
+            problems,
             fault,
         }
     }
@@ -385,12 +450,21 @@ impl Encounters {
         let (Some(snapshot), Some(draft)) = (&self.snapshot, &self.open.draft) else {
             return Vec::new();
         };
-        let tables = crate::loot_editor::sources(ctx);
         let live = live.filter(|_| draft.more.combat_sync);
         let copy_at = self.copy_target();
         let mut characters = BTreeSet::new();
+        let typed: Vec<_> = draft
+            .typed_fields(draft.more.combat_sync.then_some(snapshot))
+            .collect();
         let lines = draft.rows.iter().map(|row| {
-            let mut line = snapshot.row_line(row, "", live, tables.as_deref());
+            let mut line = snapshot.row_line(
+                row,
+                "",
+                self.open.expanded.as_ref() == Some(&row.key),
+                (live, draft.more.combat_sync),
+                &typed,
+                ctx,
+            );
             let linked = |id| snapshot.creature(id).is_some_and(|c| c.linked);
             if let Some(id) = line.creature.filter(|id| linked(*id)) {
                 let name = &line.name;
@@ -417,9 +491,16 @@ impl Encounters {
         let (Some(snapshot), Some(group)) = (&self.snapshot, self.group(group)) else {
             return Vec::new();
         };
-        let tables = crate::loot_editor::sources(ctx);
+        let typed: Vec<_> = group.typed_fields(None).collect();
         let lines = group.rows.iter().enumerate().map(|(at, row)| {
-            let mut line = snapshot.row_line(row, &group.more.side, None, tables.as_deref());
+            let mut line = snapshot.row_line(
+                row,
+                &group.more.side,
+                self.open.expanded.as_ref() == Some(&row.key),
+                (None, false),
+                &typed,
+                ctx,
+            );
             let number = || group.lines().get(at).copied();
             let words = |cause: &str| member_fault(&line.name, Some(&line.base), number(), cause);
             let gone = line.gone.as_ref().map(|gone| words(&gone.words));

@@ -1405,6 +1405,15 @@ pub fn new_body(name: &str) -> String {
     format!("# {name}\n")
 }
 
+fn plain_body(name: &str, details: &str) -> String {
+    let mut text = new_body(name);
+    if !details.is_empty() {
+        text.push('\n');
+        text.push_str(details);
+    }
+    text
+}
+
 fn is_unwritten(entry: &Entry) -> bool {
     let body = entry.body.trim();
     let (title, sections) = body.split_once('\n').unwrap_or((body, ""));
@@ -1676,7 +1685,7 @@ fn create_at(
     let path = note_path(&campaign.path, &relative)?;
     let id = crate::hermetic::new_uuid();
     let mut text = if kind.is_none() {
-        new_body(name)
+        plain_body(name, details)
     } else {
         let text = typed_text(campaign, id, name, kind, !details.is_empty())?;
         match field {
@@ -1694,9 +1703,6 @@ fn create_at(
             details.strip_suffix('\n').unwrap_or(details)
         };
         text.insert_str(text.len() - titled.len() + end, &format!("\n\n{details}"));
-    } else if !details.is_empty() {
-        text.push('\n');
-        text.push_str(details);
     }
     let failed = file_fault::write_error(&relative);
     fs::create_dir_all(path.parent().ok_or("The note has no folder.")?).map_err(&failed)?;

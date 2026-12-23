@@ -39,6 +39,17 @@ pub(crate) const SUMMARY_LINE: FreshLine = FreshLine {
     then: "\n\n",
 };
 
+/// The reader keeps its note even while another pane covers it.
+pub(super) fn draft_note(root: &SplatRoot, campaign: Uuid, index: &ContentIndex) -> Option<Uuid> {
+    let page = &root.app.world_page;
+    let reader = &page.reader;
+    let id = reader.showing()?;
+    let draft = reader.unsaved(id)
+        || root.pages.world.threads.has_draft(campaign, id, index)
+        || page.has_answer_text(Some(id));
+    draft.then_some(id)
+}
+
 /// Runs an act on the reader while it still shows the note `id`, then goes where the act leads.
 fn on_note<E: ?Sized + 'static>(
     cx: &mut Context<SplatRoot>,

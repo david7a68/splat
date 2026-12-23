@@ -71,13 +71,21 @@ struct Flight {
 pub(super) struct Reading {
     wanted: bool,
     flight: Option<Flight>,
+    failed: Option<String>,
 }
 
 impl Reading {
     /// Read again. A read on its way is out of date.
     pub fn want(&mut self) {
-        self.wanted = true;
-        self.flight = None;
+        *self = Self {
+            wanted: true,
+            ..Self::default()
+        };
+    }
+
+    /// Why the campaign is not read: the fault of the last read, or it is still on its way.
+    pub fn why_not(&self) -> &str {
+        self.failed.as_deref().unwrap_or(STILL_READING)
     }
 
     pub fn busy(&self) -> bool {
@@ -103,6 +111,7 @@ impl Reading {
             Err(_) => Err("Loading stopped. Reload to retry.".into()),
             Ok(result) => result,
         };
+        self.failed = result.as_ref().err().cloned();
         Some((result, self.flight.take()?.basis))
     }
 

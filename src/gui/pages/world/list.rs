@@ -6,7 +6,7 @@ use crate::gui::pages::filters;
 use crate::gui::{icons, kit, theme};
 use crate::lookup::{ContentIndex, filters::Query};
 use crate::world::Passage;
-use crate::world::page::{GroupKey, Layout, ListRow, Scope, View};
+use crate::world::page::{GroupKey, Layout, ListRow, Pane, Scope, View};
 use gpui::{
     AnyElement, App, Context, InteractiveElement, IntoElement, ListAlignment, ListState,
     ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window,
@@ -437,7 +437,7 @@ pub(super) fn render(
         let (_, title, _) = checks.iter().find(|(view, ..)| *view == page.view())?;
         Some(Flat::check_id(title))
     });
-    let mut keys = keys(count).start_at(open);
+    let mut keys = keys(count).start_at(open).with_reader(true, may_leave);
     if page.tree_shown() {
         keys = keys.tree(tree_node, |root, at, open| {
             if let Some(Flat::Note { id, .. }) = root.pages.world.list.rows.all.get(at) {
@@ -628,6 +628,49 @@ fn copy_link(root: &mut SplatRoot, id: Uuid, owner: String, window: &mut Window,
     }
 }
 
+fn may_leave(root: &mut SplatRoot) -> bool {
+    let Some((campaign, index)) = super::world(root) else {
+        return false;
+    };
+    let held = super::reader::draft_note(root, campaign.id, &index);
+    let page = &mut root.app.world_page;
+    let pane = page.pane(&index);
+    if let Some(id) = held
+        && !matches!(pane, Pane::Note(_))
+    {
+        const MISSING: &str = "The note with unsaved changes is missing.";
+        if let Some(at) = index.position(id) {
+            let name = index.shown_name(at);
+            page.acts.refuse(format!("“{name}” has unsaved changes."));
+            page.acts.offer("Open note", move |page| {
+                let index = page.reader.index.as_ref();
+                if index.is_some_and(|i| i.position(id).is_some()) {
+                    page.press_note(id);
+                } else {
+                    page.acts.refuse(MISSING);
+                }
+            });
+        } else {
+            page.acts.refuse(MISSING);
+        }
+        return false;
+    }
+    let draft = match pane {
+        Pane::Note(_) => held.is_some(),
+        Pane::Checks(View::Questions) => page.has_answer_text(None),
+        Pane::Repair => page.open_repair().is_some_and(|repair| repair.dirty()),
+        Pane::Creation => {
+            page.card().is_some() || page.new_form().is_some_and(|form| form.touched())
+        }
+        _ => false,
+    };
+    if draft {
+        page.acts
+            .refuse("Kept the draft open because it had unsaved changes.");
+    }
+    !draft
+}
+
 fn keys(count: usize) -> kit::Keys<SplatRoot> {
     kit::Keys::new(
         count,
@@ -648,7 +691,7 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
                         let row = page.list_row(&index, at);
                         rows.excerpt(at, &index, &row)?.1
                     });
-                    page.open_passage(*id, target);
+                    page.open_result(*id, target);
                 }
                 Flat::File { path, .. } => return page.press_repair(&campaign, path),
                 _ => return false,
