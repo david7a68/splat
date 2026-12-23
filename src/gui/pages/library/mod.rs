@@ -36,6 +36,8 @@ pub struct State {
     to_list: bool,
     sections: kit::KeyList,
     scroll: ScrollHandle,
+    /// Where the columns of a stat block stand.
+    columns: kit::ColumnsTop,
     /// Where each entry was read to, the newest last.
     places: Vec<(Option<Uuid>, FileId, ScrollHandle)>,
     pub(crate) asked: kit::markdown::PaneJump<Reading>,

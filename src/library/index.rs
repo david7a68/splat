@@ -67,6 +67,8 @@ pub struct LibraryIndex {
     /// a list and reads no other row.
     rows: Arc<[u32]>,
     lists: HashMap<Place, Arc<[u32]>>,
+    /// The notes of each scope that have a page of their own. Only a search shows them.
+    paged: HashMap<Scope, Arc<[u32]>>,
     abouts: HashMap<Uuid, usize>,
     packages: HashMap<Uuid, PackageCount>,
     choices: Arc<Mutex<HashMap<Scope, Arc<Choices>>>>,
@@ -107,6 +109,16 @@ impl Found {
         self.notes.is_empty()
     }
 
+    /// How many rows are entries.
+    pub fn entries(&self) -> usize {
+        self.notes.len() - self.headings.len()
+    }
+
+    /// The first row that is an entry.
+    pub fn first(&self) -> Option<usize> {
+        (0..self.len()).find(|&row| self.note(row).is_some())
+    }
+
     pub fn note(&self, row: usize) -> Option<usize> {
         let at = self.notes.get(row).filter(|at| **at != HEADING)?;
         Some(*at as usize)
@@ -123,11 +135,11 @@ impl Found {
         group.map(|(.., place)| *place)
     }
 
-    /// The row after this note's row, or else the one before it.
-    pub fn beside(&self, note: usize) -> Option<usize> {
+    /// The row after this note's row that the Library reads, or else the one before it.
+    pub fn beside(&self, note: usize, reads: impl Fn(usize) -> bool) -> Option<usize> {
         let row = self.row_of(note)?;
-        let mut rows = (row + 1..self.len()).chain((0..row).rev());
-        rows.find_map(|row| self.note(row))
+        let rows = (row + 1..self.len()).chain((0..row).rev());
+        rows.filter_map(|row| self.note(row)).find(|&at| reads(at))
     }
 
     /// Take the row of a deleted note away, with a heading that has no other row. The next read of
@@ -313,6 +325,7 @@ impl LibraryIndex {
             order: Arc::default(),
             rows: Arc::default(),
             lists: HashMap::new(),
+            paged: HashMap::new(),
             abouts: HashMap::new(),
             packages: HashMap::new(),
             choices: Arc::default(),
@@ -370,6 +383,7 @@ impl LibraryIndex {
         }
         (self.order, self.rows) = (order.into(), rows.into());
         let mut lists = HashMap::<Place, Vec<u32>>::new();
+        let mut paged = HashMap::<Scope, Vec<u32>>::new();
         self.abouts.clear();
         self.packages.clear();
         for &number in self.order.iter() {
@@ -401,6 +415,10 @@ impl LibraryIndex {
                 .into_iter()
                 .chain(used.then_some(Scope::Uses))
             {
+                if note.has_own_page() {
+                    paged.entry(scope).or_default().push(number);
+                    continue;
+                }
                 for section in [Section::All, section] {
                     lists.entry((scope, section)).or_default().push(number);
                 }
@@ -410,6 +428,8 @@ impl LibraryIndex {
             .into_iter()
             .map(|(place, notes)| (place, notes.into()))
             .collect();
+        let paged = paged.into_iter();
+        self.paged = paged.map(|(scope, notes)| (scope, notes.into())).collect();
     }
 
     pub fn revision(&self) -> Revision {
@@ -418,6 +438,10 @@ impl LibraryIndex {
 
     fn place(&self, place: Place) -> Arc<[u32]> {
         self.lists.get(&place).cloned().unwrap_or_default()
+    }
+
+    fn paged(&self, scope: Scope) -> Arc<[u32]> {
+        self.paged.get(&scope).cloned().unwrap_or_default()
     }
 
     pub fn count(&self, scope: Scope, section: Section) -> usize {
@@ -492,10 +516,8 @@ impl LibraryIndex {
             Scope::Uses | Scope::All => self.place((Scope::Campaign, Section::All)),
             _ => Arc::default(),
         };
-        // World and Encounters have a page of their own.
-        let other = [Section::World, Section::Encounters, Section::Unreadable];
         let own = own.iter().copied();
-        let own = own.filter(|&at| !other.contains(&self.sections[at as usize]));
+        let own = own.filter(|&at| self.sections[at as usize] != Section::Unreadable);
         let mut groups = vec![
             (
                 "Recent",
@@ -563,56 +585,62 @@ impl LibraryIndex {
         }
         let facts = asked.facts.clone();
         let accepts = |list: &[u32], at: usize| {
-            let row = self.row_in(list, at)?;
-            let passes = self.passes(at, filter) && facts.accepts_facts(self.facets[at].as_ref());
-            passes.then_some(number(row))
+            self.row_in(list, at).is_some()
+                && self.passes(at, filter)
+                && facts.accepts_facts(self.facets[at].as_ref())
         };
         let answer = words.then(|| match text {
             true => self.shelf.search(asked, &*self.bodies),
             false => self.shelf.search(asked, &()),
         });
-        let everything = self.place((scope, Section::All));
         // Words find the notes of each source. Facts alone read the shortest list, which can be
         // the notes of one source.
-        let candidates_in = |list: &[u32]| -> Vec<u32> {
-            if let Some(answer) = &answer {
-                return answer.typed.iter().chain(&answer.close).collect();
-            }
-            let lists = [
-                Some(Postings::one(list)),
-                self.shelf.facts.filter_candidates(filter),
-                self.shelf.facts.term_candidates(&facts),
-            ];
-            let shortest = Postings::narrowest(lists, |_| None);
-            shortest.expect("the list is a source").into_owned()
-        };
-        let candidates = candidates_in(&everything);
-        let mut found: Vec<(Rank, Origin, u32, u32)> = Vec::new();
-        for &candidate in &candidates {
-            let at = candidate as usize;
-            let Some(row) = accepts(&list, at) else {
-                continue;
+        let matches = |list: &[u32]| -> Vec<u32> {
+            let mut candidates: Vec<u32> = match &answer {
+                Some(answer) => answer.typed.iter().chain(&answer.close).collect(),
+                None => {
+                    let lists = [
+                        Some(Postings::one(list)),
+                        self.shelf.facts.filter_candidates(filter),
+                        self.shelf.facts.term_candidates(&facts),
+                    ];
+                    let shortest = Postings::narrowest(lists, |_| None);
+                    shortest.expect("the list is a source").into_owned()
+                }
             };
-            found.push(match &answer {
+            candidates.retain(|&at| accepts(list, at as usize));
+            candidates
+        };
+        let searching = words || by_name;
+        let mut shown = matches(&list);
+        if searching && section == Section::All {
+            shown.extend(matches(&self.paged(scope)));
+        }
+        let ranked = shown.into_iter().map(|note| {
+            let at = note as usize;
+            let (rank, origin) = match &answer {
                 Some(answer) => {
                     let flat = self.sections[at] == Section::Creatures;
-                    let rank = self.shelf.rank(answer, candidate, flat);
-                    (rank, self.origins[at], row, candidate)
+                    (self.shelf.rank(answer, note, flat), self.origins[at])
                 }
-                None => (Rank::typed(0), Origin::Own, row, candidate),
-            });
-        }
+                None => (Rank::typed(0), Origin::Own),
+            };
+            (rank, origin, self.rows[at], note)
+        });
+        let mut found: Vec<_> = ranked.collect();
         found.sort_unstable();
-        let count = |list: &[u32], candidates: &[u32]| {
-            let others = candidates.iter().map(|&at| at as usize);
-            let others = others.filter(|&at| accepts(list, at).is_some());
-            others.count() - found.len()
-        };
-        let hidden = (words || by_name).then(|| {
-            let kinds = count(&everything, &candidates);
-            if found.is_empty() && kinds == 0 && scope != Scope::All {
-                let all = self.place((Scope::All, Section::All));
-                (HiddenBy::Sources, count(&all, &candidates_in(&all)))
+        let shown = found.len();
+        let hidden = searching.then(|| {
+            let others = |scope| {
+                let everything = self.place((scope, Section::All));
+                matches(&everything).len() + matches(&self.paged(scope)).len() - shown
+            };
+            let kinds = match section {
+                Section::All => 0,
+                _ => others(scope),
+            };
+            if shown == 0 && kinds == 0 && scope != Scope::All {
+                (HiddenBy::Sources, others(Scope::All))
             } else {
                 (HiddenBy::Kind, kinds)
             }

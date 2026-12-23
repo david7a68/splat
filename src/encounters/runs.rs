@@ -751,8 +751,8 @@ impl Encounters {
         Some(self.open.row_acts.newest_first().next()?.id)
     }
 
-    /// The encounters and the groups that have a creature of this package, saved or in an editor. Two
-    /// of one name have their folders.
+    /// The encounters and the groups that have a creature of this package, saved or in an editor. One
+    /// that shares its name with another has its folder.
     pub fn with_creatures_of(&self, package: Uuid) -> [Vec<String>; 2] {
         let Some(snapshot) = &self.snapshot else {
             return Default::default();
@@ -763,49 +763,42 @@ impl Encounters {
             entry.is_some_and(|entry| entry.owner == package && entry.entry.kind == "creature")
         };
         let in_rows = |rows: &[Row]| rows.iter().filter_map(|row| row.id_in(catalogue)).any(own);
-        let saved = |path: &str| {
-            let roster = snapshot.previews.get(path).map(|preview| &preview.roster);
-            let mut rows = roster.into_iter().flatten();
-            rows.any(|(_, row)| row.creature.is_some_and(own))
-        };
-        let mut found = [BTreeMap::new(), BTreeMap::new()];
-        let templates = snapshot
-            .templates
-            .iter()
-            .map(|row| (0, row.id, &row.name, &row.path));
-        let groups = snapshot
-            .groups
-            .shared()
-            .iter()
-            .map(|row| (1, row.id, &row.name, &row.path));
-        for (kind, id, name, path) in templates.chain(groups) {
-            if saved(path) {
-                found[kind].insert(id, (name.clone(), path.clone()));
-            }
+        // The name and the path of each one, and whether it loses a creature.
+        let mut all: [BTreeMap<Uuid, (&str, &str, bool)>; 2] = Default::default();
+        for row in snapshot.templates.iter() {
+            let preview = snapshot.previews.get(&row.path);
+            let mut roster = preview.into_iter().flat_map(|preview| &preview.roster);
+            let loses = roster.any(|(_, member)| member.creature.is_some_and(own));
+            all[0].insert(row.id, (&row.name, &row.path, loses));
+        }
+        let entries = catalogue.entries.values();
+        let groups = entries.filter(|entry| entry.private && entry.entry.kind == "encounter_group");
+        for group in groups.map(|group| &group.entry) {
+            // The preview of a group leaves out the creatures that cannot join a fight.
+            let setup = group.fields.get(Team::FIELD).cloned();
+            let setup = setup.and_then(|setup| serde_yaml_ng::from_value::<GroupSetup>(setup).ok());
+            let members = setup.into_iter().flat_map(|setup| setup.members);
+            let rows: Vec<_> = members.map(|member| member.row()).collect();
+            all[1].insert(group.id, (&group.name, &group.path, in_rows(&rows)));
         }
         for open in self.editors() {
-            let draft = open
-                .draft
-                .iter()
-                .map(|draft| (0, &draft.doc.id, &draft.name, &draft.path, &draft.rows));
-            let groups = open
-                .draft
-                .iter()
-                .flat_map(|draft| &draft.groups)
-                .chain(&open.group);
-            let groups = groups.map(|group| (1, &group.id, &group.name, &group.path, &group.rows));
-            for (kind, id, name, path, rows) in draft.chain(groups) {
-                if in_rows(rows) {
-                    found[kind].insert(*id, (name.clone(), path.clone()));
-                }
+            let draft = open.draft.iter();
+            let encounter = draft
+                .clone()
+                .map(|draft| (0, draft.doc.id, &draft.name, &draft.path, &draft.rows));
+            let groups = draft.flat_map(|draft| &draft.groups).chain(&open.group);
+            let groups = groups.map(|group| (1, group.id, &group.name, &group.path, &group.rows));
+            for (kind, id, name, path, rows) in encounter.chain(groups) {
+                let known = all[kind].entry(id).or_insert((name, path, false));
+                *known = (name, path, known.2 || in_rows(rows));
             }
         }
-        found.map(|found| {
+        all.map(|all| {
             let folder = |path| Path::new(path).parent().unwrap_or(Path::new(""));
-            let found = found
-                .values()
-                .map(|(name, path)| (name.as_str(), folder(path)));
-            let mut labels: Vec<_> = crate::campaigns::folder_labels(found).collect();
+            let named = all.values().map(|&(name, path, _)| (name, folder(path)));
+            let labels = crate::campaigns::folder_labels(named).zip(all.values());
+            let losing = labels.filter(|(_, (.., loses))| *loses);
+            let mut labels: Vec<_> = losing.map(|(label, _)| label).collect();
             labels.sort();
             labels
         })

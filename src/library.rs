@@ -138,7 +138,7 @@ pub struct Library {
     search: index::Search,
     /// Enter waits for rows, and this is what the DM saw at the press.
     enter: Option<list::Seen>,
-    entered: bool,
+    pub entered: bool,
     pub reveal: Option<Reveal>,
     /// Where the list was, for the history.
     pub list_place: Option<design::list_place::ListPlace>,
@@ -690,11 +690,12 @@ impl Library {
     fn follow_section(&mut self, at: usize) {
         let Some(loaded) = &self.loaded else { return };
         let note = &loaded.notes[at];
-        self.view.section = match note.is_manifest() {
+        self.view.section = match note.is_manifest() || note.has_own_page() {
             true => Section::All,
             false => note.section(),
         };
-        if !note.is_manifest() && !loaded.index().passes(at, &self.view.filter()) {
+        let filtered = !note.is_manifest() && !note.has_own_page();
+        if filtered && !loaded.index().passes(at, &self.view.filter()) {
             self.view.set_filter(Default::default());
         }
     }

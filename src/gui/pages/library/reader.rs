@@ -51,12 +51,14 @@ pub(super) fn pane(
     } else {
         let library = &root.app.library;
         let campaigns = &root.app.campaigns;
-        let words = if library.found().is_some_and(|found| found.is_empty()) {
-            "Change the search or filters to see entries."
+        let words: SharedString = if let Some(name) = library.waits_for_enter() {
+            format!("Press Enter to open “{name}”.").into()
+        } else if library.found().is_some_and(|found| found.is_empty()) {
+            "Change the search or filters to see entries.".into()
         } else if campaigns.active_id().is_some() || !campaigns.modules().is_empty() {
-            "Choose one from the list, or make a new one."
+            "Choose one from the list, or make a new one.".into()
         } else {
-            "Choose one from the list."
+            "Choose one from the list.".into()
         };
         let empty = kit::empty_state(icons::LIBRARY, "No entry open", words, None::<AnyElement>);
         ("library-empty-reader", empty.into_any_element())
@@ -668,7 +670,7 @@ fn read_body(
         },
         Arc::new(NoLinks),
     )
-    .library()
+    .library(&state.columns)
     .on_open(move |link, window, cx| open(link, window, cx))
     .on_own_note(follow_note(index, cx))
     .destinations(destinations(index, cx))

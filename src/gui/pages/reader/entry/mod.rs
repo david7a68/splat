@@ -84,6 +84,8 @@ pub struct EntryView {
     jump: Option<ScrollHandle>,
     landing: Option<kit::markdown::Landing>,
     find: Option<kit::FindHandle>,
+    /// Where the columns of a stat block stand in the page.
+    columns: kit::ColumnsTop,
     layout: Layout,
     text: Option<AnyElement>,
 }
@@ -171,6 +173,7 @@ impl EntryView {
             jump: None,
             landing: None,
             find: None,
+            columns: kit::ColumnsTop::default(),
             layout: Layout::Reader,
             text: None,
         }
@@ -206,8 +209,9 @@ impl EntryView {
     event_handler!(on_note(&Destination));
     event_handler!(on_own_note(&str));
 
-    pub fn library(mut self) -> Self {
+    pub fn library(mut self, columns: &kit::ColumnsTop) -> Self {
         self.layout = Layout::Library;
+        self.columns = columns.clone();
         self
     }
 
@@ -271,18 +275,20 @@ impl EntryView {
         window: &mut Window,
         cx: &mut App,
     ) -> (AnyElement, LibraryWidth) {
-        self.build(links, room >= LibraryWidth::triple(), window, cx)
+        let columns = [LibraryWidth::pair(), LibraryWidth::triple()];
+        let columns = columns.iter().filter(|width| room >= **width).count();
+        self.build(links, 1 + columns, window, cx)
     }
 
     fn build(
         mut self,
         links: &dyn Links,
-        three: bool,
+        columns: usize,
         window: &mut Window,
         cx: &mut App,
     ) -> (AnyElement, LibraryWidth) {
         let make = self.make.take();
-        let library = self.layout == Layout::Library;
+        let (library, three) = (self.layout == Layout::Library, columns == 3);
         let (text, width) = window
             .use_keyed_state(
                 parts::child(&self.id, if three { "wide" } else { "text" }),
@@ -336,6 +342,8 @@ impl EntryView {
             links,
             ctx,
             items: Vec::new(),
+            breaks: Vec::new(),
+            headed: false,
             count: 0,
             actions,
         };
@@ -347,7 +355,7 @@ impl EntryView {
         }
         match caller {
             Some(caller) => out.items.push(caller),
-            None => out.content(resolved),
+            None => out.content(resolved, columns > 1),
         }
         out.items
             .extend(related.map(|related| out.measured(related)));
@@ -375,7 +383,7 @@ impl EntryView {
 impl RenderOnce for EntryView {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let links = self.links.clone();
-        self.build(&*links, false, window, cx).0
+        self.build(&*links, 1, window, cx).0
     }
 }
 
@@ -397,6 +405,9 @@ struct Out<'w> {
     links: &'w dyn Links,
     ctx: Option<StateContext>,
     items: Vec<AnyElement>,
+    /// Where a column can end: the item, and whether a section starts there.
+    breaks: Vec<(usize, bool)>,
+    headed: bool,
     count: usize,
     keys: Keys,
     actions: Actions,
@@ -498,6 +509,36 @@ impl Out<'_> {
             from = to;
         }
         self.items.push(row.into_any_element());
+    }
+
+    /// A column can end here. A heading keeps the words after it.
+    fn break_here(&mut self, section: bool) {
+        if section || !self.headed {
+            self.breaks.push((self.items.len(), section));
+        }
+        self.headed = section;
+    }
+
+    /// The numbers of a stat block and its words, in two columns.
+    fn stat_columns(&mut self, start: usize, words: usize) {
+        let ends = std::mem::take(&mut self.breaks).into_iter();
+        let ends = ends.filter(|(at, _)| (words + 1..self.items.len()).contains(at));
+        let ends: Vec<_> = [(words, true)].into_iter().chain(ends).collect();
+        let mut items = self.items.split_off(start).into_iter();
+        let mut pieces = Vec::new();
+        let (mut from, mut section) = (start, false);
+        for (to, next) in ends.into_iter().chain([(usize::MAX, false)]) {
+            let piece = kit::v_flex()
+                .w_full()
+                .children(items.by_ref().take(to - from));
+            let element = piece.into_any_element();
+            pieces.push(kit::columns::Piece { section, element });
+            (from, section) = (to, next);
+        }
+        let size = (READER_MEASURE, XL);
+        let scroll = self.view.jump.clone().unwrap_or_default();
+        let columns = kit::columns(pieces, size, &self.view.columns, &scroll);
+        self.items.push(columns);
     }
 
     fn heading(&mut self, title: impl Into<SharedString>) {
@@ -641,7 +682,7 @@ impl Out<'_> {
         self.push(parts::item(kit::Message::new(kit::Tone::Warning, words)));
     }
 
-    fn content(&mut self, resolved: Arc<Resolved>) {
+    fn content(&mut self, resolved: Arc<Resolved>, columns: bool) {
         let text = self.text;
         let sheet = text.entry.as_ref().map(|entry| &entry.fields);
         if sheet.is_some_and(|fields| fields.contains_key("splat_external"))
@@ -664,9 +705,10 @@ impl Out<'_> {
             stat_block::stat_head(self, entry);
             let after = self.items.len();
             self.push(kit::gap(S));
+            self.breaks.clear();
             details::draw(self, &text.parts, resolved);
-            if self.view.layout == Layout::Library {
-                self.columns(start, &[after]);
+            if columns {
+                self.stat_columns(start, after);
             }
         } else {
             details::draw(self, &text.parts, resolved);

@@ -69,6 +69,7 @@ impl Section {
         match self {
             Self::Spells => "spell",
             Self::Items => "item",
+            Self::Characters => "feat",
             Self::Rules | Self::Glossary => "rule",
             _ => "creature",
         }
@@ -96,7 +97,7 @@ impl Section {
     }
 }
 
-pub use splat::content::dm_words::{NEW_KINDS, PACKAGE_MEANS, kind_help, kind_word};
+pub use splat::content::dm_words::{NEW_KINDS, PACKAGE_MEANS, RARE_KINDS, kind_help, kind_word};
 
 /// The words for what an entry is: `monster ooze` finds creatures, and `npc` finds World notes.
 pub(crate) fn kind_words(entry: &Entry) -> String {

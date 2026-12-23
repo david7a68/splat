@@ -381,6 +381,13 @@ impl Note {
             .as_ref()
             .map_or(Section::Unreadable, Section::for_entry)
     }
+
+    /// World and Encounters show this note, so the Library lists it only for a search.
+    pub fn has_own_page(&self) -> bool {
+        let kinds = ["world", "encounter", "encounter_group"];
+        let own = |entry: &Entry| kinds.contains(&&*entry.kind);
+        matches!(self.owner, Owner::Campaign(_)) && self.entry.as_ref().is_some_and(own)
+    }
 }
 
 /// How a note is found: by what it is, and by what it leads to.
@@ -814,6 +821,10 @@ impl Loaded {
         let note = &self.notes[at];
         let same = self.same_name(note.name());
         let source = match &note.owner {
+            _ if note.has_own_page() => Some(match note.section() {
+                Section::World => "In World",
+                _ => "In Encounters",
+            }),
             Owner::Builtin => same.editable.then_some(BUILTIN_SHORT),
             Owner::Package(module) if scope == Some(Scope::Package(module.id)) => None,
             Owner::Campaign(_) if scope == Some(Scope::Campaign) => None,
