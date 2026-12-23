@@ -158,7 +158,7 @@ impl Kind {
                 spec("Fights and groups", about, (3, 2), (4, 4))
             }
             Self::Run => {
-                let about = "The open fight: its round, whose turn, and each side.";
+                let about = "The open fight: its round and the order of the turns, with HP.";
                 spec("Fight", about, (2, 1), (3, 2))
             }
             Self::QuickActions(_) => {

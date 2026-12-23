@@ -1,6 +1,4 @@
 //! The DM screen's data: tiles of tabs on named grids of 12 columns.
-pub mod fight;
-mod file;
 mod kind;
 mod pins;
 mod settings;

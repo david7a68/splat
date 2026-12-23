@@ -68,6 +68,9 @@ impl Source {
 pub struct EntryView {
     id: ElementId,
     words: (Revision, Revision),
+    /// The generation of the index, for an entry that shows words of other files: the roster of an
+    /// encounter has the AC and HP of its creatures.
+    others: u64,
     make: Option<Box<dyn FnOnce() -> EntryText>>,
     links: Arc<dyn Links>,
     values: Option<RunValues>,
@@ -156,6 +159,7 @@ impl EntryView {
         Self {
             id: id.into(),
             words,
+            others: 0,
             make: Some(Box::new(make)),
             links,
             values: None,
@@ -179,13 +183,24 @@ impl EntryView {
     pub fn of_item(id: impl Into<ElementId>, index: Arc<ContentIndex>, at: usize) -> Self {
         let links = index.clone();
         let revision = index.items[at].revision();
+        let kind = index.items[at].entry.kind.as_str();
+        let others = match kind {
+            "encounter" | "encounter_group" => index.generation(),
+            _ => 0,
+        };
         let make = move || {
             let entry = &index.items[at].entry;
             let reading = index.items[at].reading().cloned();
             let source = Source::of_item(&index, at);
-            EntryText::read(&entry.name, Some(entry), reading, &entry.body, source)
+            let roster = crate::library::reader::roster_body(entry, |creature| {
+                Some(&index.items[index.position_of(creature)?].entry)
+            });
+            let body = roster.as_deref().unwrap_or(&entry.body);
+            EntryText::read(&entry.name, Some(entry), reading, body, source)
         };
-        Self::new(id, (revision, revision), make, links)
+        let mut view = Self::new(id, (revision, revision), make, links);
+        view.others = others;
+        view
     }
 
     #[cfg(test)]
@@ -287,10 +302,13 @@ impl EntryView {
             .use_keyed_state(
                 parts::child(&self.id, if three { "wide" } else { "text" }),
                 cx,
-                |_, _| Memo::<(Revision, Revision), (Arc<EntryText>, LibraryWidth)>::new(),
+                |_, _| {
+                    type Key = ((Revision, Revision), u64);
+                    Memo::<Key, (Arc<EntryText>, LibraryWidth)>::new()
+                },
             )
             .update(cx, |kept, _| {
-                kept.get_or(self.words, || {
+                kept.get_or((self.words, self.others), || {
                     let mut text = make.expect("an entry view is drawn once")();
                     let width = if library && !text.stat_head {
                         details::library_columns(&mut text.parts, three)
