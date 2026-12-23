@@ -1,10 +1,12 @@
 //! The list of the Library: what it shows, its search, and the links that open an entry.
+use super::facts::Fact;
 use super::*;
 use crate::lookup::card::Destination;
 use crate::matching::CLOSE_NAMES;
 use splat::content::creature_filter::{Choices, Facet, Filter};
 
-pub type Query = (index::Place, String);
+/// What the list shows, and its order.
+pub type Query = ((index::Place, String), Sort);
 
 /// What the list is narrowed to. A search has its own filter, and so has the list of all kinds.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -48,6 +50,12 @@ impl View {
             None => Filter::default(),
         }
     }
+
+    /// The facts that the rows show and that sort them.
+    pub fn columns(&self) -> &'static [Fact] {
+        let kind = self.section.filtered().filter(|_| !self.searching());
+        kind.map_or(&[], Fact::of)
+    }
 }
 
 /// A place in the history: an entry and the list beside it.
@@ -55,6 +63,7 @@ impl View {
 pub struct Place {
     pub file: FileId,
     pub view: View,
+    pub sort: Sort,
     pub preview: bool,
     pub list: Option<design::list_place::ListPlace>,
 }
@@ -62,6 +71,8 @@ pub struct Place {
 /// Where the list scrolls to.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Reveal {
+    /// The first row, for a new order.
+    Start,
     Row,
     Place(Option<design::list_place::ListPlace>),
 }
@@ -77,7 +88,9 @@ pub struct LinkChoices {
 pub struct EntryRow {
     pub at: usize,
     pub name: String,
-    pub subtitle: String,
+    pub line: RowLine,
+    /// The value of each column.
+    pub cells: Vec<String>,
     pub hover: String,
     /// The entry that a drag carries.
     pub file: Option<EntryFile>,
@@ -112,7 +125,21 @@ impl Library {
 
     pub fn query(&self) -> Query {
         let (words, filter) = (self.view.words(), self.view.filter());
-        (self.view.place(), format!("{words}\n{filter:?}"))
+        let shown = (self.view.place(), format!("{words}\n{filter:?}"));
+        (shown, self.sort())
+    }
+
+    pub(super) fn kind_sort(&self) -> Sort {
+        let sort = self.sorts.get(&self.view.section);
+        sort.copied().unwrap_or_default()
+    }
+
+    /// The order of the list. A search has its own.
+    pub fn sort(&self) -> Sort {
+        match self.view.columns() {
+            [] => Sort::default(),
+            _ => self.kind_sort(),
+        }
     }
 
     pub fn found(&self) -> Option<&Arc<index::Found>> {
@@ -135,15 +162,18 @@ impl Library {
         }
         let keep = asked && old.is_some_and(|(_, found)| found.of(loaded.index()));
         if !keep || self.body_search.busy() {
-            if old.is_none_or(|(old, _)| old.0.0 != query.0.0) && self.reveal.is_none() {
+            let ((place, _), sort) = &query;
+            let other = old.is_none_or(|(((old, _), _), _)| old.0 != place.0);
+            if other && self.reveal.is_none() {
                 self.reveal = Some(Reveal::Row);
             }
             let (words, filter) = (self.view.words(), self.view.filter());
             let ctx = self.ctx.as_ref();
             let found = self
                 .body_search
-                .find(ctx, loaded, query.0, &words, &filter, keep);
+                .find(ctx, loaded, *place, &words, &filter, keep);
             if let Some(found) = found {
+                let found = loaded.index().sorted(loaded, found, *sort);
                 self.found = Some((query, Arc::new(found)));
             }
         }
@@ -227,19 +257,26 @@ impl Library {
             })
     }
 
-    /// The scopes to choose from, and where the group of single sources starts.
-    pub fn scope_choices(&self, campaigns: &Campaigns) -> (Vec<(Scope, String)>, usize) {
-        let named = |scope| (scope, scope_name(campaigns, scope));
+    /// The scopes to choose from, each with its count, and where the group of packages starts.
+    pub fn scope_choices(
+        &self,
+        campaigns: &Campaigns,
+    ) -> (Vec<(Scope, String, Option<usize>)>, usize) {
         let campaign = campaigns.active_id().is_some();
-        let mut choices = Vec::new();
-        choices.extend(campaign.then(|| named(Scope::Uses)));
-        choices.push(named(Scope::All));
+        let own = [Scope::Uses, Scope::Campaign].into_iter();
+        let mut choices: Vec<_> = own.filter(|_| campaign).chain([Scope::All]).collect();
         let group = choices.len();
-        choices.push(named(Scope::Builtin));
+        choices.push(Scope::Builtin);
+        let named = |scope| (scope, scope_name(campaigns, scope));
         let packages = campaigns.labeled_packages();
-        choices.extend(packages.map(|(module, label)| (Scope::Package(module.id), label)));
-        choices.extend(campaign.then(|| named(Scope::Campaign)));
-        (choices, group)
+        let packages = packages.map(|(module, label)| (Scope::Package(module.id), label));
+        let index = self.loaded.as_ref().map(|loaded| loaded.index());
+        let counted = |(scope, label)| {
+            let count = index.map(|index| index.count(scope, Section::All));
+            (scope, label, count)
+        };
+        let choices = choices.into_iter().map(named).chain(packages);
+        (choices.map(counted).collect(), group)
     }
 
     /// The DM asks for other rows. An entry that a link opened is an ordinary one now, and one that
@@ -300,6 +337,16 @@ impl Library {
         } else if let Some((facts, _)) = self.view.facts() {
             self.view.filter.set_part(facts, part);
         }
+    }
+
+    /// An entry that the list opened gives way to the first one of the new order.
+    pub fn sort_by(&mut self, by: Option<Fact>) {
+        if self.opened_by == OpenedBy::Preview && !self.draft_holds() {
+            self.close_entry();
+        }
+        let sort = self.kind_sort().press(by);
+        self.sorts.insert(self.view.section, sort);
+        self.reveal = Some(Reveal::Start);
     }
 
     pub fn show_campaign_entries(&mut self) {
@@ -378,7 +425,7 @@ impl Library {
             Some((_, entries)) => {
                 let place = match scope {
                     Scope::All => String::new(),
-                    _ => format!(" in {}", scope_name(campaigns, scope)),
+                    _ => format!(" in {}", scope_words(campaigns, scope)),
                 };
                 format!("No {entries} match these filters{place}. Remove a filter.")
             }
@@ -386,7 +433,7 @@ impl Library {
                 Some((index::HiddenBy::Kind, _)) => {
                     format!("No matches in {}.", view.section.label())
                 }
-                Some(_) => format!("No matches in {}.", scope_name(campaigns, scope)),
+                Some(_) => format!("No matches in {}.", scope_words(campaigns, scope)),
                 None if view.searching() => design::no_matches("entries"),
                 None => "No entries in this section.".into(),
             },
@@ -400,32 +447,47 @@ impl Library {
         close.then_some(CLOSE_NAMES)
     }
 
-    pub fn entry_row(&self, row: usize, index: Option<&ContentIndex>) -> Option<EntryRow> {
+    pub fn entry_row(
+        &self,
+        row: usize,
+        index: Option<&ContentIndex>,
+        columns: &[Fact],
+    ) -> Option<EntryRow> {
         let (loaded, found) = (self.loaded.as_ref()?, self.found()?);
         let at = found.note(row)?;
         let note = &loaded.notes[at];
-        let mut subtitle = loaded.row_line(at, self.view.scope, index);
+        let mut line = loaded.row_line(at, (self.view.place(), self.sort().by), index);
         if note.error.is_some() && self.open == Some(at) && self.dirty() {
-            subtitle = format!("On disk · {subtitle}");
+            line.facts = format!("On disk · {}", line.facts);
         }
-        let mut hover = format!("{}\n{}\n{}", note.name(), subtitle, note.path);
-        if let Some(words) = found.excerpt(at, note) {
+        let mut hover = format!("{}\n{}\n{}", note.name(), line.whole(), note.path);
+        // A problem or a folder that tells two entries apart stays in view.
+        let fault = line.mark.is_some() || line.facts.contains(design::icons::ERROR);
+        let stays = fault || line.folder.is_some();
+        // What the search found takes the place of the facts that matter less.
+        let excerpt = found.excerpt(at, note);
+        let words = if let Some(words) = excerpt {
             hover = format!("{hover}\n{words}");
-            // A problem or a folder that tells two entries apart stays in view.
-            let problem = [design::icons::WARN, design::icons::ERROR];
-            if !subtitle.ends_with('/') && !problem.iter().any(|icon| subtitle.contains(icon)) {
-                let kind = subtitle.split(" · ").next().unwrap_or_default();
-                subtitle = format!("{kind} · {words}");
+            Some((1, words.to_owned()))
+        } else {
+            let kept = 1 + usize::from(self.view.section == Section::All);
+            let fact = found.matched_fact(loaded, at);
+            let fact = fact.filter(|(_, value)| !line.facts.contains(value));
+            fact.map(|(label, value)| (kept, format!("{label}: {value}")))
+        };
+        if let Some((kept, words)) = words.filter(|_| !stays) {
+            let facts = line.facts.split(" · ").take(kept).chain([&*words]);
+            line.facts = facts.collect::<Vec<_>>().join(" · ");
+            line.rest.clear();
+            if excerpt.is_some() {
+                line.source.clear();
             }
-        } else if let Some((label, value)) = found.matched_fact(loaded, at)
-            && !subtitle.ends_with('/')
-        {
-            subtitle = format!("{subtitle} · {label}: {value}");
         }
         Some(EntryRow {
             at,
             name: note.name().to_owned(),
-            subtitle,
+            line,
+            cells: loaded.index().cells(loaded, at, columns),
             hover,
             file: entry_file(note),
         })

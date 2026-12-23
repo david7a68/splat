@@ -1071,6 +1071,18 @@ impl Shell {
         bounds
     }
 
+    /// Tab from a field until a list has the keyboard: the ring of its active row, whole in view.
+    #[track_caller]
+    pub(crate) fn tab_to_active_row(&mut self, from: &str) -> Bounds<Pixels> {
+        self.click(from);
+        let reached = (0..30).any(|_| {
+            self.press("tab");
+            self.has_target("Keyboard row")
+        });
+        assert!(reached, "Tab reaches a list from {from}");
+        self.expect_unclipped("Keyboard row")
+    }
+
     /// Another shell on this thread can have drawn last: then this window draws again.
     fn own_frame(&mut self) {
         let window = self.read(|root| root.probe_window);

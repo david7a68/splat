@@ -858,9 +858,11 @@ impl Sessions {
         self.with_note(note, |draft| draft.apply(note, change))
     }
 
-    pub(super) fn undo_write(&mut self, note: Uuid, undo: &NoteUndo) -> Result<(), String> {
-        self.with_note(note, |draft| undo.undo(draft))
-            .map_err(|fault| fault.words().to_owned())
+    pub(super) fn swap_note(&mut self, undo: &mut NoteUndo) -> Result<(), String> {
+        *undo = self
+            .with_note(undo.note, |draft| undo.undo(draft))
+            .map_err(|fault| fault.words().to_owned())?;
+        Ok(())
     }
 
     /// A change of the open plan with its result and Undo, or why nothing changed.

@@ -1056,23 +1056,30 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         if count == 0 {
             return refused;
         }
-        let (rows, keys) = (self.clone(), self.clone());
+        let (rows, keys, enter) = (self.clone(), self.clone(), self.state.clone());
         let height = self.choices.row_height();
         let page = match (self.choices.popup, self.choices.form) {
             (true, RowForm::Wide) => usize::MAX,
             (true, _) => PAGE,
             _ => (Density::Read.control() * PAGE as f32 / height) as usize,
         };
-        let list = self.state.read(cx).list.draw(
-            child(&self.choices.id, "list"),
-            format!("{} choices", self.choices.name),
-            height,
-            (count, page),
-            move |range, _, cx| rows.rows(range, cx),
-            move |event, window, cx| {
-                keys.on_key(&event.keystroke, false, window, cx);
-            },
-        );
+        let handler = move |event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut App| {
+            keys.on_key(&event.keystroke, false, window, cx);
+        };
+        let enter = move |(): &(), window: &mut Window, cx: &mut App| {
+            enter.update(cx, |state, cx| state.list.enter(count, window, cx));
+        };
+        let name = format!("{} choices", self.choices.name).into();
+        let list = self.state.update(cx, |state, cx| {
+            state.list.draw(
+                (child(&self.choices.id, "list"), name),
+                height,
+                (count, page),
+                move |range, _, cx| rows.rows(range, cx),
+                (handler, enter),
+                cx,
+            )
+        });
         let column = v_flex().min_h_0().children(refused).child(list);
         Some(column.into_any_element())
     }

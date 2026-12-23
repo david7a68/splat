@@ -609,10 +609,10 @@ impl MenuItem {
             .id(key.clone())
             .min_h(Density::Read.control())
             .px(S)
+            .py(XS)
             .rounded(RADIUS_CONTROL)
             .text_color(words_color)
             .role(gpui::Role::MenuItem)
-            .when(note.is_some(), |row| row.py(XS))
             .aria_label(spoken)
             .when_some(checked, |row, on| {
                 row.aria_toggled(gpui::accesskit::Toggled::from(on))

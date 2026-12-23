@@ -1,12 +1,13 @@
 //! The list of the Library: the scope, the sections, the search with its filter, and the rows.
 use crate::gui::kit::WithTooltip as _;
-use crate::gui::theme::{Density, S, SCROLL_BAR_WIDTH, Type, TypeExt, XS, colors};
+use crate::gui::theme::{Density, FOCUS_WIDTH, S, SCROLL_BAR_WIDTH, Type, TypeExt, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::library::{Form, Reveal, Rows, Scope, Section, scope_name};
+use crate::library::facts::{self, Fact, Sort};
+use crate::library::{EntryRow, Form, Library, Reveal, RowLine, Rows, Scope, Section};
 use crate::lookup::{ContentIndex, EntryFile};
 use gpui::{
-    AnyElement, Context, ElementId, IntoElement, ParentElement, ScrollStrategy, SharedString,
-    Styled, Window, div, prelude::*, px,
+    AnyElement, Context, Div, ElementId, IntoElement, ParentElement, Pixels, ScrollStrategy,
+    SharedString, Styled, Window, div, prelude::*, px, relative,
 };
 use splat_content::content::creature_filter::Filter;
 use std::{rc::Rc, sync::Arc};
@@ -14,17 +15,24 @@ use std::{rc::Rc, sync::Arc};
 pub(super) const SEARCH_HINT: &str = "Search name or text…";
 
 fn scope_menu(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> impl IntoElement + use<> {
-    let campaigns = &root.app.campaigns;
-    let (choices, group) = root.app.library.scope_choices(campaigns);
+    let (choices, group) = root.app.library.scope_choices(&root.app.campaigns);
     let scope = root.app.library.view.scope;
-    // Without a campaign, "Available here" is every source.
-    let known = choices.iter().any(|(choice, _)| *choice == scope);
-    let chosen = Some(if known { scope } else { Scope::All });
-    kit::Dropdown::keyed("library-scope", "What the Library shows", choices, chosen)
+    let label = |scope| choices.iter().find(|(choice, ..)| *choice == scope);
+    // Without a campaign, what it can use is every source.
+    let (chosen, label, _) = label(scope)
+        .or_else(|| label(Scope::All))
+        .expect("every source");
+    let (chosen, label) = (*chosen, label.clone());
+    let choices = choices.into_iter().map(|(scope, label, count)| {
+        let count = count.map(crate::design::grouped_number);
+        let count = count.map(|count| format!(" ({count})"));
+        (scope, label + &count.unwrap_or_default())
+    });
+    let name = "What the Library shows";
+    kit::Dropdown::keyed("library-scope", name, choices, Some(chosen))
         .group_at(group)
-        .trigger_label(Scope::Uses, scope_name(campaigns, Scope::Uses))
-        .trigger_label(Scope::Campaign, scope_name(campaigns, Scope::Campaign))
-        .one_line()
+        .trigger_label(chosen, label)
+        .small()
         .on_select(kit::on_edit(cx, |root, scope: &Scope| {
             root.app.library.choose_scope(*scope)
         }))
@@ -80,16 +88,16 @@ fn browse_controls(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> impl IntoEl
         .map(|section| (section, section.label().to_owned()))
         .collect();
     let chosen = (!library.about_open()).then_some(library.view.section);
-    let part = || div().flex_1().min_w(px(136.0));
+    let part = |least| div().flex_1().min_w(least);
     kit::flex_row()
         .flex_wrap()
         .gap_x(S)
         .gap_y(XS)
         .pb(XS)
-        .child(part().child(scope_menu(root, cx)))
+        .child(part(super::SCOPE_WIDTH).child(scope_menu(root, cx)))
         .when(!sections.is_empty(), |line| {
             line.child(
-                part().child(
+                part(px(110.0)).child(
                     kit::Dropdown::keyed("library-section", "Section", sections, chosen)
                         .placeholder("Section")
                         .on_select(kit::on_edit(cx, |root, section: &Section| {
@@ -203,28 +211,154 @@ fn sections_list(
     keys.column("library-sections-keys", name, root, rows, window, cx)
 }
 
-/// The words of a row. Its folder comes last and is never cut.
-fn subtitle(words: &str) -> impl IntoElement {
-    kit::list::detail(words, |rest, color| {
-        let (head, folder) = folder_last(rest);
+/// The second line of a row: its fault and facts, then where it comes from. The facts are cut first,
+/// and the folder never.
+fn subtitle(line: &RowLine) -> Div {
+    kit::list::detail(&line.marked(&line.facts), |rest, color| {
+        let part = |words: String| kit::text::one_line(Type::Small, color, words);
+        let folder = line.folder.as_ref();
+        let folder = folder.map(|folder| part(format!(" · {folder}")).flex_none());
+        let source = part(line.source.clone()).flex_none();
         kit::flex_row()
+            .flex_1()
             .min_w_0()
-            .ty(Type::Small)
-            .text_color(color)
-            .child(div().min_w_0().truncate().child(head.to_owned()))
-            .children(folder.map(|folder| {
-                div()
-                    .flex_none()
-                    .whitespace_nowrap()
-                    .child(folder.to_owned())
-            }))
+            .child(part(rest.to_owned()).min_w_0())
+            .child(source.max_w(relative(0.5)))
+            .children(folder)
     })
 }
 
-pub(super) fn folder_last(words: &str) -> (&str, Option<&str>) {
-    match words.rfind(" · ") {
-        Some(at) if words.ends_with('/') => (&words[..at], Some(&words[at..])),
-        _ => (words, None),
+/// A name in a table, its fault, and what tells it from another entry of its name. The name gives
+/// way to a folder.
+fn named(title: Div, mark: Option<impl IntoElement>, line: &RowLine) -> Div {
+    let folder = line.folder.as_ref().filter(|_| line.shared);
+    let source = line.source.trim_start_matches(" · ");
+    let sourced = line.shared && folder.is_none();
+    let words = line.marked(if sourced { source } else { "" });
+    let beside = (!words.is_empty()).then(|| {
+        let line = |rest: &str, color| kit::text::one_line(Type::Small, color, rest.to_owned());
+        kit::list::detail(&words, line).flex_1()
+    });
+    let title = title.when(folder.is_none() && beside.is_some(), |title| {
+        title.flex_none().max_w(relative(0.7))
+    });
+    let folder = folder.map(|folder| {
+        let folder = kit::text::path_line(Type::Small, colors().muted, folder.clone());
+        folder.flex_none().max_w(relative(0.8))
+    });
+    let name = kit::h_flex().gap(S).child(title).children(mark);
+    name.children(beside).children(folder)
+}
+
+/// How the rows of one kind show its facts.
+struct Columns {
+    sort: Sort,
+    facts: Vec<(Fact, Pixels)>,
+    /// One line, with a column for each fact. Else the facts are the second line of the row.
+    table: bool,
+}
+
+impl Columns {
+    /// What the names keep of a table, and the most that they take: the facts stay near them.
+    const NAME: (Pixels, Pixels) = (px(136.0), px(320.0));
+
+    fn new(library: &Library, gutters: Pixels, width: Pixels, window: &Window) -> Self {
+        let (all, sort) = (library.view.columns(), library.sort());
+        let words = |words| kit::measure::width(window, Type::Small, words);
+        let arrow = XS + kit::measure::icon_width(window, Type::Body, icons::MOVE_UP);
+        let room = kit::KeyList::menu_row_width(width - gutters) - S * 2.0 - arrow;
+        let fit = |table: bool| {
+            let column = |fact: Fact| {
+                let widest = if table { fact.widest() } else { "" };
+                words(fact.label()).max(words(widest)) + XS
+            };
+            let mut room = room - if table { Self::NAME.0 } else { words("Name") };
+            let kept: Vec<_> = facts::kept(all, sort.by)
+                .take_while(|fact| {
+                    room -= column(*fact) + S;
+                    room >= px(0.0)
+                })
+                .collect();
+            let shown = all.iter().copied().filter(|fact| kept.contains(fact));
+            let sized = shown.map(|fact| {
+                let turned = sort.by == Some(fact);
+                let arrow = if turned { arrow } else { px(0.0) };
+                (fact, column(fact).max(words(fact.label()) + arrow + XS))
+            });
+            sized.collect::<Vec<_>>()
+        };
+        // A table shows each fact that a line does, so a wider list never shows fewer.
+        let columns = fit(true);
+        let table = !all.is_empty() && columns.len() >= all.len().min(facts::IN_LINE);
+        let facts = if table { columns } else { fit(false) };
+        Self { sort, facts, table }
+    }
+
+    fn row_height(&self) -> Pixels {
+        match self.table {
+            true => Density::Read.row(),
+            false => px(crate::design::ENTRY_ROW_HEIGHT),
+        }
+    }
+
+    /// The names of the columns. A press sorts the list, and one more turns it around.
+    fn headings(&self, cx: &mut Context<SplatRoot>) -> Div {
+        let sort = self.sort;
+        let heading = |by: Option<Fact>| {
+            let label = by.map_or("Name", Fact::label);
+            let sorted = sort.by == by;
+            let act = if sorted {
+                "Reverse the order of"
+            } else {
+                "Sort by"
+            };
+            let id = ElementId::Name(format!("library-sort-{label}").into());
+            let button = kit::Button::quiet(id, label)
+                .small()
+                .compact()
+                .density(Density::Read)
+                .name(format!("{act} {label}"))
+                .on_click(kit::clicked(cx, move |root| root.app.library.sort_by(by)));
+            match sort.down {
+                _ if !sorted => button,
+                true => button.icon_after(icons::MOVE_DOWN),
+                false => button.icon_after(icons::MOVE_UP),
+            }
+        };
+        let name = heading(None);
+        let facts = self.facts.iter().map(|&(fact, _)| heading(Some(fact)));
+        if !self.table {
+            return kit::button::line([name].into_iter().chain(facts)).px(S);
+        }
+        let facts = facts.zip(&self.facts).map(|(button, &(fact, width))| {
+            let cell = div().flex().flex_none().w(width);
+            match fact.is_number() {
+                true => cell.justify_end().child(button),
+                false => cell.child(kit::button::flush_line([button])),
+            }
+        });
+        kit::h_flex()
+            .gap(S)
+            .pl(FOCUS_WIDTH + S)
+            .pr(FOCUS_WIDTH + SCROLL_BAR_WIDTH + kit::IconButton::SIZE + S)
+            .child(self.name(kit::button::flush_line([name])))
+            .children(facts)
+    }
+
+    fn name(&self, name: impl IntoElement) -> Div {
+        div().flex_1().min_w_0().max_w(Self::NAME.1).child(name)
+    }
+
+    fn cells(&self, entry: &EntryRow) -> Vec<Div> {
+        let c = colors();
+        let columns = self.facts.iter().filter(|_| self.table).zip(&entry.cells);
+        let cell = |((fact, width), words): (&(Fact, Pixels), &String)| {
+            kit::text::one_line(Type::Small, c.muted, words.clone())
+                .w(*width)
+                .flex_none()
+                .when(fact.is_number(), |cell| cell.text_right().pr(XS))
+        };
+        columns.map(cell).collect()
     }
 }
 
@@ -299,11 +433,15 @@ pub(super) fn entries_column(
     root: &mut SplatRoot,
     index: Option<&Arc<ContentIndex>>,
     compact: bool,
+    width: Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    let gutters = kit::ListDetail::LIST_GUTTER * if compact { 1.0 } else { 2.0 };
+    let columns = Columns::new(&root.app.library, gutters, width, window);
     let count = root.app.library.found().map_or(0, |found| found.len());
-    let keys = entry_keys(root, count);
+    let reveal = root.app.library.take_reveal();
+    let keys = entry_keys(root, count, reveal.as_ref());
     let mut column = kit::v_flex()
         .size_full()
         .when(compact, |column| column.child(browse_controls(root, cx)))
@@ -331,7 +469,7 @@ pub(super) fn entries_column(
             cx,
         );
         let bar = bar
-            .search_actions(kit::secondary_text(help), 0)
+            .counts_help(help)
             .facts(facts)
             .entries(entries)
             .on_change(kit::on_edit(cx, |root, filter: &Filter| {
@@ -363,15 +501,21 @@ pub(super) fn entries_column(
             .when(title.is_none(), |column| column.child(kit::gap(S)))
             .child(empty_list(root, cx));
     }
-    let handle = root.pages.library.keys.scroll().clone();
-    let reveal = root.app.library.take_reveal();
-    if let Some(Reveal::Place(Some(place))) = &reveal {
-        root.pages.lists.restore(*place);
+    if !columns.facts.is_empty() && count > 0 {
+        column = column.child(columns.headings(cx));
     }
+    let handle = root.pages.library.keys.scroll().clone();
     let library = &root.app.library;
     let key = kit::PlaceKey::new("library-entries", root.app.campaigns.active_id())
         .view(&library.query());
-    root.pages.lists.keep(&key, &handle, count, |row| {
+    match &reveal {
+        Some(Reveal::Place(Some(place))) => root.pages.lists.restore(*place),
+        Some(Reveal::Start) => root.pages.lists.forget(&key),
+        _ => {}
+    }
+    let height = columns.row_height();
+    let scroller = kit::list_place::Rows(&handle, height);
+    root.pages.lists.keep(&key, &scroller, count, |row| {
         let note = library.found()?.note(row)?;
         Some(kit::RowKey::of(
             &library.loaded.as_ref()?.notes[note].file(),
@@ -380,33 +524,38 @@ pub(super) fn entries_column(
     let selected = library.selected_row();
     let place = root.pages.lists.place(&key);
     root.app.library.set_list_place(place);
-    if let Some((reveal, row)) = reveal.zip(selected) {
-        let how = match reveal {
-            Reveal::Row => ScrollStrategy::Center,
-            Reveal::Place(_) => ScrollStrategy::Nearest,
-        };
-        handle.scroll_to_item(row, how);
+    match (reveal, selected) {
+        (Some(Reveal::Row), Some(row)) => handle.scroll_to_item(row, ScrollStrategy::Center),
+        (Some(Reveal::Place(_)), Some(row)) => handle.scroll_to_item(row, ScrollStrategy::Nearest),
+        _ => {}
     }
     let index = index.cloned();
     let row_keys = keys.clone();
     let rows = kit::virtual_list::visible_rows(cx, move |root, row, _, cx| {
         let library = &root.app.library;
-        let entry = library.entry_row(row, index.as_deref())?;
+        let facts: Vec<_> = columns.facts.iter().map(|(fact, _)| *fact).collect();
+        let entry = library.entry_row(row, index.as_deref(), &facts)?;
         let (at, open) = (entry.at, library.selected() == Some(entry.at));
-        let name: SharedString = entry.name.into();
+        let name = SharedString::from(&entry.name);
         let ghost = |file| (file, kit::drag::Ghost::new(icons::LIBRARY, name.clone()));
         let id = |part| ElementId::Name(format!("library-{part}-{at}").into());
-        let words = format!("{name} · {}", entry.subtitle);
+        let words = format!("{name} · {}", entry.line.whole());
+        let title = kit::list::title(name.clone(), open, &[]);
+        let unsaved = open && library.dirty();
+        let content = if columns.table {
+            let mark = unsaved.then(|| kit::unsaved_mark(id("unsaved")));
+            columns.name(named(title, mark, &entry.line))
+        } else {
+            kit::list::two_lines(title, subtitle(&entry.line))
+        };
         let line = kit::Row::new(id("row"), words)
             .bind(&row_keys, row, cx.weak_entity())
-            .height(px(crate::design::ENTRY_ROW_HEIGHT))
+            .height(height)
             .selected(open)
-            .unsaved(open && library.dirty())
-            .drags(entry.file.map(ghost))
-            .child(kit::list::two_lines(
-                kit::list::title(name.clone(), open, &[]),
-                subtitle(&entry.subtitle),
-            ));
+            .unsaved(unsaved && !columns.table)
+            .child(content)
+            .children(columns.cells(&entry))
+            .drags(entry.file.map(ghost));
         Some(
             div()
                 .id(id("entry"))
@@ -434,13 +583,14 @@ impl kit::RowIds for EntryIds {
     }
 }
 
-fn entry_keys(root: &mut SplatRoot, count: usize) -> kit::Keys<SplatRoot> {
+/// The list shows a row for the DM (`reveal`): that row is active then.
+fn entry_keys(root: &mut SplatRoot, count: usize, reveal: Option<&Reveal>) -> kit::Keys<SplatRoot> {
     let library = &root.app.library;
     let asked = Some((library.query(), library.searching_bodies()));
     let old = std::mem::replace(&mut root.pages.library.query, asked.clone());
     let answered = old != asked;
     let changed = old.map(|old| old.0) != asked.map(|asked| asked.0);
-    if changed {
+    if changed || reveal.is_some() {
         root.pages.library.keys.reset();
     }
     let lead = library.leading_row().filter(|row| *row < count);
@@ -466,7 +616,9 @@ fn entry_keys(root: &mut SplatRoot, count: usize) -> kit::Keys<SplatRoot> {
     // The leading row is active until the DM moves to another one.
     let active = keys.active(root);
     let leads = active.is_none() || root.pages.library.keys.suggested();
-    if changed || leads && (answered || active != lead) {
+    if reveal == Some(&Reveal::Start) && count > 0 {
+        keys.track_active(root, 0);
+    } else if changed || leads && (answered || active != lead) {
         keys.suggest(root, lead, answered);
     }
     keys

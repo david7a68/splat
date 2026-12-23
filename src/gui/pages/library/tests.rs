@@ -27,16 +27,18 @@ pub(crate) fn loaded(shell: &mut Shell) {
     assert!(shell.read_app(|app| app.library.loaded.is_some() && !app.library.loading()));
 }
 
-fn scope(shell: &mut Shell, words: &str) {
+pub(crate) fn scope(shell: &mut Shell, words: &str) {
     shell.click("id:library-scope");
-    shell.click(Query::menu(words));
+    // The choice ends with its count.
+    let choice = shell.target_starting(Query::menu(words));
+    shell.click(Query::menu(&choice));
 }
 
 fn scope_label_fits(shell: &mut Shell, label: &str) {
     let room = shell.expect_unclipped("What the Library shows value");
     assert_eq!(shell.expect_unclipped(label), room);
     let width = shell.read_window(|window, _| {
-        crate::gui::kit::measure::width(window, crate::gui::theme::Type::Body, label)
+        crate::gui::kit::measure::width(window, crate::gui::theme::Type::Small, label)
     });
     assert!(room.size.width >= width);
 }
@@ -94,7 +96,7 @@ impl Shell {
 }
 
 fn fireball_matches(shell: &mut Shell) {
-    shell.expect_bounds("Fireball · Spell · Level 3", "a name hit keeps its facts");
+    shell.target_starting("Fireball · Spell · Level 3 · Evocation");
     assert!(
         names_starting("Damage against Multiple Targets · ")
             .iter()
@@ -144,7 +146,8 @@ fn library_search_layout() {
                     .choose_section(crate::library::Section::Items)
             });
             shell.expect_unclipped("id:library-show-hidden");
-            let now = shell.expect_unclipped(&first).top();
+            let now = shell.target_starting("Dragon Orb · ");
+            let now = shell.expect_unclipped(&now).top();
             assert_eq!(now, top, "the count adds no line");
             shell.capture_step("library-search__hidden");
             shell.click("id:library-show-hidden");
@@ -156,7 +159,7 @@ fn library_search_layout() {
                 assert!(arrow.left() >= row.left());
                 arrow.left()
             };
-            assert_eq!(caret(shell, "Habitat"), caret(shell, "Type"));
+            assert_eq!(caret(shell, "Habitat"), caret(shell, "Size"));
             results
         },
     );
@@ -201,6 +204,151 @@ fn library_search_layout() {
             "the scroll bar stays alongside the last column: {room:?}"
         );
     }
+}
+
+/// The id of the row at the top of the list.
+fn top_row(shell: &mut Shell) -> String {
+    let list = shell.expect_bounds("Entries", "the list");
+    let mut rows = Vec::new();
+    crate::gui::kit::probe::for_each_target(|name, at| {
+        if name.starts_with("id:library-row-") && at.bottom() > list.top() + px(2.) {
+            rows.push((f32::from(at.top()) as i32, name.to_owned()));
+        }
+    });
+    rows.into_iter().min().expect("a row").1
+}
+
+/// The words of a row, each of them whole.
+fn row_words(shell: &mut Shell, matches: impl Fn(&str) -> bool) -> Vec<String> {
+    let texts = row_texts(shell, matches).into_iter();
+    let whole = |(text, whole): (String, bool)| {
+        assert!(whole, "{text} is cut");
+        text
+    };
+    texts.map(whole).collect()
+}
+
+/// The words of a row, and whether each of them is whole.
+fn row_texts(shell: &mut Shell, matches: impl Fn(&str) -> bool) -> Vec<(String, bool)> {
+    let row = crate::gui::kit::probe::unique_name(matches).expect("one row");
+    let row = shell.expect_unclipped(&row);
+    let mut words = Vec::new();
+    for (text, at) in shell.texts() {
+        if row.contains(&at.center()) {
+            let width = shell.read_window(|window, _| {
+                crate::gui::kit::measure::width(window, crate::gui::theme::Type::Small, &text)
+            });
+            let words_of = text.trim_start_matches(" · ").to_owned();
+            words.push((words_of, at.size.width >= width));
+        }
+    }
+    words
+}
+
+/// The list as a place to choose from: its rows and the facts that it sorts by.
+#[test]
+fn library_browse_layout() {
+    use crate::gui::kit;
+    use crate::library::Section;
+    #[derive(Debug)]
+    struct List {
+        rows: usize,
+        facts: usize,
+    }
+    let views = crate::gui::harness::layouts("library-browse-layout", Seed::Campaign, |shell| {
+        library(shell);
+        let choose = |shell: &mut Shell, section, name| {
+            shell.update_and_notify(|root| root.app.library.choose_section(section));
+            shell.capture_step(&format!("library-browse-layout__{name}"));
+            names_starting("Sort by ").len()
+        };
+        // A wider list never shows fewer facts.
+        let shows = |shell: &mut Shell, name: &str, facts: &[&str]| {
+            let words = row_words(shell, |row| row.starts_with(name)).join(" · ");
+            assert!(facts.iter().all(|fact| words.contains(fact)), "{words}");
+            words
+        };
+        choose(shell, Section::Spells, "spells");
+        let alarm = shows(shell, "Alarm · ", &["Abjuration", "1 minute"]);
+        assert!(alarm.contains("Ritual") || alarm.contains("Yes"), "{alarm}");
+        // The campaign has its own Fireball, so each of the two shows its source, whole.
+        shell.update_and_notify(|root| {
+            let library = &root.app.library;
+            let found = library.found().unwrap();
+            let notes = &library.loaded.as_ref().unwrap().notes;
+            let fireball = |row| notes[found.note(row).unwrap()].name() == "Fireball";
+            let row = (0..found.len()).find(|row| fireball(*row)).unwrap();
+            let scroll = root.pages.library.keys.scroll();
+            scroll.scroll_to_item_strict(row, gpui::ScrollStrategy::Top);
+        });
+        shell.capture_step("library-browse-layout__same-name");
+        for source in ["SRD", "Campaign"] {
+            let words = row_words(shell, |row| {
+                row.starts_with("Fireball · ") && row.ends_with(source)
+            });
+            assert!(words.iter().any(|word| word == source), "{words:?}");
+        }
+        choose(shell, Section::Items, "items");
+        let facts = choose(shell, Section::Creatures, "creatures");
+        shows(shell, "Aboleth · ", &["Aberration", "Large"]);
+        shell.click("Sort by CR");
+        shell.capture_step("library-browse-layout__sorted");
+        let table = shell.size().width >= px(1920.);
+        if table {
+            for (fact, value) in [("Type", "Beast"), ("Size", "Tiny")] {
+                let heading = shell.expect_unclipped(&format!("Sort by {fact}")).left();
+                let texts = kit::probe::texts();
+                let mut values = texts.iter().filter(|(text, _)| text == value).peekable();
+                assert!(values.peek().is_some());
+                assert!(values.all(|(_, at)| at.left() == heading));
+            }
+        }
+        let rows = shell.whole_rows("library-row-");
+        // Rows of another height keep the row at the top: in another kind, and in a narrower list.
+        shell.update_and_notify(|root| {
+            let scroll = root.pages.library.keys.scroll().clone();
+            scroll.scroll_to_item_strict(120, gpui::ScrollStrategy::Top);
+        });
+        let top = top_row(shell);
+        shell.click(&top);
+        choose(shell, Section::Rules, "rules");
+        shell.press("alt-left");
+        assert_eq!(top_row(shell), top);
+        let set_width = |shell: &mut Shell, width| {
+            shell.update(|_, _, cx| {
+                kit::edge::set_column_width(kit::edge::ENTRIES.key(), width, cx);
+                cx.notify();
+            });
+        };
+        set_width(shell, Some(300.));
+        assert_eq!(top_row(shell), top);
+        scroll_over(shell, "Entries", px(-8.));
+        let row = shell.expect_bounds(&top, "the end of the row is in view");
+        let cut = shell.expect_bounds("Entries", "the list").top() - row.top();
+        assert!(cut > px(28.), "more than a table row is out of view: {cut}");
+        set_width(shell, None);
+        if table {
+            assert_eq!(top_row(shell), top, "a row that gets lower shows whole");
+        }
+        shell.click("Sort by Size");
+        set_width(shell, Some(220.));
+        shell.expect_unclipped("Reverse the order of Size");
+        List { rows, facts }
+    });
+    let (rows, facts) = (views.map(|list| list.rows), views.map(|list| list.facts));
+    assert!(
+        rows.minimum > 0
+            && rows.compact > rows.minimum
+            && rows.narrow > rows.minimum
+            && rows.desktop > rows.narrow
+            && rows.tall > rows.desktop
+            && rows.full_4k >= rows.tall,
+        "a taller list shows more creatures: {views:?}"
+    );
+    assert!(
+        facts.minimum >= 3 && facts.desktop >= facts.compact && facts.full_4k > facts.desktop,
+        "a wider list shows more facts: {views:?}"
+    );
 }
 
 #[test]
@@ -367,8 +515,8 @@ fn library_browse() {
     search(&mut shell, "wizard");
     let matched = shell.read(|root| {
         (0..root.app.library.found().map_or(0, |found| found.len()))
-            .filter_map(|row| root.app.library.entry_row(row, None))
-            .any(|row| row.name == "Acid Arrow" && row.subtitle.contains("Class: Wizard"))
+            .filter_map(|row| root.app.library.entry_row(row, None, &[]))
+            .any(|row| row.name == "Acid Arrow" && row.line.facts.contains("Class: Wizard"))
     });
     assert!(matched, "a class hit explains why the spell matched");
     open_row(&mut shell, "Wizard · Class");
@@ -404,7 +552,7 @@ fn library_browse() {
     let mut empty = Shell::new("library-empty-scope", Seed::Campaign);
     empty.click_through(&["id:active-campaign", "Hollow Keep"]);
     library(&mut empty);
-    scope(&mut empty, "Campaign only");
+    scope(&mut empty, "Made for this campaign");
     assert!(empty.shows_text("No entries of your own yet"));
     empty.expect_primary("New entry…");
     empty.click("id:library-empty-new");
@@ -424,7 +572,7 @@ fn library_browse() {
     scope(&mut empty, "Ashen Marches");
     empty.click_through(&["Ash Exposure · Rule", "Edit Markdown", "Markdown editor"]);
     empty.type_text(DRAFT_WORDS);
-    scope(&mut empty, "Campaign only");
+    scope(&mut empty, "Made for this campaign");
     assert!(empty.shows_text("No entries of your own yet"));
     empty.expect_unclipped("Markdown editor");
     empty.press("ctrl-s");
@@ -788,7 +936,9 @@ fn library_scope() {
     let mut shell = Shell::new("library-scope", Seed::Campaign);
     library(&mut shell);
     search(&mut shell, "fireball");
-    shell.click("Fireball · Spell · Level 3 · SRD");
+    let rows = names_starting("Fireball · Spell · Level 3 · Evocation · Action · ");
+    let own = rows.iter().find(|row| row.ends_with(" · SRD"));
+    shell.click(own.expect("the built-in Fireball").as_str());
     shell.expect_library_entry("Fireball");
     shell.expect_no_target(
         "Show file",
@@ -796,7 +946,8 @@ fn library_scope() {
     );
     shell.click("id:library-scope");
     shell.capture("library-scope__01-scope-menu__1200x800");
-    shell.click("All sources");
+    shell.press("escape");
+    scope(&mut shell, "Everything on this computer");
     assert_eq!(
         shell.read_app(|app| app.library.view.scope),
         crate::library::Scope::All
@@ -809,7 +960,9 @@ fn library_scope() {
         "Browse keeps the scope total in the row’s accessible name during a search",
     );
     shell.capture("library-scope__02-scope-everything__1200x800");
-    open_row(&mut shell, "Fireball · Spell · Level 3 · Campaign");
+    let rows = names_starting("Fireball · Spell · Level 3 · ");
+    let own = rows.iter().find(|row| row.ends_with(" · Campaign"));
+    shell.click(own.expect("the campaign's Fireball"));
     shell.expect_bounds("Show file", "the campaign's Fireball is open");
     shell.expect_bounds("id:nav-back", "Back returns to the built-in Fireball");
     shell.expect_no_target(
@@ -901,14 +1054,14 @@ fn library_scope() {
     };
     shell.update_and_notify(|root| root.app.library.set_filter(third));
     let everywhere = shown_as(&mut shell).0;
-    scope(&mut shell, "Available here");
+    scope(&mut shell, "This campaign can use");
     let here = shown_as(&mut shell);
     assert_eq!((here.0, everywhere), (2, 3), "one is in the package");
     shell.click("Items");
     assert_eq!(shown_as(&mut shell).0, 0, "the filter holds in each kind");
     shell.click(&format!("{} matches in other kinds", here.0));
     assert_eq!(shown_as(&mut shell), here);
-    scope(&mut shell, "All sources");
+    scope(&mut shell, "Everything on this computer");
     search(&mut shell, crate::fixtures::RUN);
     open_row(&mut shell, &format!("{} · ", crate::fixtures::RUN));
     let encounter = shell
@@ -951,6 +1104,21 @@ fn library_scope() {
     shell.expect_library_entry("Ember Cultist");
     assert_eq!(in_lookup(&mut shell).as_deref(), Some("Cinder Wolf"));
     shell.capture("library-scope__05-compare-in-lookup__1200x800");
+
+    // With two packages of one name, the closed menu says which one the list shows.
+    let first = package_folder(&mut shell);
+    let (second, _) = same_name_package(&mut shell);
+    shell.click("id:library-scope");
+    let empty = second.file_name().unwrap().to_string_lossy();
+    shell.expect_unclipped(Query::menu(&format!("{empty} · Ashen Marches (0)")));
+    shell.press("escape");
+    for package in [second, first] {
+        let folder = package.file_name().unwrap().to_string_lossy();
+        let label = format!("{folder} · Ashen Marches");
+        scope(&mut shell, &label);
+        let menu = shell.expect_unclipped("What the Library shows value");
+        assert_eq!(shell.expect_unclipped(&label), menu);
+    }
 
     let mut cold = Shell::new("library-first-visit", Seed::Campaign);
     assert!(!cold.read_app(|app| app.library.loaded.is_some()));
@@ -1221,7 +1389,7 @@ fn library_keys() {
     scope(&mut shell, "Ashen Marches");
     let name = |shell: &mut Shell, row: usize| {
         shell
-            .read_app(move |app| app.library.entry_row(row, None).map(|row| row.name))
+            .read_app(move |app| app.library.entry_row(row, None, &[]).map(|row| row.name))
             .expect("the row")
     };
     let (first, second) = (name(&mut shell, 0), name(&mut shell, 1));
@@ -1271,7 +1439,7 @@ fn library_keys() {
     assert_eq!(open_name(&mut shell), Some(name(&mut shell, 0)));
     let link = shell.read(|root| {
         let library = &root.app.library;
-        let file = library.entry_row(0, None).unwrap().file.unwrap();
+        let file = library.entry_row(0, None, &[]).unwrap().file.unwrap();
         let index = super::link_index(root).expect("the link index");
         index.link_to(index.at_entry_file(&file).expect("the entry in the index"))
     });
@@ -1287,7 +1455,7 @@ fn library_keys() {
     shell.press("escape");
     assert_eq!(shell.library_search(), "", "Escape clears the search");
     assert!(!shell.shows_text("Copied"));
-    scope(&mut shell, "All sources");
+    scope(&mut shell, "Everything on this computer");
     shell.click("id:library-search");
     shell.press("down home");
     shell.press("pagedown pagedown enter");
@@ -1311,7 +1479,11 @@ fn library_keys() {
     scope(&mut shell, "Ashen Marches");
     let third = name(&mut shell, 2);
     shell.update_and_notify(|root| {
-        let row = root.app.library.entry_row(2, None).expect("a third row");
+        let row = root
+            .app
+            .library
+            .entry_row(2, None, &[])
+            .expect("a third row");
         root.app.library.press(row.at);
     });
     shell.expect_library_entry(&third);
@@ -1336,6 +1508,54 @@ fn library_keys() {
     assert_eq!(shell.library_draft(), draft);
     shell.press("alt-right");
     assert_eq!(shell.page(), crate::Page::Timeline);
+}
+
+/// Each kind has its own order, and a new order starts at its first row.
+#[test]
+fn library_order() {
+    let mut shell = Shell::new("library-order", Seed::Empty);
+    library(&mut shell);
+    let at = |shell: &mut Shell, row: usize| {
+        let row = shell.read_app(|app| app.library.entry_row(row, None, &[]));
+        let row = row.expect("the row");
+        (format!("id:library-row-{}", row.at), Some(row.name))
+    };
+    shell.click("Creatures");
+    let (row, _) = at(&mut shell, 0);
+    shell.click(&row);
+    shell.press("end enter");
+    let last = open_name(&mut shell);
+    shell.click("Sort by CR");
+    assert_eq!(open_name(&mut shell), last, "the reader keeps its entry");
+    let (row, name) = at(&mut shell, 0);
+    assert_eq!(top_row(&mut shell), row);
+    // Tab passes the headings after CR, which are all but Name.
+    let tabs = names_starting("Sort by ").len();
+    shell.press(&vec!["tab"; tabs].join(" "));
+    shell.press("enter");
+    assert_eq!(open_name(&mut shell), name, "Enter acts on the row in view");
+    scroll_over(&mut shell, "Entries", px(-900.0));
+    assert_ne!(top_row(&mut shell), row);
+    for _ in 0..2 {
+        shell.click("Reverse the order of CR");
+        let (row, _) = at(&mut shell, 0);
+        assert_eq!(top_row(&mut shell), row);
+    }
+
+    // Back gives a kind the order that it had, and leaves the order of another kind.
+    let (row, _) = at(&mut shell, 1);
+    shell.click(&row);
+    shell.click("Sort by HP");
+    let (row, _) = at(&mut shell, 0);
+    shell.click(&row);
+    shell.click_through(&["Spells", "Sort by Level"]);
+    shell.press("alt-left");
+    shell.expect_target("Reverse the order of HP", "the order of the place");
+    shell.press("alt-left alt-left");
+    assert_eq!(open_name(&mut shell), name);
+    shell.expect_target("Reverse the order of CR", "the order of a place before");
+    shell.click("Spells");
+    shell.expect_target("Reverse the order of Level", "the order of the spells");
 }
 
 #[test]
@@ -1465,6 +1685,89 @@ fn stat_formats() {
     shell.capture("stat-formats__04-item-facts__1200x800");
 }
 
+/// When the list takes the keyboard its active row comes into view, whatever moved it away.
+#[test]
+fn the_active_row_shows_when_the_keyboard_comes() {
+    let mut shell = Shell::sized("library-active-row", Seed::Campaign, 1920., 1080.);
+    let root = shell.campaign().path;
+    for n in 1..=60 {
+        let name = format!("Ash Warden {n:02}");
+        let text = crate::library::note_text(&name, "creature", None);
+        std::fs::write(root.join(format!("{name}.md")), text).unwrap();
+    }
+    library(&mut shell);
+    scope(&mut shell, "Made for this campaign");
+    shell.click("Creatures");
+    let row_of = |shell: &mut Shell, name: &str| {
+        let row = shell.read_app(|app| {
+            let rows = 0..app.library.found().unwrap().len();
+            let mut rows = rows.filter_map(|row| app.library.entry_row(row, None, &[]));
+            rows.find(|row| row.name == name).expect("the row").at
+        });
+        format!("id:library-row-{row}")
+    };
+    let open = |shell: &mut Shell, name: &str| {
+        let row = row_of(shell, name);
+        shell.click(&row);
+        assert_eq!(open_name(shell).as_deref(), Some(name));
+    };
+    type Way<'a> = (&'a str, &'a str, &'a dyn Fn(&mut Shell));
+    let ways: [Way; 4] = [
+        ("the wheel", "Ash Warden 03", &|shell| {
+            scroll_over(shell, "Entries", px(-300.));
+        }),
+        ("a narrower pane", "Ash Warden 22", &|shell| {
+            let splitter = shell.expect_bounds("Resize Library entries column", "the splitter");
+            let from = splitter.center();
+            let left = shell.expect_bounds("Entries", "the list").left();
+            shell.drag(from, gpui::point(left + px(320.), from.y));
+        }),
+        ("a save", "Ash Warden 04", &|shell| {
+            shell.click_through(&["Edit Markdown", "Markdown editor"]);
+            let text = shell.library_draft();
+            let raised = text.replace("1 (XP 200; PB +2)", "30 (XP 155,000; PB +9)");
+            assert_ne!(raised, text);
+            shell.press("ctrl-a");
+            shell.insert_text(&raised);
+            shell.press("ctrl-s");
+            loaded(shell);
+            assert!(!shell.library_dirty());
+        }),
+        ("Back", "Ash Warden 05", &|shell| {
+            scroll_over(shell, "Entries", px(-150.));
+            open(shell, "Ash Warden 40");
+            scroll_over(shell, "Entries", px(-150.));
+            shell.press("alt-left");
+        }),
+    ];
+    shell.click("Sort by CR");
+    for (way, name, act) in ways {
+        shell.update(|root, _, cx| {
+            use crate::gui::kit::edge;
+            edge::set_column_width(edge::ENTRIES.key(), None, cx);
+            let scroll = root.pages.library.keys.scroll();
+            scroll.scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
+            cx.notify();
+        });
+        open(&mut shell, name);
+        act(&mut shell);
+        assert_eq!(open_name(&mut shell).as_deref(), Some(name), "{way}");
+        let row = row_of(&mut shell, name);
+        assert_eq!(shell.bounds(&row).is_some(), way == "Back", "{way}");
+        let ring = shell.tab_to_active_row("id:library-search");
+        let shown = shell.expect_unclipped(row.as_str());
+        assert!(
+            ring.contains(&shown.center()),
+            "{way}: the ring is on {name}"
+        );
+        shell.press("delete");
+        loaded(&mut shell);
+        shell.expect_contains(&format!("Deleted “{name}”."));
+        shell.click(&format!("Undo delete {name}"));
+        loaded(&mut shell);
+    }
+}
+
 fn scroll_over(shell: &mut Shell, name: &str, dy: gpui::Pixels) {
     let at = shell
         .bounds(name)
@@ -1485,6 +1788,12 @@ fn list_heading(shell: &mut Shell) -> (Option<&'static str>, usize) {
     (title, rows)
 }
 
+/// Opens a fact of the Filter menu, whose name can also be a heading of the list.
+fn open_fact(shell: &mut Shell, name: &str) {
+    let menu = gpui::ElementId::from((gpui::ElementId::from("library-filter"), "menu"));
+    shell.click(Query::under(menu, name));
+}
+
 #[test]
 fn creature_filter() {
     let mut shell = Shell::new("creature-filter", Seed::Empty);
@@ -1500,7 +1809,8 @@ fn creature_filter() {
     shell.click("Habitat (1)");
     assert_eq!(shell.accessible("Button", "Habitat (1)")["expanded"], false);
     assert!(!shell.has_target("Filter Habitat: Underdark"));
-    shell.click_through(&["Type", "Filter Type: Aberration"]);
+    open_fact(&mut shell, "Type");
+    shell.click("Filter Type: Aberration");
     shell.capture("creature-filter__00-menu-open__1200x800");
     shell.click("Filter creatures");
     shell.expect_no_target("Filter Habitat: Underdark", "the menu closed");
@@ -1510,7 +1820,7 @@ fn creature_filter() {
     assert_eq!(list_heading(&mut shell), (Some("Matches"), 9));
     shell.capture("creature-filter__01-underdark-aberrations__1200x800");
 
-    shell.click("Aboleth · Creature · CR 10");
+    open_row(&mut shell, "Aboleth · CR 10 · AC 17 · HP 150 · Aberration");
     let before = shell.read_app(|app| app.library.view.filter());
     shell.press("ctrl-k");
     shell.expect_index();
@@ -1543,18 +1853,17 @@ fn creature_filter() {
     shell.click("Remove filter Habitat: Underdark");
     assert_eq!(list_heading(&mut shell), (None, 336));
 
-    shell.click_through(&["Filter creatures", "Challenge", "Lowest CR 17"]);
-    assert!(shell.has_target("Remove filter CR 17 or more"));
-    shell.click("Lowest CR 17");
-    assert!(!shell.has_target("Remove filter CR 17 or more"));
-    shell.click_through(&["Lowest CR 17", "Highest CR 20"]);
+    shell.click_through(&["Filter creatures", "Filter CR 17"]);
+    assert!(shell.has_target("Remove filter CR 17"));
+    assert_eq!(list_heading(&mut shell), (Some("Matches"), 4));
+    shell.capture("creature-filter__04-one-rating__1200x800");
+    shell.click("Filter CR 17");
+    assert!(!shell.has_target("Remove filter CR 17"));
+    shell.click_through(&["Filter CR 20", "Filter CR 17"]);
     assert!(shell.has_target("Remove filter CR 17 to 20"));
-    shell.click_through(&[
-        "Challenge (1)",
-        "Type",
-        "Filter Type: Dragon",
-        "Filter creatures",
-    ]);
+    shell.click("Challenge (1)");
+    open_fact(&mut shell, "Type");
+    shell.click_through(&["Filter Type: Dragon", "Filter creatures"]);
     assert!(shell.has_target("Remove filter Type: Dragon"));
 
     shell.click("Spells");
@@ -1566,22 +1875,36 @@ fn creature_filter() {
         "the spells' menu has only spell facts: {:?}",
         crate::gui::kit::probe::names()
     );
-    shell.click_through(&[
-        "Level",
-        "Filter Level: 3",
-        "Level (1)",
-        "Class",
-        "Filter Class: Ranger",
-    ]);
+    open_fact(&mut shell, "Level");
+    shell.click_through(&["Filter Level: 3", "Level (1)", "Class"]);
+    shell.click("Filter Class: Ranger");
     shell.capture("creature-filter__03-spells__1200x800");
-    shell.expect_words("Counts include all entries in the selected sources.");
-    shell.click_through(&["Filter spells", "Remove filter Class: Ranger", "Items"]);
-    shell.click_through(&[
-        "Filter items",
-        "Rarity",
-        "Filter Rarity: Legendary",
-        "Filter items",
-    ]);
+    let help = "Counts include all entries in the selected sources.";
+    shell.expect_words(help);
+    shell.click("Class (1)");
+    assert!(!shell.shows_text(help), "no count shows");
+    open_fact(&mut shell, "Concentration");
+    shell.click("Filter Concentration: Yes");
+    assert_eq!(list_heading(&mut shell).1, 3);
+    shell.click_through(&["Filter spells", "Remove filter Concentration: Yes"]);
+    shell.click_through(&["Remove filter Class: Ranger", "Items", "Filter items"]);
+    shell.click_through(&["Kind", "Filter Kind: Magic item", "Kind (1)"]);
+    assert_eq!(list_heading(&mut shell), (Some("Matches"), 258));
+    open_fact(&mut shell, "Type");
+    shell.click_through(&["Filter Type: Wondrous Item", "Type (1)"]);
+    open_fact(&mut shell, "Attunement");
+    shell.click_through(&["Filter Attunement: No", "Filter items"]);
+    assert_eq!(list_heading(&mut shell), (Some("Matches"), 66));
+    shell.capture("creature-filter__05-items__1200x800");
+    // The source of a sword has no word about attunement.
+    shell.click_through(&["Remove filter Type: Wondrous Item", "Filter items"]);
+    open_fact(&mut shell, "Kind (1)");
+    shell.click_through(&["Filter Kind: Magic item", "Filter Kind: Equipment"]);
+    shell.click("Filter items");
+    assert_eq!(list_heading(&mut shell), (Some("Matches"), 157));
+    shell.click_through(&["Clear filters", "Filter items"]);
+    open_fact(&mut shell, "Rarity");
+    shell.click_through(&["Filter Rarity: Legendary", "Filter items"]);
     shell.click("Creatures");
     assert!(shell.has_target("Remove filter Type: Dragon"));
     assert!(!shell.has_target("Remove filter Level: 3"));
@@ -1807,7 +2130,8 @@ fn package_rename() {
     shell.expect_library_entry("Watch Ashfall");
     let (fix, spell) = ("Use Watch Ashfall", package.join("Spells/Watch Ashfall.md"));
     shell.expect_unclipped(fix);
-    assert!(names_starting("Watch Ashfall · ")[0].contains("First heading differs · Spell"));
+    let row = names_starting("Watch Ashfall · ").remove(0);
+    assert!(row.contains("First heading differs · Concentration"));
     shell.capture("package-rename__02-linked-entry-renamed-on-disk__1200x800");
     shell.click(fix);
     loaded(&mut shell);
@@ -2604,7 +2928,7 @@ fn share_orders(shell: &mut Shell, two_dependencies: bool) -> uuid::Uuid {
     let text = requires(&text, &required);
     std::fs::write(root.join("Watch Orders.md"), text).unwrap();
     library(shell);
-    scope(shell, "Campaign only");
+    scope(shell, "Made for this campaign");
     search(shell, "Watch Orders");
     open_row(shell, "Watch Orders · ");
     show_action(shell, "Copy to…");
@@ -2998,6 +3322,28 @@ fn copy_to_two_folders() {
     });
     reader_action(&mut shell, "Make NPC note");
     assert!(shell.page() == Page::World && shell.has_target("Undo create Aboleth"));
+
+    // In a table the name gives way, so the folder still tells one copy from the other.
+    let folders = ["Northern Reach/East", "Northern Reach/West"];
+    let long = "Adult Black Dragon of the Drowned Watchtower";
+    let copy = String::from_utf8(saved).unwrap().replace("Aboleth", long);
+    for folder in folders {
+        let id = crate::hermetic::new_uuid().to_string();
+        let copy = copy.replace(&creature.id.to_string(), &id);
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+        std::fs::write(root.join(folder).join("Dragon.md"), copy).unwrap();
+    }
+    assert!(shell.close_window());
+    let mut wide = shell.restart_after_close("copy-two-folders", gpui::size(px(1920.), px(1080.)));
+    library(&mut wide);
+    wide.click("Creatures");
+    wide.capture("copy-two-folders__02-table__1920x1080");
+    for folder in folders {
+        let folder = format!("{folder}/");
+        let row = |row: &str| row.starts_with(long) && row.ends_with(&folder);
+        let texts = row_texts(&mut wide, row);
+        assert!(texts.contains(&(folder.clone(), true)), "{texts:?}");
+    }
 }
 
 fn wait_for_copy(shell: &mut Shell) {
@@ -3307,7 +3653,7 @@ fn reader_more_follows_the_open_file() {
             assert!(!shell.library_source_open());
         };
         library(&mut shell);
-        scope_label_fits(&mut shell, "Available here");
+        scope_label_fits(&mut shell, "This campaign can use");
         let open = |shell: &mut Shell, name: &str, key: &str| {
             shell.update_app(|app| {
                 assert!(app.library.open_link_to(
@@ -3382,7 +3728,7 @@ fn reader_more_follows_the_open_file() {
                 Some(crate::gui::theme::PANEL_MIN_WIDTH)
             );
         }
-        scope_label_fits(&mut shell, "Available here");
+        scope_label_fits(&mut shell, "This campaign can use");
         let room = shell
             .expect_unclipped("Search the Library words")
             .size
