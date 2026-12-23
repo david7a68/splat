@@ -108,8 +108,7 @@ fn an_act_is_in_the_file_at_once_and_its_undo_needs_its_own_words() {
     let cleared = before.replace("- [x]", "- [ ]");
     let undo = |content: &mut CampaignContent| {
         let id = content.acts.of(package).unwrap().id;
-        design::acts::undo(content, |page| &mut page.acts, id);
-        content.acts.of(package).and_then(|act| act.refused.clone())
+        design::acts::undo(content, |page| &mut page.acts, id)
     };
     let walked = splat::content::work::folders_walked();
     content.toggle_package(package, false);
@@ -136,6 +135,8 @@ fn an_act_is_in_the_file_at_once_and_its_undo_needs_its_own_words() {
             .package_name(package),
     );
     assert_eq!(undo(&mut content), Some(why.clone()), "{name}");
+    assert_eq!(content.acts.refusal(), Some(why.as_str()));
+    assert!(content.acts.of(package).is_none());
     content.toggle_package(package, true);
     assert_eq!(content.acts.refusal(), Some(why.as_str()));
     assert_eq!(read(), mine);
