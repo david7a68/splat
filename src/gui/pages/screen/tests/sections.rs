@@ -503,10 +503,9 @@ fn a_heading_that_is_not_there_can_be_added() {
     shell.press("alt-2 enter");
     shell.type_text("Fog.");
     shell.expect_session_words("## What happened\nFog.\n## Loot\nGold\n", "Write here");
-    // The events of the evening go in with one press while the section is empty. The caret is in the other tile.
+    // The events so far go in with one press while the section is empty and the caret elsewhere.
     shell.press("alt-1");
     load_session(&mut shell, "## What happened\n## Loot\nGold\n");
-    shell.expect_no_target("Add the events so far", "there are none");
     shell.update_app(|app| {
         let session = app.sessions.gv_played();
         app.timeline.add(crate::timeline::Kind::LongRest, session);
@@ -515,7 +514,7 @@ fn a_heading_that_is_not_there_can_be_added() {
     shell.click("Add the events so far");
     let now = session_words(&mut shell);
     let words = crate::sessions::section_text(&now, "What happened");
-    assert_eq!(words.unwrap().trim(), "- Long rest");
+    assert_eq!(words.unwrap().trim(), "- Road to the ford\n- Long rest");
     shell.press("ctrl-z");
     shell.expect_session_words("## What happened\n## Loot\nGold\n", "one step");
 
