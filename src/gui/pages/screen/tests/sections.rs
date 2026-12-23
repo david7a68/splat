@@ -205,6 +205,17 @@ fn notes_on_the_screen_go_to_its_log_and_back() {
     shell.type_text("B");
     let now = session_words(&mut shell);
     assert!(now.contains("AB"), "its editor has the keyboard: {now}");
+    let search = tiles.replace(r#""rows": 5"#, r#""rows": 6"#).replace(
+        r#""id": "rolls", "kind": "rolls""#,
+        r#""id": "search", "kind": "lookup""#,
+    );
+    write_screen(&mut shell, &search);
+    shell.press("ctrl-k ctrl-j");
+    shell.expect_tab_of("log", "What happened", "the log over Lookup");
+    shell.press("ctrl-j");
+    shell.type_text("Rook");
+    assert_eq!(shell.lookup_query(), "Rook", "the search has the keyboard");
+    write_screen(&mut shell, tiles);
 
     let panel = |shell: &mut Shell, says: bool, why: &str| {
         shell.press("alt-1 ctrl-j");

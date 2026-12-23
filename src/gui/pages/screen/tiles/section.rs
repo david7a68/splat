@@ -161,7 +161,7 @@ pub(crate) fn poll_editor(
     })
 }
 
-/// What had the keyboard before Ctrl+J. A tab of the same tile has its editor again.
+/// What had the keyboard before Ctrl+J. A tab of the same tile has its editor or its search again.
 struct Back {
     focus: gpui::FocusHandle,
     tab: Option<(TabKey, bool)>,
@@ -1100,9 +1100,12 @@ pub(crate) fn notes_key(
             window.focus(&focus, cx);
             if let Some((tab, wrote)) = tab
                 && tabs::choose(root, &tab, window, cx)
-                && let Some((_, editor)) = kept_editor(root, &tab).filter(|_| wrote)
+                && wrote
             {
-                editor.clone().focus(window, cx);
+                match kept_editor(root, &tab) {
+                    Some((_, editor)) => editor.clone().focus(window, cx),
+                    None => root.app.lookup.take_keyboard(),
+                }
             }
             return true;
         }
@@ -1117,7 +1120,8 @@ pub(crate) fn notes_key(
         let tab = super::super::current_tab(root, &key.tile).filter(|_| goes);
         let tab = tab.map(|tab| {
             let editor = kept_editor(root, &tab).map(|(_, editor)| editor.clone());
-            let wrote = editor.is_some_and(|editor| editor.focused(window, cx));
+            let searches = grid.lookup_tab().as_ref() == Some(&tab) && kit::field::typing(window);
+            let wrote = editor.map_or(searches, |editor| editor.focused(window, cx));
             (tab, wrote)
         });
         let back = focus.map(|focus| Back { focus, tab });

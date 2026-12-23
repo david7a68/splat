@@ -1330,6 +1330,8 @@ mod tests {
             let mine = words(&mut sessions);
             press(&mut sessions, DraftAct::Reload);
             assert!(words(&mut sessions).contains("Outside"));
+            // A template does not keep this Undo when another one opens.
+            assert_eq!(says(&sessions, "open another template"), is_template);
             poll(&mut sessions);
             assert_eq!(undo(&mut sessions, &format!("Undo reload {name}")), None);
             assert_eq!(words(&mut sessions), mine);
@@ -1353,7 +1355,10 @@ mod tests {
                         .contains("Two files")
                 );
                 assert_eq!(fs::read_to_string(&copy).unwrap(), written);
-                // A recording starts play, so it asks what play asks.
+                // A recording starts play, so it asks what play asks, also of a new second file.
+                fs::remove_file(&copy).unwrap();
+                sessions.scan_folder();
+                fs::copy(&path, &copy).unwrap();
                 let id = sessions.selected.unwrap();
                 let settings = ProcessingSettings::default();
                 let why = sessions.start_recording(&settings, id).unwrap_err();
