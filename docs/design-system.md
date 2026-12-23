@@ -1891,9 +1891,10 @@ Folder groups show the path with a `/` after it, and notes directly in the campa
 **Canvases** takes the space of both World columns. The Session page shows the same canvases in its **Canvas**
 panel, with the same cards, selection, position, edits and Undo. A canvas works before the first session.
 
-With no canvases, centre an example and **New canvas**. Centre the first hint on an empty board.
-Put the canvas names and **New canvas** in one row. Keep the canvas picker at most 280 px wide.
-Put a name error just under the name field, which is at most 240 px wide.
+With no canvases, centre an example and **New canvas**. Offer Reload if the folder could not be read.
+Centre the first hint on an empty board. Put the canvas names and **New canvas** in one row.
+Use tabs while they fit, then a picker at most 280 px wide. Put a name error just under the name
+field, which is at most 240 px wide. Say which name is taken or which character cannot be used.
 The canvas menu has **Rename canvasâ€¦**, **Reload canvases**
 and **Remove canvas**, which keeps all World notes and has an Undo. A name field keeps its words only while it
 is open.
@@ -1912,8 +1913,8 @@ A World note's menu names the canvas in **Add to canvas**, and **Choose canvasâ€
 When the canvas has the note, go to its card.
 
 **Cards.** Use the raised card surface with a quiet edge, and keep the accent outline for selection. Show the
-title, the type, the Place and the prose. Leave an empty Place blank until selection.
-Keep the full name in the title hint and leave the shortcuts in **Keys** (F1). One click selects the card.
+title, the type, the Place and the prose. Show a quiet **Set place** only on selection for an empty Place.
+Show the full name on hover when cut. Leave the shortcuts in **Keys** (F1). One click selects the card.
 A double-click edits it at the words under the pointer. Enter on the title gives the keyboard to the editor,
 and **Done** or Escape returns to the title. The card owns its place and its arrows. World owns the words.
 **Open in World** opens that exact file,
@@ -1959,7 +1960,8 @@ save.
 
 **Move around.** Keep one position and zoom per open board, shared by World and Session. Only a pan, zoom
 or deliberate jump moves the view. **Find a card**, a link, Ctrl+Alt+arrows and Back or Forward go to a card.
-List cards by name and type. Use World's folder names to tell equal names apart. Keep paths searchable.
+List each card's name and type on one line. Use World's folder names to tell equal names apart.
+Keep paths searchable.
 Opening the other page goes to the selected card with the least movement needed.
 When the selected title is out of view, its name beside the actions goes back to it. Show a newly added
 card if it is wholly outside the view. Leave the board still for a drop, an edit, Escape, Undo and a

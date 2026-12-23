@@ -356,6 +356,10 @@ impl State {
         self.names = names;
     }
 
+    fn empty_page(&self) -> bool {
+        self.names.is_empty() && self.read_error.is_none() && matches!(self.mode, Mode::Browse)
+    }
+
     fn reload(&mut self) {
         let Some((_, folder)) = &self.owner else {
             return;
@@ -1044,8 +1048,12 @@ pub(crate) fn poll(root: &mut SplatRoot, activated: bool) {
         if matches!(state.mode, Mode::Form(_)) {
             state.reset();
         }
-    } else if state.follow.due(true, activated, &root.ctx) && state.refresh(true) {
-        root.ctx.request_repaint();
+    } else if state.follow.due(true, activated, &root.ctx) {
+        if state.empty_page() {
+            state.reload();
+        } else if state.refresh(true) {
+            root.ctx.request_repaint();
+        }
     }
 }
 

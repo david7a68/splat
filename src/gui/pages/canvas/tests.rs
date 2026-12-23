@@ -129,8 +129,22 @@ fn canvas_layout() {
             let reach = shell.expect_unclipped("Card Fallow Reach");
             shell.expect_words("Location");
             assert!(!shell.shows_text("Not set"));
+            let mentions = |shell: &mut Shell| {
+                shell
+                    .visible_words()
+                    .filter(|s| s == "Fallow Reach")
+                    .count()
+            };
+            let before = mentions(shell);
             hover(shell, reach.center());
+            assert_eq!(mentions(shell), before, "an uncut title needs no hint");
             shell.capture_step("world-canvas-29__title");
+            shell.click("Card Fallow Reach");
+            shell.expect_unclipped("Set place");
+            shell.capture_step("world-canvas-20__place");
+            shell.click("Set place");
+            shell.expect_unclipped("Find a location");
+            shell.press("escape escape");
             shell.click("More actions for Low water");
             shell.capture_step("world-canvas__board-menu");
             shell.press("escape");
@@ -149,6 +163,11 @@ fn canvas_layout() {
             shell.press("escape");
             shell.click("Find a card");
             shell.capture_step("world-canvas-30__find");
+            let choice = shell.expect_unclipped("Iron Factors · Faction");
+            assert_eq!(
+                choice.size.height,
+                crate::gui::theme::Density::Read.control()
+            );
             shell.insert_text("faction");
             let field = shell.expect_unclipped("Find by name, type or file");
             assert!(field.right() < area.right() - SCROLL_BAR_WIDTH);
@@ -198,15 +217,20 @@ fn canvas_layout() {
             shell.capture_step("world-canvas-26__name");
             shell.press("enter");
             let reason = shell
-                .text_bounds(|words| words.contains("already exists"))
+                .text_bounds(|words| words == "You already have a canvas named Low water.")
                 .unwrap();
             assert!(
                 reason.top() >= name.bottom()
                     && reason.top() < name.bottom() + Type::Body.line_px()
             );
             shell.capture_step("world-canvas-25__duplicate");
+            shell.replace_in("Canvas name", "Low/water?");
+            shell.press("enter");
+            shell.expect_contains("/ cannot be in a name.");
+            shell.capture_step("world-canvas-25__invalid");
             shell.click("Cancel");
             shell.choose_menu("More actions for Low water", "Remove canvas");
+            shell.expect_no_target("Reload canvases", "the folder was read");
             shell.capture_step("world-canvas-27__first");
             shell.type_in("New canvas", "The crossing");
             shell.press("enter");
@@ -216,9 +240,22 @@ fn canvas_layout() {
                 Board::create(&shell.campaign().path, title).unwrap();
             }
             shell.choose_menu("More actions for The crossing", "Reload canvases");
-            let switch = shell.expect_unclipped("Choose canvas");
             shell.expect_unclipped("New canvas");
+            if shell.size().width >= px(1920.) {
+                shell.expect_unclipped("Rumours");
+                shell.expect_no_target("Choose canvas", "seven short names fit");
+            }
             shell.capture_step("world-canvas-28__switch");
+            for i in 1..=24 {
+                Board::create(
+                    &shell.campaign().path,
+                    &format!("Night watch on the harbour {i}"),
+                )
+                .unwrap();
+            }
+            shell.choose_menu("More actions for The crossing", "Reload canvases");
+            let switch = shell.expect_unclipped("Choose canvas");
+            shell.capture_step("world-canvas-28__overflow");
             (titles, beside, name.size.width, switch.size.width)
         },
     );
@@ -1237,54 +1274,59 @@ fn the_pointer_moves_a_card_and_the_view() {
     shell.press("enter");
     shell.click("Add note");
     shell.expect_words("Type a name to create your first note.");
-    shell.type_text("Lighthouse");
+    let name = "Lighthouse above the cliffs of the northern shore";
+    let card = format!("Card {name}");
+    let edit = format!("Edit {name}");
+    let insert = format!("Insert link to {name}");
+    shell.type_text(name);
     shell.click("Create note");
     shell.insert_text("The lantern is dark.");
     shell.press("ctrl-s");
-    shell.click("Card Lighthouse");
+    shell.click(&*card);
     let original = read(&mut shell, BOARD);
     // Drag past the width of the Session pane. Escape puts the card back.
-    let title = shell.expect_unclipped("Card Lighthouse").center();
+    let title = shell.expect_unclipped(&*card).center();
     let across = shell.expect_unclipped("Canvas area").size.width * 0.75;
-    let body = shell.expect_unclipped("Edit Lighthouse");
+    let body = shell.expect_unclipped(&*edit);
     let delta = point(across, px(83.));
     let to = title + delta;
     shell.hold_and_move(title, to);
-    assert_eq!(shell.expect_unclipped("Edit Lighthouse"), body + delta);
+    assert_eq!(shell.expect_unclipped(&*edit), body + delta);
     shell.capture("world-canvas__drag__1920x1080");
     shell.press("escape");
     shell.release(to);
-    assert_eq!(shell.expect_unclipped("Edit Lighthouse"), body);
+    assert_eq!(shell.expect_unclipped(&*edit), body);
     assert_eq!(read(&mut shell, BOARD), original);
     shell.hold_and_move(title, to);
     shell.mouse(MouseInput::Move, to, Default::default());
     shell.wait(SECOND);
     shell.release(to);
-    assert_eq!(shell.expect_unclipped("Edit Lighthouse"), body + delta);
-    let titles = |shell: &mut Shell| shell.visible_words().filter(|s| s == "Lighthouse").count();
+    assert_eq!(shell.expect_unclipped(&*edit), body + delta);
+    let titles = |shell: &mut Shell| shell.visible_words().filter(|s| s == name).count();
     hover(&mut shell, to);
     assert_eq!(titles(&mut shell), 1, "quiet until the pointer leaves");
     shell.pointer_batch(vec![pointer::hover(body.center() + delta)]);
     hover(&mut shell, to);
     assert_eq!(titles(&mut shell), 2, "a new hover shows the full title");
+    shell.capture("world-canvas-29__cut__1920x1080");
     // The session shows the same canvas, card and Undo.
     new_session_on_page(&mut shell, "The last ferry");
     shell.choose_menu("Left panel view", "Canvas");
-    shell.expect_unclipped("Insert link to Lighthouse");
+    shell.expect_unclipped(&*insert);
     shell.expect_target("Undo move card", "the last act of this canvas");
     shell.click("World");
-    shell.expect_no_target("Insert link to Lighthouse", "World has no draft");
+    shell.expect_no_target(&insert, "World has no draft");
     shell.click("Undo move card");
     assert_eq!(read(&mut shell, BOARD), original);
-    assert!(read(&mut shell, "Notes/Lighthouse.md").contains("The lantern is dark."));
+    assert!(read(&mut shell, &format!("Notes/{name}.md")).contains("The lantern is dark."));
 
     shell.click("Fit");
     let gap = shell.expect_unclipped("Canvas area").center();
     let delta = point(px(183.), px(100.));
-    let before = shell.expect_unclipped("Card Lighthouse");
+    let before = shell.expect_unclipped(&*card);
     shell.drag(gap, gap + delta);
     assert_eq!(
-        shell.expect_unclipped("Card Lighthouse"),
+        shell.expect_unclipped(&*card),
         before + delta,
         "room above and left on a small board"
     );
@@ -1841,6 +1883,9 @@ fn a_canvas_is_renamed_and_removed_with_undo() {
     let note = read(&mut shell, MARA);
     shell.click("Card Mara Venn");
     shell.choose_menu("More actions for Low water", "Rename canvas…");
+    shell.replace_in("Canvas name", "High?water/");
+    shell.press("enter");
+    shell.expect_contains("? cannot be in a name.");
     shell.replace_in("Canvas name", "High water");
     shell.press("enter");
     assert_eq!(read(&mut shell, "Canvases/High water.canvas"), original);
@@ -1863,6 +1908,11 @@ fn a_canvas_is_renamed_and_removed_with_undo() {
     shell.click("1 older result");
     shell.click_starting("Undo remove");
     assert_eq!(read(&mut shell, BOARD), new);
+    shell.choose_menu("More actions for Low water", "Remove canvas");
+    shell.click("Party");
+    Board::create(&shell.campaign().path, "Outer harbour").unwrap();
+    shell.click("World");
+    shell.expect_unclipped("More actions for Outer harbour");
 }
 
 #[test]

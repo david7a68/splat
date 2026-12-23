@@ -59,7 +59,8 @@ fn tabs(
     let Some(current) = state.active.current.clone() else {
         return div().into_any_element();
     };
-    if state.names.len() <= 6 {
+    // Even empty tabs need their two insets. Bound the work before measuring words.
+    if S * 2. * state.names.len() as f32 <= width {
         let chosen = state.names.iter().position(|name| *name == current);
         let names = state.names.clone();
         let choices = names.clone().into_iter().map(|name| (name.clone(), name));
@@ -382,7 +383,6 @@ fn card_picker(root: &SplatRoot, picking: bool, cx: &mut Context<SplatRoot>) -> 
     kit::Picker::new(CARDS, label, choices, cx)
         .one_line()
         .search_name("Find by name, type or file")
-        .choices_width(FORM_WIDTH)
         .chosen(value, None)
         .density(Density::Read)
         .width(px(112.))
@@ -582,15 +582,12 @@ pub(super) fn render(
     };
     let reload = kit::clicked(cx, |root: &mut SplatRoot| root.pages.canvas.reload());
     let Some(board) = board(root) else {
-        let reload = kit::IconButton::new("canvas-reload", icons::REFRESH, "Reload canvases")
-            .on_click(reload);
-        let actions = head.child(reload);
-        if root.pages.canvas.names.is_empty() && root.pages.canvas.read_error.is_none() {
+        if root.pages.canvas.empty_page() {
             let first = kit::empty_state(
                 icons::LINK,
                 "Connect your notes on a canvas",
                 "Map a faction’s allies or plan the scenes for your next session.",
-                Some(actions),
+                Some(head),
             );
             return kit::v_flex()
                 .flex_1()
@@ -599,7 +596,9 @@ pub(super) fn render(
                 .child(first)
                 .into_any_element();
         }
-        return actions.into_any_element();
+        let reload = kit::IconButton::new("canvas-reload", icons::REFRESH, "Reload canvases")
+            .on_click(reload);
+        return head.child(reload).into_any_element();
     };
     let (name, revision) = (board.name().to_owned(), board.revision());
     let menu = kit::MenuButton::more("canvas-actions", "canvas-more", &name);

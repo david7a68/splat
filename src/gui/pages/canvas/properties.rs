@@ -118,6 +118,7 @@ fn place_picker(
     owner: Subject,
     words: String,
     chosen: Option<Uuid>,
+    unset: bool,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let id = owner.file.id();
@@ -126,9 +127,15 @@ fn place_picker(
         owner.campaign, owner.board, owner.card
     );
     let choices = reader::place_choices(id);
-    kit::Picker::new(ElementId::Name(name.into()), "Change Place", choices, cx)
-        .one_line()
-        .density(Density::Read)
+    let id = ElementId::Name(name.into());
+    let picker = kit::Picker::new(id.clone(), "Change Place", choices, cx);
+    let picker = if unset {
+        let set = kit::Button::quiet((id, "set"), words.clone()).density(Density::Read);
+        picker.on_value(div(), set)
+    } else {
+        picker.one_line().density(Density::Read)
+    };
+    picker
         .chosen(words, chosen)
         .search_name("Find a location")
         .clear("Clear value")
@@ -197,7 +204,7 @@ pub(super) fn render(
         let (words, chosen) = shown_value(row.value, &index);
         let value = if change {
             let owner = Subject::new(root, card, &campaign, item);
-            place_picker(owner, words, chosen, cx)
+            place_picker(owner, words, chosen, unset, cx)
         } else {
             kit::text::one_line(Type::Small, colors().text, words.clone())
                 .id(ElementId::Name(format!("canvas-{card}-{}", row.key).into()))

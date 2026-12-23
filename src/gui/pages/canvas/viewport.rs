@@ -9,9 +9,9 @@ use crate::gui::kit::{Chord, key_table};
 use crate::gui::theme::{self, Density, S, Type, TypeFace, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use gpui::{
-    AnyElement, Bounds, Context, Div, ElementId, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Pixels, Point, ScrollHandle, Stateful, StatefulInteractiveElement, Styled,
-    Window, div, point, px,
+    AnyElement, AppContext, Bounds, Context, Div, ElementId, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, Pixels, Point, ScrollHandle, Stateful, StatefulInteractiveElement,
+    Styled, Window, div, point, px,
 };
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -616,6 +616,9 @@ fn header(
         }
     });
     let small = drawn.rect.size.width < px(160.);
+    let ty = if small { Type::Small } else { Type::Strong };
+    let room = Rc::new(Cell::new(px(0.)));
+    let measured = room.clone();
     let handle = kit::h_flex()
         .id(target)
         .flex_1()
@@ -630,18 +633,26 @@ fn header(
         .cursor_pointer()
         .children((!small).then(|| kit::icon(grip, Type::Body, c.muted)))
         .child(
-            kit::text::one_line(
-                if small { Type::Small } else { Type::Strong },
-                c.text,
-                words,
-            )
-            .min_w_0(),
+            kit::text::one_line(ty, c.text, words)
+                .min_w_0()
+                .flex_1()
+                .relative()
+                .child(kit::on_prepaint(move |bounds, _, _| {
+                    measured.set(bounds.size.width)
+                })),
         )
         .on_mouse_down(MouseButton::Left, press)
         .on_click(click)
         .on_key_down(card_keys(drag.clone(), cx))
         .on_hover(hover);
     let handle = match hint {
+        Some(hint) if hint == *title => handle.tooltip(move |window, cx| {
+            if kit::measure::width(window, ty, &hint) > room.get() {
+                kit::tooltip::tip(hint.clone().into())(window, cx)
+            } else {
+                cx.new(|_| gpui::EmptyView).into()
+            }
+        }),
         Some(hint) => handle.with_tooltip(hint),
         None => handle,
     };
