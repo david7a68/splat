@@ -682,16 +682,21 @@ const MAX_OPEN_DAYS: usize = 30_000;
 /// A value is `start`, then every change in ledger order. A day mark's notices are its days up to
 /// `today` that no entry ends.
 pub fn replay(rules: &Rules, ledger: &Ledger, today: &Today) -> State {
+    replay_entries(rules, &ledger.changes, today)
+}
+
+/// The state at a point in the ledger. Later entries cannot end a notice or take a turn here.
+pub fn replay_entries(rules: &Rules, entries: &[Entry], today: &Today) -> State {
     let mut state = State::default();
     let mut ended = HashSet::new();
     let mut day_rolls: HashMap<&NoticeRef, Vec<TableRoll>> = HashMap::new();
     let mut due: Vec<Option<Notice>> = Vec::new();
     // A fall ends the notices that no entry anywhere in the ledger names: `falling` holds them
     // by line, with their place in `due`. `held` has the place of each other one.
-    let named: HashSet<&NoticeRef> = ledger.changes.iter().filter_map(Entry::notice).collect();
+    let named: HashSet<&NoticeRef> = entries.iter().filter_map(Entry::notice).collect();
     let mut held: HashMap<NoticeRef, usize> = HashMap::new();
     let mut falling: HashMap<Line, Vec<(usize, i64)>> = HashMap::new();
-    for entry in &ledger.changes {
+    for entry in entries {
         let change = match &entry.action {
             Action::Change(change) => change,
             Action::Notice { notice, act } => {

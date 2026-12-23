@@ -258,11 +258,16 @@ impl Trackers {
                     return Err(depends_on(&label(rules, ledger, from_ref(later))));
                 }
                 if let Some(press) = press {
-                    if press.notice.is_some()
-                        && super::replay(rules, ledger, today).notice_press(rules, entries)?
-                            != press.notice
-                    {
-                        return Err(super::LEDGER_CHANGED.into());
+                    if press.notice.is_some() {
+                        let at = next
+                            .changes
+                            .iter()
+                            .position(|entry| own.contains(entry.id.as_str()))
+                            .ok_or(super::LEDGER_CHANGED)?;
+                        let before = super::replay_entries(rules, &next.changes[..at], today);
+                        if before.notice_press(rules, entries)? != press.notice {
+                            return Err(super::LEDGER_CHANGED.into());
+                        }
                     }
                     let state = super::replay(rules, &next, today);
                     if result_words(rules, &next, &state, entries) != press.words {

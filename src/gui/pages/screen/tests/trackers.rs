@@ -450,27 +450,61 @@ fn the_due_tile_is_the_trackers_due_list() {
         shell.expect_tile_text(id, "Open Trackers (Ctrl+T) to mend it.", "the repair");
     }
 
-    let mut shell = race("screen-due-redo", SIZES[1]);
+    // Done goes after Crowd loves it. The Bell must be due there, even if it is due at the end.
+    for name in ["screen-due-redo", "screen-due-reordered"] {
+        let mut shell = race(name, SIZES[1]);
+        bell_proposes_favor(&mut shell);
+        let ledger = shell.read_app(|app| app.trackers.ledger_path().unwrap());
+        shell.click(CISTERN);
+        shell.press("ctrl-t");
+        shell.click("Crowd loves it");
+        shell.press("ctrl-t");
+        let before = favor(&mut shell);
+        click_in(&mut shell, "due", "Done: Bell");
+        assert_eq!(favor(&mut shell), before + 1);
+        shell.click("Undo: Bell done");
+        let saved = fs::read_to_string(&ledger).unwrap();
+        let changed = if name == "screen-due-redo" {
+            saved.replacen("add: 20", "add: 10", 1)
+        } else {
+            let mut outside = shell.read_app(|app| app.trackers.ledger.clone());
+            outside.changes.swap(0, 1);
+            outside.render(&saved).unwrap()
+        };
+        assert_ne!(changed, saved);
+        fs::write(&ledger, &changed).unwrap();
+        shell.press("ctrl-shift-z");
+        shell.expect_contains("Trackers.md changed.");
+        assert_eq!(favor(&mut shell), before);
+        assert_eq!(fs::read_to_string(&ledger).unwrap(), changed);
+    }
+
+    // The Bell has closed, but was open at the place where the roll belongs.
+    let mut shell = race("screen-due-before-done", SIZES[1]);
     bell_proposes_favor(&mut shell);
-    let ledger = shell.read_app(|app| app.trackers.ledger_path().unwrap());
-    // The first Bell has a different press immediately before Done. Editing the clock
-    // can take this Bell away without moving that press.
     shell.click(CISTERN);
     shell.press("ctrl-t");
-    shell.click("Crowd loves it");
+    shell.click("Roll Rival Track");
     shell.press("ctrl-t");
-    let before = favor(&mut shell);
     click_in(&mut shell, "due", "Done: Bell");
-    assert_eq!(favor(&mut shell), before + 1);
-    shell.click("Undo: Bell done");
-    let saved = fs::read_to_string(&ledger).unwrap();
-    let changed = saved.replacen("add: 20", "add: 10", 1);
-    assert_ne!(changed, saved);
-    fs::write(&ledger, &changed).unwrap();
+    let recorded = shell.read_app(|app| app.trackers.ledger.clone());
+    shell.update_and_notify(|root| {
+        let t = &mut root.app.trackers;
+        let roll = t
+            .acts
+            .newest_first()
+            .find(|act| act.undo.as_deref() == Some("Undo: Rival Track roll"))
+            .unwrap()
+            .id;
+        assert_eq!(crate::design::acts::undo(t, |t| &mut t.acts, roll), None);
+    });
+    assert_eq!(
+        shell.read_app(|app| app.trackers.ledger.changes.len()),
+        recorded.changes.len() - 1
+    );
     shell.press("ctrl-shift-z");
-    shell.expect_contains("Trackers.md changed.");
-    assert_eq!(favor(&mut shell), before);
-    assert_eq!(fs::read_to_string(&ledger).unwrap(), changed);
+    assert_eq!(shell.read_app(|app| app.trackers.ledger.clone()), recorded);
+    assert_eq!((shell.due_count(), favor(&mut shell)), (0, 1));
 }
 
 #[test]
