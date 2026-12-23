@@ -2727,7 +2727,7 @@ conflict, a due save and a number. Then death saves and concentration, the effec
 When space is short, the HP word goes first, because the number says it, and so does `Concentrating` beside a
 due save. The DM's note comes after the conditions, with its icon and its first words, or its icon alone in a
 narrow column. Then the other words become short (`Conc.`, `DC 12`, `Apply 8`). The name of the first
-condition can be cut to a few letters, and the level of Exhaustion always stays. No icon stands without its
+condition can be cut to a few letters, and the level of Exhaustion always stays. No other icon stands without its
 word or its number: what does not fit counts in `2 more` (`+2` in a narrow room). What waits for the DM has
 its room before that count and before the result of a roll. When there is no room for the result too, the hint
 has it. Last come the facts that show only when there is room: a side of its own, `as <creature>`, changes,
