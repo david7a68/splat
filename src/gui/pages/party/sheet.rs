@@ -2,6 +2,7 @@
 //! own actions (`page_body`).
 mod stat_block;
 mod stats;
+use crate::design::memo::Revision;
 use crate::gui::SplatRoot;
 use crate::gui::kit::{self, FoldHeading, Link, Segmented, TextField};
 use crate::gui::theme::{
@@ -10,8 +11,8 @@ use crate::gui::theme::{
 };
 use crate::rolls::RollSource;
 use gpui::{
-    AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, SharedString, Styled,
-    Window, div, prelude::*, px,
+    AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, Window, div,
+    prelude::*, px,
 };
 use splat::content::dice_text::{D20, RollLink};
 use splat_character::character::{ABILITIES, EntitySnapshot, profile};
@@ -19,20 +20,26 @@ use splat_content::combat::Pool;
 use splat_party::combat_sync::fraction;
 use splat_party::party::{
     BACKGROUND_PAGE, LiveValues, SHEET_PAGES, SheetBody, SheetEntry, SpellFilter, array,
-    definition_words, overview_death_saves, sheet_chips, sheet_entries, signed, skill_order,
-    spell_dc, text, val,
+    casts_from_slots, definition_words, has_spells, overview_death_saves, sheet_chips,
+    sheet_entries, signed, skill_order, spell_dc, text, val,
 };
 use splat_party::party_bar::known;
 use std::sync::Arc;
+use uuid::Uuid;
 
+const ACTIONS_PAGE: usize = 1;
 const SPELLS_PAGE: usize = 2;
+const TRAITS_PAGE: usize = 4;
+const EQUIPMENT_PAGE: usize = 3;
 const NONE: &str = "None on this sheet.";
 
 fn id(words: String) -> ElementId {
     ElementId::Name(words.into())
 }
 
-pub(super) type Kept<K, V> = std::cell::RefCell<Option<(K, Arc<[V]>)>>;
+type Kept<K, V> = std::cell::RefCell<Option<(K, Arc<[V]>)>>;
+/// The entries of each page of the sheet that is shown.
+pub(super) type Entries = [Kept<(Revision, Uuid, String), SheetEntry>; SHEET_PAGES.len()];
 
 fn kept<K: PartialEq, V>(slot: &Kept<K, V>, of: K, make: impl FnOnce() -> Arc<[V]>) -> Arc<[V]> {
     let mut slot = slot.borrow_mut();
@@ -44,15 +51,12 @@ fn kept<K: PartialEq, V>(slot: &Kept<K, V>, of: K, make: impl FnOnce() -> Arc<[V
 
 pub(crate) fn entries(root: &SplatRoot, record: &EntitySnapshot, page: usize) -> Arc<[SheetEntry]> {
     let make = || sheet_entries(record, page).into();
-    if page != SPELLS_PAGE {
-        return make();
-    }
     let version = (
         root.app.party.reader.revision.revision(),
         record.definition.splat_id,
         record.source.content_hash.clone(),
     );
-    kept(&root.pages.party.spells, version, make)
+    kept(&root.pages.party.entries[page], version, make)
 }
 
 /// The place (`place`), the words in `Filter this page`, and the filter that the menu chose.
@@ -131,8 +135,6 @@ pub(super) fn view(
         let words = "Select a character to read their sheet.";
         return kit::text(Type::Body, c.muted, words).into_any_element();
     };
-    let page = root.pages.party.page;
-    let editing = page == SYNC_PAGE;
     let root: &SplatRoot = root;
     let state = &root.pages.party;
     let record = root.app.party.sheet(&selected);
@@ -142,7 +144,11 @@ pub(super) fn view(
         true => whole - beside - M - HAIRLINE_WIDTH,
         false => whole,
     };
-    let inner = room - SCROLL_BAR_WIDTH - S;
+    let columns = stat_block::columns(room - SCROLL_BAR_WIDTH - S);
+    // A page that stands beside the stat block needs no tab. It keeps its tab in a smaller window.
+    let page = Some(state.page).filter(|page| !stat_block::beside(*page, columns));
+    let page = page.unwrap_or(0);
+    let editing = page == SYNC_PAGE;
     let place = record
         .map(|record| place("party", record, page))
         .unwrap_or_default();
@@ -150,11 +156,8 @@ pub(super) fn view(
     let mut side = inventory;
     let mut column = kit::v_flex().flex_1().min_w_0().h_full();
     let mut body = kit::v_flex().pt(XS).pr(S).pb(S);
-    let mut spell_reader = None;
     if let Some(record) = record {
         let now = root.app.party.sheet_hp(&state.fight, record);
-        let note = now.from.words();
-        let note = note.map(|source| format!("HP from {source}. Sync shows the D&D Beyond sheet."));
         let panel = |room| {
             let id = record.definition.splat_id;
             let stats = stats::Stats {
@@ -163,7 +166,6 @@ pub(super) fn view(
                 roller: None,
                 live: None,
                 conditions: super::conditions(root, id, Some(record)),
-                note: note.clone(),
                 room,
                 compact: window.viewport_size().height <= px(700.),
             };
@@ -177,7 +179,7 @@ pub(super) fn view(
                 .child(comparisons(record, now.hp, now.max, now.temp))
                 .child(summary);
             if page == 0 && no_search {
-                body = body.child(panel(inner));
+                body = body.child(panel(room - SCROLL_BAR_WIDTH - S));
             }
         } else if side.is_some() {
             body = body.child(summary);
@@ -190,11 +192,15 @@ pub(super) fn view(
             side = Some(pane.into_any_element());
         }
     }
-    let chosen = PARTY_PAGES.iter().position(|(at, _)| *at == page);
-    let pages = PARTY_PAGES.map(|(_, words)| words);
-    let tabs = Segmented::new("party-sheet-pages", pages, chosen.unwrap_or(0));
-    let tabs = tabs.on_select(kit::on_edit(cx, |root, index: &usize| {
-        choose_page(root, PARTY_PAGES[*index].0);
+    let pages = PARTY_PAGES.into_iter();
+    let pages: Vec<_> = pages
+        .filter(|(at, _)| !stat_block::beside(*at, columns))
+        .collect();
+    let chosen = pages.iter().position(|(at, _)| *at == page);
+    let words: Vec<_> = pages.iter().map(|(_, words)| *words).collect();
+    let tabs = Segmented::new("party-sheet-pages", words, chosen.unwrap_or(0));
+    let tabs = tabs.on_select(kit::on_edit(cx, move |root, index: &usize| {
+        choose_page(root, pages[*index].0);
     }));
     let tight = tabs.width(window) > room;
     let tabs = if tight { tabs.small() } else { tabs };
@@ -209,22 +215,16 @@ pub(super) fn view(
         body = body.child(panel);
     } else if let Some(record) = record.filter(|_| !editing) {
         let hint = match page {
-            0 => "Find actions, spells or traits…".to_owned(),
+            0 => format!("Find {}…", stat_block::searches(columns)),
             _ => format!("Find {}…", SHEET_PAGES[page].1.to_lowercase()),
         };
         if page != BACKGROUND_PAGE {
-            let filters = (page == 0).then(|| spell_filters(root, &place, cx));
+            let filters = page == 0 && has_spells(record);
+            let filters = filters.then(|| spell_filters(root, &place, cx));
             column = column.child(search_field(root, place, hint, cx).children(filters));
         }
         if page == 0 {
-            let (block, reader) = stat_block::body(root, record, inner, cx);
-            body = body.child(block);
-            spell_reader = reader;
-            if no_search {
-                body = body
-                    .child(kit::gap(M))
-                    .child(technical(root, record, &selected, cx));
-            }
+            body = body.child(stat_block::body(root, record, columns, cx));
         } else {
             body = body.child(page_body(root, record, page, None, cx));
         }
@@ -240,9 +240,7 @@ pub(super) fn view(
         .child(body)
         .messages(results);
     let pane = div().flex_1().min_h_0().child(pane);
-    let column = column
-        .child(kit::target(pane, "party-sheet-body"))
-        .children(spell_reader);
+    let column = column.child(kit::target(pane, "party-sheet-body"));
     kit::tabs::scope(kit::flex_row(), "party-sheet-pages")
         .size_full()
         .when_some(side, |row, side| {
@@ -332,7 +330,6 @@ pub(crate) fn page_body(
             roller: Some(*index),
             live: Some(live),
             conditions: super::condition_lines(Some(&live.conditions), Some(record)),
-            note: None,
             room: room.get(),
             compact: false,
         };
@@ -364,7 +361,11 @@ pub(crate) fn page_body(
                 .child(spells)
                 .into_any_element()
         }
-        _ => details(root, record, page, run, &owner, cx),
+        EQUIPMENT_PAGE => {
+            let search = searched(root, &place(host, record, page)).0;
+            equipment(root, record, host, search, cx).into_any_element()
+        }
+        _ => printed(root, record, page, run, &owner, cx),
     };
     kit::v_flex()
         .relative()
@@ -492,61 +493,106 @@ fn uses_left(record: &EntitySnapshot, key: &str, pool: &Pool) -> String {
     format!("{} remaining", fraction(known(left), pool.max))
 }
 
-fn details(
+/// The actions or the features, each with its words.
+fn printed(
     root: &SplatRoot,
     record: &EntitySnapshot,
     page: usize,
     run: Option<RunRow>,
     owner: &str,
-    cx: &mut Context<SplatRoot>,
+    cx: &Context<SplatRoot>,
 ) -> AnyElement {
-    let search = run
-        .is_none()
-        .then(|| searched(root, &place("party", record, page)).0);
-    let search = search.unwrap_or_default().trim().to_lowercase();
-    let here = run.is_none();
     let actions = run.and_then(|run| run.actions);
-    let mut column = kit::v_flex().max_w(LIST_MEASURE);
+    let mut column = kit::v_flex().max_w(LIST_MEASURE).gap(XS);
     let first = actions.is_none();
     if let Some((count, tiles)) = actions {
         column = column.child(section("Attacks", count, true)).child(tiles);
     }
-    let entries = entries(root, record, page);
-    let shown: Vec<_> = entries
-        .iter()
-        .enumerate()
-        .filter(|(_, entry)| {
-            let words = format!("{} {}", entry.name, entry.meta).to_lowercase();
-            search.is_empty() || words.contains(&search)
-        })
-        .collect();
     let title = match page {
-        1 => "Action descriptions",
-        3 => "Equipment & coins",
+        ACTIONS_PAGE => "Actions",
         _ => "Features & traits",
     };
-    column = column.child(section(title, shown.len(), first));
-    if page == 3 {
-        if here {
-            column = column.child(super::sync_editor::personal(cx));
-        }
-        let coins = profile::coins(&record.source.raw);
-        let coins = coins.map_or_else(|| "None".into(), |coins| profile::coin_line(&coins));
-        column = column.child(fact("Coins", [coins]));
-    }
-    if shown.is_empty() {
-        column = column.child(kit::help(if search.is_empty() {
-            NONE.to_owned()
-        } else {
-            crate::design::no_matches("entries")
-        }));
-    }
-    let row = |(at, entry): (usize, &SheetEntry)| {
-        entry_row(root, format!("{owner}-{at}-{:?}", entry.name), entry, cx)
-    };
+    let entries = entries(root, record, page);
+    let rows = entries.iter().enumerate().map(|(at, entry)| {
+        let key = format!("{owner}-{at}-{:?}", entry.name);
+        entry_words(root, key, entry, false, cx)
+    });
     column
-        .children(shown.into_iter().map(row))
+        .child(section(title, entries.len(), first))
+        .children(entries.is_empty().then(|| kit::help(NONE)))
+        .children(rows)
         .into_any_element()
+}
+
+/// Longer words show their start until the DM asks for the rest.
+const LONG: usize = 420;
+
+fn entry_words(
+    root: &SplatRoot,
+    key: String,
+    entry: &SheetEntry,
+    whole: bool,
+    cx: &Context<SplatRoot>,
+) -> gpui::Div {
+    let words = entry.body.words();
+    let cut = words.char_indices().nth(LONG).filter(|_| !whole);
+    let open = root.pages.party.open.contains(&key);
+    let shown = match cut {
+        Some((end, _)) if !open => {
+            let end = words[..end].rfind(char::is_whitespace).unwrap_or(end);
+            format!("{}…", words[..end].trim_end())
+        }
+        _ => words.to_owned(),
+    };
+    let more = cut.map(|_| {
+        let words = if open { "Less" } else { "More" };
+        let show = toggle(key.clone(), cx);
+        let link = Link::new(id(key), words).small();
+        link.name(format!("{words} about {}", entry.name))
+            .on_click(move |_, window, cx| show(&!open, window, cx))
+    });
+    let (first, rest) = shown.split_once("\n\n").unwrap_or((&shown, ""));
+    kit::v_flex()
+        .max_w(READER_MEASURE)
+        .child(kit::text::run_in(&entry.name, &entry.meta, first))
+        .children((!rest.is_empty()).then(|| prose(None, rest)))
+        .children(more.map(|more| kit::h_flex().child(more)))
+}
+
+fn equipment(
+    root: &SplatRoot,
+    record: &EntitySnapshot,
+    host: &str,
+    search: &str,
+    cx: &Context<SplatRoot>,
+) -> gpui::Div {
+    let search = search.trim().to_lowercase();
+    let entries = entries(root, record, EQUIPMENT_PAGE);
+    let shown = entries.iter().enumerate().filter(|(_, entry)| {
+        let words = [&entry.name, &entry.meta, entry.body.words()].join(" ");
+        let words = words.to_lowercase();
+        words.contains(&search)
+    });
+    let shown: Vec<_> = shown.collect();
+    let coins = profile::coins(&record.source.raw);
+    let coins = coins.map_or_else(|| "None".into(), |coins| profile::coin_line(&coins));
+    let none = shown.is_empty().then(|| {
+        kit::help(match search.is_empty() {
+            true => NONE.to_owned(),
+            false => crate::design::no_matches("entries"),
+        })
+    });
+    let rows = shown.iter().map(|(at, entry)| {
+        let owner = record.definition.splat_id;
+        let key = format!("{host}-{owner}-{EQUIPMENT_PAGE}-{at}-{:?}", entry.name);
+        entry_row(root, key, entry, cx)
+    });
+    kit::v_flex()
+        .max_w(LIST_MEASURE)
+        .children((host == "party").then(|| super::sync_editor::personal(cx)))
+        .child(fact("Coins", [coins]))
+        .children(none)
+        .children(rows)
 }
 
 fn entry_row(
@@ -576,37 +622,11 @@ fn entry_row(
     kit::v_flex().child(row).children(text).into_any_element()
 }
 
-fn technical(
-    root: &SplatRoot,
-    record: &EntitySnapshot,
-    selected: &str,
-    cx: &Context<SplatRoot>,
-) -> AnyElement {
-    let key = format!("party-tech-{selected}");
-    let open = root.pages.party.open.contains(&key);
-    let section = kit::QuietSection::new(id(format!("party-quiet-{key}")), "Technical details")
-        .open(open)
-        .on_toggle(toggle(key, cx));
-    if !open {
-        return section.into_any_element();
-    }
-    let source = &record.source;
-    let version = (source.content_hash.clone(), source.fetched_at);
-    let make = || splat_party_page::technical(record).into();
-    let checked = kept(&root.pages.party.technical, version, make);
-    let copy = root.app.party.reader.campaign_path();
-    let copy = copy.map(|root| record.campaign_path(root));
-    let copy = copy.map(|path| format!("Campaign copy: {}", path.display()));
-    let lines = checked.iter().cloned().chain(copy);
-    section.children(lines.map(kit::help)).into_any_element()
-}
-
 pub(super) const SYNC_PAGE: usize = SHEET_PAGES.len();
-const PARTY_PAGES: [(usize, &str); 5] = [
+const PARTY_PAGES: [(usize, &str); 4] = [
     (0, "Stat block"),
-    SHEET_PAGES[3],
-    SHEET_PAGES[4],
-    SHEET_PAGES[5],
+    SHEET_PAGES[EQUIPMENT_PAGE],
+    SHEET_PAGES[BACKGROUND_PAGE],
     (SYNC_PAGE, "Sync"),
 ];
 

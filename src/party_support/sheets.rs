@@ -290,6 +290,7 @@ impl Party {
         });
         let mut party = linked.chain(by_hand).collect::<Vec<_>>();
         Glance::shorten_names(&mut party);
+        Glance::mark_sources(&mut party);
         party
     }
 
@@ -479,6 +480,15 @@ pub fn has_spells(record: &EntitySnapshot) -> bool {
     spells(&record.source.raw).next().is_some()
 }
 
+/// A class gives this character a spell that takes a slot.
+pub fn casts_from_slots(record: &EntitySnapshot) -> bool {
+    let mut spells = spells(&record.source.raw);
+    spells.any(|(spell, source)| {
+        let level = spell["definition"]["level"].as_u64();
+        level > Some(0) && matches!(source, "class" | CLASS_SPELL)
+    })
+}
+
 pub const BACKGROUND_PAGE: usize = 5;
 pub const SHEET_PAGES: [(usize, &str); 6] = [
     (0, "Overview"),
@@ -507,14 +517,16 @@ pub fn skill_order(record: &EntitySnapshot) -> Vec<usize> {
     order
 }
 
+/// The death saves at 0 HP, or while one is marked.
 pub fn overview_death_saves(record: &EntitySnapshot, live: Option<&LiveValues>) -> Option<String> {
-    let saves = match live {
+    let (saves, hp) = match live {
         Some(live) if live.death_saves_shown => return None,
-        Some(live) => &live.death_saves,
-        None => &record.initial.death_saves,
+        Some(live) => (&live.death_saves, live.hp),
+        None => (&record.initial.death_saves, Some(record.initial.hp)),
     };
     let (good, bad) = (saves.successes, saves.failures);
-    Some(format!("Successes {good} · Failures {bad}"))
+    let shows = hp == Some(0) || good + bad > 0;
+    shows.then(|| format!("Successes {good} · Failures {bad}"))
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -679,9 +691,13 @@ fn sheet_spell(grant: &Value, def: &Value) -> SpellDisplay {
 
 const NO_DESCRIPTION: &str = "No description supplied.";
 
-pub fn definition_words(def: &Value) -> String {
+fn printed_words(def: &Value) -> Option<String> {
     let words = def["description"].as_str().or(def["snippet"].as_str());
-    character::description_text(words.unwrap_or(NO_DESCRIPTION))
+    words.map(character::description_text)
+}
+
+pub fn definition_words(def: &Value) -> String {
+    printed_words(def).unwrap_or_else(|| NO_DESCRIPTION.to_owned())
 }
 
 fn sheet_entry(page: usize, v: &Value, source: &str) -> Option<SheetEntry> {
@@ -724,7 +740,10 @@ fn sheet_entry(page: usize, v: &Value, source: &str) -> Option<SheetEntry> {
         let dice = def["damage"]["diceString"].as_str();
         meta.extend(dice.map(|dice| format!("Printed damage: {dice}")));
         meta.extend((def["armorClass"].as_u64()).map(|ac| format!("Armor value: {ac}")));
-        entry.body = SheetBody::Prose(definition_words(def));
+        entry.body = SheetBody::Prose(match page {
+            3 => definition_words(def),
+            _ => printed_words(def).unwrap_or_default(),
+        });
     }
     entry.meta = meta.join(" · ");
     Some(entry)
@@ -741,9 +760,11 @@ fn by_source(values: &Value) -> Rows<'_> {
     Box::new(sources.flat_map(|(source, values)| rows(values, source)))
 }
 
+const CLASS_SPELL: &str = "Class spell";
+
 fn spells(sheet: &Value) -> impl Iterator<Item = (&Value, &str)> {
     let classes = array(&sheet["classSpells"]).iter();
-    by_source(&sheet["spells"]).chain(classes.flat_map(|c| rows(&c["spells"], "Class spell")))
+    by_source(&sheet["spells"]).chain(classes.flat_map(|c| rows(&c["spells"], CLASS_SPELL)))
 }
 
 fn features(sheet: &Value) -> impl Iterator<Item = (&Value, &str)> {
@@ -917,8 +938,13 @@ mod sheet_now_tests {
             failures,
         };
         stored.initial.death_saves = saves(1, 2);
-        let words = |live: Option<&super::LiveValues>| super::overview_death_saves(&stored, live);
-        assert_eq!(words(None).as_deref(), Some("Successes 1 · Failures 2"));
+        let words = super::overview_death_saves(&stored, None);
+        assert_eq!(words.as_deref(), Some("Successes 1 · Failures 2"));
+        stored.initial.death_saves = saves(0, 0);
+        assert_eq!(super::overview_death_saves(&stored, None), None);
+        stored.initial.hp = 0;
+        let none_marked = super::overview_death_saves(&stored, None);
+        assert_eq!(none_marked.as_deref(), Some("Successes 0 · Failures 0"));
         let mut live = super::LiveValues {
             hp: Some(1),
             max_hp: Some(25),
@@ -927,12 +953,10 @@ mod sheet_now_tests {
             death_saves: saves(0, 1),
             death_saves_shown: false,
         };
-        assert_eq!(
-            words(Some(&live)).as_deref(),
-            Some("Successes 0 · Failures 1")
-        );
+        let words = super::overview_death_saves(&stored, Some(&live));
+        assert_eq!(words.as_deref(), Some("Successes 0 · Failures 1"));
         live.death_saves_shown = true;
-        assert_eq!(words(Some(&live)), None);
+        assert_eq!(super::overview_death_saves(&stored, Some(&live)), None);
     }
 
     #[test]
