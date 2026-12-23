@@ -1,9 +1,9 @@
 //! Markdown source styled where it is typed, and its keys in a plain source field.
 use super::markdown::{link_index_of, relative_note};
-use crate::gui::theme::{Type, TypeFace, colors};
+use crate::gui::theme::{HAIRLINE_WIDTH, Type, TypeFace, colors};
 use crate::lookup::{MISSING_LINK, NoteFile};
 use crate::markdown_view::LinkTarget;
-use gpui::{App, HighlightStyle, KeyBinding, StrikethroughStyle, px};
+use gpui::{App, HighlightStyle, KeyBinding, StrikethroughStyle, UnderlineStyle, px};
 use gpui_component::input::{self as library, TextDecoration};
 use pulldown_cmark::{Event, LinkType, Tag};
 use splat_content::content::source_events;
@@ -93,6 +93,20 @@ pub(super) fn decoration(look: Look) -> (Option<Type>, HighlightStyle) {
         ..HighlightStyle::default()
     };
     (face, style)
+}
+
+/// The look of the words of a link in formatted text, for a note that is there or is `missing`.
+pub(super) fn link_words(style: &mut HighlightStyle, missing: bool) {
+    let c = colors();
+    if missing {
+        style.color = Some(c.muted);
+    } else {
+        style.underline = Some(UnderlineStyle {
+            thickness: HAIRLINE_WIDTH,
+            color: Some(c.accent),
+            wavy: false,
+        });
+    }
 }
 
 pub(super) fn skip_spelling(look: Look) -> bool {

@@ -514,12 +514,12 @@ fn bold_names_link_to_lookup_and_written_links_keep_their_targets() {
         ),
         (
             "**[it](splat-note:Docket)**",
-            &format!("{} <it>", icons::WARN),
+            "<it>",
             vec![Missing("Docket".into())],
         ),
         (
             "[**it**](splat-note:Docket)",
-            &format!("{} <it>", icons::WARN),
+            "<it>",
             vec![Missing("Docket".into())],
         ),
         (
@@ -530,7 +530,7 @@ fn bold_names_link_to_lookup_and_written_links_keep_their_targets() {
         // A relative link to a note is a note link. A picture and a web page are not notes.
         (
             "[it](Fireball.md), [this](../spells/Fire%20Wall.md#Damage), [map](map.png).",
-            &format!("<it>, {} <this>, map.", icons::WARN),
+            "<it>, <this>, map.",
             vec![ball(), Missing("../spells/Fire Wall#Damage".into())],
         ),
         // A group can store a creature by its id alone.
@@ -575,17 +575,16 @@ fn bold_names_link_to_lookup_and_written_links_keep_their_targets() {
         let ford = Relative("./Ferry%20Landing.md".into());
         assert_eq!(links(&waiting), [Note("Verori".into()), ford]);
     }
-    // A roll and a missing link keep their targets, and a missing link warns.
+    // A roll and a missing link keep their targets, and a missing link has its own look.
     use crate::content::dice_text::{D20, RollLink};
     let roll = RollLink::d20(D20::Check, 6, "Strength");
     let blocks = reader(&format!(
         "Roll {} or [Gone](splat-missing:Gone).",
         roll.markdown("+6")
     ));
-    assert_eq!(
-        shown(&blocks),
-        [format!("Roll <+6> or {} <Gone>.", icons::WARN)]
-    );
+    assert_eq!(shown(&blocks), ["Roll <+6> or <Gone>."]);
+    let gone = look(&blocks, "Gone");
+    assert!(gone.missing && !gone.underline && !look(&blocks, "+6").missing);
     assert_eq!(
         links(&blocks),
         [LinkTarget::Roll(roll), Missing("Gone".into())]

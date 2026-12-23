@@ -79,6 +79,12 @@ impl NoteHandle {
         })
     }
 
+    /// Puts `words` at the caret, as a paste does, and gives the note the keyboard.
+    pub fn insert(&self, words: &str, window: &mut Window, cx: &mut App) {
+        self.focus(window, cx);
+        edit(&self.0, window, cx, |ed| ed.paste_words(words));
+    }
+
     pub(crate) fn change_link(&self, at: usize, window: &mut Window, cx: &mut App) -> bool {
         event(&self.0, window, cx, |ed| {
             !ed.composing() && ed.change_link(at)

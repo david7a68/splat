@@ -1287,9 +1287,10 @@ first only when it would lose something that has no Undo, such as a pasted key.
 `<name> changed on disk. Your draft is safe until you choose.` Session, World, Library, Encounters and
 Timeline give the same choices:
 
-- `Copy my draft` comes first and copies the whole draft. `Use disk version` and `Overwrite with my draft`
-  follow. The message says which of the two has an Undo. A write with no Undo asks in a menu, with Cancel
-  first.
+- `Compare changes` comes first where the comparison can close. Then `Copy my draft` copies the whole draft, and
+  `Use disk version` and `Overwrite with my draft` follow. Where one of the two has no Undo, the message says
+  so, and that write asks in a menu, with Cancel first.
+- After a choice in a note, the keyboard is back at the caret.
 - When the file is gone, the choices are to save the draft again or to discard it. When it moved, they name
   the new path. For an encounter, a group or a creature, a second file that claims the same identity is named
   above the choices.
@@ -1375,10 +1376,10 @@ the editor cannot disagree about a block. The Reader never changes the words to 
   creature id is all the words of a link, the reader shows the creature's name.
 - While the campaign loads, a pressed link waits and opens its exact match when it is ready. A new search, or
   closing Lookup, cancels it. With no match, Lookup shows suggestions.
-- When a name fits several notes, a chooser opens. A missing name keeps its words, with a warning icon, a
-  dotted underline and `Not found in this campaign` on hover. In an editable note, a press or Ctrl+Enter on it
-  offers **Choose existing** and **Create**, with the path of the new file. Splat refuses a path outside the
-  campaign, a hidden file and an empty name.
+- When a name fits several notes, a chooser opens. A missing name keeps its words, muted, over a dotted line in
+  the warning colour. The line takes no room, and the paragraph with the caret draws both kinds of link the
+  same. In an editable note, a press or Ctrl+Enter on it offers **Choose existing** and **Create**, with the path
+  of the new file. Splat refuses a path outside the campaign, a hidden file and an empty name.
 - Each link is its own Tab stop, in reading order, with its own ring. Its accessible name is its words and
   where it goes (`the bell keeper (opens Oskar)`). A view's links are Tab stops only where the view knows its
   scroll column (`jump_in`): a focus that the DM cannot see is worse than none.
@@ -2344,7 +2345,7 @@ the change on what that save wrote, so Splat never makes its own conflict. A fai
 says why. A write goes only to a file that holds this note's ID.
 
 When the file changes under unsaved words, write nothing and keep the editor open. Say
-`<name> changed on disk. Your draft is safe until you choose.` with **Copy my draft**, **Compare changes**,
+`<name> changed on disk. Your draft is safe until you choose.` with **Compare changes**, **Copy my draft**,
 **Use disk version** and **Overwrite with my draft**. Both choices have an Undo. Overwrite keeps the file's
 properties, and when the file changed again, it writes nothing and shows the new version. On a card or a screen
 tile, offer **Choose in Lookup**.
@@ -3294,8 +3295,9 @@ most 40% of its height. Earlier additions fold together.
 else to the open details form, else to the note. A built-in template is read-only until **Customize** copies it into the campaign. A
 changed built-in offers **Go back to built-in** in place of **Delete**; both have an Undo. **New template** asks
 for a name, shows the file's path, and starts with the title line only. A template shows its placeholders as
-written: `{{title}}`, `{{date}}`, `{{date:YYYY-MM-DD}}` and `{{time}}`. Only sessions also fill `{{number}}` and
-`{{campaign}}`. A template that cannot be read names its file and offers **Try again**; it still takes the place
+written. The **Insert** menu puts one at the caret: `{{title}}`, `{{date}}`, `{{date:YYYY-MM-DD}}` or `{{time}}`.
+Only sessions also fill `{{number}}` and `{{campaign}}`. One line above the editor says which new notes start from
+the template. A template that cannot be read names its file and offers **Try again**; it still takes the place
 of its built-in.
 
 ### Links in a note

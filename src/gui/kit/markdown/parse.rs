@@ -35,7 +35,8 @@ pub(crate) struct Look {
     pub struck: bool,
     pub fill: Option<Hsla>,
     pub slant: bool,
-    pub icon: bool,
+    /// A link to a note that is not there.
+    pub missing: bool,
 }
 
 impl Look {
@@ -47,7 +48,7 @@ impl Look {
             struck: false,
             fill: None,
             slant: false,
-            icon: false,
+            missing: false,
         }
     }
 }
@@ -61,11 +62,17 @@ pub(crate) struct Words {
 }
 
 impl Words {
+    /// The words of links to notes that are not there.
+    pub(super) fn missing(&self) -> Vec<Range<usize>> {
+        let missing = self.looks.iter().filter(|(_, look)| look.missing);
+        missing.map(|(range, _)| range.clone()).collect()
+    }
+
     /// Everything that can change their height.
     pub fn hash_height(&self, key: &mut impl Hasher) {
         (&self.text, self.line).hash(key);
         for (range, look) in &self.looks {
-            (range, look.role, look.slant, look.icon).hash(key);
+            (range, look.role, look.slant).hash(key);
         }
     }
 }
@@ -564,6 +571,7 @@ impl Reader<'_> {
             underline: linked,
             struck: self.strike > 0,
             slant: emphasis,
+            missing,
             ..Look::plain(Type::Stat, color)
         };
         if let Some(table) = &self.table {
@@ -1061,16 +1069,9 @@ impl Reader<'_> {
                 self.in_figure = true;
                 return;
             }
-            if let Some(name) = url.strip_prefix(crate::lookup::MISSING_LINK) {
-                target = Some(LinkTarget::Missing(name.to_owned()));
-                let look = Look::plain(self.inputs.prose(), colors().result.warning);
-                let line = self.line();
-                let words = &mut self.next.to.words;
-                let at = range.start..range.start;
-                let icon = Look { icon: true, ..look };
-                words.push(icons::WARN, icon, line, at.clone(), false);
-                words.push(" ", look, line, at, false);
-            }
+        }
+        if let Some(name) = url.strip_prefix(crate::lookup::MISSING_LINK) {
+            target = Some(LinkTarget::Missing(name.to_owned()));
         }
         let start = self.sink().0.text.len();
         self.link = target.map(|target| (start, target, range.start));

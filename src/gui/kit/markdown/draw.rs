@@ -18,9 +18,9 @@ use crate::gui::theme::{
 use crate::markdown_view::LinkTarget;
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, ContentMask, Div, ElementId, Entity, FocusHandle,
-    FontStyle, FontWeight, Hsla, IntoElement, ObjectFit, PaintQuad, ParentElement, Pixels, Point,
-    SharedString, StrikethroughStyle, Styled, StyledImage, StyledText, TextRun, UnderlineStyle,
-    Window, div, fill, img, prelude::*, px,
+    FontStyle, Hsla, IntoElement, ObjectFit, PaintQuad, ParentElement, Pixels, Point, SharedString,
+    StrikethroughStyle, Styled, StyledImage, StyledText, TextRun, UnderlineStyle, Window, div,
+    fill, img, point, prelude::*, px, size,
 };
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -97,6 +97,17 @@ pub(super) fn pressed(
     }
 }
 
+/// The dots under the words of a link to a note that is not there. They take no room.
+pub(in crate::gui::kit) fn missing_mark(words: Bounds<Pixels>, window: &mut Window) {
+    let (dot, y) = (px(2.), words.bottom() - XS);
+    let mut x = words.left();
+    while x < words.right() {
+        let bounds = Bounds::new(point(x, y), size(dot, px(1.5)));
+        window.paint_quad(fill(bounds, colors().result.warning));
+        x += dot * 2.;
+    }
+}
+
 fn inset(quote: Quote) -> Pixels {
     match quote.icon() {
         Some(_) => XXL,
@@ -106,10 +117,7 @@ fn inset(quote: Quote) -> Pixels {
 
 pub(super) fn runs(looks: &[(Range<usize>, parse::Look)]) -> Vec<TextRun> {
     let run = |(range, look): &(Range<usize>, parse::Look)| {
-        let (family, weight) = match look.icon {
-            true => (icons::FAMILY, FontWeight::NORMAL),
-            false => (look.role.family_name(), look.role.weight()),
-        };
+        let (family, weight) = (look.role.family_name(), look.role.weight());
         let style = match look.slant {
             true => FontStyle::Italic,
             false => look.role.style(),
@@ -716,6 +724,7 @@ impl Draw {
             .iter()
             .filter_map(|(range, look)| Some((range.clone(), look.fill?)));
         part.fills = (fills.collect(), self.grounds.clone());
+        part.missing = paragraph.words.missing();
         if let Some((recorder, source)) = recording {
             part.source = Some((recorder, source.range.clone(), map.clone()));
         }
@@ -744,9 +753,6 @@ impl Draw {
                 if self.doc.on_missing_link.is_none() {
                     continue;
                 }
-                // The warning icon is part of the target.
-                let before = text[..range.start].trim_end().strip_suffix(icons::WARN);
-                range.start = before.map_or(range.start, str::len);
             } else if self.doc.entries {
                 let gap = &text[entry..range.start];
                 let blank = |c: char| c.is_whitespace() && c != '\u{a0}';
