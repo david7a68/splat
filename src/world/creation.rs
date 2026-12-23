@@ -1,0 +1,180 @@
+//! The new note that a value names. One plan says what Create does. The picker, the form for a type
+//! and the write read it, so that they give one answer.
+use super::*;
+
+const PLACE_CHANGED: &str = "The place changed. Choose a place again.";
+
+/// What Create does with a typed name in a value of a note.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Creation {
+    /// Makes the file at `path`. `link` goes into the value: at the end of a list, else in place of
+    /// the link there. With no `link`, a link of the value finds no note now and finds the new one.
+    /// Its words stay.
+    Makes {
+        path: String,
+        link: Option<String>,
+    },
+    /// This note has the name or the alias already.
+    Taken(usize),
+    Refused(String),
+}
+
+impl Creation {
+    pub fn of(index: &ContentIndex, note: Uuid, key: &str, new: &FieldCreation) -> Self {
+        // The typed words can be a path. The new note has the last part as its name.
+        let title = entry_title(&new.name);
+        match index.notes_named(title).first() {
+            Some(&at) => Self::Taken(at),
+            None => Self::free(index, (note, key), title, new).unwrap_or_else(Self::Refused),
+        }
+    }
+
+    fn free(
+        index: &ContentIndex,
+        (note, key): (Uuid, &str),
+        title: &str,
+        new: &FieldCreation,
+    ) -> Result<Self, String> {
+        let FieldCreation { name, kind, place } = new;
+        let asks_place = field_creation(key).is_some_and(|new| new.kind() == WorldType::LOCATION);
+        if asks_place && !can_be_place(kind) {
+            return Err(format!(
+                "A note of type {} cannot be a place. Choose Location or one of your own types.",
+                type_label(kind)
+            ));
+        }
+        if let Some(place) = *place {
+            if place_loops(index, (note, key), new, place) {
+                return Err("This would create a place loop. Choose another place.".into());
+            }
+            SuggestedPlace::picked(index, place).ok_or(PLACE_CHANGED)?;
+        }
+        let path = destination(index, name, kind)?;
+        let at = index.position(note).ok_or(reader::NOT_SHOWN)?;
+        let mut held = held(&index.items[at].entry, key).iter();
+        let link = match held.any(|link| index.will_lead_to(link, &path, title)) {
+            true => None,
+            false => Some(new_note_link(index, title, &path)?),
+        };
+        Ok(Self::Makes { path, link })
+    }
+
+    /// The new file and the link to it, or why there is none.
+    pub fn made(self, index: &ContentIndex) -> Result<(String, Option<String>), String> {
+        match self {
+            Self::Makes { path, link } => Ok((path, link)),
+            Self::Taken(at) => Err(format!(
+                "{} has this name already. Choose that note, or change the name.",
+                index.items[at].entry.path
+            )),
+            Self::Refused(why) => Err(why),
+        }
+    }
+}
+
+/// The links that a value holds: those of its list, or its one link.
+pub(super) fn held<'a>(entry: &'a Entry, key: &str) -> &'a [Value] {
+    reader_field(entry, key).map_or(&[], |value| {
+        let list = value.as_sequence().map(Vec::as_slice);
+        list.unwrap_or(std::slice::from_ref(value))
+    })
+}
+
+/// Whether the new note would be in itself, when it goes into `place`. `note` goes into it for the
+/// value `in`, and so does each note with a link that will lead to it.
+pub fn place_loops(
+    index: &ContentIndex,
+    (note, key): (Uuid, &str),
+    new: &FieldCreation,
+    place: Uuid,
+) -> bool {
+    let path = new_entry_path(Some(index), &new.name, &new.kind);
+    let title = entry_title(&new.name);
+    let mut above = index.position(place);
+    while let Some(at) = above {
+        let entry = &index.items[at].entry;
+        let mut into = held(entry, "in").iter();
+        if (key == "in" && entry.id == note)
+            || index.in_place_loop(entry.id)
+            || into.any(|link| index.will_lead_to(link, &path, title))
+        {
+            return true;
+        }
+        above = index.place_of(entry.id);
+    }
+    false
+}
+
+/// Whether a note of this type can be the place of another: a location, or a note of the campaign's
+/// own type, such as a region. The lists and the new notes ask this.
+pub fn can_be_place(kind: &WorldType) -> bool {
+    let own = !kind.is_none() && kind.definition().is_none() && !is_group(kind);
+    own || *kind == WorldType::LOCATION
+}
+
+/// The link to a new note: its name when that finds it, else its path.
+fn new_note_link(index: &ContentIndex, name: &str, relative: &str) -> Result<String, String> {
+    let stem = sessions::file_safe(name);
+    let taken =
+        index.has_file_named(&stem) || !matches!(index.resolve_link(name, None), Go::Missing(_));
+    if stem == name && !taken && !name.contains(['#', '|', '[', ']', '^']) {
+        return Ok(format!("[[{name}]]"));
+    }
+    let path = relative.trim_end_matches(".md");
+    if path.contains(['#', '|', '[', ']', '^']) {
+        return Err(format!(
+            "A link cannot name {relative}, because its path has #, |, [, ] or ^."
+        ));
+    }
+    if index.has_file_named(path) {
+        return Err(format!(
+            "A link cannot tell {relative} from another file of that name. Change the name, then try again."
+        ));
+    }
+    let shown: String = name
+        .chars()
+        .filter(|c| !matches!(c, '|' | '[' | ']'))
+        .collect();
+    Ok(format!("[[{path}|{shown}]]"))
+}
+
+/// A note that the write of a value makes, after the checks of the disk.
+pub(super) struct PlannedNote {
+    relative: String,
+    name: String,
+    kind: WorldType,
+    place: Option<Value>,
+}
+
+impl PlannedNote {
+    /// The new note and the link to it, when the value gets one.
+    pub(super) fn of(
+        campaign: &Campaign,
+        index: &ContentIndex,
+        (note, key): (Uuid, &str),
+        new: FieldCreation,
+    ) -> Result<(Option<String>, Self), String> {
+        let (_, link) = Creation::of(index, note, key, &new).made(index)?;
+        let relative = planned_entry(campaign, Some(index), &new.name, &new.kind)?;
+        let place = |id| SuggestedPlace::picked(index, id)?.checked_link(campaign, index);
+        let place = new.place.map(|id| place(id).ok_or(PLACE_CHANGED));
+        let planned = Self {
+            relative,
+            name: new.name,
+            kind: new.kind,
+            place: place.transpose()?,
+        };
+        Ok((link, planned))
+    }
+
+    pub(super) fn make(
+        self,
+        texts: &texts::Texts,
+        campaign: &Campaign,
+    ) -> Result<MadeNote, String> {
+        let place = self.place.map(|place| ("in", place));
+        let made = create_at(campaign, self.relative, place, &self.name, &self.kind, "")?;
+        texts.file_written(&campaign.path.join(&made.relative));
+        Ok(made)
+    }
+}

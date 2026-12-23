@@ -909,6 +909,9 @@ fn the_picker_works(shell: &mut Shell) {
     );
     shell.expect_unclipped(north);
     shell.expect_unclipped(south);
+    shell.press("enter");
+    assert_eq!(picked(shell), Some(Pick::Row(0)), "the next Enter takes it");
+    shell.type_in("id:g-picker", "Bridge Ambush");
     shell.capture("gpui-kit__04-picker-matches__1200x800");
     shell.press("escape");
     shell.expect_no_target("Clear search", "Escape clears the words first");
@@ -931,6 +934,19 @@ fn the_picker_works(shell: &mut Shell) {
     shell.click("id:g-picker");
     shell.press("enter");
     assert_eq!(picked(shell), Some(Pick::Clear));
+    // The removal of a value is the last row, in view under the list that scrolls.
+    shell.click("Change next fight");
+    let list = shell.expect_bounds("Next fight choices", "the list");
+    let removal = shell.expect_unclipped("Clear value");
+    assert!(removal.top() >= list.bottom() && removal.left() >= list.left());
+    shell.press("up up");
+    shell.expect_unclipped("Fight 39");
+    shell.press("down enter");
+    assert_eq!(picked(shell), Some(Pick::Clear));
+    shell.click("Change next fight");
+    shell.insert_text("fight 7");
+    shell.expect_no_target("Clear value", "words look for another fight");
+    shell.press("escape escape");
     // A refused pick keeps the words and says why.
     shell.type_in("id:g-picker", "fight 7");
     shell.press("enter");

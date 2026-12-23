@@ -29,6 +29,7 @@ pub fn place(
         Place::Suggested(Some(place)) => (place.name.clone(), place.id(index)),
         Place::Id(Some(id)) => (name(id), Some(id)),
     };
+    let set = !matches!(current, Place::Suggested(None) | Place::Id(None));
     let picker = Picker::new(id, "Place for new note", source, cx);
     let picker = match current {
         Place::Suggested(Some(_)) if chosen.is_none() => {
@@ -38,7 +39,7 @@ pub fn place(
     };
     picker
         .search_name("Find a location")
-        .clear("Clear place")
+        .removal(set.then_some("Clear place"))
         .on_pick(move |root, choice, _, cx| {
             let index = root.app.lookup.index();
             let place = match choice {
@@ -88,20 +89,21 @@ pub fn menu_for(
         Action::Create { .. } => "Create by type",
     };
     if menu::is_open(&other.into(), window, cx) {
-        let mut source = picker::Indexed::new(|root: &SplatRoot| root.app.lookup.custom_types());
+        let mut source = picker::Indexed::new(|root: &SplatRoot| root.app.lookup.custom_types())
+            .unusable(|words| WorldType::from_words(words).problem());
         if let Action::Create { index, name, .. } = &action {
             let index = Arc::clone(index);
             let name = name.to_string();
             source = source.preview(move |words| {
                 let kind = WorldType::from_words(words);
-                let path = world::new_entry_path(Some(&index), &name, &kind);
-                let detail = world::entry_path_problem(&index, &path).unwrap_or_else(|| {
-                    match world::template_hint(&index, &kind) {
-                        Some(template) => format!("{path} · {template}"),
-                        None => path,
-                    }
-                });
-                picker::Detail::Words(detail.into())
+                let detail =
+                    world::destination(&index, &name, &kind).map(
+                        |path| match world::template_hint(&index, &kind) {
+                            Some(template) => format!("{path} · {template}"),
+                            None => path,
+                        },
+                    );
+                picker::Detail::Words(detail.unwrap_or_else(|why| why).into())
             });
         }
         return Picker::new(other, label, source, cx)

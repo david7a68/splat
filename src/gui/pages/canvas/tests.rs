@@ -769,6 +769,29 @@ fn a_session_draft_beside_the_canvas() {
         edited,
         "Undo Place keeps the edited prose"
     );
+
+    // Place answers a typed name as in World, and a card makes no new note.
+    shell.click("Change Place");
+    for (name, why) in [
+        (
+            "iron factors",
+            "“Iron Factors” is not a location. Its type is Faction.",
+        ),
+        ("Mara Venn", "“Mara Venn” is this note."),
+        ("Harbor Gate", "No choices match. Try fewer words."),
+    ] {
+        shell.press("ctrl-a");
+        shell.type_text(name);
+        shell.expect_contains(why);
+        assert!(
+            !shell.has_text(|words| words.starts_with("Create ")),
+            "{name}"
+        );
+        shell.press("enter");
+        shell.expect_contains(why);
+    }
+    shell.press("escape escape");
+    assert_eq!(read(&mut shell, MARA), edited, "no name changed the note");
     shell.type_in("Change Place", "Fallow Reach");
     shell.press("enter");
     shell.expect_target("Undo change to Place", "the new Place");
