@@ -108,7 +108,7 @@ struct Splat {
     encounters: encounters::Encounters,
     lookup: lookup::Lookup,
     trackers: trackers::Trackers,
-    tracker_events: design::Acts<Splat>,
+    tracker_forms: trackers::form::Forms,
     sessions: sessions::page::Sessions,
     timeline: timeline::Book,
     timeline_page: timeline::page::TimelinePage,
@@ -175,7 +175,7 @@ impl Default for Splat {
             encounters: encounters::Encounters::with_world_notes(&world_notes),
             lookup: lookup::Lookup::with_world_notes(&world_notes),
             trackers: trackers::Trackers::with_ids(hermetic::new_uuid),
-            tracker_events: Default::default(),
+            tracker_forms: Default::default(),
             sessions: Default::default(),
             timeline: Default::default(),
             timeline_page: Default::default(),
@@ -716,44 +716,17 @@ impl Splat {
             added.title.clone_from(&made.title);
             added.notes.clone_from(&made.words);
         });
-        let to = self.sessions.added_to_name(made.session);
         let runs = self.encounters.saved_runs();
-        let Some(ticket) = self.timeline.record_added(&event, to.as_deref(), &runs) else {
+        let Some(ticket) = self
+            .timeline
+            .record_added(&event, Some("the Timeline"), &runs)
+        else {
             return;
         };
-        let words = format!("Added “{}” to the Timeline.", made.title);
-        let undo = format!("Undo add {}", made.title);
-        let (object, shown, added) = (event.clone(), event.clone(), event.clone());
-        let undo_add = move |app: &mut Self| app.remove_tracker_event(&event, ticket);
-        self.tracker_events.done(object, words, undo, undo_add);
-        self.trackers.event_added(made.clone(), added);
-        self.tracker_events.offer("Show event", move |app| {
-            app.show_event(&shown);
+        self.trackers.event_added(made, event.clone(), ticket);
+        self.timeline.acts.offer("Show event", move |book| {
+            book.asks.push(Ask::Event(event.clone()));
         });
-    }
-
-    fn remove_tracker_event(
-        &mut self,
-        event: &str,
-        ticket: design::ResultOrder,
-    ) -> Result<(), String> {
-        let book = &mut self.timeline;
-        book.read_if_changed();
-        if let Some(why) = book.unreadable() {
-            return Err(why.to_owned());
-        }
-        if book.position(event).is_some() {
-            book.undo(ticket);
-        }
-        if book.position(event).is_some() {
-            let why = "The event stays in the Timeline, because it changed. Delete it there.";
-            return Err(why.into());
-        }
-        book.save();
-        match &book.error {
-            Some(error) if book.not_saved() => Err(error.clone()),
-            _ => Ok(()),
-        }
     }
 
     fn search_lookup(&mut self) {
@@ -1397,9 +1370,13 @@ impl Splat {
         };
         let index = self.lookup.index();
         let trackers = &mut self.trackers;
-        self.tracker_events
+        self.tracker_forms
+            .acts
             .campaign(open.as_ref().map(|open| open.id));
-        trackers::poll(trackers, index, open.as_ref(), played, &self.timeline);
+        let again = trackers::poll(trackers, index, open.as_ref(), played, &self.timeline);
+        if again && self.tracker_forms.blocked().is_some() {
+            self.tracker_forms.error = self.tracker_comment();
+        }
         self.old_session = self.sessions.current_dated().is_some();
         self.follow_fight(closing);
         self.encounters.follow_continue_rule(&self.timeline);

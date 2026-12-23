@@ -1325,13 +1325,6 @@ fn a_discarded_draft_comes_back_beside_another_edit() {
         // The removed row still has its Undo, with what was typed in it.
         assert_eq!(desk.undo("Undo remove Scout"), None, "{editor:?}");
         assert_eq!(desk.page.typed(&row, "effect"), Some("Half typed"));
-        desk.page.discard();
-        let other = Desk::new();
-        desk.page.refresh_now(&other.active, &[]);
-        assert!(desk.page.acts.is_empty() && !desk.page.editor_open());
-        desk.read();
-        assert_eq!(desk.undo(&label), None);
-        assert_eq!(editor.words(&mut desk), "My words");
         // The next change of the note ends it, also after that change was saved.
         desk.page.discard();
         desk.page.read_owned_groups();

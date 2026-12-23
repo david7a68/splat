@@ -201,6 +201,7 @@ impl Encounters {
             self.recent.clear();
             self.rolls.clear();
             self.acts.campaign(id);
+            self.settings.acts.clear();
             let settings = id
                 .and_then(|id| self.parked.remove(&id))
                 .unwrap_or_default();

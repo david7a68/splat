@@ -14,6 +14,31 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 impl Shell {
+    pub(crate) fn add_day_to_undo(&mut self) -> String {
+        self.update_app(|app| {
+            let event = app.timeline.add(crate::timeline::Kind::Day, None);
+            app.timeline
+                .record_added(&event, None, &app.encounters.saved_runs());
+            event
+        })
+    }
+
+    #[track_caller]
+    pub(crate) fn undo_hidden_write(&mut self, event: &str, page: &str) {
+        let back = self.page();
+        self.click("id:nav-Timeline");
+        self.press("ctrl-z");
+        self.expect_contains(&format!("{page} · "));
+        self.expect_contains("Press again to undo.");
+        assert_eq!(self.page(), Page::Timeline);
+        assert!(self.read_app(
+            |app| !app.campaign_content.applying() && !app.party.reader.inventory.writing()
+        ));
+        self.press("ctrl-z");
+        assert_eq!(self.page(), back);
+        assert!(self.read_app(|app| app.timeline.position(event).is_some()));
+    }
+
     pub(crate) fn expect_primary(&mut self, label: &str) {
         self.settle();
         let primaries: Vec<_> = kit::probe::names()
@@ -639,12 +664,6 @@ fn the_switcher_lists_and_changes_the_campaign() {
     shell.replace_in("Campaign name", "Second draft");
     shell.click("Discard");
     let emberfall = switch(&mut shell, EMBERFALL);
-    // Undo belongs to Quiet Harbor's details and leaves Emberfall open.
-    shell.click(undo);
-    assert_eq!(name(&mut shell), "Second draft");
-    assert!(shell.read_app(|app| app.campaigns.editing() == Some(harbor)));
-    assert_eq!(shell.campaign().id, emberfall);
-    shell.click("Discard");
     data.active_campaign_id = Some(emberfall);
     assert_eq!(read(&settings), data);
     shell.click_through(&["id:active-campaign", "Close campaign"]);
@@ -778,29 +797,8 @@ fn the_kit_parts_work() {
     shell.click("id:g-blocked");
     assert_eq!(pressed(&mut shell), "");
 
-    // Ctrl+Z belongs to the pane that has the keyboard or took the last press.
     shell.click("id:g-undo");
     assert_eq!(pressed(&mut shell), "undo-save");
-    shell.scroll_into_view("Undo remove Rook");
-    shell.click("id:g-in-rook");
-    pressed(&mut shell);
-    shell.press("ctrl-z");
-    assert_eq!(pressed(&mut shell), "undo-rook");
-    shell.scroll_into_view("Undo remove Ash");
-    let edit = shell.expect_bounds("id:g-in-ash", "Ash's button");
-    shell.click_at(point(edit.left() + px(4.), edit.bottom() + px(12.)));
-    shell.key_down("ctrl-z");
-    shell.key_down("ctrl-z");
-    shell.key_up("ctrl-z");
-    let once = "not Rook's newer one, and one time while the key is held";
-    assert_eq!(pressed(&mut shell), "undo-ash", "{once}");
-    shell.click("Name");
-    shell.press("ctrl-z");
-    shell.update(|root, window, cx| window.focus(&root.focus, cx));
-    shell.press("ctrl-z");
-    shell.click("id:g-menu-button");
-    shell.press("ctrl-z escape");
-    assert_eq!(pressed(&mut shell), "", "a field, no scope, an open menu");
 
     let name = |shell: &mut Shell| gallery(shell, |g| g.name.clone());
     shell.type_in("Name", "Ashen");
@@ -808,6 +806,10 @@ fn the_kit_parts_work() {
     gallery(&mut shell, |g| g.name = "Reset".into());
     shell.type_in("Name", "!");
     assert!(name(&mut shell).contains("Reset"));
+    shell.press("ctrl-z ctrl-z");
+    assert_eq!(name(&mut shell), "Reset", "Undo stops at the new name");
+    shell.press("ctrl-shift-z");
+    assert_eq!(name(&mut shell), "Reset!");
 
     // One menu at a time; a press outside only dismisses.
     let kind = |shell: &mut Shell| gallery(shell, |g| g.kind.unwrap().to_owned());

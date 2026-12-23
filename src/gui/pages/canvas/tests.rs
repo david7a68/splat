@@ -504,6 +504,15 @@ fn a_session_draft_beside_the_canvas() {
         "after Place, Enter reopens the draft and Escape closes it: {closed} {reopened} {home}"
     );
     assert!(home.contains("Fallow Reach]]'\nsplat_home: "));
+    shell.click("Undo change to Place");
+    assert_eq!(
+        read(&mut shell, MARA),
+        edited,
+        "Undo Place keeps the edited prose"
+    );
+    shell.type_in("Change Place", "Fallow Reach");
+    shell.press("enter");
+    shell.expect_target("Undo change to Place", "the new Place");
 
     // Neither Undo belongs to another campaign with a canvas of the same name.
     let first = shell.campaign().id;
@@ -522,15 +531,10 @@ fn a_session_draft_beside_the_canvas() {
     shell.update_and_notify(|root| root.app.campaigns.choose(Some(first)));
     shell.click("Session");
     shell.choose_menu("Left panel view", "Canvas");
-    shell.click_through(&["Card Mara Venn", "Undo move card"]);
-    assert_eq!(read(&mut shell, BOARD), original);
+    shell.click("Card Mara Venn");
+    shell.expect_no_target("Undo move card", "a new campaign visit");
     assert_eq!(read(&mut shell, MARA), home, "Place stays");
-    shell.click("Undo change to Place");
-    assert_eq!(
-        read(&mut shell, MARA),
-        edited,
-        "Undo Place keeps the edited prose"
-    );
+    shell.expect_no_target("Undo change to Place", "a new campaign visit");
 }
 
 #[test]

@@ -21,6 +21,7 @@ pub enum AskedIn {
 }
 
 pub struct Asking {
+    pub(super) note: uuid::Uuid,
     pub asked: Asked,
     pub typed: String,
     pub(super) original: String,
@@ -32,6 +33,36 @@ pub struct Asking {
 pub enum Asked {
     Amount(ActionRef),
     Value(TrackerLine),
+}
+
+impl Asking {
+    pub(super) fn still_shown(&self, rules: &Rules) -> bool {
+        if self.asked.owner(rules) != Some(self.note) {
+            return false;
+        }
+        // The tile keeps its own action slot even if the rule changes.
+        match (&self.from, &self.asked) {
+            (AskedIn::Trackers, Asked::Amount(action)) => rules
+                .def(&action.tracker)
+                .and_then(|def| super::find_quick(def, action))
+                .is_some(),
+            _ => true,
+        }
+    }
+}
+
+impl Asked {
+    pub(super) fn owner(&self, rules: &Rules) -> Option<uuid::Uuid> {
+        let (key, line) = match self {
+            Self::Value(line) => (&line.tracker, &line.line),
+            Self::Amount(action) => (&action.tracker, &action.line),
+        };
+        let tracker = rules.trackers.iter().find(|t| &t.key == key)?;
+        let def = tracker.def.as_ref().ok()?;
+        def.instances()
+            .contains(&line.as_deref())
+            .then_some(tracker.note)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
