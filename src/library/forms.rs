@@ -248,6 +248,7 @@ impl Library {
         let Some(owner) = self.new_owner(campaigns) else {
             return Some("Choose a destination first.".into());
         };
+        let file = owner.root().map(|root| root.join(self.new_entry.path()));
         let name = self.new_entry.name.trim();
         if name.is_empty() {
             return Some(NO_NAME.into());
@@ -255,13 +256,29 @@ impl Library {
         if name.contains(['/', '\\', '\n', '\r']) || name == "." || name == ".." {
             return Some("Use a name without path separators or line breaks.".into());
         }
-        if self.taken(campaigns).is_some() {
+        let there = |(path, there): &(PathBuf, bool)| *there && Some(path) == file.as_ref();
+        if self.name_taken(campaigns) || self.new_file.as_ref().is_some_and(there) {
             return Some(format!("{} is already there.", self.new_entry.path()));
         }
         let loaded = self.loaded.as_ref()?;
         let used = !self.new_entry.not_used;
         let blocked = loaded.whole.blocked(owner.key(), used, campaigns);
         blocked.map(str::to_owned)
+    }
+
+    /// Look once for a file at the path of the new entry. The Library does not list each file.
+    pub(super) fn look_at_new_file(&mut self, campaigns: &Campaigns) {
+        let path = (self.form == Form::Entry).then(|| {
+            let owner = self.new_owner(campaigns)?;
+            Some(owner.root()?.join(self.new_entry.path()))
+        });
+        let path = path.flatten();
+        if self.new_file.as_ref().map(|(known, _)| known) != path.as_ref() {
+            self.new_file = path.map(|path| {
+                let there = path.symlink_metadata().is_ok();
+                (path, there)
+            });
+        }
     }
 
     /// The entry that has the file of the new one.
@@ -333,6 +350,7 @@ impl Library {
             Err(why) => {
                 // The package can have another choice than the one that was loaded.
                 self.stale |= self.whole_package(Some(&owner));
+                self.new_file = None;
                 return Err(why);
             }
         };

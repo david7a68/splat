@@ -144,6 +144,11 @@ fn press_fight(root: &mut SplatRoot, draft: bool, id: Uuid) {
     let Some((fight, _, None)) = fight(root, draft) else {
         return;
     };
+    if !matches!(fight, Fight::Start(_))
+        && let Some(why) = root.app.library.add_refused()
+    {
+        return root.app.library.report_error(why);
+    }
     match fight {
         Fight::Draft(key) => {
             super::add_to_draft(root, key, id, &name, &path);

@@ -2830,10 +2830,6 @@ impl Made {
         self
     }
 
-    pub fn file(&self) -> Option<&Path> {
-        self.act.files().first().map(|file| file.path.as_path())
-    }
-
     /// The folders that an Undo changes.
     pub fn folders(&self) -> impl Iterator<Item = PathBuf> {
         let campaign = self.choice.as_ref().map(|choice| &choice.campaign.path);

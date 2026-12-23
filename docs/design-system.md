@@ -1470,7 +1470,7 @@ others open to read.
 | The page | The entry |
 | --- | --- |
 | No search and no filter | Opens, and the list goes to its section |
-| A scope that hides it | The same. The list widens: `The list now has everything on this computer, to show <name>.` |
+| A scope that hides it | The same. The list widens: `The list now has everything on this computer, to show <name>.` The result of a new entry or a copy says it in the same line, so its Undo stays in view |
 | A search or a filter | Opens. The list stays, and says `“<name>” is outside these results.` when it does not hold it |
 | An unsaved draft | The draft stays in the editor. A link opens in Lookup, a copy is only made, and Create waits |
 
@@ -1527,10 +1527,11 @@ cannot. It opens with the keyboard in Entry name. The kind starts as the section
 Creature in a section with no kind of its own. The folder starts as the kind's own, and another kind
 changes only that default. Suggest the folders before the DM types. `Choose for this campaign` starts on for
 a package, and its help says what it saves. When the campaign takes the whole package, say so in its place.
-Create waits while the name is wrong or its file is there: `<path> is already there.` with `Open it`, which
-keeps the form as a draft. When a draft blocks the form, name its entry and offer `Return to editor`.
-Discard names the new entry and leaves an Undo. Show `Created “<name>”.` with `Undo create <name>` in the
-entry's reader. A new creature starts in its empty Armor Class cell.
+Create waits while the name is wrong or its file is there: `<path> is already there.` That covers a file that
+the Library does not list. For an entry, `Open it` opens it and keeps the form as a draft. When a draft blocks
+the form, name its entry and offer `Return to editor`. Discard names the new entry and leaves an Undo. Show
+`Created “<name>”.` with `Undo create <name>` in the entry's reader. A new creature starts in its empty Armor
+Class cell.
 
 **Manage packages.** `Add folder` registers a folder. A folder with the id of a registered package is a
 copy: say so, ask for a new name, and offer `Register as a new package`. Its result offers `Use the copy in
@@ -1673,8 +1674,9 @@ fields` shows each file. The button says `Copy`, or `Copy <N> entries`. When ano
 what a name link will do. A destination that changed since the review is refused, and a failed check offers
 `Try again`.
 
-`Cancel` and `Copy` stand at the right end and never move. Once a field differs, `Clear changes` is at the left
-end and has `Undo clear`. Escape or `Cancel` keeps changed fields on this computer and says so (`Your copy of
+`Cancel` and `Copy` stand at the right end and stay in place while the DM types, while the review waits and
+when Splat refuses a name: the dialog keeps the room of the warning and of the review. Once a field differs,
+`Clear changes` is at the left end, and `Undo clear` takes its place. Escape or `Cancel` keeps changed fields on this computer and says so (`Your copy of
 “<name>” is not made yet.`). The drafts menu lists each kept copy by its source and destination. To open one
 again checks it again and never submits it.
 

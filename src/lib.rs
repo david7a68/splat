@@ -861,23 +861,28 @@ impl Splat {
         self.copy_dialog = dialog;
     }
 
-    pub(crate) fn follow_copy_dialog(&mut self, open: bool) {
-        let Some(dialog) = &mut self.copy_dialog else {
+    /// Make the copy of the open dialog. A dialog that cannot make it stays open with the reason.
+    pub(crate) fn make_copy(&mut self) {
+        let dialog = self.copy_dialog.as_mut();
+        let Some(copied) = dialog.and_then(|dialog| dialog.create(&self.campaigns)) else {
             return;
         };
-        if let Some(copied) = dialog.copied.take() {
-            let root = copied.root.clone();
-            self.library.copy_made(copied);
-            self.page = Page::Library;
-            self.copy_dialog = None;
-            self.folder_changed(&root);
-        } else if !open {
-            if dialog.changed() {
-                self.library.copy_kept(&dialog.source.entry.name);
-            }
-            self.copy_drafts.pause(dialog);
-            self.copy_dialog = None;
+        let root = copied.root.clone();
+        self.copy_dialog = None;
+        self.library.copy_made(copied);
+        self.page = Page::Library;
+        self.folder_changed(&root);
+    }
+
+    /// Close the copy dialog. Changed fields wait for the next copy of the entry.
+    pub(crate) fn close_copy_dialog(&mut self) {
+        let Some(dialog) = self.copy_dialog.take() else {
+            return;
+        };
+        if dialog.changed() {
+            self.library.copy_kept(&dialog.source.entry.name);
         }
+        self.copy_drafts.pause(&dialog);
     }
 
     pub fn begin_draw(&mut self) {

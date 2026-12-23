@@ -402,6 +402,10 @@ fn library_form_layout() {
             },
             Seed::Campaign,
             |shell| {
+                let taken = shell.campaign().path.join("Creatures/Grey hills.md");
+                let text = crate::library::note_text("Grey hills", "creature", None);
+                std::fs::create_dir_all(taken.parent().unwrap()).unwrap();
+                std::fs::write(taken, text).unwrap();
                 library(shell);
                 shell.type_in(
                     if packages {
@@ -430,6 +434,11 @@ fn library_form_layout() {
                     "the way out sits below the fields",
                 );
                 assert!(close.top() > name.bottom());
+                if !packages {
+                    shell.expect_words("Creatures/Grey hills.md is already there.");
+                    let open = shell.expect_unclipped("Open it");
+                    assert!(open.top() > name.bottom() && open.bottom() <= close.top());
+                }
                 let visible = shell.visible_words().count();
                 if packages {
                     let clear = shell
@@ -1273,6 +1282,10 @@ fn library_to_encounter_copy() {
     let words = "Copied “Aboleth” to The Emberfall Marches/Creatures.";
     assert!(shell.shows_text(words), "the page has the one result");
     assert!(shell.library_source_open(), "the copy opens, ready to edit");
+    shell.read_root_window(|root, window, cx| {
+        let editor = &root.pages.library.editor.as_ref().unwrap().1;
+        assert!(editor.focused(window, cx), "the keyboard is in the editor");
+    });
     assert_eq!(shell.library_search(), "aboleth", "the search stays");
     shell.expect_unclipped("Show the original");
     shell.capture("library-to-encounter__03-copied__1200x800");
@@ -1288,7 +1301,24 @@ fn library_to_encounter_copy() {
             && copy_text[block..].contains("> AC 17"),
         "the note sits at the printed block, below the table it names"
     );
-    let before = shell.read_app(|app| app.encounters.roster_names().map_or(0, |names| names.len()));
+    let roster = |shell: &mut Shell| {
+        shell.read_app(|app| app.encounters.roster_names().map_or(0, |names| names.len()))
+    };
+    let before = roster(&mut shell);
+    let moved = copied.with_extension("hold");
+    std::fs::rename(&copied, &moved).unwrap();
+    for missing in [true, false] {
+        if !missing {
+            std::fs::write(&copied, format!("{copy_text}\nOutside words.")).unwrap();
+        }
+        reader_action(&mut shell, "Add to Deep Ford");
+        shell.expect_words(
+            "Could not add “Aboleth”. Check Creatures/Aboleth.md and try again, or reload the Library.",
+        );
+        assert_eq!(roster(&mut shell), before, "missing: {missing}");
+    }
+    std::fs::remove_file(&copied).unwrap();
+    std::fs::rename(&moved, &copied).unwrap();
     reader_action(&mut shell, "Add to Deep Ford");
     assert_eq!(shell.page(), Page::Library);
     shell.expect_words("Added “Aboleth” from Creatures/Aboleth.md to “Deep Ford”.");
@@ -1523,7 +1553,19 @@ fn a_new_entry_starts_from_its_section() {
     let file = shell.campaign().path.join("Items/Grey cloak.md");
     let made = read(&file);
 
+    // A note that Splat does not list holds its path too.
+    let plain = file.with_file_name("Grey hood.md");
+    let words = "# Grey hood\n\nFor the ferryman.\n";
+    std::fs::write(&plain, words).unwrap();
+    reload(&mut shell);
     shell.click("id:library-new");
+    shell.type_text("Grey hood");
+    shell.expect_contains("Items/Grey hood.md is already there.");
+    shell.expect_no_target("Open it", "the Library has no entry for it");
+    shell.press("enter ctrl-s");
+    assert!(shell.read_app(|app| app.library.form == crate::library::Form::Entry));
+    assert_eq!(read(&plain), words);
+    shell.press("ctrl-a");
     shell.type_text("Grey cloak");
     shell.expect_contains("Items/Grey cloak.md is already there.");
     shell.expect_unclipped("Open it");
@@ -2917,6 +2959,41 @@ fn share_to_package() {
     loaded(&mut shell);
     assert!(!copy.exists());
     assert_eq!(read(&path), before);
+
+    // A copy that takes another entry along still knows its own file, and its original.
+    let original = shell.campaign().path.join("Watch Orders.md");
+    let open_file = |shell: &mut Shell| shell.read_app(|app| app.library.open_file());
+    for replaced in [false, true] {
+        scope(&mut shell, "Made for this campaign");
+        search(&mut shell, "Watch Orders");
+        open_row(&mut shell, "Watch Orders · ");
+        // A search that stays would open the original by itself.
+        search(&mut shell, "");
+        assert_eq!(open_file(&mut shell).as_ref(), Some(&original));
+        reader_action(&mut shell, "Copy to…");
+        shell.wait_until("the copy destinations", |root| {
+            root.app.copy_dialog.as_ref().is_some_and(|d| !d.busy())
+        });
+        shell.click_through(&["Destination", "Package · Ashen Marches"]);
+        wait_for_copy_plan(&mut shell);
+        shell.click("Copy 2 entries");
+        wait_for_copy(&mut shell);
+        let copy = package.join("Rules/Watch Orders.md");
+        assert_eq!(open_file(&mut shell).as_ref(), Some(&copy));
+        if replaced {
+            let other = crate::library::note_text("Watch Orders", "rule", None);
+            std::fs::write(&original, other).unwrap();
+            reload(&mut shell);
+            shell.click("Show the original");
+            shell.expect_contains("Library cannot find this entry in Watch Orders.md.");
+            assert_eq!(open_file(&mut shell), Some(copy));
+            continue;
+        }
+        shell.click("Undo copy Watch Orders to Ashen Marches/Rules");
+        loaded(&mut shell);
+        assert!(!copy.exists() && !package.join("Rules/Captain Varra.md").exists());
+        assert_eq!(open_file(&mut shell).as_ref(), Some(&original));
+    }
 }
 
 fn requires(text: &str, entries: &[crate::content_workspace::EntryRef]) -> String {
@@ -3048,15 +3125,9 @@ fn book_to_package() {
                 dialog.name.clone(),
                 dialog.folder.clone(),
                 dialog.destination.unwrap().0,
-                dialog.copied.is_some(),
             )
         }),
-        (
-            "Watch Aboleth".to_owned(),
-            "Creatures".to_owned(),
-            false,
-            false
-        ),
+        ("Watch Aboleth".to_owned(), "Creatures".to_owned(), false),
         "Escape, reopen and Undo clear keep the source’s fields without submitting"
     );
     shell.capture("book-to-package__01-book-copy-to-package__1200x800");

@@ -43,6 +43,7 @@ use uuid::Uuid;
 pub const EDITOR_MAX_WIDTH: f32 = 720.0;
 use design::CHANGED_ON_DISK as CHANGED_FILE_FIRST;
 const COPY_KEPT: &str = "copy draft";
+const WIDENED: &str = "The list now has everything on this computer";
 const UNDO_WAITS: &str = "Save or discard this draft to undo.";
 
 /// What an act of the Library can reach.
@@ -154,6 +155,8 @@ pub struct Library {
 
     pub form: Form,
     pub new_entry: NewEntry,
+    /// The path that the form will write, and whether a file is there.
+    new_file: Option<(PathBuf, bool)>,
     pub package: Packages,
     pub focus_new_name: bool,
     pub focus_package: Option<PackageFocus>,
@@ -175,6 +178,13 @@ pub enum Focus {
     Body,
     Line(usize),
     ArmorClass,
+}
+
+fn not_there(file: &EntryFile) -> String {
+    format!(
+        "Library cannot find this entry in {}. Reload and try again.",
+        file.path
+    )
 }
 
 fn entry_file(note: &Note) -> Option<EntryFile> {
@@ -232,7 +242,7 @@ impl Library {
         object: String,
         made: Made,
         (words, label): (String, String),
-        original: Option<FileId>,
+        original: Option<EntryFile>,
     ) {
         self.leave(&object);
         self.acts.done(object.clone(), words, label, move |desk: &mut World| {
@@ -257,9 +267,8 @@ impl Library {
             made.undo(campaigns)?;
             made.folders().for_each(|folder| library.wrote(folder));
             let open = library.open_file().map(|file| entry::file_object(&file));
-            if let Some((owner, path)) = original.as_ref().filter(|_| open.as_ref() == Some(&object))
-                && let Some(at) = library.file_at(*owner, path)
-            {
+            let original = original.as_ref().filter(|_| open.as_ref() == Some(&object));
+            if let Some(at) = original.and_then(|original| library.entry_at(original)) {
                 library.open_beside_search(at);
             }
             Ok(())
@@ -269,8 +278,7 @@ impl Library {
     /// Keep the result of a copy. The copy goes to the editor, with the original one press away. The
     /// editor stays as it is for a copy in another campaign and beside an unsaved draft.
     pub fn copy_made(&mut self, copied: Copied) {
-        let object = copied.made.file();
-        let object = object.map_or_else(|| copied.name.clone(), entry::file_object);
+        let object = entry::file_object(&copied.path);
         let label = format!("Undo copy {} to {}", copied.name, copied.place);
         let original = copied.original.clone();
         self.made(object, copied.made, (copied.words, label), original);
@@ -280,9 +288,9 @@ impl Library {
         self.acts
             .offer("Show the original", move |desk: &mut World| {
                 let (library, _) = desk.library();
-                match library.file_at(original.0, &original.1) {
+                match library.entry_at(&original) {
                     Some(at) => library.open_beside_search(at),
-                    None => library.acts.refuse("Library cannot find the original."),
+                    None => library.acts.refuse(not_there(&original)),
                 }
             });
         self.edit_copy(copied.id);
@@ -377,6 +385,7 @@ impl Library {
         if self.pending.is_none() && !self.stale && !changed {
             self.open_wanted(campaigns.active_id());
         }
+        self.look_at_new_file(campaigns);
         self.acts
             .open(format!("{:?} {:?}", self.form, self.open_file()));
         self.find_rows();
@@ -388,6 +397,7 @@ impl Library {
         self.found = None;
         self.repairs = None;
         self.link_choices = None;
+        self.new_file = None;
         // A large catalogue takes a while to free.
         if old.is_some() {
             std::thread::spawn(move || drop(old));
@@ -442,6 +452,17 @@ impl Library {
 
     fn file_at(&self, owner: OwnerKey, path: &str) -> Option<usize> {
         self.loaded.as_ref()?.file(owner, path)
+    }
+
+    /// The entry of `file`, while the file is there and has the same id.
+    fn entry_at(&self, file: &EntryFile) -> Option<usize> {
+        let owner = match file.folder {
+            crate::lookup::Folder::Builtin => OwnerKey::Builtin,
+            crate::lookup::Folder::Package(id) => OwnerKey::Package(id),
+            crate::lookup::Folder::Campaign => OwnerKey::Campaign(self.campaign?),
+        };
+        let at = self.file_at(owner, &file.path)?;
+        (self.note(at)?.entry.as_ref()?.id == file.id).then_some(at)
     }
 
     pub fn selected(&self) -> Option<usize> {
@@ -579,17 +600,21 @@ impl Library {
             return;
         };
         let note = &loaded.notes[at];
-        if !note.is_manifest() && !loaded.in_scope(at, self.view.scope) {
-            let words = format!(
-                "The list now has everything on this computer, to show {}.",
-                note.name()
-            );
-            self.view.scope = Scope::All;
-            self.acts.say("scope", words);
-        }
+        let name = note.name().to_owned();
+        let widens = !note.is_manifest() && !loaded.in_scope(at, self.view.scope);
         self.view.search.clear();
         self.form = Form::Closed;
         self.show(at, OpenedBy::Link);
+        if widens {
+            self.view.scope = Scope::All;
+            // The result of the entry has its name, and must stay in view with its Undo.
+            let file = self.open_file().map(|file| entry::file_object(&file));
+            let words = format!("{WIDENED}.");
+            if !file.is_some_and(|file| self.acts.add_words(&file, &words)) {
+                self.acts
+                    .say("scope", format!("{WIDENED}, to show {name}."));
+            }
+        }
         self.follow_section(at);
         self.reveal = Some(Reveal::Row);
     }
@@ -683,18 +708,8 @@ impl Library {
                 campaign: asked, ..
             }) if dirty || asked != campaign => {}
             Some(Wanted::Read { file, find, .. }) => {
-                let owner = match file.folder {
-                    crate::lookup::Folder::Builtin => Some(OwnerKey::Builtin),
-                    crate::lookup::Folder::Package(id) => Some(OwnerKey::Package(id)),
-                    crate::lookup::Folder::Campaign => campaign.map(OwnerKey::Campaign),
-                };
-                let id = |at: &usize| loaded.notes[*at].entry.as_ref().map(|entry| entry.id);
-                let at = owner.and_then(|owner| loaded.file(owner, &file.path));
-                let Some(at) = at.filter(|at| id(at) == Some(file.id)) else {
-                    return self.acts.refuse(format!(
-                        "Library cannot find this entry in {}. Reload and try again.",
-                        file.path
-                    ));
+                let Some(at) = self.entry_at(&file) else {
+                    return self.acts.refuse(not_there(&file));
                 };
                 let note = &loaded.notes[at];
                 let same = |body: &SharedText| {

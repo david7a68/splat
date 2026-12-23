@@ -1252,10 +1252,30 @@ fn dialogs() {
     assert_eq!(destination(&mut shell).unwrap(), first);
     shell.press("escape");
     assert!(destination(&mut shell).is_none());
-    open_copy(&mut shell);
+    // A button that waits is drawn without its border.
     let places =
-        |shell: &mut Shell| ["Cancel", "Copy"].map(|name| shell.expect_unclipped(name).left());
+        |shell: &mut Shell| ["Cancel", "Copy"].map(|name| shell.expect_unclipped(name).center());
+    shell.click("Copy to…");
+    let checking = places(&mut shell);
+    shell.click("Clear changes");
+    shell.press("escape");
+    open_copy(&mut shell);
+    let drafts = |shell: &mut Shell| {
+        shell.update(|root, _, _| {
+            let names = root.unsaved_work().into_iter().map(|work| work.name);
+            names
+                .filter(|name| name.starts_with("Copy"))
+                .collect::<Vec<_>>()
+        })
+    };
     let unchanged = places(&mut shell);
+    assert_eq!(checking, unchanged, "the check of the entry moves nothing");
+    let none = Vec::<String>::new();
+    assert_eq!(
+        drafts(&mut shell),
+        none,
+        "a dialog with no change is no draft"
+    );
     shell.click("Copy name");
     shell.press("ctrl-f ctrl-a");
     shell.type_text("Watch Aboleth");
@@ -1263,9 +1283,22 @@ fn dialogs() {
         let dialog = root.app.copy_dialog.as_ref().unwrap();
         dialog.name == "Watch Aboleth" && dialog.plan().is_some()
     });
+    assert_eq!(drafts(&mut shell), ["Copy · Watch Aboleth"]);
     let clear = shell.expect_unclipped("Clear changes");
-    assert!(places(&mut shell) == unchanged && clear.right() < unchanged[0]);
+    assert_eq!(places(&mut shell), unchanged, "a name without the warning");
+    shell.press("ctrl-a backspace");
+    shell.expect_unclipped("Try again");
+    assert_eq!(places(&mut shell), unchanged, "a refused name");
+    shell.type_text("Watch Aboleth");
+    assert!(clear.right() < unchanged[0].x);
     shell.capture("dialogs__03-copy-renamed__1200x800");
+    shell.click("Clear changes");
+    let undo = shell.expect_unclipped("Undo clear");
+    assert_eq!(undo.left(), clear.left());
+    assert_eq!(places(&mut shell), unchanged, "a cleared form");
+    shell.press("enter");
+    shell.expect_unclipped("Clear changes");
+    shell.click("Copy name");
     let before = shell.read_app(|app| app.library.total());
     shell.press("enter");
     super::pages::library::tests::loaded(&mut shell);

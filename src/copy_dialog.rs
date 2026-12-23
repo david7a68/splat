@@ -5,7 +5,8 @@ use crate::{
         CampaignDocument, Catalogue, CopyPlan, CopySource, EntryUse, Made, WholePackages,
         check_destination, note_id,
     },
-    library::{FileId, OwnerKey, copy_folder},
+    library::{OwnerKey, copy_folder},
+    lookup::EntryFile,
     state_context::StateContext,
 };
 use splat::content::Entry;
@@ -235,11 +236,13 @@ pub struct Copied {
     /// The campaign or the package, with the folder.
     pub place: String,
     pub words: String,
+    /// The file of the copy. `made` also has the entries that it takes along.
+    pub path: PathBuf,
     pub made: Made,
     /// The changed folder.
     pub root: PathBuf,
     /// The source, unless the copy is in another campaign.
-    pub original: Option<FileId>,
+    pub original: Option<EntryFile>,
 }
 
 pub struct CopyDialog {
@@ -253,8 +256,6 @@ pub struct CopyDialog {
     pub review_files: bool,
     contents: Loading<Contents>,
     plan: Option<Result<CopyPlan, String>>,
-    /// The dialog closes with it (`Splat::follow_copy_dialog`).
-    pub copied: Option<Copied>,
 }
 
 impl CopyDialog {
@@ -274,7 +275,6 @@ impl CopyDialog {
             focus_name: true,
             review_files: false,
             plan: None,
-            copied: None,
             source,
         }
     }
@@ -396,14 +396,15 @@ impl CopyDialog {
             .blocked(to.owner(), !self.not_used, campaigns)
     }
 
-    pub fn create(&mut self, campaigns: &Campaigns) {
+    /// Write the planned copy. The dialog has the reason when it cannot.
+    pub fn create(&mut self, campaigns: &Campaigns) -> Option<Copied> {
         let destinations = destinations(campaigns);
         let to = self.selected(&destinations);
         if to.is_some_and(|to| self.choice_block(to, campaigns).is_some()) {
-            return;
+            return None;
         }
         let (Some(Ok(plan)), Loading::Ready(contents)) = (&self.plan, &self.contents) else {
-            return;
+            return None;
         };
         let written = to
             .ok_or_else(|| "Destination is no longer registered.".to_owned())
@@ -422,7 +423,7 @@ impl CopyDialog {
             Ok(written) => written,
             Err(error) => {
                 self.plan = Some(Err(error));
-                return;
+                return None;
             }
         };
         let mut made = Made::new(act, &plan.root, campaigns);
@@ -455,18 +456,19 @@ impl CopyDialog {
             }
             EntryUse::Elsewhere => {}
         }
-        self.copied = Some(Copied {
+        Some(Copied {
             id: entry.id,
             name: entry.name.clone(),
             place,
             words,
+            path: plan.root.join(&plan.relative),
             made,
             root: plan.root.clone(),
             original,
-        });
+        })
     }
 
-    fn source_file(&self, campaigns: &Campaigns) -> Option<FileId> {
+    fn source_file(&self, campaigns: &Campaigns) -> Option<EntryFile> {
         let owner = match (&self.source.campaign, &self.source.root) {
             (Some(campaign), _) => OwnerKey::Campaign(campaign.id),
             (None, None) => OwnerKey::Builtin,
@@ -475,7 +477,12 @@ impl CopyDialog {
                 OwnerKey::Package(package.id)
             }
         };
-        Some((owner, self.source.entry.path.clone()))
+        Some(EntryFile {
+            folder: (&owner).into(),
+            path: self.source.entry.path.clone(),
+            id: self.source.entry.id,
+            heading: None,
+        })
     }
 
     pub fn same_name_warning(&self) -> Option<String> {

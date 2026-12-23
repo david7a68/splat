@@ -420,6 +420,17 @@ impl Library {
         };
     }
 
+    /// Why nothing can add the open entry: its file is not as the Library read it.
+    pub fn add_refused(&self) -> Option<String> {
+        let note = self.open_note()?;
+        let now = read_disk(note.owner.root()?, &note.path);
+        let same = now.is_ok_and(|text| text.as_deref() == Some(note.text.as_str()));
+        (!same).then(|| {
+            let (name, path) = (note.name(), &note.path);
+            format!("Could not add “{name}”. Check {path} and try again, or reload the Library.")
+        })
+    }
+
     pub fn disk_words(&self) -> Option<String> {
         let note = self.open_note()?;
         Some(match self.disk.as_ref()? {
