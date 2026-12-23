@@ -683,11 +683,18 @@ impl Splat {
         }
     }
 
-    /// Reads the settings and every file again, as **Reload from disk** in Settings asks.
-    fn reload_from_disk(&mut self) {
-        self.campaigns.reload_from_disk();
+    /// Reads every file again, as **Reload from disk** in Settings asks. Drafts stay. The list of
+    /// campaigns can change the open one, so it waits while something holds that campaign.
+    fn reload_from_disk(&mut self) -> Result<(), String> {
+        let list = match self.blocked_switch() {
+            Some(why) => Err(format!(
+                "Splat read the files of the open campaign, but not the list of campaigns. {why}"
+            )),
+            None => self.campaigns.reload_from_disk(),
+        };
         self.check_files();
         self.read_files_again();
+        list
     }
 
     fn read_files_again(&mut self) {

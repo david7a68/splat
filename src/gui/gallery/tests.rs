@@ -16,11 +16,25 @@ fn gallery_layouts() {
             let part = shell.expect_unclipped(part);
             assert!(header.top() <= part.top() && part.bottom() <= header.bottom());
         }
-        let row = shell.has_target("Quiet act");
-        if !row {
-            shell.click("id:page-more-button-Kit gallery");
-            shell.click("Quiet act");
+        // Each act of the header answers, from the row or from `⋯`.
+        let more = "id:page-more-button-Kit gallery";
+        for (act, way) in [
+            ("Quiet act", more),
+            ("Rare act", more),
+            ("By name", "id:g-sort-button"),
+            ("Ready", "id:g-state-trigger"),
+            ("Files to fix", "2 files need fixing"),
+        ] {
+            if act == "Files to fix" || !shell.has_target(act) {
+                shell.click(way);
+            }
+            if act != "Files to fix" {
+                shell.click(act);
+            }
+            shell.expect_words(&format!("Last action · {act}"));
         }
+        shell.press("ctrl-n");
+        shell.click("id:g-keep-editing");
         shell.expect_unclipped("id:g-picker-rematch");
         shell.click("List and editor");
         shell.capture_layout("gallery-editor");

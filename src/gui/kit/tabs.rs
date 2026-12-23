@@ -21,6 +21,7 @@ pub struct Segmented {
     chosen: usize,
     small: bool,
     on_select: Option<OnSelect>,
+    focus: Option<Vec<FocusHandle>>,
 }
 
 #[derive(Clone)]
@@ -115,6 +116,7 @@ impl Segmented {
             chosen,
             small: false,
             on_select: None,
+            focus: None,
         }
     }
 
@@ -122,6 +124,26 @@ impl Segmented {
 
     pub fn in_menu(self, window: &Window, cx: &mut App) {
         self.register(Vec::new(), window, cx);
+    }
+
+    fn id_for(&self, key: &SharedString) -> ElementId {
+        ElementId::from((self.id.clone(), key.clone()))
+    }
+
+    fn handles(&self, window: &mut Window, cx: &mut App) -> Vec<FocusHandle> {
+        let options = self.options.iter().enumerate();
+        let handles = options.map(|(at, (key, _))| {
+            let tab = at == self.chosen || (at == 0 && self.chosen >= self.options.len());
+            super::focus::own_handle(&self.id_for(key), window, cx).tab_stop(tab)
+        });
+        handles.collect()
+    }
+
+    /// For a caller that draws the row or its list: the keyboard stays on the chosen tab when one
+    /// takes the place of the other.
+    pub(super) fn keeps_focus(mut self, window: &mut Window, cx: &mut App) -> Self {
+        self.focus = Some(self.handles(window, cx));
+        self
     }
 
     fn list_button(&self) -> super::Button {
@@ -136,8 +158,16 @@ impl Segmented {
     }
 
     /// One button in place of the row. It shows the chosen tab, and its menu has them all.
-    pub(super) fn into_list(self, window: &Window, cx: &mut App) -> super::MenuButton {
-        let list = super::MenuButton::new((self.id.clone(), "list"), self.list_button());
+    pub(super) fn into_list(self, window: &mut Window, cx: &mut App) -> super::MenuButton {
+        let focus = self.focus.clone().unwrap_or_default();
+        let mut button = self.list_button();
+        button.press.keyboard = focus.get(self.chosen).cloned();
+        if let Some(chosen) = &button.press.keyboard
+            && focus.iter().any(|tab| tab.is_focused(window))
+        {
+            window.focus(chosen, cx);
+        }
+        let list = super::MenuButton::new((self.id.clone(), "list"), button);
         let tabs = self.options.iter().enumerate().map(|(at, (key, words))| {
             let select = self.on_select.clone().filter(|_| at != self.chosen);
             super::MenuItem::keyed(key.clone(), words.clone())
@@ -149,7 +179,7 @@ impl Segmented {
                 })
         });
         let list = tabs.fold(list, super::MenuButton::item);
-        self.in_menu(window, cx);
+        self.register(focus, window, cx);
         list
     }
 
@@ -227,16 +257,8 @@ pub(crate) fn segment(
 
 impl RenderOnce for Segmented {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let id_for = |key: &SharedString| ElementId::from((self.id.clone(), key.clone()));
-        let focus: Vec<_> = self
-            .options
-            .iter()
-            .enumerate()
-            .map(|(at, (key, _))| {
-                let tab = at == self.chosen || (at == 0 && self.chosen >= self.options.len());
-                super::focus::own_handle(&id_for(key), window, cx).tab_stop(tab)
-            })
-            .collect();
+        let given = self.focus.clone();
+        let focus = given.unwrap_or_else(|| self.handles(window, cx));
         // A tab that goes gives the keyboard to the chosen one.
         let last = ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "last".into());
         let last = window.use_keyed_state(last, cx, |_, _| Vec::new());
@@ -261,7 +283,7 @@ impl RenderOnce for Segmented {
             .enumerate()
             .map(|(index, (key, words))| {
                 let chosen = index == self.chosen;
-                let id = id_for(key);
+                let id = self.id_for(key);
                 let segment = segment(id.clone(), words, chosen, self.faces());
                 let ring = super::focus::Ring::Border;
                 let mut segment = super::focus::tab_stop(segment, &focus[index], ring, window, cx);

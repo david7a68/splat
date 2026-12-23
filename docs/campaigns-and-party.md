@@ -22,9 +22,10 @@
 - **Change a link.** Open **Campaign → Link and folder**. In **D&D Beyond
   campaign link**, choose another campaign or select **Not linked**.
 
-Splat reads the campaign manifest on startup and when you come back to its
-window. If a sync changes files while Splat is in front, choose
-**Settings → Campaigns and account → Reload from disk**.
+Splat reads the notes, packages and rules of the open campaign again when you
+come back to its window. Choose **Settings → Campaigns and account → Reload
+from disk** if a sync changes files while Splat is in front, or if you gave a
+campaign another name in its **Campaign.md**. Your unsaved work stays.
 Opening an existing campaign folder keeps its identity, settings and notes.
 If you copied a campaign folder, use **Add as a new campaign** to give it
 its own identity. The result offers **Undo add campaign**.

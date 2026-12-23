@@ -284,7 +284,9 @@ fn the_rail_and_the_tabs_change_the_page() {
     shell.hint_at(timeline, hint);
     assert!(shell.shows_text(hint), "the whole hint");
     let tab = |shell: &mut Shell| shell.read_app(|app| app.settings_tab);
-    shell.click_through(&["Settings", "Scrolling speed", "8×"]);
+    shell.click("Settings");
+    shell.expect_words("Sample row 1");
+    shell.click_through(&["Scrolling speed", "8×"]);
     let eight = crate::touchpad::TouchpadSpeed::Eight;
     assert!(shell.read_app(|app| app.touchpad_speed) == eight);
     // The speed is a choice in the page, not a row of tabs.
@@ -539,16 +541,17 @@ fn the_global_keys_open_and_close_panels() {
     assert_eq!(name.as_deref(), Some("Ambush"));
 
     // On a page with a main act in its header, the key presses that act. Both say so.
-    let help = |shell: &mut Shell, act: &str| {
+    let help = |shell: &mut Shell, act: Option<&str>| {
         shell.press("f1");
-        shell.expect_words(act);
+        assert_eq!(shell.shows_text("Ctrl+N"), act.is_some());
+        act.inspect(|act| shell.expect_words(act));
         shell.press("escape");
     };
     shell.click("Campaign");
     shell.expect_campaign_content();
     let add = shell.expect_unclipped("Add package…").center();
     shell.hint_at(add, "Manage packages in the Library (Ctrl+N)");
-    help(&mut shell, "Add package…");
+    help(&mut shell, Some("Add package…"));
     let press = |shell: &mut Shell, by_key: bool, act: &str| match by_key {
         true => shell.press("ctrl-n"),
         false => shell.click(act),
@@ -559,7 +562,7 @@ fn the_global_keys_open_and_close_panels() {
         assert_eq!(shell.page(), Page::Library);
         assert!(form(&mut shell) == crate::library::Form::Packages);
         shell.click("Settings");
-        help(&mut shell, "Add another campaign");
+        help(&mut shell, Some("Add another campaign"));
         press(&mut shell, by_key, "Add another campaign");
         let words = if by_key { "Salt" } else { "Road" };
         shell.type_text(words);
@@ -569,26 +572,32 @@ fn the_global_keys_open_and_close_panels() {
             "the keyboard is in the form: {name:?}"
         );
     }
-    shell.click("Recording and processing");
+    shell.click_through(&["Cancel", "Recording and processing"]);
+    help(&mut shell, None);
     shell.press("ctrl-n");
-    assert!(shell.read_app(|app| app.settings_tab) == SettingsTab::Recording);
+    assert!(shell.read_app(|app| {
+        app.settings_tab == SettingsTab::Recording && !app.campaigns.form_open
+    }));
 }
 
 /// One line, at one place and of one height, on each page and beside a side panel.
 #[test]
 fn the_pages_share_one_header() {
+    let place = Cell::new(None);
+    let header = |shell: &mut Shell, page: &str| {
+        let header = shell.expect_unclipped("Page header");
+        let here = (header.top(), header.bottom());
+        assert_eq!(place.replace(Some(here)).unwrap_or(here), here, "{page}");
+    };
     let shown = super::harness::layouts("gpui-header", Seed::Campaign, |shell| {
         shell.expect_index();
-        let mut place = None;
-        [false, true].map(|lookup| {
+        let shown = [false, true].map(|lookup| {
             if lookup {
                 shell.press("ctrl-k");
             }
             for page in [Page::Timeline, Page::Settings, Page::Campaign] {
                 shell.show_page(page);
-                let row = shell.expect_unclipped("Page header");
-                let here = (row.top(), row.size.height);
-                assert_eq!(*place.get_or_insert(here), here, "{page:?}");
+                header(shell, page.name());
                 if lookup {
                     let slug = page.name().to_lowercase();
                     shell.capture_layout(&format!("gpui-header-{slug}"));
@@ -602,8 +611,9 @@ fn the_pages_share_one_header() {
             if !quiet {
                 assert!(shell.expect_unclipped(menu).left() >= add.right());
                 shell.click(menu);
-                shell.expect_unclipped("Open campaign entries");
-                shell.press("escape");
+                shell.click("Open campaign entries");
+                assert_eq!(shell.page(), Page::Library);
+                shell.click("Campaign");
             }
             // The views change from the row and from the drop-down.
             let list = "id:campaign-tabs-list-button";
@@ -621,8 +631,22 @@ fn the_pages_share_one_header() {
                 });
                 assert!(shell.read_app(|app| app.campaign_tab()) == tab);
             }
+            // Ctrl+Tab from a field: the keyboard goes to the chosen tab, and back.
+            shell.click_through(&["Settings", "Add another campaign"]);
+            for tab in [SettingsTab::Recording, SettingsTab::Account] {
+                shell.press("ctrl-tab");
+                assert!(shell.read_app(|app| app.settings_tab) == tab);
+                let on_page =
+                    shell.read_root_window(|root, window, _| root.focus.is_focused(window));
+                assert!(!on_page, "a tab has the keyboard");
+            }
             (quiet, row)
-        })
+        });
+        shell.click_through(&["id:active-campaign", "Close campaign"]);
+        shell.show_page(Page::World);
+        shell.expect_unclipped("Open a campaign");
+        header(shell, "no campaign");
+        shown
     });
     let all = [(true, true); 2];
     assert_eq!(shown.minimum[1], (false, false), "Lookup leaves 454 px");

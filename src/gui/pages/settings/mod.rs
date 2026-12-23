@@ -15,8 +15,8 @@ pub struct State {
     account_question: Option<account::Question>,
 
     pub(crate) cookie_help_open: bool,
-    /// The DM pressed Reload from disk, and the page still shows.
-    reloaded: bool,
+    /// What Reload from disk answered, while the page shows.
+    reloaded: Option<Result<(), String>>,
 
     pub(crate) import_open: Option<bool>,
     pub(crate) scroll: gpui::ScrollHandle,
@@ -57,7 +57,9 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
         root.pages.settings.recording.shown = false;
         root.app.processing.clear_focus();
     }
-    root.pages.settings.reloaded &= tab == Some(crate::SettingsTab::Account);
+    if tab != Some(crate::SettingsTab::Account) {
+        root.pages.settings.reloaded = None;
+    }
     root.app.campaigns.poll_folder();
     archives::poll(root, kit::menu::any_open(window, cx));
 }
@@ -208,21 +210,21 @@ fn this_computer(root: &SplatRoot, cx: &Context<SplatRoot>) -> Div {
     let reload = kit::Button::secondary("settings-reload", "Reload from disk")
         .density(Density::Read)
         .icon(crate::gui::icons::REFRESH)
-        .blocked(root.app.blocked_switch())
         .on_click(kit::clicked(cx, |root| {
-            if root.can_leave_campaign() {
-                root.app.reload_from_disk();
-                root.pages.settings.reloaded = root.app.campaigns.writable;
-                archives::rescan(root);
-            }
+            // The drafts on the pages go to their file first: they can hold the campaign.
+            root.can_leave_campaign();
+            root.pages.settings.reloaded = Some(root.app.reload_from_disk());
+            archives::rescan(root);
         }));
-    let help = if !root.pages.settings.reloaded {
-        "Splat reads changed files again when you come back to its window. \
-         Use this if a change does not show."
-    } else if root.app.lookup.busy() {
-        "Reading the files…"
-    } else {
-        "Splat read the files again."
+    let index = &root.app.lookup;
+    let help = match (&root.pages.settings.reloaded, &index.error) {
+        (None, _) => {
+            "Splat reads changed files again when you come back to its window. \
+             Use this if a change does not show."
+        }
+        (Some(_), _) if index.updating_index() => "Reading the files…",
+        (Some(Err(why)), _) | (Some(Ok(())), Some(why)) => why,
+        (Some(Ok(())), None) => "Splat read the files again.",
     };
     kit::v_flex()
         .pl(S)
@@ -232,7 +234,7 @@ fn this_computer(root: &SplatRoot, cx: &Context<SplatRoot>) -> Div {
         .child(root.touchpad_control(cx))
         .child(kit::gap(S))
         .child(kit::button::line([reload]))
-        .child(kit::help(help))
+        .child(kit::help(help.to_owned()))
 }
 
 fn about(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {

@@ -734,13 +734,13 @@ rule keep their place when the DM changes the page or opens a side panel.
 - **Left:** the page's name, its views as tabs, a count in a few plain words, and a state that opens what
   it names. **Right:** at most two quiet acts, the main act, then `⋯` with the rare acts.
 - When the room ends, the header gives up one part at a time: the last quiet act first (it goes into
-  `⋯`), then the count, the row of tabs (it becomes a drop-down), and the words of the state (its icon
+  `⋯`), then the count, the row of tabs (it becomes a drop-down, and Ctrl+Tab works as before), and the words of the state (its icon
   stays, and the hint has the words). The title is cut last. The main act always shows.
 - The main act is what the DM comes to the page to make. A page without one has no framed button.
 - A count of nothing says nothing: hand in `None`.
 - No header has a reload action. Splat reads changed files again when the DM comes back to its window.
   **Reload from disk** stands once, in Settings under **This computer**, for files that a sync changes
-  while Splat stays in front. A page that could not read its files offers `Try again` beside the fault.
+  while Splat stays in front, and for a campaign that got another name in its file. A page that could not read its files offers `Try again` beside the fault.
 - Never repeat the campaign name.
 
 ### Inline creation
@@ -3803,9 +3803,10 @@ apply](#how-settings-apply) for saving.
 ### This computer
 
 The group stands under the account, above About Splat. **Scrolling speed** of a touchpad applies at once and
-is kept on this computer. Rows below it let the DM try the speed. `Reload from disk` reads the settings,
-the open campaign and the packages again, and the line under it says so. While a draft or a write holds the
-campaigns, it is blocked with the reason.
+is kept on this computer. Rows below it let the DM try the speed. `Reload from disk` reads the list of
+campaigns, the open campaign and the packages again. It is never blocked and drafts stay. The line under it
+gives the result: read, or the first fault. While something holds the open campaign, Splat does not read the
+list of campaigns, and the line gives the reason.
 
 ## Icons
 

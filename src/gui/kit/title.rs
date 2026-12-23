@@ -2,8 +2,8 @@
 //! the rule under it at one place.
 use crate::design;
 use crate::gui::kit::{
-    self, Button, MenuButton, MenuItem, Segmented, flex_row, status::StatusLink, v_flex,
-    wrapping_row,
+    self, Button, MenuButton, MenuItem, Segmented, flex_row, message::MessageAction,
+    status::StatusLink, v_flex, wrapping_row,
 };
 use crate::gui::theme::{Density, L, LINE_GAP, M, S, Type, XS, colors};
 use gpui::{
@@ -166,7 +166,7 @@ impl Header {
 
     /// An act beside the main one. A header has two at most; a button goes into the `⋯` menu when
     /// the room ends, and a button with a layer stays.
-    pub fn quiet(mut self, act: impl Into<Part>) -> Self {
+    pub fn quiet(mut self, act: impl Into<Part> + MessageAction) -> Self {
         self.quiet
             .push(act.into().map_button(|button| button.framed(false)));
         debug_assert!(self.quiet.len() <= 2, "a header has two quiet acts");
@@ -174,7 +174,7 @@ impl Header {
     }
 
     /// The act that the DM came to do. Ctrl+N presses it, unless the page gave the key away.
-    pub fn main(mut self, act: impl Into<Part>) -> Self {
+    pub fn main(mut self, act: impl Into<Part> + MessageAction) -> Self {
         self.main = Some(act.into().map_button(|button| button.framed(true)));
         self
     }
@@ -188,6 +188,7 @@ impl Header {
     /// Call it while the page is built: it names the act of Ctrl+N. `room` is the page's width.
     pub fn draw(mut self, room: Pixels, window: &mut Window, cx: &mut App) -> Div {
         self.main = self.main.map(|main| main.new_key(window, cx));
+        self.tabs = self.tabs.map(|row| row.keeps_focus(window, cx));
         let shown = self.fit(room, window);
         let (title, _) = self.title.unwrap_or_else(|| {
             let words = kit::text(Type::Title, colors().text, self.name.clone());
@@ -257,7 +258,7 @@ impl Header {
             .child(left)
             .child(right)
             .child(kit::layer::room_end());
-        ruled(kit::target(row, "Page header"))
+        kit::target(ruled(row), "Page header")
     }
 
     /// The most that `room` can show in one line. Below that, the title is cut.

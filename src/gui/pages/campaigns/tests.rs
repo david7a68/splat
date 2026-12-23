@@ -109,7 +109,8 @@ fn link_and_folder() {
         (Some(other), "Leave this draft".to_owned())
     );
     std::fs::write(moved.join("Campaign.md"), "---\nsplat_id: [\n---\n").unwrap();
-    shell.update_and_notify(|root| root.app.campaigns.reload_from_disk());
+    shell.click("id:settings-reload");
+    assert!(!shell.shows_text("Splat read the files again."));
     shell.click("Campaign");
     let fault = shell.read_app(|app| app.campaigns.manifest_error(first).unwrap().to_owned());
     assert!(shell.shows_text(&fault));
@@ -436,6 +437,24 @@ fn rules_and_runs_discard_and_undo() {
     shell.capture("campaign-rules__02-discarded__1200x800");
     shell.click("Undo discard of Run settings");
     assert_eq!(ties(&mut shell), !saved_ties);
+    // A sync writes Campaign.md under the draft. The command that the refusal names helps.
+    let manifest = shell.campaign().path.join("Campaign.md");
+    let synced = std::fs::read_to_string(&manifest).unwrap() + "\nFrom the laptop.\n";
+    std::fs::write(&manifest, &synced).unwrap();
+    shell.click("Save run settings");
+    shell.expect_contains(crate::design::RELOAD);
+    shell.click_through(&["Settings", "id:settings-reload"]);
+    shell.expect_contains("but not the list of campaigns.");
+    shell.click("Campaign");
+    run_settings_read(&mut shell);
+    assert_eq!(ties(&mut shell), !saved_ties, "the draft stays");
+    shell.click("Save run settings");
+    let saved = std::fs::read_to_string(&manifest).unwrap();
+    assert!(saved.contains("From the laptop.") && saved != synced);
+    shell.click("Break initiative ties in roster order");
+    shell.click("Save run settings");
+    run_settings_read(&mut shell);
+    shell.click("Break initiative ties in roster order");
     shell.click("Link and folder");
     let saved = folder(&mut shell);
     let id = shell.campaign().id;
@@ -527,7 +546,8 @@ fn packages_repair_an_invalid_note() {
     std::fs::write(&file, "---\nsplat_schema: 2\nsplat_id: [\n---\n").unwrap();
     let marches = shell.read_app(|app| app.campaign_content.package_rows()[1].id);
     shell.click(&format!("id:content-use-{marches}"));
-    shell.focus_window_again();
+    // Splat stays in front, as when a sync writes. The choices stay.
+    shell.click_through(&["Settings", "id:settings-reload", "Campaign"]);
     shell.expect_campaign_content();
     assert!(shell.read_app(|app| app.campaign_content.dirty()));
     shell.expect_contains("Notes/Broken.md cannot be read. Line 3 opens a list");
@@ -539,6 +559,12 @@ fn packages_repair_an_invalid_note() {
     let valid = crate::library::note_text("Broken", "rule", None);
     let words = valid.clone();
     shell.update_app(move |app| app.library.edit_draft(&words));
+    // The key of a blocked act moves to its button, which says why.
+    shell.click("Campaign");
+    shell.press("ctrl-n");
+    assert_eq!(shell.page(), Page::Campaign);
+    shell.expect_contains("Save or discard to copy, add an entry");
+    shell.click("Library");
     shell.click("id:library-save");
     crate::gui::pages::library::tests::loaded(&mut shell);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), valid);
@@ -616,8 +642,7 @@ fn packages_review_and_apply() {
         ),
     )
     .unwrap();
-    // Splat stays in front, as when a sync writes: the command in Settings reads the files.
-    shell.click_through(&["Settings", "id:settings-reload", "Campaign"]);
+    shell.focus_window_again();
     shell.expect_campaign_content();
     recheck(&mut shell);
     shell.click_through(&["Link and folder", "1 to review"]);

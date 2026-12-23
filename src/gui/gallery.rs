@@ -249,19 +249,27 @@ pub(super) fn render<V: Host>(root: &mut V, window: &mut Window, cx: &mut Contex
     let header = kit::Header::new("Kit gallery")
         .tabs(tabs)
         .count(Some("Sample data only"))
-        .status(Some(kit::status_link("g-files", status)))
+        .status(Some(
+            kit::status_link("g-files", status).on_click(press(cx, "Files to fix")),
+        ))
         .status(Some(state))
         .quiet(sort)
         .quiet(kit::Button::quiet("g-quiet", "Quiet act").on_click(press(cx, "Quiet act")))
-        .main(dialog)
-        .more(kit::MenuItem::new("Rare act").on_click(press(cx, "Rare act")))
-        .draw(root.room(window, cx), window, cx);
+        .more(kit::MenuItem::new("Rare act").on_click(press(cx, "Rare act")));
+    // The dialog belongs to this view.
+    let header = if page == 0 {
+        header.main(dialog)
+    } else {
+        header
+    };
+    let header = header.draw(root.room(window, cx), window, cx);
     let body = if page == 0 {
         controls(root.gallery(), window, cx)
     } else {
         layouts::editor(root, cx)
     };
     kit::tabs::scope(v_flex().size_full(), "g-pages")
+        .on_action(|_: &super::keys::NewItem, window, cx| kit::new_key::press(window, cx))
         .on_action(cx.listener(|root, _: &super::Save, _, cx| {
             root.gallery_mut().receipt = Some("Save".into());
             cx.notify();
