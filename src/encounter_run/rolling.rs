@@ -1668,9 +1668,10 @@ impl Run {
 
     /// Only the rows that left stop being targets, also of an action that was put aside.
     pub(super) fn drop_targets_that_left(&mut self, here: &BTreeSet<usize>) {
-        // The damage of the action went with an arrival, so another roll would deal it twice.
+        // A share of the damage went with an arrival, so another roll would deal it twice. The
+        // number in Amount goes on with the targets that are left.
         let split = |cast: &Cast| {
-            let mut own = self.numbers.iter().filter(|number| cast.is_of(number.id));
+            let mut own = self.waits().filter(|number| cast.is_of(number.id));
             own.any(|number| self.left_with_its_row(number))
         };
         let stays = |cast: Cast| cast.without_those_that_left(here).filter(|it| !split(it));
@@ -1882,6 +1883,7 @@ mod tests {
             run.set_key_row(2);
             let mut stay = vec![0, 1, 2, 3, 4];
             let mut targets: BTreeSet<_> = also.into_iter().chain([chosen]).collect();
+            let mut first = chosen;
             for (leaves, keyboard) in [(2, 3), (3, 4), (4, 1)] {
                 assert_eq!(run.key_row(), leaves, "{case}");
                 run.remove_row(run.key_row());
@@ -1899,6 +1901,10 @@ mod tests {
                     if targets.is_empty() {
                         targets.extend(run.current());
                     }
+                    if !targets.contains(&first) {
+                        first = *targets.first().unwrap();
+                    }
+                    assert_eq!(run.page.selected, first, "{case}");
                     assert_eq!(BTreeSet::from_iter(run.targets()), targets, "{case}");
                     assert_eq!(run.armed().is_some(), armed, "{case}");
                 }
@@ -2186,6 +2192,23 @@ mod tests {
             [1, 2].map(|row| run.unapplied(row).unwrap()),
             ["4 damage", "2 damage"]
         );
+        // The first target takes nothing and leaves the fight. The roll goes on with the others.
+        let mut run = started();
+        run.play(Command::Join(guard_group("Late", 1), Some(5), Joins::Group));
+        run.saves(breath(), &[(1, 9), (2, 9), (3, 14)], &[1, 2, 3, 5]);
+        run.row_choice(1, RowChoice::Share(Share::Zero));
+        assert_eq!((run.page.selected, run.amount()), (1, "11"));
+        let before = run.hps();
+        run.remove_row(1);
+        assert!(!run.state().has(1) && run.armed().is_some());
+        assert_eq!((run.amount(), run.targets()), ("11", vec![2, 3]));
+        assert_eq!(
+            [2, 3].map(|row| run.badge_of(row)),
+            ["Failed · 11 damage", "Saved · 5 damage (half)"]
+        );
+        run.enter();
+        let lost = [0, 1, 2, 3].map(|row| before[row].unwrap() - run.hps()[row].unwrap());
+        assert_eq!(lost, [0, 0, 8, 2], "3 of each from temporary HP");
     }
 
     #[test]
@@ -2268,6 +2291,14 @@ mod tests {
     #[test]
     fn a_number_is_never_lost_and_never_another_rows() {
         type Act = fn(&mut Run, usize);
+        // Row 2 goes, unless a number waits for it.
+        fn one_goes(run: &mut Run) {
+            let key = Some(run.row(2).key.clone());
+            let numbers: Vec<_> = run.waits().cloned().chain(run.shares_to_leave()).collect();
+            let stays = numbers.iter().any(|number| number.row == key);
+            run.remove_row(2);
+            assert_eq!(run.state().has(2), stays);
+        }
         fn read_again(run: &mut Run) {
             let dir = tempfile::tempdir().unwrap();
             let campaign = stored(run, dir.path());
@@ -2358,13 +2389,13 @@ mod tests {
                 run.redo();
                 run.select(row);
             }),
-            ("another row goes", 1, |run, _| run.remove_row(2)),
+            ("another row goes", 1, |run, _| one_goes(run)),
             ("another row goes and comes back", 1, |run, _| {
-                run.remove_row(2);
+                one_goes(run);
                 run.undo();
             }),
             ("another row goes, apply", 1, |run, _| {
-                run.remove_row(2);
+                one_goes(run);
                 run.enter();
             }),
             ("Setup again", 1, |run, _| {
@@ -2395,7 +2426,7 @@ mod tests {
             }),
             ("Pause and read again", 1, |run, _| read_again(run)),
             ("another row goes, Pause and read again", 1, |run, _| {
-                run.remove_row(2);
+                one_goes(run);
                 read_again(run);
             }),
         ];
