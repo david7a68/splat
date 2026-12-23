@@ -103,6 +103,7 @@ pub struct NoteState {
     pub(super) drop_area: Bounds<Pixels>,
     pub(super) held_drop: Option<super::pointer::HeldDrop>,
     pub(super) picker: super::links::Links,
+    /// The wrong words of this frame. Their lines are hidden while the DM does not write here.
     pub(super) marks: crate::gui::kit::spelling::Marks,
     pub(super) menu: Option<super::spelling::Popup>,
     pub(super) folded: super::folds::Kept,
@@ -861,7 +862,10 @@ impl Ed<'_, '_> {
             self.resume_name(&given.snapshot.words, place)
         });
         let headings = self.keep_folds(&given.snapshot);
-        self.marks = Default::default();
+        let menu = super::spelling::menu_id(&self.cx.entity());
+        let menu = crate::gui::kit::menu::is_open(&menu, self.window, self.cx);
+        let marked = menu || self.owns_keys(self.window, self.cx);
+        self.marks = crate::gui::kit::spelling::Marks::default().hidden(!marked);
         // The rows keep their heights while the pointer is held, so a drag selects what it points at.
         if !self.selecting() {
             let line = self.model.writing_line();

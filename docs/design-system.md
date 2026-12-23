@@ -3301,11 +3301,14 @@ under the table, in the same quote or item. Each is one Undo step. Strips at the
 cell menu and Ctrl+Alt with an arrow add rows and columns. The menu deletes them. The header row and one column
 always stay. A paste of several lines asks: **Paste as one line** or **Edit table as source**.
 
-**Spelling.** A wavy line in the error colour marks a possible fault, in editors and readers but not in Lookup's
-session text. Only prose is checked. The menu offers corrections and **Add to campaign words**, which has an
-Undo. Names and aliases from World, the party, the campaign and its registered packages count as known words.
-The campaign's own list is a file ([campaign words](obsidian-file-layouts.md#campaign-words)). At start Splat
-takes a dictionary for the computer's languages from the system or its own English ones, else US English.
+**Spelling.** A wavy line in the error colour marks a finished word that can be wrong, in the note that has the
+keyboard. A note, a preview or a tile that the DM only reads has no marks. A word that the DM types gets its
+mark at the next act that is no letter and no deletion. Only prose is checked. The menu offers corrections and
+**Add to campaign words**, which has an Undo. Known words are the names and aliases from World, the party, the
+campaign and its registered packages, with their plurals and possessives, and the usual words of the game (DM,
+NPC, statblock). The campaign's own list is a file ([campaign words](obsidian-file-layouts.md#campaign-words)).
+At start Splat takes a dictionary for the computer's languages from the system or its own English ones, else US
+English.
 
 **Previews on the Session page.** A line that holds only `![[Note]]` or `![[Note#Heading]]` shows that note or
 section in place, read-only, with a link to its source and **Edit link**. Only one level is drawn. A target that

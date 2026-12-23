@@ -495,6 +495,7 @@ pub struct NoteModel {
     revision: Revision,
     last_change: Option<Change>,
     since: Since,
+    typing: bool,
     managed: Option<Managed>,
 }
 
@@ -725,6 +726,11 @@ impl NoteModel {
         })
     }
 
+    /// The last act typed or deleted letters at the caret, and the DM can still be in that word.
+    pub fn typing(&self) -> bool {
+        self.typing
+    }
+
     pub fn style_source(&self) -> (&str, usize) {
         let Some(seat) = self.seat().filter(|_| self.fresh_line().is_none()) else {
             return ("", 0);
@@ -737,11 +743,12 @@ impl NoteModel {
         (&self.source[start..range.end], range.start - start)
     }
 
-    /// Ends what waits for the next key: a style, a broken line, an indent or a second `[`. Each
-    /// change of the words, the selection or the view comes here, and nothing else ends them. Typed
-    /// words take what waits.
+    /// Ends what waits for the next key: a style, a broken line, an indent, a second `[` or the rest
+    /// of a word. Each change of the words, the selection or the view comes here, and nothing else
+    /// ends them. Typed words take what waits.
     pub fn stop_waiting(&mut self) {
         self.style = None;
+        self.typing = false;
         self.since = match self.since {
             Since::LineBreak | Since::Nested | Since::Bracket(_) => Since::Move,
             since @ (Since::Edit | Since::Move | Since::TypingPosition | Since::FreshLine(_)) => {

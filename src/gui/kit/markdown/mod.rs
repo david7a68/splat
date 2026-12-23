@@ -312,8 +312,8 @@ impl Markdown {
         }
     }
 
-    pub(crate) fn spelling(mut self, marks: super::spelling::Marks) -> Self {
-        self.spelling = Some(marks);
+    pub(crate) fn spelling(mut self, marks: Option<super::spelling::Marks>) -> Self {
+        self.spelling = marks;
         self
     }
 
@@ -848,7 +848,6 @@ impl Markdown {
         words.find = self.find.clone();
         words.given = given;
         words.kept_in = Some(kept);
-        words.spelling = self.spelling.is_some().then(Default::default);
         Some(words.when(self.mode == Mode::Tile, Markdown::in_tile))
     }
 

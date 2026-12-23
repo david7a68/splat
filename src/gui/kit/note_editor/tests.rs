@@ -283,6 +283,10 @@ impl Bench {
     fn right(&mut self, words: &str) {
         let at = self.of(words) + 1;
         let at = self.at(at);
+        self.right_at(at);
+    }
+
+    fn right_at(&mut self, at: Point<Pixels>) {
         self.pointer_batch(pointer::click(at, MouseButton::Right, Modifiers::default(), 1).into());
     }
 
@@ -2886,9 +2890,66 @@ fn menus_of_a_link_and_of_selected_words() {
 #[test]
 fn spelling_marks_and_corrections() {
     let mut bench = Bench::over(Shell::new("note-spelling", Seed::Campaign));
-    let words = "Cross the **brdge**. `zzcode` [gate](zzurl) 2d20\n\nFind Zyrrith.\n\n| Watch |\n| --- |\n| brdge |";
+    // The table with a die is only read, so its wrong word has no mark.
+    let words = "Cross the **brdge**. `zzcode` [gate](zzurl) 2d20\n\nFind Zyrrith.\n\n| Watch |\n| --- |\n| brdge |\n\n<!-- splat:rolls key=gift dice=1d6 -->\n\n| d6 | Gift |\n| --- | --- |\n| 1-6 | A pyppe |";
     bench.load(words);
+    assert_eq!(wavy(&mut bench), 0, "the DM only reads");
+    bench.click_word("Cross");
     assert_eq!(wavy(&mut bench), 3, "two words of prose and one cell");
+    // A word that the DM still writes is not wrong yet. It is when the caret leaves it.
+    bench.press("ctrl-home");
+    for (typed, marks) in [("mons", 3), ("ter", 3), (" brigd", 3), (" ", 4)] {
+        bench.type_text(typed);
+        assert_eq!(wavy(&mut bench), marks, "after {typed:?}");
+    }
+    bench.press("left left backspace");
+    assert_eq!(wavy(&mut bench), 3, "also in the middle of a word");
+    bench.press("left ctrl-home");
+    assert_eq!(wavy(&mut bench), 4, "the caret left it");
+    // A space in the middle of the letters ends the word before it, and the one after it is whole.
+    bench.set("Cross the‸brdge");
+    bench.type_text(" ");
+    assert_eq!(wavy(&mut bench), 1, "a space parts the words");
+    // A paste is finished. So is a typed word when the keyboard goes away and comes back.
+    bench.set("Cross ‸");
+    bench.clip(ClipboardItem::new_string("the brdge".into()));
+    bench.press("ctrl-v");
+    assert_eq!(wavy(&mut bench), 1, "a paste is no typing");
+    bench.set("Cross ‸");
+    bench.type_text("brdge");
+    assert_eq!(wavy(&mut bench), 0);
+    bench.press("ctrl-f");
+    bench.press("escape");
+    assert_eq!(wavy(&mut bench), 1, "the keyboard was away");
+    // The first right click offers the correction: of a word just typed, and with no keyboard before.
+    bench.set("Cross ‸");
+    bench.type_text("brdge");
+    bench.right("brdge");
+    bench.click("bridge");
+    bench.expect_words("Cross bridge");
+    bench.load("Cross brdge");
+    bench.click("Next control");
+    bench.right("brdge");
+    bench.click("bridge");
+    bench.expect_words("Cross bridge");
+    bench.load("| Cross |\n| --- |\n| brdge |\n\nGo");
+    bench.click("Next control");
+    let word = bench.text_bounds(|drawn| drawn == "brdge");
+    let word = word.expect("the word is drawn");
+    bench.right_at(point(word.left() + px(12.), word.center().y));
+    bench.click("bridge");
+    bench.expect_words("| Cross |\n| --- |\n| bridge |\n\nGo");
+    bench.load(words);
+    // No mark while the keyboard is in another place, but its menu keeps it.
+    bench.click("Next control");
+    assert_eq!(wavy(&mut bench), 0);
+    bench.click_word("Cross");
+    bench.right("Zyrrith");
+    assert_eq!(wavy(&mut bench), 3, "under the menu");
+    bench.press("escape");
+    bench.click("Next control");
+    assert_eq!(wavy(&mut bench), 0, "the menu closed");
+    bench.click_word("Cross");
     bench.right("Zyrrith");
     bench.click("Add to campaign words");
     assert_eq!(wavy(&mut bench), 2);
@@ -2929,6 +2990,7 @@ fn spelling_marks_and_corrections() {
     // Undo of the added word leaves the corrections; Ctrl+Z leaves the word.
     bench.click("Undo add “Zyrrith”");
     assert!(!file.exists());
+    bench.click_word("Cross");
     assert_eq!(wavy(&mut bench), 1);
     bench.expect_words(&words.replace("brdge", "bridge"));
 }
