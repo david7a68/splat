@@ -3845,14 +3845,14 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 ### Party tile
 
 - One row for each player with the party bar's parts, then the player's conditions in the run's words and colour.
-- The type grows with the tile. The tile takes the largest size (`RunScale`, 26 to 68 px a row) that shows every
-  player with a whole first name, passive Perception and AC. A small tile has tight rows of 26 px.
+- The type grows with the tile (`RunScale`, 26 to 68 px a row). The tile shows every player first, then passive
+  Perception, whole first names and AC. Then it takes the largest type. A small tile has tight rows of 26 px.
 - When the first names fit, the rows are a table: each part starts at one x in every row. In a narrower tile a
   player takes two lines, with the scores beside the name and the HP under it, or three.
 - The form follows the names, the maximum HP and the scores. It never follows the state of one player, so a hit
-  or a condition moves nothing in another row. Conditions show their names and times (`Bless 10 rounds · Prone`).
-  With less room the times go, then this player's last scores, and then the names after the first one
-  (`Bless +2`). Focus and hover name them all.
+  or a condition moves nothing in another row. Conditions show their names and times (`Bless 10 · Prone`).
+  With less room the times go, then this player's last scores, and then the last names (`Bless · Prone +1`).
+  Focus and hover name them all.
 - Enter or a press opens the sheet in Lookup and leaves the keyboard on the row. A player that Lookup cannot
   read opens in Party. The row's menu has **Open in Party**, **Pin…**, the player's rests when the
   sheet can take one, and the party's rests. When no party rest can start, one **Rest party** says why.

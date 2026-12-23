@@ -124,7 +124,7 @@ impl Layout {
             // One line for each player reads best, when it costs no value and no small type.
             let whole = form.stats.len() == most && form.scale.row >= theme::RUN_COMPACT.row;
             let form = (form.whole_names, shown.min(2), form.lines == 1 && whole);
-            (every, form, size as i32, shown)
+            (every, shown > 0, form, size as i32, shown)
         };
         // Of two that are equal, the first one wins.
         let best = forms.into_iter().rev().max_by_key(rank);

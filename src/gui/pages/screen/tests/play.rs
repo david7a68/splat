@@ -76,7 +76,7 @@ fn one_players_state_changes_one_row() {
         ((960., 640.), 4, "Bless · Prone +1"),
         ((1200., 800.), 3, "Bless · Prone +1"),
         ((1920., 1080.), 4, "Bless · Prone · Poisoned"),
-        ((1920., 1080.), 8, "Bless 10 rounds · Prone · Poisoned"),
+        ((1920., 1080.), 6, "Bless 10 · Prone · Poisoned"),
     ] {
         let name = format!("screen-one-row-{}-{cols}", size.0);
         let file = NARROW.replace(r#""cols": 2"#, &format!(r#""cols": {cols}"#));
