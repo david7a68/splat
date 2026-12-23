@@ -58,7 +58,7 @@ fn a_slot_and_a_use_without_a_pool_keep_their_control() {
     );
     let step = sync.other_pools(&record).remove(0);
     let value = SheetValue::Uses(step.key.clone(), step.field);
-    assert_eq!(sync.steps(&value), [step.clone()]);
+    assert_eq!(sync.steps(&value), std::slice::from_ref(&step));
     // Without a connection the last import has them, with what the DM changed since.
     let unread = CombatSync::default();
     assert_eq!(

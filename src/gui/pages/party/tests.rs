@@ -514,9 +514,11 @@ fn linked_sheet_layout() {
                 value.top()
             };
             shows("Change HP", "27");
-            let [first, second] = [(1, "3/4"), (2, "0/3")]
+            let [first, second, third] = [(1, "3/4"), (2, "0/3"), (3, "2/2")]
                 .map(|(level, left)| shows(&format!("Change Level {level} spell slots"), left));
-            assert_eq!(first, second, "the slots share their line");
+            let wide = width >= px(1920.);
+            let shared = [first == second, second == third];
+            assert_eq!(shared, [wide, !wide], "the slots share two lines");
             shows("Change Wizard Reserve", "2/3");
             shell.click("Change HP");
             shell.expect_words("Read 3 h ago.");
