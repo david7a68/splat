@@ -397,10 +397,13 @@ mod tests {
     #[test]
     fn a_number_that_is_left_waits_on_its_row() {
         type Leave = (&'static str, fn(&mut super::Run));
-        let ways: [Leave; 7] = [
+        let ways: [Leave; 8] = [
             ("another row", |run| run.select(2)),
             ("the next turn", super::Run::next_turn),
             ("Conditions of another row", |run| run.conditions_for(2)),
+            ("Correct of another row", |run| {
+                run.inspect_record(2, super::super::RowFocus::Changes);
+            }),
             ("Escape", super::Run::leave_amount),
             ("End fight", super::Run::ask_end),
             ("Pause fight", |run| {
@@ -425,9 +428,9 @@ mod tests {
             run.settle_unapplied(Some(1), true);
             let saves = run.state().conc_saves_after(1);
             let applied = (run.row(1).hp(), saves, run.unapplied_note());
-            assert_eq!(applied, (Some(hp - 15), 1, None), "{way}: apply");
             run.undo();
-            assert_eq!(run.row(1).hp(), Some(hp), "{way}: undo");
+            let steps = (applied, run.row(1).hp());
+            assert_eq!(steps, ((Some(hp - 15), 1, None), Some(hp)), "{way}: apply");
         }
     }
 }

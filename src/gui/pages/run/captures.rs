@@ -282,22 +282,13 @@ fn a_changed_creature_shows_and_rolls_its_changes() {
     assert!(detail.contains("+4 (changed from +3)"), "{detail}");
     shell.press("escape");
 
-    // In a narrow row they are one mark. Reading them leaves a prepared hit on its rows.
+    // In a narrow row they are one mark.
     let mut shell = Shell::small("run-overrides", Seed::Groups);
     open_saved(&mut shell, RUN_ARENA);
     shell.click(HERO);
-    shell.press("ctrl-down space ctrl-up h 9");
-    let (targets, ..) = aim(&mut shell);
     shell.click("3 changes");
     shell.expect_contains("Attack bonus: ");
     shell.capture("run-overrides__05-inspect__960x640");
-    shell.click("Close Correct");
-    let waits = shell.read_run(|run| targets.iter().map(|row| run.unapplied(*row)).collect());
-    let waits: Vec<Option<String>> = waits;
-    assert_eq!(
-        waits,
-        ["4 damage", "9 damage"].map(|it| Some(it.to_owned()))
-    );
 
     // An NPC of the campaign fights as its own name; Prep reads the saved encounter.
     let mut shell = Shell::new("npc-in-encounter", Seed::Campaign);

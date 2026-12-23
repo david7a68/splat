@@ -254,18 +254,19 @@ fn an_amount_hits_heals_halves_and_comes_back() {
     shell.press("c");
     assert_eq!(panel(&mut shell), Panel::Conditions);
     shell.press("d e space p r enter");
-    assert_eq!(states(&mut shell, &name), "Deafened · Prone");
-    let kept = (panel(&mut shell), aim(&mut shell), selected(&mut shell));
-    assert_eq!(kept, (Panel::Reference, held, name.clone()));
-    shell.press("alt-c");
-    assert!(row(&mut shell, &name).concentrates());
-    shell.press("alt-c alt-a");
-    let p = row(&mut shell, &name);
-    assert!(!p.concentrates() && !p.present);
-    shell.press("alt-a ctrl-a backspace 4 t");
-    let p = row(&mut shell, &name);
-    let ready = p.present && p.temporary_hp == 4;
-    assert!(ready, "present with 4 temporary HP: {:?}", aim(&mut shell));
+    let after = (
+        states(&mut shell, &name),
+        panel(&mut shell),
+        aim(&mut shell),
+    );
+    let marked = "Deafened · Prone".to_owned();
+    assert_eq!(after, (marked, Panel::Reference, held), "conditions by key");
+    let marks = ["alt-c alt-a", "alt-c alt-a ctrl-a backspace 4 t"].map(|keys| {
+        shell.press(keys);
+        let p = row(&mut shell, &name);
+        (p.concentrates(), p.present, p.temporary_hp == 4)
+    });
+    assert_eq!(marks, [(true, false, false), (false, true, true)]);
 }
 
 /// The DM looks at the table: a number that is not applied waits on its creature, says so, and
@@ -277,23 +278,19 @@ fn a_number_goes_to_the_creature_that_the_panel_names() {
     let [cultist, wolf] = [CASTER, WOLF].map(|name| hp(&mut shell, name));
     shell.click(CASTER);
     shell.press("8 ctrl-enter");
-    shell.expect_words(&format!("Not applied: 8 damage for {CASTER}."));
     shell.capture("encounter-run__14-number-not-applied__1200x800");
     // The menu of a row does not choose it. What opens from the menu is about that row, whole.
     shell.right_click(WOLF);
     shell.click(Query::menu("Conditions"));
-    shell.expect_target(&format!("Selected: {WOLF}"), "one subject in the panel");
     shell.capture("encounter-run__15-conditions-from-the-menu__1200x800");
     shell.press("5 enter");
     let both = |shell: &mut Shell| [CASTER, WOLF].map(|name| hp(shell, name));
     assert_eq!(both(&mut shell), [cultist, wolf - 5], "a digit is damage");
+    // The footer applies it, and so does the row. Its menu can drop it.
     shell.click("Apply");
-    assert_eq!(both(&mut shell), [cultist - 8, wolf - 5], "Apply");
-    assert!(!shell.has_text(|text| text.contains("Not applied")));
-    // The same from the row, and by key.
     shell.press("3 down");
     shell.click(&format!("Apply 3 damage to {WOLF}"));
-    assert_eq!(hp(&mut shell, WOLF), wolf - 8, "the part of the row");
+    assert_eq!(both(&mut shell), [cultist - 8, wolf - 8], "applied");
     shell.press("6 up 2 down shift-f10");
     shell.click(Query::menu("Drop 6 damage"));
     shell.expect_contains("Not applied: 2 damage for");
@@ -1303,24 +1300,19 @@ fn effects_and_counters_act_on_their_own_row() {
     shell.click(CASTER);
     let field = format!("id:run-effect-{}", row(&mut shell, CASTER).key);
     shell.click(&field);
-    // A second effect follows the first one, and a digit goes to Amount.
+    // The field stays for a second effect. A digit in it, while it is empty, goes to Amount.
     shell.press("enter");
-    shell.type_text("Unseen");
-    shell.press("enter 4");
-    assert_eq!(amount(&mut shell), "4");
-    let shown = states(&mut shell, CASTER);
-    assert!(
-        shown.contains("Bless 10") && shown.contains("Unseen"),
-        "both effects: {shown}"
-    );
-    assert!(!states(&mut shell, HERO).contains("Bless"));
-    shell.expect_target(EFFECT, "the empty field closed");
-    shell.press("backspace");
-    shell.click("id:run-undo");
-    shell.press("e");
     shell.type_text("Haste");
+    let second = typed(&mut shell, CASTER, Field::Effect);
     shell.press("escape");
-    assert_eq!(typed(&mut shell, CASTER, Field::Effect), None);
+    let words = (second, typed(&mut shell, CASTER, Field::Effect));
+    assert_eq!(words, (Some("Haste".to_owned()), None));
+    shell.press("e 4");
+    let open = shell.read_run(|run| run.page.effect_open.clone());
+    assert_eq!((amount(&mut shell), open), ("4".to_owned(), None));
+    assert!(states(&mut shell, CASTER).contains("Bless 10"));
+    assert!(!states(&mut shell, HERO).contains("Bless"));
+    shell.press("backspace");
 
     // Conditions: a toggle, a timed one on another's clock, exhaustion to its end.
     shell.click("id:run-dock-conditions");

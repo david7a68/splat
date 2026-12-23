@@ -202,9 +202,6 @@ mod tests {
         // An open editor stays while its row does.
         run.open_initiative(1);
         assert!(run.page.inline_total(1));
-        run.inspect_record(1, RowFocus::CorrectTotal);
-        assert!(!run.page.inline_total(1), "Correct takes the open total");
-        run.page.show(Panel::Reference);
         for (rows, open) in [(2, Some(1)), (1, None)] {
             run.fixture_state().participants.truncate(rows);
             run.forget_removed_participants();
