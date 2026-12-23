@@ -201,9 +201,10 @@ impl EncounterSection {
     }
 }
 
+/// The row to show, and the tab that has it.
 pub enum Reveal {
     Note(Uuid, EncounterSection),
-    Run(PathBuf),
+    Run(PathBuf, EncounterSection),
 }
 
 #[derive(Clone)]
@@ -434,7 +435,7 @@ impl Encounters {
                 self.go_on(&target, active, Self::continue_saved_run)
             }
             ListAction::ReadHistory(path) => {
-                self.reveal = Some(Reveal::Run(path));
+                self.reveal = Some(Reveal::Run(path, EncounterSection::History));
                 Ok(())
             }
             ListAction::Delete(target) => self.delete_run(&target, active),

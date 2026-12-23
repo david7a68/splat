@@ -124,10 +124,12 @@ impl SplatRoot {
         } = self;
         app.recovery.next = frame_clock::now() + 1.;
         app.collect_drafts(pages, ctx);
+        // A switch leaves the campaign's file, or with no campaign the one that has the Library's.
+        let left = app.recovery.campaign.is_some();
         for file in app.recovery.files_mut() {
             file.save((when == Checkpoint::Poll).then_some(ctx));
-            let campaign = file.drafts.campaign().is_some();
-            if when == Checkpoint::Close || when == Checkpoint::Switch && campaign {
+            let leaves = file.drafts.campaign().is_some() == left;
+            if when == Checkpoint::Close || when == Checkpoint::Switch && leaves {
                 file.confirm_copy();
             }
         }

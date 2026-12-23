@@ -225,8 +225,7 @@ fn the_first_house_rule() {
         "one draft after a folder move"
     );
     shell = shell.reopen("trackers-empty");
-    shell.open_draft("Tracker drafts");
-    shell.click("Draft · Suspicion");
+    shell.open_draft("Tracker draft · Suspicion");
     shell.press("ctrl-s");
     shell.expect_words("Enter a whole number for Start.");
     shell.replace_in("Start", "2");
@@ -994,6 +993,28 @@ fn a_notice_from_its_mark_to_done() {
     shell.capture("trackers__second-bell__960x640");
     shell.click("id:trackers-show-due");
     shell.expect_contains("The Cistern floods");
+
+    // A change that the DM unticked leads back to its notice, with the keyboard on it.
+    let note = shell.campaign().path.join("Tournament.md");
+    let text = fs::read_to_string(&note).unwrap();
+    let wagon = "> day_marks:\n>   wagon:\n>     name: Supply wagon\n>     at: 1\n>     \
+                 say: The wagon arrives.\n>     changes:\n>     - {tracker: favor, add: 1}\n";
+    let marked = text.replacen("> trackers:\n", &format!("{wagon}> trackers:\n"), 1);
+    shell.synced_change_of("Tournament.md", marked.as_bytes(), |root| {
+        root.app.trackers.rules.day_marks.len() == 1
+    });
+    shell.update_app(|app| app.timeline.add(crate::timeline::Kind::Day, None));
+    assert_eq!(shell.due_count(), 3);
+    let change = shell.update_app(|app| {
+        let mut rows = app.trackers.due_rows.iter();
+        let (words, tick) = rows.find_map(|row| row.checks.first().cloned()).unwrap();
+        app.trackers.set_ticked(&tick, false);
+        words
+    });
+    shell.press("ctrl-t");
+    shell.open_draft("Trackers · Changes left unchecked");
+    shell.expect_unclipped(&*change);
+    shell.expect_focus(&*change);
 }
 
 /// The histories under the rule's note: long ones build the rows in view only, in each reader,

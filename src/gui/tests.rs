@@ -5,7 +5,7 @@
     reason = "a test writes its fixtures and outside changes in a temporary folder"
 )]
 use super::gallery::Gallery;
-use super::harness::{Query, Shell, pointer};
+use super::harness::{Exit, Query, Shell, pointer};
 use super::kit;
 use crate::fixtures::Seed;
 use crate::{CampaignTab, CloseState, Page, SettingsTab};
@@ -104,7 +104,7 @@ fn a_draft_fault_names_the_file_and_the_safe_step() {
     shell.capture("gpui-shell__01-encounters__960x640");
     let path = shell.read_app(|app| app.ui_store.draft_path(None).unwrap());
     std::fs::write(&path, "incomplete draft").unwrap();
-    let mut shell = shell.restart("gpui-shell", super::harness::Exit::Crash);
+    let mut shell = shell.restart("gpui-shell", Exit::Crash);
     shell.click("Draft not read");
     shell.expect_words("Drafts for Settings");
     shell.expect_unclipped("Copy global draft path");
@@ -1029,6 +1029,31 @@ fn the_switcher_lists_and_changes_the_campaign() {
     assert_eq!(read(&settings), data);
     shell.click_through(&[SWITCHER, "Close campaign"]);
     assert_eq!(shell.read_app(|app| app.campaigns.active_id()), None);
+
+    // More campaigns than the window holds: a refused press shows its row and the reason, and the
+    // keyboard is at the first choice that works.
+    switch(&mut shell, EMBERFALL);
+    let crowd = (10..=40).map(|n| (format!("more-{n}"), format!("Campaign {n}")));
+    add_campaigns(&mut shell, crowd);
+    shell.click_through(&["Party", "id:party-add"]);
+    shell.type_in("Name", "Taryn");
+    shell.update_and_notify(|root| root.checkpoint());
+    let local = shell.read_app(|app| app.ui_store.draft_path(Some(emberfall)).unwrap());
+    std::fs::write(local, "Changed outside Splat").unwrap();
+    shell.show_page(Page::Timeline);
+    shell.click(SWITCHER);
+    shell.press("end up up");
+    shell.click(Query::menu("Campaign 40"));
+    assert_eq!(shell.campaign().id, emberfall);
+    shell.capture("gpui-switcher__05-many-refused__960x640");
+    shell.press("down");
+    let pressed = shell.expect_unclipped(Query::menu("Campaign 40"));
+    let why = shell.expect_text("Save your drafts before changing campaigns.".into());
+    let works = shell.expect_unclipped(Query::menu("Character draft"));
+    assert!(pressed.bottom() <= why.top() && why.bottom() <= works.top());
+    shell.expect_focus(Query::menu("Character draft"));
+    shell.press("enter");
+    shell.expect_unclipped("Name");
 }
 
 /// Unsent forms belong to their campaign. They wait for its return and do not hold it.
@@ -1037,17 +1062,33 @@ fn each_campaign_keeps_its_own_drafts() {
     let mut shell = Shell::sized("gpui-switcher", Seed::Campaign, 960., 1080.);
     let emberfall = shell.campaign().id;
     super::pages::encounters::tests::ready(&mut shell);
-    shell.type_in("New encounter", "The crossing");
-    shell.click("Back to encounters");
+    shell.type_in("New encounter", "The");
     shell.update_and_notify(|root| root.checkpoint());
+    // The press itself copies what came after the last copy.
+    shell.type_text(" crossing");
     shell.click_through(&[SWITCHER, "Close campaign"]);
     assert_eq!(shell.read_app(|app| app.campaigns.active_id()), None);
-    assert!(!locked(&mut shell));
+    let mut shell = shell.restart("gpui-switcher", Exit::Crash);
+
+    // With no campaign open, a Library form waits in the file that all campaigns share.
+    use super::pages::library::tests::{loaded, manage_packages};
+    let folder = |shell: &mut Shell| shell.read_app(|app| app.library.package.path.clone());
+    shell.click("Library");
+    loaded(&mut shell);
+    shell.click("id:library-packages");
+    shell.type_in("Package folder", "Sources/Tides");
+    shell.press("escape");
+    assert!(!locked(&mut shell), "the form can wait");
     let harbor = switch(&mut shell, HARBOR);
     assert_ne!(harbor, emberfall);
+    assert_eq!(folder(&mut shell), "");
+    shell.click_through(&[SWITCHER, "Close campaign"]);
+    shell.open_draft("Package draft");
+    assert_eq!(folder(&mut shell), "Sources/Tides");
+    shell.click("Package folder");
+    shell.press("ctrl-a backspace escape");
     assert_eq!(switch(&mut shell, EMBERFALL), emberfall);
     super::pages::encounters::tests::ready(&mut shell);
-    shell.click("Resume The crossing");
     assert_eq!(
         shell.read_app(|app| app.encounters.draft_name()).as_deref(),
         Some("The crossing")
@@ -1067,7 +1108,7 @@ fn each_campaign_keeps_its_own_drafts() {
     shell.type_text("A warning");
     assert!(!locked(&mut shell));
     shell.click("Library");
-    shell.open_draft("Scene draft");
+    shell.open_draft("Scene draft · Session 1: The winter court");
     shell.click_through(&[
         "id:plan-scene-cancel",
         "id:session-actions-button",
@@ -1080,8 +1121,8 @@ fn each_campaign_keeps_its_own_drafts() {
     shell.click_through(&["Party", "id:party-empty-add"]);
     shell.type_in("Name", "Taryn");
     shell.click("Library");
-    super::pages::library::tests::loaded(&mut shell);
-    super::pages::library::tests::manage_packages(&mut shell);
+    loaded(&mut shell);
+    manage_packages(&mut shell);
     shell.type_in("Package folder", "Sources/Weather");
     shell.press("escape");
     shell.capture("gpui-switcher__03-two-drafts__960x1080");
@@ -1107,9 +1148,14 @@ fn each_campaign_keeps_its_own_drafts() {
     let kept = std::fs::read_to_string(&local).unwrap();
     assert_eq!(kept, "Changed outside Splat");
     std::fs::write(&local, saved_forms).unwrap();
-    shell.update_and_notify(|root| root.checkpoint());
+    shell.open_draft("Package draft");
+    shell.click("Package folder");
+    shell.press("end");
+    shell.type_text("/Rain");
+    shell.press("escape");
     assert_eq!(switch(&mut shell, EMBERFALL), emberfall);
     assert!(!shell.read_app(|app| app.library.package_draft() || app.party.by_hand.dirty()));
+    let mut shell = shell.restart("gpui-switcher", Exit::Crash);
     assert_eq!(switch(&mut shell, HARBOR), harbor);
     shell.open_draft("Character draft");
     let character =
@@ -1117,8 +1163,7 @@ fn each_campaign_keeps_its_own_drafts() {
     assert_eq!(character, "Taryn");
     shell.click("id:party-hand-discard");
     shell.open_draft("Package draft");
-    let package = shell.update_app(|app| app.library.package.path.clone());
-    assert_eq!(package, "Sources/Weather");
+    assert_eq!(folder(&mut shell), "Sources/Weather/Rain");
     shell.click("Package folder");
     shell.press("ctrl-a backspace escape");
     shell.click("Session");
@@ -1144,18 +1189,20 @@ fn each_campaign_keeps_its_own_drafts() {
 #[test]
 fn text_that_saves_itself_lets_the_campaign_go() {
     use super::pages::sessions::tests::{new_session_on_page, session_file};
+    use crate::unsaved::tests::rows_open_their_work;
     const WORDS: &str = "The tide is late.";
+    // Each place, the field that its row opens, and the words in it.
     let places = [
-        "note",
-        "template",
-        "event",
-        "World text",
-        "World field",
-        "Lookup text",
+        ("note", "Note text", WORDS),
+        ("template", "Template text", WORDS),
+        ("event", "Your draft", ""),
+        ("World text", "Text", WORDS),
+        ("World field", "Occupation", "Boatman"),
+        ("Lookup text", "Text", WORDS),
     ];
-    for (place, synced) in places
-        .iter()
-        .flat_map(|place| [(*place, false), (*place, true)])
+    for ((place, field, shown), synced) in places
+        .into_iter()
+        .flat_map(|place| [(place, false), (place, true)])
     {
         let mut shell = Shell::new("gpui-own-writes", Seed::Campaign);
         let home = shell.campaign().id;
@@ -1239,8 +1286,10 @@ fn text_that_saves_itself_lets_the_campaign_go() {
         }
         shell.press("escape");
         shell.expect_unclipped("1 draft");
-        let stuck = shell.update(|root, _, _| root.unsaved_work().iter().any(|work| work.stuck));
-        assert!(stuck, "{place}: the line warns");
+        assert!(shell.rail_warns(), "{place}: the line warns");
+        // The row leads back to the DM's words from another page.
+        shell.show_page(Page::Library);
+        rows_open_their_work(&mut shell, &[("", field, shown)]);
     }
 }
 

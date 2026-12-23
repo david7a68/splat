@@ -33,7 +33,8 @@ pub enum CloseWork {
     Form(Option<Uuid>),
     Note,
     Template,
-    Scene,
+    /// The words of the Scene field of this session.
+    Scene(Uuid),
 }
 
 impl Form {
@@ -544,11 +545,13 @@ impl Sessions {
             };
             items.push((item, label, line, advice));
         }
-        if self.scene_drafts.backup().is_some() {
-            let line = "The new scene is not added to the plan yet.".to_owned();
-            let label = "Scene draft".to_owned();
-            items.push((CloseWork::Scene, label, line, String::new()));
-        }
+        items.extend(self.scene_drafts.sessions().map(|id| {
+            let name = self.gv_name_of(id);
+            let name = name.unwrap_or_else(|| format!("Missing session {id}"));
+            let line = format!("The new scene for “{name}” is not added to the plan yet.");
+            let label = format!("Scene draft · {name}");
+            (CloseWork::Scene(id), label, line, String::new())
+        }));
         items
     }
 
@@ -602,25 +605,30 @@ impl Sessions {
                 self.view = View::Notes;
                 self.focus_form = Some(FormField::Title);
             }
-            CloseWork::Scene | CloseWork::Note => {
-                self.view = View::Notes;
-                if self.unsent_form().is_none() {
-                    self.form = None;
-                }
-                if item == CloseWork::Note {
-                    self.gv_cancel_note_jump();
-                    self.refocus_note = true;
-                    return;
-                }
-                let mut ids = self.notes.iter().map(|note| note.id);
-                if self.scene_drafts.line().is_none()
-                    && let Some(id) = ids.find(|id| self.scene_drafts.has_parked(*id))
-                {
-                    self.select(Some(id));
-                }
-                self.agenda = Agenda::Open;
-                self.scenes.focus_now = true;
+            CloseWork::Note => {
+                self.uncover_note();
+                self.gv_cancel_note_jump();
+                self.refocus_note = true;
             }
+            CloseWork::Scene(id) => {
+                self.view = View::Notes;
+                self.select(Some(id));
+                // A note that waits for the DM keeps its place, and says why.
+                if self.selected == Some(id) {
+                    self.uncover_note();
+                    self.agenda = Agenda::Open;
+                    self.open_scene_field();
+                }
+            }
+        }
+    }
+
+    /// Show the note of the open session. Only its own details stay with it: another form waits.
+    fn uncover_note(&mut self) {
+        self.view = View::Notes;
+        let owner = self.unsent_form().map(Form::owner);
+        if owner.is_none_or(|owner| owner != self.selected && !self.gv_locked()) {
+            self.leave_form();
         }
     }
 

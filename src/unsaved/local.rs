@@ -19,7 +19,7 @@ fn local(
     }
 }
 
-fn review_label(missing: bool, title: &str) -> String {
+pub(super) fn review_label(missing: bool, title: &str) -> String {
     match missing {
         true => format!("Review {title}"),
         false => title.to_owned(),
@@ -72,8 +72,11 @@ impl SplatRoot {
             .into_iter()
             .filter_map(|id| fights.unfinished_with_id(id));
         rows.extend(fights.map(|fight| {
-            let name = format!("Fight · {}", fight.label);
-            let open = |root: &mut SplatRoot| root.app.page = Page::Encounters;
+            let (name, path) = (format!("Fight · {}", fight.label), fight.path.clone());
+            let open = move |root: &mut SplatRoot| {
+                root.app.encounters.show_paused_run(&path);
+                root.app.page = Page::Encounters;
+            };
             local("run/", fight.path.display(), name, "Encounters", open)
         }));
         if app.world_page.has_answers() {
@@ -97,18 +100,20 @@ impl SplatRoot {
                 root.app.page = Page::World;
             }));
         }
-        if file.is_some_and(|file| file.drafts.is_open(key::TRACKER_FORMS)) {
-            let open = |root: &mut SplatRoot| pages::trackers::show(root, None);
-            rows.push(local(
-                key::TRACKER_FORMS,
-                "",
-                "Tracker drafts".into(),
-                "Trackers",
-                open,
-            ));
-        }
+        let forms = app.tracker_forms.drafts.iter().filter(|form| form.dirty());
+        rows.extend(forms.map(|form| {
+            let (owner, name) = (form.owner(), format!("Tracker draft · {}", form.title()));
+            let open = {
+                let owner = owner.clone();
+                move |root: &mut SplatRoot| pages::trackers::resume_draft(root, &owner)
+            };
+            local(key::TRACKER_FORMS, owner, name, "Trackers", open)
+        }));
         if unticked {
-            let open = |root: &mut SplatRoot| pages::trackers::show(root, None);
+            let open = |root: &mut SplatRoot| {
+                let notice = root.app.trackers.first_unticked();
+                pages::trackers::show(root, notice);
+            };
             let name = "Trackers · Changes left unchecked".to_owned();
             rows.push(local(key::TRACKER_CHOICES, "", name, "Trackers", open));
         }
@@ -173,6 +178,25 @@ impl SplatRoot {
         }));
     }
 
+    /// The Scene field of a session whose note is gone has no page to show it.
+    pub(super) fn review_lost_scene(&mut self, session: Uuid, words: String) {
+        let label = "Scene draft".to_owned();
+        let reason = "Splat cannot find the session’s note. Restore the note to resume this draft.";
+        let seen = words.clone();
+        self.review_draft(
+            format!("scene-{session}"),
+            label,
+            reason,
+            words,
+            move |root| {
+                let scene = root.app.sessions.drop_lost_scene(session, &seen)?;
+                Some(Box::new(move |root| {
+                    root.app.sessions.put_scene_back(scene.clone())
+                }))
+            },
+        );
+    }
+
     fn review_library_source(&mut self, source: WaitingSource) {
         let file = self.app.recovery.active_or_global();
         let Some(saved) = file.and_then(|file| source.read(&file.drafts)) else {
@@ -223,7 +247,10 @@ impl Splat {
                 label,
                 "Library",
                 move |root| match ready {
-                    true => root.app.page = Page::Library,
+                    true => {
+                        root.app.library.resume_source(source.clone());
+                        root.app.page = Page::Library;
+                    }
                     false => root.review_library_source(source.clone()),
                 },
             )

@@ -244,6 +244,13 @@ impl Form {
         self.fields.get(NAME).unwrap_or_default().trim()
     }
 
+    pub fn title(&self) -> &str {
+        match self.name() {
+            "" => "New tracker",
+            name => name,
+        }
+    }
+
     fn changes(&self) -> Result<Vec<(&'static str, Option<Value>)>, String> {
         let text = |key| self.fields.get(key).unwrap_or_default().trim();
         let changed =

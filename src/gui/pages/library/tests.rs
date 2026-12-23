@@ -3485,9 +3485,10 @@ fn a_waiting_source_can_be_copied_and_retired_while_another_is_open() {
     assert_eq!(shell.page(), Page::Library);
     loaded(&mut shell);
     assert_eq!(shell.library_draft(), draft);
-    shell.update_app(|app| {
+    let module = shell.update_app(|app| {
         let module = app.campaigns.modules()[0].clone();
         app.campaigns.unregister_module(&module).unwrap();
+        module
     });
     let mut shell = shell.restart("waiting-source", Exit::Crash);
     library(&mut shell);
@@ -3498,6 +3499,15 @@ fn a_waiting_source_can_be_copied_and_retired_while_another_is_open() {
         root.app.library.edit_draft("A second edit");
         root.checkpoint();
     });
+    // Both wait after a restart: the row that the DM presses is the one that opens.
+    shell.show_page(Page::Timeline);
+    shell.update_app(|app| app.campaigns.register_module(module.clone()).unwrap());
+    let mut shell = shell.restart("waiting-source", Exit::Crash);
+    shell.click("2 drafts");
+    shell.click_starting("Campaign · ");
+    loaded(&mut shell);
+    assert_eq!(shell.library_draft(), "A second edit");
+    shell.update_app(|app| app.campaigns.unregister_module(&module).unwrap());
     shell.click("id:rail-saved-drafts-trigger");
     shell.click("Review Ashen Marches · Rules/Ash Exposure.md");
     shell.click("Copy draft");

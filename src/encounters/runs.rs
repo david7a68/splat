@@ -186,7 +186,7 @@ impl Encounters {
     pub fn open_saved_run(&mut self, path: &Path, active: &Campaign) {
         let opened = splat_campaign::encounter_run::read_saved(path, active.id).and_then(|saved| {
             if matches!(saved.state.phase, Phase::Ended { .. }) {
-                self.reveal = Some(Reveal::Run(path.to_owned()));
+                self.reveal = Some(Reveal::Run(path.to_owned(), EncounterSection::History));
                 return Ok(());
             }
             self.open_paused(path, active)
@@ -194,6 +194,13 @@ impl Encounters {
         if let Err(error) = opened {
             self.fail(error);
         }
+    }
+
+    /// Show a paused fight in the list, where the DM can resume it. The open editor waits.
+    pub fn show_paused_run(&mut self, path: &Path) {
+        self.aside = None;
+        self.leave();
+        self.reveal = Some(Reveal::Run(path.to_owned(), EncounterSection::Ready));
     }
 
     /// Open an ended fight and ask to take its end away.

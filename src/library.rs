@@ -95,6 +95,8 @@ enum Wanted {
         id: Uuid,
     },
     Repair(PathBuf),
+    /// Unsaved changes that `recover` takes back.
+    Draft(WaitingSource),
 }
 
 /// An entry to show beside the open draft.
@@ -727,11 +729,13 @@ impl Library {
     fn open_wanted(&mut self, campaign: Option<Uuid>) {
         let Some(loaded) = &self.loaded else { return };
         let dirty = self.dirty();
-        if dirty && matches!(self.wanted, Some(Wanted::Repair(_))) {
-            return;
+        match self.wanted {
+            Some(Wanted::Repair(_)) if dirty => return,
+            Some(Wanted::Draft(_)) => return,
+            _ => {}
         }
         match self.wanted.take() {
-            None => {}
+            None | Some(Wanted::Draft(_)) => {}
             Some(Wanted::Read {
                 campaign: asked, ..
             }) if dirty || asked != campaign => {}

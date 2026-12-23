@@ -1305,6 +1305,7 @@ fn a_new_group_needs_a_creature() {
     ready(&mut shell);
     shell.type_in("New group", "Ash Pack");
     shell.click("Save group");
+    assert!(!shell.rail_warns(), "an unfinished group only waits");
     assert_eq!(shell.group_members(), Some(Vec::new()),);
     shell.type_in("Find a creature", "wolf");
     shell.click("Add Wolf");
@@ -1336,6 +1337,15 @@ fn a_new_group_needs_a_creature() {
     shell.click("Back to encounters");
     shell.press("enter");
     assert_eq!(shell.draft_name().as_deref(), Some("Grey Pack"));
+
+    // Another program writes the file: the next save of the group writes nothing.
+    let file = shell.campaign().path.join("Encounter Groups/Grey Pack.md");
+    let outside = std::fs::read_to_string(&file).unwrap() + "Written elsewhere.\n";
+    std::fs::write(&file, &outside).unwrap();
+    shell.replace_in("Group name", "Ash Pack");
+    shell.click("Save group");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), outside);
+    assert!(shell.rail_warns(), "its file took no save");
 }
 
 /// Both editors at the smallest window.
@@ -2558,6 +2568,7 @@ fn a_changed_file_shows_the_draft_beside_it() {
     let path = compare_outside_edit(&mut shell);
     shell.click("Back to encounters");
     shell.expect_words("Draft · File changed");
+    assert!(shell.rail_warns(), "its file took no save");
     shell.press("ctrl-enter");
     assert!(
         shell.encounter_disk().is_some(),
@@ -2596,6 +2607,7 @@ fn a_changed_file_shows_the_draft_beside_it() {
     shell.click_through(&["Overwrite with my draft", "Replace file"]);
     assert!(shell.encounter_disk().is_none());
     assert!(!shell.encounter_dirty(), "Overwrite saved the draft");
+    assert!(!shell.rail_warns());
     assert!(std::fs::read_to_string(&path).unwrap().contains(" again"));
     let append = |shell: &mut Shell, words: &str| {
         shell.click("Read-aloud and notes");

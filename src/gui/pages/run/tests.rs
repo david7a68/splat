@@ -664,13 +664,15 @@ fn unsent_words_stay_with_their_row() {
     shell.type_in("Amount", "7");
     shell.click("Pause fight");
     assert!(!shell.read_app(|app| app.encounters.has_run()));
-    // The rail keeps one line for the paused fight, and it leads to the page with the fight.
+    // The rail keeps one line for the paused fight. It leads to the fight, also with another
+    // encounter open for editing.
+    let fight = shell.read_app(|app| app.encounters.paused_run().unwrap().path.clone());
+    shell.show_page(Page::Encounters);
+    shell.type_in("New encounter", "Ashfall Crossing");
     shell.show_page(Page::Timeline);
-    shell.expect_unclipped("1 draft");
-    shell.click("1 draft");
+    shell.click("2 drafts");
     shell.click_starting("Fight · ");
-    assert_eq!(shell.page(), Page::Encounters);
-    open_saved(&mut shell, RUN);
+    shell.click(&format!("id:resume:{}", fight.display()));
     shell.advance_clock(std::time::Duration::from_secs(3));
     shell.settle();
     assert_eq!(turn(&mut shell), now, "the saved turn comes back");

@@ -2183,7 +2183,7 @@ fn a_saved_fight_opens_beside_the_draft_and_history_writes_nothing() {
     let ended = fs::read(&path).unwrap();
     desk.page.open_saved_run(&path, &active);
     assert!(!desk.page.has_run() && desk.page.go_to_run.is_none());
-    assert!(matches!(&desk.page.reveal, Some(Reveal::Run(p)) if *p == path));
+    assert!(matches!(&desk.page.reveal, Some(Reveal::Run(p, _)) if *p == path));
     assert_eq!(fs::read(&path).unwrap(), ended);
 }
 

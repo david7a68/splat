@@ -1,7 +1,7 @@
 //! The local draft files: one for the campaign, one for Settings and a Library with no campaign.
 use crate::{StateContext, ui_state::Store};
 use splat_campaign::{campaign::Campaign, file_batch};
-use splat_content::recovery::Drafts;
+use splat_content::recovery::{Drafts, key};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use uuid::Uuid;
@@ -186,6 +186,15 @@ impl Recovery {
 
     pub(crate) fn active_or_global_mut(&mut self) -> Option<&mut File> {
         self.campaign.as_mut().or(self.global.as_mut())
+    }
+
+    /// The file that takes a copy of this work: the one that its editor recovers from.
+    pub(crate) fn file_of(&self, draft: &str) -> Option<&File> {
+        match draft {
+            key::RECORDING => self.global.as_ref(),
+            key::LIBRARY_COPY | key::LIBRARY_FORMS | key::LIBRARY_SOURCE => self.active_or_global(),
+            _ => self.campaign.as_ref(),
+        }
     }
 
     pub fn drafts_mut(&mut self) -> Option<&mut Drafts> {

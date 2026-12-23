@@ -1151,7 +1151,8 @@ name. A rule and then `Close campaign` and `Add campaign` follow the campaigns.
 
 - Text that Splat saves by itself never locks the switcher. A press on another campaign saves it first. The
   same press copies unfinished session details, scenes, characters, encounters, groups, packages and entries to
-  the [local draft](#keeping-a-draft), where they wait for the return of their campaign.
+  the [local draft](#keeping-a-draft), where they wait for the return of their campaign. With no campaign open,
+  the forms of the Library wait until no campaign is open again.
 - When that save or copy fails, for example after an outside change, the campaign stays. The menu opens again
   with the reason and the work to finish. Settings gives the reason above its list of campaigns.
 - A lock is for a decision: an open fight, a recording, a running operation, an edit of a Library source, a
@@ -1266,11 +1267,14 @@ still decides.
 - **Restart.** A draft goes back to its own campaign and object. Recovery never saves a source, appends a
   line, runs a command or sends a sheet change. A submit or a discard ends only that draft.
 
-**In the rail.** One muted line counts the work that waits for the DM: `1 draft`. Its menu lists each object
-and its editor, with a link to resume it. Text that Splat saves by itself is not in it: only its editor says
-`Saving…` and `Saved`. The line turns to the `unsaved` tone when a file took no save or the draft file failed.
-Only a successful write of the file earns `Saved`.
+**In the rail.** One muted line counts the work that waits for the DM: `1 draft`. Its menu has one row for each
+object and its editor. Two sessions with an unfinished scene are two rows. Text that Splat saves by itself is
+not in it: only its editor says `Saving…` and `Saved`. The line turns to the `unsaved` tone when a file took no
+save or the draft file failed. Only a successful write of the file earns `Saved`.
 
+- **A row opens its own work.** The press shows the DM's words, also when their field was closed. Another open
+  form keeps its draft and gives way. A search or a tab that hides the object gives way too. A paused fight
+  shows its row in Ready, where Resume is.
 - **Unfinished answers** opens Questions at the draft. When a draft's object or editor is not there, its row
   opens **Review draft** with the saved words, `Copy draft` and `Discard draft`. A discard keeps an Undo under
   **Discarded drafts**, which stays in the menu after the last draft goes.
