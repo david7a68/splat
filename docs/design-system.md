@@ -2168,7 +2168,8 @@ creature keeps its row and its turn but adds no XP.
 **A row** shows its count, its name, then side and stats, and last its fault or its `Changed` link. Edit and the
 menu stand at the right edge. Drag a row, use the menu or press Alt+Up and Alt+Down to move it. The menu also
 has Open in Lookup, Duplicate, `Make it yours` (a package creature) or `Edit creature` (the campaign's own), and
-Remove. A party member counts once and has no Duplicate.
+Remove. A character with a sheet counts once and has no Duplicate. Other creatures keep their count on every
+side, including Party.
 
 **Add participants** has three tabs. Creatures searches by name and details, with filters and three orders: Name
 (Best match while the DM searches), CR and Recent. Hover over Add, or focus it, to see the fight after it:
@@ -2793,7 +2794,7 @@ gives the draft more.
 
 **Add strip.** **Fight** and **Group** list what the campaign has, with a new one first. **Scene** opens a field
 at the end of the plan; Enter writes `- [ ] <words>`, and unfinished words stay with their session. **Rest**
-offers a reminder in the plan, an event on the Timeline, or a rest in play. **More to add** puts a Day, Travel
+offers a reminder in the plan, an event on the Timeline, or a rest in play. **More to add** offers **Start Day N**, Travel
 or a Major event on the Timeline. The words **In play** name where a rest goes: Splat only, or also D&D Beyond.
 
 **Rows.** A row has an icon, its name, one main action and a menu. Its second line gives the day, then the
@@ -2862,7 +2863,8 @@ too.
 **Adding.** Each kind has its own add button: day, travel, fight, short rest, long rest and major event.
 **Record fight** only writes the event; fights are planned in Sessions. **Add to** names the session that takes
 new events. A choice there holds until the DM leaves the page and does not change play. A new event opens with
-the focus on its title.
+the focus on its title. Enter in Title, How long or Where takes the keyboard to the open row, or to the
+event menu when the list is hidden. Choosing a place returns the keyboard to Where.
 
 **The form.** Title, kind, length, start and end, notes, place, session, and the event that it comes after. Days
 number themselves. The length takes words (`4 hours`, `1 day`, `half a day`); one that the clock cannot count
@@ -2871,12 +2873,15 @@ rest asks if it counts for starting HP in its session. A fight that went on over
 Below stand the fight's result from the run, the notes that mention the event, and fields in the file that Splat
 does not know.
 
-**Clock.** Each event starts when the one before it ends. A Day starts a new day. The clock skips events before
-the first Day and offers to add or move a Day there. A day number in the file that no longer fits shows a
-warning on its row.
+**Clock.** Each event starts when the one before it ends. A day heading gives the day only. The header,
+list, form and plan show a time of day once a length gives one. **Start Day N** names the day at the end of
+the chosen session. When a length ends at midnight, the heading marks that day. Press again to start the next
+one. The clock skips events before the first day and offers to add or move a day there. Day numbers in the
+file that differ from the clock have a warning on each row and one message for the file.
 
 **Encounter checks.** A journey rolls for encounters on a table that a World note marks with **Add to roll
-tables**. The form and the plan row show one line for each check: `Day 3`, or `Day 3, 08:00`. The DM rolls it,
+tables**. The form and the plan row show one line for each check. Before the first day, use
+`At departure` or `After 8 hours`. Once the clock starts, use `Day 3` or `Day 3, 08:00`. The DM rolls it,
 types a roll, or rolls all empty lines. A result that links an encounter or a group offers **Plan “<name>”**,
 which adds it to the plan of the journey's session. Splat rolls and offers; it never plans or starts a fight
 itself. After a change of the length, a result with no line stays under `Outside this journey now` until the DM
@@ -2887,7 +2892,9 @@ order. While filters hide the next event, the act waits and says so. A delete ke
 lists the notes that link the event. Each act on an event has one result with an Undo. It acts only while the
 event, or for a move the order, is as the act left it.
 
-**Rename.** After a new title, the form offers to update the links that show the old one.
+**Rename.** After a new title, the form offers to update links that show the old label. A link to a day
+with the right title but a different day number gets the same offer, even after a restart. Links with the
+DM’s own words stay as written.
 
 **The file.** The page saves by itself ([Keeping a draft](#keeping-a-draft)). A file that changed on disk under
 unsaved events is a conflict, also when another event changed: Splat merges nothing, and the DM chooses the disk

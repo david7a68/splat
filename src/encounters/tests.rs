@@ -1618,6 +1618,28 @@ fn a_start_needs_the_saved_encounter_as_it_is_on_disk() {
     desk.open(ARENA);
     desk.write(ARENA, &(saved.clone() + "\nLater.\n"));
     desk.refuses_start(&active);
+    // A moved sheet leaves the Party list but still joins a fight only once.
+    let (path, sheet) = splat_party::members::new_note(&splat_party::members::Form {
+        name: "Mira".into(),
+        level: "2".into(),
+        armor_class: "14".into(),
+        max_hp: "12".into(),
+        ..Default::default()
+    })
+    .unwrap();
+    fs::create_dir_all(desk.dir.path().join("Characters/Guests")).unwrap();
+    desk.write(&path, &sheet);
+    desk.rename(&path, "Characters/Guests/Mira.md");
+    let id = note_id(&sheet).unwrap();
+    desk.write(
+        ARENA,
+        &saved.replace(link, &format!("| party | 2 | [[{id}]] | | | |")),
+    );
+    desk.read();
+    assert!(
+        matches!(desk.page.run_path(ARENA, &active), Err(why) if why.contains("same character more than once")),
+        "a moved sheet cannot join twice"
+    );
     // A creature that is gone keeps its known name.
     desk.write(ARENA, &saved);
     desk.remove("Guard.md");

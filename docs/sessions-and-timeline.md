@@ -347,8 +347,11 @@ its final HP, **Log**, **Whole run** and **Timeline** links.
 ## Adjust the timeline
 
 **Timeline** saves events in story order in `Timeline.md` in the session folder.
-The clock starts on the first **Day**. **Day** moves it to the start of the
-next day. A long rest adds 8 hours and a short rest adds 1 hour by default.
+Choose **Start Day 1** to start the clock. Each day shows a time only after
+an event with a length. The button names the day it will start. After a
+one-day journey from Day 1, choose **Start Day 2** to mark the arrival.
+Choose **Start Day 3** to go on to the next day.
+A long rest adds 8 hours and a short rest adds 1 hour by default.
 Use a duration such as `3 days` or `an hour` to set another length. An unreadable
 length shows a warning and leaves the clock in place. A fight leaves the clock
 in place too.
@@ -371,8 +374,9 @@ in place too.
   keys and Enter to open a result.
 - Use **Alt+Up** or **Alt+Down** on an event to move it one place. Use
   **Place after** to move it farther. You can undo a move from the plan or
-  Timeline while the event and the order are unchanged. A Day shows only its start time.
+  Timeline while the event and the order are unchanged.
 - For **Travel**, go to **Encounter checks** and select **Table for new rolls**.
+  Before the first day, checks show the time since departure, such as **After 8 hours**.
   Choose **Roll**, or type a die result and press Enter or **Use roll**.
   **Roll empty rows** skips the results you typed. Two tables with
   the same heading show their source file. The plan and Timeline share **Undo** for the last change
