@@ -111,12 +111,6 @@ impl Sessions {
         self.draft.as_mut().filter(|_| open)
     }
 
-    fn keep_left(&mut self, key: &str, left: Left) {
-        let revision = self.draft_for(key).map(|draft| draft.revision());
-        self.left()
-            .insert(key.to_owned(), (left, revision.unwrap_or_default()));
-    }
-
     pub(super) fn left(&mut self) -> &mut HashMap<String, (Left, u64)> {
         self.left.entry(self.campaign_id()).or_default()
     }
@@ -148,10 +142,11 @@ impl Sessions {
         undo: String,
         left: Left,
     ) {
-        self.keep_left(&key, left);
-        let undone = key.clone();
+        let revision = self.draft_for(&key).map(|draft| draft.revision());
+        self.left()
+            .insert(key.clone(), (left, revision.unwrap_or_default()));
         self.acts
-            .done(key, words, undo, move |s| s.undo_left(&undone));
+            .done(key.clone(), words, undo, move |s| s.undo_left(&key));
         if let Some(owner) = owner {
             self.acts.owned_by(owner);
         }

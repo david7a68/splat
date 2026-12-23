@@ -718,20 +718,22 @@ mod tests {
         assert!(!first.exists());
         let mut a = FileAct::write(vec![Change::text(first.clone(), None, Some("one"))]).unwrap();
         assert!(initial.superseded() && initial.undo().is_err());
-        let mut b = FileAct::write(vec![changes[0].clone()]).unwrap();
-        let read = || fs::read_to_string(&first).ok();
-        for (step, expected) in [
-            (1, Some("one")),
-            (0, None),
-            (0, Some("one")),
-            (1, Some("new one")),
+        let removed = Change::text(second.clone(), Some("DM's edit"), None);
+        let mut b = FileAct::write(vec![changes[0].clone(), removed]).unwrap();
+        for (step, one, two) in [
+            (1, Some("one"), Some("DM's edit")),
+            (0, None, Some("DM's edit")),
+            (0, Some("one"), Some("DM's edit")),
+            (1, Some("new one"), None),
         ] {
             [&mut a, &mut b][step].swap().unwrap();
-            assert_eq!(read().as_deref(), expected);
+            assert_eq!(fs::read_to_string(&first).ok().as_deref(), one);
+            assert_eq!(fs::read_to_string(&second).ok().as_deref(), two);
         }
         fs::write(&first, "Outside edit").unwrap();
         assert!(b.swap().unwrap_err().contains("one.md"));
-        assert_eq!(read().as_deref(), Some("Outside edit"));
+        assert_eq!(fs::read_to_string(&first).unwrap(), "Outside edit");
+        assert!(!second.exists(), "the other file stays absent");
     }
 
     #[test]

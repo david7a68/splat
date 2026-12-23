@@ -1447,7 +1447,7 @@ impl Draft {
     ) -> Result<NoteUndo, ActFault> {
         self.check_for_act(note)?;
         let (prefix, after) = patch(self.header(), &self.body)?;
-        let act = Box::new(self.core.act(Some(prefix), &after, typed));
+        let act = self.core.act(Some(prefix), &after, typed);
         self.dropped = None;
         self.save();
         Ok(NoteUndo {
@@ -1561,7 +1561,7 @@ impl From<NotShown> for ActFault {
 pub struct NoteUndo {
     path: Box<Path>,
     note: Uuid,
-    act: Box<ActUndo>,
+    act: ActUndo,
 }
 
 #[derive(Clone, Debug)]
@@ -1601,7 +1601,7 @@ impl NoteUndo {
         Ok(Self {
             path: draft.path.as_path().into(),
             note: self.note,
-            act: Box::new(act),
+            act,
         })
     }
 }

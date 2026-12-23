@@ -134,11 +134,13 @@ fn merge([before, after, now]: [Vec<&str>; 3], refine: bool) -> Option<String> {
         if let Some((other, new)) = later.peek()
             && (other.start < range.end || *other == range)
         {
-            if !refine || *other != range || range.len() != 1 || old.len() != 1 || new.len() != 1 {
+            if !refine || *other != range || range.is_empty() || old.is_empty() || new.is_empty() {
                 return None;
             }
-            let words =
-                [old[0], after[range.start], new[0]].map(similar::DiffableStr::tokenize_words);
+            let lines = [old, &after[range.clone()], *new].map(|lines| lines.concat());
+            let words = lines
+                .each_ref()
+                .map(|text| similar::DiffableStr::tokenize_words(text.as_str()));
             out.push_str(&merge(words, false)?);
             later.next();
         } else {
@@ -163,9 +165,9 @@ fn merge([before, after, now]: [Vec<&str>; 3], refine: bool) -> Option<String> {
 fn a_patch_keeps_other_words_and_refuses_an_unclear_place() {
     let before = "Meet Bram\n";
     let after = "Meet [[Bram]]\n";
-    let now = "Seek  [[Bram]]\there\n";
+    let now = "Seek  [[Bram]]\there\nToday.\n";
     let back = put_back(before, after, now).unwrap();
-    assert_eq!(back, "Seek  Bram\there\n");
+    assert_eq!(back, "Seek  Bram\there\nToday.\n");
     for (before, after, now) in [
         (before, after, "Meet [[Rook]]\n"),
         ("one\n", "one\none\n", "one\ntwo\none\n"),
