@@ -109,8 +109,15 @@ a table a person writes.
 
 A **house rule note** is a `rule` entry with `implementation: splat:house_rules`. It reuses the Library's
 Rules section and **Copy to…**, and the document stays one document. A world note becomes a house rule note when it has
-these properties and a folded Splat data callout at its end, and it is then put in play. **Make a house rule note** in
-Trackers and in **Campaign → Rules and runs** writes one with an example tracker and puts it in play.
+these properties and a folded Splat data callout at its end, and it is then put in play. **New tracker** in
+Trackers writes to a campaign house rule note in play. If there is none, Splat makes one and puts it in play.
+**Make a house rule note** in **Campaign → Rules and runs** starts one with an example tracker.
+
+When the YAML block that holds the trackers contains a comment, use **Open note** to change
+definitions. Splat leaves the block untouched, including on Undo. Otherwise a tracker owns the
+lines from its key up to the next key, including any blank lines. Editing rewrites just that tracker
+and keeps unknown fields. Undo of a deletion puts the original lines above the next surviving
+tracker or at the end of the list.
 
 ````markdown
 ---

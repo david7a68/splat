@@ -207,7 +207,7 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
                 key: key::ENCOUNTERS,
                 lock: Some(CHANGES),
                 close: &["Encounter “Ashfall Crossing” has unsaved changes."],
-                menu: &["Encounter draft"],
+                menu: &["Encounter draft · Ashfall Crossing"],
             }
         }
         Run => {
@@ -312,7 +312,7 @@ fn unfinished_work_follows_its_editor() {
         );
         let saved = checkpoint(&mut shell, case.key);
         assert!(saved.is_some(), "{editor:?} kept no draft");
-        if matches!(editor, Sessions | Timeline | World) {
+        if matches!(editor, Sessions | Timeline | World | Encounters) {
             let left = shell.update(|root, _, _| root.unsaved_items().len());
             assert_eq!(left, 0, "a local copy clears the close warning");
         }
@@ -354,14 +354,11 @@ fn unfinished_work_follows_its_editor() {
         let menu = all.each_ref().map(|case| case.menu).concat();
         assert_eq!(shown(app, |work| work.name), menu);
     });
-    // The fight does not take an unsaved encounter's place in the editor.
+    // The fight and the unfinished draft can both open.
     edit(Encounters, &mut shell);
     open_saved(&mut shell, RUN);
     shell.click_through(&["Prep", "Open in Encounters"]);
-    assert_eq!(shell.page(), Page::Run);
-    shell.press("tab shift-tab");
-    let reason = "Save or discard the open encounter first.";
-    shell.expect_words(reason);
-    shell.update_and_notify(|root| root.app.encounters.discard());
-    assert!(!shell.shows_text(reason));
+    assert_eq!(shell.page(), Page::Encounters);
+    shell.click("Back to encounters");
+    shell.expect_unclipped("Resume Ashfall Crossing");
 }

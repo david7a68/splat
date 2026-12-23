@@ -31,17 +31,10 @@ pub struct State {
     pub(crate) written: Option<WrittenView>,
     written_read: Option<crate::sessions::page::WrittenRead>,
     written_scrolls: Vec<((WrittenIn, u64), gpui::ScrollHandle)>,
-    undo_scope: Option<kit::UndoScope>,
 }
 
-impl State {
-    pub(crate) fn undo_scope(&self) -> kit::UndoScope {
-        self.undo_scope.clone().unwrap_or_else(panel_scope)
-    }
-}
-
-fn panel_scope() -> kit::UndoScope {
-    kit::UndoScope::new("lookup-panel")
+fn panel_scope() -> kit::PaneStop {
+    kit::PaneStop::new("lookup-panel")
 }
 
 /// The open session note or event: its scroll position, and the lines that the search finds.
@@ -228,7 +221,6 @@ pub(crate) fn render_panel(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    root.pages.lookup.undo_scope = Some(panel_scope());
     note_keyboard(root, window, cx);
     let body = if root.app.lookup.on_trackers() {
         super::trackers::render_view(root, None, window, cx)
@@ -245,11 +237,10 @@ pub(crate) fn render_panel(
 pub(crate) fn in_tile(
     root: &mut SplatRoot,
     host: Option<panel::Host>,
-    (width, scope): (gpui::Pixels, kit::UndoScope),
+    width: gpui::Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    root.pages.lookup.undo_scope = Some(scope);
     note_keyboard(root, window, cx);
     let body = match host {
         None => super::trackers::render_view(root, Some(width), window, cx),
@@ -264,7 +255,7 @@ fn note_keyboard(root: &mut SplatRoot, window: &Window, cx: &gpui::App) {
 
 pub(crate) fn takes_input(
     area: gpui::Stateful<gpui::Div>,
-    scope: &kit::UndoScope,
+    scope: &kit::PaneStop,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Stateful<gpui::Div> {
     scope

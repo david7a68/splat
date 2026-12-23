@@ -1,10 +1,48 @@
 use gpui::{
-    AnyElement, App, FocusHandle, InteractiveElement, IntoElement, KeyContext, ParentElement,
-    SharedString, Styled, WeakFocusHandle, Window, div,
+    AnyElement, App, Bounds, ElementId, FocusHandle, InteractiveElement, IntoElement, KeyContext,
+    ParentElement, Pixels, SharedString, Styled, WeakFocusHandle, Window, div,
 };
 use std::collections::HashMap;
 
 const STOP_ID: &str = "pane-stop";
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct PaneStop(SharedString);
+
+impl PaneStop {
+    pub fn new(id: impl Into<ElementId>) -> Self {
+        Self(id.into().to_string().into())
+    }
+
+    pub fn name(&self) -> &SharedString {
+        &self.0
+    }
+
+    pub fn surface<E: InteractiveElement + ParentElement + Styled>(&self, surface: E) -> E {
+        self.surface_in(surface, "")
+    }
+
+    pub(crate) fn column(&self) -> gpui::Div {
+        self.surface(super::v_flex())
+    }
+
+    pub fn surface_in<E: InteractiveElement + ParentElement + Styled>(
+        &self,
+        surface: E,
+        own: &str,
+    ) -> E {
+        let mut context = KeyContext::default();
+        context.set(STOP_ID, self.0.clone());
+        context.extend(&KeyContext::parse(own).unwrap_or_default());
+        let scope = self.clone();
+        let region = super::on_paint(move |at, window, cx| {
+            drawn(window, cx, |drawn| {
+                drawn.regions.push((scope.0.clone(), at))
+            });
+        });
+        surface.key_context(context).relative().child(region)
+    }
+}
 
 const WALK: usize = 4096;
 
@@ -104,10 +142,27 @@ impl<K: Eq> Detour<K> {
 #[derive(Default)]
 pub(super) struct Drawn {
     writing: Option<Origin>,
+    regions: Vec<(SharedString, Bounds<Pixels>)>,
+    pressed: Option<SharedString>,
     left_at: HashMap<SharedString, WeakFocusHandle>,
 }
 
-pub(crate) fn before_press(window: &Window, cx: &mut App) {
+pub(crate) fn begin_frame(window: &Window, cx: &mut App) {
+    drawn(window, cx, |d| d.regions.clear());
+}
+
+pub(crate) fn before_press(event: &gpui::MouseDownEvent, window: &mut Window, cx: &mut App) {
+    if !super::layer::open(window, cx) {
+        drawn(window, cx, |d| {
+            let area = |b: &Bounds<Pixels>| f32::from(b.size.width) * f32::from(b.size.height);
+            d.pressed = d
+                .regions
+                .iter()
+                .filter(|(_, b)| b.contains(&event.position))
+                .min_by(|(_, a), (_, b)| area(a).total_cmp(&area(b)))
+                .map(|(id, _)| id.clone());
+        });
+    }
     if !super::menu::any_open(window, cx) {
         let writing = super::field::typing(window)
             .then(|| Origin::here(window, cx))
@@ -138,9 +193,11 @@ pub(super) fn between<E: InteractiveElement>(control: E) -> E {
 }
 
 fn keyboard_pane_of(window: &Window) -> Option<SharedString> {
-    window.context_stack().iter().rev().find_map(|context| {
-        super::undo_key::scope_named(context).or_else(|| context.get(STOP_ID).cloned())
-    })
+    window
+        .context_stack()
+        .iter()
+        .rev()
+        .find_map(|context| context.get(STOP_ID).cloned())
 }
 
 #[cfg(test)]
@@ -179,7 +236,7 @@ pub fn step(forward: bool, page: &FocusHandle, window: &mut Window, cx: &mut App
     }
     let here = keyboard_pane_of(window).or_else(|| {
         page.is_focused(window)
-            .then(|| super::undo_key::pressed(window, cx).map(|scope| scope.name().clone()))
+            .then(|| drawn(window, cx, |d| d.pressed.clone()))
             .flatten()
     });
     let left = here.clone().zip(window.focused(cx));

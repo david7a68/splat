@@ -29,6 +29,8 @@ pub struct State {
     shown: bool,
     copied: Option<kit::Copied<String>>,
     pub(crate) list: kit::KeyList,
+    column: Option<(Arc<Vec<usize>>, gpui::ListState)>,
+    marks: list::KeptMarks,
     pub(crate) index: kit::KeptIndex,
     notes: notes::State,
     pub(crate) form: ScrollHandle,
@@ -248,7 +250,7 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     page = page.child(kit::gap(XS));
     if empty {
         let footer = list_footer(root, None, cx);
-        let pane = kit::Pane::form("timeline-empty", &list_scope()).fixed();
+        let pane = kit::Pane::form("timeline-empty").fixed();
         return page.child(pane.messages(footer)).into_any_element();
     }
     let narrow = width < TWO_COLUMNS_FROM;
@@ -268,7 +270,7 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         let mut footer = detail_footer(root, id, window, cx);
         footer.extend(list_footer(root, Some(id), cx));
         let form = detail::render(root, id, width, window, cx);
-        let pane = kit::Pane::form("timeline-detail-pane", &detail_scope()).fixed();
+        let pane = kit::Pane::form("timeline-detail-pane").fixed();
         return page
             .child(kit::button::inset_toolbar(back))
             .child(pane.child(form).messages(footer))
@@ -286,13 +288,9 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         PANEL_MIN_WIDTH..=crate::gui::theme::PANEL_DRAG_MAX_WIDTH,
     );
     let side = column.width(content, cx);
-    let list_width = match open {
-        Some(_) => content - side - S,
-        None => width.min(measure),
-    };
-    let rows = list::render(root, list_width, cx);
+    let rows = list::render(root, cx);
     let footer = list_footer(root, open.as_deref(), cx);
-    let list = kit::Pane::form("timeline-list-pane", &list_scope()).fixed();
+    let list = kit::Pane::form("timeline-list-pane").fixed();
     let list = list.child(rows).messages(footer);
     let Some(id) = open else {
         let list = div().flex_1().min_h_0().max_w(measure).child(list);
@@ -300,7 +298,7 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     };
     let footer = detail_footer(root, &id, window, cx);
     let form = detail::render(root, &id, side - L - HAIRLINE_WIDTH, window, cx);
-    let pane = kit::Pane::form("timeline-detail-pane", &detail_scope()).fixed();
+    let pane = kit::Pane::form("timeline-detail-pane").fixed();
     let detail = kit::v_flex()
         .size_full()
         .pl(L)
@@ -316,14 +314,6 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
             .child(column.render(content, detail, window, cx)),
     )
     .into_any_element()
-}
-
-fn list_scope() -> kit::UndoScope {
-    kit::UndoScope::new("timeline-list")
-}
-
-fn detail_scope() -> kit::UndoScope {
-    kit::UndoScope::new("timeline-detail")
 }
 
 fn file_links(message: kit::Message, id: &str, path: &std::path::Path) -> kit::Message {
@@ -369,13 +359,11 @@ pub(super) fn file_messages(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<An
 
 pub(super) fn acts<'a>(
     id: &'static str,
-    scope: &kit::UndoScope,
     acts: impl IntoIterator<Item = &'a crate::design::acts::Act<timeline::Book>>,
     cx: &Context<SplatRoot>,
 ) -> Vec<AnyElement> {
     kit::acts(
         id,
-        scope,
         acts,
         cx,
         |root| &mut root.app.timeline,
@@ -388,13 +376,9 @@ fn list_footer(
     open: Option<&str>,
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
-    let scope = match root.app.timeline_page.narrow && open.is_some() {
-        true => detail_scope(),
-        false => list_scope(),
-    };
     let mut messages = file_messages(root, cx);
     let others = (root.app.timeline.acts).shown(|owner| open != Some(owner));
-    messages.extend(acts("timeline-acts", &scope, others, cx));
+    messages.extend(acts("timeline-acts", others, cx));
     messages
 }
 
@@ -404,9 +388,8 @@ fn detail_footer(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
-    let scope = detail_scope();
     let of_event = root.app.timeline.acts.shown(|owner| owner == id);
-    let mut footer = acts("timeline-event-acts", &scope, of_event, cx);
+    let mut footer = acts("timeline-event-acts", of_event, cx);
     let app = &mut root.app;
     let offer = app.sessions.event_link_offer(&app.timeline, id);
     footer.extend(offer.map(|offer| {
@@ -425,7 +408,6 @@ fn detail_footer(
     let planned = acts.of(crate::sessions::page::road_key(id));
     footer.extend(kit::acts(
         "timeline-link-acts",
-        &scope,
         acts.shown(|owner| owner == key).chain(planned),
         cx,
         |root| &mut root.app.sessions,
@@ -650,7 +632,14 @@ fn filters(
             root.app.timeline_page.filters.kind = *index;
         }),
     );
-    let search_width = px(160.0).min(width - S - SESSION_WIDTH);
+    let reserved = if page.session_choices.is_empty() {
+        px(0.)
+    } else {
+        S + SESSION_WIDTH
+    };
+    let beside = width - tabs.width(window) - L - reserved;
+    let inline = beside >= crate::gui::theme::READER_MEASURE / 2.;
+    let search_width = if inline { beside } else { width - reserved };
     let search = kit::TextField::new("timeline-search", filters.search.clone())
         .search()
         .clearable("timeline-clear", "Clear timeline search")
@@ -663,7 +652,7 @@ fn filters(
     let listed = filters.session;
     let listed = listed.and_then(|key| Some((page.session_choices.get(&key)?.words, key)));
     let (words, key) = listed.map_or(("All sessions".to_owned(), None), |(words, key)| {
-        (words, Some(key))
+        (short_session(&words).to_owned(), Some(key))
     });
     let session = (!page.session_choices.is_empty()).then(|| {
         pickers::session(
@@ -683,7 +672,7 @@ fn filters(
         .gap(S)
         .child(keys.field(search, cx))
         .children(session);
-    let line = match tabs.width(window) + L + search_width + S + SESSION_WIDTH <= width {
+    let line = match inline {
         true => kit::h_flex().gap(L),
         false => kit::v_flex().gap(S),
     };

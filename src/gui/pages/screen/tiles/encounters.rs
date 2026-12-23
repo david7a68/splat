@@ -106,16 +106,21 @@ fn coming(rows: &Rows, book: &Book, plan: &Plan<'_>, index: Option<&ContentIndex
         })
     });
     let planned = rows.list.iter().map(|row| {
+        let mut name = row.name.clone();
         let (kind, what) = match &row.what {
             What::Fight(at, day) => {
                 let fight = &plan.fights[*at];
                 let running = plan.open_encounter == Some(fight.id);
-                let (words, strong) = fight_words(fight, day.as_deref(), running);
+                let shown = fight_words(plan, fight, name, day.as_deref(), running);
+                name = shown.name;
                 let start = (!running).then(|| match &fight.saved {
                     Some(saved) => Act::Resume(saved.target()),
                     None => Act::Start(fight.path.clone()),
                 });
-                ("fight", ComingWhat::Fight(fight.id, words, strong, start))
+                (
+                    "fight",
+                    ComingWhat::Fight(fight.id, shown.words, shown.strong, start),
+                )
             }
             What::Group(at) => {
                 let group = plan.groups[*at].clone();
@@ -127,7 +132,7 @@ fn coming(rows: &Rows, book: &Book, plan: &Plan<'_>, index: Option<&ContentIndex
         };
         Coming {
             key: format!("{kind}-{}", row.name.to_lowercase()),
-            name: row.name.clone(),
+            name,
             what,
         }
     });
@@ -141,7 +146,7 @@ enum Act {
     Start(String),
     Back(&'static str),
     Join(Uuid, Arc<RunGroup>),
-    Group(String),
+    Group(Uuid),
     Session,
 }
 
@@ -155,7 +160,7 @@ impl Act {
             }
             ComingWhat::Group(group, joins) => match run.filter(|_| *joins) {
                 Some((run, _)) => Self::Join(run, group.clone()),
-                None => Self::Group(group.path.clone()),
+                None => Self::Group(group.id),
             },
             ComingWhat::Many(_) => Self::Session,
         }
@@ -188,7 +193,7 @@ impl Act {
                 Some(_) => Ok(()),
                 None => Err("No fight is open.".to_owned()),
             },
-            Self::Group(path) => edit_group(root, &path),
+            Self::Group(id) => edit_group(root, id),
             Self::Session => {
                 read(root, None);
                 Ok(())
@@ -197,21 +202,16 @@ impl Act {
     }
 }
 
-fn edit_group(root: &mut SplatRoot, path: &str) -> Result<(), String> {
+fn edit_group(root: &mut SplatRoot, id: Uuid) -> Result<(), String> {
     use crate::encounters::PlanOpen;
     let blocked = with_plan(root, |_, _, _, plan| plan.group_blocked.map(str::to_owned));
     if let Some(why) = blocked.flatten() {
         return Err(why);
     }
-    let campaign = root
-        .app
-        .campaigns
-        .active_campaign()
-        .ok_or("No campaign is open.")?;
     if root.app.sessions.gv_open_played().is_some() {
-        match root.app.encounters.open_group_in_plan(path, &campaign) {
+        let session = root.app.sessions.gv_selected();
+        match root.app.encounters.open_group_in_plan(id, session) {
             PlanOpen::Opened => root.app.sessions.gv_group_opened(),
-            PlanOpen::Refused(why) => return Err(why.to_owned()),
             PlanOpen::Failed => {
                 root.app.page = crate::Page::Encounters;
                 return Ok(());
@@ -294,8 +294,16 @@ fn row(
     let content = kit::v_flex().w_full().min_w_0().child(title).child(second);
 
     let act = Act::of(row, run);
-    let starts = matches!(act, Act::Continue(_) | Act::Resume(_) | Act::Start(_));
-    let held = blocked.filter(|_| starts).map(str::to_owned);
+    let held = match (&row.what, &act) {
+        (ComingWhat::Fight(id, ..), Act::Start(_)) => {
+            room.root.app.encounters.fight_blocked(*id, None)
+        }
+        (ComingWhat::Fight(id, ..), Act::Resume(target)) => {
+            room.root.app.encounters.fight_blocked(*id, Some(target))
+        }
+        (_, Act::Continue(_)) => blocked.map(str::to_owned),
+        _ => None,
+    };
     let word = act.word();
     let press = |act: Act, held: Option<String>| -> RowAct {
         Rc::new(move |root, _, _| {
@@ -308,7 +316,7 @@ fn row(
     };
     let menu = match &row.what {
         ComingWhat::Group(group, true) => {
-            let edit = Act::Group(group.path.clone());
+            let edit = Act::Group(group.id);
             vec![Control::new(edit.word(), "", press(edit, None))]
         }
         _ => Vec::new(),

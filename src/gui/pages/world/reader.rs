@@ -82,14 +82,11 @@ pub(super) fn render(
     let passage = root.app.world_page.passage();
     let jump = &mut root.pages.world.jump;
     (jump.campaign, jump.passage) = (Some(campaign.id), passage);
-    let scope = &super::detail_scope();
     let mut footer = super::footer::page_acts(root, Some(id), cx);
-    footer.extend(super::super::trackers::history::results(
-        root, id, scope, cx,
-    ));
+    footer.extend(super::super::trackers::history::results(root, id, cx));
     let body = render_reader(root, Host::World, at, index, campaign, window, cx);
     let jump = &mut root.pages.world.jump;
-    let pane = kit::Pane::form(("world-reader", id.as_u128() as u64), scope)
+    let pane = kit::Pane::form(("world-reader", id.as_u128() as u64))
         .scroll(&jump.scroll(id))
         .find(&jump.find, "Find in note")
         .messages(footer)
@@ -1048,7 +1045,7 @@ fn title_line(
             quiet("world-start-fight", "Start fight")
                 .icon(icons::RUN)
                 .name(format!("Start a fight with {name}"))
-                .blocked(reader.start_blocked)
+                .blocked(root.app.encounters.unplanned_blocked(fight))
         } else {
             let button = quiet("world-add-to-fight", "Add to fight")
                 .icon(icons::ADD)
