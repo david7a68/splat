@@ -10,7 +10,6 @@ pub struct RunPage {
     pub started_by_click: bool,
     pub selected: usize,
     pub follows_turn: bool,
-    pub record: Option<usize>,
     pub also: BTreeSet<usize>,
     pub panel: Panel,
     pub effect_open: Option<String>,
@@ -55,18 +54,10 @@ impl RunPage {
     pub fn select_row(&mut self, row: usize) {
         self.selected = row;
         self.follows_turn = false;
-        self.record = None;
     }
 
     pub fn show(&mut self, panel: Panel) {
-        self.record = None;
         self.panel = panel;
-    }
-
-    pub fn inspect_record(&mut self, index: usize) {
-        self.panel = Panel::Record;
-        self.record = Some(index);
-        self.make_room();
     }
 
     pub fn reveal_card(&mut self) {
@@ -91,8 +82,7 @@ impl RunPage {
     }
 
     pub fn corrects(&self, row: usize) -> bool {
-        let shown = self.record.unwrap_or(self.selected);
-        self.panel == Panel::Record && !self.hide_panel && shown == row
+        self.panel == Panel::Record && !self.hide_panel && self.selected == row
     }
 
     pub fn inline_total(&self, row: usize) -> bool {
@@ -104,7 +94,6 @@ impl RunPage {
     }
 
     pub(super) fn keep_fields(&mut self, count: usize) {
-        self.record = self.record.filter(|row| *row < count);
         self.live_initiative = self.live_initiative.filter(|row| *row < count);
     }
 
@@ -213,7 +202,7 @@ mod tests {
         // An open editor stays while its row does.
         run.open_initiative(1);
         assert!(run.page.inline_total(1));
-        run.page.inspect_record(1);
+        run.inspect_record(1, RowFocus::CorrectTotal);
         assert!(!run.page.inline_total(1), "Correct takes the open total");
         run.page.show(Panel::Reference);
         for (rows, open) in [(2, Some(1)), (1, None)] {

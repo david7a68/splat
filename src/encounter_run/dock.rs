@@ -1,5 +1,6 @@
 //! Amount: what the DM types, and what it does to the targets.
 use super::{Command, FocusTarget, Panel, Run};
+use std::collections::btree_map::Entry;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
@@ -65,9 +66,10 @@ impl Amount {
 }
 
 impl Act {
+    /// `amount` is what the row takes: a half share is halved already.
     pub(super) fn command(self, run: &Run, index: usize, amount: i64) -> Command {
         match self {
-            Self::Damage => Command::Damage(index, run.damage_share(index, amount)),
+            Self::Damage => Command::Damage(index, amount),
             Self::Heal => Command::Heal(index, amount),
             Self::TempHp => Command::TempHp(index, amount),
             Self::SetHp => Command::Health(index, Some(amount), run.rows()[index].max_hp),
@@ -75,7 +77,132 @@ impl Act {
     }
 }
 
+fn amount_words(words: &str) -> String {
+    match Amount::read(words).and_then(|amount| amount.act(None)) {
+        Ok((Act::Damage, n)) => format!("{n} damage"),
+        Ok((Act::Heal, n)) => format!("{n} healing"),
+        Ok((_, n)) => format!("HP {n}"),
+        Err(_) => format!("\u{201c}{words}\u{201d}"),
+    }
+}
+
+/// Amount belongs to the targets that the panel names. Each path that names other ones goes
+/// through `leave_amount`, so a number waits on its rows until the DM applies or drops it.
 impl Run {
+    /// What each target takes of the amount, as the words that wait on its row.
+    pub(super) fn amount_shares(&self) -> Vec<(usize, String)> {
+        let words = self.dock.amount.trim();
+        let damage = Amount::read(words).ok().and_then(Amount::damage);
+        let mut rows = self.targets();
+        if rows.is_empty() && self.dock.typed {
+            rows.push(self.page.selected);
+        }
+        rows.retain(|row| *row < self.rows().len());
+        let share = |row: usize| match damage {
+            Some(amount) => self.damage_share(row, amount).to_string(),
+            None => words.to_owned(),
+        };
+        let shares = rows.into_iter().map(|row| (row, share(row)));
+        shares
+            .filter(|(_, words)| !words.is_empty() && words != "0")
+            .collect()
+    }
+
+    pub fn leave_amount(&mut self) {
+        for (row, words) in self.amount_shares() {
+            let key = self.rows()[row].key.clone();
+            self.unapplied.entry(key).or_default().push(words);
+        }
+        self.dock.clear_amount();
+    }
+
+    pub(super) fn waits_on(&self, row: usize) -> &[String] {
+        let waits = self.unapplied.get(&self.rows()[row].key);
+        waits.map_or(&[], Vec::as_slice)
+    }
+
+    pub fn unapplied(&self, row: usize) -> Option<String> {
+        let waits = self.waits_on(row).iter();
+        let words: Vec<_> = waits.map(|it| amount_words(it)).collect();
+        let running = self.state.phase == super::Phase::Running;
+        (running && !words.is_empty()).then(|| splat_campaign::and_list(&words))
+    }
+
+    pub fn unapplied_note(&self) -> Option<String> {
+        let rows = (0..self.rows().len()).filter_map(|row| {
+            let name = self.rows()[row].shown_name();
+            Some(format!("{} for {name}", self.unapplied(row)?))
+        });
+        let rows: Vec<_> = rows.collect();
+        let rows: Vec<_> = rows.iter().map(String::as_str).collect();
+        let words = splat_campaign::encounter_run::some_names(&rows);
+        (!rows.is_empty()).then(|| format!("Not applied: {words}."))
+    }
+
+    pub(super) fn take_unapplied(&mut self, row: usize, words: &str) -> bool {
+        let key = self.rows()[row].key.clone();
+        let Entry::Occupied(mut waits) = self.unapplied.entry(key) else {
+            return false;
+        };
+        let at = waits.get().iter().rposition(|it| it == words);
+        at.map(|at| waits.get_mut().remove(at));
+        if waits.get().is_empty() {
+            waits.remove();
+        }
+        at.is_some()
+    }
+
+    /// Another number takes the place of the roll `old`, which is in Amount or on its row.
+    pub(super) fn replace_roll(&mut self, row: usize, old: i64) {
+        if self.take_unapplied(row, &old.to_string()) || self.dock.typed {
+            self.leave_amount();
+        }
+        self.dock.clear_amount();
+    }
+
+    /// One step applies all that waits on the row, or on every row.
+    pub fn settle_unapplied(&mut self, row: Option<usize>, apply: bool) {
+        let rows = row.map_or(0..self.rows().len(), |row| row..row + 1);
+        if apply {
+            let mut commands = Vec::new();
+            for row in rows.clone() {
+                for words in self.waits_on(row) {
+                    match Amount::read(words).and_then(|amount| amount.act(None)) {
+                        Ok((act, amount)) => commands.push(act.command(self, row, amount)),
+                        Err(reason) => return self.error = Some(reason),
+                    }
+                }
+            }
+            // The action on screen goes on: this step is not its step.
+            let dock = std::mem::take(&mut self.dock);
+            let done = self.try_command(Command::Several(commands));
+            self.dock = dock;
+            self.dock.reroll = None;
+            if !done {
+                return;
+            }
+        }
+        for row in rows {
+            let key = &self.state.participants[row].key;
+            self.unapplied.remove(key);
+        }
+        self.follow_with_keyboard();
+    }
+
+    /// A digit goes on after what the DM typed. A sign, or a digit after a roll, starts again.
+    pub fn type_amount(&mut self, key: &str) {
+        let digit = key.chars().all(|c| c.is_ascii_digit());
+        let typed = digit && self.dock.typed;
+        let before = if typed { self.amount() } else { "" };
+        self.edit_amount(format!("{before}{key}"));
+        self.dock.typed = true;
+        self.page.focus = Some(FocusTarget::Amount);
+    }
+
+    pub fn amount_typed(&self) -> bool {
+        self.dock.typed
+    }
+
     pub fn use_amount(&mut self, press: Option<Act>) {
         if self.dock.amount.trim().is_empty() {
             return;
@@ -86,7 +213,7 @@ impl Run {
             return;
         }
         self.dock.refused = None;
-        self.dock.amount.clear();
+        self.dock.clear_amount();
         self.clear_targets();
         self.follow_with_keyboard();
     }
@@ -148,7 +275,7 @@ impl Run {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::run;
+    use super::super::tests::{run, started};
     use super::{Act, Amount};
 
     #[test]
@@ -265,5 +392,42 @@ mod tests {
         assert_eq!(run.amount(), "6");
         run.select(2);
         assert_eq!(run.amount(), "");
+    }
+
+    #[test]
+    fn a_number_that_is_left_waits_on_its_row() {
+        type Leave = (&'static str, fn(&mut super::Run));
+        let ways: [Leave; 7] = [
+            ("another row", |run| run.select(2)),
+            ("the next turn", super::Run::next_turn),
+            ("Conditions of another row", |run| run.conditions_for(2)),
+            ("Escape", super::Run::leave_amount),
+            ("End fight", super::Run::ask_end),
+            ("Pause fight", |run| {
+                run.request_close();
+            }),
+            ("a conflict", |run| run.put_action_aside()),
+        ];
+        for (way, leave) in ways {
+            let mut run = started();
+            run.fixture_row(1).temporary_hp = 0;
+            run.run_command(super::Command::Concentration(1, true));
+            run.select(1);
+            let hp = run.row(1).hp().unwrap();
+            run.edit_amount("12".into());
+            leave(&mut run);
+            let left = (run.amount(), run.unapplied(1));
+            assert_eq!(left, ("", Some("12 damage".into())), "{way}");
+            // A second hit stays a second hit, with its own save. One Undo takes both back.
+            run.select(1);
+            run.edit_amount("3".into());
+            run.leave_amount();
+            run.settle_unapplied(Some(1), true);
+            let saves = run.state().conc_saves_after(1);
+            let applied = (run.row(1).hp(), saves, run.unapplied_note());
+            assert_eq!(applied, (Some(hp - 15), 1, None), "{way}: apply");
+            run.undo();
+            assert_eq!(run.row(1).hp(), Some(hp), "{way}: undo");
+        }
     }
 }

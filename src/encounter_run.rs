@@ -125,6 +125,7 @@ impl Run {
     }
 
     pub fn ask_end(&mut self) {
+        self.leave_amount();
         self.open_dialog(Dialog::End);
     }
 
@@ -275,6 +276,8 @@ pub struct Run {
     /// The last roll with no target: of the row with this key, or of the dice field.
     standalone: Option<(Option<String>, crate::rolls::Rolled)>,
     typed: BTreeMap<(String, Field), String>,
+    /// The amounts that the DM left before they were applied, by the key of their row.
+    unapplied: BTreeMap<String, Vec<String>>,
     pub effect_refused: Option<(String, String)>,
     pub dice: String,
     pub dice_error: Option<String>,
@@ -458,7 +461,9 @@ impl Run {
             let sync = self.syncs.get(&index);
             let rest = sync.is_some_and(|sync| sync.preparing_rest());
             let (note, effect) = (Some(RowFocus::Note), Some(RowFocus::OtherEffect));
+            let waits = !self.waits_on(index).is_empty();
             for (_, what, panel, field) in [
+                (waits, "amount", Panel::Reference, None),
                 (typed(Field::Note), "DM note", Panel::Record, note),
                 (typed(Field::Effect), "effect", Panel::Conditions, effect),
                 (rest, "rest", Panel::Record, None),
@@ -824,6 +829,12 @@ impl Run {
             let words = self.typed.get(&(p.key.clone(), Field::Effect));
             let words = words.filter(|words| !words.is_empty());
             claim.changes(drafts, words.is_some(), || words);
+            let (claim, saved) = drafts.claim(&self.draft_editor, field("amount"));
+            if let Some(waits) = saved {
+                self.unapplied.entry(p.key.clone()).or_insert(waits);
+            }
+            let waits = self.unapplied.get(&p.key);
+            claim.changes(drafts, waits.is_some(), || waits);
             if let Some(sync) = self.syncs.get_mut(&index) {
                 sync.recover_rest(drafts, &row);
             }
@@ -873,6 +884,8 @@ impl Run {
     }
 
     fn follow_turn(&mut self) {
+        self.leave_amount();
+        self.waiting = None;
         if let Some(current) = self.current() {
             self.page.follow_turn(current);
         }

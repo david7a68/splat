@@ -17,6 +17,7 @@ pub enum Fix {
     SaveAsNew,
     Replace,
     Dismiss,
+    Unapplied(bool),
     Log,
     Packages,
     EditGroup(uuid::Uuid),
@@ -65,6 +66,13 @@ impl Run {
         }
         if let Some(error) = self.error.as_ref().filter(|_| refused.is_none()) {
             notes.push(Note::new(Tone::Error, error).dismiss());
+        }
+        if let Some(words) = self.unapplied_note() {
+            notes.push(
+                Note::new(Tone::Warning, words)
+                    .choice("Apply", Fix::Unapplied(true))
+                    .choice("Drop", Fix::Unapplied(false)),
+            );
         }
         if let Some(words) = self
             .notice
@@ -164,6 +172,7 @@ impl Run {
                 (self.error, self.notice) = (None, None);
                 self.page.return_to_side();
             }
+            Fix::Unapplied(apply) => self.settle_unapplied(None, apply),
             Fix::Log => {
                 self.page.show(super::Panel::Log);
                 self.page.wants_side_closed = true;

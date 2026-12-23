@@ -4,31 +4,45 @@ use gpui::{
     App, Bounds, Div, ElementId, FocusHandle, InteractiveElement, IntoElement, ParentElement,
     Pixels, Stateful, Styled, WeakFocusHandle, Window,
 };
+use std::time::{Duration, Instant};
 
-pub(crate) fn initial(words: &str) -> Option<char> {
-    words
-        .chars()
-        .find(|c| c.is_alphanumeric())
-        .and_then(|c| c.to_lowercase().next())
-}
+/// Letters that follow each other within this time are one word.
+const WORD: Duration = Duration::from_secs(1);
 
-pub(crate) fn type_ahead(
+/// The row whose words start with the letters typed now. One letter again and again goes through
+/// its rows.
+pub(crate) fn type_ahead<S: AsRef<str>>(
     key: &gpui::Keystroke,
     at: usize,
     count: usize,
-    first: impl Fn(usize) -> Option<char>,
+    words: impl Fn(usize) -> S,
+    window: &Window,
+    cx: &mut App,
 ) -> Option<usize> {
     let mut chars = key.key_char.as_deref().unwrap_or(&key.key).chars();
     let typed = chars
         .next()
         .filter(|c| c.is_alphanumeric() && chars.next().is_none())?;
-    let typed = typed.to_lowercase().next()?;
-    Some(
-        (1..=count)
+    let letter: String = typed.to_lowercase().collect();
+    let now = cx.background_executor().now();
+    let kept = &mut super::layer::of(window, cx).focus.word;
+    let before = kept.take().filter(|(_, until)| now < *until);
+    let before = before.map(|(word, _)| word).filter(|word| *word != letter);
+    let find = |typed: &str, from: usize| {
+        let starts = |&row: &usize| {
+            let words = words(row).as_ref().to_lowercase();
+            let words = words.trim_start_matches(|c: char| !c.is_alphanumeric());
+            words.starts_with(typed)
+        };
+        (from..count + from)
             .map(|step| (at + step) % count)
-            .find(|&index| first(index) == Some(typed))
-            .unwrap_or(at),
-    )
+            .find(starts)
+    };
+    let word = before.map(|word| word + &letter);
+    let whole = word.and_then(|word| Some((find(&word, 0)?, word)));
+    let (row, word) = whole.unwrap_or_else(|| (find(&letter, 1).unwrap_or(at), letter));
+    *kept = Some((word, now + WORD));
+    Some(row)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,6 +70,8 @@ pub(super) struct Seen {
     due: bool,
     again: bool,
     page_ask: Option<(Bounds<Pixels>, Align)>,
+    /// The letters of `type_ahead`, and the end of their time.
+    word: Option<(String, Instant)>,
 }
 
 pub fn note_focus(window: &Window, cx: &mut App) {

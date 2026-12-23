@@ -322,8 +322,7 @@ impl Run {
         } else {
             self.page.add_target(index);
         }
-        self.dock.offer = None;
-        self.dock.targets_changed(false);
+        (self.dock.offer, self.dock.refused) = (None, None);
         self.page.focus = Some(FocusTarget::Amount);
     }
 
@@ -395,7 +394,13 @@ impl Run {
 
     pub(super) fn amount_command(&self, amount: i64, act: super::dock::Act) -> Command {
         let targets = self.targets();
-        let command = |row| act.command(self, row, amount);
+        let command = |row| {
+            let share = match act {
+                super::dock::Act::Damage => self.damage_share(row, amount),
+                _ => amount,
+            };
+            act.command(self, row, share)
+        };
         if let [row] = targets.as_slice() {
             return command(*row);
         }
@@ -404,16 +409,30 @@ impl Run {
 
     pub fn select(&mut self, index: usize) {
         self.page.reveal_card();
-        self.dock.leave_save();
-        if self.page.selected != index || !self.page.also.is_empty() || self.page.lookup_open {
-            self.dock.targets_changed(self.page.lookup_open);
+        if self.targets() != [index] || self.save_caster().is_some() {
+            self.leave_amount();
         }
+        self.dock.leave_save();
         self.clear_targets();
         if self.page.selected != index {
             self.page.scroll = true;
         }
         self.page.select_row(index);
         self.page.focus = Some(FocusTarget::Amount);
+    }
+
+    /// Makes the panel name `row`. One of several targets comes first and leaves none out.
+    pub(super) fn bring(&mut self, row: usize) {
+        if self.page.also.remove(&row) {
+            self.page.also.insert(self.page.selected);
+            self.page.select_row(row);
+        } else if self.page.selected != row {
+            if self.save_caster().is_some() {
+                self.put_action_aside();
+            }
+            self.select(row);
+        }
+        self.page.keyboard_row = None;
     }
 
     pub fn follow_with_keyboard(&mut self) {
@@ -451,12 +470,14 @@ impl Run {
     }
 
     pub fn inspect_record(&mut self, row: usize, field: RowFocus) {
-        self.page.inspect_record(row);
+        self.bring(row);
+        self.page.show(Panel::Record);
+        self.page.make_room();
         self.focus_row(row, field);
     }
 
     pub fn conditions_for(&mut self, row: usize) {
-        self.set_key_row(row);
+        self.bring(row);
         self.page.panel = Panel::Conditions;
         self.page.wants_side_closed = true;
         self.focus_row(row, RowFocus::Conditions);
@@ -476,9 +497,23 @@ impl Run {
             return;
         }
         self.take_typed(key, Field::Effect);
-        self.page.effect_open.take_if(|open| open == key);
-        if self.state.phase == Phase::Running {
+        if !typed.is_empty() {
+            // A second effect can follow. Enter in the empty field leaves it.
+            let inline = self.page.effect_open.as_deref() == Some(key);
+            let field = match inline {
+                true => RowFocus::InlineEffect,
+                false => RowFocus::OtherEffect,
+            };
+            self.focus_row(index, field);
+        } else if self.state.phase == Phase::Running {
+            self.page.effect_open = None;
             self.follow_with_keyboard();
+        }
+    }
+
+    pub fn leave_effect(&mut self, key: &str) {
+        if self.typed(key, Field::Effect).is_none_or(str::is_empty) {
+            self.page.effect_open.take_if(|open| open == key);
         }
     }
 
@@ -486,7 +521,7 @@ impl Run {
         if self.state.phase != Phase::Running {
             return;
         }
-        self.set_key_row(row);
+        self.bring(row);
         let key = self.rows()[row].key.clone();
         self.focus_row(row, RowFocus::InlineEffect);
         self.page.effect_open = Some(key);
@@ -507,6 +542,7 @@ impl Run {
     }
 
     pub fn request_close(&mut self) -> bool {
+        self.leave_amount();
         let closed = self.closes_without_asking() && self.close_run().is_ok();
         if !closed {
             self.ask_close();

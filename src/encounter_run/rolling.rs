@@ -125,15 +125,9 @@ pub(super) struct Dock {
 }
 
 impl Dock {
-    fn clear_amount(&mut self) {
+    pub fn clear_amount(&mut self) {
         self.amount.clear();
         self.typed = false;
-    }
-
-    fn aim(&mut self) {
-        self.clear_amount();
-        self.shares.clear();
-        (self.offer, self.refused) = (None, None);
     }
 
     fn share_of(&self, row: usize) -> Option<Share> {
@@ -155,13 +149,6 @@ impl Dock {
                 let share = self.share_of(row).unwrap_or(Share::Full);
                 self.shares.insert(row, share);
             }
-        }
-    }
-
-    pub fn targets_changed(&mut self, fresh: bool) {
-        self.refused = None;
-        if fresh || !self.typed {
-            self.amount.clear();
         }
     }
 
@@ -195,6 +182,13 @@ pub struct Cast {
     dock: Dock,
     selected: usize,
     also: BTreeSet<usize>,
+}
+
+impl Cast {
+    /// Its step dealt the amount. Else another spell took its place, and it has none.
+    pub(super) fn applied(&self) -> bool {
+        !self.dock.amount.is_empty()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -276,6 +270,8 @@ pub enum RowChoice {
     ConcRoll,
     Defended(i64),
     Counter(Move<'static>, Condition),
+    /// Apply the amounts that wait on the row, or drop them.
+    Unapplied(bool),
 }
 
 fn counters(p: &Participant) -> Vec<(String, RowChoice)> {
@@ -451,7 +447,6 @@ impl Run {
     }
 
     fn offer(&mut self, row: usize, damage: i64) {
-        self.dock.amount.clear();
         self.dock.offer = Some((self.rows()[row].key.clone(), damage));
     }
 
@@ -542,14 +537,12 @@ impl Run {
         inspired: bool,
     ) {
         self.state.roll_results.clear();
+        self.leave_amount();
         if self.page.selected != actor {
             self.select(actor);
         }
-        let (mut amount, mut typed) = Default::default();
         if self.armed().is_some() || matches!(link, RollLink::SaveDc { .. }) {
             self.clear_targets();
-        } else {
-            (amount, typed) = (std::mem::take(&mut self.dock.amount), self.dock.typed);
         }
         let concentrates = occurrence.is_some_and(|occurrence| {
             if let Some(record) = self.actor_sheet(actor) {
@@ -570,15 +563,13 @@ impl Run {
                 concentrates,
                 cast: false,
             }),
-            amount,
-            typed,
             ..Dock::default()
         };
     }
 
     pub fn disarm(&mut self) {
         if self.save_caster().is_some() {
-            self.end_cast();
+            self.end_cast(false);
         }
         (self.dock.armed, self.dock.asking, self.dock.offer) = (None, None, None);
     }
@@ -592,7 +583,6 @@ impl Run {
     ) -> Result<(), String> {
         let mode = if inspired { Mode::Advantage } else { mode };
         let outcome = self.roll(actor, link, mode, (0, 0), inspired)?;
-        self.dock.targets_changed(false);
         if let Some(first) = outcome.first.as_ref().or(outcome.damage.as_ref()) {
             let key = self.rows()[actor].key.clone();
             self.badge(actor, &*first.headline());
@@ -713,6 +703,9 @@ impl Run {
         if kept.save.is_some() {
             self.show_save_damage(&outcome);
         } else if kept.shown != kept.actor {
+            if let Some(old) = &kept.outcome.damage {
+                self.replace_roll(kept.shown, old.total.max(0));
+            }
             self.show_attack(kept.shown, &outcome);
         } else if let Some(first) = outcome.first.as_ref().or(outcome.damage.as_ref()) {
             let old = kept.outcome.first.as_ref().or(kept.outcome.damage.as_ref());
@@ -818,6 +811,9 @@ impl Run {
                 if saves {
                     self.set_share(row, Share::Defended(damage));
                 } else {
+                    let kinds = self.dock.badges.get(&row).into_iter();
+                    let kinds = kinds.flat_map(|badge| &badge.kinds);
+                    self.replace_roll(row, kinds.map(|(amount, _)| amount).sum());
                     self.dock.fill(damage);
                 }
                 self.page.focus = Some(FocusTarget::Amount);
@@ -835,6 +831,7 @@ impl Run {
                 self.on_condition(row, &shown, |row, at| Command::Counter(row, at, press));
                 return self.follow_with_keyboard();
             }
+            RowChoice::Unapplied(apply) => return self.settle_unapplied(Some(row), apply),
             RowChoice::Damage(index) => match self.dock.asking.take() {
                 Some(asking) if asking.row == row => self.answer(asking, index),
                 _ => Ok(()),
@@ -993,6 +990,11 @@ impl Run {
             choices.push((failed, RowChoice::ConcSave(false)));
             sections.push((format!("Concentration save, DC {dc}{more}"), choices));
         }
+        if let Some(words) = self.unapplied(row) {
+            let choice = |act, apply| (format!("{act} {words}"), RowChoice::Unapplied(apply));
+            let choices = vec![choice("Apply", true), choice("Drop", false)];
+            sections.push(("Not applied".into(), choices));
+        }
         sections.push((format!("{name} · Counters"), counters(p)));
         sections.retain(|(_, items)| !items.is_empty());
         sections
@@ -1069,7 +1071,9 @@ impl Run {
     }
 
     fn aim(&mut self, row: usize) {
-        self.dock.aim();
+        self.leave_amount();
+        self.dock.shares.clear();
+        (self.dock.offer, self.dock.refused) = (None, None);
         self.page.attack_target(row);
     }
 
@@ -1161,7 +1165,6 @@ impl Run {
             if let Some(caster) = self.save_caster() {
                 self.page.select_row(caster);
             }
-            self.dock.leave_save();
         }
         (self.dock.refused, self.dock.offer) = (None, None);
         self.dock.saves.remove(&row);
@@ -1429,8 +1432,10 @@ impl Run {
         let Some(rolled) = &outcome.damage else {
             return;
         };
+        if self.dock.typed {
+            self.leave_amount();
+        }
         self.dock.forget_defended();
-        self.dock.typed = false;
         for row in self.targets() {
             self.dock.badges.remove(&row);
             self.state.roll_results.remove(&row);
@@ -1493,15 +1498,26 @@ impl Run {
             if *caster == armed.actor
                 && armed.concentrates
                 && rolls::link_label(&armed.link) != spell);
-        (applied || replaced).then(|| self.cast_now())
+        (applied || replaced).then(|| {
+            let mut cast = self.cast_now();
+            if !applied {
+                cast.dock.forget_save_damage();
+                cast.dock.clear_amount();
+            }
+            cast
+        })
     }
 
-    pub(super) fn end_cast(&mut self) {
+    pub(super) fn end_cast(&mut self, applied: bool) {
         let Some(actor) = self.armed().map(|armed| armed.actor) else {
             return;
         };
+        if applied {
+            self.dock.clear_amount();
+        } else {
+            self.leave_amount();
+        }
         self.dock.saves.clear();
-        self.dock.clear_amount();
         (self.dock.armed, self.dock.asking, self.dock.offer) = (None, None, None);
         self.clear_targets();
         if actor < self.rows().len() {
@@ -1514,6 +1530,7 @@ impl Run {
         if self.existing(actor).is_none() || self.existing(Some(cast.selected)).is_none() {
             return;
         }
+        self.leave_amount();
         self.page.keyboard_row = None;
         self.dock = cast.dock;
         self.page.restore_targets(cast.selected, cast.also);
@@ -1655,7 +1672,7 @@ impl Run {
         }
     }
 
-    /// The action that the review of a sheet put aside. The next act of the fight ends it.
+    /// The action that the DM left for another row. The next turn, Undo or Redo ends it.
     pub fn waiting_action(&self) -> Option<String> {
         let armed = self.waiting.as_ref()?.dock.armed.as_ref()?;
         let idle = self.armed().is_none() && self.amount().is_empty();
@@ -1665,6 +1682,17 @@ impl Run {
     pub fn resume_action(&mut self) {
         if let Some(cast) = self.waiting.take() {
             self.resume_cast(cast);
+            // Its amount waits on the targets: it comes back whole, or the DM settled it.
+            let shares = self.amount_shares();
+            let waits = |(row, words): &(usize, String)| self.waits_on(*row).contains(words);
+            if shares.iter().all(waits) {
+                for (row, words) in shares {
+                    self.take_unapplied(row, &words);
+                }
+            } else {
+                self.dock.forget_save_damage();
+                self.dock.clear_amount();
+            }
             self.page.show(Panel::Reference);
             self.page.scroll = true;
         }
@@ -1674,11 +1702,13 @@ impl Run {
         if self.armed().is_some() {
             self.waiting = Some(self.cast_now());
         }
+        self.leave_amount();
         self.dock = Dock::default();
         self.clear_targets();
     }
 
     pub(super) fn end_action(&mut self) {
+        self.leave_amount();
         if let Some(armed) = std::mem::take(&mut self.dock).armed {
             let action = rolls::link_label(&armed.link);
             self.tell(format!("{action} ended."));
@@ -2084,21 +2114,13 @@ mod tests {
         assert_eq!(run.amount(), "15");
         run.damage(&[1, 1, 1, 1]);
         assert_eq!(run.amount(), "4", "a new roll replaces a typed amount");
-        // The arrow keys leave the save's targets, and its damage with them.
+        // The arrow keys leave the save's targets. The typed amount and the roll wait there.
         run.select(1);
         assert_eq!(run.amount(), "");
-
-        // A new roll retires damage that waits in Amount; typed words stay.
-        for (typed, left) in [(false, ""), (true, "9")] {
-            let mut run = started();
-            if typed {
-                run.edit_amount("9".into());
-            } else {
-                run.dock.fill(9);
-            }
-            run.use_link(check());
-            assert_eq!(run.amount(), left);
-        }
+        assert_eq!(
+            [1, 2].map(|row| run.unapplied(row).unwrap()),
+            ["15 damage and 4 damage", "7 damage and 2 damage"]
+        );
     }
 
     #[test]

@@ -104,7 +104,7 @@ impl Run {
         }
         let results = self.save_results(&command);
         let cast = self.cast_for_step(&command, &results);
-        let damage: BTreeMap<_, _> = rolling::damage_shares(&command).into_iter().collect();
+        let damage = rolling::damage_shares(&command);
         let mut next = before.clone();
         let (label, mut line) = self.stage(&mut next, command)?;
         let turns = (!turn).then(|| turn_words(&before, &next, self.initiative.roster_ties));
@@ -150,7 +150,7 @@ impl Run {
         self.unsaved = joins.is_none() || self.storage.is_none();
         let rolled = label.starts_with(RECHARGE_STEP);
         let started = before.phase == Phase::Running;
-        let cast_done = cast.is_some();
+        let cast_done = cast.as_ref().map(rolling::Cast::applied);
         let step = Step::between(before, next.clone());
         self.install(next);
         self.undone.clear();
@@ -164,8 +164,8 @@ impl Run {
         (self.dock.reroll, self.dock.offer) = (None, None);
         self.error = None;
         self.notice = (rolled || !(turns.is_empty() || arrival)).then_some(line);
-        if cast_done {
-            self.end_cast();
+        if let Some(applied) = cast_done {
+            self.end_cast(applied);
         }
         if started && self.ended() {
             self.page.show(Panel::Log);
@@ -335,10 +335,20 @@ fn several(next: &mut State, commands: Vec<Command>, ties: bool) -> Result<Did, 
     }
     let last = next.log.pop().filter(|_| !labels.is_empty());
     let last = last.ok_or("Choose a target first.")?;
-    let label = if alike {
-        let one = &labels[most.1];
-        let what = one.split_once(" to ").or_else(|| one.split_once(" on "));
-        let what = what.map_or(one.as_str(), |(what, _)| what);
+    let parts = |label: &'_ String| {
+        let parts = label
+            .split_once(" to ")
+            .or_else(|| label.split_once(" on "));
+        parts.map(|(what, who)| (what.to_owned(), who.to_owned()))
+    };
+    // Two hits on one row are not two participants.
+    let who: HashSet<_> = labels
+        .iter()
+        .filter_map(parts)
+        .map(|(_, who)| who)
+        .collect();
+    let label = if alike && who.len() == labels.len() {
+        let what = parts(&labels[most.1]).map_or_else(String::new, |(what, _)| what);
         format!("{what} for {} participants", labels.len())
     } else {
         labels.join(" and ")

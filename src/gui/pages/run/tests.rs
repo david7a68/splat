@@ -199,8 +199,12 @@ fn an_amount_hits_heals_halves_and_comes_back() {
     assert_eq!(amount(&mut shell), "=20");
     shell.press("shift-enter");
     assert_eq!(hp(&mut shell, CASTER), full - 7, "Shift+Enter only heals");
-    shell.press("escape");
-    assert_eq!(amount(&mut shell), "");
+    shell.press("ctrl-a backspace");
+    // Amount takes no letter, and no letter alone runs a command of the fight.
+    let now = |shell: &mut Shell| (shell.read_run(Run::step_count), turn(shell), amount(shell));
+    let before = now(&mut shell);
+    shell.press("n u s x shift-a shift-c");
+    assert_eq!(now(&mut shell), before, "a letter changed the fight");
 
     let undo = shell.expect_unclipped("id:run-undo");
     shell.click("id:run-undo");
@@ -230,7 +234,8 @@ fn an_amount_hits_heals_halves_and_comes_back() {
     shell.press("enter");
     let now = [CASTER, WOLF].map(|name| hp(&mut shell, name));
     assert_eq!(now, [full - 11, wolf_hp - 9]);
-    shell.press("u");
+    // With no digit of its own, Amount gives Ctrl+Z to the fight.
+    shell.press("ctrl-z");
     let now = [CASTER, WOLF].map(|name| hp(&mut shell, name));
     assert_eq!(now, [full - 7, wolf_hp], "one step for both rows");
 
@@ -245,21 +250,53 @@ fn an_amount_hits_heals_halves_and_comes_back() {
     shell.press("space h 9");
     assert_eq!(aim(&mut shell).1, [key_row]);
     let held = aim(&mut shell);
+    // Letters find a condition by its name. Space goes on, and Enter ends the visit.
     shell.press("c");
     assert_eq!(panel(&mut shell), Panel::Conditions);
-    shell.press("down space");
-    assert!(states(&mut shell, &name).contains("Deafened"));
-    let before = turn(&mut shell);
-    shell.press("n i t");
-    assert_eq!((aim(&mut shell), turn(&mut shell)), (held.clone(), before));
-    shell.press("escape shift-c");
+    shell.press("d e space p r enter");
+    assert_eq!(states(&mut shell, &name), "Deafened · Prone");
+    let kept = (panel(&mut shell), aim(&mut shell), selected(&mut shell));
+    assert_eq!(kept, (Panel::Reference, held, name.clone()));
+    shell.press("alt-c");
     assert!(row(&mut shell, &name).concentrates());
-    shell.press("shift-c shift-a");
+    shell.press("alt-c alt-a");
     let p = row(&mut shell, &name);
     assert!(!p.concentrates() && !p.present);
-    shell.press("shift-a ctrl-a backspace 4 t");
+    shell.press("alt-a ctrl-a backspace 4 t");
     let p = row(&mut shell, &name);
-    assert!(p.present && p.temporary_hp == 4, "{:?}", aim(&mut shell));
+    let ready = p.present && p.temporary_hp == 4;
+    assert!(ready, "present with 4 temporary HP: {:?}", aim(&mut shell));
+}
+
+/// The DM looks at the table: a number that is not applied waits on its creature, says so, and
+/// goes to no other one.
+#[test]
+fn a_number_goes_to_the_creature_that_the_panel_names() {
+    let mut shell = Shell::new("encounter-run", Seed::Campaign);
+    open_saved(&mut shell, RUN);
+    let [cultist, wolf] = [CASTER, WOLF].map(|name| hp(&mut shell, name));
+    shell.click(CASTER);
+    shell.press("8 ctrl-enter");
+    shell.expect_words(&format!("Not applied: 8 damage for {CASTER}."));
+    shell.capture("encounter-run__14-number-not-applied__1200x800");
+    // The menu of a row does not choose it. What opens from the menu is about that row, whole.
+    shell.right_click(WOLF);
+    shell.click(Query::menu("Conditions"));
+    shell.expect_target(&format!("Selected: {WOLF}"), "one subject in the panel");
+    shell.capture("encounter-run__15-conditions-from-the-menu__1200x800");
+    shell.press("5 enter");
+    let both = |shell: &mut Shell| [CASTER, WOLF].map(|name| hp(shell, name));
+    assert_eq!(both(&mut shell), [cultist, wolf - 5], "a digit is damage");
+    shell.click("Apply");
+    assert_eq!(both(&mut shell), [cultist - 8, wolf - 5], "Apply");
+    assert!(!shell.has_text(|text| text.contains("Not applied")));
+    // The same from the row, and by key.
+    shell.press("3 down");
+    shell.click(&format!("Apply 3 damage to {WOLF}"));
+    assert_eq!(hp(&mut shell, WOLF), wolf - 8, "the part of the row");
+    shell.press("6 up 2 down shift-f10");
+    shell.click(Query::menu("Drop 6 damage"));
+    shell.expect_contains("Not applied: 2 damage for");
 }
 
 /// Damage makes a concentration save due. The row's menu records it and keeps the DM's work.
@@ -268,7 +305,7 @@ fn a_concentration_save_waits_on_its_row() {
     let mut shell = Shell::new("encounter-run", Seed::Campaign);
     open_saved(&mut shell, RUN);
     shell.click(CASTER);
-    shell.press("shift-c 2 enter");
+    shell.press("alt-c 2 enter");
     let at = index(&mut shell, CASTER);
     let due = |shell: &mut Shell| shell.read_run(|run| run.conc_save_dc(at));
     assert_eq!(due(&mut shell), Some(10));
@@ -310,7 +347,7 @@ fn a_changed_run_file_stops_undo_and_keeps_both_versions() {
         fs::read(&there.0).is_ok_and(|bytes| bytes == there.1)
     });
     shell.update(|root, window, cx| window.focus(&root.focus, cx));
-    shell.press("u");
+    shell.press("ctrl-z");
     let refusal = "“add Frightened on Ember Cultist” was not undone. The run file changed on disk.";
     shell.expect_contains(refusal);
     assert!(states(&mut shell, CASTER).contains("Frightened"));
@@ -320,7 +357,7 @@ fn a_changed_run_file_stops_undo_and_keeps_both_versions() {
     let note = folder.join("Notes/Emberfall Rumours.md");
     let words = fs::read_to_string(&note).unwrap() + "\nThe bell rang twice at dusk.\n";
     outside::write(&note, &words).unwrap();
-    shell.press("u");
+    shell.press("ctrl-z");
     assert!(!states(&mut shell, CASTER).contains("Frightened"));
     assert!(!shell.has_text(|text| text.contains(refusal)));
     assert_eq!(fs::read_to_string(&note).unwrap(), words);
@@ -406,6 +443,7 @@ fn unsent_words_stay_with_their_row() {
     let now = turn(&mut shell);
     shell.click(HERO);
     assert_eq!(typed(&mut shell, HERO, Field::Effect), None);
+    shell.type_in("Amount", "7");
     shell.click("Pause fight");
     assert!(!shell.read_app(|app| app.encounters.has_run()));
     open_saved(&mut shell, RUN);
@@ -422,6 +460,7 @@ fn unsent_words_stay_with_their_row() {
     let mut shell = shell.restart("run-pause-draft", Exit::Crash);
     shell.click_through(&["Encounters", "id:run-strip-back"]);
     assert_eq!(typed(&mut shell, CASTER, Field::Effect), warded);
+    shell.expect_words(&format!("Not applied: 7 damage for {HERO}."));
 
     // The draft cannot be saved: the close says whose words would go, and goes to them.
     let mut shell = Shell::new("run-pause-draft", Seed::Campaign);
@@ -613,7 +652,7 @@ fn setup_starts_round_one_and_undo_brings_it_back() {
     play(&mut shell, Command::Note(0, "Redo after Begin".into()));
     let fought = state(&mut shell);
     shell.update(|root, window, cx| window.focus(&root.focus, cx));
-    shell.press("u u");
+    shell.press("ctrl-z ctrl-z");
     assert_eq!(phase(&mut shell), Phase::Setup);
     shell.press("ctrl-shift-z ctrl-shift-z");
     assert_eq!(state(&mut shell), fought);
@@ -1068,7 +1107,7 @@ fn a_group_joins_at_its_total_by_key_and_by_drag() {
     assert_eq!(count(&mut shell), after, "Escape ends the drag");
     shell.drag_target(&grip, HERO);
     assert!(count(&mut shell) > after);
-    shell.press("u");
+    shell.press("ctrl-z");
     assert_eq!(count(&mut shell), after, "the group leaves whole");
 
     // Two groups of one name keep their folders, and each its own total.
@@ -1264,11 +1303,21 @@ fn effects_and_counters_act_on_their_own_row() {
     shell.click(CASTER);
     let field = format!("id:run-effect-{}", row(&mut shell, CASTER).key);
     shell.click(&field);
+    // A second effect follows the first one, and a digit goes to Amount.
+    shell.press("enter");
+    shell.type_text("Unseen");
     shell.press("enter 4");
     assert_eq!(amount(&mut shell), "4");
-    assert!(states(&mut shell, CASTER).contains("Bless 10"));
+    let shown = states(&mut shell, CASTER);
+    assert!(
+        shown.contains("Bless 10") && shown.contains("Unseen"),
+        "both effects: {shown}"
+    );
     assert!(!states(&mut shell, HERO).contains("Bless"));
-    shell.press("escape e");
+    shell.expect_target(EFFECT, "the empty field closed");
+    shell.press("backspace");
+    shell.click("id:run-undo");
+    shell.press("e");
     shell.type_text("Haste");
     shell.press("escape");
     assert_eq!(typed(&mut shell, CASTER, Field::Effect), None);
@@ -1370,16 +1419,12 @@ fn keys_go_to_the_pane_that_has_them() {
         now = next;
     };
     shell.press("ctrl-k");
-    shell.press("n tab n");
-    moves(
-        &mut shell,
-        false,
-        "N is a word in Lookup, and no key on its controls",
-    );
+    shell.press("ctrl-enter tab ctrl-enter");
+    moves(&mut shell, false, "the key belongs to Lookup there");
     let blank = sessions::run_blank(&mut shell);
     shell.click_at(blank);
-    shell.press("n");
-    moves(&mut shell, true, "N moves the turn beside Lookup");
+    shell.press("ctrl-enter");
+    moves(&mut shell, true, "Ctrl+Enter moves the turn beside Lookup");
     assert!(shell.lookup_open());
     shell.press("escape");
     assert!(!shell.lookup_open());
@@ -1418,6 +1463,6 @@ fn keys_go_to_the_pane_that_has_them() {
     moves(&mut shell, true, "the next press moves the turn");
     shell.press("escape escape");
     assert!(!shell.notes_open());
-    shell.press("n");
-    moves(&mut shell, true, "N works after Notes");
+    shell.press("ctrl-enter");
+    moves(&mut shell, true, "Ctrl+Enter works after Notes");
 }

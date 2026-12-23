@@ -294,7 +294,6 @@ impl Run {
         step.id = self.next_step;
         self.next_step += 1;
         self.added.clear();
-        self.waiting = None;
         self.steps.push(step);
         self.dm_steps += 1;
         self.count_step();
@@ -333,16 +332,16 @@ impl Run {
         let there = Step { file, ..step };
         self.notice = None;
         self.dock.offer = None;
+        self.waiting = None;
         if forward {
             self.undone.pop();
-            let cast = there.cast.is_some();
+            let cast = there.cast.as_ref().map(rolling::Cast::applied);
             self.push_step(there);
-            if cast {
-                self.end_cast();
+            if let Some(applied) = cast {
+                self.end_cast(applied);
             }
         } else {
             self.steps.pop();
-            self.waiting = None;
             self.dm_steps += 1;
             self.count_step();
             self.added.clear();

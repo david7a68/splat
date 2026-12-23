@@ -332,8 +332,8 @@ row shows no time.
   so no entry is left naming a notice that is gone. A delete that takes the changes of other acts asks first. It
   writes nothing when the entry changed or is gone on disk. Its Undo puts each entry back after the entry it
   followed, so acts made since keep their places. Neither reverses later spending that relied on the old value.
-- **The `U` key** is the run's Undo and never takes back a tracker change. Beside Trackers the run's letter keys are
-  off, as beside any Lookup view.
+- **Ctrl+Z in a fight** is the run's Undo and never takes back a tracker change. Beside Trackers the run's letter
+  keys are off, as beside any Lookup view. A digit goes to Amount.
 - **Repair.** A row for an unknown tracker or word stays in the file and shows in a problems list. The DM fixes
   it with find and replace, because the keys are plain words. The Trackers view lists every problem at the end of
   its scroll area; a house rule note's reader lists its own: a definition that cannot be used, and a value below
