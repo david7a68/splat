@@ -335,12 +335,12 @@ fn render_body(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    // Lookup publishes the written note on its next index refresh.
-    if let Some(key) = &root.pages.trackers.saved
-        && root.app.trackers.rules.def(key).is_some()
+    // A rename can wrap onto another line. Reveal the menu once Lookup has the saved note.
+    if !root.app.lookup.updating_index()
+        && let Some(key) = root.pages.trackers.saved.take()
+        && root.app.trackers.rules.def(&key).is_some()
     {
-        form::focus(root, form::trigger(key));
-        root.pages.trackers.saved = None;
+        form::focus(root, form::trigger(&key));
     }
     let footer = footer(root, cx);
     let make = root.app.campaigns.active_id().is_some()

@@ -1220,12 +1220,20 @@ fn tracker_panel_layout() {
             });
             shell.capture_step("tracker-panel__supplies");
             let rows = shell.whole_rows("tracker-more-supply_");
-            let menu = "More actions for Supply 79";
             shell.type_in("Find a tracker", "Supply 79");
-            shell.choose_menu(menu, "Edit tracker…");
+            shell.choose_menu("More actions for Supply 79", "Edit tracker…");
+            let name = "Greater healing potions in the party’s bag of holding";
+            shell.type_text(name);
             shell.click("Save tracker");
+            shell.wait_until("the renamed tracker", |root| {
+                root.app
+                    .trackers
+                    .rules
+                    .def("supply_79")
+                    .is_some_and(|def| def.name == name)
+            });
             shell.expect_no_target("Clear tracker search", "Save clears the filter");
-            expect_focus(shell, menu);
+            expect_focus(shell, &format!("More actions for {name}"));
             (panel, rows)
         },
     );
