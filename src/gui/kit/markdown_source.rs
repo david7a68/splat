@@ -85,7 +85,9 @@ pub(super) fn decoration(look: Look) -> (Option<Type>, HighlightStyle) {
         font_family: (face == Some(Type::Mono)).then(|| Type::Mono.family_name()),
         font_weight: face.map(|face| face.weight()),
         font_style: italic.then(|| Type::ProseItalic.style()),
-        background_color: (look.role == Role::InlineCode && !look.markup).then_some(c.hover),
+        background_color: (look.role == Role::InlineCode && !look.markup)
+            .then_some(c.hover)
+            .or(look.highlight.then_some(c.highlight)),
         strikethrough: (look.struck && !look.markup).then(|| StrikethroughStyle {
             thickness: px(1.0),
             color: Some(c.text),

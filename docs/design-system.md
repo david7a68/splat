@@ -1209,7 +1209,7 @@ whether Save can run. `kit::SaveBar` draws it: the state word and quiet `Discard
 right.
 
 - One set of words covers every save state (`SaveWord`): `Changed on disk`, `Cannot save yet`, `Not saved`,
-  `Saving…`, `Unsaved`, `Saved` and `No changes`. The design lint finds them elsewhere (`save-words`). A line
+  `Edited`, `Unsaved`, `Saved` and `No changes`. `Edited` is muted: the note saves itself in a moment. The design lint finds them elsewhere (`save-words`). A line
   on another page that names its work keeps its subject (the rail's `Notes not saved`).
 - Save waits, in this order, for the DM's choice about a changed file, for something outside the draft, for a
   change, and for a value that is wrong. The reason is on a line under the row. `No changes to save.` is only

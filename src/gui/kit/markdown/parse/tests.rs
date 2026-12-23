@@ -614,6 +614,13 @@ fn words_keep_their_marks_and_figures_their_captions() {
     assert!(look(&blocks, " three").slant && !look(&blocks, " and ").slant);
     let link = look(&blocks, "it");
     assert_eq!((link.color, link.underline), (c.accent, true));
+    let blocks = reader("Take ==the **left** door== now, not `==a==`.");
+    assert_eq!(shown(&blocks), ["Take ==the left door== now, not ==a==."]);
+    for words in ["the ", "left", " door"] {
+        assert_eq!(look(&blocks, words).fill, Some(c.highlight), "{words}");
+    }
+    assert_eq!(look(&blocks, "==").color, c.faint);
+    assert!(look(&blocks, "Take ").fill.is_none() && look(&blocks, "==a==").color != c.faint);
     for note in ["***dusk***", "**_dusk_**", "> **dusk**"] {
         let look = look(&reader(note), "dusk");
         assert_eq!((look.role, look.slant), (Type::ProseStrong, true), "{note}");

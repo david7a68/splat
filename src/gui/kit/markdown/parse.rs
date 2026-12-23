@@ -15,6 +15,7 @@ pub(crate) use events::relative_note;
 use events::{commented, outside};
 use gpui::{Hsla, Pixels, SharedString};
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Tag, TagEnd};
+use splat_content_ui::markdown_source::highlights;
 use splat_content_ui::note_draft::headings::block_id_start;
 use splat_content_ui::note_editor::{BlockKind, Managed, callout, excess_cells, segments_with};
 use std::collections::HashMap;
@@ -100,6 +101,34 @@ impl Words {
     fn push(&mut self, text: &str, look: Look, line: Pixels, source: Range<usize>, exact: bool) {
         self.style(text, look, line);
         Rc::make_mut(&mut self.source).push(text.len(), source, exact);
+    }
+
+    /// Puts the mark colour behind the words between two `==`. The signs stay, and are faint.
+    fn highlight(&mut self) {
+        let c = colors();
+        let code = |at| {
+            let mut looks = self.looks.iter();
+            looks.any(|(range, look)| range.contains(&at) && look.role == Type::Mono)
+        };
+        for part in highlights(&self.text, |at| !code(at)) {
+            let (first, last) = (part.start + 2, part.end - 2);
+            for (range, look) in std::mem::take(&mut self.looks) {
+                let ends = [range.start, part.start, first, last, part.end, range.end];
+                let ends = ends.map(|at| at.clamp(range.start, range.end));
+                for own in ends.windows(2).map(|ends| ends[0]..ends[1]) {
+                    let mut look = look;
+                    if part.contains(&own.start) {
+                        look.fill = look.fill.or(Some(c.highlight));
+                        if own.start < first || own.start >= last {
+                            look.color = c.faint;
+                        }
+                    }
+                    if !own.is_empty() {
+                        self.looks.push((own, look));
+                    }
+                }
+            }
+        }
     }
 
     fn truncate(&mut self, len: usize) {
@@ -658,6 +687,9 @@ impl Reader<'_> {
             Some(_) if self.page() => page::BELOW - self.line_gap(),
             _ => S,
         };
+        if !to.code_block {
+            to.words.highlight();
+        }
         to.code_block &= !dense;
         self.push(Block::Paragraph(Box::new(to)), span);
         true
