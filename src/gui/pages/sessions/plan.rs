@@ -295,9 +295,7 @@ fn add_strip(
     let unreadable = root.app.timeline.unreadable();
     let blocked = unreadable.map(|_| "The timeline file must be repaired first.");
     let add = |kind| {
-        on(cx, move |sessions, book, plan| {
-            sessions.add_event(kind, book, plan.saved_runs)
-        })
+        cx.listener(move |root, _, window, cx| timeline::add_kind(root, kind, None, window, cx))
     };
     let rest_blocked = root.app.plan_rest_blocker();
     let sends = root.app.rest_on_sheets(&Who::Party);
@@ -364,7 +362,12 @@ fn add_strip(
         .child(group)
         .child(scene)
         .child(rests)
-        .child(more)
+        .child(
+            div()
+                .relative()
+                .child(more)
+                .children(timeline::choices(root, window, cx)),
+        )
         .into_any_element()
 }
 
