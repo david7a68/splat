@@ -240,6 +240,8 @@ fn a_save_keeps_every_word_that_splat_does_not_own() {
     let first = desk.keys()[0].clone();
     desk.draft().name = "Pit".into();
     desk.page.set_count(&first, &Ok(3));
+    desk.page.set_side(&first, "Watch");
+    desk.page.set_hostility(Table::Roster, "Watch", false);
     desk.saves();
     let saved = desk.text(ARENA);
     assert!(saved.contains(TAGGED) && saved.contains("Kept by hand."));
@@ -248,6 +250,8 @@ fn a_save_keeps_every_word_that_splat_does_not_own() {
     assert_eq!((desk.draft().id, desk.draft().name.as_str()), (id, "Pit"));
     assert_eq!(***desk.draft(), form, "what was saved reads back the same");
     assert_eq!(desk.keys()[0], first);
+    assert_eq!(desk.page.row(&first).unwrap().side, "Watch");
+    assert_eq!(desk.page.hostility(Table::Roster, "Watch"), Some(false));
 
     // New notes replace the old ones and nothing else.
     let key = desk.draft().key;

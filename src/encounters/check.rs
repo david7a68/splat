@@ -250,20 +250,8 @@ impl Encounter {
                     ": side {side} is not a side of this encounter."
                 )));
             }
-            for (field, words) in [("hp", "HP"), ("temporary_hp", "Temporary HP")] {
-                if row.initial.get(field).is_some_and(|v| v.as_u64().is_none()) {
-                    return Err(at(format!(
-                        ": its starting {words} must be a whole number, 0 or more."
-                    )));
-                }
-            }
-            let hp = row.initial.get("hp").and_then(Value::as_i64);
-            if let (Some(hp), Some(max), true) = (hp, resolved.max_hp, overrides.max_hp.is_some())
-                && hp > max
-            {
-                return Err(at(format!(
-                    ": starting HP {hp} is above the changed maximum of {max}."
-                )));
+            if let Some(problem) = row.starting_fault(overrides.max_hp.and(resolved.max_hp)) {
+                return Err(named(problem));
             }
         }
         Ok(())
@@ -421,6 +409,25 @@ impl Doc<Team> {
             tone: kind.tone(),
             at: At::Row(row.key.clone()),
         })
+    }
+}
+
+impl Row {
+    pub(super) fn starting_fault(&self, changed_max: Option<i64>) -> Option<String> {
+        for (field, words) in [("hp", "HP"), ("temporary_hp", "Temporary HP")] {
+            if self
+                .initial
+                .get(field)
+                .is_some_and(|v| v.as_u64().is_none())
+            {
+                return Some(format!(
+                    "its starting {words} must be a whole number, 0 or more."
+                ));
+            }
+        }
+        let hp = self.initial.get("hp")?.as_i64()?;
+        let max = changed_max?;
+        (hp > max).then(|| format!("starting HP {hp} is above the changed maximum of {max}."))
     }
 }
 

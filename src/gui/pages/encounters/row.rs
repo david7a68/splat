@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::design::reader::human_label;
-use crate::gui::theme::{Density, FORM_WIDTH, HAIRLINE_WIDTH, L, TypeExt};
+use crate::gui::theme::{Density, FORM_WIDTH, HAIRLINE_WIDTH, ICON_SLOT, L, TypeExt};
 use gpui::px;
 use splat_content::content::overrides::{Change, MAX_NAME, Overrides, same_condition};
 use splat_encounters_ui::encounter_run::change_preview;
@@ -125,9 +125,10 @@ pub(super) fn row(
     let open = root.app.encounters.open.expanded.as_deref() == Some(key.as_str());
     let needs_cr = line.needs_cr && table == Table::Roster;
 
+    let changed = line.changed.as_ref().filter(|_| !open);
     let mut detail = facts(
         &line.facts,
-        line.gone.is_some() || needs_cr || line.changed.is_some(),
+        line.gone.is_some() || needs_cr || changed.is_some(),
     );
     if let Some(gone) = &line.gone {
         let tone = if gone.error {
@@ -152,10 +153,10 @@ pub(super) fn row(
             .child(div().text_color(c.result.warning).child("XP not known"))
             .child(" · ")
             .child(link)
-            .children(line.changed.is_some().then_some(" · "));
+            .children(changed.is_some().then_some(" · "));
     }
-    if let Some(changed) = &line.changed {
-        let link = kit::Link::new(id("change"), changed.clone()).small();
+    if let Some(changed) = changed {
+        let link = kit::Link::new(id("change"), changed.clone()).small().wrap();
         detail = detail
             .child(small_icon(icons::CHANGED, c.muted).mr(XS))
             .child(link.on_click(press(cx)));
@@ -372,12 +373,12 @@ fn form(
         }
     };
     let changed = values.side.as_deref();
-    if table == Table::Roster && changed.is_none() {
+    if row.edits_base_side() {
         let side = side_choice(
             root,
             (format!("roster-side:{key}"), key, "side", "Side"),
             &row.side,
-            |page, key, side| page.set_side(key, side),
+            Encounters::set_side,
             cx,
         );
         common = common.child(
@@ -398,11 +399,7 @@ fn form(
             root,
             (ids.clone(), key, "changed side", "Changed side"),
             side,
-            |page, key, side| {
-                let side = side.trim().to_lowercase();
-                let side = (!side.is_empty()).then_some(side);
-                page.change(key, |values| values.side = side);
-            },
+            Encounters::set_side,
             cx,
         );
         let words = match table {
@@ -412,6 +409,7 @@ fn form(
         let same = kit::Button::quiet(id("same-side"), words)
             .density(Density::Read)
             .on_click(act(key, cx, |page, key| {
+                page.type_in(key, "changed side", None);
                 page.change(key, |values| values.side = None);
             }));
         let hostile = changed.and_then(|side| hostility(root, ids, table, side, cx));
@@ -485,23 +483,50 @@ fn form(
     });
     let note_id = id("Note");
     more = more.child(text_row(note_id, "Note", note, hint.into(), false, write));
-    let unfinished = page.row_unfinished(key) || line.fault.is_some();
-    // Show the row can target the same form after the DM folded an unfinished value.
-    let shown = window.use_keyed_state(id("show-more"), cx, move |_, _| unfinished);
-    if matches!(focus, Some("review" | "effect")) {
-        shown.update(cx, |open, _| *open = true);
+    let mut heading = String::from("More changes");
+    if let Some(words) = &line.changed {
+        heading.push_str(" · ");
+        heading.push_str(words);
     }
-    let expanded = *shown.read(cx);
+    // Open on a new fault, but let the DM fold it again while the heading says what is wrong.
+    enum Fold {
+        Closed,
+        Open,
+        FoldedWithFault,
+    }
+    let shown = window.use_keyed_state(id("show-more"), cx, |_, _| Fold::Closed);
+    let review = line.review_more;
+    if matches!(focus, Some("review" | "effect"))
+        || review && matches!(shown.read(cx), Fold::Closed)
+    {
+        shown.update(cx, |state, _| *state = Fold::Open);
+    } else if !review && matches!(shown.read(cx), Fold::FoldedWithFault) {
+        shown.update(cx, |state, _| *state = Fold::Closed);
+    }
+    let expanded = matches!(shown.read(cx), Fold::Open);
     if expanded {
         let loot = loot::list(root, key, &line.name, false, window, cx);
         more = more.child(div().max_w(FORM_WIDTH + px(160.0)).pt(S).child(loot));
     }
-    let extra =
-        kit::Section::new(id("more"), "More changes", expanded).on_toggle(move |to, window, cx| {
-            shown.update(cx, |open, _| *open = *to);
+    let title = kit::text(Type::Strong, colors().text, heading.clone())
+        .min_w_0()
+        .flex_1();
+    let extra = kit::FoldHeading::new(id("more"), heading, expanded)
+        .child(title)
+        .on_toggle(move |to, window, cx| {
+            shown.update(cx, |state, _| {
+                *state = match (*to, review) {
+                    (true, _) => Fold::Open,
+                    (false, true) => Fold::FoldedWithFault,
+                    (false, false) => Fold::Closed,
+                };
+            });
             window.refresh();
         });
-    column.child(common).child(extra.child(more))
+    column
+        .child(common)
+        .child(extra)
+        .children(expanded.then(|| more.pl(ICON_SLOT)))
 }
 
 fn text_row(

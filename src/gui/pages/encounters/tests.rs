@@ -1289,7 +1289,7 @@ fn a_group_is_edited_and_saved() {
     shell.press("enter");
     assert_eq!(shell.group_dirty(), Some(true));
     shell.click(&member("change", ""));
-    shell.click("More changes");
+    shell.click_starting("More changes");
     shell.click_starting("id:changes-how:AC:");
     shell.click(Query::menu("Add"));
     shell.click("Done with changes");
@@ -1518,7 +1518,7 @@ fn unfinished_ac_keeps_the_other_changes() {
             open_encounter(&mut shell, crate::fixtures::RUN_ARENA);
             shell.click_starting("id:roster-change:");
         }
-        shell.click("More changes");
+        shell.click_starting("More changes");
         shell.replace_in("AC: value", "-2");
         if !group {
             let starting_hp = |shell: &mut Shell| {
@@ -1540,6 +1540,119 @@ fn unfinished_ac_keeps_the_other_changes() {
                 shell.shows_text("Row 1 (Rival Captain): Correct the AC change before saving."),
                 "name the member that needs correction"
             );
+        }
+    }
+}
+
+/// Edit, the change link and draft recovery all describe the same folded fields.
+#[test]
+fn the_row_and_its_fold_show_the_same_changes() {
+    const KEY: &str = "actor_cultist_1";
+    const NAME: &str = "encounter-fold";
+    for (case, words, open) in [
+        (
+            "valid",
+            &[
+                "Poisoned",
+                "AC 15",
+                "Attack +2",
+                "Damage +3",
+                "Speed 25",
+                "Initiative bonus +4",
+                "Starting HP 9",
+                "Temp HP 2",
+                "Group “A”",
+                "Note",
+                "Loot",
+            ][..],
+            false,
+        ),
+        ("missing table", &["Loot · no table lost_gems"][..], true),
+        (
+            "HP",
+            &["starting HP 9 is above the changed maximum of 5"][..],
+            true,
+        ),
+        ("AC", &["AC would become"][..], true),
+        ("pending number", &["Finish AC"][..], true),
+        (
+            "unfinished",
+            &[
+                "Finish AC",
+                "Finish Starting HP",
+                "Finish Temp HP",
+                "Finish effect",
+                "Finish loot",
+            ][..],
+            true,
+        ),
+    ] {
+        let mut shell = Shell::small(NAME, Seed::Campaign);
+        ready(&mut shell);
+        open_encounter(&mut shell, "Shrine of Cinders");
+        shell.update_and_notify(move |root| {
+            let page = &mut root.app.encounters;
+            page.set_starting(KEY, "hp", Some(&Ok(9)));
+            match case {
+                "valid" => {
+                    page.set_initiative_group(KEY, "A");
+                    page.set_starting(KEY, "temporary_hp", Some(&Ok(2)));
+                    page.change(KEY, |v| {
+                        v.conditions.push("Poisoned".into());
+                        v.armor_class = Some(Change::Set(15));
+                        v.attack_bonus = Some(2);
+                        v.damage_bonus = Some(3);
+                        v.speed = Some(Change::Set(25));
+                        v.initiative_bonus = Some(Change::Set(4));
+                        v.note = Some("Keeps the gate.".into());
+                        v.loot = Some("Silver key".into());
+                    });
+                }
+                "missing table" => page.change(KEY, |v| v.loot = Some("Roll lost_gems".into())),
+                "HP" => page.change(KEY, |v| v.max_hp = Some(Change::Set(5))),
+                "AC" => page.change(KEY, |v| v.armor_class = Some(Change::Add(-99))),
+                "pending number" => page.type_in(KEY, "armor_class", Some("set -".into())),
+                _ => {
+                    for (field, value) in [
+                        ("armor_class", "set -"),
+                        ("hp", "9-"),
+                        ("temporary_hp", "2-"),
+                        ("effect", "Slow"),
+                        ("loot", "Ring"),
+                    ] {
+                        page.type_in(KEY, field, Some(value.into()));
+                    }
+                }
+            }
+        });
+        shell.settle();
+        let check = |shell: &mut Shell, how: &str| {
+            let head = shell.target_starting("More changes");
+            for word in words {
+                assert!(
+                    head.contains(word),
+                    "{case} via {how}: {word} missing from {head}"
+                );
+            }
+            assert_eq!(shell.has_target("Other effect"), open, "{case} via {how}");
+            head
+        };
+        shell.click(&format!("id:roster-edit:{KEY}"));
+        let head = check(&mut shell, "Edit");
+        shell.click("Done with changes");
+        shell.click(head.strip_prefix("More changes · ").unwrap());
+        check(&mut shell, "link");
+        shell = shell.reopen(NAME);
+        ready(&mut shell);
+        check(&mut shell, "restart");
+        if !open {
+            let button = shell.expect_unclipped(&head);
+            let title = shell.expect_text(head.as_str().into());
+            assert!(
+                title.right() <= button.right() + px(1.),
+                "the whole summary fits"
+            );
+            shell.capture("encounter-fold__changes__960x640");
         }
     }
 }
@@ -1567,7 +1680,7 @@ fn a_rows_changes_are_edited_in_its_form() {
     assert_eq!(hostile(&mut shell), Some(false), "the side is now neutral");
     let side = shell.read_app(|app| app.encounters.row(&key).unwrap().side.clone());
     assert_eq!(side, "night watch");
-    shell.click("More changes");
+    shell.click_starting("More changes");
     shell.click_starting("id:changes-how:AC:");
     shell.click(Query::menu("Add"));
     assert_eq!(
@@ -1661,19 +1774,19 @@ fn a_members_changes_and_its_replacement() {
     let key = change.trim_start_matches("id:roster-change:").to_owned();
     shell.click(&change);
     assert!(shell.has_target("Maximum HP: how it changes"));
-    other_side(&mut shell, "id:changes-side:", "night watch");
+    other_side(&mut shell, "id:changes-side:", "Watch");
     let side = shell.read_app(|app| app.encounters.changing(&key).unwrap().values.unwrap().side);
-    assert_eq!(side.as_deref(), Some("night watch"), "the member's side");
-    shell.click("All members of Night watch are hostile to the party");
+    assert_eq!(side.as_deref(), Some("Watch"), "the member's side");
+    shell.click("All members of Watch are hostile to the party");
     shell.capture("encounter-groups__03a-neutral-member__1200x800");
-    other_side(&mut shell, "id:group-side:", "night watch");
+    other_side(&mut shell, "id:group-side:", "Watch");
     let (side, id) = shell.read_app(|app| {
         let group = app.encounters.open.group.as_ref().unwrap();
         (group.more.side.clone(), group.id)
     });
-    assert_eq!(side, "night watch", "the group's Default side");
+    assert_eq!(side, "Watch", "the group's Default side");
     assert_eq!(
-        shell.read_app(|app| app.encounters.hostility(Table::Group(id), "night watch")),
+        shell.read_app(|app| app.encounters.hostility(Table::Group(id), "Watch")),
         Some(false),
         "the group and member share one side"
     );
@@ -1696,6 +1809,28 @@ fn a_members_changes_and_its_replacement() {
         "an override owns the side",
     );
     shell.click(&format!("id:changes-side:{}", captain.key));
+    shell.click(Query::menu("Watch"));
+    shell.click("Save encounter");
+    let saved = std::fs::read_to_string(shell.note("Encounters/Night shift.md")).unwrap();
+    assert!(
+        saved.contains("Watch") && !saved.contains("watch"),
+        "{saved}"
+    );
+    assert_eq!(
+        shell.read_app(|app| app.encounters.hostility(Table::Roster, "Watch")),
+        Some(false)
+    );
+    shell.click("Done with changes");
+    shell.click("Add Rival Team");
+    let other = shell
+        .roster_lines()
+        .into_iter()
+        .rev()
+        .find(|line| line.name == "Rival Captain")
+        .unwrap();
+    assert_ne!(captain.key, other.key);
+    shell.click(&format!("id:roster-edit:{}", other.key));
+    shell.click(&format!("id:changes-side:{}", other.key));
     shell.click(Query::menu("Party"));
     shell.click("id:encounter-start");
     shell.read_run(|run| {
@@ -1705,7 +1840,14 @@ fn a_members_changes_and_its_replacement() {
             .iter()
             .find(|p| p.row_key() == captain.key)
             .unwrap();
-        assert_eq!(member.side, "party");
+        assert_eq!(member.side, "Watch");
+        let ally = run
+            .state()
+            .participants
+            .iter()
+            .find(|p| p.row_key() == other.key)
+            .unwrap();
+        assert_eq!(ally.side, "party");
     });
     ready(&mut shell);
     open_group(&mut shell, "Lost");
@@ -1854,7 +1996,7 @@ fn an_encounters_own_groups() {
     });
     shell.expect_bounds("Undo copy Rival Team", "the new copy still has Undo");
     shell.click(&format!("id:roster-edit:{member}"));
-    shell.click("More changes");
+    shell.click_starting("More changes");
     shell.type_in("Other effect", "A silver mark");
     shell.expect_no_target("Undo copy Rival Team", "Undo cannot lose the typed effect");
     shell.press("escape");
@@ -1950,7 +2092,7 @@ fn an_encounters_own_groups() {
         group.rows[0].key.clone()
     });
     shell.click(&format!("id:roster-edit:{member}"));
-    shell.click("More changes");
+    shell.click_starting("More changes");
     let field = format!("id:loot-add:{member}");
     shell.type_in(&field, "A copper key");
     shell.press("ctrl-s");
@@ -2918,7 +3060,7 @@ fn editor_layout(name: &str, roster: Roster) {
             }
         }
         shell.capture_layout(&format!("{name}-row"));
-        shell.click("More changes");
+        shell.click_starting("More changes");
         shell.expect_bounds("Other effect", "the fold reveals the other fields");
         shell.capture_layout(&format!("{name}-more"));
         (plain, lookup)
@@ -3109,18 +3251,21 @@ fn unfinished_roster_numbers_wait_for_correction() {
     shell.press("ctrl-a ctrl-c");
     shell.expect_clipboard("7-", "reopen keeps starting HP");
     shell.type_text("7");
-    shell.click("More changes");
+    shell.click_starting("More changes");
     shell.click_starting("id:changes-how:Maximum HP:");
     shell.click(Query::menu("Set to"));
     shell.replace_in("Maximum HP: value", "5");
     shell.expect_contains("starting HP 7 is above the changed maximum of 5");
+    shell.expect_target(hp, "the new conflict opened the fold");
+    shell.click_starting("More changes");
     shell.click("Show the row");
     shell.expect_unclipped(hp);
     shell.click_starting("id:changes-how:Maximum HP:");
     shell.click(Query::menu("Same"));
     shell.click("id:roster-value:temporary_hp:actor_cultist_2");
     shell.replace_in(temp, "3-");
-    shell.click_through(&["More changes", "Show the row"]);
+    shell.click_starting("More changes");
+    shell.click("Show the row");
     shell.expect_bounds(temp, "Show the row reveals the unfinished number");
     shell.click("id:encounter-start");
     assert!(

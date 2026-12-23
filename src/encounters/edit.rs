@@ -58,6 +58,13 @@ pub(super) fn index(rows: &[Row], key: &str) -> Option<usize> {
     rows.iter().position(|row| row.key == key)
 }
 
+impl Row {
+    /// Group members inherit their side. Once copied, a member keeps its override.
+    pub fn edits_base_side(&self) -> bool {
+        !self.side.is_empty() && !self.overrides.contains_key("side")
+    }
+}
+
 impl Encounters {
     pub fn all_groups(&self) -> impl Iterator<Item = &Doc<Team>> {
         self.open.groups()
@@ -249,9 +256,14 @@ impl Encounters {
     }
 
     pub fn set_side(&mut self, key: &str, side: &str) {
-        let side = side.trim().to_lowercase();
-        if !side.is_empty() {
-            self.edit_row(key, |row| row.side = side);
+        let side = side.trim();
+        if side.is_empty() {
+            return;
+        }
+        if self.row(key).is_some_and(Row::edits_base_side) {
+            self.edit_row(key, |row| side.clone_into(&mut row.side));
+        } else {
+            self.change(key, |values| values.side = Some(side.to_owned()));
         }
     }
 

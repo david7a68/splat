@@ -2240,7 +2240,8 @@ creature keeps its row and its turn but adds no XP.
 **A row** shows its count, name, side and stats, then its fault or `Changed` link. Omit the usual `Enemies`
 label in the encounter roster. Edit and the menu stand at the right edge. Edit shows the display name,
 side and maximum HP below the row. Typing a name leaves the fields in place. `More changes` holds the other
-values, starting conditions, note and loot. `Show the row` opens the fold for unfinished values.
+values, starting conditions, note and loot. Its heading and the row link show the same changes and faults.
+The fold opens for a fault or unfinished text. `Show the row` opens it again after the DM folds it.
 
 Drag a row, use the menu or press Alt+Up and Alt+Down to move it. The menu also
 has Open in Lookup, Duplicate, `Make it yours` (a package creature) or `Edit creature` (the campaign's own), and
