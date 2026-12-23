@@ -642,6 +642,7 @@ impl NoteModel {
     pub fn at_mark(&self) -> bool {
         let caret = self.selection().filter(|now| now.range().is_empty());
         !self.source_view
+            && self.fresh_line().is_none()
             && caret.is_some_and(|caret| {
                 let mark = self.owner(caret.head.0).mark.as_ref();
                 mark.is_some_and(|mark| self.one_place(mark.end, caret.head.0))

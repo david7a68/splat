@@ -559,7 +559,8 @@ fn keep_outside(ranges: &mut Vec<Range<usize>>, mut protected: Vec<Range<usize>>
 
 /// The marks of the `quotes` on their lines: each `>` before the words of a line, with the blank after
 /// it. The parser says where the words start. It gives each part of `over_lines` (code, a comment, a
-/// link) as one, so it reads them once more as letters: each line of them is a text of its own then.
+/// link) as one, so it reads them once more as letters: each line of them is a text of its own then. A
+/// line with words that it gives no start has no marks: a mark can show, but no letter goes.
 fn quote_marks(
     words: &str,
     quotes: Vec<Range<usize>>,
@@ -580,7 +581,8 @@ fn quote_marks(
         match event {
             Event::Start(Tag::BlockQuote(_)) => {
                 let mark = range.end - plain[range].trim_start().len();
-                ends.insert(line_start(words, mark), mark + 1);
+                let blank = plain[mark + 1..].starts_with(BLANK);
+                ends.insert(line_start(words, mark), mark + 1 + usize::from(blank));
             }
             Event::Start(Tag::List(_) | Tag::Item | Tag::Paragraph)
             | Event::End(_)
@@ -597,9 +599,12 @@ fn quote_marks(
     for quote in quotes {
         let mut line = line_start(words, quote.start);
         for text in words[line..quote.end].split_inclusive('\n') {
-            let bare = line + text.len() - text.trim_start_matches([' ', '\t', '>']).len();
-            let last = ends.get(&line).copied().unwrap_or(bare).max(bare);
-            let start = starts.get(&line).copied().unwrap_or(last);
+            let rest = text.trim_start_matches([' ', '\t', '>']);
+            let end = match rest.trim_end().is_empty() {
+                true => line + text.len() - rest.len(),
+                false => ends.get(&line).copied().unwrap_or(line),
+            };
+            let start = starts.get(&line).copied().unwrap_or(end);
             let mut from = line;
             for (at, _) in words[line..start].match_indices('>') {
                 let at = line + at;
@@ -862,7 +867,13 @@ mod tests {
             ("> - > `5\n    >= 1`", "5\n", "5", "> - > `5    >= 1`"),
             ("> > `5\n>\t  >= 1`", "5\n", "5", "> > `5  >= 1`"),
             ("> Ash\n\t> Elm", "\n", "", "> AshElm"),
-            ("> [a\n>    > b](c)", "a\n", "a", "> [ab](c)"),
+            ("> [a\n>     > b](c)", "a\n", "a", "> [a    > b](c)"),
+            (
+                "> [gate]: gate.md \"Roll\n>     >= 15\"",
+                "Roll\n",
+                "Roll",
+                "> [gate]: gate.md \"Roll>     >= 15\"",
+            ),
             ("one\n## **two**", "\n", " ", "one **two**"),
             ("> a\n> ## %%no%%[b](c)", "\n", " ", "> a %%no%%[b](c)"),
             ("> one\n> two", "one\n", "start\n", "> start\n> two"),

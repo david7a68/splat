@@ -100,19 +100,27 @@ fn hunks(old: &str, new: &str, filler: fn(char) -> bool) -> Vec<[Range<usize>; 2
 
 /// The changed words of the changed lines.
 pub fn changes_between(old: &str, new: &str) -> Vec<Change> {
-    let mut changes = Vec::new();
-    for [was, now] in hunks(old, new, |c| c == '\n') {
-        let (old, new) = (&old[was], &new[now.clone()]);
-        for [was, to] in hunks(old, new, |c| !c.is_alphanumeric()) {
-            let (prefix, suffix) = common(&old[was.clone()], &new[to.clone()]);
-            changes.push(Change {
-                at: now.start + to.start + prefix,
+    let lines = hunks(old, new, |c| c == '\n').into_iter();
+    lines
+        .flat_map(|[was, now]| changed_words(now.start, &old[was], &new[now]))
+        .collect()
+}
+
+/// The changed words of a text at `at`, and the changed marks between them. A key that changes marks
+/// or the numbers of a list keeps the words in their order, so each word finds itself, also when the
+/// same word stands in many lines.
+pub fn changed_words(at: usize, old: &str, new: &str) -> Vec<Change> {
+    let words = hunks(old, new, |c| !c.is_alphabetic()).into_iter();
+    words
+        .map(|[was, now]| {
+            let (prefix, suffix) = common(&old[was.clone()], &new[now.clone()]);
+            Change {
+                at: at + now.start + prefix,
                 old: was.len() - prefix - suffix,
-                new: to.len() - prefix - suffix,
-            });
-        }
-    }
-    changes
+                new: now.len() - prefix - suffix,
+            }
+        })
+        .collect()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

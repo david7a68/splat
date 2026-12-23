@@ -5,7 +5,7 @@ use crate::design::text_draft::TextDraft;
 use crate::note_editor::folds::FoldOwner;
 use crate::note_editor::history::{
     Applied, BodyRevision, Change, Edit, Joining, Logged, Open, Place, Placement, Snapshot, Step,
-    changes_between,
+    changed_words, changes_between,
 };
 use crate::note_editor::{Selection, floor_boundary, normalise_line_endings, normalised_at};
 use std::ops::Range;
@@ -311,9 +311,7 @@ fn changes_at(at: usize, old: &str, new: &str) -> Vec<Change> {
         let (old, new) = (old.len(), new.len());
         return vec![Change { at, old, new }];
     }
-    let mut changes = changes_between(old, new);
-    changes.iter_mut().for_each(|change| change.at += at);
-    changes
+    changed_words(at, old, new)
 }
 
 /// A copy is another document at the same revision, with the same history and its own folds.
