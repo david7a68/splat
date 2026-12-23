@@ -408,8 +408,13 @@ fn linked_sheet_layout() {
             let view = shell.expect_unclipped("party-sheet-body");
             let ribbon = shell.expect_unclipped("Party members");
             let bag = shell.expect_unclipped("Party inventory");
-            // The one page that is left at 3840 needs no tab.
-            let tab = shell.bounds("Stat block").unwrap_or(view);
+            // At 3840 no other page is left, so no tab shows.
+            let tab = if shell.size().width < px(3840.) {
+                shell.expect_unclipped("Stat block")
+            } else {
+                shell.expect_no_target("Stat block", "one page needs no tab");
+                view
+            };
             shell.expect_unclipped("Rest party");
             assert!(ribbon.right() <= bag.left() && ribbon.bottom() <= tab.top());
             let order = shell.read_app(|app| {
@@ -501,6 +506,18 @@ fn linked_sheet_layout() {
                     .simulate(crate::settings::Account::NotConnected)
             });
             spend_wizard(shell);
+            let mut shows = |name: &str, words: &str| {
+                let value = shell.expect_unclipped(name);
+                let texts = shell.texts();
+                let mut inside = texts.iter().filter(|(_, at)| value.contains(&at.center()));
+                assert!(inside.any(|(text, _)| text == words), "{name}: {words}");
+                value.top()
+            };
+            shows("Change HP", "27");
+            let [first, second] = [(1, "3/4"), (2, "0/3")]
+                .map(|(level, left)| shows(&format!("Change Level {level} spell slots"), left));
+            assert_eq!(first, second, "the slots share their line");
+            shows("Change Wizard Reserve", "2/3");
             shell.click("Change HP");
             shell.expect_words("Read 3 h ago.");
             shell.expect_unclipped("id:party-value-connect");
@@ -1288,12 +1305,17 @@ pub(crate) fn receive_sheet(app: &mut crate::Splat) {
 }
 
 fn receive_wand(app: &mut crate::Splat, charges: serde_json::Value) {
+    let sheet = sheet_now(app, charges);
+    app.party.simulate_sheet_read(62, &sheet);
+}
+
+fn sheet_now(app: &crate::Splat, charges: serde_json::Value) -> serde_json::Value {
     let id: u64 = app
         .party
         .selected_sheet()
         .and_then(|id| id.parse().ok())
         .expect("a selected character");
-    let sheet = serde_json::json!({
+    serde_json::json!({
         "id": id, "canEdit": true, "removedHitPoints": 4, "temporaryHitPoints": 5,
         "inspiration": true, "bonusHitPoints": 0,
         "deathSaves": {"successCount": 0, "failCount": 0}, "conditions": [],
@@ -1305,8 +1327,7 @@ fn receive_wand(app: &mut crate::Splat, charges: serde_json::Value) {
         ],
         "creatures": [{"id": 5, "name": "Grit", "removedHitPoints": 2, "temporaryHitPoints": 0, "definition": {"name": "Mastiff", "averageHitPoints": 5}}],
         "classes": [{"id": 6, "level": 6, "hitDiceUsed": 2, "definition": {"name": "Fighter", "hitDice": 10}}]
-    });
-    app.party.simulate_sheet_read(62, &sheet);
+    })
 }
 
 fn values(shell: &mut Shell, key: &str, field: &str) -> serde_json::Value {
@@ -1955,6 +1976,67 @@ fn a_value_changes_where_it_stands() {
     }
 }
 
+/// One open layer is one act, also over two values. A change outside Splat ends it, so its Undo
+/// never takes that back. A spent slot that the import has no pool for changes too.
+#[test]
+fn one_open_layer_is_one_act() {
+    let mut shell = signed_in("party-one-act", gpui::size(px(1200.), px(800.)));
+    let name = shell.read_app(|app| {
+        let id = app.party.selected_sheet().unwrap();
+        app.party.reader.member_name(id).to_owned()
+    });
+    let read = |shell: &mut Shell, [hurt, temp]: [i64; 2]| {
+        shell.update_app(|app| {
+            let mut sheet = sheet_now(app, serde_json::json!({"maxUses": 3, "numberUsed": 1}));
+            sheet["removedHitPoints"] = hurt.into();
+            sheet["temporaryHitPoints"] = temp.into();
+            sheet["spellSlots"] = serde_json::json!([{"level": 1, "used": 2}]);
+            app.party.simulate_sheet_read(62, &sheet);
+        });
+    };
+    let health = |shell: &mut Shell| {
+        ["removedHitPoints", "temporaryHitPoints"]
+            .map(|part| values(shell, "hp", part).as_i64().unwrap())
+    };
+    let set = |shell: &mut Shell, name: &str, to: &str| {
+        shell.replace_in(name, to);
+        shell.press("enter");
+    };
+    read(&mut shell, [4, 5]);
+    shell.click("Change HP");
+    set(&mut shell, "Current HP", "40");
+    set(&mut shell, "Temporary HP", "9");
+    shell.press("escape");
+    shell.expect_words(&format!("Changed Current HP and Temporary HP of {name}."));
+    shell.capture("party-one-act__01-two-values__1200x800");
+    assert_eq!(health(&mut shell), [22, 9]);
+    shell.press("ctrl-z");
+    assert_eq!(health(&mut shell), [4, 5], "both values go back");
+    shell.press("ctrl-shift-z");
+    assert_eq!(health(&mut shell), [22, 9]);
+
+    shell.click("Change HP");
+    set(&mut shell, "Current HP", "41");
+    read(&mut shell, [21, 9]);
+    read(&mut shell, [32, 9]);
+    set(&mut shell, "Current HP", "25");
+    shell.press("escape");
+    assert_eq!(health(&mut shell), [37, 9]);
+    for why in ["the player’s 30 HP come back", "and nothing replaces them"] {
+        shell.press("ctrl-z");
+        assert_eq!(health(&mut shell), [32, 9], "{why}");
+    }
+
+    shell.expect_words("2 spent, limit unknown");
+    shell.click_through(&[
+        "Change Spell slots, level 1",
+        "Decrease Spell slots, level 1",
+    ]);
+    shell.press("escape");
+    assert_eq!(values(&mut shell, "slots", "level1"), 1);
+    shell.expect_words("1 spent, limit unknown");
+}
+
 /// The open fight holds the HP of its members, so the sheet gets nothing. After the fight each
 /// value stays the fight's until the DM sets that value.
 #[test]
@@ -1978,6 +2060,11 @@ fn the_fight_holds_the_values_until_it_ends() {
     shell.click("Change HP");
     shell.expect_words("The open fight holds these values.");
     shell.expect_no_target("Decrease Current HP", "the sheet gets no HP of a fight");
+    // A number that the DM types for the HP goes nowhere else.
+    shell.type_text("22");
+    shell.press("tab");
+    assert_eq!(values(&mut shell, "hp_bonus", "bonusHitPoints"), 0);
+    shell.expect_no_target("Increase Maximum HP modifier", "only the link");
     shell.capture("party-values__06-in-a-fight__1200x800");
     shell.click("Open in the fight");
     assert_eq!(shell.page(), Page::Run);
@@ -2010,6 +2097,25 @@ fn the_fight_holds_the_values_until_it_ends() {
     shell.press("ctrl-shift-z");
     assert!(shows_hp(&mut shell, "22"));
     assert_eq!(removed(&mut shell), 38 - 22);
+    // The change did not go. Discard gives the page and the next fight the last fight's HP again.
+    let next = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            let member = app.party.sheet("9100002").unwrap().definition.splat_id;
+            let carry = app.encounters.carry.as_ref().unwrap();
+            let party = app.party.glances(&Default::default());
+            let page = party.iter().find(|one| one.id == "9100002").unwrap().hp;
+            (page, carry.values.get(&member).map(|value| value.0))
+        })
+    };
+    assert_eq!(next(&mut shell), (Some(22), Some(22)));
+    shell.click_through(&["Combat sync", "Stop sync"]);
+    shell.click(Query::under("party-review", "Unsent sheet changes"));
+    shell.click("Discard changes to Iselle Marrowind");
+    shell.settle();
+    assert_eq!(next(&mut shell), (Some(19), Some(19)));
+    shell.click("Undo discard Iselle Marrowind");
+    shell.settle();
+    assert_eq!(next(&mut shell), (Some(22), Some(22)));
 }
 
 /// One HP less on the open sheet.

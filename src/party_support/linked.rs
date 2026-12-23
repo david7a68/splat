@@ -61,6 +61,8 @@ pub(super) struct Linked {
     sync: CombatSync,
     /// The DM changed a value here in this visit, so its Undo needs the sheet.
     edited: bool,
+    /// What the page named as the source before the values that D&D Beyond has not confirmed.
+    before: Sources,
     shown: Option<Shown>,
 }
 
@@ -71,12 +73,44 @@ struct Shown {
     sheet: EntitySnapshot,
 }
 
-/// The value that the DM changes in the open layer. All its steps are one act.
+/// What the DM changed in the open layer. All of it is one act.
 pub(super) struct Editing {
     act: ResultOrder,
     owner: SheetOwner,
-    place: (String, String),
-    from: (i64, Option<Stamp>),
+    layer: String,
+    changes: Vec<Change>,
+}
+
+/// A value, and the fight or rest after which the sheet has it.
+type At = (i64, Option<Stamp>);
+
+type Sources = BTreeMap<Health, (Uuid, Option<Stamp>)>;
+
+#[derive(Clone)]
+struct Change {
+    field: Field,
+    was: At,
+    now: At,
+}
+
+/// The layer that changes this value.
+fn layer(field: &Field) -> String {
+    match field.key() {
+        "hp" | "hp_bonus" | "death" => "life".to_owned(),
+        key @ ("slots" | "pact") => format!("{key}/{}", field.part()),
+        key => key.to_owned(),
+    }
+}
+
+impl Health {
+    fn unsent(self, sync: &CombatSync) -> bool {
+        let (key, parts): (_, &[_]) = match self {
+            Self::Hp => ("hp", &["removedHitPoints"]),
+            Self::Temp => ("hp", &["temporaryHitPoints"]),
+            Self::Death => ("death", &["successCount", "failCount"]),
+        };
+        parts.iter().any(|part| !sync.is_sent(key, part))
+    }
 }
 
 fn health(field: &Field) -> Option<Health> {
@@ -89,8 +123,19 @@ fn health(field: &Field) -> Option<Health> {
 }
 
 /// What the DM did, and the name of its Undo.
-fn said(field: &Field, name: &str, to: i64) -> (String, String) {
-    let what = field.name();
+fn said(changes: &[Change], name: &str) -> (String, String) {
+    let [Change { field, now, .. }] = changes else {
+        let names: Vec<_> = changes.iter().map(|change| change.field.name()).collect();
+        let what = match names.as_slice() {
+            [first, last] => format!("{first} and {last}"),
+            _ => format!("{} values", names.len()),
+        };
+        return (
+            format!("Changed {what} of {name}."),
+            format!("Undo {what} of {name}"),
+        );
+    };
+    let (what, to) = (field.name(), now.0);
     let words = match (field, to) {
         (Field::Number(_), _) => format!("Set {what} of {name} to {to}."),
         (Field::Condition(..), 0) => format!("Took {what} off {name}."),
@@ -107,6 +152,7 @@ impl Linked {
             name,
             sync: CombatSync::for_party(),
             edited: false,
+            before: Sources::new(),
             shown: None,
         }
     }
@@ -251,47 +297,69 @@ impl Party {
         steps
     }
 
+    /// The slots and uses that the import has no pool for, so only the sheet's own counts have them.
+    pub fn other_pools(&self, id: &str) -> Vec<Step> {
+        let unread = CombatSync::default();
+        let sync = self.combat_for(id).unwrap_or(&unread);
+        let record = self.sheet(id);
+        record.map_or_else(Vec::new, |record| sync.other_pools(record))
+    }
+
     /// The DM sets a value of the sheet. A fight that ended keeps its other values on the page.
     pub fn set_value(&mut self, owner: SheetOwner, field: &Field, to: i64) {
         if self.hold(owner, field.key()) != Hold::Sheet {
             return;
         }
-        let mark = self.mark(owner, field);
-        let tonight = mark.and_then(|(member, _)| self.stamp(member));
-        let Some(linked) = self.linked.get_mut(&owner) else {
+        let Some(was) = self.at(owner, field) else {
             return;
         };
-        let was = (linked.sync.value(field), mark.and_then(|mark| mark.1));
-        linked.sync.set(field, to);
-        let now = linked.sync.value(field);
-        let (Some(from), Some(to)) = (was.0, now) else {
-            return;
-        };
-        if (from, was.1) == (to, tonight) {
+        let layer = layer(field);
+        // A value that changed outside this layer is not the DM's to take back, so it ends the act.
+        let same = self.editing.as_ref().is_some_and(|last| {
+            let stands = |one: &Change| self.at(owner, &one.field) == Some(one.now);
+            last.owner == owner && last.layer == layer && last.changes.iter().all(stands)
+        });
+        let member = health(field).and_then(|_| self.member(owner));
+        let tonight = member.and_then(|member| self.stamp(member));
+        self.put(owner, field, (to, tonight));
+        let now = self.at(owner, field).unwrap_or(was);
+        if was == now {
             return;
         }
-        linked.edited = true;
-        self.write_mark(mark.map(|mark| mark.0), field, tonight);
-        let place = (field.key().to_owned(), field.part());
-        let last = self.editing.take();
-        let last = last.filter(|last| last.owner == owner && last.place == place);
-        let same = last.filter(|last| self.acts.retract(last.act));
-        let from = same.map_or((from, was.1), |last| last.from);
-        let act = ResultOrder::step();
-        self.editing = Some(Editing {
-            act,
-            owner,
-            place,
-            from,
-        });
-        let (words, undo) = said(field, &self.sheet_name(owner), to);
-        let (field, mut seen, mut other) = (field.clone(), (to, tonight), from);
-        self.acts
-            .swap_at(act, owner.object(), words, undo, move |party| {
-                party.swap_value(owner, &field, seen.0, other)?;
-                std::mem::swap(&mut seen, &mut other);
-                Ok(())
+        if let Some(linked) = self.linked.get_mut(&owner) {
+            linked.edited = true;
+        }
+        let last = self.editing.take().filter(|_| same);
+        let last = last.filter(|last| self.acts.retract(last.act));
+        let mut changes = last.map_or_else(Vec::new, |last| last.changes);
+        let of = |field: &Field| (field.key().to_owned(), field.part());
+        match changes.iter_mut().find(|one| of(&one.field) == of(field)) {
+            Some(one) => one.now = now,
+            None => changes.push(Change {
+                field: field.clone(),
+                was,
+                now,
+            }),
+        }
+        changes.retain(|one| one.was != one.now);
+        if !changes.is_empty() {
+            let act = ResultOrder::step();
+            let (words, undo) = said(&changes, &self.sheet_name(owner));
+            self.editing = Some(Editing {
+                act,
+                owner,
+                layer,
+                changes: changes.clone(),
             });
+            self.acts
+                .swap_at(act, owner.object(), words, undo, move |party| {
+                    party.swap_values(owner, &changes)?;
+                    for one in &mut changes {
+                        std::mem::swap(&mut one.was, &mut one.now);
+                    }
+                    Ok(())
+                });
+        }
         self.values_moved();
     }
 
@@ -300,54 +368,78 @@ impl Party {
         self.editing = None;
     }
 
-    /// The member and the fight or rest after which the sheet has this value.
-    fn mark(&self, owner: SheetOwner, field: &Field) -> Option<(Uuid, Option<Stamp>)> {
-        let value = health(field)?;
+    fn member(&self, owner: SheetOwner) -> Option<Uuid> {
         let sheet = self.reader.sheet(&owner.character.to_string())?;
-        let member = sheet.definition.splat_id;
-        let set = self.speaks.get(&(member, value)).copied();
-        Some((member, set.filter(|_| self.speaks(member, value))))
+        Some(sheet.definition.splat_id)
     }
 
-    fn write_mark(&mut self, member: Option<Uuid>, field: &Field, to: Option<Stamp>) {
-        if let (Some(member), Some(value)) = (member, health(field)) {
-            match to {
-                Some(stamp) => self.speaks.insert((member, value), stamp),
-                None => self.speaks.remove(&(member, value)),
+    fn at(&self, owner: SheetOwner, field: &Field) -> Option<At> {
+        let value = self.linked.get(&owner)?.sync.value(field)?;
+        let mark = health(field).and_then(|health| {
+            let member = self.member(owner)?;
+            let set = self.speaks.get(&(member, health)).copied();
+            set.filter(|_| self.speaks(member, health))
+        });
+        Some((value, mark))
+    }
+
+    /// The sheet gets the value, and the page its source.
+    fn put(&mut self, owner: SheetOwner, field: &Field, (to, source): At) {
+        let member = self.member(owner);
+        let from = self.at(owner, field).and_then(|at| at.1);
+        let Some(linked) = self.linked.get_mut(&owner) else {
+            return;
+        };
+        let health = member.zip(health(field));
+        if let Some((member, health)) = health
+            && !health.unsent(&linked.sync)
+        {
+            linked.before.insert(health, (member, from));
+        }
+        linked.sync.set(field, to);
+        let source = health.map(|(member, health)| (health, (member, source)));
+        self.swap_sources(source.into_iter().collect());
+    }
+
+    /// Gives the values these sources, and returns the ones that they had.
+    fn swap_sources(&mut self, sources: Sources) -> Sources {
+        let swap = |(health, (member, source))| {
+            let was = match source {
+                Some(stamp) => self.speaks.insert((member, health), stamp),
+                None => self.speaks.remove(&(member, health)),
             };
-        }
+            (health, (member, was))
+        };
+        sources.into_iter().map(swap).collect()
     }
 
-    /// An Undo or Redo of `set_value`: the sheet gets its other value, and the page its source.
-    fn swap_value(
-        &mut self,
-        owner: SheetOwner,
-        field: &Field,
-        seen: i64,
-        (to, stamp): (i64, Option<Stamp>),
-    ) -> Result<(), String> {
+    /// An Undo or Redo of `set_value`: the sheet gets its other values, and the page their sources.
+    fn swap_values(&mut self, owner: SheetOwner, changes: &[Change]) -> Result<(), String> {
         let name = self.sheet_name(owner);
-        let what = field.name();
-        let hold = self.hold(owner, field.key());
-        let linked = self.linked.get_mut(&owner);
+        let linked = self.linked.get(&owner);
         let linked = linked.ok_or_else(|| format!("{name}’s sheet is not here."))?;
-        if hold == Hold::Fight {
-            return Err(format!("The open fight holds {name}’s {what} now."));
-        }
-        if linked.sync.value(field) != Some(seen) {
-            return Err(format!("{name}’s {what} changed since then."));
-        }
-        // An unsent change goes back here. A sent one goes to D&D Beyond again.
-        match hold {
-            Hold::Nobody(Wait::Fixed(why)) => return Err(why.to_owned()),
-            Hold::Nobody(_) if linked.sync.is_sent(field) => {
-                let first = "Connect and turn on Combat sync first.";
-                return Err(format!("{first} D&D Beyond has this value of {name}."));
+        for Change { field, now, .. } in changes {
+            let what = field.name();
+            let hold = self.hold(owner, field.key());
+            if hold == Hold::Fight {
+                return Err(format!("The open fight holds {name}’s {what} now."));
             }
-            _ => linked.sync.set(field, to),
+            if linked.sync.value(field) != Some(now.0) {
+                return Err(format!("{name}’s {what} changed since then."));
+            }
+            // An unsent change goes back here. A sent one goes to D&D Beyond again.
+            match hold {
+                Hold::Nobody(Wait::Fixed(why)) => return Err(why.to_owned()),
+                Hold::Nobody(_) if linked.sync.is_sent(field.key(), &field.part()) => {
+                    let first = "Connect and turn on Combat sync first.";
+                    return Err(format!("{first} D&D Beyond has this value of {name}."));
+                }
+                _ => {}
+            }
         }
-        let mark = self.mark(owner, field);
-        self.write_mark(mark.map(|mark| mark.0), field, stamp);
+        for one in changes {
+            self.put(owner, &one.field, one.was);
+        }
         self.end_edit();
         self.values_moved();
         Ok(())
@@ -579,7 +671,8 @@ impl Party {
         })
     }
 
-    /// Undo puts the values back as unsent changes, which the next read compares.
+    /// The page says again what it said before the values. Undo puts them back as unsent changes,
+    /// which the next read compares.
     pub fn discard_edits(&mut self, owner: SheetOwner) {
         if !self.can_discard(owner) {
             return;
@@ -591,13 +684,26 @@ impl Party {
         let Some(edits) = sheet.sync.sheet_edits() else {
             return;
         };
+        let unsent = sheet.before.iter();
+        let unsent = unsent.filter(|(health, _)| health.unsent(&sheet.sync));
+        let before: Sources = unsent.map(|(health, source)| (*health, *source)).collect();
         sheet.sync.discard_edits();
+        let sources = self.swap_sources(before.clone());
+        self.end_edit();
+        self.values_moved();
         let words = format!("Discarded unsent sheet changes for “{name}”.");
         let undo = format!("Undo discard {name}");
         self.acts.done(owner.object(), words, undo, move |party| {
             let restored = party.restore_edits(owner, name.clone(), edits.clone());
-            let other = || format!("{name} has other unsent changes.");
-            restored.then_some(()).ok_or_else(other)
+            if !restored {
+                return Err(format!("{name} has other unsent changes."));
+            }
+            if let Some(sheet) = party.linked.get_mut(&owner) {
+                sheet.before.extend(before.clone());
+            }
+            party.swap_sources(sources.clone());
+            party.values_moved();
+            Ok(())
         });
     }
 

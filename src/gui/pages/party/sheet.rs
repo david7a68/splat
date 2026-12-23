@@ -18,7 +18,7 @@ use gpui::{
 use splat::content::dice_text::{D20, RollLink};
 use splat_character::character::{ABILITIES, EntitySnapshot, profile};
 use splat_content::combat::Pool;
-use splat_party::combat_sync::editor::SheetValue;
+use splat_party::combat_sync::editor::{SheetValue, Step};
 use splat_party::combat_sync::fraction;
 use splat_party::party::{
     BACKGROUND_PAGE, LiveValues, SHEET_PAGES, SheetBody, SheetEntry, SpellFilter, array,
@@ -266,6 +266,7 @@ pub(super) fn view(
                 conditions: super::conditions(root, id, Some(record)),
                 rest_note: root.app.party.rest_note(&state.fight, record),
                 values: values.as_ref(),
+                other_pools: root.app.party.other_pools(&selected),
                 hp: separate.then_some((now.hp, now.max, now.temp)),
                 room,
                 compact: window.viewport_size().height <= px(700.),
@@ -464,6 +465,7 @@ pub(crate) fn page_body(
             conditions: super::condition_lines(Some(&live.conditions), Some(record)),
             rest_note: None,
             values: None,
+            other_pools: Vec::new(),
             hp: None,
             room: room.get(),
             compact: false,
@@ -532,6 +534,7 @@ pub(super) fn below(
         conditions: Vec::new(),
         rest_note: party.rest_note(&root.pages.party.fight, record),
         values: None,
+        other_pools: Vec::new(),
         hp: None,
         room,
         compact: false,

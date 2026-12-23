@@ -17,6 +17,8 @@ pub(super) struct Stats<'a> {
     pub rest_note: Option<String>,
     /// The values that the DM changes here, and the HP where no line above has it.
     pub values: Option<&'a Values>,
+    /// The slots and uses that the import has no pool for.
+    pub other_pools: Vec<Step>,
     pub hp: Option<Hp>,
     pub room: Pixels,
     pub compact: bool,
@@ -304,13 +306,30 @@ impl Stats<'_> {
         let record = self.record;
         let pools = || record.definition.splat_resources.iter();
         let slots = pools().filter(|(_, pool)| stat_block::is_slot(pool));
-        let slots: Vec<_> = slots
-            .map(|(key, pool)| {
-                let level = pool.level.map_or_else(String::new, ordinal);
-                let slots = stat_block::slots(self.id(key), record, &level, (key, pool));
-                self.pool(key, pool, slots)
-            })
-            .collect();
+        let slots = slots.map(|(key, pool)| {
+            let level = pool.level.map_or_else(String::new, ordinal);
+            let slots = stat_block::slots(self.id(key), record, &level, (key, pool));
+            self.pool(key, pool, slots)
+        });
+        let (other_slots, other_uses): (Vec<_>, Vec<_>) = self
+            .other_pools
+            .iter()
+            .partition(|step| step.field != "uses");
+        let uses = |step: &Step, shown: gpui::Div| {
+            let value = SheetValue::Uses(step.key.clone(), step.field);
+            self.opens(value, format!("Change {}", step.name), shown)
+        };
+        let slots = slots.chain(other_slots.into_iter().map(|step| {
+            let level = step.field.trim_start_matches("level").parse();
+            let level = level.map_or_else(|_| String::new(), ordinal);
+            let level = match step.key.as_str() {
+                "pact" => format!("Pact {level}"),
+                _ => level,
+            };
+            let shown = kit::h_flex().gap(XS).child(kit::secondary_text(level));
+            uses(step, shown.child(kit::body_text(step.words())))
+        }));
+        let slots: Vec<_> = slots.collect();
         const SLOTS: &str = "Spell slots";
         let slots = match slots.is_empty() {
             true => casts_from_slots(record).then(|| line(SLOTS, "not read from the sheet")),
@@ -333,6 +352,9 @@ impl Stats<'_> {
             let now = stat_block::left_of(now, pool.max);
             left(&pool.name, self.pool(key, pool, now))
         });
+        let other_uses = other_uses
+            .into_iter()
+            .map(|step| left(&step.label, uses(step, kit::body_text(step.words()))));
         let companions = array(&record.source.raw["creatures"]).iter();
         let companions = companions.filter(|_| self.values.is_some());
         let companions = companions.filter_map(|companion| {
@@ -346,7 +368,7 @@ impl Stats<'_> {
                 self.opens(value, format!("Change {name}"), hurt),
             ))
         });
-        let facts = slots.into_iter().chain(dice).chain(pools);
+        let facts = slots.into_iter().chain(dice).chain(pools).chain(other_uses);
         facts.chain(companions).collect()
     }
 }

@@ -84,7 +84,9 @@ fn layer(
     let hold = party.hold_of(owner, value);
     let column = kit::v_flex().w(WIDTH).max_w_full().p(S).gap(XS);
     let column = column.children(why(root, owner, value, hold, cx));
-    let Some(sync) = party.combat_for(&id).filter(|sync| sync.ready()) else {
+    let sync = party.combat_for(&id).filter(|sync| sync.ready());
+    // The fight has its own numbers. The keyboard gets none of the sheet's here.
+    let Some(sync) = sync.filter(|_| hold != Hold::Fight) else {
         return column;
     };
     let (host, name) = (Host::Party(owner), party.reader.member_name(&id));
