@@ -3,6 +3,7 @@ mod events;
 mod literal;
 
 use super::draw::hash;
+use super::page::{self, Quote};
 use super::rows::{self, Row};
 use super::source::{BlockSource, Lines, Map};
 use crate::gui::icons;
@@ -141,9 +142,10 @@ pub(crate) struct Paragraph {
     /// Where the words of a list item start, when the note editor can open them.
     pub words_at: Option<usize>,
     pub depth: usize,
+    pub heading: Option<HeadingLevel>,
+    pub before: Pixels,
     pub after: Pixels,
     pub size: Pixels,
-    pub section_rule: bool,
     pub code_block: bool,
     pub fold: Option<FoldMark>,
 }
@@ -233,7 +235,8 @@ impl Table {
 #[derive(Clone, Debug)]
 pub(crate) enum Block {
     Gap(Pixels),
-    Blank,
+    /// Empty lines, with their height.
+    Blank(Pixels),
     Hidden {
         comment: bool,
     },
@@ -246,13 +249,11 @@ pub(crate) enum Block {
     Anchor(String),
     Section {
         title: String,
-        look: SectionLook,
         first: bool,
-        fold: Option<FoldMark>,
     },
     Figures(Vec<Figure>, String),
     Paragraph(Box<Paragraph>),
-    QuoteStart,
+    QuoteStart(Quote),
     QuoteEnd,
     Table(Box<Table>),
     Fields(Vec<Vec<String>>),
@@ -342,7 +343,8 @@ pub(crate) struct Inputs<'a> {
     pub source: Source,
     pub art: Option<Art<'a>>,
     pub managed: Option<Managed>,
-    pub sections: Option<Sections>,
+    /// Draw each `##` heading as a section's. `true`: the first one stands at the page's top.
+    pub sections: Option<bool>,
     /// Whether the DM opened or closed a callout.
     pub pressed: Option<&'a dyn Fn(FoldKey) -> Option<bool>>,
     pub all_open: bool,
@@ -350,6 +352,8 @@ pub(crate) struct Inputs<'a> {
     /// The notes around this document's embeds and this one, or none when embeds are links.
     pub embeds: Option<&'a [uuid::Uuid]>,
     pub previews: Option<&'a super::Previews>,
+    /// The empty line that the next words go on.
+    pub writing: Option<usize>,
 }
 
 impl Inputs<'_> {
@@ -361,18 +365,6 @@ impl Inputs<'_> {
             Mode::Reader | Mode::Tile => Type::Prose,
         }
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Sections {
-    pub look: SectionLook,
-    pub at_top: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SectionLook {
-    Note,
-    Entry,
 }
 
 #[derive(Default)]
@@ -423,7 +415,7 @@ struct Reader<'a> {
     out: Blocks,
     next: Pending,
     lists: Vec<Option<u64>>,
-    quotes: usize,
+    quotes: Vec<Quote>,
     strong: usize,
     emphasis: usize,
     strike: usize,
@@ -470,7 +462,9 @@ pub(super) fn prepare(note: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
         Source::Literal => literal::blocks(out, note, lines, inputs.managed),
         Source::Visual => {
             let filled = fill_source_lines(out, note, lines, inputs.managed);
-            with_previews(filled, note, inputs.previews)
+            let mut out = with_previews(filled, note, inputs.previews);
+            page::space(&mut out.blocks, &out.sources, inputs.writing);
+            out
         }
         Source::Tracked | Source::Note => out,
     };
@@ -582,10 +576,10 @@ impl Reader<'_> {
             return (look, Type::Mono.line_px());
         }
         let prose = !dense;
-        let italic = emphasis || (self.quotes > 0 && prose);
+        let italic = emphasis || (self.quotes.last() == Some(&Quote::Plain) && prose);
         let role = match heading {
             _ if self.next.to.code_block => Type::Mono,
-            Some(level) => heading_type(level, dense),
+            Some(level) => self.heading_type(level),
             None if strong && dense => Type::StatLabel,
             None if strong => Type::ProseStrong,
             None if italic && prose => Type::ProseItalic,
@@ -622,7 +616,7 @@ impl Reader<'_> {
         if to.words.text.is_empty() && to.lead.is_none() && !(written && span.is_some()) {
             return false;
         }
-        let role = heading.map(|level| heading_type(level, dense));
+        let role = heading.map(|level| self.heading_type(level));
         // A line with a link is a full target tall.
         let line = match written {
             true => Some(role.unwrap_or(Type::Prose).line_px()),
@@ -648,15 +642,20 @@ impl Reader<'_> {
         let role = role.unwrap_or(self.inputs.prose());
         to.size = if to.code_block { Type::Mono } else { role }.size_px();
         to.depth = self.lists.len();
-        to.after = S;
-        to.section_rule = written && heading.is_some_and(|level| section_rule(level, dense));
-        to.code_block &= !dense && self.inputs.source == Source::Visual;
+        to.heading = heading;
+        to.after = match heading {
+            _ if written => Pixels::ZERO,
+            Some(_) if self.page() => page::BELOW - self.line_gap(),
+            _ => S,
+        };
+        to.code_block &= !dense;
         self.push(Block::Paragraph(Box::new(to)), span);
         true
     }
 
     fn gap_after_listed(&mut self, gap: Pixels) {
-        if let Some(Block::Paragraph(paragraph)) = self.out.blocks.last_mut()
+        if !self.written()
+            && let Some(Block::Paragraph(paragraph)) = self.out.blocks.last_mut()
             && paragraph.depth > 0
         {
             paragraph.after = gap;
@@ -695,7 +694,7 @@ impl Reader<'_> {
                 }
             }
         }
-        let own = self.quotes == 0 && self.lists.is_empty();
+        let own = self.quotes.is_empty() && self.lists.is_empty();
         match &event {
             // A comment between paragraphs is one row, whatever it covers.
             Event::Start(Tag::Paragraph) if own && self.inputs.source == Source::Visual => {
@@ -712,7 +711,7 @@ impl Reader<'_> {
                 }
             }
             Event::Start(Tag::BlockQuote(_) | Tag::HtmlBlock)
-                if self.written() && self.quotes == 0 =>
+                if self.written() && self.quotes.is_empty() =>
             {
                 let managed = self.inputs.managed;
                 if let Some(name) = managed.and_then(|managed| managed(&note[range.clone()])) {
@@ -968,7 +967,7 @@ impl Reader<'_> {
                 self.push(Block::Heading(words), Some(range.clone()));
                 self.next.to.fold = self.folds.remove(&range.start);
                 self.flush();
-                if !self.written() && section_rule(level, self.dense()) {
+                if self.ruled(level) {
                     self.push(Block::Rule { heading: true }, Some(range.clone()));
                     self.push(Block::Gap(XS), Some(range));
                 }
@@ -1030,7 +1029,10 @@ impl Reader<'_> {
 
     fn embedded(&self, range: &Range<usize>) -> Option<Embedded> {
         let (chain, index) = self.inputs.embeds.zip(self.inputs.index)?;
-        if !self.lists.is_empty() || self.quotes > 0 || commented(&self.comments, range.start) {
+        if !self.lists.is_empty()
+            || !self.quotes.is_empty()
+            || commented(&self.comments, range.start)
+        {
             return None;
         }
         let (name, heading) = embed::target(&self.note[range.clone()])?;
@@ -1111,6 +1113,9 @@ impl Reader<'_> {
             }
             let gap = match level {
                 _ if self.dense() => S,
+                _ if self.page() && self.out.blocks.is_empty() => Pixels::ZERO,
+                // The words above end with the space of a paragraph.
+                _ if self.page() => page::above(level) - S - self.line_gap(),
                 HeadingLevel::H1 => S,
                 HeadingLevel::H2 => L,
                 _ => M,
@@ -1122,35 +1127,41 @@ impl Reader<'_> {
     }
 
     fn end_section(&mut self, range: Range<usize>) {
-        let Some((title, Sections { look, at_top })) =
-            self.section.take().zip(self.inputs.sections)
-        else {
+        let Some((title, at_top)) = self.section.take().zip(self.inputs.sections) else {
             return;
         };
-        let alone = self.out.blocks.is_empty();
-        let note = !self.tile() && look == SectionLook::Note;
+        let first = at_top && self.out.blocks.is_empty();
         if self.tile()
             && let Some(Block::Paragraph(previous)) = self.out.blocks.last_mut()
         {
             previous.after = Pixels::ZERO;
         }
         self.push(Block::Heading(title.clone()), Some(range.clone()));
-        if note && !alone {
-            self.push(Block::Gap(S), Some(range.clone()));
+        self.push(Block::Section { title, first }, Some(range));
+    }
+
+    fn heading_type(&self, level: HeadingLevel) -> Type {
+        match self.inputs.source {
+            _ if self.dense() => Type::StatLabel,
+            Source::Tracked => page::entry_heading_type(level),
+            _ => page::heading_type(level),
         }
-        let (first, fold) = (at_top && alone, self.folds.remove(&range.start));
-        self.push(
-            Block::Section {
-                title,
-                look,
-                first,
-                fold,
-            },
-            Some(range.clone()),
-        );
-        if note {
-            self.push(Block::Gap(S), Some(range));
-        }
+    }
+
+    /// The space that each paragraph has below it, besides its own.
+    fn line_gap(&self) -> Pixels {
+        super::line_gap(self.inputs.mode)
+    }
+
+    /// Whether this is a DM's note to read, with the spaces of `page`.
+    fn page(&self) -> bool {
+        self.inputs.source == Source::Note && !self.dense()
+    }
+
+    /// A rule stands under the parts of an entry. A DM's note has none.
+    fn ruled(&self, level: HeadingLevel) -> bool {
+        let part = level == HeadingLevel::H2 || (!self.dense() && level == HeadingLevel::H3);
+        part && self.inputs.source == Source::Tracked && !self.tile()
     }
 
     fn callout(&mut self, range: &Range<usize>) -> Option<(callout::Callout, Option<FoldKey>)> {
@@ -1175,16 +1186,21 @@ impl Reader<'_> {
         callout: Option<(callout::Callout, Option<FoldKey>)>,
     ) {
         self.flush();
+        let marker = |found: &callout::Callout| {
+            range.start + found.marker.start..range.start + found.marker.end
+        };
+        let seen = |at: Range<usize>| outside(&at, &self.comments) == [at.clone()];
+        let callout = callout.filter(|(found, _)| seen(marker(found)));
+        let kind = |found: &callout::Callout| &self.note[range.clone()][found.kind.clone()];
+        let quote = callout.as_ref();
+        let quote = quote.map_or(Quote::Plain, |(found, _)| Quote::of(kind(found)));
         let line = self.lines.line(range.start);
         self.out
-            .push(Block::QuoteStart, Some(self.lines.block(line..line)));
-        self.quotes += 1;
+            .push(Block::QuoteStart(quote), Some(self.lines.block(line..line)));
+        self.quotes.push(quote);
         let Some((found, key)) = callout else { return };
-        let marker = range.start + found.marker.start..range.start + found.marker.end;
+        let marker = marker(&found);
         let line_end = range.start + found.line_end;
-        if outside(&marker, &self.comments) != [marker.clone()] {
-            return;
-        }
         self.callout_title(&found, range.start, marker.clone());
         self.callout_line = Some(line_end);
         let folds = self.inputs.mode != Mode::Card && !self.inputs.source.source_view();
@@ -1213,8 +1229,18 @@ impl Reader<'_> {
         let last = range.start.max(range.end.saturating_sub(1));
         let line = self.lines.line(last) + 1;
         let source = self.lines.block(line..line);
+        // The space after its last words stands outside it.
+        let spaced = !self.written() && !self.dense() && !self.tile();
+        let after = match self.out.blocks.last_mut() {
+            Some(Block::Paragraph(last)) if spaced => std::mem::take(&mut last.after),
+            Some(Block::Gap(gap)) if spaced => std::mem::take(gap),
+            _ => Pixels::ZERO,
+        };
         self.out.push(Block::QuoteEnd, Some(source));
-        self.quotes = self.quotes.saturating_sub(1);
+        self.quotes.pop();
+        if after > Pixels::ZERO {
+            self.push(Block::Gap(after), None);
+        }
     }
 
     fn callout_title(&mut self, found: &callout::Callout, start: usize, marker: Range<usize>) {
@@ -1343,7 +1369,7 @@ fn fill_source_lines(
             let same = |line: &usize| segment_of[*line].text.start == segment.text.start;
             *covered += (first..end).take_while(same).count();
             let block = match segment.kind {
-                BlockKind::Blank => Block::Blank,
+                BlockKind::Blank => Block::Blank(Type::Prose.line_px() * (*covered - first) as f32),
                 _ => Block::Hidden { comment: false },
             };
             out.push(block, Some(lines.block(first..*covered)));
@@ -1386,7 +1412,7 @@ fn with_previews(prepared: Blocks, note: &str, previews: Option<&super::Previews
     let mut covered = 0;
     for (block, source) in prepared.blocks.into_iter().zip(prepared.sources) {
         // The quote marks stay balanced.
-        let quote = matches!(block, Block::QuoteStart | Block::QuoteEnd);
+        let quote = matches!(block, Block::QuoteStart(_) | Block::QuoteEnd);
         let place = source.as_ref().filter(|_| !quote);
         let Some(start) = place.map(|source| source.range.start) else {
             out.push(block, source);
@@ -1423,19 +1449,6 @@ fn with_previews(prepared: Blocks, note: &str, previews: Option<&super::Previews
         out.push(Block::Embed(Box::new(embed)), Some(source));
     }
     out
-}
-
-fn section_rule(level: HeadingLevel, dense: bool) -> bool {
-    level == HeadingLevel::H2 || (!dense && level == HeadingLevel::H3)
-}
-
-pub(crate) fn heading_type(level: HeadingLevel, dense: bool) -> Type {
-    match level {
-        _ if dense => Type::StatLabel,
-        HeadingLevel::H1 => Type::Title,
-        HeadingLevel::H2 | HeadingLevel::H3 => Type::Section,
-        _ => Type::ProseStrong,
-    }
 }
 
 pub(super) fn display_field_value(value: &str) -> String {

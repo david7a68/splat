@@ -96,9 +96,11 @@ checks every role's font in its order; the design lint finds a font made by hand
 
 **Measure.** Lists of rows with actions use `LIST_MEASURE` (880 px), so actions stay near the names.
 The encounter and group editors fill their panes and keep row actions beside the facts.
-`READER_MEASURE` is 488 px at `Prose`, about 62 characters on average and at most 75 (T6.1). Read-only prose keeps this measure.
-Session and World notes, the Notes panel editor, editable Library source and World file repairs fill
-the space left by their neighbours. Lookup keeps its reading measure. Every reader starts at the pane’s left edge. In Library, long prose can fill
+`READER_MEASURE` is 488 px at `Prose`, about 62 characters on average and at most 75 (T6.1). Read-only entries
+keep this measure.
+`NOTE_MEASURE` is 640 px, about 85 characters. The words of a note keep it on every page, to read and to write.
+Tables and pictures in a note can take the width of the pane. Editable Library source and World file repairs fill
+the space left by their neighbours. Every reader starts at the pane’s left edge. In Library, long prose can fill
 two reading columns with an `XL` gap. Break at a section or paragraph and keep the columns in
 reading order in one scroll area. Stack them when two full measures no longer fit. Keep the
 scroll bar next to the last column. The [previous session beside a draft](#preparing-a-session)
@@ -308,7 +310,7 @@ Read the part's doc comment and its callers. See
 | Edit a short preview | [`markdown::card`](../src/gui/kit/markdown/card.rs) fits complete lines and maps a press to the Markdown byte | Supply room after the title, properties and actions and open the editor there |
 | Show prose in a DM screen tile | [`TileProse`](../src/gui/kit/markdown/tile.rs) sets the measure, the headings and the tables of a tile | Supply the note and its actions |
 | Inspect a map or picture | [`markdown::image_preview(id, path, name, size)`](../src/gui/kit/markdown/viewer.rs) keeps small art at its own size. Use `markdown::framed_image` to fit the picture to a document’s frame. Both open the same viewer as a Markdown figure. Use `picture` for a noninteractive background | A stable id, local file, label and thumbnail size or frame |
-| Edit a document | [`NoteEditor::fill`](../src/gui/kit/note_editor/mod.rs) and [`TextEditor::fill`](../src/gui/kit/field.rs) use the page surface and show the focus ring while editing. Use the note editor for link completion, repair, changes and removal | Document, source mode and actions |
+| Edit a document | [`NoteEditor::fill`](../src/gui/kit/note_editor/mod.rs) and [`TextEditor::fill`](../src/gui/kit/field.rs) use the page surface with no box and no focus ring, because the text cursor shows the keyboard. Use the note editor for link completion, repair, changes and removal | Document, source mode and actions |
 | Preview an object | [`link_card`](../src/gui/kit/link_card.rs) shows the object a link or row opens | Give an object row its key list and row number. Use `None` where the arrows open the row in the reader, and omit the card for the open result |
 | Read a spell | [`spell`](../src/gui/kit/spell.rs) draws the casting facts and the description, including options, tables and upgrades | Supply the casting facts for this creature or sheet. Use `parts` in a reader and `compact` elsewhere. The reader owns navigation and Find |
 | Show an attack or spell | [`action_tile`](../src/gui/kit/action_tile.rs) separates the name from each roll and marks the open spell. Every d20 roll has the same mode menu | Supply the resolved spell, level and optional roll. Give a compact attack button to `roll_link::button` |
@@ -464,12 +466,12 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Undo (`undo_key`) | `kit::acts`, `kit::undo_button(button, press)` | Each button takes back its named step. Both keys compare the next steps in the store table. See [Messages and results](#messages-and-results) |
 | Drag (`drag`) | `drag::source(element, Option<(Entry, Ghost)>)`, `drag::in_place(element, payload, start)`, `drag::target(element, accepts, mark, on_drop)`, `drag::target_with_feedback(element, mark, on_drop)` | Use a chip for a transfer. Use `in_place` when the source follows the pointer, as on a canvas or a column splitter |
 | Find (`find`) | `Pane::find(&handle, placeholder)` or `FindBar::new(id, &handle)`, with `Markdown::find` or `NoteEditor::find` | Share a `FindHandle` across the documents of one pane. The bar offers Match case and Whole word, and wraps in a narrow pane. In editable text it also offers Edit match and Replace, and says how many matches it skipped. After the last match of one document, Replace goes on to the next document |
-| Note editor (`note_editor`) | `NoteEditor::new(id, Snapshot, NoteLinks).handle(&NoteHandle).name(..).fill().rows(n).document(NoteFile).rolls_of(id).file(path).on_edit(f).on_step(f).on_move(f).on_note_link(f).on_table(f).scroll_in(&ScrollHandle).lands(&Landing).find(&FindHandle).entry(name).managed(..)` | Edit [formatted words in place](#notes-and-templates). The caller's draft owns the Markdown, revision and typing history. Each editor follows its snapshot by the logged changes. `on_edit` takes an edit to the draft and answers in the same call. `on_step` asks the draft to undo or redo. `rows(n)` gives the text a scrolling field of n lines. `scroll_in` puts the note in the caller's page: no box and no fill, its words at the page's text edge, and a focus ring around the words while it has the keyboard. `lands` lets the pane's typed jump to a heading land on the note. `task_end` puts a control at the right end of a task line, from the words and links that the line shows. `managed` names the blocks the caller manages (a world entry's Splat data): Up and Down skip one, a press opens it whole, and it reads as one muted `Small` line. When the pane shrinks, the caret stays visible unless the DM scrolled away from it |
+| Note editor (`note_editor`) | `NoteEditor::new(id, Snapshot, NoteLinks).handle(&NoteHandle).name(..).fill().rows(n).measure(width).document(NoteFile).rolls_of(id).file(path).on_edit(f).on_step(f).on_move(f).on_note_link(f).on_table(f).scroll_in(&ScrollHandle).lands(&Landing).find(&FindHandle).entry(name).managed(..)` | Edit [formatted words in place](#notes-and-templates). The caller's draft owns the Markdown, revision and typing history. Each editor follows its snapshot by the logged changes. `on_edit` takes an edit to the draft and answers in the same call. `on_step` asks the draft to undo or redo. `rows(n)` gives the text a scrolling field of n lines. `measure(width)` is the line width for a caller that has its own. `scroll_in` puts the note in the caller's page: no box and no fill, its words at the page's text edge. In a note with `fill` or `scroll_in` the text cursor shows the keyboard. While the note has the keyboard and nothing is open, a 2 px line at its left edge shows it. `lands` lets the pane's typed jump to a heading land on the note. `task_end` puts a control at the right end of a task line, from the words and links that the line shows. `managed` names the blocks the caller manages (a world entry's Splat data): Up and Down skip one, a press opens it whole, and it reads as one muted `Small` line. When the pane shrinks, the caret stays visible unless the DM scrolled away from it |
 | Note handle | `NoteHandle::new(placeholder, window, cx)`, `NoteHandle::part(..)`, `.read(cx)` (`NoteRead`), `.toggle_source(window, cx)`, `.is_source(cx)`, `.caret(cx)`, `.set_caret(byte, window, cx)`, `.select(range, window, cx)`, `.show_passage(range, window, cx)`, `.follow(&Snapshot, window, cx)`, `.focus(window, cx)` | A note editor's state that the page keeps, one per note and place, in bytes of the note's Markdown. A new handle is at rest: nothing is open and the whole note is drawn. The page writes words only to its draft |
 | Sections menu (`note_outline`) | `note_outline::button(id, trigger, word_count)`, `note_outline::choices(&headings, jump)` | Build choices when the menu opens, from the note’s current headings in order. Repeated headings show their occurrence and count |
 | Markdown (`markdown`) | `markdown(id, source)`, then `.document(NoteFile)`, `.rolls_of(id)`, `.in_row()`, `.entry(name)`, `.find(&FindHandle)`, `.jump_in(&ScrollHandle)`, `.lands(&Landing)`, `.excerpt(Option<&Excerpt>)`, `.compact()`, `.full_width()`, `.wide_tables()`, `.start(byte)`, `.end(byte)` | Every Markdown document, including links in table cells. For a read-only passage, keep `markdown::Excerpt::new(document, bytes, scroll)` with the visit: it reveals the passage and marks it briefly. See [Reader parts](#reader-parts) |
 | Tile prose | `TileProse::new(id, words)`, `::show(markdown)`, `::editor(id, snapshot, links)`, `::preview(words, width, height)`, `::heading(title, first)` | A note, an entry or an editor in a DM screen tile. The design lint (`tile-prose`) keeps the tiles to it |
-| Card preview | `markdown::card(words, width, height, hits, window)` | A clickable excerpt with the reader’s source positions. It keeps only complete lines, with an ellipsis when more follows |
+| Card preview | `markdown::card(words, width, height, hits, window)` | A clickable excerpt with the reader’s source positions. Give its `width` to the editor that opens there as `measure`, so the lines break at the same words. It keeps only complete lines, with an ellipsis when more follows |
 | Picture | `markdown::image_preview(id, path, name, size)`, `markdown::framed_image(id, path, name)`, `markdown::picture(path, fit)` | A standalone thumbnail, a picture fitted to its frame or a background without a control |
 | Comparison (`comparison`) | `DraftComparison::new(id, draft, disk).source().file_first().compare(f)` | Aligns the two texts with `design::aligned`. Marks changed lines and hatches missing ones. Shows the count, Previous and Next, and a copy button on each side of the selected change. It follows the draft as the DM types. See [Keeping a draft](#keeping-a-draft) |
 | Empty state (`empty`) | `empty_state(glyph, title, body, Option<action>)`, `empty::with_link(glyph, title, (before, link, after), action)`, `empty::beside_form(glyph, title)`, `empty::steps(buttons)` | An empty pane or page: icon, serif title with no full stop (`Nothing planned yet`), purpose and one next step, at the top with normal padding. Omit the invitation to create while the creation form is open. `steps` separates first steps by `L` across and `S` down. A page’s own empty state comes from `pages::page_empty(page, …)`: its body starts with the page’s purpose line (`Page::purpose`), and the no-campaign state uses the same line |
@@ -653,8 +655,8 @@ layer. `Hosted` is the same list beside a field that the page owns.
 - A field has an accessible name and at least a 24 px target. Numbers are left-aligned, so the caret
   stays off digits. Placeholders use faint `Body` words.
 - A form input or an editor with a fixed number of rows uses a well and a hairline edge. An editor that
-  fills its pane uses the surrounding surface without an outline at rest. Both keep the same inset
-  and show a 2 px focus edge (`field::frame`). Focus moves nothing on the page.
+  fills its pane uses the surrounding surface without an outline. The first shows a 2 px focus edge
+  (`field::frame`). In the second the text cursor shows the keyboard. Focus moves nothing on the page.
 - The caret is 2 px wide in the focus colour, so the DM finds it on an empty line from a seat.
 - A one-line field is `CONTROL_HEIGHT` (30 px) high, a button's default height. Its words start `S`
   inside the edge, where a drop-down's do (`XS` in a `tight` field: an amount, dice).
@@ -1306,15 +1308,26 @@ the editor cannot disagree about a block. The Reader never changes the words to 
   `Copy`, and `Add to Log` where the page takes it. It ends at the table's next roll or a change of that
   table, and stays through any other change of the note. A table with no marker also offers `Add to roll
   tables`, which writes the marker.
-- **Figures.** Local art stands in place, found as Obsidian finds it. A press, or Enter, opens it full size.
-  When no image shows, the words say why: it is not found, several files have its name, or it lies outside the
-  campaign folder.
-- **Callouts** (`> [!kind] Title`). A quote bar, the kind in muted words, then the title in strong prose
-  (`Warning · Bridge out`). `[!kind]-` starts closed and `[!kind]+` starts open, each with a fold arrow before
-  the title. In source, the marker shows.
-- **Heading folds.** In the note editor and in a plain note, a heading with content has an arrow at its right.
-  A fold hides everything down to the next heading of the same or a higher level. A folded child stays closed
-  when its parent opens.
+- **Headings of a note** (`markdown::page`). `#` to `####` are `Display`, `Title`, `Section` and `ProseStrong`,
+  at the left edge of the words and with no rule. The space is 32 px above `#` and `##`, 28 px above the others,
+  8 px below, and 16 px between two headings. In the editor, one empty line beside a heading is drawn as this
+  space, so it does not change when the DM starts to write. More empty lines keep a row each. The parts of
+  an entry (`##` and `###`) are `Section` with a rule.
+- **Figures.** Local art stands in place, found as Obsidian finds it. It is as wide as the pane at most, 520 px
+  high at most, and has `S` below it. A press, or Enter, opens it full size. When no image shows, the
+  words say why: it is not found, several files have its name, or it lies outside the campaign folder.
+- **Callouts** (`> [!kind] Title`). A bar, the kind in muted words, then the title in strong prose
+  (`Warning · Bridge out`). The words of a callout stand upright, and those of a plain quote are italic. Three
+  families have an icon beside the title and a ground (`markdown::page::Quote`): `read-aloud` is raised,
+  `secret` is sunken, and `warning`, `danger` or `trap` is warm. Other kinds have the bar only. `[!kind]-`
+  starts closed and `[!kind]+` starts open, each with a fold arrow before the title. In source, the marker
+  shows.
+- **Code blocks** stand in a box of the `well` colour. In the editor, its first and last rows are the lines of
+  the fence, which show when the caret enters the block.
+- **Heading folds.** In the note editor and in a plain note, a heading with content has an arrow after its
+  words. The arrow of a closed section always shows. The arrow of an open section shows under the pointer, with
+  the keyboard, and while the DM writes the heading. A fold hides everything down to the next heading of the
+  same or a higher level. A folded child stays closed when its parent opens.
 - **Folds in general.** Each view keeps its own. A fold ends when its marker changes, the view shows other
   words, or the view closes. Folding never writes the file. Tab and Copy skip hidden words. Find opens the
   parts that hold a match, and closes them again with its bar. A jump opens the sections above its place.
@@ -1371,10 +1384,10 @@ heading is not there, or when the pane shows something else. The DM's own scroll
 | --- | --- |
 | `Markdown::new(id, source)` | Reader prose at `READER_MEASURE`, compact in a narrow column |
 | `.document(NoteFile::of(&entry))` | The file shown: its links resolve from it |
-| `.read_note()` | A DM's note: single line breaks stay. In book prose they read as spaces |
+| `.read_note()` | A DM's note at `NOTE_MEASURE`: single line breaks stay. In book prose they read as spaces |
 | `.compact()`, `.full_width()`, `.wide_tables()` | Compact type at any width; fill the parent; give only tables the parent's width |
 | `.fields()`, `.skills()` | A stat block's field rows; its Skills row |
-| `.sections(look, at_top)` | Each `##` heading draws as a section heading (`SectionLook`) |
+| `.sections(at_top)` | Each `##` heading of an entry draws as a section heading |
 | `.jump_in(&handle)`, `.lands(&landing)` | The scroll column the document is in; the pane's jump |
 | `.find(&handle)`, `.excerpt(excerpt)` | Find's marks; a passage that a result opened |
 | `.on_note(f)`, `.on_link(f)`, `.on_target(f)`, `.destinations(f)` | The page follows links, or says where they go |
@@ -2247,9 +2260,10 @@ draft stays. Words whose note is gone or cannot be written wait in the pane's fo
 
 ### Connections
 
-Show connections only when the note has some. Put a short list under the text. Put a longer one, or open
-threads, in a column beside it when both fit. **Hide** closes the column and **Show connections** on the title
-line opens it.
+Show connections only when the note has some. Put them in a column right after the words when the text keeps
+`NOTE_MEASURE`. Four or more, or open threads, stand beside the text also when it keeps only `READER_MEASURE`.
+Otherwise put them under the text. A short list also goes there when the note has a table. **Hide** closes the
+column and **Show connections** on the title line opens it.
 
 The sections are Relationships, Linked notes, Here, Residents, Members, Open threads, Recent play and History.
 Under **From other notes**, `Backlinks` holds excerpts with a link to this note and `Mentions` holds plain
@@ -3051,10 +3065,12 @@ its own caret, folds, find and Source.
 
 **The page is the text.** The Reader draws the note, and a text area takes the place of the block that holds the
 caret, with the same type, edge and width. A heading, emphasis, a code span and a link label keep their look
-while the DM types. The marks of a list item or a quote stay in their column. Source lines and blank lines keep
-their place. Code blocks, HTML, managed data and rules open as source. A block that Splat manages is one muted
-line (`⋯ Splat data`) until the caret enters it. An empty note says
-`Nothing written yet. Type [[ to link a note, or / for commands.`
+while the DM types. The marks of a list item or a quote stay in their column, and every paragraph of an
+item has the indent of its depth. Each source line keeps its place, and one empty line beside a heading is
+the space of that heading. The rows keep their heights while the pointer is held, and a selection moves
+nothing below it as long as its text fits in the height of its blocks. Code blocks, HTML, managed data and
+rules open as source. A block that Splat manages is one muted line (`⋯ Splat data`) until the caret enters it.
+An empty note says `Nothing written yet. Type [[ to link a note, or / for commands.`
 
 **Source.** Ctrl+E switches the focused editor between formatted text and Markdown and keeps the caret, the
 selection and the scroll position. Source has no previews; it uses the Reader's type with faint marks.
@@ -3108,7 +3124,7 @@ a link, a task box or a **Roll** button acts at its release.
 link**, **Change link** and **Remove link** on a link; **Bold**, **Italic** and **Link** on selected words;
 spelling suggestions; the clipboard; the table cell's acts.
 
-**Folds.** The control before a heading hides its section in this editor only (Ctrl+Shift+[ and Ctrl+Shift+]).
+**Folds.** The arrow after a heading hides its section in this editor only (Ctrl+Shift+[ and Ctrl+Shift+]).
 Folds are not saved. The words stay in the note. A caret, an edit, a jump or a find match inside a folded
 section opens it; a fold that Find opened closes again.
 

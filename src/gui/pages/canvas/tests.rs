@@ -2744,4 +2744,35 @@ fn a_card_shows_whole_lines_and_takes_the_caret() {
     shell.press("ctrl-s escape");
     let text = read(&mut shell, MARA);
     assert!(text.contains("First line\nNew Second line"), "{text}");
+    // The lines of a card that is wider than a note break at the same words when it opens.
+    let mut shell = world("world-canvas-wide-card", 1920., 1080.);
+    let before = read(&mut shell, MARA);
+    let (fields, _) = before.rsplit_once("---").unwrap();
+    let words = "oak elm fir ash ".repeat(30);
+    write(&mut shell, MARA, &format!("{fields}---\n\n{words}\n"));
+    let card = json!({"id": "mara", "type": "file", "file": MARA, "splatNoteId": stable_id(MARA),
+                      "x": 0, "y": 0, "width": 900, "height": 280});
+    write(&mut shell, BOARD, &json!({"nodes": [card]}).to_string());
+    shell.reload_index(None);
+    shell.choose_menu("More actions for Low water", "Reload canvases");
+    let body = shell.expect_unclipped("Edit Mara Venn");
+    assert!(body.size.width > px(800.));
+    shell.capture("world-canvas__wide-card-closed__1920x1080");
+    for (x, line) in [(0.9, 0.5), (0.1, 1.5), (0.9, 1.5)] {
+        let at = body.origin + point(body.size.width * x, Type::Prose.line_px() * line);
+        shell.click_at(at);
+        shell.click_at_count(at, 2);
+        shell.insert_text("Q");
+        shell.press("ctrl-s");
+        let first = read(&mut shell, MARA);
+        if line == 0.5 {
+            shell.capture("world-canvas__wide-card-open__1920x1080");
+        }
+        shell.press("ctrl-z");
+        shell.click_at(at);
+        shell.insert_text("Q");
+        shell.press("ctrl-s");
+        assert_eq!(read(&mut shell, MARA), first, "a click on the same letter");
+        shell.press("ctrl-z ctrl-s escape");
+    }
 }

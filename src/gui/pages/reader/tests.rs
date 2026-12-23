@@ -10,7 +10,7 @@ use crate::gui::harness::MouseInput::{Down, Move, Up};
 use crate::gui::harness::{Query, Shell};
 use crate::gui::kit::markdown::{CHECK_EVERY_ROW, FOCUSED, FULL_SIZE, LAST_PLACED, ROLL_RESULT};
 use crate::gui::kit::{self, link_card::WAIT};
-use crate::gui::theme::{L, MIN_TARGET, Type, TypeFace, colors};
+use crate::gui::theme::{L, MIN_TARGET, S, Type, TypeFace, XXL, colors};
 use gpui::{IntoElement, ParentElement, ScrollDelta, ScrollHandle, Styled, div, point, px};
 use gpui::{Modifiers, Pixels, Point};
 use splat::content::art::{ART_FILE, ArtIndex};
@@ -398,9 +398,9 @@ fn a_press_and_a_hole_keep_the_source_places() {
     });
     let row = Type::Prose.line_px();
     let title = line(&mut shell, "A title").top();
-    let first = title + Type::Title.line_px() + row * 2.;
-    let section = first + row * 5.;
-    let comment = section + Type::Section.line_px();
+    let first = title + Type::Display.line_px() + S + row * 2.;
+    let section = first + row * 4. + XXL;
+    let comment = section + Type::Title.line_px() + S;
     for (words, y) in [
         ("First line\nsecond linked words", first),
         ("Two birds", first + row * 3.),
@@ -521,6 +521,13 @@ fn a_figure_opens_full_size() {
     rewrite(&mut shell, &words, MAP, "The keep burned down.");
     shell.expect_no_target(FULL_SIZE, "the note has no picture now");
     assert!(shell.shows_text("The keep burned down."));
+    // The button of a small picture has room for a press, and the picture keeps its size.
+    let small = Art::new(16, 32);
+    small.draws(&mut shell, &["map"]);
+    rewrite(&mut shell, &words, "The keep burned down.", MAP);
+    shell.capture("reader-map__small__960x640");
+    let button = shell.expect_bounds("The keep", "the picture's button");
+    assert_eq!(button.size, gpui::size(MIN_TARGET, px(32.)));
 }
 
 #[test]

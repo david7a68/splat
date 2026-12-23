@@ -19,7 +19,7 @@ use crate::world::reader::LogView;
 use crate::world::texts::{Place, TextState, TextView};
 use crate::world::{InlineField, Nav, Passage, Reader, edit, stories};
 pub(crate) use choices::{creation_place, new_place_choices, place_choices};
-pub(super) use connections::{connections, needs_column};
+pub(super) use connections::{CONNECTIONS_WIDTH, connections, connections_width};
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*,
     px,
@@ -528,15 +528,11 @@ pub(crate) fn render_reader(
         handle.is_some_and(|handle| handle.contains_focused(window, cx))
     };
     let (log_focused, text_focused) = (within(&jump.log, cx), within(&jump.text, cx));
-    let wide = jump.connections.as_ref().is_some_and(|view| view.wide);
     let beside = host == Host::World && root.pages.world.separate_connections;
     let mut column = kit::v_flex()
         .w_full()
         .relative()
         .pb(theme::L)
-        .when(beside && !wide, |column| {
-            column.max_w(theme::READER_MEASURE).ml_auto()
-        })
         .children(link_choices(root, host, index, cx))
         .child(kit::markdown::select::entry(
             host.id(("world-entry", id.as_u128() as u64)),
@@ -872,9 +868,6 @@ fn text_editor(
     let editor_id = host.id(("world-text", id.as_u128() as u64));
     let editor = kit::NoteEditor::new(editor_id, now.clone(), links)
         .handle(&handle)
-        .when(host == Host::Lookup, |editor| {
-            editor.prose_width(theme::READER_MEASURE)
-        })
         .name("Text")
         .document(file)
         .file(std::path::Path::new(&item.entry.path))

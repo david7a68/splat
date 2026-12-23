@@ -189,20 +189,19 @@ pub(crate) fn render(
     let inset_and_bar =
         kit::ListDetail::DETAIL_GUTTER + kit::ListDetail::LIST_GUTTER + theme::SCROLL_BAR_WIDTH;
     let spare = width - visible_width - theme::READER_MEASURE - inset_and_bar;
-    let connections_range = px(224.0)..spare.min(px(500.0));
     root.pages.world.preview_questions = spare >= theme::READER_MEASURE + theme::L;
     if let Some(index) = &index {
         root.app.world_page.refresh(index, &campaign);
         list::after_delete(root, index);
     }
-    let has_connections = index.as_ref().is_some_and(|index| {
+    let beside = index.as_ref().and_then(|index| {
         let Pane::Note(at) = root.app.world_page.pane(index) else {
-            return false;
+            return None;
         };
-        reader::needs_column(root, &index.items[at], index)
+        reader::connections_width(root, &index.items[at], index, spare)
     });
-    root.pages.world.separate_connections =
-        spare >= connections_range.start && has_connections && !root.pages.world.hide_connections;
+    let beside = beside.filter(|_| !root.pages.world.hide_connections);
+    root.pages.world.separate_connections = beside.is_some();
     let empty = index
         .as_ref()
         .is_some_and(|index| root.app.world_page.is_empty(index));
@@ -251,11 +250,12 @@ pub(crate) fn render(
     let list = list::render(root, &index, visible_width, window, cx);
     let note = matches!(root.app.world_page.pane(&index), Pane::Note(_));
     let pane = panes::render(root, &campaign, &index, window, cx);
-    let pane = if root.pages.world.separate_connections
+    let pane = if let Some(beside) = beside
         && let Pane::Note(at) = root.app.world_page.pane(&index)
     {
         let connections = reader::connections(root, &index.items[at], &index, cx);
-        let size = kit::EdgeColumn::list(kit::edge::CONNECTIONS, width * 0.27, connections_range);
+        let range = reader::CONNECTIONS_WIDTH..spare;
+        let size = kit::EdgeColumn::list(kit::edge::CONNECTIONS, beside, range);
         kit::ListDetail::with_aside(
             "world-reading",
             pane,

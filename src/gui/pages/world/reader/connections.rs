@@ -5,7 +5,7 @@ use crate::lookup::ContentIndex;
 use crate::world::page::{View, WorldPage};
 use crate::world::related::{FromGroup, PageFacts, RelatedFacts, related_facts};
 use crate::world::{edit, reader::accepts_members};
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Pixels, Styled, div, prelude::*, px};
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -17,8 +17,7 @@ const EXCERPTS: usize = 3;
 pub(super) struct Connections {
     id: Uuid,
     generation: u64,
-    /// The text has a table, which takes the whole width.
-    pub(super) wide: bool,
+    table: bool,
     facts: Arc<RelatedFacts>,
     lines: usize,
 }
@@ -33,7 +32,7 @@ impl Connections {
         Self {
             id: item.entry.id,
             generation: index.generation(),
-            wide: item.lines.iter().any(|line| line.kind == row),
+            table: item.lines.iter().any(|line| line.kind == row),
             lines: facts.recent.len()
                 + facts.linked.len()
                 + facts.relationships.len()
@@ -115,9 +114,28 @@ fn has_threads(root: &mut SplatRoot, item: &Item, index: &ContentIndex) -> bool 
         && root.app.sessions.open_threads(index).is_some()
 }
 
-/// Whether the connections are enough for a column of their own.
-pub(crate) fn needs_column(root: &mut SplatRoot, item: &Item, index: &ContentIndex) -> bool {
-    view(root, Host::World, item, index).lines >= 4 || has_threads(root, item, index)
+/// The least width of a column of connections.
+pub(crate) const CONNECTIONS_WIDTH: Pixels = px(224.0);
+
+/// The width of the connections beside the note, or none when they go below its words. `spare`:
+/// the room beside a note of `READER_MEASURE`. A short list waits for a note at its full measure.
+pub(crate) fn connections_width(
+    root: &mut SplatRoot,
+    item: &Item,
+    index: &ContentIndex,
+    spare: Pixels,
+) -> Option<Pixels> {
+    let after_words = spare - (theme::NOTE_MEASURE - theme::READER_MEASURE);
+    let Connections { table, lines, .. } = *view(root, Host::World, item, index);
+    let fits = match lines >= 4 || has_threads(root, item, index) {
+        true => spare >= CONNECTIONS_WIDTH,
+        false => !table && after_words >= CONNECTIONS_WIDTH && any(root, item, index),
+    };
+    let width = match table {
+        true => (spare * 0.5).min(px(500.0)),
+        false => after_words,
+    };
+    fits.then_some(width)
 }
 
 pub(super) fn any(root: &mut SplatRoot, item: &Item, index: &ContentIndex) -> bool {
@@ -152,6 +170,7 @@ pub(crate) fn connections(
 ) -> AnyElement {
     kit::v_flex()
         .w_full()
+        .max_w(theme::READER_MEASURE)
         .child(heading(true, cx))
         .child(kit::rule())
         .child(related(root, Host::World, item, index, cx))
