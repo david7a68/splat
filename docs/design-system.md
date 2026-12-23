@@ -1865,7 +1865,7 @@ is open.
 
 **Add a note.** **Add note** becomes **Cancel** while the picker is open. Put it in free space to the
 right of the selected card, then below it, then as close to the middle of the view as possible. If the view
-is full, pan to show the new place before opening the picker. Cancel reverses that pan. The new card takes
+is full, pan to show the picker. Cancel reverses that pan until the DM pans or zooms. The new card takes
 the picker's place. A double-click on empty space chooses that point instead. Keep the picker inside the
 view and use the accent outline only when it stands at the chosen point. Mark a note that is
 already `On canvas`, and go to its card when the DM chooses it. Only a unique best name is chosen before the DM
