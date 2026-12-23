@@ -1818,6 +1818,35 @@ fn the_encounters_loot_list() {
             .contains("A pearl ring"),
         "the focused loot line continues from the refreshed words"
     );
+
+    shell.click("Add item to the encounter");
+    shell.expect_unclipped("Back to participants");
+    let prose = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("## Loot", "## Loot\n\nIn the chest:");
+    splat_campaign::file_batch::outside::write(&path, prose.as_bytes()).unwrap();
+    shell.update_and_notify(|root| root.app.encounters.reload());
+    shell.settle();
+    assert!(
+        !shell.has_target("Back to participants") && !shell.has_target("Add as text"),
+        "the item picker closes when the notes take Loot"
+    );
+    // A press from the old picker can still arrive after the read.
+    let key = shell.read_app(|app| app.encounters.open.title().unwrap().0.to_string());
+    shell.update(|root, window, cx| {
+        let list = super::loot::List::new(root, &key, "the encounter", window);
+        root.app
+            .encounters
+            .type_in(&key, "loot", Some("A gold key".into()));
+        super::loot::submit(root, &list, None);
+        cx.notify();
+    });
+    let kept = shell.read_app(|app| app.encounters.typed(&key, "loot") == Some("A gold key"));
+    assert!(
+        kept && loot(&mut shell).is_empty()
+            && shell.shows_text("Loot contains more than a list. Edit it in Read-aloud and notes."),
+        "a late Add keeps the typed words and explains the refusal"
+    );
 }
 
 /// The item browser: its quantity, its filter and its link are those of the saved line.
@@ -2137,7 +2166,8 @@ fn a_changed_file_shows_the_draft_beside_it() {
     shell.click("Copy my draft");
     let copied = shell.clipboard_text().unwrap_or_default();
     assert!(
-        copied.contains("Shrine of Cinders again")
+        copied == shell.encounter_disk().unwrap().draft
+            && copied.contains("Shrine of Cinders again")
             && copied.contains("## Roster")
             && !copied.contains("An outside edit.")
             && shell.shows_text(

@@ -62,7 +62,7 @@ impl State {
 }
 
 #[derive(Clone)]
-struct List {
+pub(super) struct List {
     key: String,
     name: String,
     /// The lines share one cell of a table, so a line cannot hold a `;`.
@@ -71,7 +71,7 @@ struct List {
 }
 
 impl List {
-    fn new(root: &SplatRoot, key: &str, name: &str, window: &Window) -> Self {
+    pub(super) fn new(root: &SplatRoot, key: &str, name: &str, window: &Window) -> Self {
         let draft = root.app.encounters.open.draft.as_ref();
         let rows = window.viewport_size().height / (Density::Read.row() + S * 2.0);
         Self {
@@ -158,12 +158,14 @@ impl List {
         undo: &str,
         at: Option<usize>,
         rewards: Vec<String>,
-    ) {
-        root.app
-            .encounters
-            .change_loot(&self.key, at, rewards, words, undo);
-        let state = self.state(root);
-        (state.editing, state.reason) = (None, None);
+    ) -> bool {
+        let page = &mut root.app.encounters;
+        let changed = page.change_loot(&self.key, at, rewards, words, undo);
+        if changed {
+            let state = self.state(root);
+            (state.editing, state.reason) = (None, None);
+        }
+        changed
     }
 
     fn remove(&self, root: &mut SplatRoot, at: usize, words: String) {
@@ -197,8 +199,7 @@ impl List {
                 (format!("Added {count} rewards to loot."), "Undo add loot")
             }
         };
-        self.change(root, words, undo, at.flatten(), rewards);
-        true
+        self.change(root, words, undo, at.flatten(), rewards)
     }
 
     fn pager(&self, kind: &str, start: usize, len: usize, cx: &Context<SplatRoot>) -> Option<Div> {
@@ -282,6 +283,10 @@ pub(super) fn picker(
 ) -> Option<AnyElement> {
     let draft = root.app.encounters.open.draft.as_ref()?;
     let key = draft.key.to_string();
+    if !draft.loot_owned() {
+        root.pages.encounters.loot.remove(&key);
+        return None;
+    }
     let list = List::new(root, &key, "the encounter", window);
     let title = match list.state(root).mode {
         Mode::Quick => return None,
@@ -458,14 +463,13 @@ fn row(
                 let split = list.in_cell && words.contains(SEPARATOR);
                 state.reason = split.then(|| loot_editor::NO_SEPARATOR.into());
                 let pending = split || words.trim().is_empty();
-                root.app
-                    .encounters
-                    .type_in(&list.key, &field, pending.then(|| words.to_owned()));
-                let mut lines = root.app.encounters.loot(&list.key);
-                if !pending && at < lines.len() {
+                let page = &mut root.app.encounters;
+                let mut lines = page.loot(&list.key);
+                let added = !pending && at < lines.len() && {
                     lines[at] = Reward::new(words).line(count);
-                    root.app.encounters.set_loot(&list.key, lines);
-                }
+                    page.set_loot(&list.key, lines)
+                };
+                page.type_in(&list.key, &field, (!added).then(|| words.to_owned()));
             });
             let leaving = list.clone();
             let blur = kit::on_act(cx, move |root: &mut SplatRoot| {
@@ -579,7 +583,7 @@ fn suggestions(
 }
 
 /// Add a suggested line, or the typed words.
-fn submit(root: &mut SplatRoot, list: &List, picked: Option<String>) {
+pub(super) fn submit(root: &mut SplatRoot, list: &List, picked: Option<String>) {
     let typed = list.typed(root).trim().to_owned();
     let Ok(count) = list.quantity(root) else {
         return;

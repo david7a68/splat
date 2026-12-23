@@ -296,9 +296,22 @@ pub trait Kind: Clone + PartialEq {
     fn setup(form: &Form<Self>) -> Result<Value, serde_yaml_ng::Error>;
     #[doc(hidden)]
     fn read(entry: &Entry, text: String) -> Result<Doc<Self>, String>;
+    #[doc(hidden)]
+    fn take_edits(&mut self, saved: &Self, now: &Self);
+}
+
+fn take_edit<T: Clone + PartialEq>(file: &mut T, saved: &T, now: &T) {
+    if saved != now {
+        file.clone_from(now);
+    }
 }
 
 impl Kind for Plan {
+    fn take_edits(&mut self, saved: &Self, now: &Self) {
+        take_edit(&mut self.sides, &saved.sides, &now.sides);
+        take_edit(&mut self.combat_sync, &saved.combat_sync, &now.combat_sync);
+        take_edit(&mut self.repeatable, &saved.repeatable, &now.repeatable);
+    }
     const WHAT: &'static str = "encounter";
     const FIELD: &'static str = "splat_encounter";
     fn read(entry: &Entry, text: String) -> Result<Doc<Self>, String> {
@@ -316,6 +329,11 @@ impl Kind for Plan {
 }
 
 impl Kind for Team {
+    fn take_edits(&mut self, saved: &Self, now: &Self) {
+        take_edit(&mut self.side, &saved.side, &now.side);
+        take_edit(&mut self.sides, &saved.sides, &now.sides);
+        take_edit(&mut self.encounter, &saved.encounter, &now.encounter);
+    }
     const WHAT: &'static str = "group";
     const FIELD: &'static str = "splat_encounter_group";
     fn read(entry: &Entry, text: String) -> Result<Doc<Self>, String> {
@@ -395,14 +413,6 @@ impl<M> std::ops::DerefMut for Doc<M> {
     }
 }
 
-struct Edits {
-    name: bool,
-    rows: bool,
-    settings: bool,
-    notes: bool,
-    loot: bool,
-}
-
 impl<M: Kind> Doc<M> {
     fn new(id: Uuid, source: String, now: Form<M>, notes: &str) -> Self {
         Self {
@@ -434,7 +444,7 @@ impl<M: Kind> Doc<M> {
     pub fn dirty(&self) -> bool {
         self.baseline.is_none()
             || self.now != self.saved
-            || self.notes.as_str() != self.saved_notes
+            || self.notes_changed()
             || self.half_typed().is_some()
     }
 
@@ -443,9 +453,11 @@ impl<M: Kind> Doc<M> {
         self.typed.keys().find(|name| !is_roll(name))
     }
 
-    /// Its id, the key of its opening, its rows and what is typed in it.
-    pub(super) fn lists(&mut self) -> (Uuid, Uuid, &[Row], &mut BTreeMap<String, String>) {
-        (self.id, self.key, &self.now.rows, &mut self.typed)
+    /// The note's loot list first, then one per row in file order.
+    pub(super) fn lists(&mut self) -> (Uuid, &str, Vec<String>, &mut edit::Typed) {
+        let mut keys = vec![format!("{}:{ROLL}", self.key)];
+        keys.extend(self.now.rows.iter().map(|r| format!("{}:{ROLL}", r.key)));
+        (self.id, &self.source, keys, &mut self.typed)
     }
 
     /// The file as the draft read it.
@@ -489,7 +501,7 @@ impl<M: Kind> Doc<M> {
 
     pub(super) fn text(&self, snapshot: &Snapshot) -> Result<String, String> {
         let mut source = self.source.clone();
-        if self.notes.as_str() != self.saved_notes || self.now.loot != self.saved.loot {
+        if self.notes_changed() || self.loot_changed() {
             let prose = if self.loot_owned {
                 &loot::with(&self.notes, &self.now.loot, self.loot_before.as_deref())
             } else {
@@ -550,23 +562,16 @@ impl<M: Kind> Doc<M> {
             (M::WHAT, &self.now.name),
         )?;
         if view.disk.is_some() {
-            let edits = self.edits();
-            let rows = if M::WHAT == "group" {
-                "members"
-            } else {
-                "roster"
-            };
-            let parts = [
-                (edits.name, "name"),
-                (edits.rows, rows),
-                (edits.settings, "settings"),
-                (edits.notes, "notes"),
-                (edits.loot, "loot"),
+            let group = M::WHAT == "group";
+            let rows = if group { "members" } else { "roster" };
+            let changed = [
+                (self.now.name != self.saved.name).then_some("name"),
+                self.rows_changed().then_some(rows),
+                (self.now.more != self.saved.more).then_some("settings"),
+                self.notes_changed().then_some("notes"),
+                self.loot_changed().then_some("loot"),
             ];
-            let changed = parts
-                .into_iter()
-                .filter_map(|(changed, name)| changed.then_some(name))
-                .collect::<Vec<_>>();
+            let changed: Vec<_> = changed.into_iter().flatten().collect();
             view.effect = Some(if changed.is_empty() {
                 "Overwrite keeps all parts of this file.".into()
             } else {
@@ -579,14 +584,16 @@ impl<M: Kind> Doc<M> {
         Some(view)
     }
 
-    fn edits(&self) -> Edits {
-        Edits {
-            name: self.now.name != self.saved.name,
-            rows: self.now.rows != self.saved.rows,
-            settings: self.now.more != self.saved.more,
-            notes: self.notes.as_str() != self.saved_notes,
-            loot: self.now.loot != self.saved.loot,
-        }
+    fn rows_changed(&self) -> bool {
+        self.now.rows != self.saved.rows
+    }
+
+    fn notes_changed(&self) -> bool {
+        self.notes.as_str() != self.saved_notes
+    }
+
+    fn loot_changed(&self) -> bool {
+        self.now.loot != self.saved.loot
     }
 
     /// Read exactly the version on which the next edit will be based. Only the parts
@@ -605,8 +612,7 @@ impl<M: Kind> Doc<M> {
             list_formats::resolve(&mut entry, links, "");
         }
         let mut fresh = Self::from_file(&entry, text.to_owned())?;
-        let edits = self.edits();
-        if edits.rows {
+        if self.rows_changed() {
             fresh.now.rows = std::mem::take(&mut self.now.rows);
         } else if entry.kind == "encounter_group" {
             // Group keys live only in the editor. Keep the open form on its row.
@@ -617,16 +623,12 @@ impl<M: Kind> Doc<M> {
             }
             fresh.saved.rows.clone_from(&fresh.now.rows);
         }
-        if edits.settings {
-            fresh.now.more.clone_from(&self.now.more);
-        }
-        if edits.name {
-            fresh.now.name.clone_from(&self.now.name);
-        }
-        if edits.notes || self.notes.as_str() == fresh.saved_notes {
+        fresh.now.more.take_edits(&self.saved.more, &self.now.more);
+        take_edit(&mut fresh.now.name, &self.saved.name, &self.now.name);
+        if self.notes_changed() || self.notes.as_str() == fresh.saved_notes {
             std::mem::swap(&mut fresh.notes, &mut self.notes);
         }
-        if edits.loot {
+        if self.loot_changed() {
             fresh.now.loot = std::mem::take(&mut self.now.loot);
             fresh.loot_owned = self.loot_owned;
         }

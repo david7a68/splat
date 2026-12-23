@@ -2262,8 +2262,7 @@ lower count hides results and draws none again when it goes back up. A result th
 roll has to be added by hand. A missing or faulty table says why it cannot roll.
 
 The draft keeps typed words, a quantity and rolled results for their own encounter. A roll holds neither Back
-nor Save. Match a pending roll by roster key and creature. A group has no saved row keys, so keep a roll
-only if it names one member before and after the change.
+nor Save. When Splat reloads a changed file, it clears that file’s pending rolls and says so.
 
 A creature's list is one cell of a table, so it refuses `;`. A Loot section that holds more than a list belongs
 to the text, and the editor says so.

@@ -268,7 +268,7 @@ impl Encounters {
         self.active = Some(active);
         match read {
             Some((Ok(snapshot), basis)) => {
-                self.keep_rolls();
+                self.keep_rolls(None);
                 if let Err(error) = self.open.refresh(&snapshot) {
                     self.fail(error);
                 }

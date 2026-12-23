@@ -231,9 +231,8 @@ pub(super) fn disk(
     }
     if let Some((_, text)) = &disk.disk {
         block = block.children(disk.effect.clone().map(kit::body_text));
-        let both = (disk.draft.clone(), text.clone());
         let comparison = name_id(format!("{id}-comparison"));
-        let comparison = kit::DraftComparison::new(comparison, both.0, both.1)
+        let comparison = kit::DraftComparison::new(comparison, disk.draft.clone(), text.clone())
             .file_first()
             .compare(DiskView::compare)
             .source();

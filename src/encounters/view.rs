@@ -224,9 +224,15 @@ impl Encounters {
         }
     }
 
-    pub fn set_loot(&mut self, key: &str, lines: Vec<String>) {
+    pub fn set_loot(&mut self, key: &str, lines: Vec<String>) -> bool {
         match &mut self.open.draft {
-            Some(draft) if draft.key.to_string() == key => draft.loot = lines,
+            Some(draft) if draft.key.to_string() == key => {
+                if !draft.loot_owned() {
+                    self.fail("Loot contains more than a list. Edit it in Read-aloud and notes.");
+                    return false;
+                }
+                draft.loot = lines;
+            }
             _ => {
                 let joined = content::loot::parts(&lines.join(";")).join("; ");
                 self.change(key, |values| {
@@ -235,6 +241,7 @@ impl Encounters {
             }
         }
         self.row_changed(self.loot_table(key), &format!("loot:{key}"));
+        true
     }
 
     fn loot_table(&self, key: &str) -> Table {
@@ -247,25 +254,26 @@ impl Encounters {
             .into_iter()
             .enumerate()
             .map(|(at, line)| {
-                (
-                    line,
-                    self.typed(key, &format!("loot line {at}"))
-                        .map(str::to_owned),
-                )
+                let words = self.typed(key, &format!("loot line {at}"));
+                (line, words.map(str::to_owned))
             })
             .collect()
     }
 
-    fn put_loot(&mut self, key: &str, draft: Vec<(String, Option<String>)>) {
+    fn put_loot(&mut self, key: &str, draft: Vec<(String, Option<String>)>) -> bool {
         let old = self.loot(key).len();
-        for at in 0..old.max(draft.len()) {
+        let (lines, mut typed): (Vec<_>, Vec<_>) = draft.into_iter().unzip();
+        if !self.set_loot(key, lines) {
+            return false;
+        }
+        typed.resize(old.max(typed.len()), None);
+        for (at, next) in typed.into_iter().enumerate() {
             let field = format!("loot line {at}");
-            let next = draft.get(at).and_then(|(_, words)| words.as_deref());
-            if self.typed(key, &field) != next {
-                self.type_in(key, &field, next.map(str::to_owned));
+            if self.typed(key, &field) != next.as_deref() {
+                self.type_in(key, &field, next);
             }
         }
-        self.set_loot(key, draft.into_iter().map(|(line, _)| line).collect());
+        true
     }
 
     /// Replace one line or append rewards in one step that Undo takes back.
@@ -276,22 +284,24 @@ impl Encounters {
         rewards: Vec<String>,
         words: String,
         undo: &str,
-    ) {
+    ) -> bool {
         let before = self.loot_draft(key);
         let mut lines = before.clone();
         let start = at.unwrap_or(lines.len());
         let end = start + usize::from(at.is_some());
         if end > lines.len() {
-            return;
+            return false;
         }
         lines.splice(start..end, rewards.into_iter().map(|line| (line, None)));
-        self.put_loot(key, lines);
+        if !self.put_loot(key, lines) {
+            return false;
+        }
         let (after, owner) = (self.loot_draft(key), key.to_owned());
         let (table, object) = (self.loot_table(key), format!("loot:{key}"));
         self.row_done(table, &object, words, undo.into(), move |world| {
             (world.loot_draft(&owner) == after).then_some(())?;
-            world.put_loot(&owner, before.clone());
-            Some(())
+            world.put_loot(&owner, before.clone()).then_some(())
         });
+        true
     }
 }

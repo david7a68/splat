@@ -282,9 +282,13 @@ fn a_save_keeps_every_word_that_splat_does_not_own() {
     desk.open(ARENA);
     assert_eq!(desk.page.hostility(Table::Roster, "rivals"), Some(false));
 
-    // Overwrite only the notes. The outside roster and loot remain editable.
+    // Overwrite the notes and one setting. The file supplies the rest.
     desk.draft().notes.loaded("My new notes.");
-    let outside = saved.replace("| 3 |", "| 4 |") + "\n## Loot\n\n- A ruby\n";
+    desk.draft().more.repeatable = true;
+    let outside = saved
+        .replace("splat_schema:", "splat_rounds: 12\nsplat_schema:")
+        .replace("| 3 |", "| 4 |")
+        + "\n## Loot\n\n- A ruby\n";
     desk.write(ARENA, &outside);
     desk.page.save();
     desk.page.disk_choice(id, true);
@@ -293,6 +297,12 @@ fn a_save_keeps_every_word_that_splat_does_not_own() {
         (draft.rows[0].number(), draft.loot.as_slice(), draft.dirty()),
         (4, ["A ruby".to_owned()].as_slice(), false),
         "the editor keeps the outside count and loot"
+    );
+    assert!(
+        draft.more.repeatable
+            && draft.more.limits["rounds"].as_u64() == Some(12)
+            && desk.text(ARENA).contains("splat_rounds: 12"),
+        "Keep in Ready keeps the outside round limit"
     );
 }
 
@@ -405,8 +415,11 @@ fn the_file_and_draft_supply_the_parts_the_dm_chose() {
             doc.rows[0].count = RowCount::new(if mine { 2 } else { 3 });
         }
         if parts[2] {
-            doc.more.repeatable = mine;
-            doc.more.combat_sync = mine;
+            if mine {
+                doc.more.repeatable = true;
+            } else {
+                doc.more.combat_sync = false;
+            }
         }
         if parts[3] {
             doc.notes.loaded(words);
@@ -1154,7 +1167,7 @@ fn drafts_come_back_after_a_restart_with_their_wrong_values() {
     // The encounter’s file changes while Splat is closed.
     let outside = saved.replace("splat_schema:", TAGGED);
     desk.write(ARENA, &outside);
-    // An older cache used row numbers. Its rolls can go, the draft must open.
+    // An older cache had no file print. Its rolls can go, the draft must open.
     let previous = splat_content::recovery::Editor::default();
     let (cache, _) = drafts
         .claim::<serde_json::Value>(&previous, splat_content::recovery::Kind::ENCOUNTER_ROLLS);
@@ -1222,14 +1235,15 @@ fn drafts_come_back_after_a_restart_with_their_wrong_values() {
     desk.write(ARENA, &text.replace("the owl", "the elk"));
     desk.read();
     desk.open(ARENA);
-    assert_eq!(rolls(&mut desk), ["gems", "coins", "rings"], "closed");
+    let warned = desk
+        .page
+        .row_results()
+        .any(|act| act.words.contains("cleared its pending loot rolls"));
+    assert!(
+        warned && rolls(&mut desk) == ["", "", "rings"],
+        "only the changed file loses its rolls, with notice"
+    );
     assert!(desk.draft().notes.as_str().contains("the elk") && !desk.page.unsaved());
-    for key in [
-        desk.draft().key.to_string(),
-        desk.draft().rows[1].key.clone(),
-    ] {
-        desk.page.type_in(&key, ROLL, None);
-    }
     let member = desk.group().rows[0].key.clone();
     desk.page.type_in(&member, ROLL, None);
     desk.page.recover(&mut drafts);
@@ -1254,30 +1268,6 @@ fn drafts_come_back_after_a_restart_with_their_wrong_values() {
         "unfinished words follow the loot line through removal and Undo"
     );
     desk.page.type_in(&guard, "loot line 1", None);
-
-    // Two guards share a stat block. The file swaps their rows while closed.
-    let mut other = desk.draft().rows[1].clone();
-    other.key = "other_guard".into();
-    desk.draft().rows.push(other);
-    desk.page.rename_row(&guard, "West");
-    desk.page.rename_row("other_guard", "East");
-    desk.saves();
-    desk.page.type_in(&guard, ROLL, Some("coins".into()));
-    desk.page
-        .type_in("other_guard", ROLL, Some("pearls".into()));
-    let mut swapped = desk.draft().doc.clone();
-    swapped.rows.swap(1, 2);
-    let text = swapped.text(desk.page.snapshot.as_ref().unwrap()).unwrap();
-    desk.page.back();
-    desk.write(ARENA, &text);
-    desk.read();
-    desk.open(ARENA);
-    let order = desk.keys();
-    assert_eq!(
-        [1, 2].map(|at| desk.page.typed(&order[at], ROLL)),
-        [Some("pearls"), Some("coins")],
-        "rolls follow the named guards"
-    );
 
     // A group of a session plan goes back to its plan.
     assert_eq!(desk.page.new_group_in_plan(), PlanOpen::Opened);

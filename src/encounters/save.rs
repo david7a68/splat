@@ -302,16 +302,15 @@ impl Encounters {
             }
             return;
         }
-        self.keep_rolls();
-        let kept = self.keep_mine(id);
-        self.take_rolls();
-        match kept {
+        self.keep_rolls(Some(id));
+        match self.keep_mine(id) {
             Ok(true) => {
                 self.save();
             }
             Ok(false) => {}
             Err(why) => self.open.saved = Some(Err(why)),
         }
+        self.take_rolls();
     }
 
     fn keep_mine(&mut self, id: Uuid) -> Result<bool, String> {
