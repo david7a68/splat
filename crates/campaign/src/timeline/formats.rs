@@ -96,10 +96,11 @@ impl Field {
                 if !ids.is_empty() {
                     terms.push(format!("continued_in={}", ids.join(",")));
                 }
-                for (key, order) in [("order", event.played_order), ("hp_order", event.hp_order)] {
-                    if order > 0 {
-                        terms.push(format!("{key}={order}"));
-                    }
+                if event.played_order > 0 || event.has_fight_result() {
+                    terms.push(format!("order={}", event.played_order));
+                }
+                if event.hp_order > 0 {
+                    terms.push(format!("hp_order={}", event.hp_order));
                 }
                 if let Some(within) = &event.within {
                     terms.push(format!("journey={} at={}", within.journey, within.at));
@@ -424,14 +425,18 @@ pub struct Read {
 pub fn read_file(text: &str, sessions: Option<&BTreeMap<Uuid, String>>) -> Result<Read, String> {
     check_version(text)?;
     let read = read(text, sessions);
-    if let Some(event) = read
-        .events
-        .iter()
-        .find(|event| event.run.is_some() && !event.result.is_empty() && event.played_order == 0)
-    {
+    if let Some(piece) = read.story.pieces.iter().find(|piece| {
+        let event = &piece.event;
+        event.has_fight_result()
+            && event.played_order == 0
+            && !piece.words.lines().any(|line| {
+                line.trim_start().starts_with("%% splat ")
+                    && machine(line, "order").as_deref() == Some("0")
+            })
+    }) {
         return Err(format!(
             "Give fight “{}” a positive order in its Splat comment.",
-            event.label(0)
+            piece.event.label(0)
         ));
     }
     Ok(read)
@@ -498,6 +503,29 @@ pub fn parse(text: &str) -> (Vec<Event>, Vec<Flag>) {
 pub struct Piece {
     pub event: Event,
     pub words: Arc<str>,
+}
+
+impl Piece {
+    /// Splat owns only the single Result line it wrote. A second field can
+    /// hide the first one's words in the parsed event.
+    pub fn can_update_result(&self, previous: Option<&str>) -> bool {
+        let result = &self.event.result;
+        if !result.is_empty() && Some(result.as_str()) != previous {
+            return false;
+        }
+        let (rows, ..) = rows(&self.words);
+        let Some(row) = rows.first() else {
+            return false;
+        };
+        let mut fields = row.owned(Field::Result);
+        match fields.next() {
+            None => result.is_empty(),
+            Some(line) => {
+                fields.next().is_none()
+                    && (result.is_empty() || line.value.strip_prefix("  - Result: ") == previous)
+            }
+        }
+    }
 }
 
 /// The file as pieces and the words between them, which Splat never writes.
@@ -628,10 +656,10 @@ impl Story {
     }
 
     pub fn place(&mut self, from: usize, to: usize) -> Result<(), &'static str> {
-        // Gaps stay in place. Even moving another event up can put a copy
-        // in the gap ahead of the original when the original moves down.
+        // Copies stay in their gaps. Check every row that moves, so the
+        // reverse move is safe over the same span.
         if !self.duplicates.is_empty()
-            && let Some(why) = self.pieces[to.min(from)..=from]
+            && let Some(why) = self.pieces[from.min(to)..=from.max(to)]
                 .iter()
                 .find_map(|piece| self.duplicate_id(&piece.event.id))
         {

@@ -218,6 +218,7 @@ pub struct Book {
 #[derive(Clone)]
 struct RunUpdate {
     fact: RunFact,
+    previous: Option<String>,
     session: Option<Uuid>,
     played: bool,
     road: Option<Within>,
@@ -1629,18 +1630,24 @@ impl Book {
     pub fn record_run(&mut self, fact: &RunFact, session: Option<Uuid>, played: bool) {
         self.record_update(RunUpdate {
             fact: fact.clone(),
+            previous: None,
             session,
             played,
             road: None,
         });
     }
 
-    fn record_update(&mut self, update: RunUpdate) {
-        let alone = !self.unsaved() || self.run.is_some();
+    fn record_update(&mut self, mut update: RunUpdate) {
+        let waiting = self.run.take();
+        let alone = !self.unsaved() || waiting.is_some();
         if self.unreadable().is_none() {
             self.apply_run(update.clone());
         }
         if alone && (self.unsaved() || self.unreadable().is_some()) {
+            // A retry reads the saved round, even after several unsaved turns.
+            if let Some(old) = waiting.filter(|old| old.fact.id == update.fact.id) {
+                update.previous = old.previous;
+            }
             self.run = Some(update);
         }
     }
@@ -1658,8 +1665,10 @@ impl Book {
             return;
         }
         let played = !history && before.is_some_and(|old| fact.played_since(old));
+        let previous = before.filter(|old| old.id == fact.id || Some(old.id) == fact.copied_from);
         self.record_update(RunUpdate {
             fact: fact.clone(),
+            previous: previous.map(RunFact::result),
             session,
             played,
             road: road.cloned(),
@@ -1680,45 +1689,47 @@ impl Book {
             event.run = Some(fact.id);
             event
         };
-        let result = match &fact.state {
-            RunState::Setup => {
-                let Some(index) = index else {
-                    return;
-                };
-                let event = &mut self.events[index];
-                let mut plain = new_event(event.id.clone());
-                plain.result.clone_from(&event.result);
-                plain.played_order = event.played_order;
-                plain.within.clone_from(&event.within);
-                // A line written by hand can be in the piece without being a field.
-                let mut generated = Story::default();
-                generated.follow(&[plain], &self.session_links);
-                if self.story.duplicate_id(&event.id).is_none()
-                    && self.story.pieces[index] == generated.pieces[0]
-                {
-                    self.story.remove(index, true);
-                    self.events.remove(index);
-                    self.touch();
-                } else if !event.result.is_empty() {
-                    event.result.clear();
-                    self.touch();
-                }
-                return;
-            }
-            RunState::Running => format!("Round {}", fact.round),
-            RunState::Ended(outcome) if outcome.trim().is_empty() => {
-                format!("Ended in round {}", fact.round)
-            }
-            RunState::Ended(outcome) => format!("{outcome}, round {}", fact.round),
-        };
+        let result = fact.result();
         let next = self.next_order();
         if let Some(index) = index {
             let event = &mut self.events[index];
-            let same = event.result == result;
-            event.result = result;
-            if update.played && event.record_play(session, next) || !same {
+            let piece = &self.story.pieces[index];
+            let setup = fact.state == RunState::Setup;
+            if setup && event.played_order == 0 {
+                return;
+            }
+            let replace = (setup || event.result != result)
+                && piece.can_update_result(update.previous.as_deref());
+            if setup && replace && self.story.duplicate_id(&event.id).is_none() {
+                // A line written by hand can be in the piece without being a field.
+                let mut plain = new_event(event.id.clone());
+                plain.result = update.previous.unwrap_or_default();
+                plain.played_order = event.played_order;
+                plain.within.clone_from(&event.within);
+                let mut generated = Story::default();
+                generated.follow(&[plain], &self.session_links);
+                if piece == &generated.pieces[0] {
+                    self.story.remove(index, true);
+                    self.events.remove(index);
+                    self.touch();
+                    return;
+                }
+            }
+            let changed = if setup {
+                event.played_order = 0;
+                true
+            } else {
+                (update.played || event.played_order == 0) && event.record_play(session, next)
+            };
+            if replace {
+                event.result = result;
+            }
+            if changed || replace {
                 self.touch();
             }
+            return;
+        }
+        if fact.state == RunState::Setup {
             return;
         }
         let mut event = new_event(new_id());
@@ -2037,6 +2048,8 @@ mod tests {
         assert!(!book.remove("t-ferry", &[]));
         assert_eq!(book.acts.refusal(), Some(why));
         assert_eq!(book.place("t-ferry", Some("t-mill")), Err(why));
+        assert_eq!(book.place("t-fight", Some("t-camp")), Err(why));
+        assert_eq!(book.place("t-camp", Some("t-fight")), Err(why));
         book.edit_event("t-mill", |event| event.notes = "A draft.".into());
         campaign.locked(|| book.save());
         assert!(book.not_saved());
@@ -2152,7 +2165,8 @@ mod tests {
         let id = book.events[4].id.clone();
         assert_eq!(book.events[4].result, "Round 3");
         assert_eq!(book.events[4].session, session);
-        book.record_run(&fact(RunState::Setup), session, true);
+        let setup = fact(RunState::Setup);
+        book.record_change(Some(&running), &setup, session, None);
         assert!(book.position(&id).is_none(), "back in setup, unchanged");
         book.record_run(&running, session, true);
         let id = book.events[4].id.clone();
@@ -2162,20 +2176,22 @@ mod tests {
             round: 4,
             ..running.clone()
         };
-        book.record_run(&next, session, true);
+        book.record_change(Some(&running), &next, session, None);
         book.save();
         assert_eq!(campaign.read(), before.replace("Round 3", "Round 4"));
 
         campaign.replace("- Event: **Ferry** ^t-ferry\n", "");
-        book.record_run(&running, session, true);
+        book.record_change(Some(&next), &ended, session, None);
+        book.record_change(Some(&ended), &running, session, None);
         book.save();
         assert!(!book.conflict(), "a round is made again on the new file");
         assert!(book.position("t-ferry").is_none());
+        assert_eq!(get(&book, &id).result, "Round 3");
         book.edit_event(&id, |event| event.title = "The bridge at dusk".into());
-        book.record_run(&ended, session, true);
+        book.record_change(Some(&running), &ended, session, None);
         assert_eq!(get(&book, &id).title, "The bridge at dusk");
         assert_eq!(get(&book, &id).result, "Party won, round 3");
-        book.record_run(&fact(RunState::Setup), session, true);
+        book.record_change(Some(&ended), &setup, session, None);
         assert_eq!(get(&book, &id).result, "", "the DM's words keep the event");
         let copy = RunFact {
             id: Uuid::new_v4(),
@@ -2185,20 +2201,60 @@ mod tests {
         book.record_change(Some(&running), &copy, None, None);
         assert_eq!(get(&book, &id).run, Some(copy.id), "a recovered copy");
 
-        let heading = format!("^{id}\n");
-        for written in [
-            before.replace(&heading, &format!("{heading}  - The orcs fled.\n")),
-            format!("{before}\n- Event: **Copy** ^{id}\n  - Notes: Keep me.\n"),
+        let result = "  - Result: Round 3\n";
+        let note = "  - The orcs fled.\n";
+        let other = "  - Result: The orcs fled.\n";
+        for (written, automatic) in [
+            (before.clone(), true),
+            (before.replace(result, other), false),
+            (
+                before.replace(result, &format!("{result}    - The orcs fled.\n")),
+                false,
+            ),
+            (before.replace(result, &format!("\n{result}")), true),
+            (format!("{before}{note}"), true),
+            (before.replace(result, &format!("{note}{result}")), true),
+            (before.replace(result, &format!("{other}{result}")), false),
+            (
+                format!("{before}\n- Event: **Copy** ^{id}\n  - Notes: Keep me.\n"),
+                true,
+            ),
         ] {
-            campaign.write(&written);
-            let mut book = campaign.book();
-            book.record_run(&fact(RunState::Setup), session, true);
-            book.save();
-            assert_eq!(
-                campaign.read(),
-                written.replace("  - Result: Round 3\n", "")
-            );
-            assert_eq!(get(&book, &id).result, "");
+            for (change, after) in [
+                (&setup, ""),
+                (&next, "  - Result: Round 4\n"),
+                (&ended, "  - Result: Party won, round 3\n"),
+            ] {
+                campaign.write(&before);
+                let mut book = campaign.book();
+                campaign.write(&written);
+                assert!(book.read_if_changed());
+                book.record_change(Some(&running), change, session, None);
+                book.save();
+                let mut expected = if automatic {
+                    written.replace(result, after)
+                } else {
+                    written.clone()
+                };
+                if change == &setup {
+                    expected = if written == before {
+                        STORY.into()
+                    } else {
+                        expected.replace(" order=1", if automatic { "" } else { " order=0" })
+                    };
+                    if written != before && automatic {
+                        assert_eq!(get(&book, &id).result, "");
+                    }
+                }
+                assert_eq!(campaign.read(), expected, "{change:?} on {written}");
+                let mut reopened = campaign.book();
+                assert_eq!(reopened.events, book.events);
+                if change == &setup && !automatic {
+                    reopened.record_change(Some(&setup), &running, session, None);
+                    reopened.save();
+                    assert_eq!(campaign.read(), written, "restart with the DM’s Result");
+                }
+            }
         }
     }
 

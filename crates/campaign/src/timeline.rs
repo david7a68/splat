@@ -112,6 +112,10 @@ impl Event {
         }
     }
 
+    fn has_fight_result(&self) -> bool {
+        self.run.is_some() && !self.result.is_empty()
+    }
+
     pub fn starting_hp_order(&self) -> u64 {
         if self.kind == Kind::LongRest && self.run.is_none() && self.played_order == 0 {
             self.hp_order
@@ -224,6 +228,17 @@ pub struct RunFact {
 }
 
 impl RunFact {
+    pub fn result(&self) -> String {
+        match &self.state {
+            RunState::Setup => String::new(),
+            RunState::Running => format!("Round {}", self.round),
+            RunState::Ended(outcome) if outcome.trim().is_empty() => {
+                format!("Ended in round {}", self.round)
+            }
+            RunState::Ended(outcome) => format!("{outcome}, round {}", self.round),
+        }
+    }
+
     pub fn played_since(&self, old: &RunFact) -> bool {
         self.id == old.id && self.steps > old.steps
     }

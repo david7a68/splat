@@ -387,7 +387,7 @@ you and leaves the clock in place. A fight with no length leaves the clock in pl
 - Press **Escape** or choose **Close details** to return to the list. Search for a
   date such as `Day 3` to see only that day. Open a match to see the line
   in **Notes** or the saved encounter check. Lookup finds these checks too.
-  Choose **Unassigned** to find events without a session. Use the arrow
+  Choose **No session** to find events without a session. Use the arrow
   keys and Enter to open a result.
 - Use **Ctrl+N** to choose an event to add. To fill a gap, point at the line beside the events and
   press **+**, choose **Add event after…** on the row above or press **Ctrl+Enter** on that row.
@@ -452,7 +452,9 @@ either side of the comparison.
   nothing. **Use disk version** reloads the file, with Undo while the file has not changed
   again. **Overwrite with my draft** asks first, because you cannot undo this write.
   The open fight's own updates never ask: after a change or a repair, Splat
-  reads the file again and applies the fight's latest result.
+  reads the file again. It updates **Result** only if the field is empty or still
+  holds the previous result it wrote. If you change those words or add a line
+  below them, Splat keeps them even when you undo the start of the fight.
 
 Timeline saves keep unknown properties, fields and your own lines, around and
 inside each event. Splat rewrites only the field lines it changes. Deleting an

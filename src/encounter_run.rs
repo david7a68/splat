@@ -4559,7 +4559,7 @@ mod tests {
     /// the Timeline's file says at the press, and Undo goes back through all of it.
     #[test]
     fn the_fight_played_last_goes_on_and_an_older_one_says_why_not() {
-        use crate::timeline::{Book, FILE};
+        use crate::timeline::{Book, FILE, last_play};
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path().join("Runs");
         fs::create_dir(&dir).unwrap();
@@ -4584,8 +4584,28 @@ mod tests {
             let place = run.configure_storage(campaign, &dir, Initiative::default());
             place.unwrap();
             let mut said = run.timeline_fact();
+            let previous = last_play(book.events());
             begin(&mut run);
             tell(&mut book, &mut said, &mut run);
+            if let Some(earlier) = previous {
+                let path = temp.path().join(FILE);
+                let words = fs::read_to_string(&path).unwrap();
+                let noted = words.replace("Result: Round 1", "Result: The orcs fled.");
+                assert_ne!(words, noted);
+                fs::write(&path, &noted).unwrap();
+                assert!(book.read_if_changed());
+                run.undo();
+                tell(&mut book, &mut said, &mut run);
+                let saved = open();
+                assert_eq!(saved.events().len(), 2);
+                assert_eq!(continue_blocked(saved.events(), true, earlier), None);
+                run.redo();
+                tell(&mut book, &mut said, &mut run);
+                assert_eq!(last_play(open().events()), Some(run.id));
+                assert_eq!(fs::read_to_string(&path).unwrap(), noted);
+                fs::write(&path, words).unwrap();
+                assert!(book.read_if_changed());
+            }
             run.play(Command::End("Won".into()));
             tell(&mut book, &mut said, &mut run);
             run.path().unwrap().to_owned()
