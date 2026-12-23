@@ -381,6 +381,15 @@ fn combat_starts_play_but_setup_and_reading_history_do_not() {
     shell.click("Close fight");
     assert_eq!(shell.played_session(), today);
     shell.click_through(&["DM screen", "End play"]);
+    // The result leads to the record of the evening and to the next session.
+    shell.capture("play-combat__end-play__1200x800");
+    shell.click("Write what happened");
+    shell.type_text("Rain all night.");
+    let happened = crate::sessions::section_text(&note_words(&mut shell), "What happened");
+    assert!(happened.unwrap().ends_with("Rain all night."));
+    shell.click("Prepare the next session");
+    assert!(!shell.has_target("Session picker") && shell.session_form().title.is_empty());
+    shell.press("escape");
     shell.update_and_notify(|root| {
         let campaign = root.app.campaigns.active_campaign().unwrap();
         root.app.encounters.open_saved_run(&path, &campaign);
@@ -783,7 +792,7 @@ fn notebook_layout() {
             assert!(date.bottom() <= below.top());
             assert_eq!(below.top(), writing.top(), "the draft stays in place");
             shell.press("ctrl-j");
-            shell.expect_contains("Press Escape to keep the draft");
+            shell.expect_contains("Press Escape to leave the form");
             shell.click_through(&["Cancel", "Edit date"]);
             capture(shell, "date");
             shell.expect_unclipped("Save session");
@@ -1233,7 +1242,9 @@ fn a_form_creates_and_edits_a_session() {
     );
     shell.press("ctrl-s");
     shell.replace_in("Session title", "Mountain pass");
-    shell.click_through(&["Cancel", &format!("Undo discard of details for {label}")]);
+    shell.press("escape");
+    assert!(shell.read_app(|app| app.sessions.form.is_none()));
+    shell.click(&format!("Undo discard of details for {label}"));
     let restored = shell.session_form();
     assert!(restored.title == "Mountain pass" && restored.date == "wrong");
     shell.replace_in("Session title", "The Crossing");
@@ -1262,9 +1273,10 @@ fn resume_the_chosen_session_form() {
     let mut shell = Shell::sized("session-form-resume", Seed::Campaign, SMALL.0, SMALL.1);
     shell.block_campaign_drafts();
     new_session_on_page(&mut shell, "Mill");
+    let mill = shell.selected_session();
     shell.click("Edit date");
     shell.replace_in("Date", "2026-05-01");
-    shell.press("escape");
+    shell.open_session(mill);
     new_session(&mut shell, "Ford");
     shell.press("ctrl-n");
     shell.type_text("Tower");
@@ -1530,6 +1542,13 @@ fn each_way_out_of_templates_leads_to_the_open_session() {
         let draft = app.sessions.editor_draft(true).unwrap();
         draft.body.as_str().contains("Rain")
     }));
+    shell.choose_menu("Insert field", "Number");
+    shell.type_text("!");
+    assert!(shell.read_app(|app| {
+        let draft = app.sessions.editor_draft(true).unwrap();
+        draft.body.as_str().contains("Rain{{number}}!")
+    }));
+    shell.capture("templates-ways__field__960x640");
     // Another page keeps no Templates: Session is the note again.
     assert!(templates(&mut shell));
     shell.click_through(&["World", "Session"]);

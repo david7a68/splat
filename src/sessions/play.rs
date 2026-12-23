@@ -418,8 +418,25 @@ impl Sessions {
             let undo = move |sessions: &mut Self| sessions.play_at(&place);
             self.acts.done(PLAY, words, "Resume play", undo);
             self.acts.owned_by(super::files::EACH_PAGE);
+            if self.place_of(id).is_some() {
+                let write = move |sessions: &mut Self| sessions.write_what_happened(id);
+                self.acts.offer("Write what happened", write);
+            }
+            if self.place_of(id) == Some(0) {
+                let next = Self::gv_start_new_session;
+                self.acts.offer("Prepare the next session", next);
+            }
         }
         true
+    }
+
+    /// The keyboard goes to a new line at the end of `What happened`, as Ctrl+J does.
+    fn write_what_happened(&mut self, session: Uuid) {
+        if let Err(why) = self.gv_go_to_note(session) {
+            return self.acts.refuse(why);
+        }
+        self.focus_notes = Some(super::note::NoteLine::Play);
+        self.asks.push(crate::requests::Ask::SessionsPage);
     }
 
     pub fn gv_explicit_play(&mut self) -> Option<Uuid> {

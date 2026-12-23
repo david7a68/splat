@@ -54,8 +54,8 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   the header. To change the date, select it beside the title. Enter a date as
   YYYY-MM-DD, `today`, or a day and a month such as `3 January`. Splat shows the
   full date under the fields. Use Up or Down to change the date by one day. Select **Save
-  session**, press Ctrl+S or press Enter to apply all three fields. Escape keeps
-  the draft for later. **Cancel** discards the edit, with Undo.
+  session**, press Ctrl+S or press Enter to apply all three fields. Escape or
+  **Cancel** discards the edit, with Undo.
 - Press **Ctrl+N**, or choose **New session…** from the menu at the end of the
   header, to start a draft. Splat proposes the next likely date from the days
   between your last sessions, and shows the last session beside the form. With
@@ -149,7 +149,8 @@ To change sessions, choose **Switch play to this session** in the other
 session’s menu. If two notes share a number, Splat names both files.
 
 Play continues between fights and after you stop recording. Select **End play**
-on the Session page or in the play bar to finish. If Splat closes during play, it opens
+on the Session page or in the play bar to finish. Then **Write what happened** takes you to the end of
+that section, and **Prepare the next session** starts a draft of it. If Splat closes during play, it opens
 that session again. Choose **Resume session** to go on or **End play** to finish.
 **Play session** asks first when you already played a session with a past date.
 
