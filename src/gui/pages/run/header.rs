@@ -295,11 +295,15 @@ fn turn_row(run: &Run, width: Pixels, window: &Window, cx: &mut Context<SplatRoo
     };
     let next = next.map(|words| {
         let line = kit::text::one_line(next_ty, next_ink(run), words.clone());
-        super::cut("run-next-up", line.text_size(next_size), words)
+        let line = super::cut("run-next-up", line.text_size(next_size), words);
+        // On the baseline of the turn.
+        let down = measure::baseline_at(window, Type::Title, size)
+            - measure::baseline_at(window, next_ty, next_size);
+        line.relative().top(if narrow { px(0.0) } else { down })
     });
     let names = match narrow {
         true => kit::v_flex(),
-        false => kit::h_flex().items_baseline().gap(theme::L),
+        false => kit::h_flex().gap(theme::L),
     };
     kit::h_flex()
         .gap(theme::L)
