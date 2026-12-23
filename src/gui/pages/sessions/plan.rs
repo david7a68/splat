@@ -7,8 +7,8 @@ use crate::gui::theme::{self, Density, L, S, Type, TypeFace as _, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::rests::{AskedIn, Rest, Who};
 use crate::sessions::page::{
-    AddFile, FIGHT_SEARCH_FROM, Plan, PlanAct, Reveal, RowId, Rows, Sessions, What, fight_words,
-    in_party_order,
+    AddFile, FIGHT_SEARCH_FROM, Plan, PlanAct, PlannedFight, Reveal, RowId, Rows, Sessions, What,
+    in_party_order, planned_fight,
 };
 use crate::timeline::{Book, FightStatus, Kind, checks as travel};
 use gpui::{
@@ -822,7 +822,10 @@ impl Draw<'_> {
             ..Line::default()
         };
         match &row.what {
-            What::Fight(at, day) => self.fight(line, *at, day.as_deref(), remove, cx),
+            What::Fight(at, day) => {
+                let shown = planned_fight(rows, row, (*at, day.as_deref()), self.plan);
+                self.fight(line, *at, shown, remove, cx)
+            }
             What::Group(at) => self.group(line, *at, remove, cx),
             What::Many(paths, group) => {
                 let words = format!("{} files match:", paths.len());
@@ -847,20 +850,19 @@ impl Draw<'_> {
         &mut self,
         line: Line,
         at: usize,
-        day: Option<&str>,
+        shown: PlannedFight<'_>,
         remove: kit::MenuItem,
         cx: &Context<SplatRoot>,
     ) -> Line {
         let plan = self.plan;
         let fight = &plan.fights[at];
-        let running = plan.open_run(fight.id).is_some();
-        let shown = fight_words(plan, fight, line.name, day);
+        let running = shown.open.is_some();
         let line = Line {
             name: shown.name,
             ..line
         };
         let (words, strong) = (shown.words, shown.strong);
-        let saved = fight.saved.as_ref();
+        let saved = shown.saved;
         let second = if saved.is_some() && !running {
             kit::status(&kit::Status::new(icons::RUN, words, colors().muted)).into_any_element()
         } else {

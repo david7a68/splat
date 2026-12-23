@@ -71,8 +71,8 @@ pub use note::{EmbedFrom, NOTE_WAITS, NotePreview, NotePreviews, PreviewContent}
 use panel::PanelState;
 pub use panel::{Notebook, NotesPanel, Panel};
 pub use plan::{
-    AddFile, AddNames, FIGHT_SEARCH_FROM, PlanAct, PlayedFault, Reveal, Row, Rows, What,
-    fight_words, in_party_order, scene_logs,
+    AddFile, AddNames, FIGHT_SEARCH_FROM, PlanAct, PlannedFight, PlayedFault, Reveal, Row, Rows,
+    What, in_party_order, planned_fight, scene_logs,
 };
 pub use plan_order::{Item, RowId};
 pub use recap::{Comparison, LastTimeView};
@@ -122,20 +122,14 @@ pub struct Plan<'a> {
     pub tables: &'a [crate::roll_table::Table],
 }
 
-/// The fight that is open now, by the encounter that it came from.
+/// The fight that is open now.
 pub struct OpenFight {
-    pub encounter: Uuid,
+    /// The place in `Plan::fights` of its encounter, until the event of the run takes the plan line.
+    pub planned: Option<usize>,
     /// `Round 2`.
     pub words: String,
     /// The act that goes to it.
     pub back: &'static str,
-}
-
-impl Plan<'_> {
-    pub fn open_run(&self, encounter: Uuid) -> Option<&OpenFight> {
-        let open = self.open_fight.as_ref();
-        open.filter(|open| open.encounter == encounter)
-    }
 }
 
 #[cfg(test)]

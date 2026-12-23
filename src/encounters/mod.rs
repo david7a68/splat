@@ -135,7 +135,8 @@ pub struct Encounters {
     recent: Vec<Uuid>,
     finder: search::Finder,
 
-    plan_read: Revised<Option<Revision>>,
+    /// The read of the plan's fights, or why there is none.
+    plan_read: Revised<(Option<Revision>, Option<String>)>,
     plan_kept: Memo<(Revision, Revision), PlanKept>,
 
     // Fights.

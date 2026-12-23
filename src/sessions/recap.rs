@@ -282,11 +282,6 @@ impl Sessions {
         let session = self.see_last_time(book, plan)?;
         let preparing = self.preparing(session, book);
         let carry = preparing.then(|| self.carry_offer()).flatten();
-        // Until the fights are read, a played fight looks like a task that waits.
-        let carry = match plan.group_blocked {
-            Some(reading) => carry.map(|_| Err(reading.to_owned())),
-            None => carry,
-        };
         let last = self.last_time.as_ref()?.1.as_ref()?;
         let words = last.what_happened.as_deref();
         let first = words.and_then(|words| words.lines().find(|line| !line.trim().is_empty()));

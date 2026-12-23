@@ -268,11 +268,12 @@ pub(crate) fn with_plan<R>(
         draft_fight: &|id| encounters.draft_fight(id),
         fight_blocked: &|id, target| encounters.fight_blocked(id, target),
         run_directory,
-        open_fight: app.timeline.open_id().and_then(|_| {
+        open_fight: app.timeline.open_id().and_then(|id| {
             let run = encounters.run()?;
-            let at = kept.names.run_fight(run.source)?;
+            let has_event = app.timeline.of_run(id).next().is_some();
+            let planned = kept.names.run_fight(run.source);
             Some(OpenFight {
-                encounter: fights[at].id,
+                planned: planned.filter(|_| !has_event),
                 words: run.state_words(false),
                 back: super::run::back_label(run),
             })

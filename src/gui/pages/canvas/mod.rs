@@ -5,7 +5,7 @@ mod controls;
 mod note;
 mod properties;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod viewport;
 pub(crate) use viewport::{key_section, zoom_key};
 

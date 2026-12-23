@@ -1913,9 +1913,6 @@ fn prep_to_table() {
     plan_open(shell, TITLE);
     expect_fights(shell);
     shell.click_through(&["Add a fight", "Shrine of Cinders"]);
-    shell.click("Start fight: Shrine of Cinders");
-    assert_eq!(shell.page(), Page::Run);
-    // The row in the plan says how far the open fight is, and goes back to it.
     let state_beside = |shell: &mut Shell, button: &str| {
         use crate::gui::theme::{S, Type};
         let button = shell.expect_unclipped(button);
@@ -1925,10 +1922,23 @@ fn prep_to_table() {
         let words = words.into_iter().map(|(words, _)| words);
         words.collect::<Vec<_>>().join(" ")
     };
+    let start = "Start fight: Shrine of Cinders";
+    let planned = state_beside(shell, start);
+    assert!(planned.contains("Ember Cultist"), "{planned}");
+    shell.click(start);
+    assert_eq!(shell.page(), Page::Run);
+    // One row says how far the open fight is, and goes back to it. A second plan of the same
+    // encounter stays a plan from the setup to the results.
     shell.click("Session");
-    let back = "Back to setup: Shrine of Cinders";
-    assert_eq!(state_beside(shell, back), "Fight · Setup");
-    shell.click(back);
+    let link = "- [[Encounters/Shrine of Cinders|Shrine of Cinders]]";
+    shell.replace_in_note(link, &format!("{link}\n{link}"));
+    let open_fight = |shell: &mut Shell, back: &str, state: &str| {
+        shell.click("Session");
+        assert_eq!(state_beside(shell, back), state);
+        assert_eq!(state_beside(shell, start), planned);
+        shell.click(back);
+    };
+    open_fight(shell, "Back to setup: Shrine of Cinders", "Fight · Setup");
     assert_eq!(shell.page(), Page::Run);
     shell.capture("prep-to-table__01-run-setup__1200x800");
     shell.click_through(&["More actions for Brannoch Vale", "Correct"]);
@@ -1983,11 +1993,22 @@ fn prep_to_table() {
     shell.expect_unclipped("Connect D&D Beyond");
     shell.capture("prep-to-table__09-first-turn__1200x800");
     shell.click("Session");
-    let back = "Back to fight: Shrine of Cinders";
-    assert_eq!(state_beside(shell, back), "Fight · Round 1");
     shell.capture("prep-to-table__10-open-fight__1200x800");
-    shell.click(back);
+    open_fight(shell, "Back to fight: Shrine of Cinders", "Fight · Round 1");
+    shell.click_through(&["End fight…", "id:run-end-confirm"]);
+    let back = "Back to results: Shrine of Cinders";
+    open_fight(shell, back, "Fight · Round 1");
     assert_eq!(shell.page(), Page::Run);
+    // The note of the encounter goes away. The event still leads to its open run.
+    let note = shell
+        .campaign()
+        .path
+        .join("Encounters/Shrine of Cinders.md");
+    fs::remove_file(&note).unwrap();
+    shell.focus_window_again();
+    shell.click("Session");
+    shell.expect_no_target(start, "no file to start from");
+    shell.expect_unclipped(back);
 }
 
 /// A saved layout with no tile for the current section, and room for one below the plan.

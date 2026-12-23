@@ -24,7 +24,7 @@ const DRAFT: &str = "## Before the vote\n\nAsk the ferryman about Mara";
 const SECOND: Duration = Duration::from_secs(1);
 
 /// An existing campaign canvas. Some cards need a wider or taller window to come into view.
-fn low_water(shell: &mut Shell) {
+pub(crate) fn low_water(shell: &mut Shell) {
     let cards = [
         ("mara", "Mara Venn", 0, 0, "npc"),
         ("reach", "Fallow Reach", 312, 0, "location"),

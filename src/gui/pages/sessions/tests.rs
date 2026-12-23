@@ -3384,8 +3384,10 @@ fn a_thought_after_a_run_step_starts_its_own_line() {
 
 #[test]
 fn session_carry_over_offered() {
-    let mut shell = Shell::new("session-carry-over", Seed::Campaign);
+    let name = "session-carry-over";
+    let mut shell = Shell::new(name, Seed::Campaign);
     new_session_on_page(&mut shell, "The Burning Shrine");
+    let (burning, burning_id) = (session_file(&mut shell), shell.selected_session());
     let last =
         "## What happened\n\nHobb waits.\n\n## Open threads\n\n- [ ] Who burned the ropes?\n";
     set_note(&mut shell, last);
@@ -3404,8 +3406,45 @@ fn session_carry_over_offered() {
     shell.expect_in_note(own, "the DM's own recap stays");
     shell.click("Undo carry over from Session 1");
     assert_eq!(std::fs::read(&path).unwrap(), before);
-    // Back and Forward go between the notes, but not away from words that are not saved.
     let crossing = shell.selected_session();
+
+    // A mistyped tie rule stops the first read of the fights. A task that names no fight comes
+    // over. A line that can name one waits, says why, and comes over when the file is right.
+    shell.click_through(&["Campaign", "Rules and runs"]);
+    let ties = "Break initiative ties in roster order";
+    shell.click_through(&[ties, "Save run settings"]);
+    let rule = shell.campaign().path.join("Rules/Encounter Initiative.md");
+    let right = std::fs::read_to_string(&rule).unwrap();
+    let wrong = right.replace(" tie: roster", " tie: rooster");
+    assert_ne!(wrong, right);
+    outside::write(&rule, &wrong).unwrap();
+    let plan = |lines: &str| {
+        let text = std::fs::read_to_string(&burning).unwrap();
+        let body = crate::sessions::body_of(&text);
+        let text = text.replace(body, &format!("## Plan for tonight\n\n{lines}\n{last}"));
+        outside::write(&burning, text).unwrap();
+    };
+    plan("- [ ] Pay the ferryman\n");
+    let mut shell = shell.reopen(name);
+    shell.click("Session");
+    shell.open_session(burning_id);
+    shell.open_session(crossing);
+    shell.expect_words("1 plan line and 1 open thread");
+    shell.click("Carry over");
+    shell.expect_in_note("- [ ] Pay the ferryman", "a task is no fight");
+    shell.click("Undo carry over from Session 1");
+    plan("- [ ] Pay the ferryman\n- [[Shrine of Cinders]]\n");
+    shell.focus_window_again();
+    let carry = shell.expect_unclipped("Carry over").center();
+    shell.hint_at(carry, "The selected initiative tie rule is not supported.");
+    outside::write(&rule, &right).unwrap();
+    shell.focus_window_again();
+    shell.expect_words("2 plan lines and 1 open thread");
+    shell.click("Carry over");
+    shell.expect_in_note("- [[Shrine of Cinders]]", "the fight is not played yet");
+    shell.click("Undo carry over from Session 1");
+
+    // Back and Forward go between the notes, but not away from words that are not saved.
     shell.press("alt-left");
     let shrine = shell.selected_session();
     assert_ne!(shrine, crossing);
@@ -3838,16 +3877,15 @@ fn the_page_uses_the_window() {
         shell.choose_menu("Left panel view", "Canvas");
         assert_eq!(shell.expect_unclipped("Resize sessions column"), view);
         shell.capture_layout("session-canvas-none");
-        shell.type_in("New canvas", "Low water");
-        shell.press("enter");
-        let canvas = shell.expect_unclipped("Canvas area").size.width;
-        let note = shell.expect_unclipped("Note text").size.width;
+        crate::gui::pages::canvas::tests::low_water(shell);
+        shell.focus_window_again();
+        let canvas = shell.expect_unclipped("Canvas area");
+        let note = shell.expect_unclipped("Note text");
         shell.capture_layout("session-canvas");
-        let wide = shell.size().width >= px(1200.);
-        assert!(
-            !wide || (canvas - note).abs() < px(48.),
-            "{canvas:?} beside {note:?}"
-        );
+        let cards = crate::gui::kit::probe::whole_targets("Canvas card ", canvas);
+        assert!(canvas.right() < note.left(), "{canvas:?} beside {note:?}");
+        let more = (canvas.size.width - note.size.width).abs();
+        assert!(more < px(48.), "{canvas:?} beside {note:?}");
         shell.choose_menu("Left panel view", "Recordings");
         shell.click(&process);
         let (recording, _) = first_recording(shell);
@@ -3887,10 +3925,14 @@ fn the_page_uses_the_window() {
             assert!(note.bottom() <= tools.top(), "{note:?} over {tools:?}");
             assert!(note.size.height >= crate::gui::theme::Type::Prose.line_px() * 6.);
         }
-        (rows, text, beside)
+        (rows, text, beside, cards)
     });
     assert!(views.full_4k.2, "the group has its own column");
     assert!(views.minimum.0 > 0 && views.minimum < views.narrow);
     assert!(views.compact.0 < views.desktop.0 && views.desktop.0 < views.full_4k.0);
     assert!(views.compact.1 < views.desktop.1 && views.desktop.1 < views.full_4k.1);
+    // Height adds whole cards to the canvas, and width adds more.
+    assert!(views.minimum.3 > 0 && views.minimum.3 < views.narrow.3);
+    assert!(views.narrow.3 < views.desktop.3 && views.compact.3 < views.desktop.3);
+    assert!(views.desktop.3 < views.tall.3 && views.tall.3 < views.full_4k.3);
 }

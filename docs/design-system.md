@@ -3121,8 +3121,8 @@ first written line. **Carry over** adds to the open note what is not there yet:
 - the plan lines without a tick, each with its nested lines.
 - the open threads.
 
-Where there is room, the parts are named beside the button. Until Splat has read the fights of the campaign, the
-button waits and says so. It is offered for the current session until a fight is played, a run is open or a
+Where there is room, the parts are named beside the button. When a line of the last plan can name a fight, the
+button waits until Splat has read the campaign's fights, and says why it waits. It is offered for the current session until a fight is played, a run is open or a
 recording is live. All parts go in, or none: a code block that is not closed in the last note stops the act, with
 the reason. The note's `carried_from` and `carried_parts` properties record it. The result has an Undo.
 
@@ -3316,7 +3316,8 @@ facts, then the state. One row is open at a time.
 
 - **Fight.** The row shows the roster and the [difficulty](#the-encounter-ledger-and-editor). **Start fight** is primary on the first
   planned fight. A saved run offers **Resume fight**; **Start another fight** and **Delete the saved run** are
-  in the menu. An open run shows its round and offers **Back to fight**, in the plan and on the row of its event.
+  in the menu. An open run shows its state and offers the way back on one row: the first plan line of its
+  encounter during setup, then its event. Another plan of the same encounter keeps its roster and **Start fight**.
   An open row lists the members.
 - **Played fight.** The row shows the outcome and the last round, then on opening the party's HP, the log, where
   it was, and links to the whole run and the Timeline.
