@@ -501,6 +501,10 @@ pub enum Phase {
     },
 }
 
+fn log_adds_period(outcome: &str) -> bool {
+    !outcome.is_empty() && !outcome.ends_with(['.', '?', '!'])
+}
+
 impl Phase {
     pub fn outcome_words(&self) -> String {
         match self {
@@ -775,7 +779,7 @@ impl State {
         if !outcome.is_empty() {
             Arc::make_mut(&mut self.past_outcomes).insert(outcome.clone());
             entry.push_str(&format!(" Outcome: {outcome}"));
-            if !outcome.ends_with(['.', '?', '!']) {
+            if log_adds_period(&outcome) {
                 entry.push('.');
             }
         }
@@ -947,12 +951,15 @@ impl SavedRun {
         // Before runs kept outcomes, only the log held the earlier endings.
         if state.past_outcomes.is_empty() {
             let outcomes = Arc::make_mut(&mut state.past_outcomes);
-            if let Phase::Ended { outcome } = &state.phase
+            let mut current = if let Phase::Ended { outcome } = &state.phase
                 && !outcome.is_empty()
             {
                 outcomes.insert(outcome.clone());
-            }
-            for line in &state.log {
+                Some(outcome.as_str())
+            } else {
+                None
+            };
+            for line in state.log.iter().rev() {
                 let Some((round, words)) = line
                     .strip_prefix("Ended in round ")
                     .and_then(|rest| rest.split_once(". Outcome: "))
@@ -962,11 +969,15 @@ impl SavedRun {
                 if round.parse::<u64>().is_err() || words.is_empty() {
                     continue;
                 }
-                outcomes.insert(words.to_owned());
-                // The log could have supplied the final period.
-                if let Some(bare) = words.strip_suffix('.')
-                    && !bare.is_empty()
+                let bare = words.strip_suffix('.').filter(|s| log_adds_period(s));
+                // The phase gives the exact spelling of the last ending.
+                if let Some(exact) = current.take()
+                    && (words == exact || bare == Some(exact))
                 {
+                    continue;
+                }
+                outcomes.insert(words.to_owned());
+                if let Some(bare) = bare {
                     outcomes.insert(bare.to_owned());
                 }
             }

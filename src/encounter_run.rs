@@ -4706,6 +4706,24 @@ mod tests {
         let mut file = older.saved_form(campaign, older.state());
         file.state.past_outcomes = Default::default();
         let older = serde_json::to_vec(&file).unwrap();
+        // Both spellings put “Truce.” in the log. The phase tells them apart.
+        for (outcome, correction) in [("Truce.", "Truce"), ("Truce", "Truce.")] {
+            file.state.phase = Phase::Ended {
+                outcome: outcome.into(),
+            };
+            fs::write(&b, serde_json::to_vec(&file).unwrap()).unwrap();
+            let edited = format!("{correction}, round 2");
+            fs::write(&path, ended.replace("Won, round 1", &edited)).unwrap();
+            let mut book = open();
+            let mut run = Run::open(&b, campaign).unwrap();
+            let mut said = run.timeline_fact();
+            run.unend(&mut book);
+            assert!(!run.ended());
+            tell(&mut book, &mut said, &mut run);
+            assert_eq!(result(&open(), &run), edited, "keep the DM’s period edit");
+        }
+        fs::write(&b, &saved).unwrap();
+        fs::write(&path, &ended).unwrap();
         // After Continue, the period in the log is the only trace of the bare “Truce”.
         let line = file.state.continue_fight().unwrap();
         file.state.log.push(line);
@@ -4797,9 +4815,9 @@ mod tests {
                     assert_eq!(result(&open(), &run), expected, "{way:?} {old} {end:?}");
                     if way == OlderFile {
                         let read = Run::open(&b, campaign).unwrap();
-                        for ending in ["Victory!", "Truce", "Truce."] {
-                            assert!(read.state().past_outcomes.contains(ending), "{ending}");
-                        }
+                        let outcomes = &read.state().past_outcomes;
+                        assert!(outcomes.contains("Victory!") && outcomes.contains("Truce"));
+                        assert!(!outcomes.contains("Truce."));
                     }
                     fs::write(&b, &saved).unwrap();
                     fs::write(&path, &ended).unwrap();
