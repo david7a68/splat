@@ -267,6 +267,7 @@ impl NoteState {
     }
 
     pub(super) fn insert(model: &mut NoteModel, words: &str) -> Option<Edit> {
+        model.cancel_style();
         let view = model.display()?;
         let range = view.selection.range();
         let end = range.start + words.len();
@@ -552,10 +553,7 @@ impl Ed<'_, '_> {
         if pointer {
             self.cancel_pointer();
         }
-        self.dm(|model| {
-            model.cancel_style();
-            model.end_nested();
-        });
+        self.dm(NoteModel::stop_waiting);
     }
 
     pub(super) fn area<R>(
@@ -622,18 +620,21 @@ impl Ed<'_, '_> {
         }
     }
 
-    /// A mark typed over selected words goes around them. `[[` links them, as Ctrl+K does.
+    /// A mark typed over selected words goes around them, or nowhere. `[[` links them, as Ctrl+K
+    /// does. `false`: the letter takes their place.
     fn surround(&mut self, mark: &str) -> bool {
         let before = (self.model.revision(), self.model.selection());
         let first = (mark == "[").then(|| self.model.unbracket()).flatten();
         let links = first.is_some();
-        let Some(edit) = first.or_else(|| self.model.surround(mark)) else {
+        let Some(edit) = first.map(Some).or_else(|| self.model.surround(mark)) else {
             return false;
         };
-        self.edits.push(edit);
+        let made = self.edited(edit);
         self.show(before, None);
         if links {
             self.links_selection(false);
+        } else if !made {
+            self.say_at_caret(super::spelling::NO_STYLE);
         }
         true
     }

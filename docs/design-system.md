@@ -2688,15 +2688,20 @@ selection and the scroll position. Source has no previews; it uses the Reader's 
 - Words typed on the line under a list, a quote or a table are a paragraph: a blank line goes in with the first
   letter. A line that starts as a new item, quote or table row goes on with the block.
 - Backspace at the first letter of an item takes the task box away, then moves the item one level out, then makes
-  it a paragraph.
+  it a paragraph. An item that cannot move out becomes a paragraph where it is. When other lines would change with
+  it, nothing changes, and the editor says so. Backspace never takes one letter of a hidden mark.
 - Tab and Shift+Tab in a list item move it one level in or out, with all that it holds. Elsewhere they move the
   keyboard on. Escape, then Tab, leaves the note from a list too. Ctrl+] and Ctrl+[ also nest. Where Markdown
-  cannot hold an empty item one level in, the editor draws it there and writes it with its first letter.
+  cannot hold an empty item one level in, formatted text draws it there and writes it with the first words, typed
+  or pasted. The lines after them get the same indent. A caret move, a press outside the note, Source and a change
+  of the file put the item back.
 - Ctrl+B and Ctrl+I put the style on the selected words or take it away. Without a selection they switch it on for
   the words typed next, over spaces, until the same key, a caret move or Enter. A hint shows the style at the
-  caret before the first letter. When the words cannot take the style, the editor says so.
-- `*`, `_`, `` ` ``, `~`, `[`, `(` and `"` typed over words on one line go around them, and the words stay
-  selected. `[[` opens the link picker for them, as Ctrl+K does.
+  caret before the first letter. Pasted words do not take it. When the words cannot take the style, the editor
+  says so.
+- `*`, `_`, `` ` ``, `~`, `[`, `(` and `"` typed over words on one line go around exactly those words, which stay
+  selected. A mark that would show as a letter, cut a style or change the target of a link changes nothing, and
+  the editor says so. `[` a second time, with nothing between, opens the link picker for them, as Ctrl+K does.
 - Ctrl+Z and Ctrl+Shift+Z step through the draft's edits over all blocks. A pause of 1.5 seconds, a space after
   80 bytes, or a paste starts a new step. An act of the app on the note ends that history.
 

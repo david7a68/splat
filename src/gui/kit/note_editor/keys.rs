@@ -5,7 +5,7 @@ use super::pointer::Pointer;
 use super::state::{Ed, Goal, NoteState, edit, event};
 use super::{NoteKeyAct, links};
 use crate::gui::kit::markdown::{KeyReader, table};
-use crate::gui::kit::markdown_source::{PastePlain, ToggleEmphasis, ToggleStrong, paste_plain};
+use crate::gui::kit::markdown_source::{PastePlain, ToggleEmphasis, ToggleStrong};
 use crate::gui::kit::{find, key_table, menu, rich_paste};
 use crate::gui::theme::{Type, TypeFace as _};
 use gpui::{
@@ -60,6 +60,9 @@ pub(super) enum Key {
     Tab(bool),
 }
 
+pub(super) const KEEPS_MARK: &str =
+    "This list mark must stay. Other lines would change without it.";
+
 /// Where Up or Down goes: the byte, the column to keep, and the table cell to open there.
 type Beside = (Option<NoteByte>, Option<Pixels>, Option<(Cell, usize)>);
 
@@ -113,14 +116,17 @@ impl Ed<'_, '_> {
                 true
             }
             Key::Native => {
-                self.dm(NoteModel::cancel_style);
+                self.dm(NoteModel::stop_waiting);
                 false
             }
             Key::Edge(toward, reach, over) => self.dm(|model| edge(model, toward, reach, over)),
             Key::Backspace(reach) => {
-                let mark = self.dm(|model| model.at_mark());
-                (mark && self.markdown_key(MarkdownKey::Unmark))
-                    || self.dm(|model| edge(model, Toward::Start, reach, Over::Delete))
+                if self.dm(|model| model.at_mark()) {
+                    // The letters of a hidden mark never go one by one.
+                    self.markdown_key(MarkdownKey::Unmark);
+                    return true;
+                }
+                self.dm(|model| edge(model, Toward::Start, reach, Over::Delete))
             }
             Key::LineStart => {
                 self.dm(|model| model.is_source() && model.widen_by_mark());
@@ -131,7 +137,7 @@ impl Ed<'_, '_> {
             }
             Key::Vertical(toward, shift) => self.vertical(toward, shift, goal),
             Key::Step(back) => {
-                self.dm(NoteModel::cancel_style);
+                self.dm(NoteModel::stop_waiting);
                 let step = self.host.on_step.clone();
                 if let Some(now) = step.and_then(|step| step(back, self.window, self.cx)) {
                     self.asked = Some(now.revision);
@@ -197,7 +203,7 @@ impl Ed<'_, '_> {
                 if let Some(text) = text
                     && !self.offer_cell_paste(&text)
                 {
-                    paste_plain(&self.s.input, &text, self.window, self.cx);
+                    self.paste_words(&text);
                 }
                 true
             }
@@ -231,8 +237,13 @@ impl Ed<'_, '_> {
                 reader.accepts(words, proposal, from.as_ref(), managed)
             })
         });
-        if made.is_none() && matches!(key, MarkdownKey::Strong | MarkdownKey::Emphasis) {
-            self.say_at_caret(super::spelling::NO_STYLE);
+        let refused = match key {
+            MarkdownKey::Strong | MarkdownKey::Emphasis => Some(super::spelling::NO_STYLE),
+            MarkdownKey::Unmark => Some(KEEPS_MARK),
+            _ => None,
+        };
+        if let Some(reason) = refused.filter(|_| made.is_none()) {
+            self.say_at_caret(reason);
         }
         self.cx.notify();
         let done = made.is_some();
@@ -267,7 +278,7 @@ impl Ed<'_, '_> {
         if let Some(words) = rich_paste::markdown(clipboard.as_ref()) {
             return self.offer_cell_paste(&words) || self.paste_words(&words);
         }
-        text.is_some_and(|words| self.offer_cell_paste(&words))
+        text.is_some_and(|words| self.offer_cell_paste(&words) || self.paste_words(&words))
     }
 
     /// An act on a cell drawn for the words of `drawn`. Its row's number holds in those words only,

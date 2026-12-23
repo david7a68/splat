@@ -4,8 +4,7 @@ use crate::gui::theme::{Type, TypeFace, colors};
 use crate::lookup::{MISSING_LINK, NoteFile};
 use crate::markdown_view::LinkTarget;
 use gpui::{
-    App, Div, Entity, EntityInputHandler as _, HighlightStyle, InteractiveElement as _, KeyBinding,
-    StrikethroughStyle, Window, px,
+    App, Div, HighlightStyle, InteractiveElement as _, KeyBinding, StrikethroughStyle, Window, px,
 };
 use gpui_component::input::{self as library, TextDecoration, TextareaState};
 use pulldown_cmark::{Event, LinkType, Tag};
@@ -153,23 +152,6 @@ pub(crate) fn bindings() -> [KeyBinding; 4] {
         KeyBinding::new("ctrl-i", ToggleEmphasis, Some("Input")),
         KeyBinding::new("ctrl-shift-z", library::Redo, Some("Input")),
     ]
-}
-
-/// Put `text` over the selection as it is. False where the input takes no edit.
-pub(crate) fn paste_plain(
-    input: &Entity<TextareaState>,
-    text: &str,
-    window: &mut Window,
-    cx: &mut App,
-) -> bool {
-    let text = text.replace("\r\n", "\n");
-    input.update(cx, |input, cx| {
-        let free = input.is_editable() && input.marked_text_range(window, cx).is_none();
-        if free {
-            input.replace(text, window, cx);
-        }
-        free
-    })
 }
 
 #[cfg(test)]

@@ -14,8 +14,10 @@ pub enum MarkdownKey {
     Emphasis,
     Nest,
     Unnest,
-    /// Backspace at the first letter of an item.
+    /// Backspace at the first letter of an item. The caret chooses only the line.
     Unmark,
+    /// The same where `Unmark` changes nothing.
+    Unlist,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,7 +82,8 @@ pub(super) fn propose(
         MarkdownKey::Emphasis => toggle(&reading, selection, 1, cell.is_some())?,
         MarkdownKey::Nest => nest(&reading, selection, false)?,
         MarkdownKey::Unnest => nest(&reading, selection, true)?,
-        MarkdownKey::Unmark => unmark(&reading, selection)?,
+        MarkdownKey::Unmark => unmark(&reading, selection.start)?,
+        MarkdownKey::Unlist => unlist(&reading, selection.start)?,
     };
     if cell.is_some_and(|cell| range.start < cell.start || range.end > cell.end) {
         return None;
@@ -492,11 +495,11 @@ pub(super) fn bare_line(words: &str, at: usize) -> bool {
     line.trim_matches([' ', '\t', '>']).is_empty()
 }
 
-/// Puts `text` in place of whole `lines`, with the caret before it. A blank line parts it from
-/// the words above and below, which would take it in.
-fn plain_lines(words: &str, lines: Range<usize>, quote: &str, text: &str) -> Rewrite {
-    let blank = quote.trim_end();
-    let (mut lead, mut trail) = (quote.to_owned(), String::new());
+/// Puts `text` after `lead` in place of whole `lines`, with the caret before it. A blank line parts
+/// it from the words above and below, which would take it in.
+fn plain_lines(words: &str, lines: Range<usize>, lead: &str, text: &str) -> Rewrite {
+    let blank = lead.trim_end();
+    let (mut lead, mut trail) = (lead.to_owned(), String::new());
     if lines.start > 0 && !bare_line(words, lines.start - 1) {
         lead.insert_str(0, &format!("{blank}\n"));
     }
@@ -507,44 +510,58 @@ fn plain_lines(words: &str, lines: Range<usize>, quote: &str, text: &str) -> Rew
     (lines, format!("{lead}{text}{trail}"), caret..caret)
 }
 
-/// Takes the task box from the item at the caret. Then a nested item goes one level out, and
-/// another one becomes a paragraph.
-fn unmark(reading: &Reading, selection: Range<usize>) -> Option<(Rewrite, Declared)> {
-    let (words, at) = (reading.words, selection.start);
+/// Takes the task box from the item of the line. Without one, a nested item goes one level out.
+fn unmark(reading: &Reading, at: usize) -> Option<(Rewrite, Declared)> {
+    let (item, marks) = reading.line_marks(reading.line(at))?;
+    if let Some(Range { start, end }) = marks.task {
+        let made = (start..end, String::new(), start..start);
+        return Some((made, Declared::TaskGone));
+    }
+    reading.parent_item(item)?;
+    nest(reading, marks.end..marks.end, true)
+}
+
+/// Takes the mark from the item of the line: it becomes a paragraph where it is.
+fn unlist(reading: &Reading, at: usize) -> Option<(Rewrite, Declared)> {
+    let words = reading.words;
     let line = reading.line(at);
     let (item, marks) = reading.line_marks(line.clone())?;
-    let node = &reading.nodes[item];
-    if !selection.is_empty() || node.kind != ITEM || at != marks.end {
+    let (node, at) = (&reading.nodes[item], marks.end);
+    if node.kind != ITEM {
         return None;
     }
-    if let Some(Range { start, end }) = marks.task {
-        return Some((
-            (start..end, String::new(), start..start),
-            Declared::TaskGone,
-        ));
-    }
-    if reading.parent_item(item).is_some() {
-        return nest(reading, selection, true);
-    }
-    let lead = &words[line.start..node.start];
-    let (quote, last) = (quote_marks(lead), line_end(words, node.end));
+    let nested = reading.parent_item(item).is_some();
+    let own = &words[line.start..node.start];
+    let lead = if nested { own } else { quote_marks(own) };
+    let last = line_end(words, node.end);
     let mut text = words[at..line.end].to_owned();
     for line in words[line.end..last].split('\n').skip(1) {
+        // A line can have the marks of its quote with other blanks than the first line has.
+        let mut inside = line.strip_prefix(own).unwrap_or_else(|| {
+            own.matches('>').fold(line, |rest, _| {
+                let quoted = rest.trim_start_matches([' ', '\t']).strip_prefix('>');
+                quoted.unwrap_or(rest)
+            })
+        });
         let mut room = at - node.start;
-        let inside = line.strip_prefix(lead).unwrap_or(line);
-        let inside = inside.trim_start_matches(|c| {
+        inside = inside.trim_start_matches(|c| {
             let blank = room > 0 && matches!(c, ' ' | '\t');
             room = if c == '\t' { 0 } else { room.saturating_sub(1) };
             blank
         });
-        text = [&text, "\n", quote, inside].concat();
+        let lead = if inside.is_empty() {
+            lead.trim_end()
+        } else {
+            lead
+        };
+        text = [&text, "\n", lead, inside].concat();
     }
     let lines = line.start..last;
-    let made = if text.is_empty() {
-        let caret = lines.start + quote.len();
-        (lines, quote.to_owned(), caret..caret)
+    let made = if text.is_empty() && !nested {
+        let caret = lines.start + lead.len();
+        (lines, lead.to_owned(), caret..caret)
     } else {
-        plain_lines(words, lines, quote, &text)
+        plain_lines(words, lines, lead, &text)
     };
     Some((made, Declared::ItemGone))
 }

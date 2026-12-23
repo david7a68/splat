@@ -367,6 +367,19 @@ fn keys_edit_the_markdown_and_undo_in_one_step() {
             "- ash\n\n‸elm\n\n- fir",
         ),
         ("1. ash\n2. ‸", "backspace", "1. ash\n‸"),
+        // An item that cannot go one level out loses its bullet where it is.
+        (
+            "- ash\n  - ‸elm\n\n  tail",
+            "backspace",
+            "- ash\n\n  ‸elm\n\n  tail",
+        ),
+        (
+            "> - ash\n>   - ‸elm",
+            "ctrl-backspace",
+            "> - ash\n>\n>   ‸elm",
+        ),
+        // Tab on a new item waits for words, until the caret moves.
+        ("- ash\n- ‸", "tab left right backspace", "- ash\n‸"),
         // Bold and italic go around words, and off again.
         ("Birch «Count» oaks", "ctrl-b", "Birch **«Count»** oaks"),
         (
@@ -422,12 +435,23 @@ fn keys_edit_the_markdown_and_undo_in_one_step() {
     bench.set("At ‸");
     bench.press("ctrl-b ctrl-i");
     assert!(bench.shows_text("Bold and italic"));
+    bench.type_text("dusk");
+    bench.expect_words("At ***dusk***");
+    // Backspace never takes a letter of a hidden mark. It says why the mark stays.
+    let rows = "- ‸ash\n| A |\n| --- |\n| a | b |";
+    bench.set(rows);
+    bench.press("backspace");
+    bench.expect(rows);
+    assert!(bench.shows_text(super::keys::KEEPS_MARK));
     bench.set("«Ash\n\nElm»");
     bench.press("ctrl-b");
     assert!(bench.shows_text(super::spelling::NO_STYLE));
-    // The same keys in the note's Markdown source.
-    bench.press("ctrl-e");
+    // The same keys in the note's Markdown source. An indent that waits ends with the view.
+    bench.set("- ash\n- ‸");
+    bench.press("tab ctrl-e backspace");
+    bench.expect("- ash\n-‸");
     bench.keys(&[
+        ("- ash\n- ‸", "tab backspace", "- ash\n-‸"),
         ("- [x] Oaks‸", "enter", "- [x] Oaks\n- [ ] ‸"),
         ("- ash\n- b‸irch", "tab", "- ash\n  - b‸irch"),
         ("A «word» here", "ctrl-b", "A **«word»** here"),
@@ -461,6 +485,10 @@ fn typed_words_are_the_block_that_they_look_like() {
         ("Go «far » now", "", "_", "Go _«far»_  now"),
         ("Go «far» now", "", "\"", "Go \"«far»\" now"),
         ("Go «far» now", "", "(", "Go («far») now"),
+        ("See [[«Ford»]] now", "", "\"", "See \"«[[Ford]]»\" now"),
+        // It never goes around other words than the selected ones.
+        ("«Go **red» dragon**", "", "\"", "\"«Go **red»\" dragon**"),
+        ("«Go **red» dragon**", "", "*", "«Go **red» dragon**"),
         ("«Go\n\nfar» now", "", "_", "_‸ now"),
     ] {
         bench.set(before);
@@ -476,6 +504,9 @@ fn typed_words_are_the_block_that_they_look_like() {
         }
         assert_eq!(bench.marked(), before, "Undo of {keys} {typed}");
     }
+    bench.set("«Go **red» dragon**");
+    bench.type_text("_");
+    assert!(bench.shows_text(super::spelling::NO_STYLE));
     // A new item that Tab moved in is drawn there at once.
     bench.set("1. ash\n2. ‸");
     let at = bench.at(10).x;
@@ -851,6 +882,23 @@ fn copy_cut_and_paste() {
             "## Gate\n\nVisit **the gate** or [ask a keeper](https://example.com/keeper).\n\n*   Knock‸",
         ),
         ("Gate", page, "«Old»", "ctrl-shift-v", "Gate‸"),
+        ("*", "", "«Old»", "ctrl-v", "*‸"),
+        // A style waits for typed words only. An indent takes all that is pasted.
+        ("Oak", "", "An ‸ash", "ctrl-b ctrl-v", "An Oak‸ash"),
+        (
+            "elm\n- fir",
+            "",
+            "- ash\n- ‸",
+            "tab ctrl-v",
+            "- ash\n  - elm\n  - fir‸",
+        ),
+        (
+            "elm\n- fir",
+            "",
+            "- ash\n  - oak\n  - ‸",
+            "tab ctrl-shift-v",
+            "- ash\n  - oak\n    - elm\n    - fir‸",
+        ),
     ] {
         bench.clip(match html {
             "" => ClipboardItem::new_string(text.to_owned()),
@@ -862,6 +910,12 @@ fn copy_cut_and_paste() {
         bench.press("ctrl-z");
         bench.expect(before);
     }
+    // A paste right after typed words is a step of its own.
+    bench.clip(ClipboardItem::new_string("Oak".into()));
+    bench.set("‸");
+    bench.type_text("Old");
+    bench.press("ctrl-shift-v ctrl-z");
+    bench.expect("Old‸");
     // Copied words keep their style and their link in another place.
     bench.set("See **«the ford»** now");
     bench.press("ctrl-c");
@@ -1412,6 +1466,16 @@ fn the_link_picker() {
             bench.expect_words(&unmark(before).0);
         }
     }
+    // Brackets that were there stay, and so does Undo of the words before them.
+    bench.set("At ‸ [Ash]");
+    bench.type_text("dusk");
+    bench.select(9..12, false);
+    bench.type_text("\"");
+    bench.press("ctrl-z");
+    bench.type_text("[");
+    bench.expect("At dusk [[«Ash»]]");
+    bench.press("ctrl-z ctrl-z");
+    bench.expect("At ‸ [Ash]");
     bench.set("«At dusk\n\nby the ford»");
     bench.press("ctrl-k");
     assert!(!bench.lookup_open() && bench.shows_text(super::links::LINK_SELECTION));

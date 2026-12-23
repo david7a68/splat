@@ -1,6 +1,7 @@
 use super::history::{BodyRevision, path};
 use super::markdown_keys::{
-    MarkdownKey,
+    MarkdownKey::{self, *},
+    Proposal,
     tests::samples::{boundary, note},
 };
 use super::*;
@@ -63,6 +64,37 @@ impl Doc {
         self.follow();
         done
     }
+
+    fn state(&self) -> (String, Option<Selection>) {
+        (self.words.to_string(), self.model.selection())
+    }
+
+    /// One Undo gives back the words and the selection exactly, and Redo the words after them.
+    fn goes_back_to(&mut self, before: &(String, Option<Selection>)) {
+        let now = self.words.to_string();
+        assert!(self.step(true));
+        assert_eq!(&self.state(), before);
+        assert!(self.step(false));
+        assert_eq!(self.words.as_str(), now);
+    }
+}
+
+/// The letters that a note shows, without marks, numbers of items and blanks, each with the number
+/// of items around it.
+fn letters(words: &str) -> Vec<(char, usize)> {
+    let (mut letters, mut depth) = (Vec::new(), 0);
+    for (event, _) in parse(words) {
+        match event {
+            Event::Start(Tag::Item) => depth += 1,
+            Event::End(TagEnd::Item) => depth -= 1,
+            Event::Text(text) | Event::Code(text) | Event::Html(text) | Event::InlineHtml(text) => {
+                let own = text.chars().filter(|c| c.is_alphanumeric());
+                letters.extend(own.map(|c| (c, depth)));
+            }
+            _ => {}
+        }
+    }
+    letters
 }
 
 fn select(range: Range<usize>, reversed: bool) -> Selection {
@@ -147,12 +179,13 @@ proptest! {
 
     /// Any moves, edits and writes, with any numbers: the view caches the draft, its selection
     /// is a place in the words, and Undo goes back to the first words through states that the DM
-    /// saw. No `\r` gets in.
+    /// saw. No `\r` gets in. A mark over words, Backspace at a mark and Tab on a new item change no
+    /// letter, and one Undo takes each back.
     #[test]
     fn any_steps_keep_the_words_and_undo_them(
         source in note(),
         literal in any::<bool>(),
-        steps in prop::collection::vec((0..9usize, any::<usize>(), any::<usize>(), any::<bool>()), 1..30),
+        steps in prop::collection::vec((0..13usize, any::<usize>(), any::<usize>(), any::<bool>()), 1..30),
     ) {
         let mut doc = Doc::new(&source);
         if literal {
@@ -160,9 +193,19 @@ proptest! {
         }
         let mut first = doc.words.to_string();
         let mut seen = vec![first.clone()];
-        for (kind, a, b, flag) in steps {
+        for ((kind, a, b, flag), own) in steps.into_iter().zip('А'..) {
             let words = doc.words.to_string();
             let kept = doc.model.stamp(());
+            prop_assert!(doc.model.clone().unbracket().is_none(), "no first bracket waits");
+            let plain = |words: &str| words.chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+            let shown = |words: &str| letters(words).iter().map(|(c, _)| *c).collect::<String>();
+            let reader = |words: &str, made: &Proposal| {
+                let mut new = words.to_owned();
+                new.replace_range(made.edit.range.clone(), &made.edit.text);
+                shown(&new) == shown(words)
+            };
+            let items: Vec<_> = segments(&words).into_iter().filter(|part| part.mark.is_some()).collect();
+            let item = items.get(a % items.len().max(1));
             let (a, b) = if flag { (a % (words.len() + 2), b % (words.len() + 2)) } else { (a, b) };
             match kind {
                 0 => doc.model.set_selection(doc.model.caret(a)),
@@ -186,6 +229,79 @@ proptest! {
                 7 => {
                     doc.model.widen(if flag { Toward::Start } else { Toward::End });
                     doc.model.settle();
+                }
+                8 => {
+                    let at = boundary(&words, a);
+                    let line = line_start(&words, at)..line_end(&words, at);
+                    let [from, to] = [b, b / 97].map(|pick| line.start + boundary(&words[line.clone()], pick));
+                    doc.model.set_selection(select(from.min(to)..from.max(to), flag));
+                    let chosen = |model: &NoteModel| {
+                        let view = model.display().unwrap();
+                        plain(&view.text[view.selection.range()])
+                    };
+                    let (before, selected, steps) = (doc.state(), chosen(&doc.model), doc.words.steps());
+                    let mark = ["*", "_", "`", "~", "\"", "(", "["][a % 7];
+                    if let Some(edit) = doc.model.surround(mark).flatten() {
+                        doc.hand(edit);
+                        prop_assert_eq!(plain(doc.words.as_str()), plain(&words));
+                        prop_assert_eq!(chosen(&doc.model), selected, "{} over {:?}", mark, before);
+                        if let Some(edit) = doc.model.unbracket() {
+                            doc.hand(edit);
+                            prop_assert_eq!((doc.state(), doc.words.steps()), (before, steps));
+                        } else {
+                            doc.goes_back_to(&before);
+                        }
+                    } else {
+                        prop_assert_eq!(doc.state(), before);
+                    }
+                }
+                9 => {
+                    let mark = item.and_then(|item| item.mark.clone());
+                    doc.model.set_selection(doc.model.caret(mark.map_or(0, |mark| mark.end)));
+                    if let Some(item) = item.filter(|_| doc.model.at_mark()) {
+                        let before = doc.state();
+                        if let Some(edit) = doc.model.markdown_key(Unmark, reader).flatten() {
+                            doc.hand(edit);
+                            doc.goes_back_to(&before);
+                        } else {
+                            // Rows under the item can become a table, which hides a cell too many.
+                            let rows = words[item.text.start..].contains('|');
+                            prop_assert!(rows, "Backspace does nothing at {:?}", before);
+                        }
+                    }
+                }
+                10 => {
+                    doc.model.set_selection(doc.model.caret(item.map_or(0, |item| item.text.end)));
+                    if let Some(edit) = doc.model.markdown_key(Enter, reader).flatten() {
+                        doc.hand(edit);
+                        let before = doc.state();
+                        seen.push(before.0.clone());
+                        // The Reader takes no empty item one level in.
+                        let made = doc.model.markdown_key(Nest, |words, made| words != before.0 && reader(words, made));
+                        if made.is_some() {
+                            let put = if flag { format!("{own}{own}\n- {own}") } else { own.to_string() };
+                            let taken = doc.model.take_display(&put, Selection::caret(put.len()), None);
+                            let Taken::Edited(edit) = taken else { panic!("the words are not taken") };
+                            doc.hand(edit);
+                            // The new item can take in the paragraph under it, and nothing above it.
+                            let (mut all, old) = (letters(doc.words.as_str()), letters(&before.0));
+                            let first = all.iter().position(|(c, _)| *c == own).unwrap();
+                            let new: Vec<_> = all.extract_if(.., |(c, _)| *c == own).collect();
+                            prop_assert_eq!(&all[..first], &old[..first]);
+                            prop_assert_eq!(shown(doc.words.as_str()).replace(own, ""), shown(&before.0));
+                            prop_assert!(new[0].1 > 1 && new.iter().all(|(_, depth)| *depth == new[0].1), "{:?}", new);
+                            doc.goes_back_to(&before);
+                        }
+                    }
+                }
+                11 => {
+                    let key = [Enter, Strong, Emphasis, Nest, Unnest][a % 5];
+                    let before = doc.state();
+                    if let Some(edit) = doc.model.markdown_key(key, |_, _| true).flatten() {
+                        doc.hand(edit);
+                        doc.goes_back_to(&before);
+                    }
+                    doc.model.end_nested();
                 }
                 _ => {
                     doc.words.act(&words[..boundary(&words, a)]);

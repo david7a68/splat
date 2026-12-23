@@ -1,6 +1,6 @@
 use super::*;
 use splat_content_ui::note_editor::markdown_keys::MarkdownKey::{
-    Emphasis, Enter, Nest, Strong, Unmark, Unnest,
+    Emphasis, Enter, Nest, Strong, Unlist, Unmark, Unnest,
 };
 use splat_content_ui::note_editor::markdown_keys::{MarkdownKey, link_over, markdown_key};
 
@@ -62,12 +62,22 @@ fn keys_change_only_what_they_say() {
             Some("- ash\n- ‸elm\n  - fir"),
         ),
         (
-            Unmark,
+            Unlist,
             "> 3. ‸ash\n>    - elm\n> 4. fir",
             Some("> ‸ash\n> - elm\n>\n> 4. fir"),
         ),
-        (Unmark, "- a‸sh", None),
-        (Unmark, "‸ash", None),
+        (
+            Unlist,
+            "- ash\n  - ‸elm\n    - fir\n\n  tail",
+            Some("- ash\n\n  ‸elm\n  - fir\n\n  tail"),
+        ),
+        (
+            Unlist,
+            "> - ash\n>   - ‸elm\n>\n>     oak\n> - fir",
+            Some("> - ash\n>\n>   ‸elm\n>\n>   oak\n>\n> - fir"),
+        ),
+        // Without the mark, the rows would be a table that hides the last cell.
+        (Unlist, "- ‸ash\n| A |\n| --- |\n| a | b |", None),
         (
             Nest,
             "- one\n- two‸\n  <!-- a\n  b -->",
