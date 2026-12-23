@@ -362,7 +362,12 @@ fn preview(root: &SplatRoot, event: &Event) -> Option<AnyElement> {
             }
             None => line.to_owned(),
         };
-        return Some(kit::markdown(key, text).row_words(false).into_any_element());
+        return Some(
+            kit::markdown(key, text)
+                .fields()
+                .full_width()
+                .into_any_element(),
+        );
     }
     Some(kit::text::one_line(Type::Body, colors().text, line.to_owned()).into_any_element())
 }
