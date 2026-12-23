@@ -16,7 +16,8 @@ pub(super) struct Before {
 
 /// Each event of the session as one line, with its result. A new day is no event of the evening.
 pub fn events_of(book: &Book, session: Uuid) -> Vec<String> {
-    let events = book.shape().of_session(Some(session)).iter();
+    let shape = book.shape();
+    let events = shape.of_session(Some(session)).iter();
     let events = events.map(|at| &book.events()[*at]);
     let line = |event: &timeline::Event| {
         let result = event
