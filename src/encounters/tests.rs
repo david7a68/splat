@@ -217,7 +217,15 @@ fn body(words: &str) -> impl FnOnce(&mut NoteBody) -> Option<()> {
 #[test]
 fn a_save_keeps_every_word_that_splat_does_not_own() {
     let mut desk = Desk::arena();
-    let by_hand = desk.text(ARENA).replace("splat_schema:", TAGGED) + "\nKept by hand.\n";
+    let by_hand = desk
+        .text(ARENA)
+        .replace("splat_schema:", TAGGED)
+        .replace("Guard]]", "The king's spy]]")
+        + "\nKept by hand.\n";
+    let guard = by_hand
+        .lines()
+        .find(|line| line.contains("The king's spy"))
+        .unwrap();
     desk.write(ARENA, &by_hand);
     let linked = desk.text(RIVALS);
     let at = linked.find("splat_encounter:").unwrap();
@@ -243,6 +251,10 @@ fn a_save_keeps_every_word_that_splat_does_not_own() {
     desk.saves();
     let saved = desk.text(ARENA);
     assert!(saved.contains(TAGGED) && saved.contains("Kept by hand."));
+    assert_eq!(
+        saved.lines().find(|line| line.contains("[[Guard")).unwrap(),
+        guard
+    );
     let form = (***desk.draft()).clone();
     desk.open(ARENA);
     assert_eq!((desk.draft().id, desk.draft().name.as_str()), (id, "Pit"));
