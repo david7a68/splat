@@ -3864,6 +3864,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   why.
 - Without a connection or a linked player, a party rest goes on the Timeline of the session in play at once,
   with Undo. A long rest gives everyone full HP at the start of the next fight. A short rest spends no Hit Dice.
+  A double click is one rest. A later press adds one more, and the result counts them:
+  `Added 2 long rests to Session 8.` Each Undo takes the last one back. An event that changed or went no longer
+  counts, and a refused Undo says why in a line of its own.
 - A rest that goes to D&D Beyond asks first where the DM chose it: in the footer of the DM screen or of Party, and
   under the **Add** strip in the plan. Name the rest, count the sheets, name who is skipped and say that D&D
   Beyond cannot undo it. `Cancel` comes first. When what the rest would do changed under the question, ask again.
