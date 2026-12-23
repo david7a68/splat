@@ -564,7 +564,8 @@ impl TextCard {
                 _,
             ) => {
                 if old == words {
-                    return Ok(());
+                    return splat_campaign::file_batch::holds(&board.path, Some(&board.bytes))
+                        .map_err(|why| why.words(&board.path));
                 }
                 board.change(("Edited", "edit"), "text card", |doc| {
                     item(&mut doc.nodes, id).edit(|node| {

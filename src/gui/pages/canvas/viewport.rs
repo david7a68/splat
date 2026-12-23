@@ -48,8 +48,8 @@ enum Hand {
 
 /// Only direct navigation may move the view: a pan, zoom, an explicit jump
 /// or opening the selected card on the other page.
-/// Placing a new card needs a jump only if none of it is on screen. Selection,
-/// focus, editing and writes (including Undo) never ask to scroll.
+/// Finishing text returns to its card. Placing a note needs a jump only if
+/// none of it is on screen. Selection and Undo never ask to scroll.
 #[derive(Clone)]
 enum Reveal {
     Jump(String),
@@ -1874,12 +1874,37 @@ fn floating(
         let raised = raised.left(rect.left()).top(rect.top());
         raised.w(rect.size.width).occlude().p(S)
     };
-    if let Some((at, editor)) = super::text::editor(root, window, cx) {
-        let (rect, _) = layout.picker(view, Some(at));
+    if let Some((at, editor)) = super::text::editor(root, window, cx)
+        && let Mode::Text(v) = &root.pages.canvas.mode
+    {
+        let mut room = view;
+        room.size.height -= Density::Read.control() + XS;
+        let (rect, _) = layout.overlay(room, Some(at), v.size);
+        let done = kit::Button::secondary("canvas-text-done", "Done")
+            .density(Density::Read)
+            .on_click(kit::clicked(cx, super::cancel));
+        let left = rect.left().min(view.size.width - S - done.width(window));
+        let field = kit::menu::raised()
+            .absolute()
+            .occlude()
+            .left(rect.left())
+            .top(rect.top())
+            .w(rect.size.width)
+            .h(rect.size.height)
+            .border(theme::FOCUS_WIDTH)
+            .border_color(colors().accent)
+            .child(editor);
+        let actions = kit::button::flush_line([done])
+            .absolute()
+            .occlude()
+            .left(left)
+            .top(rect.bottom() + XS);
         return Some(
-            raised(rect)
-                .h(rect.size.height)
-                .child(editor)
+            div()
+                .absolute()
+                .inset_0()
+                .child(field)
+                .child(actions)
                 .into_any_element(),
         );
     }

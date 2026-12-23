@@ -192,9 +192,14 @@ fn canvas_layout() {
             shell.expect_unclipped("Text card editor");
             shell.insert_text("The ferry leaves at midnight.\nWho knows the signal?");
             shell.expect_unclipped("Done");
+            let editor = shell.expect_unclipped("Text card editor");
+            let around = whole_targets_where("Card ", area, |title| !editor.intersects(&title));
             shell.capture_step("world-canvas-text__write");
-            shell.press("ctrl-a backspace escape");
-            shell.click("Card Mara Venn");
+            shell.press("escape");
+            shell.expect_unclipped("Canvas item The ferry leaves at midnight.");
+            shell.capture_step("world-canvas-text__saved");
+            shell.press("ctrl-z");
+            pick_card(shell, "Mara Venn");
             shell.click("Find a card");
             shell.capture_step("world-canvas-30__find");
             let choice = shell.expect_unclipped("Iron Factors · Faction");
@@ -297,8 +302,12 @@ fn canvas_layout() {
             shell.choose_menu("More actions for The crossing", "Reload canvases");
             let switch = shell.expect_unclipped("Choose canvas");
             shell.capture_step("world-canvas-28__overflow");
-            (titles, beside, name.size.width, switch.size.width)
+            (titles, beside, name.size.width, switch.size.width, around)
         },
+    );
+    assert!(
+        views.minimum.4 < views.desktop.4 && views.desktop.4 < views.full_4k.4,
+        "more neighbours stay visible while writing: {views:?}"
     );
     let titles = [&views.minimum, &views.narrow, &views.desktop].map(|view| view.0);
     assert!(views.full_4k.2 <= px(240.), "canvas name spans the page");
@@ -641,6 +650,8 @@ fn obsidian_canvas_layout() {
             shell.expect_unclipped(Query::menu("Edit text"));
             shell.capture_step("world-canvas-text__menu");
             shell.click(Query::menu("Edit text"));
+            let edit = shell.expect_unclipped("Text card editor");
+            assert_eq!(edit.dilate(FOCUS_WIDTH).size, gpui::size(px(260.), px(90.)));
             shell.press("ctrl-end");
             shell.insert_text(&"\nMore".repeat(12));
             shell.press("escape");
@@ -654,14 +665,17 @@ fn obsidian_canvas_layout() {
             write(shell, BOARD, &original);
             shell.advance_clock(SECOND * 2);
             shell.settle();
-            shell.expect_unclipped("Discard draft");
+            shell.expect_unclipped(crate::design::RELOAD_DRAFT);
             shell.capture_step("world-canvas-text__compare");
-            shell.click("Discard draft");
+            shell.click(crate::design::RELOAD_DRAFT);
             shell.click("Undo discard text");
+            shell.press("ctrl-shift-z");
+            shell.expect_no_target("Review text", "Redo discards only this draft");
+            shell.press("ctrl-z");
             shell.click("Review text");
             shell.click("Copy my draft");
             shell.expect_clipboard("Midday", "Undo of discard restores the edited card");
-            shell.click("Discard draft");
+            shell.click(crate::design::RELOAD_DRAFT);
             shell.click("Fit");
             shell.capture_step("world-canvas-obsidian__fit");
             if shell.size() == gpui::size(px(960.), px(640.)) {
@@ -1523,14 +1537,69 @@ fn a_double_click_places_a_card() {
     assert_eq!(read(&mut shell, BOARD), original, "one visit is one Undo");
     shell.press("ctrl-shift-z");
     assert_eq!(read(&mut shell, BOARD), complete);
-    shell.click("Canvas item What if the captain lied?");
+    let area = shell.expect_unclipped("Canvas area");
+    shell.click_at_count(area.bottom_right() - point(px(20.), px(38.)), 2);
+    shell.insert_text("On the edge");
+    shell.click("Done");
+    shell.expect_unclipped("Canvas item On the edge");
+    let placed = board(&mut shell);
+    let card = placed.cards().last().unwrap();
+    let id = &card.id;
     shell.press("right");
     let moved = read(&mut shell, BOARD);
     assert!(board(&mut shell).card(id).unwrap().x > card.x);
     shell.press("delete delete");
-    assert_eq!(board(&mut shell).cards().len(), 9);
+    let remaining = board(&mut shell);
+    assert_eq!(remaining.cards().len(), 10);
+    assert!(remaining.card(id).is_none());
     shell.press("ctrl-z");
     assert_eq!(read(&mut shell, BOARD), moved);
+    shell.press("t");
+    shell.insert_text("A second idea");
+    shell.advance_clock(SECOND * 2);
+    shell.settle();
+    shell.press("tab");
+    shell.expect_focus("Done");
+    shell.press("ctrl-z");
+    assert_eq!(
+        read(&mut shell, BOARD),
+        moved,
+        "Undo ends the text visit first"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(board(&mut shell).card(id).unwrap().x, card.x);
+}
+
+#[test]
+fn text_visits_finish_before_the_next_action() {
+    for (width, height) in [(960., 640.), (1200., 800.), (1920., 1080.)] {
+        let mut shell = Shell::sized("session-text-at-once", Seed::Campaign, width, height);
+        new_session_on_page(&mut shell, "A tide");
+        shell.choose_menu("Left panel view", "Canvas");
+        shell.type_in("New canvas", "Low water");
+        shell.press("enter t");
+        shell.insert_text("A ferry at dusk");
+        shell.capture_step("session-canvas-text__write");
+        shell.click("Add note");
+        let picker = shell.expect_unclipped("New card position");
+        let first = shell.expect_unclipped("Canvas item A ferry at dusk");
+        assert!(!first.intersects(&picker), "the note needs a new place");
+        shell.press("escape");
+        shell.capture_step("session-canvas-text__saved");
+        shell.click("Canvas item A ferry at dusk");
+        shell.press("t");
+        shell.insert_text("Another ferry");
+        shell.update_and_notify(crate::gui::SplatRoot::checkpoint_for_close);
+        let card = board(&mut shell);
+        assert_eq!(card.cards().len(), 2);
+        assert!(shell.read(|root| {
+            root.pages
+                .canvas
+                .text_drafts(root.app.campaigns.active_id().unwrap())
+                .next()
+                .is_none()
+        }));
+    }
 }
 
 #[test]
@@ -1544,9 +1613,18 @@ fn pasted_text_survives_sync_and_restart() {
     shell.expect_unclipped("Text card editor");
     shell.press("ctrl-end");
     shell.insert_text(" at dawn");
+    shell.update(|_, _, cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+            "Check the selected words".into(),
+        ))
+    });
     shell.press("ctrl-z");
     shell.expect_target("Text card editor", "Undo belongs to the field");
-    shell.press("ctrl-shift-z escape");
+    shell.press("ctrl-a ctrl-c");
+    shell.expect_clipboard("The harbour", "Undo changes the field");
+    shell.press("ctrl-shift-z ctrl-a ctrl-c");
+    shell.expect_clipboard("The harbour at dawn", "Redo changes the field");
+    shell.press("escape");
     let after = read(&mut shell, BOARD);
     assert!(after.contains("The harbour at dawn"));
     let card = "Canvas item The harbour at dawn";
@@ -1558,7 +1636,7 @@ fn pasted_text_survives_sync_and_restart() {
     write(&mut shell, BOARD, &outside);
     shell.advance_clock(SECOND * 2);
     shell.settle();
-    shell.expect_unclipped("Use draft");
+    shell.expect_unclipped(crate::design::OVERWRITE_DRAFT);
     shell.click("Copy my draft");
     shell.expect_clipboard("Sunset", "the local words stay");
     assert_eq!(read(&mut shell, BOARD), outside);
@@ -1567,13 +1645,16 @@ fn pasted_text_survives_sync_and_restart() {
     let mut shell = shell.restart("canvas-text-sync", crate::gui::harness::Exit::Crash);
     shell.open_draft("Text card · Low water · Sunset");
     assert_eq!(read(&mut shell, BOARD), outside);
+    let same = outside.replace("High tide", "Sunset");
+    write(&mut shell, BOARD, &same);
+    shell.focus_window_again();
     write(&mut shell, BOARD, &after);
-    shell.click("Use draft");
-    shell.expect_unclipped("Use draft");
+    shell.click(crate::design::OVERWRITE_DRAFT);
+    shell.expect_unclipped(crate::design::OVERWRITE_DRAFT);
     assert_eq!(read(&mut shell, BOARD), after, "the file changed again");
     write(&mut shell, BOARD, &outside);
     shell.focus_window_again();
-    shell.click("Use draft");
+    shell.click(crate::design::OVERWRITE_DRAFT);
     let json = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
     assert_eq!(
         json(&read(&mut shell, BOARD)),
@@ -1586,6 +1667,62 @@ fn pasted_text_survives_sync_and_restart() {
     shell.insert_text("At dusk with [[Mara Venn]]");
     assert_eq!(shell.update(|root, _, _| rename_mara(root)), None);
     assert!(read(&mut shell, BOARD).contains("At dusk with [[Mara Vane]]"));
+    let mut shell = world("canvas-recovered", 1200., 800.);
+    let before = read(&mut shell, BOARD);
+    shell.click("Card Mara Venn");
+    shell.press("t");
+    shell.insert_text("From the river");
+    write(&mut shell, BOARD, &format!("{before}\n"));
+    shell.focus_window_again();
+    shell.click("Keep draft");
+    pick_card(&mut shell, "Mara Venn");
+    assert_eq!(selected(&mut shell).as_deref(), Some("mara"));
+    shell.click("Review text");
+    shell.click(crate::design::OVERWRITE_DRAFT);
+    let card = board(&mut shell);
+    let saved = card.cards().last().unwrap();
+    assert_eq!(selected(&mut shell).as_ref(), Some(&saved.id));
+    shell.press("enter ctrl-a");
+    shell.insert_text("The other bank");
+    let original = read(&mut shell, BOARD);
+    write(&mut shell, BOARD, &format!("{original}\n"));
+    shell.focus_window_again();
+    shell.click(crate::design::RELOAD_DRAFT);
+    shell.click("Canvas item From the river");
+    shell.press("enter");
+    shell.click("Undo discard text");
+    shell.expect_contains("already open");
+    shell.click("Text card editor");
+    shell.press("ctrl-a");
+    shell.insert_text("At the bridge");
+    shell.update_and_notify(crate::gui::SplatRoot::checkpoint);
+    shell.update_app(|app| app.recovery.finish_writes(true));
+    let mut shell = shell.restart("canvas-recovered", crate::gui::harness::Exit::Crash);
+    shell.open_draft("Text card · Low water · At the bridge");
+    shell.click("Copy my draft");
+    shell.expect_clipboard("At the bridge", "the new words survive a restart");
+    shell.click("Keep draft");
+    let mut outside = board(&mut shell);
+    outside.rename("Away").unwrap();
+    shell.choose_menu("More actions for Low water", "Reload canvases");
+    pick_card(&mut shell, "From the river");
+    shell.press("enter ctrl-a");
+    shell.insert_text("At the ford");
+    write(&mut shell, "Canvases/Away.canvas", &original);
+    shell.focus_window_again();
+    shell.click("Keep draft");
+    shell.choose_menu("More actions for Away", "Rename canvas…");
+    shell.replace_in("Canvas name", "Low water");
+    shell.press("enter");
+    shell.update_and_notify(crate::gui::SplatRoot::checkpoint);
+    shell.update_app(|app| app.recovery.finish_writes(true));
+    let mut shell = shell.restart("canvas-recovered", crate::gui::harness::Exit::Crash);
+    for words in ["At the ford", "At the bridge"] {
+        shell.open_draft(&format!("Text card · Low water · {words}"));
+        shell.click("Copy my draft");
+        shell.expect_clipboard(words, "both versions survive a board rename");
+        shell.click("Keep draft");
+    }
 }
 
 #[test]

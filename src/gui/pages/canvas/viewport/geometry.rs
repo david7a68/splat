@@ -304,8 +304,17 @@ impl Layout {
     }
 
     pub fn picker(&self, view: Rect, position: Option<(i32, i32)>) -> (Rect, bool) {
+        self.overlay(view, position, (CARD_WIDTH, CARD_HEIGHT))
+    }
+
+    pub fn overlay(
+        &self,
+        view: Rect,
+        position: Option<(i32, i32)>,
+        (width, height): (i32, i32),
+    ) -> (Rect, bool) {
         let room = view.inset(S);
-        let card = size(px(CARD_WIDTH as f32), px(CARD_HEIGHT as f32));
+        let card = size(px(width as f32), px(height as f32));
         let size = card.min(&room.size).max(&Size::default());
         let last = room.bottom_right() - size.into();
         let place =

@@ -542,10 +542,12 @@ impl State {
     }
 
     fn resume(&mut self) {
+        let text = matches!(self.mode, Mode::Text(_));
         self.reset();
         if let Some(tab) = self.tab_mut() {
             let card = tab.selected().and_then(|id| tab.board.card(id));
             match card {
+                Some(card) if text => tab.view.return_to(&card.id),
                 Some(card) if tab.view.title_visible(card) => tab.view.resume(&card.id),
                 _ => match tab.arrow().map(str::to_owned) {
                     Some(id) => tab.view.focus_arrow(id),
@@ -1045,6 +1047,7 @@ fn edit_card(root: &mut SplatRoot, id: &str, at: Option<usize>) {
 pub(super) fn add_note(root: &mut SplatRoot) {
     visit(root);
     let state = &mut root.pages.canvas;
+    state.finish_text();
     if state.adding() {
         state.search().refocus();
     } else if let Some(tab) = state.tab_mut() {
