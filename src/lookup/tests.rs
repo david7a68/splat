@@ -1179,6 +1179,17 @@ fn back_and_forward_return_to_what_was_on_screen() {
         ),
         ("Qorvax Landing", "qorvax landing", Some(0))
     );
+    // Each step has the words that stood beside it, also when a link opened its entry.
+    lookup.set_query("bay");
+    lookup.open_position(qorvax);
+    lookup.set_query("veldrin");
+    for (entry, row) in [("Qorvax", None), ("Bay", Some(0))] {
+        lookup.go(Step::Back);
+        lookup.refresh_matches();
+        let seen = (place(&lookup), lookup.query(), lookup.here.highlight);
+        assert_eq!(seen, (entry.to_owned(), "bay", row));
+    }
+    lookup.set_query("qorvax landing");
     // An empty field ends the search, so the next one is a step of its own.
     lookup.set_query("");
     lookup.set_query("veldrin");

@@ -44,12 +44,21 @@ pub enum Showing {
 /// What the panel shows beside its search. Back returns all of it.
 #[derive(Clone, Default)]
 pub struct Seen {
-    /// The search that opened the entry, empty for a link.
-    query: String,
+    /// The words in the search beside the entry.
+    words: String,
+    /// The words found the entry. A link did not use them.
+    found: bool,
     results_open: bool,
     pub show_all: bool,
     pub passage: u64,
     target: Option<Passage>,
+}
+
+impl Seen {
+    fn forget_words(&mut self) {
+        self.words.clear();
+        self.found = false;
+    }
 }
 
 struct Visit {
@@ -602,6 +611,7 @@ impl Lookup {
         here.seen = Seen {
             results_open: here.seen.results_open,
             show_all: here.seen.show_all,
+            words: here.query.clone(),
             ..Seen::default()
         };
         here.highlight = None;
@@ -690,10 +700,7 @@ impl Lookup {
             let campaign = self.index_campaign();
             self.visits.restore(campaign, id, visit.seen.passage);
         }
-        // A link opened this one, so no words lead to it. The DM's own stay.
-        if !visit.seen.query.is_empty() {
-            self.replace_query(&visit.seen.query);
-        }
+        self.replace_query(&visit.seen.words);
         self.here.seen = visit.seen;
         self.check_target();
     }
@@ -731,7 +738,7 @@ impl Lookup {
         if last == Some(recent) && self.showing() == Showing::Nothing {
             self.go(Step::Back);
             self.replace_query("");
-            self.here.seen.query.clear();
+            self.here.seen.forget_words();
         } else if let Some(to) = self.find(recent) {
             self.show_now(to, false);
         }
@@ -776,7 +783,7 @@ impl Lookup {
             _ => return,
         };
         if found.is_none() {
-            self.here.seen.query.clear();
+            self.here.seen.found = false;
         }
         self.here.seen.target = found;
     }
@@ -928,6 +935,7 @@ impl Lookup {
         let name = self.open_item().map(|item| item.entry.name.clone());
         if let Some(name) = name {
             self.replace_query(&name);
+            self.here.seen.words = name;
         }
     }
 
@@ -1018,14 +1026,20 @@ impl Lookup {
     }
 
     pub fn set_query(&mut self, words: &str) {
-        let same = self.here.query == words;
-        if self.on_trackers() && !words.is_empty() {
+        // A space or a capital letter asks nothing new.
+        let same = self.here.query.trim().to_lowercase() == words.trim().to_lowercase();
+        if self.on_trackers() {
+            if words.is_empty() {
+                return;
+            }
             self.view = View::Lookup;
             if same {
                 self.open_results();
             }
         }
-        if !same && !self.on_trackers() {
+        if same {
+            words.clone_into(&mut self.here.query);
+        } else {
             self.ask(words);
         }
     }
@@ -1036,7 +1050,7 @@ impl Lookup {
         self.here.waiting_for = None;
         if words.trim().is_empty() {
             self.here.typed = false;
-            self.here.seen.query.clear();
+            self.here.seen.forget_words();
             self.here.highlight = None;
         } else {
             self.here.waiting_for = Some(WaitingFor::Search { accept: false });
@@ -1097,7 +1111,8 @@ impl Lookup {
     fn keep_matches(&mut self, found: Matches) {
         let row = |hit: Hit| found.hits.iter().position(|other| *other == hit);
         let highlight = match self.here.open {
-            _ if self.here.seen.query != self.here.query => None,
+            _ if !self.here.seen.found => None,
+            _ if self.here.seen.words.trim().to_lowercase() != found.query => None,
             Showing::Written(at) => row(Hit::Written(at)),
             Showing::Entry(at) => {
                 let heading = self.target_heading();
@@ -1166,7 +1181,7 @@ impl Lookup {
             self.jump_to(target);
         }
         self.here.highlight = Some(row);
-        self.here.seen.query = self.here.query.clone();
+        self.here.seen.found = true;
         true
     }
 

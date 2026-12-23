@@ -1402,20 +1402,22 @@ never counted as one. Its mark is the error icon for a manifest that cannot be r
 for a deleted manifest or another problem. A choice of section closes an About with no draft. With a draft
 open, the row says `Save or discard the open draft to read the package details.`
 
-**Search and filters.** `Search name or text…` searches the chosen section, and another section keeps the
-words. New words close an About and open their best match, also when only close names match. The open entry is
-the active row: Enter goes to it, and Down goes on from it. A draft keeps the reader, and the best match is
-then the active row (`Library::leading_row`). An entry that the DM opened stays while the DM changes the
-section or the filters and the list holds it. A change outside Splat never moves the reader to a better match.
-The heading is `Results` with a search, `Matches` with filters alone. When only close names match, say so
-(`matching::CLOSE_NAMES`). Creatures, spells, items and All kinds each keep their own filter. A search starts
-with the filter of the list and keeps its own changes. The menu's counts are for all the entries of the
-selected sources; `LibraryIndex::choices` works them out once for each change.
+**Search and filters.** `Search name or text…` searches the chosen section, and another section keeps the words.
+New words close an About and open their best match, also when only close names match. Here and in Lookup, a
+space at an end or a capital letter makes no new words. The open entry is the active row: Enter goes to it, and
+Down goes on from it. A draft keeps the reader, and the best match is then the active row
+(`Library::leading_row`). An entry that the DM opened stays while the DM changes the section or the filters and
+the list holds it. A change outside Splat never moves the reader to a better match. The heading is `Results`
+with a search, `Matches` with filters alone. When only close names match, say so (`matching::CLOSE_NAMES`).
+Creatures, spells, items and All kinds each keep their own filter. A search starts with the filter of the list
+and keeps its own changes. The menu's counts are for all the entries of the selected sources;
+`LibraryIndex::choices` works them out once for each change.
 
-A search in one kind counts the matches of the other kinds beside the heading (`<N> more in other kinds`).
-With no match here, say `No matches in <kind>.` with `<N> matches in other kinds` below it. When no kind of
-these sources has one, count the other sources in the same way (`Found::hidden`). One press shows them and
-keeps the words and the filters. The sources change only when they hide the matches.
+A search in one kind counts the matches of the other kinds beside the heading (`<N> more in other kinds`). With
+no match here, say `No matches in <kind>.` with `<N> matches in other kinds` below it. When no kind of these
+sources has one, count the other sources in the same way (`Found::hidden`). The count comes from the lists and
+the index, and ranks no hidden entry that has the words together. One press shows them and keeps the words and
+the filters. The sources change only when they hide the matches.
 
 A scope with no entry gives one primary `New entry…`. Enter in Search opens the row, and Ctrl+F then opens
 Find in that entry.
@@ -1536,14 +1538,14 @@ takes the keyboard (`pages::lookup::keeps_lost_focus`): the results after `Show 
 link, the name after `Generate NPC`, else the search. So no key runs a command of the page behind. Escape in
 Lookup closes Lookup first, also beside an open Library form.
 
-**The reader.** Back and Forward put back the search, its result and the place in the text. Their hints name
-the keys only while Lookup has the keyboard. A link that matches several notes asks, and Back, Cancel or
-Escape return to its source. On Session, `Keep Lookup open` keeps the panel while the DM changes sections.
-The title line has `Open in World`, `Open in Library`, `Open this session` or `Open on the timeline`; the
-button takes its own line at the text edge when the title line has no room. The jump keeps the heading or
-the found passage. While a Library draft blocks it, say why above the entry. A session note or an event
-lists up to three lines under `Found here`, and a press goes to that line. World notes that cannot be read
-are one line with `Show`.
+**The reader.** Back and Forward put back the words that stood beside the entry, its row when those words found
+it, and the place in the text. Their hints name the keys only while Lookup has the keyboard. A link that matches
+several notes asks, and Back, Cancel or Escape return to its source. On Session, `Keep Lookup open` keeps the
+panel while the DM changes sections. The title line has `Open in World`, `Open in Library`, `Open this session`
+or `Open on the timeline`; the button takes its own line at the text edge when the title line has no room. The
+jump keeps the heading or the found passage. While a Library draft blocks it, say why above the entry. A session
+note or an event lists up to three lines under `Found here`, and a press goes to that line. World notes that
+cannot be read are one line with `Show`.
 
 **New notes.** With a campaign open and no note of the exact name, offer `New NPC`, `New location` and a
 menu of every type, with `Plain note`, under the name. When other notes match, fold these under `Create a
@@ -3215,7 +3217,7 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - Ctrl+K and the rail's `Lookup` select its tab and focus the search with its words selected. Ctrl+T switches to
   Trackers and back. When the grid has no Lookup tile, they open the side panel.
 - A link in another tile opens here and brings the tab into view. Back goes through later passages and then to
-  the source tab.
+  the source tab. When both tabs share a tile, the linked entry has the keyboard, so Ctrl+F finds in it.
 - The tile has no Close. A short tile shows one result above its reader, and `Show all` expands the list.
 
 ### Placing a reference

@@ -188,6 +188,105 @@ fn a_search_by_keys_and_the_way_back() {
     assert!(!shell.lookup_open());
 }
 
+/// Each way to an entry, and what the DM then sees: the words in the search, the open entry, its
+/// row in the results and where the keyboard is.
+#[test]
+fn each_way_to_an_entry_shows_the_words_that_go_with_it() {
+    let mut shell = Shell::new("ways-to-an-entry", Seed::Campaign);
+    shell.expect_index();
+    let guard = shell.read_app(|app| {
+        let index = app.lookup.index().unwrap();
+        let at = index.creatures_matching("Guard", 1)[0];
+        index.items[at].entry.id
+    });
+    let creature = format!("  creature: {{id: {guard}}}\n");
+    shell.world_entry("NPCs/Rook Ambry.md", "npc", &creature);
+    let rule = crate::library::note_text("Storm Notes", "rule", None);
+    let file = shell.campaign().path.join("Storm Notes.md");
+    std::fs::write(file, rule + "\nSee [[Acid Arrow]].\n").unwrap();
+    shell.reload_index(None);
+    follow_ways(
+        &mut shell,
+        "\
+press ctrl-k                | [] -, no row, search
+type Rook Ambry             | [Rook Ambry] Rook Ambry, row 0, search
+press enter                 | [Rook Ambry] Rook Ambry, row 0, entry
+click Guard                 | [Rook Ambry] Guard, no row, entry
+press ctrl-k                | [Rook Ambry] Guard, no row, search
+type wolf                   | [wolf] Wolf, row 0, search
+press enter                 | [wolf] Wolf, row 0, entry
+press alt-left              | [Rook Ambry] Guard, no row, entry
+press alt-left              | [Rook Ambry] Rook Ambry, row 0, entry
+press alt-right             | [Rook Ambry] Guard, no row, entry
+press alt-right             | [wolf] Wolf, row 0, entry
+press ctrl-k                | [wolf] Wolf, row 0, search
+click id:lookup-result-1    | [wolf] Cinder Wolf, row 1, entry
+press ctrl-k end space      | [wolf ] Cinder Wolf, row 1, search",
+    );
+    shell.press("escape");
+    shell.click("Library");
+    // The list shows an entry that the results do not hold among its own kind, with no words.
+    follow_ways(
+        &mut shell,
+        "\
+click id:library-search      | [] -, no row, search
+type dragon                  | [dragon] Dragon Orb, row 0, search
+press down enter             | [dragon] Dragon Scale Mail, row 1, entry
+press end space              | [dragon ] Dragon Scale Mail, row 1, search
+press enter                  | [dragon ] Dragon Scale Mail, row 1, entry
+type storm notes             | [storm notes] Storm Notes, row 0, search
+row Storm Notes ·            | [storm notes] Storm Notes, row 0, search
+click Items                  | [storm notes] -, no row, search
+click id:library-show-hidden | [storm notes] Storm Notes, row 0, search
+link Acid Arrow              | [] Acid Arrow, row 0, entry
+press alt-left               | [storm notes] Storm Notes, row 0, entry
+press alt-right              | [] Acid Arrow, row 0, entry",
+    );
+}
+
+/// Take each step of a table, and compare what the DM sees after it.
+fn follow_ways(shell: &mut Shell, table: &str) {
+    let mut seen = Vec::new();
+    for line in table.lines() {
+        let way = line.split('|').next().unwrap();
+        let (step, on) = way.trim_end().split_once(' ').unwrap();
+        match step {
+            "type" => shell.type_text(on),
+            "press" => shell.press(on),
+            "row" => shell.click_starting(on),
+            "link" => shell.click(Query::link(on)),
+            _ => shell.click(on),
+        }
+        let page = shell.page();
+        let open = shell.lookup_entry_name();
+        let (words, open, row) = shell.read_app(|app| match page {
+            Page::Library => {
+                let library = &app.library;
+                let open = library.open_name().map(str::to_owned);
+                (library.view.search.clone(), open, library.selected_row())
+            }
+            _ => (
+                app.lookup.query().to_owned(),
+                open,
+                app.lookup.here.highlight,
+            ),
+        });
+        let open = open.unwrap_or_else(|| "-".to_owned());
+        let row = row.map_or("no row".to_owned(), |row| format!("row {row}"));
+        // Ctrl+F finds in the entry when the entry has the keyboard, else it goes to the search.
+        shell.press("ctrl-f");
+        let keyboard = match shell.has_target("Find") {
+            true => {
+                shell.press("escape");
+                "entry"
+            }
+            false => "search",
+        };
+        seen.push(format!("{way}| [{words}] {open}, {row}, {keyboard}"));
+    }
+    assert_eq!(seen, table.lines().collect::<Vec<_>>());
+}
+
 /// A wide search makes only the rows in view. A row keeps to its own note or event when the
 /// notes are read again.
 #[test]

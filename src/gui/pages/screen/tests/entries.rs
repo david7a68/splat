@@ -337,6 +337,9 @@ fn links_in_a_pin_open_in_lookup_and_ctrl_pins_them() {
         !results,
         "the linked entry, not the results of the old words"
     );
+    shell.press("ctrl-f");
+    shell.expect_unclipped("Find");
+    shell.press("escape");
     shell.click("id:lookup-tile-back");
     shell.expect_tab("Setting", "Back returns to the source tab");
 

@@ -141,19 +141,23 @@ pub(crate) fn keeps_lost_focus(
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<FocusHandle> {
-    let lookup = &mut root.app.lookup;
     if kit::menu::any_open(window, cx)
         || !std::mem::take(&mut root.pages.lookup.had_keyboard)
-        || !lookup.drawn()
+        || !root.app.lookup.drawn()
     {
         return None;
     }
-    if lookup.on_trackers() {
-        root.pages.trackers.resume.set(true);
-    } else {
-        lookup.focus_search = SearchFocus::Reader;
-    }
     cx.notify();
+    if root.app.lookup.on_trackers() {
+        root.pages.trackers.resume.set(true);
+        return root.pages.lookup.panel_focus.clone();
+    }
+    shown_focus(root)
+}
+
+/// The keyboard for what Lookup shows, which takes it when it draws.
+pub(crate) fn shown_focus(root: &mut SplatRoot) -> Option<FocusHandle> {
+    root.app.lookup.focus_search = SearchFocus::Reader;
     root.pages.lookup.panel_focus.clone()
 }
 

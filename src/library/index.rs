@@ -34,6 +34,13 @@ fn texts(note: &Note, facets: Option<&Facets>, add: &mut dyn FnMut(&str)) {
     }
 }
 
+/// The kinds whose name holds the words. All their notes match.
+fn kinds_named(words: &str) -> impl Iterator<Item = Section> {
+    let kinds = Section::GROUPS.iter().flat_map(|(_, kinds)| *kinds);
+    let kinds = kinds.copied().filter(|kind| *kind != Section::All);
+    kinds.filter(move |kind| kind.label().to_lowercase().contains(words))
+}
+
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PackageCount {
     pub chosen: usize,
@@ -140,7 +147,7 @@ impl Found {
 
 type BodyHits = HashMap<usize, Rank>;
 
-/// A match: its rank, its origin, its row in the scope and its note.
+/// A match: its rank, its origin, its row in the list and its note.
 type Match = (Rank, Origin, u32, u32);
 
 /// The search of the note bodies, off the frame when there are many.
@@ -396,7 +403,7 @@ impl LibraryIndex {
     fn find_with_text(
         &self,
         loaded: &Loaded,
-        (scope, section): Place,
+        place @ (scope, section): Place,
         query: &str,
         filter: &Filter,
         bodies: BodyHits,
@@ -408,17 +415,19 @@ impl LibraryIndex {
             let len = list.len();
             return self.found(list, Vec::new(), len);
         }
-        let (mut found, texts) = self.matches(loaded, scope, &parsed, filter, bodies.clone());
-        let total = found.len();
-        if section != Section::All {
-            found.retain(|&(.., at)| self.sections[at as usize] == section);
-        }
-        let hidden = if searching && total == 0 && scope != Scope::All {
-            let all = self.matches(loaded, Scope::All, &parsed, filter, bodies);
-            (HiddenBy::Sources, all.0.len())
-        } else {
-            (HiddenBy::Kind, total - found.len())
-        };
+        let (mut found, texts) = self.matches(loaded, place, &parsed, filter, bodies.clone());
+        let hidden = searching.then(|| {
+            let count = |place| self.count_others(loaded, place, &parsed, filter, &bodies);
+            let kinds = match section {
+                Section::All => 0,
+                own => count((scope, Some(own))),
+            };
+            if found.is_empty() && kinds == 0 && scope != Scope::All {
+                (HiddenBy::Sources, count((Scope::All, None)))
+            } else {
+                (HiddenBy::Kind, kinds)
+            }
+        });
         if parsed.words.is_empty() {
             found.sort_unstable_by_key(|&(_, _, row, _)| row);
         } else {
@@ -430,47 +439,105 @@ impl LibraryIndex {
         let typo_from = typo_from.unwrap_or(notes.len());
         Found {
             excerpts: texts.into_keys().map(|at| (at, OnceLock::new())).collect(),
-            hidden: Some(hidden).filter(|(_, count)| searching && *count > 0),
+            hidden: hidden.filter(|(_, count)| *count > 0),
             ..self.found(notes, terms, typo_from)
         }
     }
 
-    /// The matches in a scope, in no order, and the ones that only the text of the note holds.
+    fn row_in(&self, list: &[u32], at: usize) -> Option<usize> {
+        let row = |&at: &u32| self.rows[at as usize];
+        list.binary_search_by_key(&self.rows[at], row).ok()
+    }
+
+    fn accepts(&self, at: usize, parsed: &Query, filter: &Filter) -> bool {
+        let facets = self.facets[at].as_ref();
+        let kept = filter.is_empty() || facets.is_some_and(|facets| filter.matches(facets));
+        kept && parsed.accepts_facts(facets)
+    }
+
+    /// The lists of the facts that the filter and the words ask for.
+    fn fact_lists(&self, parsed: &Query, filter: &Filter) -> impl Iterator<Item = Postings<'_>> {
+        let chosen = (!filter.is_empty()).then(|| self.facts.filter_candidates(filter));
+        let named = self.facts.term_candidates(parsed);
+        chosen.flatten().into_iter().chain(named)
+    }
+
+    /// How many notes match outside a kind. The lists and the indexes answer: a note is read only
+    /// when it has the words apart from each other, or a word that is close to one of them.
+    fn count_others(
+        &self,
+        loaded: &Loaded,
+        (scope, own): (Scope, Option<Section>),
+        parsed: &Query,
+        filter: &Filter,
+        bodies: &BodyHits,
+    ) -> usize {
+        let words = parsed.words.as_str();
+        let kinds: Vec<_> = kinds_named(words).collect();
+        let list = self.place((scope, Section::All));
+        let counts = |&number: &u32, named: bool| {
+            let at = number as usize;
+            let kind = self.sections[at];
+            Some(kind) != own
+                && kinds.contains(&kind) == named
+                && self.row_in(&list, at).is_some()
+                && self.accepts(at, parsed, filter)
+        };
+        let facts = self.fact_lists(parsed, filter);
+        let of_kinds = match facts.min_by_key(Postings::bound) {
+            Some(facts) => facts.read().iter().filter(|at| counts(at, true)).count(),
+            None => {
+                let others = kinds.iter().filter(|kind| Some(**kind) != own);
+                others.map(|&kind| self.count(scope, kind)).sum()
+            }
+        };
+        if words.is_empty() {
+            return of_kinds;
+        }
+        let together = self.words.containing([words], usize::MAX);
+        let mut sure = together.unwrap_or_default();
+        sure.extend(bodies.keys().map(|&at| number(at)));
+        sure.sort_unstable();
+        sure.dedup();
+        let typed = Typed::new(words);
+        let near = self.words.matching(&typed, true, usize::MAX);
+        let mut near = near.unwrap_or_default();
+        near.retain(|at| {
+            let facets = self.facets[*at as usize].as_ref();
+            let rank = || loaded.notes[*at as usize].search_rank(parsed, &typed, facets);
+            sure.binary_search(at).is_err() && counts(at, false) && rank().is_some()
+        });
+        of_kinds + sure.iter().filter(|at| counts(at, false)).count() + near.len()
+    }
+
+    /// The matches in a list, in no order, and the ones that only the text of the note holds.
     fn matches(
         &self,
         loaded: &Loaded,
-        scope: Scope,
+        place: Place,
         parsed: &Query,
         filter: &Filter,
         mut bodies: BodyHits,
     ) -> (Vec<Match>, BodyHits) {
         let typed = Typed::new(&parsed.words);
-        let list = self.place((scope, Section::All));
+        let list = self.place(place);
         let mut sources = vec![Postings::one(&list)];
-        sources.extend(
-            (!filter.is_empty())
-                .then(|| self.facts.filter_candidates(filter))
-                .flatten(),
-        );
-        sources.extend(self.facts.term_candidates(parsed));
+        sources.extend(self.fact_lists(parsed, filter));
         let smallest = Postings::narrowest(sources.into_iter().map(Some), |limit| {
             let mut found = self.words.matching(&typed, true, limit)?;
-            for &section in Section::GROUPS.iter().flat_map(|(_, sections)| *sections) {
-                if section.label().to_lowercase().contains(&parsed.words) {
-                    found.extend_from_slice(&self.place((Scope::All, section)));
+            for kind in kinds_named(&parsed.words) {
+                if [Section::All, kind].contains(&place.1) {
+                    found.extend_from_slice(&self.place((place.0, kind)));
                 }
             }
             found.sort_unstable();
             found.dedup();
             (found.len() < limit).then_some(found)
         })
-        .expect("the scope is a source");
+        .expect("the list is a source");
         let row = |at: usize| {
-            let facets = self.facets[at].as_ref();
-            let kept = filter.is_empty() || facets.is_some_and(|f| filter.matches(f));
-            let row_of = |&at: &u32| self.rows[at as usize];
-            let row = kept.then(|| list.binary_search_by_key(&self.rows[at], row_of));
-            row?.ok().map(number)
+            let row = self.row_in(&list, at)?;
+            self.accepts(at, parsed, filter).then(|| number(row))
         };
         let mut found: Vec<_> = smallest
             .iter()
@@ -483,7 +550,7 @@ impl LibraryIndex {
             })
             .collect();
         bodies.retain(|&at, rank| {
-            let row = row(at).filter(|_| parsed.accepts_facts(self.facets[at].as_ref()));
+            let row = row(at);
             found.extend(row.map(|row| (*rank, self.origins[at], row, number(at))));
             row.is_some()
         });

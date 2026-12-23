@@ -18,6 +18,11 @@ pub struct View {
 }
 
 impl View {
+    /// The words that the search asks for. A space or a capital letter asks nothing new.
+    fn words(&self) -> String {
+        self.search.trim().to_lowercase()
+    }
+
     pub fn searching(&self) -> bool {
         !self.search.trim().is_empty()
     }
@@ -106,8 +111,7 @@ impl Library {
     }
 
     pub fn query(&self) -> Query {
-        let filter = self.view.filter();
-        let words = self.view.search.trim().to_lowercase();
+        let (words, filter) = (self.view.words(), self.view.filter());
         (self.view.place(), format!("{words}\n{filter:?}"))
     }
 
@@ -134,8 +138,7 @@ impl Library {
             if old.is_none_or(|(old, _)| old.0.0 != query.0.0) && self.reveal.is_none() {
                 self.reveal = Some(Reveal::Row);
             }
-            let words = self.view.search.trim().to_lowercase();
-            let filter = self.view.filter();
+            let (words, filter) = (self.view.words(), self.view.filter());
             let ctx = self.ctx.as_ref();
             let found = self
                 .body_search
@@ -153,22 +156,20 @@ impl Library {
         let narrowed = self.view.section != Section::All
             || self.view.searching()
             || !self.view.filter().is_empty();
-        let first = self.found().filter(|_| narrowed);
-        let first = first.and_then(|found| found.note(0));
-        let best = std::mem::take(&mut self.best_opens);
-        if self.selected_row().is_some() && (!best || first == self.open) {
-            return;
-        }
-        match first {
+        let row = self.leading_row().or(narrowed.then_some(0));
+        let note = row.and_then(|row| self.found()?.note(row));
+        self.best_opens = false;
+        match note {
+            Some(at) if self.open == Some(at) => {}
             Some(at) => self.show(at, OpenedBy::Preview),
             None => self.close_entry(),
         }
     }
 
-    /// The row that Enter opens and that Down goes on from: the open entry, or the best match while
-    /// the search has no answer or a draft holds the reader.
+    /// The row that the reader shows, that Enter opens and that Down goes on from: the best match
+    /// for new words or beside a draft, else the open entry.
     pub fn leading_row(&self) -> Option<usize> {
-        if self.best_opens || self.draft_holds() && self.view.searching() {
+        if self.view.searching() && (self.best_opens || self.draft_holds()) {
             Some(0)
         } else {
             self.selected_row()
@@ -278,11 +279,15 @@ impl Library {
     }
 
     pub fn set_search(&mut self, words: &str) {
-        self.ask();
-        if !self.view.searching() && !words.trim().is_empty() {
-            self.view.search_filter = self.view.filter();
-        }
+        let (asked, filter) = (self.view.words(), self.view.filter());
         words.clone_into(&mut self.view.search);
+        if self.view.words() == asked {
+            return;
+        }
+        if asked.is_empty() {
+            self.view.search_filter = filter;
+        }
+        self.ask();
         self.open_best();
     }
 

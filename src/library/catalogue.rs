@@ -287,9 +287,8 @@ impl Note {
 
     fn search_rank(&self, query: &Query, typed: &Typed, facets: Option<&Facets>) -> Option<Rank> {
         let words = query.words.as_str();
-        if !query.accepts_facts(facets) {
-            return None;
-        }
+        #[cfg(any(test, feature = "test-support"))]
+        splat::content::work::entry_work(splat::content::work::EntryWork::Rank);
         if words.is_empty() {
             return Some(Rank::typed(0));
         }

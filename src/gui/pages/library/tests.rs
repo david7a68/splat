@@ -7,6 +7,7 @@ use crate::Page;
 use crate::fixtures::Seed;
 use crate::gui::harness::{Exit, Query, Shell};
 use gpui::px;
+use splat::content::creature_filter::{Facet, Filter};
 
 fn set_mode(path: &std::path::Path, mode: u32) {
     use std::os::unix::fs::PermissionsExt;
@@ -883,6 +884,30 @@ fn library_scope() {
     let place = shell.read_app(|app| (app.library.view.scope, app.library.view.search.clone()));
     assert!(place == (crate::library::Scope::All, "fireball".to_owned()));
     shell.expect_library_entry("Fireball");
+    // The count is of the same sources and the same filter, and the press changes only the kind.
+    let off = package_folder(&mut shell).with_file_name("cinder-rites");
+    let module = crate::library::create_module(&off, "Cinder Rites", "cinder_rites").unwrap();
+    let spell = crate::library::note_text("Fireball Rite", "spell", None);
+    let spell = spell.replace("| Level | 1 |", "| Level | 3 |");
+    std::fs::write(off.join("Fireball Rite.md"), spell).unwrap();
+    shell.update_app(move |app| app.campaigns.register_module(module).unwrap());
+    loaded(&mut shell);
+    let mut third = Filter::default();
+    third.toggle(Facet::SpellLevel, "3");
+    let shown_as = |shell: &mut Shell| {
+        let rows = list_heading(shell).1;
+        let view = shell.read_app(|app| app.library.view.clone());
+        (rows, view.scope, view.filter(), view.search)
+    };
+    shell.update_and_notify(|root| root.app.library.set_filter(third));
+    let everywhere = shown_as(&mut shell).0;
+    scope(&mut shell, "Available here");
+    let here = shown_as(&mut shell);
+    assert_eq!((here.0, everywhere), (2, 3), "one is in the package");
+    shell.click("Items");
+    assert_eq!(shown_as(&mut shell).0, 0, "the filter holds in each kind");
+    shell.click(&format!("{} matches in other kinds", here.0));
+    assert_eq!(shown_as(&mut shell), here);
     scope(&mut shell, "All sources");
     search(&mut shell, crate::fixtures::RUN);
     open_row(&mut shell, &format!("{} · ", crate::fixtures::RUN));
@@ -1216,6 +1241,10 @@ fn library_keys() {
     let next = name(&mut shell, 1);
     shell.press("down enter");
     shell.expect_entry_after(&next, "Down goes on from the best match");
+    for keys in ["end space", "enter", "backspace"] {
+        shell.press(keys);
+        shell.expect_entry_after(&next, "a space asks nothing new");
+    }
     shell.type_text("s");
     assert_eq!(shell.library_search(), "as", "the field kept the keyboard");
     let best = name(&mut shell, 0);
