@@ -1759,8 +1759,7 @@ fn library_find() {
     };
     let first = count(&mut shell).expect("the count");
     assert!(first.starts_with("1 of "));
-    let marks = crate::gui::kit::markdown::FOUND.with(|marks| marks.take());
-    assert!(marks.iter().any(|(_, current)| *current));
+    shell.expect_unclipped("Current match");
     shell.press("enter");
     let second = count(&mut shell).expect("the count");
     assert!(second.starts_with("2 of "));
@@ -1800,8 +1799,7 @@ fn stat_formats() {
     );
     let modifier = format!("{} +2", crate::rolls::link_label(&dexterity));
     shell.expect_bounds(&modifier, "the ability table's modifier rolls");
-    let bite = shell.expect_bounds("Bite", "Bite is an action tile");
-    assert!(bite.size.width > px(crate::rolls::plain::TILE_WIDTH * 1.5));
+    shell.expect_bounds("Bite", "Bite rolls");
     assert!(shell.has_target("File and source"));
     shell.capture("stat-formats__01-schema-2-creature-library__1200x800");
     shell.click(&modifier);

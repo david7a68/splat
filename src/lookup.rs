@@ -387,7 +387,8 @@ impl Item {
             .and_then(|reading| line_in(&reading.summary))
             .or_else(|| matching::match_line(facts.as_deref()?.lines(), terms))
             .or_else(|| {
-                let body = crate::note_editor::comments::without_comments(&entry.body);
+                let body = splat::content::generated::searched_body(entry);
+                let body = crate::note_editor::comments::without_comments(&body);
                 let body = presentation::reading_body(Some(entry), &body);
                 let sections = presentation::entry_sections(Some(entry), &body, &entry.name);
                 let styled =
