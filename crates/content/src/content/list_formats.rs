@@ -1848,6 +1848,29 @@ pub struct PackageTask {
     label: std::ops::Range<usize>,
 }
 
+/// A draft from before unchecked tasks were recorded has an empty object here.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct RetainedTasks {
+    unchecked: Option<Vec<String>>,
+}
+
+impl RetainedTasks {
+    pub fn read(text: &str) -> Self {
+        let lines = package_tasks(text)
+            .into_iter()
+            .filter(|task| !task.enabled)
+            .flat_map(|task| task.lines)
+            .map(|line| text[line].to_owned());
+        Self {
+            unchecked: Some(lines.collect()),
+        }
+    }
+
+    pub fn changed(&self, text: &str) -> bool {
+        self.unchecked.is_some() && self.unchecked != Self::read(text).unchecked
+    }
+}
+
 /// Match a choice to one task, including the Only line left behind by Clear.
 pub struct PackageChoices(Vec<PackageTask>);
 
