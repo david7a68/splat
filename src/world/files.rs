@@ -248,7 +248,12 @@ impl Target {
                 }
                 let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
                 let uses = uses::of_file(&entry.body, folder, Some(entry));
-                if self.names(&uses) {
+                if self.names(&uses)
+                    || index.items[at]
+                        .session_links
+                        .as_deref()
+                        .is_some_and(|front| self.linked(path, front))
+                {
                     links.insert(path.to_owned());
                 } else if uses.contains(&UseTarget::Anything) || !entry.flags.is_empty() {
                     let why = format!("{path} may use this note. Check that file first.");
@@ -488,12 +493,13 @@ impl Files {
             return Err("The card no longer holds text.".into());
         };
         let title = entry_title(name);
+        let words = splat_content::normalise_line_endings(words);
         let details = if card.note_name() == Some(title) {
             words.split_once('\n').map_or("", |(_, rest)| rest)
         } else {
-            words
+            &words
         };
-        let text = plain_body(title, &splat_content::normalise_line_endings(details));
+        let text = plain_body(title, details);
         let note = batch::Change {
             path,
             before: None,

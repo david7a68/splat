@@ -1694,13 +1694,13 @@ fn a_text_card_and_its_world_note_change_together() {
     let menu = || Query::menu("Make a World note…");
     let file = "Notes/The ferry.md";
     let path = shell.campaign().path.join(file);
-    let words = "## The ferry\n  Two at dusk.  \n\n[[Old quay]]\n";
+    let words = "## The ferry\r  Two at dusk.  \n\n[[Old quay]]\n";
     let original = json!({"nodes":[{"id":"idea","type":"text","text":words,
         "x":0,"y":0,"width":276,"height":160,"plugin":{"slot":7}}],"edges":[]})
     .to_string();
     write(&mut shell, BOARD, &original);
     shell.focus_window_again();
-    let card = "Canvas item ## The ferry";
+    let card = &*shell.target_starting("Canvas item ## The ferry");
     shell.right_click(card);
     shell.click(menu());
     shell.press("ctrl-a ctrl-c");
@@ -1736,6 +1736,21 @@ fn a_text_card_and_its_world_note_change_together() {
     shell.expect_contains("Another.md links to this note");
     assert_eq!(read(&mut shell, file), note);
     write(&mut shell, other, "Unrelated");
+    let session = "Sessions/Arrival.md";
+    let properties = format!(
+        "---\nsession_id: {}\nplace: '[[The ferry]]'\n---\n",
+        stable_id(session)
+    );
+    write(&mut shell, session, &properties);
+    shell.click_starting("Undo create");
+    shell.expect_contains("Arrival.md links to this note");
+    assert_eq!(read(&mut shell, BOARD), made);
+    assert_eq!(read(&mut shell, file), note);
+    write(
+        &mut shell,
+        session,
+        &properties.replace("The ferry", "Old quay"),
+    );
     shell.click_starting("Undo create");
     assert_eq!(read(&mut shell, BOARD), outside);
     assert!(!path.exists());
@@ -1862,6 +1877,21 @@ fn pasted_text_survives_sync_and_restart() {
     shell.right_click("Canvas item From the river");
     shell.click(Query::menu("Make a World note…"));
     shell.expect_contains("Review the text card draft before making a note.");
+    shell.click("Review text");
+    shell.click(crate::design::RELOAD_DRAFT);
+    shell.right_click("Canvas item From the river");
+    shell.click(Query::menu("Make a World note…"));
+    shell.click("Undo discard text");
+    shell.click("Make note");
+    shell.expect_contains("Review the text card draft before making a note.");
+    assert!(
+        !shell
+            .campaign()
+            .path
+            .join("Notes/From the river.md")
+            .exists()
+    );
+    shell.click("Cancel");
     let mut outside = board(&mut shell);
     outside.rename("Away").unwrap();
     shell.choose_menu("More actions for Low water", "Reload canvases");

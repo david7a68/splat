@@ -741,6 +741,9 @@ impl State {
             return Ok(None);
         };
         let (field, words) = (form.field.clone(), form.words.clone());
+        if let Field::MakeNote { id, .. } = &field {
+            self.check_text(id)?;
+        }
         match (field, self.tab_mut()) {
             (Field::Name(note), _) => {
                 let Some((_, folder)) = &self.owner else {

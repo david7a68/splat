@@ -71,7 +71,7 @@ impl Card {
         let Content::Text(words) = &self.content else {
             return None;
         };
-        let first = words.lines().next().unwrap_or_default();
+        let first = words.split(['\r', '\n']).next().unwrap_or_default();
         Some(crate::note_draft::headings::heading_of(first).map_or(first.trim(), |(_, name)| name))
     }
 

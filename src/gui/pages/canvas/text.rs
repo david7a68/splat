@@ -189,19 +189,27 @@ impl State {
         self.edit_text(name, id);
     }
 
+    pub(super) fn check_text(&self, id: &str) -> Result<(), String> {
+        if let Some(name) = &self.active.current
+            && self
+                .active
+                .text
+                .held
+                .contains_key(&(name.clone(), id.to_owned()))
+        {
+            return Err("Review the text card draft before making a note.".into());
+        }
+        Ok(())
+    }
+
     pub(super) fn make_note(&mut self, id: &str) {
         self.select(Some(id.to_owned()));
         let Some(tab) = self.tab() else { return };
         let Some(name) = tab.board.card(id).and_then(Card::note_name) else {
             return;
         };
-        if self
-            .active
-            .text
-            .held
-            .contains_key(&(tab.board.name().to_owned(), id.to_owned()))
-        {
-            self.error = Some("Review the text card draft before making a note.".into());
+        if let Err(why) = self.check_text(id) {
+            self.error = Some(why);
             return;
         }
         let field = super::Field::MakeNote {
