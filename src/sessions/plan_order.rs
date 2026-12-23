@@ -3,12 +3,7 @@
 //! under it, and no other byte changes.
 use super::{Sessions, plan::Rows};
 use crate::{sessions::ActFault, timeline::Book};
-use std::{
-    collections::{HashMap, HashSet},
-    fmt,
-    ops::Range,
-    rc::Rc,
-};
+use std::{collections::HashMap, fmt, ops::Range, rc::Rc};
 use uuid::Uuid;
 
 /// A row that can move: an event, or an item by its words and how many equal items come before.
@@ -38,16 +33,6 @@ impl Item {
     pub(super) fn read(lines: &[&str], at: usize) -> Self {
         let text = lines[at..crate::sessions::item_end(lines, at)].join("\n");
         Self { at, text }
-    }
-
-    fn nested_lines(&self) -> usize {
-        self.text.matches('\n').count()
-    }
-
-    /// Its lines in `lines`, if the note still has the same item at the same place.
-    pub(super) fn stands_in(&self, lines: &[&str]) -> Option<Range<usize>> {
-        let there = self.at < lines.len() && Self::read(lines, self.at) == *self;
-        there.then(|| self.at..self.at + 1 + self.nested_lines())
     }
 
     /// Its words. A tick does not change them.
@@ -94,70 +79,12 @@ pub(super) fn item_span(lines: &[&str], at: usize) -> Option<Range<usize>> {
 /// `body` with its plan items in `order`: each place takes the lines of the item that now stands
 /// there. `None` when an item is not where it was read, or two of them overlap.
 fn reorder(body: &str, items: &[&Item], order: &[usize]) -> Option<String> {
-    let lines: Vec<&str> = body.split('\n').collect();
-    let span = |item: &&Item| {
-        let there = item.stands_in(&lines)?;
-        item_span(&lines, item.at).map(|_| there)
-    };
-    let spans = items.iter().map(span).collect::<Option<Vec<_>>>()?;
-    if spans.windows(2).any(|two| two[0].end > two[1].start) {
-        return None;
-    }
-    let mut out: Vec<&str> = Vec::with_capacity(lines.len());
-    let mut next = 0;
-    for (span, item) in spans.iter().zip(order) {
-        out.extend_from_slice(&lines[next..span.start]);
-        out.extend_from_slice(&lines[spans[*item].clone()]);
-        next = span.end;
-    }
-    out.extend_from_slice(&lines[next..]);
-    Some(out.join("\n"))
-}
-
-/// The row and the rows it crossed, in their current order. The row moves
-/// from one end to the other. Rows elsewhere can change their order freely.
-struct Move {
-    rows: Vec<String>,
-    between: Vec<String>,
-    up: bool,
-}
-
-impl Move {
-    fn gaps(body: &str, rows: &[&Item]) -> Vec<String> {
-        let lines: Vec<_> = body.split('\n').collect();
-        rows.windows(2)
-            .map(|pair| {
-                let start = pair[0].at + 1 + pair[0].nested_lines();
-                lines[start..pair[1].at].join("\n")
-            })
-            .collect()
-    }
-
-    fn apply(&self, body: &str) -> Option<String> {
-        let lines: Vec<_> = body.split('\n').collect();
-        let wanted: HashSet<_> = self.rows.iter().collect();
-        let entries = crate::sessions::plan_entries_in(&crate::sessions::headings(body));
-        let rows: Vec<_> = entries
-            .iter()
-            .filter(|entry| is_item(lines[entry.at]))
-            .map(|entry| Item::read(&lines, entry.at))
-            .filter(|item| wanted.contains(&item.text))
-            .collect();
-        if rows.iter().map(|item| &item.text).ne(&self.rows) {
-            return None;
-        }
-        let rows: Vec<_> = rows.iter().collect();
-        if Self::gaps(body, &rows) != self.between {
-            return None;
-        }
-        let mut order: Vec<_> = (0..rows.len()).collect();
-        order.rotate_left(self.distance());
-        reorder(body, &rows, &order)
-    }
-
-    fn distance(&self) -> usize {
-        if self.up { self.rows.len() - 1 } else { 1 }
-    }
+    let changes = items
+        .iter()
+        .zip(order)
+        .filter(|(item, to)| item.at != items[**to].at)
+        .map(|(item, &to)| (item.at, item.text.as_str(), items[to].text.as_str()));
+    splat_content_ui::file_act::reorder_blocks(body, changes)
 }
 
 impl Sessions {
@@ -200,27 +127,15 @@ impl Sessions {
         let moved = order.remove(from);
         order.insert(to, moved);
         let items: Vec<_> = items.into_iter().map(|(_, item)| item).collect();
-        let crossed = from.min(to)..=from.max(to);
-        let mut between = Vec::new();
-        self.write_note(session, |body| {
-            let text = reorder(body, &items, &order).ok_or(ActFault::LineChanged)?;
-            between = Move::gaps(body, &items[crossed.clone()]);
-            Ok(text)
-        })
-        .map_err(|fault| fault.words().to_owned())?;
-        let mut step = Move {
-            between,
-            rows: order[crossed]
-                .iter()
-                .map(|i| items[*i].text.clone())
-                .collect(),
-            up: to > from,
-        };
+        let mut step = self
+            .write_note(session, |body| {
+                reorder(body, &items, &order).ok_or(ActFault::LineChanged)
+            })
+            .map_err(|fault| fault.words().to_owned())?;
         let mut seen = HashMap::new();
         let ids = order[..=to].iter().map(|at| items[*at].id(&mut seen));
         let now = ids.last().ok_or(CHANGED)?;
         let way = if to < from { "up" } else { "down" };
-        let changed = format!("The plan row for “{name}” or its neighbour changed.");
         let (mut focus, mut next) = (row.clone(), now.clone());
         self.left().remove(&session.to_string());
         self.acts.swap(
@@ -228,15 +143,7 @@ impl Sessions {
             format!("Moved “{name}” {way}."),
             format!("Undo move {name}"),
             move |sessions| {
-                sessions
-                    .write_note(session, |body| {
-                        step.apply(body)
-                            .ok_or_else(|| ActFault::Why(changed.clone()))
-                    })
-                    .map_err(|fault| fault.words().to_owned())?;
-                let distance = step.distance();
-                step.rows.rotate_left(distance);
-                step.up = !step.up;
+                sessions.swap_note(&mut step)?;
                 if sessions.selected == Some(session) {
                     sessions.plan_row_focus = Some(focus.clone());
                 }
@@ -308,6 +215,9 @@ mod tests {
         ] {
             assert_eq!(reorder(&body, &plan, &order), Some(note(moved)));
         }
+        // The tag is part of the preceding item, including on the forward move.
+        let tag = body.replace(mill, &format!("{mill}#urgent\n"));
+        assert_eq!(reorder(&tag, &plan, &[2, 0, 1]), None);
         // Another item stands where the view read one: nothing moves.
         let moved = body.replacen("[[Ford fight]]", "[[Keep]]", 1);
         assert_eq!(reorder(&moved, &plan, &[1, 0, 2]), None);

@@ -815,8 +815,81 @@ mod tests {
             ("A\n\nB", "A\n\n", "C\n\n"),
             ("## Log", "## Log\n- A", "## Log\n- A\n## Log"),
             ("- A", "- A\n- A", "- A"),
+            ("- A\n- B", "- A", "- A\n- A"),
+            (
+                "## Log\n- Arrived.",
+                "## Log\n- Arrived.\n- Paid 5 gp.",
+                "## Log\n- Arrived.\n- Paid 10 gp.\n- Paid 5 gp.",
+            ),
+            ("- A\n- B\n- C", "- B\n- C\n- A", "- B\n- C\n- A\n#urgent"),
+            (
+                "## Plan\n- A\n- B",
+                "## Plan\n- B\n- A",
+                "## Plan for tonight\n- B\n- A",
+            ),
         ] {
             assert!(file_act::put_back(before, left, now).is_err(), "{now}");
+        }
+        for (before, left, now, expected) in [
+            (
+                "- A\n\nTalk.\n\nLater.",
+                "- A\n\nLater.",
+                "- A",
+                "- A\n\nTalk.\n",
+            ),
+            (
+                "Met [[Bram]].\n\nMet Bram.",
+                "Met Bram.\n\nMet Bram.",
+                "Met Bram.\n\nMet Bram.\n\nAt dawn.",
+                "Met [[Bram]].\n\nMet Bram.\n\nAt dawn.",
+            ),
+            (
+                "Met Bram.",
+                "Met [[Bram]].",
+                "Met [[Bram]].\n\nMet Bram.",
+                "Met Bram.\n\nMet Bram.",
+            ),
+            (
+                "## Plan\n- A\n- B",
+                "## Plan\n- B",
+                "## Plan\nBring silver.\n- B",
+                "## Plan\n- A\n\nBring silver.\n- B",
+            ),
+            ("- Arrived.\n\nMet Bram.", "Met Bram.", "", "- Arrived.\n"),
+            (
+                "- A\n  - One\n- B\n\nMet Bram.",
+                "- B\n\nMet Bram.",
+                "Met Bram.",
+                "- A\n  - One\n\nMet Bram.",
+            ),
+            (
+                "- A\n- B\n- A",
+                "- B\n- A\n- A",
+                "- B\n- A\n- A",
+                "- A\n- B\n- A",
+            ),
+            (
+                "## Plan\n- A\n- B",
+                "## Plan\n- B\n- A",
+                "## Plan\n- B\n- A\n## Plan for tonight\n- B\n- A",
+                "## Plan\n- A\n- B\n## Plan for tonight\n- B\n- A",
+            ),
+            (
+                "---\na: A\nb: B\n---",
+                "---\nb: B\n---",
+                "---\nb: B\nc: C\n---",
+                "---\na: A\nb: B\nc: C\n---",
+            ),
+            (
+                "---\na: A\nb: B\nc: C\nd: D\n---",
+                "---\na: A\nb: B\nd: D\n---",
+                "---\na: A\nd: D\n---",
+                "---\na: A\nc: C\nd: D\n---",
+            ),
+        ] {
+            let back = file_act::put_back(before, left, now).unwrap();
+            assert_eq!(back, expected);
+            assert_eq!(file_act::put_back(now, &back, &back).unwrap(), now);
         }
     }
 }

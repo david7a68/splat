@@ -192,7 +192,6 @@ fn each_link_of_the_plan_is_read_one_way() {
 #[test]
 fn note_steps_keep_each_outside_line_at_its_own_place() {
     let targets = targets(&["A", "B", "C"].map(fight), &[]);
-    let (mut applied, mut refused, mut other, mut kept) = (0, 0, 0, 0);
     let mut seed = 8923_u32;
     let mut pick = |n| {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -206,7 +205,7 @@ fn note_steps_keep_each_outside_line_at_its_own_place() {
         // Names in the bank can repeat. Only the number identifies the line.
         let bank = "---|id|aliases:|alias|---|## Plan|- [[A]]|- [[B]]|- [[C]]|child|## Story|\
                     At noon.|Meet Bram|## Debts|- Paid 5 gp.|## Log||- One.|tags:|- dock|\
-                    - Paid 5 gp.|Meet [[Bram]]|Bring silver.|- harbor|- Three.";
+                    - Paid 5 gp.|Meet [[Bram]]|Bring silver.|- harbor|- Three.|- Paid 5 gp.";
         let mut lines: Vec<_> = bank.split('|').collect();
         lines[1] = &id;
         lines[3] = alias;
@@ -266,7 +265,12 @@ fn note_steps_keep_each_outside_line_at_its_own_place() {
         let mut back_end = newline;
         if overlap {
             match act {
-                0 => lines[20] = "- Paid 10 gp.",
+                0 => {
+                    lines[20] = "- Paid 10 gp.";
+                    if pick(2) == 0 {
+                        after.push(25); // The same words, written again by another reader.
+                    }
+                }
                 1 => {
                     lines[11] = "At dawn.";
                     lines[21] = "Seek [[Bram]]";
@@ -281,7 +285,6 @@ fn note_steps_keep_each_outside_line_at_its_own_place() {
             before.push(24);
             back_end = true;
         } else {
-            other += 1;
             lines[14] = ["- More.", "- [[A]]", "- One.", "- Paid 10 gp."][pick(4)];
         }
         let outside = render(&after, &lines, end);
@@ -290,24 +293,20 @@ fn note_steps_keep_each_outside_line_at_its_own_place() {
         for redo in [false, true] {
             let disk = page.file(0);
             let ticket = page.it.acts.next(redo).unwrap().id;
-            if let Some(why) = acts::undo(&mut page.it, |s| &mut s.acts, ticket) {
-                assert_eq!(page.file(0), disk, "{why}");
-                refused += 1;
+            let why = acts::undo(&mut page.it, |s| &mut s.acts, ticket);
+            assert_eq!(why.is_some(), overlap, "run {run}, redo {redo}, {why:?}");
+            if overlap {
+                assert_eq!(page.file(0), disk);
                 break;
             }
-            assert!(!overlap, "act {act} replaced an outside edit");
             let expected = if redo {
                 outside.clone()
             } else {
                 render(&before, &lines, back_end)
             };
             assert_eq!(page.file(0), expected, "run {run}, redo {redo}");
-            applied += 1;
-            kept += usize::from(redo && !after.contains(&24));
         }
     }
-    println!("{applied} applied, {refused} refused, {kept} of {other} across sections");
-    assert!(refused > 0 && other > 0 && kept * 2 >= other);
 }
 
 #[test]

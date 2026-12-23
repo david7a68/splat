@@ -925,7 +925,8 @@ Check the object, dependencies and drafts before writing. Keep later words. An a
 
 A later edit in the same paragraph, row or property stops the step. Keep each entry under its
 heading, each list row with its children and each property with all its lines. If the place is
-unclear, leave the note alone and say why.
+unclear or the block directly above the change has changed, leave the note alone and say why.
+Read the result again before writing. No other words may change their row, paragraph or section.
 Use `file_act::put_back` to prepare the text. Check every file before writing the batch.
 
 **Ctrl+Z** takes back the latest action across all pages. **Ctrl+Shift+Z** restores the last step
