@@ -1857,14 +1857,18 @@ owns the words. **Open in World** opens that exact file, and Back returns to the
 beside the session draft.
 
 Drag the title to move a card. Save one move on release, and cancel on Escape or a release outside the canvas.
-Keys act on the title: arrows move the card, Shift+arrows move it five steps, Ctrl+Alt+arrows go to the next
-card, A draws an arrow, Delete removes the card and Shift+F10 opens its menu. A held arrow key previews the move
-and its release saves it. The card menu has **Copy note** (the full Markdown with unsaved edits), **Copy note
+Tab moves the focus ring between titles. Press Space to select a focused card. Delete, A and movement
+keys require the selected title to have the keyboard. Arrows move the card. Shift+arrows move it five
+steps. A draws an arrow and Delete removes the card. Ctrl+Alt+arrows go to the next card. Shift+F10
+opens the menu. Holding an arrow key previews the move and releasing it saves the move.
+The card menu has **Copy note** (the full Markdown with unsaved edits), **Copy note
 file**, **Copy note link** and **Remove from canvas**. To remove a card removes its arrows and keeps the note.
 Clear the selection and give the keyboard to the board. A second Delete does nothing. Name the card and
 count its arrows in the result. Undo restores the whole canvas as it was before the last action.
-If the file changed, keep the new file and explain why Undo cannot restore it.
-Escape on the title and a click on empty space close the editor, keep the draft and clear the selection.
+If the file changed before Undo, keep it and explain the refusal. A refresh that finds a changed file
+ends the result without a message. When a card disappears, give the board the keyboard only if that
+card had it. Escape on the title and a click on empty space close the editor, keep the draft and
+clear the selection. Allow up to 2 px of pointer movement for a click. A pan keeps the selection.
 After a rename, a change of Place or closing Overview, return the keyboard to the visible title or the board.
 
 A card whose file is gone says `Check the note path` with **Reconnect**. When a moved note has the same ID,

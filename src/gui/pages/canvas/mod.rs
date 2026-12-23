@@ -118,8 +118,10 @@ impl Tab {
             return None;
         }
         self.unreadable = read.is_err();
-        if self.selection_gone() {
-            self.selection = None;
+        if self.selection_gone()
+            && let Some(card) = self.selection.take()
+        {
+            self.view.removed(card.id);
         }
         read.err()
     }
@@ -491,11 +493,8 @@ impl State {
         if !outside && !changed && error.is_none() && unreadable == tab.unreadable {
             return false;
         }
-        if selected && tab.selection.is_none() {
-            tab.view.focus_board();
-            if matches!(self.mode, Mode::Target) {
-                self.reset();
-            }
+        if selected && tab.selection.is_none() && matches!(self.mode, Mode::Target) {
+            self.reset();
         }
         let previous = std::mem::replace(&mut self.read_error, error);
         changed || previous != self.read_error
