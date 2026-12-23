@@ -139,7 +139,7 @@ and `src/design/tokens.rs` tests the contrast pairs (text 4.5:1; large text and 
 | Recording | `recording` | `Recording` with its time and a record icon, in the rail on every page |
 | Turn | `turn.current turn.next` | The word `Turn` and a bar; the word `Next` |
 | HP | `hp.healthy damaged bloodied zero temp unknown track` | Damaged HP uses the text colour and a part-filled bar; other numbers are tinted by state, with a bar under them, `Bloodied`, a neutral mark with `0 HP` (a skull would be a verdict, and death is the DM's ruling), `+5 temp` and a strip above the bar (a shield is AC), `?` |
-| Participant | `participant.absent concentrating condition changed` | `Absent`, `Conc`, each condition by name, a neutral muted pencil and `Changed` |
+| Participant | `participant.absent concentrating condition changed` | `Absent`, `Concentrating` (`Conc.` in a narrow row), each condition by name, a neutral muted pencil and `Changed` |
 | Side | `side.party enemies other` | The side name, with a square, a diamond or a circle. No red and green |
 | Sync | `sync.off first_read matching pending conflict read_only error` | Icon and word in every case |
 | Connection | `connection.connected offline busy` | Icon and word |
@@ -415,7 +415,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Measure (`measure`) | `measure::width(window, Type, words)`, `exact_width(window, Type, words)`, `icon_width(window, Type, glyph)`, `digit_width(window, Type)` | The widest line before wrapping |
 | Button (`button`) | `Button::{primary, secondary, quiet, destructive}(id, label)`, `Button::value(id, words)`, `Button::row_add(id)`, `Button::primary_when(bool, id, label)`, `Button::history(id, step, name)`, then `.icon(glyph)`, `.icon_after(glyph)`, `.name(words)`, `.hint(words)`, `.blocked(Option<reason>)`, `.selected(bool)`, `.copied(bool)`, `.key(words)`, `.key_when(words, shown)`, `.reserve_label(words)`, `.fit()`, `.compact()`, `.small()`, `.in_line()`, `.full_width()`, `.density(Density)`, `.focus_handle(&FocusHandle)`, `.on_click(f)` | One enabled primary per window. A dialog reserves it for its commit. Otherwise it is the first primary that the page draws. Other candidates use a secondary border. A primary's key matches the colour of its words. With `focus_handle` a button shows its focus ring whenever it has the keyboard, even when a click opened its dialog. A test finds it by its words, its `.name`, or `id:<id>` (`button::element_name`) |
 | Action rows (`button`) | `button::line(buttons)`, `flush_line(buttons)`, `inline_line(buttons)`, `toolbar(first)`, `inset_toolbar(first)`, `form_actions(cancel, commit)`, `inline_form_actions(cancel, commit)`, `form_with_hint(cancel, hint, commit)`, `create_actions(cancel, create, path)`, `create_or(cancel, create, path, instead)` | The row aligns each target and makes room for its neighbours. Give it the controls themselves. `create_actions` shows the new file's path or the reason that blocks Create. See [Buttons and actions](#buttons-and-actions) |
-| Icon button | `IconButton::new(id, glyph, name)`, `IconButton::overflow(id, name)`, `IconButton::more(id, subject)`, then the methods of `Button` | `×`, a view toggle, `⋯`; never an action that needs words. A blocked icon shows its reason on hover and keyboard focus, as a text button does. Use `more` for a row’s `⋯` and `overflow` for a named group. Reserve `IconButton::SIZE` |
+| Icon button | `IconButton::new(id, glyph, name)`, `IconButton::overflow(id, name)`, `IconButton::more(id, subject)`, then the methods of `Button` | `×`, a view toggle, `⋯`; never an action that needs words. A blocked icon shows its reason on hover and keyboard focus, as a text button does. Use `more` for a row’s `⋯` and `overflow` for a named group. `on_row_hover` shows it only under the pointer. Reserve `IconButton::SIZE` |
 | Clipboard (`copied`) | `Copied::write(owner, text, window, cx)`, `Copied::file(owner, path, window, cx)` | Keep the receipt with the object. Show confirmation while `owner()` matches. Keep the file receipt alive after confirmation so other apps can paste the file. Report a failed copy |
 | File link (`file`) | `OpenFile::Show(path)` or `OpenFile::Edit(path)`, then `.link(id)`, `.footer_link(id, shown)` or `.menu_item()` | Open a file in its usual app or in Obsidian. The window checks the file when the DM presses the link |
 | Link (`link`) | `link(id, words)` for a move to a place or a web address, `Link::object(id, words, to)` for a link to a campaign or Library object; then `.small()`, `.wrap()`, `.cut()`, `.hint(words)`, `.name(words)`, `.on_click(f)` | A move to another place, never an act that changes data. Accent words, underlined, the focus colour on hover; at least `XL` wide and 24 px high. One line by default. `.wrap()` is for words of unknown length: in a row it gives way to the other parts and wraps. `.cut()` gives way and keeps one line, cut with `…`. For `Link::object`, the host finds the destination `to` once; the link then has its card, and a middle click opens the object beside, in Lookup. A link to a place or a web address has no second place to open in |
@@ -542,6 +542,8 @@ A window's state never goes in a GPUI global: the design lint finds one (`window
 - A row menu is a quiet `⋯` over the right end of the row, named `More actions for <name>`. It shows on
   the active or hovered row. Right-click, Shift+F10, the Menu key and the button open the same commands
   for the same object. The menu holds Remove and Delete.
+- `kit::KeyList` draws the button. A list with its own rows marks each with `menu::shows_on_hover` and uses
+  `IconButton::on_row_hover`, which is no Tab stop.
 - The row paints one hover or selection fill behind its arrow, name and `⋯`. The arrow and the menu
   have separate targets, and neither opens the row. The list keeps its one Tab stop.
 
@@ -2605,7 +2607,8 @@ to the text, and the editor says so.
 ## The live run
 
 A run has three phases: Setup, the fight and the results. Each has the list on the left and one panel on the
-right (`src/gui/pages/run/`). On a wide window a third column shows the recent log. The page is never wider than
+right (`src/gui/pages/run/`). On a wide window a third column shows the recent log, in Body when the
+column has its full width. The page is never wider than
 two large rosters and the widest panel (2,080 px), so AC, PP and HP stay near the name on a 4K screen.
 
 All phases share the line above the title: `View encounters`, the encounter's name, the live rolls in a fight,
@@ -2622,8 +2625,12 @@ is armed the column says `HIT` and gives the chance to hit.
 - From 760 px the roster uses the regular type and a separate states column. Below that it uses the compact
   type. When the rows do not fit at 52 px, a roster from 560 px wide or with ten rows or more keeps the states
   beside HP and lets the rows shrink to 28 px (32 px from 760 px wide). Else the states go below the name.
-- The name takes at most 432 px. Keep a copy number or a tag when a name is cut, and give the whole name on
-  hover.
+- The name takes at most 432 px. Keep a copy number or a tag when a name is cut. In a narrow roster the names
+  take the width that no state needs.
+- States below a name stand close under it, as one block in the middle of the row. A name with no state is in the
+  middle alone.
+- A row shows a hint only when it cuts something: the whole name, all the states, or both. Else a hint would cover
+  the next targets. What a click does stands beside the armed action and on `Damage`.
 - `State::listed` gives the rows in the order on screen, and the keyboard goes through the same list: in Setup
   the order of the file, then the order of the turns.
 - A row that takes no turns is dimmed and goes to the end of the list: an absent row, and a monster at 0 HP
@@ -2637,16 +2644,20 @@ is armed the column says `HIT` and gives the chance to hit.
 - Show current and maximum HP above a thin bar, with temporary HP as `+5 temp` and its own part
   of the bar. In a narrow row `temp` goes before the last change is cut. HP is bold on the current row and
   when it is damaged. The card uses the same display (`roster::life`).
-- With several targets, the check or `½` takes the place of the side and portrait. Else a selected row has its
-  menu button there. The actor of an armed action shows the action's icon.
+- Every row keeps its side mark and portrait. The right end of a row has its menu button, as in a list
+  (`IconButton::on_row_hover`): on the selected row, and on another row under the pointer. The actor of an armed
+  action shows the action's icon there, and each of several targets shows `½`, filled when the target takes half.
 - When the roster does not fit it scrolls apart from the card. Build only the rows near the view. Each turn
   scrolls the current and the next row into view.
 
-**States** (`roster::States`). The HP word, a missing initiative, a conflict, concentration and its due save
-come first. Then the effects, then plain conditions. The first condition always shows, cut if needed, and the
-rest fold to `2 more` (`+2` in a narrow room). When space is short the words beside an icon go before the icon.
-Last come the facts that show only when there is room: a side of its own, `as <creature>`, changes, loot and the
-sync state. The hover and the accessible name hold every word. Each part has its own press:
+**States** (`roster::States`). First come the HP word and what waits for the DM: a missing initiative, a
+conflict, a due save and a number. Then death saves and concentration, the effects, and the plain conditions.
+When space is short, the HP word goes first, because the number says it, and so does `Concentrating` beside a
+due save. Then the other words become short (`Conc.`, `DC 12`, `Apply 8`). The name of the first condition can
+be cut to a few letters, and the level of Exhaustion always stays. No icon stands without its word or its
+number: what does not fit counts in `2 more` (`+2` in a narrow room). Last come the facts that show only when
+there is room: a side of its own, `as <creature>`, changes, loot and the sync state. The accessible name holds
+every word. Each part has its own press:
 
 | Part | Press |
 | --- | --- |
@@ -2655,18 +2666,18 @@ sync state. The hover and the accessible name hold every word. Each part has its
 | `time is up` | Removes the effect |
 | A count of uses | Spends one; at 0 opens the row's menu |
 | A recharge | Marks it spent, or rolls it |
-| `save DC 12` | Rolls the concentration save, or opens the row's menu when there is no bonus |
+| `Save DC 12` | Rolls the concentration save, or opens the row's menu when there is no bonus |
 | `Apply 8 damage` | Applies the number that the DM left on the row |
 | `Save needed: 9 damage` | Opens the row's menu for the ruling: `Full`, `Half` or `Drop` |
 | `No initiative` | Opens the total |
 | `Conflict` | Opens the conflict on the card |
 
-A press on a part acts on its own row and changes no target and no amount. One that opens Conditions or Correct
+A press on a part acts on its own row and changes no target and no amount. One that opens Conditions or Edit
 selects its row. A roll's result goes under the states when the row is 52 px or taller, else beside them.
 
 **Row menu.** The button, a right-click and Shift+F10 open one menu. The key first brings the row into view. The
 menu starts with what the armed action, a question, a reroll, a defence, a due save, a number not applied or a
-counter offers for this row, each under a heading. Then `Conditions`, `Correct`, `Tag`, concentration, the row's
+counter offers for this row, each under a heading. Then `Conditions`, `Edit`, `Tag`, concentration, the row's
 turns, `Read <condition>` and `Remove from fight`.
 
 - **The row's turns** (`Run::turns_action`, Alt+A). `Mark absent` or `Mark present`. For a monster at 0 HP,
@@ -2682,7 +2693,7 @@ turns, `Read <condition>` and `Remove from fight`.
   number in Amount stays with the targets that are left. An armed action ends with its actor or its last target. The
   keyboard always goes to the next row on screen, so the same keys take the next one out. When the chosen row leaves
   and no target is left, the creature that has the turn is chosen, and in Setup the keyboard's row. A hero who comes
-  back without HP (`Add to fight`) comes back absent, so that `Correct` has a row.
+  back without HP (`Add to fight`) comes back absent, so that `Edit` has a row.
 
 **Setup.** Each row has the name, `Roll` for an NPC, the initiative field, the two arrows for a tie, the place,
 `Here` and the menu on one line. The second line gives the tag, side, HP, AC, PP and states, and `Shared roll`
@@ -2694,10 +2705,10 @@ when several present rows have one roll. Keep every slot when it is empty, so no
 - Show the places only when every present row has a total. The arrows change the order of rows with one total,
   unless the campaign keeps the roster's order for ties. The ready line names who goes first and each tie of
   different rolls (`Same total: Guard 1 before Guard 3`).
-- The row menu has `Correct`, `Heal`, `Tag`, `NPC`, the three roll modes and `Remove from fight`. For an NPC,
-  `Every row of this creature` chooses `Roll initiative` or `Initiative score (11)`, and `Average HP (33)` or
+- The row menu has `Edit`, `Heal`, `Tag`, `NPC`, the three roll modes and `Remove from fight`. For an NPC,
+  `For every Cinder Wolf` chooses `Roll initiative` or `Initiative score (11)`, and `Average HP (33)` or
   `Rolled HP (4d8 + 4)`, as one step for all rows of that stat block.
-- `Heal` opens Correct with the keyboard in the field. It is for a heal before combat, up to the maximum, as one
+- `Heal` opens Edit with the keyboard in the field. It is for a heal before combat, up to the maximum, as one
   step (`Run::heal_in_setup`).
 - `Start round 1` and the ready line use one check (`Run::setup_blocked`). An unread roster line blocks the
   start with `Fix the unread row first.` and shows its file above the list.
@@ -2707,20 +2718,23 @@ when several present rows have one roll. Keep every slot when it is empty, so no
 ### Header and selected participant
 
 The fight's header has the turn, the round and `Next turn` on one line, then `Pause fight`, `End fight…`,
-`Add to fight` and the party sync button, then the notices with Undo and Redo at their right. Cut a long name
+`Add to fight` and the party sync button, then who is next with Undo and Redo at the right. Cut a long name
 before any control. `Next turn` shows its `Ctrl+Enter` only from 560 px and never beside Lookup. When no row can
-take a turn, `Next turn` is blocked, and the reason with what to do (`State::no_turns`) stands in the place of
-`Next: …`, here and on the run strip (`Run::next_words`). The heading keeps the name of a creature that died on
-its own turn. With no current turn it shows the reason itself.
+take a turn, `Next turn` is blocked, and the reason with what to do (`State::no_turns`) stands in place of
+`Next: …`: under the line of `Undo` here, and in its own place on the run strip (`Run::next_words`). The heading
+keeps the name of a creature that died on its own turn. With no current turn it shows the reason itself.
 
-The notice line shows, in this order: `Recording silence`, the first sync conflict or error with a link that
-opens it, the turn's reminders and who is next. A signed-out party shows its state with `Connect D&D Beyond`.
-Reminders that do not fit become `3 reminders`; a press opens the list.
+The line of `Undo` starts with the turn's reminders and who is next. Reminders that do not fit become
+`3 reminders`; a press opens the list. The notices have a line of their own under it: `Recording silence`, then the
+first sync conflict or error with a link that opens it. A signed-out party shows its state with
+`Connect D&D Beyond`.
 
-**Undo and Redo.** `Undo` names its step, `Undo: 5 damage to Guard 2`, with the whole words on hover.
-Ctrl+Z works in the fight, also from Amount until the DM types there. Then it edits the field. Ctrl+Shift+Z is
-Redo. A step for several rows counts them (`10 damage for 3 participants`). The steps last until the run closes,
-at most 100.
+**Undo and Redo.** `Undo` names its step, `Undo: 5 damage to Guard 2`, with the whole words on hover. In the
+fight it keeps one place and 300 px (60% of a narrow roster), so that it does not move under the pointer. When
+words do not fit, the creature stays and the words before it are cut, never inside a number:
+`Undo: spend Legend… on Ember Cultist`. Redo is an icon, and its hint names the step. Ctrl+Z works in the
+fight, also from Amount until the DM types there. Then it edits the field. Ctrl+Shift+Z is Redo. A step for
+several rows counts them (`10 damage for 3 participants`). The steps last until the run closes, at most 100.
 
 - Undo writes the file first, and only while the file holds the bytes that the run wrote or read. Else nothing
   changes and the footer says why, with the file's choices.
@@ -2736,12 +2750,12 @@ changed file, a failed save, a refusal, the numbers that are not applied, a shee
 Setup's HP messages. One `Dismiss` ends all that can be dismissed. A refusal and the file fault behind it are
 one message.
 
-**The card** pins the selected participant's name, HP, side and `Correct` at the top, then Amount, then
+**The card** pins the selected participant's name, HP, side and `Edit` at the top, then Amount, then
 Conditions, Concentrate and Effect. The sheet or stat block scrolls between these and the dice. While an action
 is armed, the panel stays on the actor. When the target is another row, the identity line says
 `Action by <name>`.
 
-**One subject.** Amount, Conditions, Correct and Effect are always about the creature that the panel names.
+**One subject.** Amount, Conditions, Edit and Effect are always about the creature that the panel names.
 A key or a menu that opens one of them for another row selects that row (`Run::bring`). An action that waits
 for its saves is put aside then, with `Resume <action>`.
 
@@ -2778,16 +2792,16 @@ Amount takes no letter.
   sets HP and `3+4` adds. A button that says another verb than the sign refuses. Refused words stay in the
   field, with the reason.
 - Ctrl+click or Space adds a target to the same amount. A digit goes on after a typed amount and takes the place
-  of a rolled one. `H` halves one row's share. Say what Enter does for several targets, for a half share and
+  of a rolled one. `H` halves the share of the keyboard's row, and the help names that row. Say what Enter does for several targets, for a half share and
   for `=`.
 - `E` opens one effect field that belongs to its row. After Enter it stays open for a second effect. Enter in the
   empty field or Escape leaves it.
 - In Conditions, the arrows move in the grid and letters go to the condition that starts with them. Space changes
   the condition. Enter changes it and gives the keyboard back to Amount.
 - `C`, `E`, Alt+C (concentration), Alt+A (the row's turns) and Alt+S (`Cast`) act on the keyboard's row.
-- In Correct each value has the shared stepper. The maximum is locked while the sheet's sync is on. `Heal` shows
+- In Edit each value has the shared stepper. The maximum is locked while the sheet's sync is on. `Heal` shows
   only in Setup.
-- The live total opens in place from the initiative number, or in Correct. One draft belongs to both. A wrong
+- The live total opens in place from the initiative number, or in Edit. One draft belongs to both. A wrong
   total stays with `Enter a whole number.`, and the last valid total stays in the order. When the row that has
   the turn gets a new total, it moves at the end of its turn.
 - Death saves show at 0 HP for a player, and for another row when a count is recorded. `Roll` records the die
@@ -2861,7 +2875,7 @@ press changes the verdict and takes the damage away or gives it back.
 
 **One key goes on.** Enter does the next step: it rolls against the keyboard's row, rolls a save's damage,
 applies the damage, and ends a miss. The button that does the same shows `Enter`. Where the action's controls do not
-show (the Log, Prep, Conditions, Correct), that is the main button beside Amount, and it says `Roll damage` for a
+show (the Log, Prep, Conditions, Edit), that is the main button beside Amount, and it says `Roll damage` for a
 save. When the attack is applied or missed, its action is no longer armed, so a click only shows a creature and no
 key deals the damage twice. `Bite again` arms it for the next attack of a Multiattack, and the keyboard starts at the
 same target.

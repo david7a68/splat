@@ -40,3 +40,27 @@ pub(super) fn fit_name_at(
         .find(|words| fits(words))
         .unwrap_or_else(|| cut(1))
 }
+
+/// The words of a step in this room. The creature stays, so the words before it are cut, and
+/// never inside a number: `Undo: spend Legend… on Ember Cultist`. A name with no room stays
+/// whole here, and the button cuts its end.
+pub(super) fn fit_step(window: &Window, words: &str, room: Pixels) -> String {
+    let fits = |words: &str| width(window, Type::Body, words) <= room;
+    if fits(words) {
+        return words.to_owned();
+    }
+    let who = [" on ", " to ", " for "];
+    let who = who.iter().filter_map(|word| words.rfind(word)).max();
+    let (step, who) = words.split_at(who.unwrap_or(words.len()));
+    // Without what comes after the name: `, concentration ends`.
+    let who = who.split(',').next().unwrap_or_default();
+    let digit = |c: char| c.is_ascii_digit();
+    let ends = step.char_indices().rev().map(|(at, _)| step.split_at(at));
+    std::iter::once((step, ""))
+        .chain(ends)
+        .take_while(|(kept, _)| kept.len() > "Undo: ".len())
+        .filter(|(kept, cut)| !(kept.ends_with(digit) && cut.starts_with(digit)))
+        .map(|(kept, _)| format!("{}…{who}", kept.trim_end()))
+        .find(|words| fits(words))
+        .unwrap_or_else(|| words.to_owned())
+}

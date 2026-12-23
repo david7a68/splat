@@ -720,6 +720,13 @@ fn items(menu: &ElementId, mut items: Vec<MenuItem>, window: &mut Window, cx: &m
     elements
 }
 
+const ROW: &str = "row-actions";
+
+/// Marks a row whose buttons can wait for the pointer ([`super::IconButton::on_row_hover`]).
+pub fn shows_on_hover<E: InteractiveElement>(row: E) -> E {
+    row.group(ROW)
+}
+
 impl super::IconButton {
     pub fn overflow(id: impl Into<ElementId>, name: impl Into<SharedString>) -> Self {
         Self::new(id, icons::EXPAND, name)
@@ -733,6 +740,12 @@ impl super::IconButton {
 
     pub fn row_menu(self, menu: &ElementId, window: &Window, cx: &App) -> Self {
         self.expanded(is_open(menu, window, cx)).row_shortcut()
+    }
+
+    /// Shows only under the pointer on its row ([`shows_on_hover`]), and is no Tab stop.
+    pub fn on_row_hover(self) -> Div {
+        let slot = div().child(self.listed()).invisible();
+        slot.group_hover(ROW, |slot| slot.visible())
     }
 
     pub fn row_shortcut(self) -> Self {

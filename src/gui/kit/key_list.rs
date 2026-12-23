@@ -1040,7 +1040,6 @@ impl<V: 'static> Keys<V> {
         let copied = list.copied_row().map(str::to_owned);
         let active = list.active(self.count);
         let index = self.rows.as_ref().map(|rows| (rows.index)(view));
-        const GROUP: &str = "list-actions";
         move |at, row, stop, window, cx| {
             visit(1);
             let selected = active == Some(at);
@@ -1076,20 +1075,19 @@ impl<V: 'static> Keys<V> {
                 } else {
                     super::IconButton::overflow(button, "More row actions")
                 };
-                let trigger = trigger.listed().row_menu(&mid, window, cx);
+                let trigger = trigger.row_menu(&mid, window, cx);
                 let trigger = trigger.on_click(move |_, window, cx| {
                     menu(window, cx);
                     cx.stop_propagation();
                 });
-                let hidden = !selected && !expanded;
-                end = end.child(div().child(trigger).when(hidden, |slot| {
-                    slot.invisible().group_hover(GROUP, |slot| slot.visible())
-                }));
+                end = end.child(match selected || expanded {
+                    true => div().child(trigger.listed()),
+                    false => trigger.on_row_hover(),
+                });
             }
-            let mut frame = div()
+            let mut frame = super::menu::shows_on_hover(div())
                 .id((list_id.clone(), format!("row-{at}")))
                 .relative()
-                .group(GROUP)
                 .when(stop, |row| {
                     let due = ring && super::focus::due(&focus, window, cx);
                     super::focus::tab_stop_due(row, &focus, super::focus::Ring::None, due)

@@ -165,7 +165,7 @@ impl Run {
             && let Some(reason) = next.unfit_for_combat()
         {
             return Err(format!(
-                "{reason} Set current and maximum HP in Correct first."
+                "{reason} Set current and maximum HP in Edit first."
             ));
         }
         next.log.push(line.clone());
@@ -291,8 +291,18 @@ impl Run {
                     String::new()
                 };
                 let label = format!("add {times}{}", group.name);
-                let who = if by_hand { "" } else { "Encounter group " };
-                let line = format!("{who}{} joined: {added}. {initiative}.", group.name);
+                let line = if by_hand && count == 1 {
+                    // The words for a group name the row again.
+                    let own = initiative.strip_prefix(&format!("{added}: "));
+                    match (own, initiative.strip_prefix("Joins ")) {
+                        (Some(roll), _) => format!("{added} joins. Initiative {roll}."),
+                        (_, Some(side)) => format!("{added} joins {side}."),
+                        _ => format!("{added} joins. {initiative}."),
+                    }
+                } else {
+                    let who = if by_hand { "" } else { "Encounter group " };
+                    format!("{who}{} joined: {added}. {initiative}.", group.name)
+                };
                 (label, line)
             }
             C::PartyHp(label, line, rows) => {

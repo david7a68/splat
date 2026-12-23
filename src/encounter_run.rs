@@ -1878,7 +1878,7 @@ mod tests {
         assert_eq!(
             run.apply(Command::Presence(2, true)).unwrap_err(),
             format!(
-                "{} needs valid HP. Set current and maximum HP in Correct first.",
+                "{} needs valid HP. Set current and maximum HP in Edit first.",
                 names[2]
             )
         );
@@ -1945,7 +1945,7 @@ mod tests {
         assert_eq!(run.state().phase, Phase::Running);
     }
 
-    /// T17.6, #1138: each hit on a row marked Conc gives it one more save, its DC 10, or half
+    /// T17.6, #1138: each hit on a concentrating row gives it one more save, its DC 10, or half
     /// the damage if that is more, and at most 30. The oldest save is first.
     #[test]
     fn each_hit_on_a_concentrating_row_owes_a_save() {
@@ -4473,7 +4473,7 @@ mod tests {
         assert_eq!(health(&run, 0), given);
     }
 
-    /// Without HP the hero cannot fight. The row comes back absent, so that Correct can set it.
+    /// Without HP the hero cannot fight. The row comes back absent, so that Edit can set it.
     #[test]
     fn a_hero_who_left_without_hp_comes_back_as_a_row_to_correct() {
         let id = Uuid::new_v4();
@@ -4486,7 +4486,7 @@ mod tests {
         run.member_joins(id, None);
         let refused = run.error.clone().unwrap();
         assert!(
-            refused.contains("Set current and maximum HP in Correct first."),
+            refused.contains("Set current and maximum HP in Edit first."),
             "{refused}"
         );
         assert!(run.state().has(0) && !run.row(0).present);
@@ -4536,7 +4536,7 @@ mod tests {
         // The result keeps its own words when the Log goes on.
         late.state.log.push("Guard’s sheet changed.".into());
         let (said, words, press) = arrived(&late);
-        assert!(said.starts_with("Hero joined: Hero."), "{said}");
+        assert!(said.starts_with("Hero joins. "), "{said}");
         assert!(words.starts_with("Move Hero before Guard 3"), "{words}");
         press(&mut late);
         assert_eq!(
@@ -4570,7 +4570,7 @@ mod tests {
         late.initiative.grouping = Grouping::BySide;
         late.member_joins(id, None);
         let roll = |row: usize| late.row(row).shared_roll.clone();
-        assert!(roll(3) != roll(1) && late.last_log().contains("Hero: "));
+        assert!(roll(3) != roll(1) && late.last_log().contains(" = "));
     }
 
     /// Fight A, then fight B, which ends by mistake. After a restart only B goes on, by what

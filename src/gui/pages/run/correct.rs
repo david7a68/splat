@@ -1,4 +1,4 @@
-//! The card's Conditions and Correct tabs.
+//! The card's Conditions and Edit tabs.
 use super::{named, on_command, on_run, on_run_plain, on_value, run_field};
 use crate::encounter_run::{
     Command, Field, MAX_FROM_SHEET, Panel, Participant, Phase, RowFocus, Run, view,

@@ -7,8 +7,8 @@ use crate::encounter_run::attack::Enter;
 use crate::encounter_run::{Command, Panel, Phase, Run};
 use crate::fixtures::{RUN, RUN_12, RUN_20, RUN_ARENA, Seed};
 use crate::gui::harness::{Query, Shell, layouts};
+use crate::gui::icons;
 use crate::gui::kit::{self, probe};
-use crate::gui::{icons, theme};
 use crate::rolls::Mode;
 use gpui::{point, px};
 use splat::content::inspiration::Inspiration;
@@ -124,7 +124,7 @@ fn an_attack_goes_from_its_tile_to_the_log() {
     // A question about the target is asked under its row.
     shell.click(CASTER);
     shell.click_starting("Scorching Sickle");
-    shell.click(OTHER);
+    shell.click(&format!("Name of {OTHER}"));
     assert!(shell.read_run(|run| run.asking().is_some()));
     shell.capture("run-rolls__06-damage-question__1200x800");
     shell.press("escape");
@@ -179,13 +179,16 @@ fn a_save_hits_each_target_by_its_own_result() {
     shell.click_through(&[WOLF, OTHER]);
     shell.capture("run-rolls__07-save-targets__1200x800");
     let chosen = shell.expect_unclipped(OTHER).center();
-    shell.hint_at(chosen, "Click to take it out of the targets.");
+    let words = shell.texts().len();
+    shell.hint_at(chosen, "");
+    let hint = "a row that cuts no words covers no other target";
+    assert_eq!(shell.texts().len(), words, "{hint}");
     let before = [WOLF, OTHER].map(|name| hp(&mut shell, name));
     enter_is_on(&mut shell, "Roll damage");
     // The Log hides the action's controls, and Enter still shows what it does.
     shell.click_through(&["Log", "Amount"]);
     enter_is_on(&mut shell, "Roll damage");
-    assert!(shell.shows_text("2 targets. Enter rolls the damage. H halves one share."));
+    assert!(shell.shows_text("2 targets. Enter rolls the damage. H: half for Cinder Wolf 1."));
     shell.capture("run-rolls__07d-save-beside-the-log__1200x800");
     shell.press("enter");
     let other = index(&mut shell, OTHER);
@@ -231,7 +234,7 @@ fn a_save_hits_each_target_by_its_own_result() {
     play(&mut shell, Command::Damage(other, 1));
     shell.click(CASTER);
     shell.press("ctrl-2");
-    shell.click(OTHER);
+    shell.click(&format!("Name of {OTHER}"));
     shell.press("shift-f10");
     shell.screen_reader();
     shell.accessible("MenuItem", "Concentration save, DC 10 · Save made");
@@ -310,7 +313,7 @@ fn a_changed_creature_shows_and_rolls_its_changes() {
     const CAPTAIN: &str = "Rival Captain";
     let mut shell = Shell::new("run-overrides", Seed::Groups);
     open_saved(&mut shell, RUN_ARENA);
-    shell.click(CAPTAIN);
+    shell.click(&format!("Name of {CAPTAIN}"));
     shell.expect_contains("→ 40 ft · add by hand");
     crate::gui::pages::reader::entry::assert_quiet_frame(&mut shell, "the run reader");
     shell.capture("run-overrides__01-overridden-participant__1200x800");
@@ -473,6 +476,10 @@ fn a_long_roster_builds_only_the_rows_in_view() {
         row.is_some_and(|row| row.top() >= view.top() && row.bottom() <= view.bottom())
     });
     assert!(whole.count() >= 10, "ten of twenty rows fit");
+    assert!(
+        shell.shows_text("Cinder Wolf 12"),
+        "states that are nearly empty give their room to the names"
+    );
     shell.capture("run-large-roster__02-roster-of-20__960x640");
     on_run(&mut shell, |run| {
         let model = run.rows()[run.state().order[0]].clone();
@@ -550,8 +557,10 @@ fn a_long_roster_builds_only_the_rows_in_view() {
 /// The header cuts a long name and keeps the conflict, the reminder and Undo apart.
 #[test]
 fn long_names_keep_the_header_and_the_roster_readable() {
-    const LONG: &str = "Brannoch Vale of the Ninefold Ashen Watchtowers";
-    const ONE_WORD: &str = "Brannochvalewatchtowerkeeperofthenineashes A";
+    const LONG: &str =
+        "Brannoch Vale of the Ninefold Ashen Watchtowers and the Drowned Bells of Old Marrowmere";
+    const ONE_WORD: &str =
+        "Brannochvalewatchtowerkeeperofthenineashesandthedrownedbellsofoldmarrowmere A";
     for (name, state, prefix) in [
         (LONG, SyncState::Conflict, "Sync conflict: "),
         (ONE_WORD, SyncState::Error, "Sync error: "),
@@ -587,14 +596,19 @@ fn long_names_keep_the_header_and_the_roster_readable() {
         );
         let notice = shell.bounds(&shown).unwrap();
         let undo = shell.expect_unclipped("id:run-undo");
-        assert!(notice.right() <= undo.left() && !notice.intersects(&undo));
+        assert!(notice.top() >= undo.bottom(), "no notice takes Undo's room");
         let reminder = shell.expect_unclipped("id:run-turn-reminders");
         assert!(!reminder.intersects(&undo) && !reminder.intersects(&notice));
         let cell = shell.expect_unclipped(&*format!("Name of {name}"));
         let states = shell.expect_unclipped(&*format!("Read all conditions for {name}"));
         assert!(!cell.intersects(&states));
-        let first = shell.bounds("Rule: Blinded").unwrap();
-        assert!(first.size.width >= theme::MIN_TARGET && first.right() <= states.left());
+        // A part shows with its word or it is in the count: no icon stands alone.
+        let first = match state {
+            SyncState::Conflict => format!("Review conflict for {name}"),
+            _ => "Rule: Blinded".to_owned(),
+        };
+        let first = shell.expect_unclipped(&*first);
+        assert!(first.size.width >= px(48.0) && first.right() <= states.left());
         let size = if state == SyncState::Error { "b" } else { "a" };
         shell.capture(&format!("run-roster-conflict__06{size}-long-name__960x640"));
         shell.click(&format!("Read all conditions for {name}"));
@@ -637,9 +651,9 @@ fn fight_layouts() {
         shell.press("enter");
         shell.capture_step("fight-phases__02-add");
         whole(shell, &["Initiative total for Goblin Wave"]);
-        shell.click_through(&["Close Add to fight", HERO, "Correct"]);
+        shell.click_through(&["Close Add to fight", HERO, "Edit"]);
         shell.capture_step("fight-phases__03-correct");
-        shell.click("Close Correct");
+        shell.click("Close Edit");
 
         // An attack is rolled, applied and passed: the verdict is whole and moves nothing.
         shell.click(WOLF);
@@ -710,7 +724,7 @@ fn fight_layouts() {
         shell.press("6");
         shell.click("Stop");
         let decide = format!("Decide 6 damage to {HERO}");
-        shell.click(HERO);
+        shell.click(&format!("Name of {HERO}"));
         whole(shell, &["Put 9 damage in Amount", &decide]);
 
         // Conditions: a long effect keeps its own row and moves no row.
@@ -718,7 +732,7 @@ fn fight_layouts() {
         let long = "Wreathed in the cinders of the old shrine, so every light burns low";
         give(shell, WOLF, long);
         assert_eq!(shell.expect_unclipped(OTHER), place);
-        shell.click_through(&[WOLF, "id:run-dock-conditions"]);
+        shell.click_through(&["Name of Cinder Wolf 1", "id:run-dock-conditions"]);
         shell.scroll_into_view("Remove");
         let id =
             shell.read_run(|run| super::panel::body_id(run, run.page.panel, run.page.selected));
@@ -772,10 +786,10 @@ fn fight_layouts() {
 
         // A hero who is down keeps the place and the colours. A dead monster goes to the end when
         // its turn is over.
-        enter(shell, HERO, "=0");
+        enter(shell, &format!("Name of {HERO}"), "=0");
         let down = index(shell, HERO);
         play(shell, Command::DeathSaves(down, 1, 2));
-        enter(shell, OTHER, "99");
+        enter(shell, "Name of Cinder Wolf 2", "99");
         assert_eq!(turn(shell).as_deref(), Some(OTHER));
         // With nobody else who acts, it keeps the heading, and the reason stands where `Next` was.
         let others = on_run(shell, |run| {
@@ -812,6 +826,82 @@ fn fight_layouts() {
         shell.capture_step("fight-phases__12-dead-menu");
         shell.press("escape");
 
+        // One creature joins by hand.
+        shell.press("ctrl-g");
+        shell.type_text("Ghost of the Mill");
+        shell.click("Make up “Ghost of the Mill”");
+        shell.type_text("22");
+        shell.type_in("New creature AC", "14");
+        shell.type_in("New creature initiative total", "9");
+        shell.press("enter");
+        shell.capture_step("fight-phases__13-joined");
+        shell.click("Close Add to fight");
+
+        // A name with no state is in the middle of its row.
+        let row = shell.expect_unclipped("Ghost of the Mill");
+        let name = shell.expect_unclipped("Name of Ghost of the Mill");
+        assert!((name.center().y - row.center().y).abs() <= px(2.0));
+
+        // Sixteen rows, some with many states, under a sync notice.
+        let undo = shell.expect_unclipped("id:run-undo");
+        on_run(shell, |run| {
+            run.keep_party_synced();
+            let model = run.rows()[index_in(run, WOLF)].clone();
+            for at in 3..10 {
+                let mut copy = model.clone();
+                (copy.key, copy.name) = (format!("wolf-{at}"), format!("Cinder Wolf {at}"));
+                copy.set_hp(copy.max_hp);
+                copy.conditions.clear();
+                let state = run.fixture_state();
+                state.order.push(state.participants.len());
+                state.participants.push(copy);
+            }
+        });
+        for (name, states) in [
+            ("Cinder Wolf 4", &["Prone", "Exhaustion (3)"][..]),
+            ("Cinder Wolf 5", &["Exhaustion (3)"]),
+            ("Cinder Wolf 6", &["Hunter’s Mark 1 round"]),
+            ("Cinder Wolf 7", &["Poisoned"]),
+        ] {
+            for state in states {
+                give(shell, name, state);
+            }
+        }
+        for name in ["Cinder Wolf 5", "Cinder Wolf 6"] {
+            let row = index(shell, name);
+            play(shell, Command::Concentrate(row, "Hold Person".into()));
+        }
+        for (name, amount) in [("Cinder Wolf 7", 12), ("Cinder Wolf 6", 4), (CASTER, 13)] {
+            let row = index(shell, name);
+            play(shell, Command::Damage(row, amount));
+        }
+        select(shell, "Cinder Wolf 4");
+        shell.expect_contains("Sync on · Not connected");
+        let still = shell.expect_unclipped("id:run-undo");
+        assert_eq!(still, undo, "no notice and no step moves Undo");
+        // The chosen row keeps its face beside its menu, and no mark stands without its word.
+        let list = roster(shell);
+        let chosen = ["Side mark of", "Name of", "More actions for"];
+        let chosen = chosen.map(|part| shell.expect_unclipped(&*format!("{part} Cinder Wolf 4")));
+        assert!(chosen[0].right() <= chosen[1].left() && chosen[1].right() <= chosen[2].left());
+        let marks = [icons::BLOODIED, icons::CONCENTRATING, icons::ZERO_HP];
+        let mut words = shell.texts().into_iter();
+        let alone = words
+            .find(|(words, at)| list.contains(&at.center()) && marks.contains(&words.as_str()));
+        assert_eq!(alone, None, "a mark without its word");
+        let next = shell
+            .text_bounds(|words| words.starts_with("Next: "))
+            .unwrap();
+        let due = shell.text_bounds(|words| words.ends_with("DC 10"));
+        assert!(
+            due.is_some_and(|at| list.contains(&at.center())),
+            "a due save shows"
+        );
+        shell.capture_step("fight-phases__14-crowded");
+        let at = shell.expect_unclipped("Name of Cinder Wolf 7").center();
+        shell.hint_at(at, "Cinder Wolf 7");
+        shell.capture_step("fight-phases__15-hint");
+
         // One press reaches the outcome; the result keeps the roster and its Undo.
         shell.click("End fight…");
         whole(shell, &["Outcome", "Back to fight"]);
@@ -828,7 +918,7 @@ fn fight_layouts() {
             ],
         );
         shell.capture_step("fight-phases__08-ended");
-        (panel, beside, log)
+        (panel, beside, log, next.size.height)
     });
     let height = views.map(|view| view.0.height);
     let beside = views.map(|view| view.1);
@@ -842,6 +932,10 @@ fn fight_layouts() {
     assert!(
         !views.compact.2 && views.desktop.2 && views.full_4k.2,
         "a wide window adds the Log"
+    );
+    assert!(
+        views.desktop.3 > views.compact.3,
+        "a wide roster has larger words"
     );
 }
 

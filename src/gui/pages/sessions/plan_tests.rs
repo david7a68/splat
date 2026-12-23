@@ -1889,7 +1889,7 @@ fn prep_to_table() {
     shell.click("Start fight: Shrine of Cinders");
     assert_eq!(shell.page(), Page::Run);
     shell.capture("prep-to-table__01-run-setup__1200x800");
-    shell.click_through(&["More actions for Brannoch Vale", "Correct"]);
+    shell.click_through(&["More actions for Brannoch Vale", "Edit"]);
     let clears = ["Current HP", "Maximum HP", "Initiative bonus"];
     let clears = clears.map(|label| shell.expect_bounds(&format!("Clear {label}"), label).left());
     assert!(clears.iter().all(|left| *left == clears[0]), "{clears:?}");

@@ -292,6 +292,9 @@ pub(super) fn next_ink(run: &Run) -> gpui::Hsla {
     }
 }
 
+/// Undo keeps this place and width, whatever stands beside it.
+const UNDO: Pixels = px(300.0);
+
 fn notices(
     run: &Run,
     width: Pixels,
@@ -299,6 +302,46 @@ fn notices(
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
     let c = colors();
+    let undo = UNDO.min(width * 0.6);
+    let room = width - undo - kit::IconButton::SIZE - theme::S - theme::L;
+    let reminder = run
+        .turn_reminders()
+        .map(|words| turn_reminder("run-turn-reminders", words, room, window));
+    let stops = run.state().no_turns();
+    let ty = match width >= px(super::roster::WIDE) {
+        true => Type::Body,
+        false => Type::Small,
+    };
+    // With no current turn, the heading says why.
+    let next = run
+        .next_words()
+        .filter(|_| run.current().is_some() || stops.is_none());
+    // Why no turn comes is a long line. It stands with the notices.
+    let (next, reason) = match stops {
+        Some(_) => (None, next),
+        None => (next, None),
+    };
+    let next = next.map(|words| {
+        let line = kit::text::one_line(ty, next_ink(run), words.clone());
+        super::cut("run-next-up", line, words)
+    });
+    let reason = reason.map(|words| {
+        let whole = kit::text(Type::Small, next_ink(run), words.clone()).min_w_0();
+        kit::target(whole, words)
+    });
+    let left = kit::h_flex()
+        .flex_wrap()
+        .gap_x(theme::S)
+        .flex_1()
+        .min_w_0()
+        .min_h(Density::Read.control())
+        .children(reminder)
+        .children(next);
+    let steps = kit::h_flex()
+        .items_start()
+        .gap(theme::L)
+        .child(left)
+        .child(history(run, Density::Read, Some((undo, window)), cx).flex_none());
     let recording = run.recording_notice.map(|whole| {
         let status = kit::Status::new(icons::WARN, "Recording silence", c.result.warning);
         let status = div()
@@ -307,53 +350,31 @@ fn notices(
             .child(kit::status(&status));
         status.with_tooltip(whole)
     });
-    let half = width / 2.0;
-    let reminder = run
-        .turn_reminders()
-        .map(|words| turn_reminder("run-turn-reminders", words, half, window));
-    let stops = run.state().no_turns();
-    // With no current turn, the heading says why.
-    let next = run
-        .next_words()
-        .filter(|_| run.current().is_some() || stops.is_none());
-    let next = next.map(|words| {
-        if stops.is_some() {
-            let whole = kit::text(Type::Small, next_ink(run), words.clone()).min_w_0();
-            return kit::target(whole, words).into_any_element();
-        }
-        let line = kit::text::one_line(Type::Small, next_ink(run), words.clone());
-        super::cut("run-next-up", line, words).into_any_element()
+    let alert = sync_alert(run, width - theme::ICON_SLOT - theme::XL, window, cx);
+    let alerts = (recording.is_some() || alert.is_some()).then(|| {
+        let line = kit::h_flex().flex_wrap().gap_x(theme::S);
+        line.children(recording).children(alert)
     });
-    let alert = sync_alert(run, width * 0.55 - theme::ICON_SLOT - theme::XL, window, cx);
-    // A long name of the step takes the room that a short left side leaves.
-    let crowded = recording.is_some() || alert.is_some() || reminder.is_some() || stops.is_some();
-    let share = if crowded { 0.45 } else { 0.7 };
-    let left = kit::h_flex()
-        .flex_wrap()
-        .gap_x(theme::S)
-        .flex_1()
-        .min_w_0()
-        .children(recording)
-        .children(alert)
-        .children(reminder)
-        .children(next);
-    kit::h_flex()
-        .items_start()
-        .gap(theme::L)
-        .min_h(Density::Read.control())
-        .child(left)
-        .child(
-            div()
-                .max_w(width * share)
-                .child(history(run, Density::Read, cx)),
-        )
+    kit::v_flex().child(steps).children(reason).children(alerts)
 }
 
-pub(super) fn history(run: &Run, density: Density, cx: &mut Context<SplatRoot>) -> gpui::Div {
+/// Undo and Redo. With a width, Undo keeps it, and cuts its words before the creature.
+pub(super) fn history(
+    run: &Run,
+    density: Density,
+    width: Option<(Pixels, &Window)>,
+    cx: &mut Context<SplatRoot>,
+) -> gpui::Div {
     let running = super::is_running(run);
     let label = run.undo_label();
-    let button = kit::Button::secondary("run-undo", label.clone())
-        .fit()
+    let shown = width.map(|(width, window)| {
+        let whole = kit::Button::secondary("run-undo", label.clone());
+        let around = kit::undo_button(whole, |_, _| ()).width(window)
+            - measure::width(window, Type::Body, &label);
+        measure::fit_step(window, &label, width - around)
+    });
+    let button = kit::Button::secondary("run-undo", shown.unwrap_or_else(|| label.clone()))
+        .name(label.clone())
         .density(density)
         .hint(if running && run.next_action(false).is_some() {
             format!("{label} (Ctrl+Z)")
@@ -372,18 +393,20 @@ pub(super) fn history(run: &Run, density: Density, cx: &mut Context<SplatRoot>) 
         }),
     )
     .blocked(run.last_step().is_none().then_some("Nothing to undo."));
+    let undo = match width {
+        Some((width, _)) => div().w(width).child(undo.full_width()).into_any_element(),
+        None => undo.fit().into_any_element(),
+    };
     let redo = run.redo_label();
     let name = redo.clone().unwrap_or_else(|| "Redo".to_owned());
-    let redo = kit::Button::secondary("run-redo", "Redo")
-        .icon(icons::REDO)
+    let redo = kit::IconButton::new("run-redo", icons::REDO, name.clone())
         .density(density)
         .blocked(redo.is_none().then_some("Undo a step to redo it."))
         .hint(if running && run.next_action(true).is_some() {
             format!("{name} (Ctrl+Shift+Z)")
         } else {
-            name.clone()
+            name
         })
-        .name(name)
         .on_click(on_run(cx, |run| {
             run.redo();
             if !run.ended() {
