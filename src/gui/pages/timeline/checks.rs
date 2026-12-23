@@ -96,9 +96,12 @@ pub(crate) fn render_in(
     state(root, host).follow(&event);
     let page = &mut root.app.timeline_page;
     let wanted = |(of, at): &mut (String, DetailReveal)| {
-        host == Host::Timeline && of == id && matches!(at, DetailReveal::Check(_))
+        host == Host::Timeline
+            && of == id
+            && matches!(at, DetailReveal::Check(_) | DetailReveal::Checks)
     };
     let reveal = page.reveal_detail.take_if(wanted).map(|(_, at)| at);
+    let align = (reveal == Some(DetailReveal::Checks)).then_some(kit::reveal::Align::Least);
     let reveal = |check: &Check| {
         let at = event.checks.iter().position(|found| found == check)?;
         (reveal == Some(DetailReveal::Check(at))).then_some(kit::reveal::Align::Least)
@@ -181,7 +184,7 @@ pub(crate) fn render_in(
             .density(Density::Read)
             .blocked(block.blocked)
             .on_click(press(host, id, Act::Roll(empty), cx));
-        column = column.child(div().pt(XS).child(button));
+        column = column.child(kit::button::line([button]).pt(XS));
     }
     if !block.outside.is_empty() {
         column = column
@@ -195,7 +198,7 @@ pub(crate) fn render_in(
     if let Some((None, words)) = problem {
         column = column.child(kit::Message::new(kit::Tone::Warning, words).small());
     }
-    column.into_any_element()
+    kit::reveal::revealed(column, align)
 }
 
 fn table_field(
@@ -206,7 +209,7 @@ fn table_field(
 ) -> gpui::Div {
     let id = &view.event.id;
     let (word, dice) = logic::table_words(view);
-    let trigger = kit::Button::quiet(part(host, id, "table-button"), word)
+    let trigger = kit::Button::secondary(part(host, id, "table-button"), word)
         .density(Density::Read)
         .icon_after(icons::DOWN)
         .fit();
@@ -227,8 +230,8 @@ fn table_field(
             .on_click(press(host, id, Act::Choose(None), cx)),
     );
     let dice = dice.map(|dice| kit::secondary_text(format!("· {dice}")));
-    let line = kit::button::toolbar(menu).flex_wrap().pl(S).children(dice);
-    let help = Some("Changing tables keeps earlier rolls.".into());
+    let line = kit::button::toolbar(menu).flex_wrap().children(dice);
+    let help = has_results.then(|| "Changing tables keeps earlier rolls.".into());
     kit::field("Table for new rolls", help, None, line).pb(XS)
 }
 
