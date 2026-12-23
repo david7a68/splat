@@ -2843,7 +2843,10 @@ impl ChoiceWrite {
 
     /// Put the task of this one package back. Everything else in the file stays as it is now.
     pub fn undone(&self) -> Result<FileEdit, String> {
-        let now = CampaignDocument::read(&self.campaign, &self.path)?;
+        self.undone_in(CampaignDocument::read(&self.campaign, &self.path)?)
+    }
+
+    fn undone_in(&self, now: CampaignDocument) -> Result<FileEdit, String> {
         let [before, after] = &self.row;
         let text = swap_package_row(&now.text, [after, before])
             .ok_or_else(|| choice_changed(&self.name))?;
@@ -2854,9 +2857,9 @@ impl ChoiceWrite {
         ContentEdits::write(vec![self.undone()?])
     }
 
-    /// Undo the act, or make it again after its Undo.
-    pub fn swap(&mut self) -> Result<(), String> {
-        let edit = self.undone()?;
+    /// Undo the act in the file as read now, or make it again after its Undo.
+    pub fn swap(&mut self, now: CampaignDocument) -> Result<(), String> {
+        let edit = self.undone_in(now)?;
         self.text.clone_from(&edit.3);
         ContentEdits::write(vec![edit])?;
         self.row.swap(0, 1);

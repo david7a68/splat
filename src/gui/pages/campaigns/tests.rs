@@ -164,7 +164,9 @@ fn packages_save_each_choice_at_once() {
         .unwrap();
     shell.click("Library");
     crate::gui::pages::library::tests::loaded(&mut shell);
-    shell.expect_unclipped(&total);
+    let library =
+        shell.read_app(|app| crate::design::count(app.library.total(), "entry", "entries"));
+    assert_eq!(total, library);
     shell.click("Campaign");
 
     shell.click(&format!("id:content-use-{first}"));
@@ -298,7 +300,6 @@ fn campaign_tab_layouts() {
         |shell| {
             shell.show_page(Page::Campaign);
             shell.expect_campaign_content();
-            shell.click_starting("D&D 2024 · SRD");
         },
         |shell| {
             let list = shell.expect_unclipped("Entries in this package");
@@ -582,8 +583,7 @@ fn packages_repair_an_invalid_note() {
     shell.click(&format!("id:content-use-{marches}"));
     shell.expect_contains("Using “");
     // Splat stays in front, as when a sync writes.
-    let held = "Splat did not read the list of campaigns.";
-    assert!(shell.reload_from_disk().contains(held));
+    assert_eq!(shell.reload_from_disk(), Shell::RELOADED);
     let away = active.path.with_extension("away");
     std::fs::rename(&active.path, &away).unwrap();
     let answer = shell.reload_from_disk();
@@ -593,7 +593,7 @@ fn packages_repair_an_invalid_note() {
     );
     assert!(shell.shows_text("Folder missing"));
     std::fs::rename(&away, &active.path).unwrap();
-    assert!(shell.reload_from_disk().contains(held));
+    assert_eq!(shell.reload_from_disk(), Shell::RELOADED);
     shell.click("Campaign");
     shell.expect_campaign_content();
     shell.expect_contains("Notes/Broken.md cannot be read. Line 3 opens a list");
@@ -1064,6 +1064,7 @@ fn list_formats_campaign() {
     shell.focus_window_again();
     shell.expect_campaign_content();
     shell.press("ctrl-k");
+    shell.click_starting("Needed by other entries");
     shell.replace_in("Find a needed entry", "Ember Cultist");
     shell.press("down shift-f10");
     let users = shell.read_app(|app| app.campaign_content.needed_users(cultist));

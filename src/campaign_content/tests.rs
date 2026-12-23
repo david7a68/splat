@@ -146,6 +146,50 @@ fn an_act_is_in_the_file_at_once_and_its_undo_needs_its_own_words() {
     assert_eq!(read(), mine.replace("- [ ] My ", "- [x] My "));
 }
 
+/// The label that the DM adds outside is in the file after the next act, whatever came before.
+#[test]
+fn other_words_in_a_task_end_the_history_of_its_package() {
+    for clear in [false, true] {
+        let (_temp, active, mut content, package) = one_package();
+        let file = active.path.join("Campaign.md");
+        let read = || fs::read_to_string(&file).unwrap();
+        content.toggle_package(package, false);
+        content.toggle_package(package, true);
+        let (from, to) = if clear {
+            content.toggle_package(package, false);
+            ("- [ ] ", "- [ ] My ")
+        } else {
+            content.module = Some(package);
+            let id = content.found().ids[0];
+            content.toggle_entry(package, id, false);
+            ("  - Only: ", "  - Only: [[My label]], ")
+        };
+        let load = |content: &mut CampaignContent| {
+            let (sender, receiver) = mpsc::channel();
+            sender.send(load_snapshot(&active, &[], &[])).unwrap();
+            content.pending = Some(receiver);
+            content.take_load(&Campaigns::default());
+        };
+        // The same words keep the history.
+        load(&mut content);
+        assert!(content.acts.next(false).is_some());
+        let mine = read().replacen(from, to, 1);
+        assert_ne!(read(), mine);
+        fs::write(&file, &mine).unwrap();
+        load(&mut content);
+        assert!(content.acts.of(package).is_none(), "clear: {clear}");
+        assert!(content.acts.next(false).is_none(), "clear: {clear}");
+        assert_eq!(read(), mine);
+        // The next act has an Undo again, back to the DM's words.
+        content.toggle_package(package, clear);
+        assert_ne!(read(), mine);
+        let undo = content.acts.next(false).unwrap().id;
+        design::acts::undo(&mut content, |page| &mut page.acts, undo);
+        assert_eq!(read(), mine);
+        assert!(content.acts.next(false).is_none());
+    }
+}
+
 #[test]
 fn choices_from_an_old_draft_wait_for_the_dm() {
     let (_temp, active, _, package) = one_package();
@@ -155,7 +199,8 @@ fn choices_from_an_old_draft_wait_for_the_dm() {
     let all = vec![PackageSelection::all(None, package)];
     let draft = |work: OldChoices| {
         let mut drafts = Drafts::new(Some(active.id));
-        let (claim, _) = drafts.claim::<()>(&Editor::default(), Kind::PACKAGE_CHOICES);
+        let editor = Editor::default();
+        let (claim, _) = drafts.claim::<()>(&editor, Kind::PACKAGE_CHOICES);
         claim.update(&mut drafts, &work);
         drafts.restart();
         let mut content = loaded_page(&active);

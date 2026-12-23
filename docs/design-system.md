@@ -1908,7 +1908,8 @@ separately (`5 of 6 chosen · 1 required`).
 Each act writes `Campaign.md` at once, says what it did (`Using “Ash Wraith”.`) and has one Undo and Redo. It
 changes the task of its own package and no other word: every label, link and line that the DM wrote stays. When
 that task changed in the file since the page read it, the act or its Undo stops and says
-`The choice for “X” changed in Campaign.md.` Two tasks for one package stop every act on it, with
+`The choice for “X” changed in Campaign.md.` When Splat reads other words in the task of a package than it last
+read or wrote, the history of that package ends. Two tasks for one package stop every act on it, with
 `Campaign.md has two tasks for “X”. Keep one.` While a campaign note cannot be read, no act takes an entry away,
 because the note can need it.
 

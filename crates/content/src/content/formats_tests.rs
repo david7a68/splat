@@ -460,10 +460,7 @@ fn an_act_on_a_package_changes_only_its_task_and_its_undo_wants_the_words_it_lef
     let package = (Some(id(1)), "Marches");
     let campaign = |row: &str, more: &str| {
         let text = fixture("campaign");
-        text.replace(
-            "Keep this prose.",
-            &format!("{row}{more}\nKeep this prose."),
-        )
+        text.replace("## Packages\n\n", &format!("## Packages\n\n{row}{more}"))
     };
     for (row, take, wanted) in &rows {
         let text = campaign(row, "");

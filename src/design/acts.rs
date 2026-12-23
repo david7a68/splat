@@ -355,6 +355,12 @@ impl<W: ?Sized> Acts<W> {
         });
     }
 
+    /// The object has other words now, so no act on it can be undone or made again.
+    pub fn end(&mut self, object: impl ToString) {
+        let object = object.to_string();
+        self.here.retain(|act| act.object != object);
+    }
+
     pub fn is_refusal(act: &Act<W>) -> bool {
         act.object == REFUSED
     }

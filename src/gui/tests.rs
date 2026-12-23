@@ -757,7 +757,10 @@ fn the_pages_share_one_header() {
                 (Page::Settings, "Campaigns"),
                 (Page::World, "No world notes yet"),
                 (Page::Library, "id:library-search"),
-                (Page::Campaign, "No changes"),
+                (
+                    Page::Campaign,
+                    "Choose which packages this campaign can use. Search, fights and Lookup use this list.",
+                ),
             ] {
                 shell.show_page(page);
                 header(shell, page.name(), first);
