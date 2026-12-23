@@ -378,10 +378,13 @@ fn creature_form(
         .search_name("Search creatures and groups")
         .initial_search(run.page.group_search.clone())
         .create("Make up")
-        .create_alternate("New group", |root: &mut SplatRoot, name, _, cx| {
-            root.app.new_run_group(name);
-            cx.notify();
-        })
+        .create_alternate(
+            "Make a group with this name",
+            |root: &mut SplatRoot, name, _, cx| {
+                root.app.new_run_group(name);
+                cx.notify();
+            },
+        )
         .placeholder("Find a creature or a group…")
         .width(room)
         .on_pick(|root, pick, _, cx| {

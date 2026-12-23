@@ -748,11 +748,11 @@ fn correct_makes_one_step_of_one_typed_value() {
     assert_eq!(hp(&mut shell, CASTER), 15);
     shell.press("ctrl-z");
     assert_eq!(hp(&mut shell, CASTER), 9, "the words and the press are one");
-    shell.replace_in("Tag for Ember Cultist", "Green");
+    shell.replace_in("Short note for Ember Cultist", "Green");
     shell.press("escape");
-    let empty = "Hint for Tag for Ember Cultist: Red base";
+    let empty = "Hint for Short note for Ember Cultist: Red base";
     shell.expect_target(empty, "Escape clears it");
-    enter(&mut shell, "Tag for Ember Cultist", "Blue");
+    enter(&mut shell, "Short note for Ember Cultist", "Blue");
     whole(
         &mut shell,
         &[
@@ -1550,7 +1550,7 @@ fn a_group_joins_at_its_total_by_key_and_by_drag() {
     shell.show_page(Page::Run);
     shell.click("Find a creature or a group");
     shell.type_text("Ash Pack");
-    shell.click("New group “Ash Pack”");
+    shell.click("Make a group with this name");
     assert_eq!(open_group(&mut shell).as_deref(), Some("Ash Pack"));
 }
 

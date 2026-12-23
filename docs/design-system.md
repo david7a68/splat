@@ -2725,12 +2725,13 @@ is armed the column says `HIT` and gives the chance to hit.
 **States** (`roster::States`). First come the HP word and what waits for the DM: a missing initiative, a
 conflict, a due save and a number. Then death saves and concentration, the effects, and the plain conditions.
 When space is short, the HP word goes first, because the number says it, and so does `Concentrating` beside a
-due save. The DM's note comes after the conditions, with its icon and its first words. Then the other words become short (`Conc.`, `DC 12`, `Apply 8`). The name of the first condition can
-be cut to a few letters, and the level of Exhaustion always stays. No icon stands without its word or its
-number: what does not fit counts in `2 more` (`+2` in a narrow room). What waits for the DM has its room before
-that count and before the result of a roll. When there is no room for the result too, the hint has it. Last come
-the facts that show only when there is room: a side of its own, `as <creature>`, changes, loot and the sync state.
-The accessible name holds every word. Each part has its own press:
+due save. The DM's note comes after the conditions, with its icon and its first words, or its icon alone in a
+narrow column. Then the other words become short (`Conc.`, `DC 12`, `Apply 8`). The name of the first
+condition can be cut to a few letters, and the level of Exhaustion always stays. No icon stands without its
+word or its number: what does not fit counts in `2 more` (`+2` in a narrow room). What waits for the DM has
+its room before that count and before the result of a roll. When there is no room for the result too, the hint
+has it. Last come the facts that show only when there is room: a side of its own, `as <creature>`, changes,
+loot and the sync state. The accessible name holds every word. Each part has its own press:
 
 | Part | Press |
 | --- | --- |
@@ -3026,14 +3027,14 @@ In the other readers a press previews the roll, a save rolls its damage only, an
 
 ### Arrivals
 
-`Add to fight` (Ctrl+G) opens one scroll column in Setup and in the fight: one search for creatures and groups, the
-party members who are not in the fight, and the encounter groups. An addition writes the run file first, and a refused write keeps the
-roster and the typed words.
+`Add to fight` (Ctrl+G) opens one scroll column in Setup and in the fight: one search for creatures and
+groups, the party members who are not in the fight, and the encounter groups. An addition writes the run file
+first, and a refused write keeps the roster and the typed words.
 
 - **The search.** `Find a creature or a group` starts with the groups of this encounter, the groups of tonight's plan
   and the creatures that fight now (`Another Cinder Wolf`). For typed words it gives those groups first, then every
   creature of the campaign, then the other groups. `Make up “words”` adds a creature that has no file, and
-  `New group` opens the editor.
+  `Make a group with this name` opens the editor.
 - **A creature.** Its Count, HP, AC, Initiative and Side show, with the stat block's values as hints. The
   keyboard goes to HP. `Reset to defaults` clears the edits. The reason for a blocked Add stands above the
   button and keeps its line. A made-up creature needs HP.

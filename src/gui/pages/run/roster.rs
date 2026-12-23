@@ -324,7 +324,8 @@ pub(super) fn life(
 /// A room for states that keeps only the marks of HP and concentration beside the conditions.
 const NARROW: Pixels = px(152.0);
 
-/// A note shows its first words in the row. The card has the rest.
+/// A note shows its first words in the row, or its icon where they have no room. The card has the
+/// rest.
 const NOTE_LETTERS: usize = 28;
 
 type Press = Box<dyn Fn(&mut SplatRoot, usize, &mut Window, &mut Context<SplatRoot>)>;
@@ -380,9 +381,7 @@ impl Part {
     }
 
     fn shown(&self) -> String {
-        format!("{} {}", self.icon, self.words)
-            .trim_start()
-            .to_owned()
+        format!("{} {}", self.icon, self.words).trim().to_owned()
     }
 
     fn shorten(&mut self) {
@@ -549,6 +548,7 @@ impl States {
             };
             let part = Part {
                 gives: true,
+                short: Some(String::new()),
                 ..part(words, c.text).icon(icons::NOTE)
             };
             conditions.push(vec![part.act(
@@ -582,6 +582,8 @@ impl States {
     fn width(mut self, scale: RunScale, window: &Window) -> Pixels {
         self.first.retain(|part| !part.said);
         self.first.iter_mut().for_each(Part::shorten);
+        let conditions = self.conditions.iter_mut().flatten();
+        conditions.for_each(Part::shorten);
         let sum = |sum: Pixels, part: &Part| sum + part.width(scale, window);
         let waits = self.first.iter().filter(|part| part.press.is_some());
         let waits = waits.fold(theme::MIN_TARGET, sum);
@@ -594,7 +596,7 @@ impl States {
     /// the DM, or the count beside it, has no room. A part of `first` with a press waits: it has its
     /// room before the others and before their count.
     fn fitted(
-        self,
+        mut self,
         p: &Participant,
         room: Pixels,
         scale: RunScale,
@@ -622,6 +624,11 @@ impl States {
         // Each part pays for a dot, and the last one has none.
         let end = room + dot(scale, window);
         let mut tight = room < NARROW;
+        let all = self.conditions.iter().map(|group| sum(group));
+        if tight && all.fold(sum(&self.first), |all, group| all + group) > end {
+            let conditions = self.conditions.iter_mut().flatten();
+            conditions.for_each(Part::shorten);
+        }
         let mut first = self.first;
         let least = self.conditions.first();
         let least = least.map_or(px(0.0), |group| sum(group).min(px(120.0)));
