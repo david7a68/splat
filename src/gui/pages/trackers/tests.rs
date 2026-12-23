@@ -578,7 +578,9 @@ fn quick_actions_amounts_and_values() {
     shell.type_text("7");
     shell.click("Crowd loves it");
     assert_eq!(value(&mut shell, "favor", None), 8);
-    shell.press("ctrl-z ctrl-z");
+    shell.press("ctrl-z");
+    assert_eq!(value(&mut shell, "favor", None), 7);
+    shell.press("ctrl-z");
     assert_eq!(value(&mut shell, "favor", None), 0);
 
     press_in_view(&mut shell, field);
@@ -773,6 +775,36 @@ fn quick_actions_amounts_and_values() {
     shell.press("escape");
     assert_eq!(fs::read(&ledger).unwrap(), before);
 
+    // When the field goes away, the unwritten number and its reason stay together.
+    for (number, leave, reason) in [
+        ("-1", "field", "Crowd Favor cannot go below 0."),
+        ("2x", "search", "Type a whole number."),
+        ("-2", "close", "Crowd Favor cannot go below 0."),
+    ] {
+        press_in_view(&mut shell, field);
+        shell.type_text(number);
+        match leave {
+            "field" => {
+                press_in_view(&mut shell, "Set value: Elapsed race time");
+                assert_eq!(typed(&mut shell).as_deref(), Some("0"));
+                shell.press("escape");
+            }
+            "search" => shell.type_in("Find a tracker", "time"),
+            _ => shell.press("ctrl-t ctrl-t"),
+        }
+        let words = if number == "2x" {
+            format!("“{number}” was not set for Crowd Favor. {reason}")
+        } else {
+            format!("You entered “{number}”. Nothing was recorded for Crowd Favor. {reason}")
+        };
+        shell.expect_contains(&words);
+        assert_eq!(fs::read(&ledger).unwrap(), before);
+        if leave == "search" {
+            shell.capture_step("trackers__unwritten-value");
+            shell.click("Clear tracker search");
+        }
+    }
+
     // A failed write needs an explicit retry, even after the file is repaired.
     press_in_view(&mut shell, field);
     shell.type_text("9");
@@ -821,6 +853,18 @@ fn a_notice_from_its_mark_to_done() {
     expect_focus(&mut shell, "Cistern or Sands");
     shell.expect_unclipped("Roll Rival Track");
     shell.expect_no_target("id:trackers-show-due", "the Bell is in view");
+    let menu = "More actions for Seals";
+    for _ in 0..30 {
+        shell.press("tab");
+        if crate::gui::kit::probe::focused().map(|(bounds, _)| bounds) == shell.bounds(menu) {
+            break;
+        }
+    }
+    expect_focus(&mut shell, menu);
+    shell.expect_unclipped("id:trackers-show-due");
+    shell.press("ctrl-t ctrl-t");
+    shell.expect_unclipped("Roll Rival Track");
+    expect_focus(&mut shell, "Find a tracker");
     shell.click("Show notice");
     expect_focus(&mut shell, "Roll Rival Track");
     shell.capture("trackers__03-trackers-a-notice__960x640");

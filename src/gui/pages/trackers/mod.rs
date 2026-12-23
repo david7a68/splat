@@ -299,7 +299,7 @@ pub(crate) fn render_view(
             state.last.take();
             state.hold = Rc::default();
             // The search can hide the field of an amount, which holds the number keys.
-            root.app.trackers.end_asking(&HERE, false);
+            root.app.trackers.leave_trackers();
         },
     )
     .focus_selected(root.pages.trackers.resume.take())

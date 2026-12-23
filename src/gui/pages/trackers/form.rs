@@ -68,7 +68,6 @@ pub(super) fn menu(
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
     let id = trigger(key);
-    let back = state.resume.get() && state.last.borrow().as_ref() == Some(&id);
     let handle = state.stop(&id, window, cx);
     let button = kit::IconButton::more(id, name).track(&handle);
     let action = |delete| {
@@ -97,10 +96,7 @@ pub(super) fn menu(
                 .removal()
                 .on_click(action(true)),
         );
-    div()
-        .flex_none()
-        .child(menu)
-        .children(back.then(|| kit::reveal::reveal(kit::reveal::Align::Least)))
+    div().flex_none().child(menu)
 }
 
 fn close(root: &mut SplatRoot) {

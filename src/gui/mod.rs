@@ -660,35 +660,21 @@ impl SplatRoot {
             .run()
             .filter(|_| self.app.page == Page::Run);
         let in_lookup = pages::lookup::has_keyboard(self, window, cx);
-        if !in_lookup
-            && self.notes_beside()
-            && !run.is_some_and(|run| run.closing() || run.ending())
-        {
-            self.app.sessions.notes_open = false;
-            self.return_from_notes(window, cx);
+        let close_notes =
+            self.notes_beside() && !run.is_some_and(|run| run.closing() || run.ending());
+        if self.app.page == Page::Sessions && pages::sessions::editing_field(window) {
+            return false;
+        }
+        if (in_lookup || !close_notes) && self.escape_in_lookup(in_lookup, window, cx) {
             cx.notify();
             return true;
         }
         let app = &mut self.app;
-        if app.page == Page::Sessions && pages::sessions::editing_field(window) {
-            return false;
-        }
-        let here = crate::trackers::view::AskedIn::Trackers;
-        let trackers = app.lookup.on_trackers();
-        let edits = !trackers && app.lookup.reader.takes_escape();
-        let place = app.lookup.place();
-        if trackers && app.trackers.asking(&here).is_some() {
-            app.trackers.end_asking(&here, false);
-        } else if !trackers && app.lookup.drawn() && !app.lookup.reader.link_choices().is_empty() {
-            app.lookup.reader.many = None;
-        } else if place == Place::Tile && app.lookup.cancel_accept() {
-        } else if in_lookup
-            && !edits
-            && !kit::field::typing(window)
-            && app.lookup.reading_tracker_history()
-        {
-            pages::lookup::press_step(self, crate::history::Step::Back, window, cx);
-        } else if place == Place::Panel
+        let edits = !app.lookup.on_trackers() && app.lookup.reader.takes_escape();
+        if close_notes {
+            app.sessions.notes_open = false;
+            self.return_from_notes(window, cx);
+        } else if app.lookup.place() == Place::Panel
             && !edits
             && (in_lookup
                 || app.page != Page::Library
@@ -710,6 +696,32 @@ impl SplatRoot {
             return app.page == Page::Party && !edits && pages::party::escape(self, window, cx);
         }
         cx.notify();
+        true
+    }
+
+    fn escape_in_lookup(
+        &mut self,
+        in_lookup: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let app = &mut self.app;
+        let here = crate::trackers::view::AskedIn::Trackers;
+        let trackers = app.lookup.on_trackers();
+        if trackers && app.trackers.asking(&here).is_some() {
+            app.trackers.end_asking(&here, false);
+        } else if !trackers && app.lookup.drawn() && !app.lookup.reader.link_choices().is_empty() {
+            app.lookup.reader.many = None;
+        } else if app.lookup.place() == Place::Tile && app.lookup.cancel_accept() {
+        } else if in_lookup
+            && !app.lookup.reader.takes_escape()
+            && !kit::field::typing(window)
+            && app.lookup.reading_tracker_history()
+        {
+            pages::lookup::press_step(self, crate::history::Step::Back, window, cx);
+        } else {
+            return false;
+        }
         true
     }
 

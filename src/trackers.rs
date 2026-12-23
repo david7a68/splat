@@ -164,6 +164,13 @@ pub struct Trackers {
     pub wants_review: Option<Rc<history::Deletion>>,
 }
 
+enum Finish {
+    Cancel,
+    Enter,
+    Leave,
+    Lost(&'static str),
+}
+
 impl Trackers {
     pub fn with_ids(next_id: fn() -> Uuid) -> Self {
         Self {
@@ -183,7 +190,7 @@ impl Trackers {
     ) -> bool {
         if self.played != played {
             // A number typed for one session is never recorded in another.
-            self.asking = None;
+            self.finish(Finish::Lost("The session in play changed."));
             self.rolls.clear();
             self.played = played;
         }
@@ -202,7 +209,7 @@ impl Trackers {
         if let Some(index) = read {
             self.manifest = Some(index.manifest(campaign));
             self.index = Some(index);
-            self.rules = self.rules_now();
+            self.replace_rules(self.rules_now());
             self.settle();
             self.last_check = None;
         }
@@ -215,6 +222,7 @@ impl Trackers {
     }
 
     fn change_campaign(&mut self, campaign: Option<&Campaign>) {
+        self.finish(Finish::Lost("The campaign changed."));
         let id = campaign.map(|campaign| campaign.id);
         self.acts.campaign(id);
         self.deleted.campaign(id);
@@ -321,12 +329,22 @@ impl Trackers {
         }
     }
 
+    fn replace_rules(&mut self, rules: Rules) {
+        if self
+            .asking
+            .as_ref()
+            .is_some_and(|ask| !ask.still_shown(&rules))
+        {
+            self.finish(Finish::Lost("The house rule note changed."));
+        }
+        self.rules = rules;
+    }
+
     fn settle(&mut self) {
         self.revision.revise(|settles| {
             *settles += 1;
             Changed::Yes
         });
-        self.asking.take_if(|ask| !ask.still_shown(&self.rules));
         self.state = replay(&self.rules, &self.ledger, &self.today);
         self.ended = self
             .ledger
@@ -410,7 +428,7 @@ impl Trackers {
             Err(why) => why,
         };
         if changed {
-            self.rules = rules;
+            self.replace_rules(rules);
             self.baseline = None;
         }
         self.read_disk();
@@ -588,6 +606,7 @@ impl Trackers {
     }
 
     fn ask(&mut self, asked: Asked, original: Option<i64>, from: &AskedIn) {
+        self.finish(Finish::Leave);
         let Some(note) = asked.owner(&self.rules) else {
             return;
         };
@@ -647,64 +666,89 @@ impl Trackers {
 
     /// Enter applies the number, and keeps the field when nothing was recorded. Escape closes it.
     pub fn end_asking(&mut self, from: &AskedIn, enter: bool) {
-        let Some(mut asking) = self.asking.take_if(|asking| asking.from == *from) else {
+        if self.asking(from).is_some() {
+            self.finish(if enter { Finish::Enter } else { Finish::Cancel });
+        }
+    }
+
+    /// Only this function removes a field. A refusal belongs to the field while it is
+    /// visible, then to the results. Only Enter retries a refused write.
+    fn finish(&mut self, end: Finish) {
+        let Some(mut asking) = self.asking.take() else {
             return;
         };
-        if !enter {
+        self.focus_asking = false;
+        if matches!(end, Finish::Cancel) {
             return;
         }
         let amount = parse_signed(&asking.typed).filter(|n| i32::try_from(*n).is_ok());
         if amount.is_some() && amount == asking.original {
             return;
         }
-        asking.state = match (&asking.asked, amount) {
-            (_, None) => view::InputState::Invalid,
-            (Asked::Amount(action), amount) => {
-                if self.press(action, amount) {
-                    return;
+        let enter = matches!(end, Finish::Enter);
+        let apply = enter
+            || matches!(end, Finish::Leave)
+                && matches!(asking.asked, Asked::Value(_))
+                && asking.warning().is_none();
+        if apply {
+            asking.state = match (&asking.asked, amount) {
+                (_, None) => view::InputState::Invalid,
+                (Asked::Amount(action), amount) => {
+                    if self.press(action, amount) {
+                        return;
+                    }
+                    // An action reports in the results and always waits for Enter.
+                    view::InputState::Editing
                 }
-                // An action reports in the results and always waits for Enter.
-                view::InputState::Editing
-            }
-            (Asked::Value(line), Some(value)) => {
-                let (key, instance) = (line.tracker.as_str(), line.line.as_deref());
-                let name = place_name(&self.rules, key, instance);
-                let act = Act::Set {
-                    key,
-                    instance,
-                    value,
-                };
-                let object = view::line_object(key, instance);
-                let Err(why) = self.try_act((object, &name), None, act) else {
-                    return;
-                };
-                view::InputState::Refused(why)
-            }
-        };
-        if asking.still_shown(&self.rules) {
+                (Asked::Value(line), Some(value)) => {
+                    let (key, instance) = (line.tracker.as_str(), line.line.as_deref());
+                    let name = place_name(&self.rules, key, instance);
+                    let act = Act::Set {
+                        key,
+                        instance,
+                        value,
+                    };
+                    let object = view::line_object(key, instance);
+                    let Err(why) = self.try_act((object, &name), None, act) else {
+                        return;
+                    };
+                    view::InputState::Refused(why)
+                }
+            };
+        }
+        if enter && asking.still_shown(&self.rules) {
             self.focus_asking = true;
             self.asking = Some(asking);
-        } else if let view::InputState::Refused(why) = asking.state {
-            self.acts.refuse(why);
+        } else if let Asked::Value(line) = asking.asked {
+            let words = match asking.state {
+                view::InputState::Refused(why) => format!("You entered “{}”. {why}", asking.typed),
+                _ => {
+                    let name = place_name(&self.rules, &line.tracker, line.line.as_deref());
+                    let why = match end {
+                        Finish::Lost(why) if amount.is_some() => why,
+                        _ => "Type a whole number.",
+                    };
+                    format!("“{}” was not set for {name}. {why}", asking.typed)
+                }
+            };
+            self.acts.refuse(words);
         }
     }
 
     /// Keep the reason for a failed write when the panel that would show it closes.
     pub fn leave_trackers(&mut self) {
-        let here = AskedIn::Trackers;
-        self.blur_asking(&here);
-        if let Some(asking) = self.asking.take_if(|ask| ask.from == here)
-            && let view::InputState::Refused(why) = asking.state
-        {
-            self.acts.refuse(why);
+        if self.asking(&AskedIn::Trackers).is_some() {
+            self.finish(Finish::Leave);
         }
     }
 
     /// These tiles left the screen: a field open in one of them ends.
     pub fn tiles_hidden(&mut self, left: &dyn Fn(&str, &str) -> bool) {
-        self.asking.take_if(
-            |asking| matches!(&asking.from, AskedIn::Tile { grid, tile } if left(grid, tile)),
-        );
+        if self.asking.as_ref().is_some_and(
+            |ask| matches!(&ask.from, AskedIn::Tile { grid, tile } if left(grid, tile)),
+        ) {
+            self.finish(Finish::Cancel);
+        }
     }
 
     pub fn end(&mut self, drawn: &Notice, act: Act<'_>, now: Clock<'_>) {

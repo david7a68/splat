@@ -674,6 +674,16 @@ fn a_typed_number_and_the_files_new_words_both_stay() {
             assert_eq!(&race.file(), saved, "{spelling}");
         }
     }
+    // If the tracker goes away, name the old field while the rule still has its name.
+    race.trackers.ask_value(line, 9, &HERE);
+    race.trackers.set_typed(&HERE, "11");
+    race.edit_note(|note| note.replace("favor:", "cheers:"));
+    assert!(race.trackers.asking.is_none());
+    assert_eq!(
+        said(&race.trackers),
+        "“11” was not set for Crowd Favor. The house rule note changed."
+    );
+    assert_eq!(race.file(), nine);
 }
 
 #[test]

@@ -1644,6 +1644,7 @@ Leaving a changed value, including closing Trackers, applies it once. On a click
 button comes up, before the action runs. Switching programs keeps the field open. An unchanged number
 closes the field without a write, even if the spelling changed. An action with a typed amount waits for
 Enter. Keep a wrong number or a refused write with its reason until the DM edits or cancels.
+If the field goes away first, name the value, tracker and reason in the results. Never retry on close.
 
 When a press on a value or an action in Trackers, or its Undo, changes the notices above the list, the list
 keeps its place under a still pointer. Where the scroll cannot do this, leave blank room above the notices or
@@ -1657,7 +1658,8 @@ waits: the DM presses again. When a later change needs the act, Undo is refused,
 `Review delete…`.
 
 **A tracker's history.** The clock icon, `History of <tracker>`, opens the house rule note in Lookup at that
-history. Back or Escape returns to the button in the panel or Lookup tile, even with Notes open. Under the note's words,
+history. Back or Escape returns to the button in the panel or Lookup tile, even with Notes open.
+If the tile has nothing left to close, Escape closes Notes. Under the note's words,
 each tracker and day mark in play has a fold, `<name> history <N>`, with its start value and one row
 for each entry: its session where that changes,
 its words, the value it left, and a menu with `Delete tracker change`. The note's problems stand first.

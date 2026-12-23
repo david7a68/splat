@@ -114,6 +114,8 @@ fn a_quick_action_is_the_trackers_own_act() {
     // The amount: its digits are the field's, and the field belongs to this tile.
     let fourth = shell.expect_unclipped(SEAL);
     shell.press("3");
+    shell.focus_window_again();
+    assert_eq!(asking(&mut shell).as_deref(), Some(""));
     shell.type_text("2");
     shell.update_app(|app| app.trackers.end_asking(&AskedIn::Trackers, false));
     assert_eq!(asking(&mut shell).as_deref(), Some("2"));
@@ -514,7 +516,8 @@ fn trackers_in_the_lookup_tile_and_the_timeline_result() {
     shell.press("escape");
     expect_focus(&mut shell, "History of Elapsed race time");
     assert!(shell.notes_open(), "the history took Escape first");
-    shell.press("ctrl-j");
+    shell.press("escape");
+    assert!(!shell.notes_open(), "the next Escape closes Notes");
     shell.click(Query::under("trackers-scroll", "Cistern or Sands"));
     shell.expect_text(Query::under("trackers-sign", "Bell is due"));
     shell.expect_unclipped("id:trackers-show-due");
