@@ -246,22 +246,20 @@ pub(super) fn render<V: Host>(root: &mut V, window: &mut Window, cx: &mut Contex
         .item(kit::MenuItem::new("Ready").on_click(press(cx, "Ready")));
     let sort = kit::MenuButton::new("g-sort", kit::Button::quiet("g-sort-button", "Sort"))
         .item(kit::MenuItem::new("By name").on_click(press(cx, "By name")));
-    let header = kit::Header::new("Kit gallery")
-        .tabs(tabs)
-        .count(Some("Sample data only"))
-        .status(Some(
-            kit::status_link("g-files", status).on_click(press(cx, "Files to fix")),
-        ))
-        .status(Some(state))
-        .quiet(sort)
-        .quiet(kit::Button::quiet("g-quiet", "Quiet act").on_click(press(cx, "Quiet act")))
-        .more(kit::MenuItem::new("Rare act").on_click(press(cx, "Rare act")));
-    // The dialog belongs to this view.
-    let header = if page == 0 {
-        header.main(dialog)
-    } else {
-        header
-    };
+    let mut header = kit::Header::new("Kit gallery").tabs(tabs);
+    // The dialog and the name of the last act belong to this view.
+    if page == 0 {
+        header = header
+            .count(Some("Sample data only"))
+            .status(Some(
+                kit::status_link("g-files", status).on_click(press(cx, "Files to fix")),
+            ))
+            .status(Some(state))
+            .quiet(sort)
+            .quiet(kit::Button::quiet("g-quiet", "Quiet act").on_click(press(cx, "Quiet act")))
+            .main(dialog)
+            .more(kit::MenuItem::new("Rare act").on_click(press(cx, "Rare act")));
+    }
     let header = header.draw(root.room(window, cx), window, cx);
     let body = if page == 0 {
         controls(root.gallery(), window, cx)

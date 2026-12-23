@@ -230,16 +230,19 @@ pub(crate) fn campaign_form(
     let c = &root.app.campaigns;
     let (name, path) = c.form_words();
     let editing = c.editing();
+    // A folder that holds a campaign gives the name, so the keyboard goes to the next field.
+    let named = editing.is_none() && c.existing_name().is_some();
     let owner = editing.map_or_else(|| "add".into(), |id| id.to_string());
     let field_id = |prefix: &str| ElementId::Name(format!("{prefix}-{owner}").into());
     let mut title = TextField::new(field_id("campaign_name"), name.to_owned())
         .name("Campaign name")
-        .focus(focus)
+        .focus(focus && !named)
         .on_change(kit::on_edit(cx, |r, w: &str| {
             r.app.campaigns.set_form_name(w)
         }));
     let mut field = TextField::new(field_id("campaign_folder"), path.to_owned())
         .name("Folder")
+        .focus(focus && named)
         .on_change(kit::on_edit(cx, |r, w: &str| {
             r.app.campaigns.set_form_path(w)
         }));

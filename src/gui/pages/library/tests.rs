@@ -2067,6 +2067,9 @@ fn package_about() {
     let broken = manifest.replace("splat_kind: package", "splat_kind: [");
     std::fs::write(&path, &broken).unwrap();
     shell.focus_window_again();
+    let answer = shell.reload_from_disk();
+    assert!(answer.contains("Package.md"), "{answer}");
+    shell.click("Campaign");
     shell.expect_campaign_content();
     let open = "Open Emberfall Watch in Library";
     shell.click(open);
@@ -2086,7 +2089,8 @@ fn package_about() {
     shell.click("Campaign");
     shell.expect_campaign_content();
     assert!(!shell.has_target(open));
-    shell.press("alt-left");
+    assert_eq!(shell.reload_from_disk(), "Splat read the files again.");
+    shell.press("alt-left alt-left");
     shell.click("Undo write Package.md");
     loaded(&mut shell);
     assert_eq!(read(&path), broken);

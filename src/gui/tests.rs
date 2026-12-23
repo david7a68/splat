@@ -11,6 +11,7 @@ use crate::fixtures::Seed;
 use crate::{CampaignTab, CloseState, Page, SettingsTab};
 use gpui::{IntoElement, Modifiers, ParentElement, ScrollDelta, Styled, point, px, size};
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 impl Shell {
@@ -584,10 +585,17 @@ fn the_global_keys_open_and_close_panels() {
 #[test]
 fn the_pages_share_one_header() {
     let place = Cell::new(None);
-    let header = |shell: &mut Shell, page: &str| {
+    let starts = RefCell::new(HashMap::new());
+    // `first` are the first words of the content.
+    let header = |shell: &mut Shell, page: &str, first: &str| {
         let header = shell.expect_unclipped("Page header");
-        let here = (header.top(), header.bottom());
+        let rule = shell.expect_unclipped("Page header rule");
+        let here = (header.top(), rule.top(), rule.bottom(), header.bottom());
         assert_eq!(place.replace(Some(here)).unwrap_or(here), here, "{page}");
+        let start = shell.expect_text(first.into()).top();
+        assert!(start >= header.bottom(), "{page}: {start} in {header:?}");
+        let mut starts = starts.borrow_mut();
+        assert_eq!(*starts.entry(page.to_owned()).or_insert(start), start);
     };
     let shown = super::harness::layouts("gpui-header", Seed::Campaign, |shell| {
         shell.expect_index();
@@ -595,9 +603,13 @@ fn the_pages_share_one_header() {
             if lookup {
                 shell.press("ctrl-k");
             }
-            for page in [Page::Timeline, Page::Settings, Page::Campaign] {
+            for (page, first) in [
+                (Page::Timeline, "Nothing on the timeline yet"),
+                (Page::Settings, "Campaigns"),
+                (Page::Campaign, "No changes"),
+            ] {
                 shell.show_page(page);
-                header(shell, page.name());
+                header(shell, page.name(), first);
                 if lookup {
                     let slug = page.name().to_lowercase();
                     shell.capture_layout(&format!("gpui-header-{slug}"));
@@ -631,26 +643,62 @@ fn the_pages_share_one_header() {
                 });
                 assert!(shell.read_app(|app| app.campaign_tab()) == tab);
             }
-            // Ctrl+Tab from a field: the keyboard goes to the chosen tab, and back.
-            shell.click_through(&["Settings", "Add another campaign"]);
-            for tab in [SettingsTab::Recording, SettingsTab::Account] {
-                shell.press("ctrl-tab");
-                assert!(shell.read_app(|app| app.settings_tab) == tab);
-                let on_page =
-                    shell.read_root_window(|root, window, _| root.focus.is_focused(window));
-                assert!(!on_page, "a tab has the keyboard");
-            }
+            walk_settings_tabs(shell);
             (quiet, row)
         });
         shell.click_through(&["id:active-campaign", "Close campaign"]);
         shell.show_page(Page::World);
-        shell.expect_unclipped("Open a campaign");
-        header(shell, "no campaign");
+        header(shell, "no campaign", "No campaign open");
         shown
     });
     let all = [(true, true); 2];
     assert_eq!(shown.minimum[1], (false, false), "Lookup leaves 454 px");
     assert!(shown.compact[0] == all[0] && shown.desktop == all && shown.full_4k == all);
+    // Here one tab has room for the row and the other has not.
+    let mut shell = Shell::sized("gpui-header-forms", Seed::Campaign, 1060., 640.);
+    shell.press("ctrl-k");
+    let rows = walk_settings_tabs(&mut shell);
+    assert_eq!(rows, [true, false, true, false, true, false]);
+}
+
+/// Each way to the other tab, from a field and from a tab, takes the keyboard to the chosen tab.
+/// Gives where the tabs are a row, and not a drop-down.
+fn walk_settings_tabs(shell: &mut Shell) -> [bool; 6] {
+    const LIST: &str = "id:settings-tabs-list-button";
+    shell.click_through(&["Settings", "Add another campaign"]);
+    let [account, recording] = [SettingsTab::Account, SettingsTab::Recording];
+    let walk = [
+        ("ctrl-tab", recording),
+        ("ctrl-tab", account),
+        ("right", recording),
+        ("left", account),
+        ("enter down enter", recording),
+        ("left", account),
+    ];
+    let rows = walk.map(|(keys, tab)| {
+        // Enter opens the drop-down. A row has the arrows alone.
+        let opens = keys.starts_with("enter") && shell.has_target(LIST);
+        let keys = if keys.starts_with("enter") && !opens {
+            "right"
+        } else {
+            keys
+        };
+        shell.press(keys);
+        assert!(shell.read_app(|app| app.settings_tab) == tab, "{keys}");
+        let row = !shell.has_target(LIST);
+        let at = match row {
+            true => shell.expect_unclipped(Query::under("settings-tabs", tab.label())),
+            false => shell.expect_unclipped(LIST),
+        };
+        let (keyboard, _) = kit::probe::focused().expect("a control has the keyboard");
+        assert!(at.contains(&keyboard.center()), "{keys}: {keyboard:?}");
+        row
+    });
+    shell.press("tab");
+    let add = shell.expect_unclipped("Add another campaign");
+    let next = kit::probe::focused();
+    assert!(next.is_some_and(|(at, _)| add.contains(&at.center())));
+    rows
 }
 
 /// Escape goes from the innermost layer out, and never loses the typed title.
@@ -792,12 +840,16 @@ fn the_switcher_lists_and_changes_the_campaign() {
     shell.click(undo);
     let name = |shell: &mut Shell| shell.read_app(|app| app.campaigns.form_words().0.to_owned());
     assert_eq!(name(&mut shell), "Harbor draft");
-    shell.click_through(&["Discard", "id:settings-reload"]);
+    shell.click("Discard");
+    let success = "Splat read the files again.";
+    assert_eq!(shell.reload_from_disk(), success);
     assert!(!shell.has_target("Switch failed"));
-    shell.expect_words("Splat read the files again.");
     shell.replace_in("Campaign name", "Second draft");
     shell.click("Discard");
+    assert_eq!(shell.reload_line(), success);
     let emberfall = switch(&mut shell, EMBERFALL);
+    assert_eq!(shell.page(), Page::Settings);
+    assert_ne!(shell.reload_line(), success, "that was the other campaign");
     data.active_campaign_id = Some(emberfall);
     assert_eq!(read(&settings), data);
     shell.click_through(&["id:active-campaign", "Close campaign"]);

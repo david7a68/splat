@@ -109,10 +109,10 @@ fn link_and_folder() {
         (Some(other), "Leave this draft".to_owned())
     );
     std::fs::write(moved.join("Campaign.md"), "---\nsplat_id: [\n---\n").unwrap();
-    shell.click("id:settings-reload");
-    assert!(!shell.shows_text("Splat read the files again."));
-    shell.click("Campaign");
+    let answer = shell.reload_from_disk();
     let fault = shell.read_app(|app| app.campaigns.manifest_error(first).unwrap().to_owned());
+    assert_eq!(answer, fault, "one fault, once");
+    shell.click("Campaign");
     assert!(shell.shows_text(&fault));
 }
 
@@ -546,8 +546,20 @@ fn packages_repair_an_invalid_note() {
     std::fs::write(&file, "---\nsplat_schema: 2\nsplat_id: [\n---\n").unwrap();
     let marches = shell.read_app(|app| app.campaign_content.package_rows()[1].id);
     shell.click(&format!("id:content-use-{marches}"));
-    // Splat stays in front, as when a sync writes. The choices stay.
-    shell.click_through(&["Settings", "id:settings-reload", "Campaign"]);
+    // Splat stays in front, as when a sync writes. The choices stay. They hold the list of
+    // campaigns, and a file that Splat cannot read comes before that.
+    let answer = shell.reload_from_disk();
+    assert!(answer.contains(BROKEN), "{answer}");
+    let away = active.path.with_extension("away");
+    std::fs::rename(&active.path, &away).unwrap();
+    let answer = shell.reload_from_disk();
+    assert!(
+        answer.ends_with("It was moved or deleted outside Splat."),
+        "{answer}"
+    );
+    std::fs::rename(&away, &active.path).unwrap();
+    assert!(shell.reload_from_disk().contains(BROKEN));
+    shell.click("Campaign");
     shell.expect_campaign_content();
     assert!(shell.read_app(|app| app.campaign_content.dirty()));
     shell.expect_contains("Notes/Broken.md cannot be read. Line 3 opens a list");
@@ -571,6 +583,7 @@ fn packages_repair_an_invalid_note() {
     shell.click("Campaign");
     shell.expect_campaign_content();
     assert!(!shell.has_target("Repair Broken.md in Library"));
+    assert_eq!(shell.reload_from_disk(), "Splat read the files again.");
 }
 
 fn checked(shell: &mut Shell) {

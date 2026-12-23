@@ -137,7 +137,7 @@ impl Campaigns {
             store: Some(store),
             ..Default::default()
         };
-        let _ = campaigns.reload_from_disk();
+        campaigns.reload_from_disk();
         campaigns
     }
 
@@ -203,6 +203,13 @@ impl Campaigns {
 
     pub fn manifest_error(&self, id: Uuid) -> Option<&str> {
         self.manifest_errors.get(&id).map(String::as_str)
+    }
+
+    /// The fault of the settings file, then of each `Campaign.md`, in the order of the list.
+    pub fn read_faults(&self) -> impl Iterator<Item = &str> {
+        let campaigns = self.data.campaigns.iter();
+        let manifests = campaigns.filter_map(|campaign| self.manifest_error(campaign.id));
+        self.error.as_deref().into_iter().chain(manifests)
     }
 
     pub fn editing(&self) -> Option<Uuid> {
@@ -754,10 +761,9 @@ impl Campaigns {
         store.check_save(data)
     }
 
-    /// The error is the first file that Splat could not read.
-    pub fn reload_from_disk(&mut self) -> Result<(), String> {
+    pub fn reload_from_disk(&mut self) {
         let Some(store) = &mut self.store else {
-            return Ok(());
+            return;
         };
         self.form_error = None;
         self.folder = Folder::Unchecked;
@@ -780,10 +786,6 @@ impl Campaigns {
             }
             Err(error) => self.error = Some(error),
         }
-        let mut campaigns = self.data.campaigns.iter();
-        let manifest = campaigns.find_map(|campaign| self.manifest_error(campaign.id));
-        let fault = self.error.as_deref().or(manifest);
-        fault.map_or(Ok(()), |fault| Err(fault.to_owned()))
     }
 
     fn read_manifests(&mut self, data: &mut UserData) {
@@ -918,7 +920,7 @@ impl Campaigns {
             return Err(OTHER_LINK.into());
         }
         let write = ManifestWrite::restore_campaign(campaign, &path, &text)?;
-        let _ = self.reload_from_disk();
+        self.reload_from_disk();
         Ok(write)
     }
 
@@ -929,7 +931,7 @@ impl Campaigns {
     ) -> Result<(), String> {
         self.check_manifest_target(campaign)?;
         write.undo()?;
-        let _ = self.reload_from_disk();
+        self.reload_from_disk();
         Ok(())
     }
 
@@ -1202,7 +1204,7 @@ mod tests {
         let path = temp.path().join("Broken/Campaign.md");
         let valid = std::fs::read_to_string(&path).unwrap();
         std::fs::write(&path, "---\nsplat_id: [\n---\n").unwrap();
-        campaigns.reload_from_disk().unwrap();
+        campaigns.reload_from_disk();
         assert_eq!(campaigns.all().len(), 2);
         assert_eq!(campaigns.active_campaign(), Some(healthy.clone()));
         let broken = campaigns.all()[0].id;
@@ -1236,12 +1238,12 @@ mod tests {
             "splat_schema: 2\nsplat_session_folder: My sessions\ntags: [keep]",
         );
         std::fs::write(&path, &text).unwrap();
-        campaigns.reload_from_disk().unwrap();
+        campaigns.reload_from_disk();
         let text = format!("{text}\nLatest words read by the Campaign page.\n");
         std::fs::write(&path, &text).unwrap();
         campaigns.remember_campaign_document(&CampaignDocument::load(&campaign).unwrap());
         std::fs::remove_file(&path).unwrap();
-        campaigns.reload_from_disk().unwrap();
+        campaigns.reload_from_disk();
         assert!(!path.exists());
         assert!(CampaignDocument::load(&campaign).is_err());
         assert!(
@@ -1323,7 +1325,7 @@ mod tests {
         };
         assert!(campaigns.save_form().is_err());
         assert_eq!(name(&campaigns), "Outside");
-        campaigns.reload_from_disk().unwrap();
+        campaigns.reload_from_disk();
         campaigns.save_form().unwrap();
         assert_eq!(name(&campaigns), "My draft");
     }

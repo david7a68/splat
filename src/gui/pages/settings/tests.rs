@@ -68,6 +68,25 @@ fn switcher_and_folder_locks_name_the_available_exit() {
     shell.click("id:active-campaign");
     shell.click(crate::gui::harness::Query::menu("Back to fight"));
     assert_eq!(shell.page(), Page::Run);
+    // The fight holds the list of campaigns. When it ends, Splat reads the list without a press.
+    let other = shell.read_app(|app| app.campaigns.all()[1].clone());
+    let manifest = other.path.join("Campaign.md");
+    let words = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(&manifest, words.replace(&other.name, "Renamed outside")).unwrap();
+    let answer = shell.reload_from_disk();
+    assert!(
+        answer.contains("but not the list of campaigns.") && answer.ends_with(reason),
+        "{answer}"
+    );
+    let name = |shell: &mut Shell| shell.read_app(|app| app.campaigns.all()[1].name.clone());
+    assert_eq!(name(&mut shell), other.name);
+    shell.update(|root, _, cx| {
+        let campaign = root.app.campaigns.active_campaign().unwrap();
+        root.app.close_shown_run(&campaign);
+        cx.notify();
+    });
+    shell.expect_words("Splat read the files again.");
+    assert_eq!(name(&mut shell), "Renamed outside");
 }
 
 fn after_the_account_steps(shell: &mut Shell) {
@@ -718,7 +737,14 @@ fn signed_in_remote_list_and_link() {
     let folder = open.path.to_string_lossy().into_owned();
     add_from_switcher(&mut shell);
     shell.update_app(|app| app.campaigns.set_form_path(&folder));
-    shell.click_through(&["Check folder", "Open campaign"]);
+    // The folder gives the name, so the form gives the keyboard to the folder.
+    shell.click_through(&["Check folder", "Fold caret: Add campaign"]);
+    assert!(!shell.has_target("Folder"), "the form is closed");
+    shell.press("ctrl-n");
+    let field = shell.expect_bounds("Folder", "the form is open");
+    let keyboard = crate::gui::kit::probe::focused();
+    assert!(keyboard.is_some_and(|(at, _)| field.contains(&at.center())));
+    shell.click("Open campaign");
     assert_eq!(shell.campaign().dndbeyond_campaign_id, None);
     let other = shell.read_app(|app| {
         app.campaigns

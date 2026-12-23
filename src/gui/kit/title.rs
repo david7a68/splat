@@ -188,7 +188,6 @@ impl Header {
     /// Call it while the page is built: it names the act of Ctrl+N. `room` is the page's width.
     pub fn draw(mut self, room: Pixels, window: &mut Window, cx: &mut App) -> Div {
         self.main = self.main.map(|main| main.new_key(window, cx));
-        self.tabs = self.tabs.map(|row| row.keeps_focus(window, cx));
         let shown = self.fit(room, window);
         let (title, _) = self.title.unwrap_or_else(|| {
             let words = kit::text(Type::Title, colors().text, self.name.clone());
@@ -211,10 +210,7 @@ impl Header {
                 true => sign.draw(),
                 false => sign.brief().draw(),
             }));
-        let tabs = self.tabs.map(|row| match shown.tab_row {
-            true => row.into_any_element(),
-            false => row.into_list(window, cx).into_any_element(),
-        });
+        let tabs = self.tabs.map(|row| row.listed(!shown.tab_row));
         let left = flex_row()
             .flex_1()
             .min_w_0()
@@ -317,7 +313,7 @@ fn ruled(row: Div) -> Div {
         .w_full()
         .flex_none()
         .child(row)
-        .child(kit::rule().mt(LINE_GAP))
+        .child(kit::target(kit::rule().mt(LINE_GAP), "Page header rule"))
         .child(kit::gap(L))
 }
 

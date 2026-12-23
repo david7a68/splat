@@ -274,6 +274,13 @@ impl Lookup {
         self.load.answer.is_some() || self.load.next != Changed::Nothing
     }
 
+    /// The fault that stopped the last read, else each file that it could not read.
+    pub fn read_faults(&self) -> impl Iterator<Item = &str> {
+        let read = self.index.iter().filter(|_| self.error.is_none());
+        let files = read.flat_map(|index| &index.errors);
+        self.error.iter().chain(files).map(String::as_str)
+    }
+
     pub fn index(&self) -> Option<Arc<ContentIndex>> {
         self.index.clone()
     }
