@@ -195,6 +195,7 @@ On Session, the Notes hint identifies the current session or explains what to do
 the page order. Ctrl+, opens Settings. Choosing a page in the rail by click, Enter or Space
 works like its shortcut. Return to the last control still on that page. On a first visit, start
 at the open row in the list, the document in reading mode, the first tile or the selected tab.
+When a fault replaces the page content, the home is the action of the fault that changes no file.
 Clicking empty space keeps the keyboard in place. The fight’s command area takes the
 fight keys. With Notes open, choosing a page still gives that page the keyboard. Click the
 empty page area to send words to the note.
