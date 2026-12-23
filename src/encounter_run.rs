@@ -2592,8 +2592,9 @@ mod tests {
         }
         let external = fs::read(&path).unwrap();
         let mut broken: serde_json::Value = serde_json::from_slice(&external).unwrap();
-        // A fight from before the campaign's rule for monsters at 0 HP has neither of its fields.
-        // It goes on as it was: the dead keep their turns, also one that dies now.
+        // A fight from before the campaign's rule for monsters at 0 HP has neither of its fields,
+        // and no count of the round. It goes on as it was: the dead keep their turns, also one that
+        // dies now.
         let mut old = broken.clone();
         let rule = old["initiative"].as_object_mut().unwrap();
         assert!(
@@ -2603,7 +2604,8 @@ mod tests {
         for row in old["state"]["participants"].as_array_mut().unwrap() {
             row.as_object_mut().unwrap().remove("out_at_zero");
         }
-        assert_ne!(old, broken);
+        let count = old["state"].as_object_mut().unwrap().remove("count");
+        assert_eq!(count, Some(15.into()));
         fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
         let mut old = Run::open(&path, campaign).unwrap();
         for hurt in [false, true] {
@@ -2613,6 +2615,25 @@ mod tests {
             let turns = (old.state().listed(), old.current(), old.next_up());
             assert_eq!(turns, (vec![0, 1, 2], Some(1), Some(2)), "{hurt:?}");
         }
+        // Its count is the total of the file, whatever the DM changes before the first step.
+        for count in ["Rally at 17", "Lair action at 15", "Horn at 10"] {
+            old.play(Command::Condition(2, count.into()));
+        }
+        let lair = "Ka'ar’s turn. Lair action at 15.";
+        let cases: [(i64, &[&str]); 3] = [
+            (12, &[lair]),
+            (18, &[lair]),
+            (5, &[lair, "Guard 2’s turn. Horn at 10."]),
+        ];
+        for (total, turns) in cases {
+            old.play(Command::Initiative(1, Some(total)));
+            for turn in turns {
+                old.play(Command::Next);
+                assert_eq!(*old.last_log(), format!("Round 1: {turn}"), "to {total}");
+            }
+            (0..=turns.len()).for_each(|_| old.undo());
+        }
+        (0..3).for_each(|_| old.undo());
         assert_eq!(next_turns(&mut old, 3), [(1, 2), (2, 0), (2, 1)]);
         broken["state"]["order"][1] = broken["state"]["order"][0].clone();
         let broken = serde_json::to_vec(&broken).unwrap();
@@ -3977,6 +3998,106 @@ mod tests {
         let at = run.state().order[run.state().cursor];
         run.play(Command::Presence(at, true));
         assert_eq!(run.current(), Some(at));
+    }
+
+    /// Each count is said one time in a round, with the first turn below it, whatever the DM
+    /// changes.
+    #[test]
+    fn a_round_says_each_count_once() {
+        use Command::{Begin, Damage, Health, Initiative as Total, Next, Presence};
+        const COUNTS: [i64; 10] = [30, 25, 22, 20, 17, 15, 12, 10, 7, 3];
+        let a = |total| Total(0, Some(total));
+        let b = |total| Total(1, Some(total));
+        let c = |total| Total(2, Some(total));
+        let late = |total| Command::Join(guard_group("Late", 1), Some(total), Joins::Group);
+        let gone = |row| Presence(row, false);
+        let dies = |row| Damage(row, 99);
+        let dead = || Health(0, Some(0), Some(20));
+        // A has 25, B 20, C 15 and D 10. The DM makes the changes in the setup (0), on the turn of
+        // A (1) or on the turn of B (2). The totals are those of each turn of round 1, and of the
+        // first one of round 2.
+        type Case<'a> = (usize, Vec<Command>, &'a [i64]);
+        let cases: [Case; 22] = [
+            (1, vec![], &[25, 20, 15, 10, 25]),
+            // The creature that has the turn goes down, up, or both.
+            (1, vec![a(22)], &[25, 20, 15, 10, 22]),
+            (1, vec![a(17)], &[25, 20, 17, 15, 10, 20]),
+            (1, vec![a(12)], &[25, 20, 15, 12, 10, 20]),
+            (1, vec![a(5)], &[25, 20, 15, 10, 5, 20]),
+            (2, vec![b(23)], &[25, 20, 15, 10, 25]),
+            (2, vec![b(28)], &[25, 20, 15, 10, 28]),
+            (1, vec![a(5), a(21)], &[25, 20, 15, 10, 21]),
+            // It goes down past a place that takes no turn.
+            (1, vec![dies(1), a(17)], &[25, 17, 15, 10, 17]),
+            (1, vec![gone(1), a(17)], &[25, 17, 15, 10, 17]),
+            (1, vec![gone(1), dies(2), a(12)], &[25, 12, 10, 12]),
+            // Another one moves.
+            (2, vec![c(23)], &[25, 20, 10, 25]),
+            (1, vec![b(5)], &[25, 15, 10, 5, 25]),
+            // An arrival above or below the count, here or absent.
+            (2, vec![late(22)], &[25, 20, 15, 10, 25]),
+            (2, vec![late(17)], &[25, 20, 17, 15, 10, 25]),
+            (2, vec![late(17), gone(4)], &[25, 20, 15, 10, 25]),
+            (2, vec![b(5), late(22)], &[25, 20, 22, 15, 10, 5, 25]),
+            (2, vec![b(5), late(22), gone(4)], &[25, 20, 15, 10, 5, 25]),
+            // The one that has the turn stops.
+            (2, vec![b(12), gone(1)], &[25, 20, 15, 10, 25]),
+            (2, vec![dies(1)], &[25, 20, 15, 10, 25]),
+            // The first one of the setup does not act.
+            (0, vec![dead()], &[20, 15, 10, 20]),
+            (0, vec![dead(), gone(1)], &[15, 10, 15]),
+        ];
+        for (at, (played, changes, totals)) in cases.into_iter().enumerate() {
+            let case = format!("case {at}, turns {totals:?}");
+            let four = rows_of(vec![creature(); 4]);
+            let mut run = Run::new(Uuid::new_v4(), "Round".into(), four, String::new()).unwrap();
+            for command in [a(25), b(20), c(15), Total(3, Some(10))] {
+                run.play(command);
+            }
+            // D has the reminders, and no case changes it.
+            for (letter, count) in ('a'..).zip(COUNTS) {
+                run.play(Command::Condition(3, format!("Bell {letter} at {count}")));
+            }
+            let mut turns = Vec::new();
+            let mut act = |run: &mut Run, command| {
+                let (before, lines) = (json(run), run.log_len());
+                run.play(command);
+                let after = json(run);
+                run.undo();
+                assert_eq!(json(run), before, "{case}: Undo");
+                run.redo();
+                assert_eq!(json(run), after, "{case}: Redo");
+                let new = run.state().log[lines..].join(" ");
+                let bells = new.split("Bell ").skip(1);
+                let bells = bells.map(|bell| bell[5..].split('.').next().unwrap().parse().unwrap());
+                let bells = Vec::<i64>::from_iter(bells);
+                if new.contains("’s turn.") || !bells.is_empty() {
+                    let total = run.row(run.current().unwrap()).initiative;
+                    turns.push((total.unwrap(), bells));
+                }
+            };
+            for command in [Begin, Next].into_iter().take(played).chain(changes) {
+                act(&mut run, command);
+            }
+            if played == 0 {
+                act(&mut run, Begin);
+            }
+            while run.state().round == 1 {
+                act(&mut run, Next);
+            }
+            // Round 2 starts with what is left of round 1, and with the counts above its first turn.
+            let last = totals.len() - 1;
+            let below = |count| totals[..last].iter().position(|total| *total < count);
+            let bells = |place: usize| {
+                let left = move |count: &i64| below(*count).unwrap_or(last) == place;
+                let above = move |count: &i64| place == last && *count > totals[last];
+                let left = COUNTS.into_iter().filter(left);
+                Vec::from_iter(left.chain(COUNTS.into_iter().filter(above)))
+            };
+            let places = totals.iter().enumerate();
+            let expected = Vec::from_iter(places.map(|(place, total)| (*total, bells(place))));
+            assert_eq!(turns, expected, "{case}");
+        }
     }
 
     #[test]

@@ -367,28 +367,25 @@ pub fn turn(state: &mut super::State, edge: Edge, whose: usize) -> Result<Vec<St
     Ok(lines)
 }
 
-pub fn passed(state: &super::State, from: Option<i64>, wrapped: bool, to: usize) -> Vec<String> {
-    let Some(to) = state.participants.get(to) else {
-        return Vec::new();
-    };
-    let (from, to) = (from.unwrap_or(i64::MIN), to.initiative.unwrap_or(i64::MIN));
-    let crossed = |count: i64| {
-        if wrapped {
-            from >= count || to < count
-        } else {
-            from >= count && to < count
-        }
-    };
-    state
-        .participants
-        .iter()
-        .filter(|p| p.takes_turns())
-        .flat_map(|p| &p.conditions)
-        .filter(|condition| {
-            matches!(condition.time(), Some(Time::AtCount { at_count }) if crossed(at_count))
+/// The reminders at the counts that the round passes, from the highest. Each span has its first
+/// count, and the total where the next turn starts: that creature goes before a reminder at it.
+pub fn passed(state: &super::State, spans: &[(i64, i64)]) -> Vec<String> {
+    let acts = state.participants.iter().filter(|p| p.takes_turns());
+    let timed = acts.flat_map(|p| &p.conditions);
+    let mut timed: Vec<_> = timed
+        .filter_map(|condition| match condition.time() {
+            Some(Time::AtCount { at_count }) => Some((at_count, condition)),
+            _ => None,
         })
-        .map(|condition| format!("{}.", condition.words()))
-        .collect()
+        .collect();
+    timed.sort_by_key(|(count, _)| std::cmp::Reverse(*count));
+    let own = |(from, to): &(i64, i64)| {
+        let passed = timed
+            .iter()
+            .filter(|(count, _)| from >= count && to < count);
+        Vec::from_iter(passed.map(|(_, condition)| format!("{}.", condition.words())))
+    };
+    spans.iter().flat_map(own).collect()
 }
 
 pub fn from_stat_block(body: &str) -> Vec<Condition> {

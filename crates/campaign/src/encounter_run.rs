@@ -522,6 +522,11 @@ pub struct State {
     pub order: Vec<usize>,
     pub cursor: usize,
     pub round: u64,
+    /// The initiative count that the round reached: the total at which the last turn started, or
+    /// `i64::MIN` for no total. It only falls in a round, whatever the DM does to the totals. None
+    /// in Setup. A file from before this field gets it when it is read (`SavedRun::reopen`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<i64>,
     pub phase: Phase,
     pub log: Vec<String>,
     pub last_change: Option<String>,
@@ -658,10 +663,20 @@ impl State {
         self.cursor = self.first_turn(rule).ok_or(NOBODY_ACTS)?;
         self.round = 1;
         self.phase = Phase::Running;
-        Ok(format!(
-            "Round 1: {}{TURN}",
-            self.participants[self.order[self.cursor]].shown_name()
-        ))
+        let first = self.total(self.order[self.cursor]);
+        self.count = Some(first);
+        let said = effect::passed(self, &[(i64::MAX, first)]);
+        Ok(self.turn_line(said))
+    }
+
+    fn total(&self, row: usize) -> i64 {
+        self.participants[row].initiative.unwrap_or(i64::MIN)
+    }
+
+    fn turn_line(&self, said: Vec<String>) -> String {
+        let name = self.participants[self.order[self.cursor]].shown_name();
+        let turn = format!("Round {}: {name}{TURN}", self.round);
+        Vec::from_iter([turn].into_iter().chain(said)).join(" ")
     }
 
     pub fn next_turn(&mut self, roster_ties: bool) -> Result<String, String> {
@@ -674,12 +689,15 @@ impl State {
 
     fn start(&mut self, next: NextTurn) -> Result<String, String> {
         let ending = self.order[self.cursor];
-        // The current creature can have a lower total than a place that this round did not reach.
-        let from = self.participants[ending].initiative.max(next.first);
+        let from = self.count.unwrap_or(self.total(ending));
+        let starting = next.row;
+        let to = self.total(starting);
         if next.new_round {
             self.round = self.round.checked_add(1).ok_or("Round limit reached.")?;
+            self.count = Some(to);
+        } else {
+            self.count = Some(from.min(to));
         }
-        let starting = next.row;
         self.order = next.order;
         self.point_at(starting);
         use effect::Edge::{End, Start};
@@ -690,21 +708,15 @@ impl State {
             ended.extend(effect::turn(self, End, row)?);
         }
         self.log.extend(ended.into_iter().map(|(line, _)| line));
-        let mut said = effect::passed(self, from, next.new_round, starting);
+        let mut said = match next.new_round {
+            true => effect::passed(self, &[(from, i64::MIN), (i64::MAX, to)]),
+            false => effect::passed(self, &[(from, to)]),
+        };
         for (line, rolled) in effect::turn(self, Start, starting)? {
             let lines = if rolled { &mut said } else { &mut self.log };
             lines.push(line);
         }
-        let mut words = format!(
-            "Round {}: {}{TURN}",
-            self.round,
-            self.participants[starting].shown_name()
-        );
-        for line in said {
-            words.push(' ');
-            words.push_str(&line);
-        }
-        Ok(words)
+        Ok(self.turn_line(said))
     }
 
     /// A creature that is not here never has the turn while another one can act.
@@ -817,8 +829,6 @@ impl State {
     /// The one answer to who has the next turn. It can be the current creature.
     pub fn turn_after(&self, roster_ties: bool) -> Option<NextTurn> {
         let (order, from) = self.rest_of_round(roster_ties);
-        let first = order.get(from);
-        let first = first.and_then(|row| self.participants[*row].initiative);
         let mut passed = Vec::new();
         for at in (from..order.len()).chain(0..from) {
             let row = order[at];
@@ -826,7 +836,6 @@ impl State {
                 return Some(NextTurn {
                     row,
                     new_round: at < from,
-                    first,
                     order,
                     passed,
                 });
@@ -865,8 +874,6 @@ impl State {
 pub struct NextTurn {
     pub row: usize,
     new_round: bool,
-    /// The total of the first place that this round did not reach, also of one that is passed.
-    first: Option<i64>,
     /// The order when it starts.
     order: Vec<usize>,
     /// The rows that cannot take their turn.
@@ -918,7 +925,7 @@ pub struct SavedRun {
 
 impl SavedRun {
     pub fn reopen(bytes: &[u8], campaign: Option<Uuid>) -> Result<Self, String> {
-        let saved: Self =
+        let mut saved: Self =
             serde_json::from_slice(bytes).map_err(|error| format!("Invalid saved run: {error}"))?;
         let other = campaign.is_some_and(|campaign| saved.campaign != campaign);
         if saved.version != 1 || other || saved.id.is_nil() {
@@ -926,6 +933,10 @@ impl SavedRun {
         }
         if !valid_state(&saved.state) {
             return Err("Saved run state is invalid; its file has not been changed.".into());
+        }
+        let state = &mut saved.state;
+        if state.phase != Phase::Setup && state.count.is_none() {
+            state.count = Some(state.total(state.order[state.cursor]));
         }
         Ok(saved)
     }

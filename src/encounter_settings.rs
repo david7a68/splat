@@ -669,7 +669,10 @@ fn run_storage(folder: &str) -> Result<Value, String> {
 fn document_at(campaign: &Campaign, baseline: &str) -> Result<CampaignDocument, String> {
     let document = CampaignDocument::load(campaign)?;
     if document.text != baseline {
-        return Err("Campaign settings changed on disk. Reload before saving.".into());
+        let reload = crate::design::RELOAD;
+        return Err(format!(
+            "Campaign settings changed on disk. {reload}, then save."
+        ));
     }
     Ok(document)
 }
