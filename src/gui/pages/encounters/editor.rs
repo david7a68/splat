@@ -506,7 +506,6 @@ fn budget_bar(rating: &Rating) -> impl IntoElement {
     kit::flex_row()
         .id("difficulty-budgets")
         .w_full()
-        .pb(XS)
         .with_tooltip(rating.budget_line())
         .children(parts)
 }

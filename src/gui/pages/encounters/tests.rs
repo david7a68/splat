@@ -394,8 +394,10 @@ fn encounter_list() {
     assert_ne!(active(&mut shell).as_ref(), Some(&own));
     // A creature and the notes find an encounter too, and the row says which words it found.
     let search = "Search encounters, groups and fights by name";
+    shell.press("escape");
     shell.type_in(search, "cinder wolf");
     assert!(lists(&mut shell, "Bridge Ambush") && !lists(&mut shell, "Shrine of Cinders"));
+    shell.press("escape");
     shell.type_in(search, "signal");
     assert!(!lists(&mut shell, "Bridge Ambush"));
     assert_eq!(active(&mut shell).unwrap().1, "Shrine of Cinders");
@@ -409,6 +411,8 @@ fn encounter_list() {
         texts.iter().any(within),
         "the row shows the line of the notes"
     );
+    shell.capture("encounter-build__01g-found-in-notes__1200x800");
+    shell.press("escape");
     shell.type_in(search, "shrine signal");
     assert!(
         lists(&mut shell, "Shrine of Cinders"),
