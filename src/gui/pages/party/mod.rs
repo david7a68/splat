@@ -38,6 +38,9 @@ pub struct State {
     last_read: sheet::Kept<Option<Arc<Editor>>>,
     measured: Memo<Stamp, Arc<Vec<Measured>>>,
     focus_name: bool,
+    /// The keyboard goes back to `New character…` when the form closes.
+    add: Option<gpui::FocusHandle>,
+    form_origin: kit::pane_step::Detour<()>,
     pub(crate) page: usize,
     pub(crate) search: sheet::Search,
     reveal: std::cell::Cell<Option<String>>,
@@ -125,9 +128,15 @@ pub(crate) fn show_sync(root: &mut SplatRoot) {
 
 pub(super) const NEW_CHARACTER: &str = "New character";
 
-fn new_character(id: &'static str, primary: bool, cx: &Context<SplatRoot>) -> Button {
+fn new_character(
+    id: &'static str,
+    primary: bool,
+    focus: &gpui::FocusHandle,
+    cx: &Context<SplatRoot>,
+) -> Button {
     Button::primary_when(primary, id, NEW_CHARACTER)
         .opens_form()
+        .focus_handle(focus)
         .on_click(kit::clicked(cx, by_hand::add))
 }
 
@@ -351,6 +360,15 @@ pub(crate) fn render(
     let linked = campaign
         .as_ref()
         .is_some_and(|campaign| campaign.dndbeyond_campaign_id.is_some());
+    let form = root.app.party.by_hand.form.as_ref();
+    let form = form.is_some_and(|form| form.id().is_none());
+    let page = root.focus.clone();
+    let state = &mut root.pages.party;
+    let add = state.add.get_or_insert_with(|| cx.focus_handle()).clone();
+    if form {
+        state.form_origin.stands_for(&add);
+    }
+    state.form_origin.show((), form, &page, window, cx);
     let room = root.page_width(window, cx);
     inventory::show(root, !narrow(room), window, cx);
     let showing_sheet = !reviewing
@@ -400,7 +418,7 @@ pub(crate) fn render(
     if reviewing || !empty {
         actions.push(read_sheets(root, connected, linked, cx).into());
         if !reviewing && root.app.party.has_members() {
-            actions.push(new_character("party-add", false, cx).into());
+            actions.push(new_character("party-add", false, &add, cx).into());
         }
     }
     actions.push(context.into());
@@ -413,7 +431,7 @@ pub(crate) fn render(
     let body = if reviewing {
         pending::pane(root, cx)
     } else if empty {
-        empty_page(root, connected, linked, cx)
+        empty_page(root, &add, connected, linked, cx)
     } else {
         body(root, connected, room, window, cx)
     };
@@ -470,6 +488,7 @@ const NO_CHARACTERS: &str = "No characters yet";
 
 fn empty_page(
     root: &SplatRoot,
+    add: &gpui::FocusHandle,
     connected: bool,
     linked: bool,
     cx: &Context<SplatRoot>,
@@ -482,7 +501,7 @@ fn empty_page(
     } else {
         NO_CHARACTERS
     };
-    let steps = kit::empty::steps([new_character("party-empty-add", true, cx)]);
+    let steps = kit::empty::steps([new_character("party-empty-add", true, add, cx)]);
     let inventory = (connected && linked).then(|| {
         Button::secondary("party-empty-inventory", "Party inventory")
             .on_click(kit::clicked(cx, |root| _ = root.app.open_party_inventory()))

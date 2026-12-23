@@ -166,7 +166,8 @@ impl gpui::RenderOnce for Tile {
         let (element, answer) = match self.roll {
             Some((ask, inspired)) => {
                 let answer = cx.try_global::<Host>();
-                let answer = answer.and_then(|host| kit::roll_link::result(Some(&host.0), &focus));
+                let answer = answer
+                    .and_then(|host| kit::roll_link::result(Some(&host.0), &focus, &ask.link));
                 let key = (ask.roller.is_none() && ask.answers()).then(|| focus.clone());
                 let id = self.id.clone();
                 let element = kit::roll_link::bind(element, id, ask, key, inspired);

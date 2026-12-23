@@ -155,7 +155,7 @@ impl Remote {
         };
         let level = field.trim_start_matches("level");
         let pool = match (key, field) {
-            ("hp", "removedHitPoints") => return Some(self.max_hp),
+            ("hp", "removedHitPoints") => return Some(self.max_hp).filter(|max| *max > 0),
             ("slots", _) => pool(format!("spell_slots_{level}")),
             ("pact", _) => pool(format!("pact_slots_{level}")),
             (_, "uses") => {
@@ -167,6 +167,23 @@ impl Remote {
         };
         pool.map(|pool| pool.max)
             .or_else(|| self.limits.get(key).copied())
+    }
+
+    /// The DM's edit of this read, for a read with another limit: what is left stays as the DM set
+    /// it. None while each edited count has the same limit.
+    pub fn moved_limit(&self, now: &Self, key: &str, edit: &Value) -> Option<Value> {
+        let before = self.groups.get(key)?;
+        let mut kept = edit.clone();
+        for (field, spent) in edit.as_object()? {
+            let limits = self.most(key, field).zip(now.most(key, field));
+            if before[field] != *spent
+                && let Some((old, new)) = limits.filter(|(old, new)| old != new)
+            {
+                let left = (old - spent.as_i64()?).max(0);
+                kept[field] = (new - left).max(0).into();
+            }
+        }
+        (kept != *edit).then_some(kept)
     }
 
     /// `3 of 4 left`, or what is spent when the sheet names no limit.
@@ -518,7 +535,8 @@ pub(super) fn exchange(
         if now == Some(target) {
             continue;
         }
-        if now != baseline.groups.get(key) || (key == "hp" && baseline.max_hp != remote.max_hp) {
+        let moved = || baseline.moved_limit(&remote, key, target).is_some();
+        if now != baseline.groups.get(key) || moved() {
             let why = "Changed on D&D Beyond since your edit. Choose which values to keep.";
             problems.insert(key.clone(), why.to_owned());
             continue;

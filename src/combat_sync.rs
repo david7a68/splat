@@ -669,6 +669,10 @@ impl CombatSync {
         let editable_again = !first && !old.can_edit && new.can_edit;
         let keys: BTreeSet<_> = self.desired.keys().chain(new.groups.keys()).collect();
         for key in keys.into_iter().cloned().collect::<Vec<_>>() {
+            let edit = self.desired.get(&key);
+            let moved = edit.and_then(|edit| old.moved_limit(new, &key, edit));
+            let limit_moved = moved.is_some();
+            self.desired.extend(moved.map(|edit| (key.clone(), edit)));
             let (local, before) = (self.desired.get(&key), old.groups.get(&key));
             let (went, now) = (sent.get(&key), new.groups.get(&key));
             let settled = !outcome.blocked.contains_key(&key) && !self.blocked.contains_key(&key);
@@ -694,6 +698,8 @@ impl CombatSync {
                 "This sheet is editable again. Choose which values to keep."
             } else if before != now && before != local && went != now {
                 "Splat and D&D Beyond both changed this. Choose which to keep."
+            } else if limit_moved {
+                "D&D Beyond has another limit now. Choose which value to keep."
             } else {
                 continue;
             };

@@ -4,7 +4,7 @@ use crate::Page;
 use crate::fixtures::Seed;
 use crate::gui::harness::pointer;
 use crate::gui::harness::{Query, Shell};
-use gpui::px;
+use gpui::{Bounds, Pixels, px};
 use splat_character::character::EntitySnapshot;
 
 pub(crate) fn tab_to_entry(shell: &mut Shell, name: &str) {
@@ -52,6 +52,36 @@ impl Shell {
             self.replace_in(Query::under("party-hand-scroll:new", field), words);
         }
     }
+}
+
+/// The answer stands at its control: what was rolled, the dice, and the total that the rail shows.
+#[track_caller]
+fn expect_answer(shell: &mut Shell, control: Bounds<Pixels>, what: &str) {
+    let tip = shell.expect_unclipped("Roll result");
+    let near = control.dilate(px(24.)).intersects(&tip);
+    assert!(near && !control.intersects(&tip), "{control:?} {tip:?}");
+    let texts = shell.texts();
+    let mut texts = texts.iter().filter(|(_, at)| tip.contains(&at.center()));
+    let answer = texts.find(|(words, _)| words.contains(" · d20 "));
+    let answer = &answer.expect("the dice").0;
+    assert!(answer.contains(what), "{what}: {answer}");
+    let totals = answer.lines().filter_map(|line| line.split(" · ").next());
+    shell.expect_words(&totals.collect::<Vec<_>>().join(" · "));
+}
+
+/// The form of a new character closed, and its button has the keyboard.
+#[track_caller]
+fn expect_form_closed(shell: &mut Shell) {
+    assert!(shell.read_app(|app| {
+        app.party
+            .by_hand
+            .form
+            .as_ref()
+            .is_none_or(|f| f.id().is_some())
+    }));
+    let add = shell.expect_unclipped("New character…");
+    let focused = crate::gui::kit::probe::focused().map(|(at, _)| at);
+    assert_eq!(focused, Some(add), "New character… has the keyboard");
 }
 
 fn party(name: &str) -> Shell {
@@ -279,14 +309,10 @@ fn spend_wizard(shell: &mut Shell) {
             wizard.initial.resources.insert(key, left);
         }
         let raw = wizard.source.raw.as_object_mut().unwrap();
-        raw.extend([
-            ("removedHitPoints".into(), 11.into()),
-            ("temporaryHitPoints".into(), 0.into()),
-            (
-                "spellSlots".into(),
-                serde_json::json!([{"level": 1, "used": 1}, {"level": 2, "used": 3}]),
-            ),
-        ]);
+        raw.insert(
+            "spellSlots".into(),
+            serde_json::json!([{"level": 1, "used": 1}, {"level": 2, "used": 3}]),
+        );
     });
 }
 
@@ -400,6 +426,14 @@ fn linked_sheet_layout() {
             ] {
                 shell.expect_words(words);
             }
+            let [first, second] = [1, 2].map(|level| {
+                let slots = format!("Spell slots, level {level}: ");
+                shell
+                    .text_bounds(|words| words.starts_with(&slots))
+                    .unwrap()
+                    .top()
+            });
+            assert_eq!(first == second, width >= px(1920.), "one line of slots");
             shell.expect_no_target("Decrease Current HP", "nothing to change offline");
             shell.capture_step("party-sheet-sync__layout");
             (view.size, cards, whole)
@@ -796,15 +830,56 @@ fn sheet_entries_keep_their_owner_and_keyboard() {
         [first, second].map(|id| format!("id:party-member-{id}"))
     });
     shell.click_through(&[&first, "Stat block", "Dagger"]);
-    shell.expect_unclipped("Roll result");
+    let dagger = shell.expect_unclipped("Dagger");
+    expect_answer(&mut shell, dagger, "to hit");
     shell.expect_words("Elf · Wizard · Level 6");
     shell.capture("party-disclosures__03-first-dagger__1200x800");
+    shell.read_changed("9100002", |sheet| {
+        let mut staff = sheet.character.attacks[0].clone();
+        staff["name"] = "Quarterstaff".into();
+        sheet.character.attacks.insert(0, staff);
+    });
+    assert_eq!(shell.expect_unclipped("Quarterstaff"), dagger);
+    shell.expect_no_target("Roll result", "a read put another attack there");
     shell.click(&second);
     shell.expect_no_target("Roll result", "the second sheet has not rolled");
     shell.click("Dagger");
     shell.expect_unclipped("Roll result");
     shell.press("escape");
     shell.expect_no_target("Roll result", "Escape ends the answer");
+}
+
+/// Words, a Save and its reason move no field of the form, and a form that closes gives the
+/// keyboard to the button that opens it.
+#[test]
+fn a_new_character_form_stands_still() {
+    crate::gui::harness::layouts("party-new-form", Seed::Campaign, |shell| {
+        shell.update_app(|app| {
+            let _ = app.campaigns.link(None);
+        });
+        shell.click("Party");
+        let form = |shell: &mut Shell| {
+            ["Name", "Level", "Passive insight"].map(|name| {
+                let field = Query::under("party-hand-scroll:new", name);
+                shell.expect_bounds(field, "the form")
+            })
+        };
+        shell.press("ctrl-n");
+        let place = form(shell);
+        shell.press("escape");
+        expect_form_closed(shell);
+        shell.press("enter");
+        shell.type_text("Ana Brightwater");
+        let why = "Enter armor class.";
+        assert!(!shell.shows_text(why), "the DM still fills in the form");
+        assert_eq!(form(shell), place, "the first letter");
+        shell.press("ctrl-s");
+        shell.expect_words(why);
+        assert_eq!(form(shell), place, "a Save that needs a value");
+        shell.capture_step("party-new-form__layout");
+        shell.click("Cancel");
+        expect_form_closed(shell);
+    });
 }
 
 /// A campaign with no D&D Beyond link has a party made by hand. `New character…` opens a
@@ -821,24 +896,8 @@ fn a_party_made_by_hand() {
     shell.expect_words("No characters yet");
     shell.capture("party__12-no-party-yet__960x640");
     shell.block_campaign_drafts();
-    let form = |shell: &mut Shell| {
-        ["Name", "Level", "Passive insight"].map(|name| {
-            let field = Query::under("party-hand-scroll:new", name);
-            shell.expect_bounds(field, "the form")
-        })
-    };
-    shell.press("ctrl-n");
-    let place = form(&mut shell);
-    shell.press("escape");
-    shell.expect_words("No characters yet");
     shell.press("ctrl-n");
     shell.type_text("Ana Brightwater");
-    let why = "Enter armor class.";
-    assert!(!shell.shows_text(why), "the DM still fills in the form");
-    assert_eq!(form(&mut shell), place, "the first letter");
-    shell.press("ctrl-s");
-    shell.expect_words(why);
-    assert_eq!(form(&mut shell), place, "a Save that needs a value");
     shell.press("escape");
     assert_eq!(
         shell.read_app(|app| app.party.by_hand.form.as_ref().unwrap().form.name.clone()),
@@ -1372,6 +1431,10 @@ fn a_member_by_hand_beside_the_linked_ones() {
     focus_ribbon(&mut shell);
     shell.press("end enter");
     shell.click_through(&["New character…", "Cancel"]);
+    expect_form_closed(&mut shell);
+    shell.click("New character…");
+    shell.press("escape");
+    expect_form_closed(&mut shell);
     shell.expect_words("Bex Hand");
     assert!(!shell.has_text(|s| s.contains("Last read")));
     shell.expect_bounds("Refresh party", "refresh stays on the manual form");
@@ -1408,6 +1471,9 @@ fn a_member_by_hand_beside_the_linked_ones() {
         );
     }
     shell.capture("signed-in__10-lookup-sheet__960x640");
+    shell.click("New character…");
+    shell.press("escape");
+    expect_form_closed(&mut shell);
     shell.click("Background");
     assert_eq!(shell.read(|root| root.pages.party.page), 5);
 }
@@ -1661,6 +1727,10 @@ fn party_sheet_review() {
     shell.click(Query::under("party-review", "Unsent sheet changes"));
     shell.click(&format!("Discard changes to {second}"));
     let undo = format!("Undo discard {second}");
+    shell.click("Refresh party");
+    shell.click(&undo);
+    shell.expect_words("HP: 58/62 HP, 6 temporary HP");
+    shell.click(&format!("Discard changes to {second}"));
     shell.expect_unclipped(&undo);
     shell.click_through(&[&format!("id:party-member-{b}"), "Combat sync"]);
     read_sheet(&mut shell);
@@ -1766,11 +1836,8 @@ fn sheet_numbers_roll() {
     shell.press("escape");
     shell.expect_no_target("Roll result", "closing the mode menu keeps the dice still");
     shell.click_at(score.center());
-    shell.expect_unclipped("Roll result");
-    assert!(
-        shell.has_text(|words| words.contains(" · d20 ")),
-        "the dice"
-    );
+    let control = shell.expect_unclipped(&number);
+    expect_answer(&mut shell, control, "Strength check");
     shell.expect_words("Dwarf · Fighter · Level 6");
     shell.capture("party-rolls__02-check__1200x800");
     shell.click("id:rail-preview");
@@ -1791,7 +1858,7 @@ fn sheet_numbers_roll() {
         .expect("Tab reaches Survival");
     assert_eq!(bounds.intersect(&view), bounds, "Tab shows the whole roll");
     shell.press("enter");
-    shell.expect_unclipped("Roll result");
+    expect_answer(&mut shell, bounds, "Survival");
     shell.capture("party-rolls__03-skill__960x640");
 }
 

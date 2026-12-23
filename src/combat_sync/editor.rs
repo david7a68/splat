@@ -3,7 +3,7 @@ use super::{
     ActionState, COINS, CONDITIONS, CombatSync, EntitySnapshot, HitDice, MAX_HP_BONUS, READ_ONLY,
     Remote, SheetAction, WAIT_FOR_READ,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use splat_content::recovery;
 use std::{ops::RangeInclusive, sync::Arc, time::Instant};
 
@@ -42,7 +42,28 @@ pub struct Editor {
 pub fn as_read(record: Arc<EntitySnapshot>) -> Option<Editor> {
     let raw = &record.source.raw;
     let id = raw["id"].as_u64()?;
-    let mut sheet = Remote::from_raw(id, record.stat("max_hp")?, raw).ok()?;
+    let max_hp = record.stat("max_hp")?;
+    let mut sheet = Remote::from_raw(id, max_hp, raw).ok()?;
+    let (now, saves) = (&record.initial, &record.initial.death_saves);
+    let conditions = CONDITIONS.iter().filter_map(|(id, name)| {
+        let on = now.conditions.iter().find(|on| on["name"] == *name)?;
+        Some((id.to_string(), on["level"].clone()))
+    });
+    // A sheet can leave out the counts that sync writes. The other places show these values.
+    for (key, value) in [
+        (
+            "hp",
+            json!({"removedHitPoints": max_hp - now.hp, "temporaryHitPoints": now.temporary_hp}),
+        ),
+        (
+            "death",
+            json!({"successCount": saves.successes, "failCount": saves.failures}),
+        ),
+        ("conditions", Value::Object(conditions.collect())),
+        ("inspiration", json!({"inspiration": now.inspiration})),
+    ] {
+        sheet.groups.entry(key.into()).or_insert(value);
+    }
     sheet.record = Some(record);
     let read = CombatSync {
         desired: sheet.groups.clone(),

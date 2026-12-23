@@ -450,6 +450,47 @@ fn slot_pools_and_resource_mapping_ids_stay_separate() {
     let sent = exchange(&mut fake, Some(&r), &desired, &BTreeSet::new(), false).unwrap();
     assert_eq!(sent.blocked.keys().collect::<Vec<_>>(), ["limited/21/20"]);
     assert_eq!(fake.writes.len(), 2);
+
+    // The DM set 1 of 3 left. The player then has 4 uses and has spent none.
+    let key = "limited/21/20".to_owned();
+    let of = |most| {
+        let mut read = r.clone();
+        read.limits.insert(key.clone(), most);
+        read
+    };
+    let mut sync = synced(&of(3));
+    sync.desired.insert(key.clone(), json!({"uses": 2}));
+    // It moves before the write, or in a read that comes before it.
+    let mut fake = Fake::new(of(4));
+    let known = sync.remote.clone();
+    let sent = exchange(
+        &mut fake,
+        known.as_ref(),
+        &sync.desired,
+        &BTreeSet::new(),
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        (fake.writes.len(), sent.blocked.contains_key(&key)),
+        (0, true)
+    );
+    let read = Outcome {
+        remote: of(4),
+        blocked: BTreeMap::new(),
+    };
+    for outcome in [sent, read] {
+        let mut sync = CombatSync {
+            remote: sync.remote.clone(),
+            desired: sync.desired.clone(),
+            ..synced(&r)
+        };
+        let went = sync.desired.clone();
+        sync.accept(outcome, &went);
+        let rows = sync.conflict_rows();
+        let shown = rows.iter().map(|row| (&*row.splat, &*row.beyond));
+        assert_eq!(shown.collect::<Vec<_>>(), [("1 of 4 left", "4 of 4 left")]);
+    }
 }
 #[test]
 fn null_counters_are_zero_but_missing_or_invalid_values_are_not_invented() {

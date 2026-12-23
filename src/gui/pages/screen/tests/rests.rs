@@ -178,6 +178,9 @@ fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
     shell.capture("screen-rest-one__02-party__1920x1080");
     shell.click("DM screen");
     shell.click("Undo add Long rest");
+    shell.click("Party");
+    assert!(!shell.has_text(|words| words.contains("A long rest in Splat")));
+    shell.click("DM screen");
     playing(&mut shell);
     shell.click(LONG);
     assert!(rests(&mut shell) == 0, "an open fight blocks a rest");

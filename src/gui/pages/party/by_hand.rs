@@ -20,16 +20,6 @@ pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     }
 }
 
-fn cancel(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
-    root.app.party.by_hand.cancel();
-    if root.app.party.has_members() {
-        root.pages.party.members.focus(window, cx);
-    } else {
-        window.focus(&root.focus, cx);
-    }
-    cx.notify();
-}
-
 /// Escape leaves the form of a new character that has no words yet.
 pub(crate) fn escape_new(
     root: &mut SplatRoot,
@@ -41,7 +31,8 @@ pub(crate) fn escape_new(
     let here = root.app.page == crate::Page::Party && !root.pages.party.reviewing;
     let leaves = empty && here && root.focus.contains_focused(window, cx);
     if leaves {
-        cancel(root, window, cx);
+        root.app.party.by_hand.cancel();
+        cx.notify();
     }
     leaves
 }
@@ -62,7 +53,7 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
         .on_save(kit::clicked(cx, |root| root.app.party.by_hand.save()))
         .on_discard(kit::clicked(cx, |root| root.app.party.by_hand.discard()));
     let bar = if new {
-        bar.on_cancel(cx.listener(|root, _, window, cx| cancel(root, window, cx)))
+        bar.on_cancel(kit::clicked(cx, |root| root.app.party.by_hand.cancel()))
     } else {
         bar
     };

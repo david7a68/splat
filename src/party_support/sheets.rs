@@ -256,7 +256,8 @@ impl Party {
             let left = sheet.resources.get(key);
             left.is_some_and(|left| *left < pool.max)
         };
-        let used = record.definition.splat_resources.iter().any(used);
+        let used = record.definition.splat_resources.iter().any(used)
+            || sheet.hit_dice_spent.values().any(|spent| *spent > 0);
         let hp = || format!(", which says {} HP", fraction(sheet.hp, known(now.max)));
         let hp = apart.then(hp).unwrap_or_default();
         let words = format!("From the sheet{hp}. {REST_FILLS_HP}");
@@ -1273,10 +1274,11 @@ mod sheet_now_tests {
     fn a_long_rest_in_splat_says_what_the_sheet_still_holds() {
         let no_fight = std::collections::BTreeMap::new();
         let mut party = super::Party::default();
-        let mut note = |full, hp, slots: i64| {
+        let mut note = |full, hp, slots: i64, dice| {
             party.set_tonight(Some(super::Tonight::new(0, full)));
             let mut record = wizard(10);
             record.initial.hp = hp;
+            record.initial.hit_dice_spent.insert("8".into(), dice);
             for left in record.initial.resources.values_mut() {
                 *left = slots;
             }
@@ -1284,12 +1286,13 @@ mod sheet_now_tests {
         };
         let whole = "A long rest in Splat fills only HP.";
         let hurt = format!("From the sheet, which says 17/25 HP. {whole}");
-        assert_eq!(note(true, 17, 1), Some(hurt.clone()));
-        assert_eq!(note(true, 17, 2), Some(hurt));
+        assert_eq!(note(true, 17, 1, 0), Some(hurt.clone()));
+        assert_eq!(note(true, 17, 2, 0), Some(hurt));
         let used = format!("From the sheet. {whole}");
-        assert_eq!(note(true, 25, 1), Some(used));
-        assert_eq!(note(true, 25, 2), None, "the sheet took the rest too");
-        assert_eq!(note(false, 17, 1), None, "no rest");
+        assert_eq!(note(true, 25, 1, 0), Some(used.clone()));
+        assert_eq!(note(true, 25, 2, 1), Some(used), "only a Hit Die");
+        assert_eq!(note(true, 25, 2, 0), None, "the sheet took the rest too");
+        assert_eq!(note(false, 17, 1, 1), None, "no rest, or its Undo");
     }
 
     #[test]
