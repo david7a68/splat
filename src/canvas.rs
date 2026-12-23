@@ -7,7 +7,7 @@ use serde_json::{
     value::{RawValue, to_raw_value},
 };
 use splat_campaign::changes::Receipt;
-use splat_campaign::file_batch::{Change, FileAct, Refusal};
+use splat_campaign::file_batch::{Change, FileAct, Print, Refusal};
 use splat_content::file_fault::FileFault;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
@@ -73,6 +73,10 @@ impl Card {
 
     pub fn note(&self) -> bool {
         matches!(self.content, Content::Note)
+    }
+
+    pub fn editable(&self) -> bool {
+        matches!(self.content, Content::Note | Content::Text(_))
     }
 
     pub fn caption(&self) -> &str {
@@ -437,7 +441,7 @@ impl Layout {
                 "file" if note_path(&card.file) => Content::Note,
                 "file" if crate::world::is_image(&card.file) => Content::Image,
                 "file" => Content::Other(card.file.clone()),
-                "text" => Content::Text(words("text").to_owned()),
+                "text" if node["text"].is_string() => Content::Text(words("text").to_owned()),
                 "link" => Content::Link(words("url").to_owned()),
                 "group" => Content::Group {
                     label: words("label").to_owned(),
@@ -482,6 +486,114 @@ pub struct Wrote {
     pub act: Arc<FileAct>,
     pub words: String,
     pub undo: String,
+}
+
+/// A visit to one text node. Keep the draft across a restart, but only this
+/// campaign visit can undo the writes that have already reached the file.
+#[derive(serde::Serialize, Deserialize)]
+pub struct TextCard {
+    pub board: String,
+    pub id: String,
+    pub at: Option<(i32, i32)>,
+    pub words: String,
+    base: Print,
+    #[serde(skip)]
+    pub wrote: Option<Wrote>,
+}
+
+impl TextCard {
+    pub fn new(board: &Board, at: (i32, i32), words: String) -> Self {
+        Self {
+            board: board.name.clone(),
+            id: crate::hermetic::new_uuid().simple().to_string(),
+            at: Some(at),
+            words,
+            base: Print::of(&board.bytes),
+            wrote: None,
+        }
+    }
+
+    pub fn open(board: &Board, id: &str) -> Option<Self> {
+        let Content::Text(words) = &board.card(id)?.content else {
+            return None;
+        };
+        Some(Self {
+            board: board.name.clone(),
+            id: id.to_owned(),
+            at: None,
+            words: words.clone(),
+            base: Print::of(&board.bytes),
+            wrote: None,
+        })
+    }
+
+    pub fn current(&self, board: &Board) -> bool {
+        self.board == board.name && self.base == Print::of(&board.bytes)
+    }
+
+    pub fn save(&mut self, board: &mut Board, (width, height): (i32, i32)) -> Result<(), String> {
+        if !self.current(board) {
+            return Err(Refusal::Changed.words(&board.path));
+        }
+        let id = &self.id;
+        let words = &self.words;
+        if self.at.is_some() && words.is_empty() {
+            if let Some(first) = &self.wrote {
+                first.act.undo()?;
+                self.wrote = None;
+                board.refresh()?;
+                self.base = Print::of(&board.bytes);
+            }
+            return Ok(());
+        }
+        match (board.card(id), self.at) {
+            (None, Some((x, y))) => board.change(("Added", "add"), "text card", |doc| {
+                doc.nodes.push(Item::new(json!({
+                    "type": "text", "id": id, "text": words, "x": x, "y": y,
+                    "width": width, "height": height
+                })));
+            })?,
+            (
+                Some(Card {
+                    content: Content::Text(old),
+                    ..
+                }),
+                _,
+            ) => {
+                if old == words {
+                    return Ok(());
+                }
+                board.change(("Edited", "edit"), "text card", |doc| {
+                    item(&mut doc.nodes, id).edit(|node| {
+                        node["text"] = json!(words);
+                        if self.at.is_some() {
+                            node["height"] = height.into();
+                        }
+                    });
+                })?;
+            }
+            _ => {
+                return Err(format!(
+                    "The text card is missing from {}.canvas.",
+                    self.board
+                ));
+            }
+        }
+        self.base = Print::of(&board.bytes);
+        // Keep the start of this visit, even after several automatic saves.
+        if let Some(first) = &mut self.wrote {
+            let before = first.act.files()[0].before.clone();
+            first.act = Arc::new(FileAct::completed(vec![Change {
+                path: board.path.clone(),
+                before,
+                after: Some(board.bytes.clone()),
+            }]));
+            board.wrote = None;
+        } else {
+            self.wrote = board.wrote.take();
+        }
+        Ok(())
+    }
 }
 
 pub struct Board {
@@ -755,7 +867,7 @@ impl Board {
 
     fn require(&self, id: &str) -> Result<&Card, String> {
         self.card(id)
-            .filter(|card| card.note())
+            .filter(|card| card.editable())
             .ok_or_else(|| "Choose a card on this canvas.".into())
     }
 
@@ -786,7 +898,9 @@ impl Board {
     }
 
     pub fn reconnect(&mut self, id: &str, file: &str, note_id: Option<Uuid>) -> Result<(), String> {
-        self.require(id)?;
+        self.card(id)
+            .filter(|card| card.note())
+            .ok_or("Choose a note card on this canvas.")?;
         check_note(file)?;
         self.change(("Changed", "change to"), "card", |document| {
             item(&mut document.nodes, id).edit(|node| link(node, file, note_id));
@@ -951,6 +1065,22 @@ mod tests {
             (before.as_bytes().to_vec(), other.bytes),
             "Undo restores the exact canvas bytes and leaves the other canvas alone"
         );
+        board.refresh().unwrap();
+        let mut edit = TextCard::open(&board, "map").unwrap();
+        edit.save(&mut board, (276, 144)).unwrap();
+        assert_eq!(fs::read(&board.path).unwrap(), before.as_bytes());
+        edit.words.push_str("\nAt low tide");
+        edit.save(&mut board, (276, 144)).unwrap();
+        let text = board.card("map").unwrap();
+        assert_eq!((text.width, text.height), (80, 64));
+        assert!(board.reconnect("map", "Other.md", None).is_err());
+        board.move_card("map", -6, 10).unwrap();
+        board.connect("map", "a", "Here").unwrap();
+        assert_eq!(board.remove_card("map").unwrap(), 1);
+        board.wrote.take().unwrap().act.undo().unwrap();
+        board.refresh().unwrap();
+        assert_eq!(board.card("map").unwrap().x, -6);
+        assert_eq!(TextCard::open(&board, "map").unwrap().words, edit.words);
     }
 
     #[test]
@@ -1010,6 +1140,28 @@ mod tests {
             (true, 0, edit.to_owned()),
             "a stale write leaves both layouts alone"
         );
+        board.refresh().unwrap();
+        let mut card = TextCard::new(&board, (10, 20), String::new());
+        card.save(&mut board, (276, 100)).unwrap();
+        assert_eq!(fs::read_to_string(&board.path).unwrap(), edit);
+        for height in [100, 160] {
+            card.words.push_str("New words. ");
+            card.save(&mut board, (276, height)).unwrap();
+            assert_eq!(board.card(&card.id).unwrap().height, height);
+        }
+        let mut recovered: TextCard =
+            serde_json::from_value(serde_json::to_value(&card).unwrap()).unwrap();
+        assert!(recovered.wrote.is_none());
+        card.wrote.unwrap().act.undo().unwrap();
+        board.refresh().unwrap();
+        assert_eq!(
+            fs::read_to_string(&board.path).unwrap(),
+            edit,
+            "Undo of both saves"
+        );
+        recovered.words.push_str("More");
+        assert!(recovered.save(&mut board, (276, 180)).is_err());
+        assert_eq!(fs::read_to_string(&board.path).unwrap(), edit);
     }
 
     #[test]

@@ -1349,6 +1349,29 @@ fn a_double_click_places_a_card() {
             _ => {}
         }
     }
+    let mut shell = world("canvas-scratch", 1920., 1080.);
+    let original = read(&mut shell, BOARD);
+    let empty = shell.expect_unclipped("Card Old quay").origin + point(px(624.), px(10.));
+    shell.click_at_count(empty, 2);
+    shell.expect_unclipped("Text card editor");
+    shell.press("escape");
+    assert_eq!(read(&mut shell, BOARD), original);
+    shell.click_at_count(empty, 2);
+    let mut words = String::new();
+    for part in ["What if", " the captain lied?"] {
+        shell.insert_text(part);
+        words.push_str(part);
+        shell.wait(SECOND * 2);
+        let saved = board(&mut shell);
+        assert_eq!(saved.cards().len(), 10);
+        assert_eq!(saved.cards().last().unwrap().caption(), words);
+    }
+    let complete = read(&mut shell, BOARD);
+    shell.press("escape ctrl-z");
+    assert_eq!(read(&mut shell, BOARD), original, "one visit is one Undo");
+    shell.press("ctrl-shift-z");
+    assert_eq!(read(&mut shell, BOARD), complete);
+
     let mut shell = world("world-canvas-place", 1200., 800.);
     board(&mut shell).move_card("witness", -64, -100).unwrap();
     shell.focus_window_again();
