@@ -173,12 +173,16 @@ fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
         files(),
         [before.replace("- [ ] Long", "- [x] Long"), unread]
     );
-    shell.click("Undo add Long rest");
-    playing(&mut shell);
-    shell.show_page(Page::Timeline);
-    shell.press("ctrl-shift-z");
-    shell.expect_contains("Close the open fight before a rest.");
-    assert_eq!(rests(&mut shell), 0, "Redo also checks the open fight");
+    let redo_in_fight = |shell: &mut Shell, undo: &str| {
+        shell.click(undo);
+        assert_eq!(rests(shell), 0);
+        playing(shell);
+        shell.show_page(Page::Timeline);
+        shell.press("ctrl-shift-z");
+        shell.expect_contains("Close the open fight before a rest.");
+        assert_eq!(rests(shell), 0, "Redo also checks the open fight");
+    };
+    redo_in_fight(&mut shell, "Undo add Long rest");
     shell.click("DM screen");
     shell.click(LONG);
     assert!(rests(&mut shell) == 0, "an open fight blocks a rest");
@@ -187,6 +191,23 @@ fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
         blocked.as_deref(),
         Some("Close the open fight before a rest.")
     );
+
+    let mut shell = resting("screen-rest-short");
+    shell.update_app(|app| app.settings.simulate(NotConnected));
+    shell.click("id:screen-table-4:wide-view-party-short");
+    assert_eq!(count(&mut shell, Event::ShortRest), 1);
+    redo_in_fight(&mut shell, "Undo add Short rest");
+
+    // Restoring an old rest is not taking a new one.
+    let id = shell.update_app(|app| {
+        app.timeline
+            .add_long_rest(app.sessions.gv_played().unwrap())
+    });
+    shell.click(&format!("id:timeline-row-{id}"));
+    shell.press("delete");
+    assert_eq!(rests(&mut shell), 0);
+    shell.press("ctrl-z");
+    assert!(shell.read_app(|app| app.timeline.position(&id).is_some()));
 }
 
 /// Rolls that arrive as the live stream sends them.

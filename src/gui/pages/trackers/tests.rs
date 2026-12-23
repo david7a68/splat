@@ -1178,7 +1178,7 @@ fn tracker_panel_layout() {
             let (_, after) = rest.split_once("> ```\n").unwrap();
             let change = |members: &str| format!("{before}{members}> ```\n{after}");
             let team = change(
-                "> trackers:\n>   seals: {name: Seals, per: [Party], start: 9, min: 0, goal: 100, quick: [{label: Take seal, add: 1}, {label: Lose seal, add: -1}]}\n",
+                "> trackers:\n>   seals: {name: Seals, per: [Party], start: 9, goal: 100, quick: [{label: Take seal, add: 1}, {label: Lose seal, add: -1}]}\n",
             );
             shell.outside_change_of("Tournament.md", team.as_bytes(), |root| {
                 root.app
@@ -1197,7 +1197,29 @@ fn tracker_panel_layout() {
             assert_eq!(buttons(shell), before);
             shell.click("Set value: Seals · Party");
             assert_eq!(buttons(shell), before);
-            shell.press("escape ctrl-t");
+            shell.press("escape");
+            let no_goal = team.replace("goal: 100, ", "");
+            shell.outside_change_of("Tournament.md", no_goal.as_bytes(), |root| {
+                root.app
+                    .trackers
+                    .rules
+                    .def("seals")
+                    .is_some_and(|def| def.goal.is_none())
+            });
+            let before = buttons(shell);
+            for (start, press, end) in [
+                ("99", "Take seal: Party", 100),
+                ("-9", "Lose seal: Party", -10),
+            ] {
+                shell.click("Set value: Seals · Party");
+                shell.type_text(start);
+                shell.press("enter");
+                assert_eq!(buttons(shell), before);
+                shell.click(press);
+                assert_eq!(value(shell, "seals", Some("Party")), end);
+                assert_eq!(buttons(shell), before);
+            }
+            shell.press("ctrl-t");
             let empty = change("> trackers: {}\n");
             shell.outside_change_of("Tournament.md", empty.as_bytes(), |root| {
                 !root.app.trackers.rules.empty_notes.is_empty()

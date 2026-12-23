@@ -453,7 +453,7 @@ impl crate::Splat {
         };
         book.edit_event(&id, |event| event.title = event.kind.word().to_owned());
         let to = self.sessions.added_to_name(Some(played));
-        let act = book.record_added(&id, to.as_deref(), &self.encounters.saved_runs())?;
+        let act = book.record_party_rest(&id, to.as_deref(), &self.encounters.saved_runs())?;
         self.sessions.complete_rest(played, rest.title());
         Some(act)
     }

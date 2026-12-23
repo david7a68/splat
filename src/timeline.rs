@@ -163,6 +163,12 @@ const FILE_CHANGED: &str = "Timeline.md changed on disk. Splat left the file as 
 const EVENT_CHANGED: &str = "This event changed. Splat left it as it is.";
 const WHOLE_FILE: &str = "";
 
+#[derive(Clone, Copy)]
+enum Addition {
+    Event,
+    PartyRest,
+}
+
 enum Presence {
     Here(Box<formats::Piece>),
     Gone(Arc<formats::Removed>),
@@ -1371,6 +1377,25 @@ impl Book {
         to: Option<&str>,
         saved_runs: &SavedRuns,
     ) -> Option<ResultOrder> {
+        self.record_addition(id, to, saved_runs, Addition::Event)
+    }
+
+    pub fn record_party_rest(
+        &mut self,
+        id: &str,
+        to: Option<&str>,
+        saved_runs: &SavedRuns,
+    ) -> Option<ResultOrder> {
+        self.record_addition(id, to, saved_runs, Addition::PartyRest)
+    }
+
+    fn record_addition(
+        &mut self,
+        id: &str,
+        to: Option<&str>,
+        saved_runs: &SavedRuns,
+        source: Addition,
+    ) -> Option<ResultOrder> {
         let at = self.position(id)?;
         let after = self.story.pieces[at].clone();
         let label = self.label(at);
@@ -1382,14 +1407,21 @@ impl Book {
             words,
             format!("add {label}"),
             Presence::Here(Box::new(after)),
+            Some(source),
         );
         self.acts.of(id).map(|act| act.id)
     }
 
-    fn swap_presence(&mut self, words: String, label: String, mut state: Presence) {
-        let (piece, added) = match &state {
-            Presence::Here(piece) => (&**piece, true),
-            Presence::Gone(removed) => (&removed.piece, false),
+    fn swap_presence(
+        &mut self,
+        words: String,
+        label: String,
+        mut state: Presence,
+        added: Option<Addition>,
+    ) {
+        let piece = match &state {
+            Presence::Here(piece) => &**piece,
+            Presence::Gone(removed) => &removed.piece,
         };
         self.swap_event(piece.event.id.clone(), words, label, move |book| {
             state = match &state {
@@ -1398,7 +1430,7 @@ impl Book {
                         return Err(why.into());
                     }
                     let at = book.as_left(piece)?;
-                    let removed = if added {
+                    let removed = if added.is_some() {
                         book.undo_add(at)?
                     } else {
                         book.delete(at)
@@ -1415,7 +1447,7 @@ impl Book {
                     {
                         return Err(EVENT_CHANGED.into());
                     }
-                    if event.restores
+                    if matches!(added, Some(Addition::PartyRest))
                         && let Some(why) = rest_blocked_by_run(book.open_fight.is_some())
                     {
                         return Err(why.into());
@@ -1560,7 +1592,12 @@ impl Book {
             let more: Vec<_> = more.iter().map(|(_, label)| label.as_str()).collect();
             words.push_str(&format!(" Also: {}.", more.join(", ")));
         }
-        self.swap_presence(words, format!("delete {label}"), Presence::Gone(removed));
+        self.swap_presence(
+            words,
+            format!("delete {label}"),
+            Presence::Gone(removed),
+            None,
+        );
         for &(note, ref label) in offered {
             self.acts.offer(format!("Open “{label}”"), move |book| {
                 book.asks.push(Ask::Session(note));

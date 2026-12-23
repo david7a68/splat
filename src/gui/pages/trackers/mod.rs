@@ -981,7 +981,7 @@ impl View<'_> {
                     .child(actions.min_w_0())
                     .child(value);
                 kit::wrapping_row()
-                    .pl(S)
+                    .pl(XS)
                     .gap(XS)
                     .pb(XS)
                     .child(name.flex_grow(1.0))
@@ -1023,20 +1023,21 @@ impl View<'_> {
         let goal = def.goal.map(|goal| format!("/ {goal}"));
         let width = if line.is_some() {
             // A second press must still hit the same action when the value gains a digit.
-            let digits = match def.goal {
-                Some(goal) if number.unsigned_abs() <= goal.unsigned_abs() => {
-                    goal.to_string().len().max(number.to_string().len())
-                }
-                _ => number.to_string().len() + 1,
-            }
-            .max(3);
+            let largest = def
+                .goal
+                .unwrap_or_default()
+                .unsigned_abs()
+                .max(number.unsigned_abs());
+            let digits = largest.to_string().len().max(4);
             let suffix = goal.as_ref().map_or(px(0.), |goal| {
                 XS + kit::measure::width(window, Type::Small, goal)
             });
             kit::measure::digit_width(window, Type::Numeral) * digits as f32
+                + kit::measure::width(window, Type::Numeral, "-")
                 + suffix
                 + kit::measure::icon_width(window, Type::Body, icons::EDIT)
-                + XS * 3.
+                + XS
+                + FOCUS_WIDTH * 2.
         } else {
             measure::amount_width(window)
         };
@@ -1060,7 +1061,7 @@ impl View<'_> {
             .h(CONTROL_HEIGHT)
             .min_w(width)
             .justify_end()
-            .px(XS - FOCUS_WIDTH)
+            .when(line.is_none(), |button| button.px(XS - FOCUS_WIDTH))
             .border(FOCUS_WIDTH)
             .border_color(gpui::transparent_black())
             .rounded(RADIUS_CONTROL)
