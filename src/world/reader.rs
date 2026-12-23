@@ -17,12 +17,13 @@ pub enum Nav {
     Show(Uuid),
 }
 
-/// A written change of one note, with the notes made for its new links.
+/// A written change of one note, with the notes made for its links. With no `undo`, only those
+/// notes are new.
 #[derive(Clone)]
 pub struct Change {
     pub campaign: Uuid,
     pub path: String,
-    pub undo: WriteUndo,
+    pub undo: Option<WriteUndo>,
     pub word: String,
     pub label: String,
     pub created: Vec<MadeNote>,
@@ -40,7 +41,9 @@ impl Change {
         for made in &self.created {
             made_unchanged(&campaign.path, made)?;
         }
-        texts.undo_write(campaign, &self.path, &self.undo)?;
+        if let Some(undo) = &self.undo {
+            texts.undo_write(campaign, &self.path, undo)?;
+        }
         for made in &self.created {
             made.act.undo()?;
             texts.file_written(&campaign.path.join(&made.relative));
@@ -50,8 +53,8 @@ impl Change {
 
     /// The note's id as the change left it and as its Undo puts it back.
     fn ids(&self) -> Option<(Uuid, Uuid)> {
-        let id = |text| texts::file_id(&self.path, text);
-        Some((id(self.undo.written())?, id(self.undo.replaced())?))
+        let (id, undo) = (|text| texts::file_id(&self.path, text), self.undo.as_ref()?);
+        Some((id(undo.written())?, id(undo.replaced())?))
     }
 }
 
@@ -359,7 +362,7 @@ fn object(campaign: Uuid, note: Uuid, part: &str) -> String {
     format!("{campaign}/{note}/{part}")
 }
 
-const NOT_SHOWN: &str = "The note changed. Choose it again.";
+pub(super) const NOT_SHOWN: &str = "The note changed. Choose it again.";
 const TAKEN: &str = "New unsaved words are here now. Save or discard them first.";
 
 impl Reader {
@@ -674,9 +677,12 @@ impl Reader {
         let object = object(campaign.id, note, "");
         self.changed_files(&change);
         self.elsewhere.retain(|(other, _)| *other != object);
-        if change.created.is_empty() && change.ids() == Some((note, note)) {
+        if change.created.is_empty()
+            && change.ids() == Some((note, note))
+            && let Some(mut undo) = change.undo.clone()
+        {
             self.watch.forget(&object);
-            let (path, mut undo) = (change.path, change.undo);
+            let path = change.path;
             self.acts
                 .swap(&object, change.word, change.label, move |reader| {
                     let campaign = reader.campaign.as_ref().ok_or(NOT_SHOWN)?;
@@ -698,7 +704,9 @@ impl Reader {
             .created
             .iter()
             .map(|made| (path(&made.relative), made.text()));
-        let files = std::iter::once((path(&change.path), change.undo.written())).chain(made);
+        let host = change.undo.as_ref();
+        let host = host.map(|undo| (path(&change.path), undo.written()));
+        let files = host.into_iter().chain(made);
         self.watch.keep(
             &object,
             files.map(|(path, text)| (path, Some(text.to_owned()))),
@@ -713,7 +721,7 @@ impl Reader {
                     let index = reader.index.as_ref().ok_or(NOT_SHOWN)?;
                     let fresh = files::fresh(&reader.texts, index)?;
                     for made in &change.created {
-                        // The note as it was before had no need of the new one.
+                        // The words that go back named no note before.
                         let host = (change.path.as_str(), "");
                         Target::made(made, &fresh)?.unused(
                             &campaign,
@@ -974,14 +982,8 @@ impl Reader {
             let stored = edit::stored_value(&index, value.clone());
             let (before, after) = set_value(&index, now, key, &value, stored, stamp.as_deref())?;
             if let Some(plan) = plan {
-                if !list && before.as_ref() != reader_field(entry, key) {
+                if held(&Entry::parse(&entry.path, now)?, key) != held(entry, key) {
                     return Err(crate::library::NOTE_CHANGED.into());
-                }
-                if after.is_none() {
-                    let path = &entry.path;
-                    return Err(format!(
-                        "{path} already holds that value. Nothing was made."
-                    ));
                 }
                 made = Some(plan.make(&texts, &campaign)?);
             }
@@ -1092,27 +1094,17 @@ impl Reader {
     }
 
     pub fn pick(&mut self, act: PickAct) {
-        let (Some((_, index, at)), Some(picker)) = (self.shown(), &self.picker) else {
+        let (Some((_, index, _)), Some(picker)) = (self.shown(), &self.picker) else {
             return;
         };
         let key = picker.key;
-        let held = reader_field(&index.items[at].entry, key).map_or(&[][..], |value| {
-            let list = value.as_sequence().map(Vec::as_slice);
-            list.unwrap_or(std::slice::from_ref(value))
-        });
         let done = match act {
             PickAct::Match(to) => {
                 let link = picked_link(&index, to, is_link_list(key));
                 self.change(key, Some(link), None, None)
             }
             PickAct::Clear => self.change(key, None, None, None),
-            PickAct::Create(new) => {
-                self.plan_creation(key, &new, held)
-                    .and_then(|(link, lost, plan)| {
-                        let lost = lost.map(|at| (held, at..at + 1));
-                        self.change(key, Some(link), lost, Some(plan))
-                    })
-            }
+            PickAct::Create(new) => self.create(key, new),
         };
         if let Err(why) = done {
             self.acts.refuse(why);
@@ -1133,30 +1125,31 @@ impl Reader {
         }
     }
 
-    fn plan_creation(
-        &self,
-        key: &str,
-        creation: &FieldCreation,
-        held: &[Value],
-    ) -> Result<(Value, Option<usize>, PlannedNote), String> {
+    /// Makes the note that the value names. A link that finds it as it stands keeps its words, and
+    /// then only the new file is written.
+    fn create(&mut self, key: &str, new: FieldCreation) -> Result<(), String> {
         let (campaign, index, at) = self.shown().ok_or(NOT_SHOWN)?;
-        let mut above = creation.place.filter(|_| key == "in");
-        while let Some(id) = above {
-            if id == index.items[at].entry.id || index.in_place_loop(id) {
-                return Err("This would create a place loop. Choose another place.".into());
-            }
-            above = index.place_of(id).map(|at| index.items[at].entry.id);
+        let entry = &index.items[at].entry;
+        let (link, plan) = PlannedNote::of(&campaign, &index, (entry.id, key), new)?;
+        if let Some(link) = link {
+            return self.change(key, Some(link.into()), None, Some(plan));
         }
-        let place = creation
-            .place
-            .map(|parent| {
-                SuggestedPlace::picked(&index, parent)
-                    .and_then(|place| place.checked_link(&campaign, &index))
-                    .ok_or("The place changed. Choose a place again.")
-            })
-            .transpose()?;
-        let new = (key, &*creation.name, &creation.kind);
-        PlannedNote::of(&campaign, &index, new, held, place)
+        let now = self.texts.whole(&campaign, &entry.path, entry.id)?;
+        if held(&Entry::parse(&entry.path, &now)?, key) != held(entry, key) {
+            return Err(crate::library::NOTE_CHANGED.into());
+        }
+        let made = plan.make(&self.texts, &campaign)?;
+        let change = Change {
+            campaign: campaign.id,
+            path: entry.path.clone(),
+            undo: None,
+            word: format!("Created “{}”. Saved in {}.", made.name, made.relative),
+            label: format!("Undo create {}", made.name),
+            created: vec![made],
+        };
+        self.record(&campaign, entry.id, change);
+        self.picker = None;
+        Ok(())
     }
 }
 

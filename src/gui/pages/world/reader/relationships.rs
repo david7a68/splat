@@ -2,7 +2,7 @@
 use super::choices::ValueChoices;
 use super::{Host, SplatRoot, kit, new_place_choices, on_note, theme};
 use crate::lookup::ContentIndex;
-use crate::world::{self, reader::FieldCreation, reader::PickAct};
+use crate::world::{self, Creation, reader::FieldCreation, reader::PickAct};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window};
 use uuid::Uuid;
 
@@ -22,14 +22,19 @@ pub(super) fn creation(
     name: &str,
 ) -> Option<FieldCreation> {
     let (_, index) = super::super::world(root)?;
-    let place = match host {
-        Host::World => root.app.world_page.place_for_new(&index, Some(source)),
-        Host::Lookup => world::SuggestedPlace::of(&index, source),
+    let id = |place: world::SuggestedPlace| place.id(&index);
+    let near = |note| world::SuggestedPlace::of(&index, note).and_then(id);
+    let mut place = match host {
+        Host::World => {
+            let place = root.app.world_page.place_for_new(&index, Some(source));
+            place.and_then(id)
+        }
+        Host::Lookup => near(source),
     };
-    let mut place = place.and_then(|place| place.id(&index));
-    if key == "in" && place == Some(source) {
-        let above = index.place_of(source);
-        place = above.map(|at| index.items[at].entry.id);
+    // A place in this note cannot hold its new place. The place that this note is in can.
+    if key == "in" && place.is_some_and(|place| world::place_loops(&index, source, place)) {
+        let above = index.place_of(source).map(|at| index.items[at].entry.id);
+        place = above.and_then(near);
     }
     FieldCreation::of(key, name, place)
 }
@@ -63,7 +68,7 @@ pub(super) fn preview(
             kit::Answer::Took
         },
     );
-    let destination = world::linked_destination(index, key, &creation.name, &creation.kind);
+    let destination = Creation::of(index, id, key, creation).made(index);
     let destination = destination.map(|(path, _)| path);
     let words = format!("{} · {}", creation.name, world::type_label(&creation.kind));
     let exclude = if key == "in" { id } else { Uuid::nil() };

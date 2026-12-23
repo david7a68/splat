@@ -5,6 +5,9 @@ pub mod attach;
 pub mod canvas;
 #[path = "world/checks.rs"]
 pub mod checks;
+#[path = "world/creation.rs"]
+mod creation;
+pub use creation::*;
 #[path = "world/details.rs"]
 mod details;
 pub use details::*;
@@ -1002,6 +1005,16 @@ impl WorldType {
     pub fn is_none(&self) -> bool {
         self.0.is_empty()
     }
+
+    /// Why a note cannot keep this type: the check of the saved format.
+    pub fn problem(&self) -> Option<String> {
+        (!self.is_none() && !splat::content::formats::type_word(self.as_str())).then(|| {
+            format!(
+                "“{}” cannot be a type. Start with a letter. Use at most 40 letters, numbers, spaces, - or _.",
+                self.as_str()
+            )
+        })
+    }
 }
 
 pub fn type_group(kind: &WorldType) -> String {
@@ -1520,33 +1533,9 @@ pub fn npc_destination(index: Option<&ContentIndex>, name: &str) -> Result<Strin
 /// The file of a new note, or why there can be none.
 pub fn destination(index: &ContentIndex, name: &str, kind: &WorldType) -> Result<String, String> {
     let relative = new_entry_path(Some(index), name, kind);
-    entry_path_problem(index, &relative).map_or(Ok(relative), Err)
-}
-
-/// Whether a note of this type can be the place of another: a location, or a note of the campaign's
-/// own type, such as a region. The lists and the new notes ask this.
-pub fn can_be_place(kind: &WorldType) -> bool {
-    let own = !kind.is_none() && kind.definition().is_none() && !is_group(kind);
-    own || *kind == WorldType::LOCATION
-}
-
-/// The file of a new note that the value `key` names and the link to it, or why there can be none.
-pub fn linked_destination(
-    index: &ContentIndex,
-    key: &str,
-    name: &str,
-    kind: &WorldType,
-) -> Result<(String, String), String> {
-    let place = field_creation(key).is_some_and(|new| new.kind() == WorldType::LOCATION);
-    if place && !can_be_place(kind) {
-        return Err(format!(
-            "A note of type {} cannot be a place. Choose Location or one of your own types.",
-            type_label(kind)
-        ));
-    }
-    let relative = destination(index, name, kind)?;
-    let link = new_note_link(index, name, &relative)?;
-    Ok((relative, link))
+    let problem = kind.problem();
+    let problem = problem.or_else(|| entry_path_problem(index, &relative));
+    problem.map_or(Ok(relative), Err)
 }
 
 pub fn planned_entry(
@@ -1558,6 +1547,9 @@ pub fn planned_entry(
     let name = name.trim();
     if name.is_empty() {
         return Err(EMPTY_ENTRY_NAME.to_owned());
+    }
+    if let Some(problem) = kind.problem() {
+        return Err(problem);
     }
     let relative = new_entry_path(index, name, kind);
     let folder =
@@ -1799,82 +1791,6 @@ fn picked_link(index: &ContentIndex, at: usize, multiple: bool) -> Value {
         link
     } else {
         entry.id.to_string().into()
-    }
-}
-
-fn new_note_link(index: &ContentIndex, name: &str, relative: &str) -> Result<String, String> {
-    let name = name.trim();
-    let stem = sessions::file_safe(name);
-    let taken =
-        index.has_file_named(&stem) || !matches!(index.resolve_link(name, None), Go::Missing(_));
-    if stem == name && !taken && !name.contains(['#', '|', '[', ']', '^']) {
-        return Ok(format!("[[{name}]]"));
-    }
-    let path = linkable_path(index, relative)?;
-    let shown: String = name
-        .chars()
-        .filter(|c| !matches!(c, '|' | '[' | ']'))
-        .collect();
-    Ok(format!("[[{path}|{shown}]]"))
-}
-
-fn linkable_path<'a>(index: &ContentIndex, relative: &'a str) -> Result<&'a str, String> {
-    let path = relative.trim_end_matches(".md");
-    if path.contains(['#', '|', '[', ']', '^']) {
-        return Err(format!(
-            "A link cannot name {relative}, because its path has #, |, [, ] or ^."
-        ));
-    }
-    if index.has_file_named(path) {
-        return Err(format!(
-            "A link cannot tell {relative} from another file of that name. Change the name, then try again."
-        ));
-    }
-    Ok(path)
-}
-
-struct PlannedNote {
-    relative: String,
-    name: String,
-    kind: WorldType,
-    place: Option<Value>,
-}
-
-impl PlannedNote {
-    /// The note, the link to it, and which of the `held` links it takes the place of.
-    fn of(
-        campaign: &Campaign,
-        index: &ContentIndex,
-        (key, name, kind): (&str, &str, &WorldType),
-        held: &[Value],
-        place: Option<Value>,
-    ) -> Result<(Value, Option<usize>, Self), String> {
-        let (_, mut link) = linked_destination(index, key, name, kind)?;
-        let relative = planned_entry(campaign, Some(index), name, kind)?;
-        // The value has this link already, and it finds no note. The new link names the file, so that
-        // the note and the value change in one step with one Undo.
-        let lost = held.iter().position(|value| value.as_str() == Some(&link));
-        if lost.is_some() {
-            link = format!("[[{}]]", linkable_path(index, &relative)?);
-        }
-        let (name, kind) = (name.to_owned(), kind.clone());
-        Ok((
-            link.into(),
-            lost,
-            Self {
-                relative,
-                name,
-                kind,
-                place,
-            },
-        ))
-    }
-
-    fn make(self, texts: &texts::Texts, campaign: &Campaign) -> Result<MadeNote, String> {
-        let place = self.place.map(|place| ("in", place));
-        let made = create_at(campaign, self.relative, place, &self.name, &self.kind, "")?;
-        texts.file_written(&campaign.path.join(&made.relative));
-        Ok(made)
     }
 }
 

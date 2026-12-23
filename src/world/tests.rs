@@ -709,6 +709,142 @@ fn a_group_change_writes_only_its_own_group() {
     assert_eq!(desk.read(HOB), expected);
 }
 
+/// Each row is what a value holds. Its three words are for the typed names `Night Ferry`,
+/// `night ferry` and `Night Ferry #2`. Each letter in a word is for one folder of the new note:
+/// `Homes`, the campaign's own folder and `District #2`.
+/// `k`: the held link finds the new note, so the DM's words stay. `w`: Splat writes a new link.
+/// `r`: Splat refuses, because that link needs the folder and cannot name it.
+const CREATE: &[(&[&str], [&str; 3])] = &[
+    (&[], ["www", "www", "wwr"]),
+    (&["[[Night Ferry]]"], ["kkk", "kkk", "wwr"]),
+    (&["[[night ferry]]"], ["kkk", "kkk", "wwr"]),
+    (&["[[Night Ferry|Ferry]]"], ["kkk", "kkk", "wwr"]),
+    (&["[[Night Ferry#Deck]]"], ["kkk", "kkk", "wwr"]),
+    (&["night ferry"], ["kkk", "kkk", "wwr"]),
+    (&["[[Homes/Night Ferry]]"], ["kww", "kww", "wwr"]),
+    (&["[[Night Ferry 2]]"], ["www", "www", "kkk"]),
+    (&["[[Old Quay]]"], ["www", "www", "wwr"]),
+    (&["[[Palm]]"], ["www", "www", "wwr"]),
+    // A list keeps its other links and their order.
+    (
+        &["[[Old Quay]]", "[[Night Ferry|Ferry]]", "[[Gilded Hand]]"],
+        ["kkk", "kkk", "wwr"],
+    ),
+];
+
+#[test]
+fn create_has_one_plan_for_each_held_value_name_and_folder() {
+    const REFUSED: &str =
+        "A link cannot name District #2/Night Ferry 2.md, because its path has #, |, [, ] or ^.";
+    let folders = ["Homes/", "", "District #2/"];
+    let keys = [("part_of", "organization"), ("in", "location")];
+    let cases = keys
+        .iter()
+        .flat_map(|key| CREATE.iter().map(move |row| (*key, row)));
+    let cases = cases.flat_map(|case| (0..folders.len()).map(move |at| (case, at)));
+    for ((((key, kind), (held, expected)), at), folder) in cases.map(|case| (case, folders[case.1]))
+    {
+        let list = key == "part_of";
+        if !list && held.len() > 1 {
+            continue;
+        }
+        let note = |held: &[&str]| {
+            // YAML needs quotes only for the brackets.
+            let quoted = |link: &str| match link.starts_with('[') {
+                true => format!("'{link}'"),
+                false => link.to_owned(),
+            };
+            let field = match held {
+                [] => String::new(),
+                [one] if !list => format!("splat_{key}: {}\n", quoted(one)),
+                held => {
+                    let links: String = held
+                        .iter()
+                        .map(|link| format!("- {}\n", quoted(link)))
+                        .collect();
+                    format!("splat_{key}:\n{links}")
+                }
+            };
+            hob().replace("splat_mood: calm\n", &format!("splat_mood: calm\n{field}"))
+        };
+        let original = note(held);
+        // The folder of the note that is there is the folder of the next one.
+        let hand = format!("{folder}Gilded Hand.md");
+        let fields = format!("splat_type: {kind}\naliases: [Palm]");
+        let mut desk = Desk::new(&[
+            (HOB, &original),
+            (&hand, &typed(5, "Gilded Hand", &fields, "")),
+        ]);
+        desk.show(HOB);
+        let hob = desk.item(HOB).entry.id;
+        let create = |desk: &mut Desk, name: &str| {
+            let new = FieldCreation::of(key, name, None).unwrap();
+            let plan = Creation::of(&desk.index, hob, key, &new);
+            desk.reader
+                .press_change(if list { "part_of" } else { "in" });
+            desk.reader.pick(PickAct::Create(new));
+            plan
+        };
+        let names = ["Night Ferry", "night ferry", "Night Ferry #2"];
+        for (name, expected) in names.iter().zip(expected) {
+            let row = format!("{key} {held:?}, {name} in {folder:?}");
+            let path = format!("{folder}{}.md", name.replace('#', ""));
+            let link = match name.contains('#') {
+                true => format!("[[{}|{name}]]", path.trim_end_matches(".md")),
+                false => format!("[[{name}]]"),
+            };
+            let written = match list {
+                true => note(&[held, &[link.as_str()][..]].concat()),
+                false => note(&[&link]),
+            };
+            let plan = create(&mut desk, name);
+            let (link, after) = match &expected[at..=at] {
+                "r" => {
+                    assert_eq!(plan, Creation::Refused(REFUSED.into()), "{row}");
+                    assert_eq!(desk.reader.acts.refusal(), Some(REFUSED), "{row}");
+                    assert_eq!(
+                        (desk.read(HOB), desk.exists(&path)),
+                        (original.clone(), false)
+                    );
+                    continue;
+                }
+                "w" => (Some(link), written),
+                _ => (None, original.clone()),
+            };
+            let made = path.clone();
+            assert_eq!(plan, Creation::Makes { path: made, link }, "{row}");
+            assert_eq!(desk.reader.acts.refusal(), None, "{row}");
+            assert_eq!((desk.read(HOB), desk.exists(&path)), (after, true), "{row}");
+            desk.load();
+            let new = desk.index.at_path(&path);
+            let links = world_field(&desk.item(HOB).entry, key).unwrap().clone();
+            let links = links.as_sequence().cloned().unwrap_or(vec![links]);
+            let leads = links.iter().map(|link| desk.index.world_value_target(link));
+            assert_eq!(leads.filter(|to| *to == new).count(), 1, "{row}: one link");
+            desk.undo().unwrap();
+            assert_eq!(
+                (desk.read(HOB), desk.exists(&path)),
+                (original.clone(), false),
+                "{row}"
+            );
+            desk.load();
+        }
+        // The name and the alias of a note are taken, also with a folder before them.
+        for name in ["Gilded Hand", "palm", "Elsewhere/Palm"] {
+            let taken = desk.index.at_path(&hand).unwrap();
+            assert_eq!(
+                create(&mut desk, name),
+                Creation::Taken(taken),
+                "{key} {held:?}"
+            );
+            let why =
+                format!("{hand} has this name already. Choose that note, or change the name.");
+            assert_eq!(desk.reader.acts.refusal(), Some(why.as_str()));
+            assert_eq!(desk.read(HOB), original);
+        }
+    }
+}
+
 #[test]
 fn a_note_made_for_a_link_goes_only_while_nothing_else_uses_it() {
     let make = |desk: &mut Desk| {
@@ -750,12 +886,29 @@ fn a_note_made_for_a_link_goes_only_while_nothing_else_uses_it() {
     design::acts::undo(&mut desk.reader, |reader| &mut reader.acts, id);
     assert_eq!((desk.exists(ford), desk.read(HOB)), (false, hob()));
 
-    // The file already holds another place: no note is made for a link that is not written.
-    let moved = hob().replace("splat_mood", "splat_in: '[[Gate]]'\nsplat_mood");
+    // The file already holds another place: no note is made for a link that is not there. The link
+    // that Splat read finds no note, or there is none.
+    let place =
+        |link: &str| hob().replace("splat_mood", &format!("splat_in: '{link}'\nsplat_mood"));
+    let (lost, moved) = (place("[[Old Ford|the ford]]"), place("[[Gate]]"));
+    for before in [hob(), lost.clone()] {
+        desk.put(HOB, &before);
+        desk.load();
+        desk.put(HOB, &moved);
+        make(&mut desk);
+        assert_eq!((desk.exists(ford), desk.read(HOB)), (false, moved.clone()));
+    }
+    // The link finds the new note as it stands, so the Undo takes back only that note. Words that
+    // the DM wrote after it stay.
+    desk.put(HOB, &lost);
     desk.load();
-    desk.put(HOB, &moved);
     make(&mut desk);
-    assert_eq!((desk.exists(ford), desk.read(HOB)), (false, moved));
+    assert_eq!((desk.exists(ford), desk.read(HOB)), (true, lost.clone()));
+    let later = lost + "Fishes at dawn.\n";
+    desk.put(HOB, &later);
+    desk.load();
+    desk.undo().unwrap();
+    assert_eq!((desk.exists(ford), desk.read(HOB)), (false, later));
 }
 
 #[test]

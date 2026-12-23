@@ -461,7 +461,7 @@ fn picker_of(
         "creature" => "Find a stat block",
         _ => "Find a note",
     };
-    let choices = ValueChoices::new(key, leave_out);
+    let choices = ValueChoices::new(key, leave_out).creating(host);
     let mut part = kit::Picker::new(picker_id(host, key), label, choices, cx)
         .on_value(shown, button)
         .search_name(search);

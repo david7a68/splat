@@ -142,7 +142,8 @@ fn layout_label(key: &str) -> String {
     }
 }
 
-fn type_word(word: &str) -> bool {
+/// Whether a note can keep this word as its type.
+pub fn type_word(word: &str) -> bool {
     word.len() <= 40
         && word.starts_with(|c: char| c.is_alphabetic())
         && word

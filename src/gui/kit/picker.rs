@@ -114,6 +114,7 @@ pub struct Indexed<V, K, R> {
     place_label: Option<&'static str>,
     icon: Option<&'static str>,
     row_at: Option<fn(&V, usize) -> PickerRow<K>>,
+    unusable: Option<fn(&str) -> Option<String>>,
     preview: Option<Box<Preview>>,
 }
 
@@ -125,6 +126,7 @@ impl<V, K, R> Indexed<V, K, R> {
             place_label: None,
             icon: None,
             row_at: None,
+            unusable: None,
             preview: None,
         }
     }
@@ -135,6 +137,11 @@ impl<V, K, R> Indexed<V, K, R> {
     }
 
     properties! { place_label(&'static str), icon(&'static str), row_at(fn(&V, usize) -> PickerRow<K>), }
+
+    properties! {
+        /// Why a typed name can be no new choice.
+        unusable(fn(&str) -> Option<String>),
+    }
 
     pub fn preview(mut self, preview: impl Fn(&str) -> Detail + 'static) -> Self {
         self.preview = Some(Box::new(preview));
@@ -170,6 +177,17 @@ where
 
     fn create_detail(&self, _: &V, words: &str) -> Option<Detail> {
         self.preview.as_ref().map(|preview| preview(words))
+    }
+
+    fn unusable(
+        &self,
+        _: &V,
+        _: &Self::Matches,
+        name: &str,
+        creates: bool,
+    ) -> Option<SharedString> {
+        let why = self.unusable.filter(|_| creates)?;
+        Some(why(name)?.into())
     }
 
     fn rows(&self, view: &V, found: &Self::Matches, range: Range<usize>) -> Vec<PickerRow<K>> {
@@ -677,7 +695,8 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
             let changed = state.refresh(choices, view);
             let count = state.layout.count();
             let before = state.list.active(count);
-            let mut command = state.list.key(keystroke, count, PAGE, from_field);
+            let page = PAGE - usize::from(state.layout.removal);
+            let mut command = state.list.key(keystroke, count, page, from_field);
             // A tie waits for the DM: Enter goes to the first match, and the next Enter takes it.
             if choices.popup
                 && before.is_none()

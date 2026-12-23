@@ -79,6 +79,8 @@
   saves the link and creates the note at the path shown. **Create by type…**
   keeps the name so you can choose another type, check the template and set
   a place. **Create and link** saves both changes. **Undo** reverses them together.
+  When the value already links to a note that is not there yet, **Create** makes
+  that note and keeps your link.
 - To fill several values, choose **Add field → Edit text fields**. Use Tab to
   go to the next field. Press Enter or select **Done** to close them.
 - A field saves when you press Enter, Escape or Ctrl+S, and when you go to
