@@ -46,6 +46,11 @@ fn link_and_folder() {
     shell.click("Campaign");
     assert!(!shell.has_target("Save details"));
     shell.press("ctrl-s");
+    shell.click_through(&["id:link-open-folder", "id:link-copy-path"]);
+    let opened = shell.read(|root| root.opened_files.last().cloned());
+    assert_eq!(opened, crate::gui::kit::file::file_url(&active.path));
+    let path = active.path.display().to_string();
+    assert_eq!(shell.clipboard_text(), Some(path));
     shell.click("id:link-edit-details");
     shell.capture("campaign-link__02-edit-details__1200x800");
     let saved = shell.read_app(|app| app.sessions.folder_text().to_owned());

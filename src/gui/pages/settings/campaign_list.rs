@@ -126,9 +126,7 @@ fn row(
         .gap(S)
         .child(kit::text(Type::Name, c.text, label.to_owned()).max_w_full())
         .children(is_active.then(|| kit::status(&Status::new(icons::OK, "Current", c.text))));
-    let missing = !campaign.path.is_dir();
-    let url = kit::file::file_url(&campaign.path).filter(|_| !missing);
-    let missing = missing.then(|| kit::status(&folder_status(&campaign.path)));
+    let missing = (!campaign.path.is_dir()).then(|| kit::status(&folder_status(&campaign.path)));
     let error = campaigns.manifest_error(campaign_id);
     let block = kit::v_flex()
         .flex_1()
@@ -183,23 +181,14 @@ fn row(
         .h(Density::Read.control())
         .gap(S)
         .child(linked);
-    let more = kit::IconButton::more(id("campaign-more", campaign_id), label).blocked(lock);
+    let more = kit::IconButton::more(id("campaign-more", campaign_id), label);
     let menu_id = id("campaign-menu", campaign_id);
-    let mut menu = MenuButton::icon(menu_id.clone(), more);
-    if let Some(url) = url {
-        menu = menu.item(MenuItem::new("Open folder").on_click(move |_, _, cx| cx.open_url(&url)));
-    }
+    let mut menu = MenuButton::icon(menu_id.clone(), more)
+        .item(kit::OpenFile::Folder(campaign.path.clone()).menu_item());
     let path = campaign.path.display().to_string();
-    menu = menu.item(MenuItem::new("Copy path").on_click(cx.listener(
-        move |root, _, window, cx| {
-            root.copied = Some(kit::Copied::write(
-                "campaign-path".into(),
-                path.clone(),
-                window,
-                cx,
-            ));
-        },
-    )));
+    menu = menu.item(MenuItem::new("Copy path").on_click(move |_, _, cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(path.clone()));
+    }));
     let notice = super::archives::notice(root, campaign_id);
     let age = notice.as_ref().map(|(_, age)| *age);
     let clean = kit::clicked(cx, move |r| super::archives::open(r, campaign_id, age));
@@ -210,9 +199,10 @@ fn row(
             .on_click(clean);
         status = status.child(kit::status(&count)).child(button);
     } else {
-        menu = menu.item(MenuItem::new("Clean up archives…").on_click(clean));
+        let item = MenuItem::new("Clean up archives…").blocked(lock);
+        menu = menu.item(item.on_click(clean));
     }
-    let remove = MenuItem::new("Remove from Splat").removal();
+    let remove = MenuItem::new("Remove from Splat").removal().blocked(lock);
     let menu = menu.item(remove.on_click(kit::clicked(cx, move |r| {
         if list_lock(r).is_none() && r.can_leave_campaign() {
             r.app.campaigns.remove_from_splat(campaign_id);
@@ -226,9 +216,7 @@ fn row(
         .child(menu);
     kit::v_flex()
         .on_mouse_down(gpui::MouseButton::Right, move |_, window, cx| {
-            if lock.is_none() {
-                kit::menu::open_popup(menu_id.clone(), window, cx);
-            }
+            kit::menu::open_popup(menu_id.clone(), window, cx);
         })
         .child(kit::h_flex().gap(L).pt(XS).child(block).child(actions))
         .child(status)
@@ -464,7 +452,10 @@ fn submit(root: &mut SplatRoot, action: AddAction, remote: Option<&str>) {
 /// Choose a folder. A campaign in it opens at once.
 pub(crate) fn open_folder(root: &mut SplatRoot) {
     if list_lock(root).is_none() && root.app.campaigns.browse_folder() {
-        root.app.campaigns.ask_when_read(AddAction::Open, &root.ctx);
+        let waits = root.app.campaigns.ask_when_read(AddAction::Open, &root.ctx);
+        if !waits && root.app.campaigns.add_action() == AddAction::Open {
+            commit(root);
+        }
     }
 }
 
@@ -480,7 +471,6 @@ pub(crate) fn commit(root: &mut SplatRoot) {
         app.dndbeyond.record_link(&mut app.campaigns, before);
         app.open_tab(crate::PageTab::Campaign(crate::CampaignTab::Link));
     }
-    super::ready::made(root);
 }
 
 pub(crate) fn form_error_inline(
@@ -496,7 +486,6 @@ pub(crate) fn form_error_inline(
         message = message.action(add.on_click(kit::clicked(cx, |root| {
             if list_lock(root).is_none() && root.can_leave_campaign() {
                 root.app.campaigns.register_copy();
-                super::ready::made(root);
             }
         })));
     }

@@ -769,10 +769,8 @@ fn words_of(fault: &screen::Unreadable) -> String {
 }
 
 fn folder_link(root: &SplatRoot) -> Option<kit::Link> {
-    let folder = root.app.screen.root()?;
-    let url = kit::file::file_url(folder)?;
-    let link = kit::Link::new(OPEN_FOLDER, "Open the folder").hint(folder.display().to_string());
-    Some(link.on_click(move |_, _, cx| cx.open_url(&url)))
+    let folder = root.app.screen.root()?.to_path_buf();
+    Some(kit::OpenFile::Folder(folder).link(OPEN_FOLDER))
 }
 
 fn page_scope() -> kit::PaneStop {

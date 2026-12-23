@@ -56,7 +56,18 @@ pub(crate) fn render(
         let status = campaign_list::folder_status(&campaign.path);
         let name = kit::text(Type::Heading, colors().text, campaign.name.clone());
         let path = kit::body_text(campaign.path.display().to_string());
-        let body = kit::v_flex().gap(XS).child(name).child(path);
+        let words = campaign.path.display().to_string();
+        let copied = root.copied.as_ref().and_then(kit::Copied::owner) == Some(&words);
+        let copy = Button::quiet("link-copy-path", "Copy path")
+            .density(Density::Read)
+            .copied(copied)
+            .on_click(cx.listener(move |root, _, window, cx| {
+                let words = words.clone();
+                root.copied = Some(kit::Copied::write(words.clone(), words, window, cx));
+            }));
+        let open = kit::OpenFile::Folder(campaign.path.clone()).link("link-open-folder");
+        let acts = kit::wrapping_row().gap_x(L).child(open).child(copy);
+        let body = kit::v_flex().gap(XS).child(name).child(path).child(acts);
         block("Campaign folder", Some((status, edit)), true, body)
     };
     let details = kit::QuietSection::new("link-technical", "Technical details")

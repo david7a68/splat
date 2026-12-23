@@ -695,7 +695,7 @@ fn a_wrong_file_stops_only_the_page() {
         "the file and line",
     );
     shell.expect_painted("DM screen.json · line 3: ", "the parser's words");
-    shell.expect_unclipped("Open the folder");
+    shell.expect_unclipped("Open folder");
     shell.capture("screen-unreadable__01-fault__1920x1080");
     let path = shell.screen_file();
     shell.click("Use the built-in screen for now");

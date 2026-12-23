@@ -6,29 +6,29 @@ use gpui::{AnyElement, Context, IntoElement, ParentElement, Window};
 
 const SESSION: &str = "campaign-session";
 
-/// The page where the open campaign was added.
+/// The campaign that the DM added, and the page where it was.
+#[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Made {
+    campaign: uuid::Uuid,
     on: Page,
-    focus: bool,
 }
 
-pub(super) fn made(root: &mut SplatRoot) {
-    let on = root.app.page;
-    let added = root.app.campaigns.added.is_some();
-    root.pages.settings.made = added.then_some(Made { on, focus: true });
-}
-
-/// The steps end when the DM takes one, starts an encounter or goes to another page.
+/// The steps start on the page where the campaign was added. They end when the DM takes one, starts
+/// an encounter or goes to another page.
 pub(super) fn poll(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) {
     let page = root.app.page;
-    let started = root.app.encounters.draft_name().is_some();
+    let added = root.app.campaigns.added;
     let made = &mut root.pages.settings.made;
-    if made.take_if(|made| made.on != page || started).is_some() {
+    if made.map(|made| made.campaign) != added {
+        *made = added.map(|campaign| Made { campaign, on: page });
+        if made.is_some() {
+            kit::pane_step::request(SESSION.into(), window, cx);
+        }
+    }
+    let started = root.app.encounters.draft_name().is_some();
+    if made.is_some_and(|made| made.on != page || started) {
+        *made = None;
         root.app.campaigns.added = None;
-    } else if let Some(made) = made
-        && std::mem::take(&mut made.focus)
-    {
-        kit::pane_step::request(SESSION.into(), window, cx);
     }
 }
 
@@ -41,9 +41,8 @@ fn first_session(root: &SplatRoot) -> bool {
 }
 
 pub(super) fn message(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<kit::Message> {
-    root.pages.settings.made.as_ref()?;
-    let campaigns = &root.app.campaigns;
-    let name = campaigns.campaign_label(campaigns.added?)?;
+    let made = root.pages.settings.made?;
+    let name = root.app.campaigns.campaign_label(made.campaign)?;
     let first = first_session(root);
     let (state, session) = match first {
         true => ("ready", "New session"),

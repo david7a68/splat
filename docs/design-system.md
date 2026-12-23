@@ -419,7 +419,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Action rows (`button`) | `button::line(buttons)`, `flush_line(buttons)`, `inline_line(buttons)`, `toolbar(first)`, `inset_toolbar(first)`, `form_actions(cancel, commit)`, `inline_form_actions(cancel, commit)`, `form_with_hint(cancel, hint, commit)`, `create_actions(cancel, create, path)`, `create_or(cancel, create, path, instead)` | The row aligns each target and makes room for its neighbours. Give it the controls themselves. `create_actions` shows the new file's path or the reason that blocks Create. See [Buttons and actions](#buttons-and-actions) |
 | Icon button | `IconButton::new(id, glyph, name)`, `IconButton::overflow(id, name)`, `IconButton::more(id, subject)`, then the methods of `Button` | `×`, a view toggle, `⋯`; never an action that needs words. A blocked icon shows its reason on hover and keyboard focus, as a text button does. Use `more` for a row’s `⋯` and `overflow` for a named group. `on_row_hover` shows it only under the pointer. Reserve `IconButton::SIZE` |
 | Clipboard (`copied`) | `Copied::write(owner, text, window, cx)`, `Copied::file(owner, path, window, cx)` | Keep the receipt with the object. Show confirmation while `owner()` matches. Keep the file receipt alive after confirmation so other apps can paste the file. Report a failed copy |
-| File link (`file`) | `OpenFile::Show(path)` or `OpenFile::Edit(path)`, then `.link(id)`, `.footer_link(id, shown)` or `.menu_item()` | Open a file in its usual app or in Obsidian. The window checks the file when the DM presses the link |
+| File link (`file`) | `OpenFile::Show(path)`, `OpenFile::Edit(path)` or `OpenFile::Folder(path)`, then `.link(id)`, `.footer_link(id, shown)` or `.menu_item()` | Open a file in its usual app or in Obsidian, or a folder in the file manager. The window checks the path when the DM presses the link |
 | Link (`link`) | `link(id, words)` for a move to a place or a web address, `Link::object(id, words, to)` for a link to a campaign or Library object; then `.small()`, `.wrap()`, `.cut()`, `.hint(words)`, `.name(words)`, `.on_click(f)` | A move to another place, never an act that changes data. Accent words, underlined, the focus colour on hover; at least `XL` wide and 24 px high. One line by default. `.wrap()` is for words of unknown length: in a row it gives way to the other parts and wraps. `.cut()` gives way and keeps one line, cut with `…`. For `Link::object`, the host finds the destination `to` once; the link then has its card, and a middle click opens the object beside, in Lookup. A link to a place or a web address has no second place to open in |
 | Link card (`link_card`) | `Link::object(id, words, to)`; `Row::object(to, list, row, window)` for Lookup results and links in a session outline; every note link in the reader's Markdown (`Markdown::destinations` for a host with its own rule) | See [Link cards](#link-cards) |
 | Text field (`field`) | `TextField::new(id, value)`, then `.placeholder(..).name(..).masked().disabled(bool).warning(..).width(px).text_type(Type).focus(bool).focus_selected(bool).focus_typed().trailing(element).clearable(id, name).with_browse(id, configure)` and `.on_change(\|&str, window, cx\|).on_enter(f).on_escape(f).on_blur(f)`; `TextField::search_for(id, words, name, placeholder, cx, \|root, words\| ..)` for a search; `.field(caption, warning, help)` for a field with its caption | One line. Two-way sync with your `String`: give the value each frame, take edits in `on_change`. `focus(true)` takes the keyboard with the caret after the words; `focus_selected(true)` takes it with all the words selected (a rename). Use `focus_typed()` when the page sends the first keystroke to the field so Undo can take it back. Give one of these for one frame. `on_escape` stops the press there: the window's Escape does not also run. `text_type(Type::Heading)` or `text_type(Type::Title)` fits the full line of a name that heads its editor. Give each field an id of its own on its page: when a resize or a panel draws the field in another place, the keyboard and the caret stay in it. See [Text fields](#text-fields) |
@@ -2000,10 +2000,10 @@ both columns, and Save replaces them. When the file changed the same rule after 
 
 ### Link and folder
 
-The first column holds the campaign's name and folder with `Edit details`, then D&D Beyond, then Session folder.
-The second holds the folders for runs, encounters and groups. Technical details comes after both. Each block has
-its heading with its state and one action, its field with help, its save row, and its own messages below. So a
-refusal or a warning never moves the field that it is about.
+The first column holds the campaign's name and folder with `Edit details`, `Open folder` and `Copy path`, then
+D&D Beyond, then Session folder. The second holds the folders for runs, encounters and groups. Technical details
+comes after both. Each block has its heading with its state and one action, its field with help, its save row,
+and its own messages below. So a refusal or a warning never moves the field that it is about.
 
 `Edit details` replaces the campaign block with the details form. It holds only the open campaign. Ctrl+S saves
 the form that has the focus. Only the form that owns the key has a primary Save. An unsaved folder or rule
@@ -2488,8 +2488,8 @@ tables** writes a marker line above a table that has dice as its first heading.
 Encounters has a list on the left and the chosen file on the right. Each pane scrolls on its own, and the
 splitter keeps the width that the DM chose. When both panes do not fit beside each other, the details go below
 the list. One footer below both panes holds the results with their Undo and the fault of the run folder with
-`Edit run folder`. The header holds New encounter, New group and Reload from disk. An empty page has them not:
-its first act stands in the page.
+`Edit run folder`. The header holds New encounter, New group and Reload from disk. On an empty page the header
+has none of them, and the first act stands in the page.
 
 Call a saved fight a fight in controls, messages and help. Keep the names of files, folders and settings.
 
@@ -3726,7 +3726,7 @@ write names its target and changes the newest valid layout; a target that is gon
   Otherwise it keeps the file and says `Your last change was not saved.` An outside change is read while the
   page shows.
 - A file with a fault stops only the DM screen. The page says `Splat cannot read line 3 of DM screen.json.`,
-  then the parser's words in `Small`, then the next step, with `Open the folder` and
+  then the parser's words in `Small`, then the next step, with `Open folder` and
   `Use the built-in screen for now`. `Arrange` waits with `Fix DM screen.json to arrange tiles.` The file needs
   one grid or more, an id for each grid, tile and tab that no neighbour has, and tiles that do not overlap; the
   fault names what is wrong. Splat never replaces a file that it cannot read.

@@ -566,6 +566,9 @@ impl Campaigns {
 
     /// Another campaign has the name that the form gives.
     pub fn name_in_use(&self) -> Option<String> {
+        if self.existing_name().is_some() {
+            return None;
+        }
         let name = self.fields.name.trim();
         let mut others = self.all().iter().filter(|c| Some(c.id) != self.editing());
         let same = others.find(|other| splat::content::links::same_name(&other.name, name))?;
