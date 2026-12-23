@@ -135,4 +135,9 @@ fn the_current_match_is_kept_by_what_it_is() {
         state.count(false);
         assert_eq!(state.current, Some(current), "the same words of the row");
     }
+    // A number that the page gives is for the text that comes.
+    (state.current, state.held) = (Some(1), None);
+    state.drawing = vec![part("other", &[0, 9]), row()];
+    state.count(false);
+    assert_eq!(state.current, Some(1), "the number of the page");
 }

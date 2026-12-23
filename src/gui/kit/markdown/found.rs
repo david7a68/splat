@@ -71,7 +71,8 @@ impl Input {
 pub(crate) struct Match {
     pub block: usize,
     pub place: Place,
-    /// Where its first letter stands in the source. It tells a match from the others in its row.
+    /// Where its first letter stands in the source (`Map::start`). It tells a match from the others in
+    /// its row.
     pub start: usize,
     /// The place to scroll to. The cells of a row share it.
     pub anchor: usize,
@@ -202,7 +203,7 @@ pub(super) fn matches(shown: &Shown<'_>, within: Range<usize>, query: &Needle) -
             Block::Paragraph(paragraph) => {
                 let words = &paragraph.words;
                 for bytes in searched(words, query) {
-                    let start = words.source.at(bytes.start, false).filter(|at| inside(*at));
+                    let start = words.source.start(bytes.start).filter(|at| inside(*at));
                     let Some(start) = start else { continue };
                     let source =
                         exact_source(&words.source, &words.text, bytes.clone(), shown.source);
@@ -229,7 +230,7 @@ pub(super) fn matches(shown: &Shown<'_>, within: Range<usize>, query: &Needle) -
                         };
                         let (text, map) = (&cell.words.text, &cell.words.source);
                         for bytes in in_words(text, &[], query) {
-                            let start = map.at(bytes.start, false).unwrap_or(*anchor);
+                            let start = map.start(bytes.start).unwrap_or(*anchor);
                             let source = exact_source(map, text, bytes, shown.source);
                             found.push(Match {
                                 anchor: *anchor,

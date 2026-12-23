@@ -262,6 +262,13 @@ impl State {
         next.filter(|next| *next < before)
     }
 
+    /// The match with this number in the part, while the part has as many matches as before.
+    fn numbered(&self, (id, at, count): (ElementId, usize, usize)) -> Option<usize> {
+        let here = self.shown.iter().position(|part| part.id == id)?;
+        let before = self.shown[..here].iter().map(|part| part.found.len());
+        (self.shown[here].found.len() == count).then(|| before.sum::<usize>() + at)
+    }
+
     fn search(&mut self, words: String, options: FindOptions) {
         let same = self.words == words && self.options == options;
         let folds = self.at_current().map(|(part, _)| part.folds.clone());
@@ -298,6 +305,9 @@ impl State {
         };
         let mut pairs = drawing.iter().zip(&self.shown);
         let same = drawing.len() == self.shown.len() && pairs.all(same);
+        // Without a held place, the page or the DM gave the number, and it is for the new text.
+        let was = self.current_place().filter(|_| self.held.is_some());
+        let was = was.map(|(part, at)| (part.id.clone(), at, part.found.len()));
         self.shown = drawing;
         let turned = std::mem::replace(&mut self.editable, editable) != editable;
         if turned && self.replaces() {
@@ -306,10 +316,15 @@ impl State {
         }
         let held = self.held.take();
         let moved = held.as_ref().is_some_and(|held| held.moved);
-        self.current = match &held {
-            Some(held) if moved => self.held_at(held),
-            Some(held) if !same => self.held_at(held).or(self.current),
-            _ => self.current,
+        let place = || self.held_at(held.as_ref()?);
+        self.current = match () {
+            () if moved => place(),
+            () if same => self.current,
+            // An edit elsewhere moves the place of the match, and its number stays.
+            () => was
+                .and_then(|was| self.numbered(was))
+                .or_else(place)
+                .or(self.current),
         };
         let last = self.total().checked_sub(1);
         self.current = self.current.zip(last).map(|(at, last)| at.min(last));
@@ -544,7 +559,7 @@ impl FindHandle {
                 part: Owner::of(&part),
                 from,
                 number,
-                ..held
+                moved: !told.changed,
             }
         });
         (state.told, state.reveal) = (Some(told), true);
