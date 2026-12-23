@@ -148,6 +148,11 @@ fn undo_act(t: &mut Trackers, label: &str) -> Option<String> {
     undo(t, |t| &mut t.acts, label)
 }
 
+fn redo_act(t: &mut Trackers) -> Option<String> {
+    let id = t.acts.next(true).expect("a tracker press to redo").id;
+    acts::undo(t, |t| &mut t.acts, id)
+}
+
 fn undo_delete(t: &mut Trackers, label: &str) -> Option<String> {
     undo(t, |t| &mut t.deleted, label)
 }
@@ -251,9 +256,13 @@ fn a_race_runs_between_fights() {
     press(t, "race_clock", None, "Collect soul");
     let words = "Elapsed race time changed to 30. Souls in the jar changed to 1.";
     assert_eq!(said(t), words);
+    let both = t.ledger.clone();
     assert_eq!(undo_act(t, "Collect soul"), None);
     assert_eq!(value(t, "race_clock", None), 20);
     assert_eq!(value(t, "souls", None), 0);
+    assert_eq!(redo_act(t), None);
+    assert_eq!(t.ledger, both, "the whole press returns with the same ids");
+    assert_eq!(undo_act(t, "Collect soul"), None);
     // An Undo would take back the old value of a line that changed again.
     type_value(t, "souls", None, "4");
     assert_eq!(t.history["souls"].last().unwrap().words, "Set to 4");
@@ -549,13 +558,25 @@ fn each_write_path_of_the_ledger_holds() {
     // Undo leaves an unrelated act.
     press(t, "favor", None, "Crowd loves it");
     press(t, "race_clock", None, "Enter room");
+    let both = race.file();
     assert_eq!(undo_act(&mut race.trackers, "Crowd loves it"), None);
     assert_eq!(value(&race.trackers, "favor", None), 1);
     assert_eq!(value(&race.trackers, "race_clock", None), 10);
+    assert_eq!(redo_act(&mut race.trackers), None);
+    assert_eq!(race.file(), both, "A goes back before unrelated B");
+    assert_eq!(undo_act(&mut race.trackers, "Crowd loves it"), None);
 
     // Delete, and Undo of an entry that changed on disk: the file's words stay.
     let text = race.file();
     let older = entry(&race.trackers, "favor", 0);
+    let changed = text.replace("Throw a gift", "Changed in Obsidian");
+    assert_ne!(text, changed);
+    race.write_file(&changed);
+    assert_eq!(
+        redo_act(&mut race.trackers).as_deref(),
+        Some(LEDGER_CHANGED)
+    );
+    assert_eq!(race.file(), changed);
     let edited = text.replace("why: Typed in Obsidian", "why: Typed again");
     race.write_file(&edited);
     let said_deleted = delete(&mut race.trackers, &older);
