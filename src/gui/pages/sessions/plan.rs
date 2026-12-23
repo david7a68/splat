@@ -1008,8 +1008,8 @@ fn plan_rows(
             refused: refused.and_then(|(at, group)| (at == session).then_some(group)),
         };
         let mut handles = HashMap::new();
-        let mut place = |ids: &Rc<[RowId]>, id: &RowId, name: &str, cx: &mut Context<SplatRoot>| {
-            let at = ids.iter().position(|other| other == id)?;
+        let mut place = |ids: &Rc<[RowId]>, at: usize, name: &str, cx: &mut Context<SplatRoot>| {
+            let id = ids.get(at)?;
             let kept = handles.entry(id.clone());
             let kept =
                 kept.or_insert_with(|| focus.remove(id).unwrap_or_else(|| cx.focus_handle()));
@@ -1036,20 +1036,22 @@ fn plan_rows(
         let ids: Rc<[RowId]> = ids
             .map(|at| RowId::Event(book.events()[*at].id.clone()))
             .collect();
-        for at in events {
-            let line = draw.event(*at, sessions, book, cx);
-            let place = place(&ids, &RowId::Event(line.key.clone()), &line.name, cx);
+        for (at, event) in events.iter().enumerate() {
+            let line = draw.event(*event, sessions, book, cx);
+            let place = place(&ids, at, &line.name, cx);
             out.push(show(line, place, false, cx));
         }
         let ids = rows.list.iter();
         let mut ids: Vec<RowId> = ids.filter_map(|row| row.id.clone()).collect();
         ids.dedup();
         let ids: Rc<[RowId]> = ids.into();
+        // The rows of one line of the note follow each other and move together.
+        let mut nth = 0;
         for (at, row) in rows.list.iter().enumerate() {
-            let place = row
-                .id
-                .as_ref()
-                .and_then(|id| place(&ids, id, &row.name, cx));
+            let place = row.id.as_ref().and_then(|id| {
+                nth += usize::from(ids[nth] != *id);
+                place(&ids, nth, &row.name, cx)
+            });
             out.push(show(draw.planned(at, cx), place, last == Some(at), cx));
         }
         if let Some(row) = sessions.gv_take_plan_row_focus()
