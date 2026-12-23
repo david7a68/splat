@@ -52,10 +52,10 @@ pub(crate) fn written_starts(
     let prepared = parse::prepare(source, &inputs);
     let blocks = prepared.blocks.iter().zip(&prepared.source);
     let blocks = blocks
-        .filter(|(block, _)| !matches!(block, parse::Block::QuoteStart | parse::Block::QuoteEnd))
+        .filter(|(block, _)| !matches!(block, parse::Block::QuoteStart(_) | parse::Block::QuoteEnd))
         .filter_map(|(block, source)| {
             let start = source.as_ref()?.range.start;
-            Some((start, matches!(block, parse::Block::Blank)))
+            Some((start, matches!(block, parse::Block::Blank(_))))
         })
         .collect();
     let rows = prepared.rows.iter().map(|row| row.source.start).collect();

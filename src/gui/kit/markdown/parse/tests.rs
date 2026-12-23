@@ -30,7 +30,7 @@ fn shown(blocks: &[Block]) -> Vec<String> {
     };
     let show = |block: &Block| match block {
         Block::Gap(_) => "gap".to_owned(),
-        Block::Blank => "blank".to_owned(),
+        Block::Blank(_) => "blank".to_owned(),
         Block::Hidden { .. } => "hidden".to_owned(),
         Block::Managed(name) => format!("managed {name}"),
         Block::Rule { .. } => "rule".to_owned(),
@@ -46,7 +46,8 @@ fn shown(blocks: &[Block]) -> Vec<String> {
             let (words, links) = (p.words.clone(), p.links.clone());
             lead.unwrap_or_default() + &linked(&Cell { words, links })
         }
-        Block::QuoteStart => "quote".to_owned(),
+        Block::QuoteStart(Quote::Plain) => "quote".to_owned(),
+        Block::QuoteStart(kind) => format!("quote {kind:?}"),
         Block::QuoteEnd => "end".to_owned(),
         Block::Table(table) => {
             let row = |row: &Vec<Cell>| row.iter().map(linked).collect::<Vec<_>>().join("|");
@@ -82,6 +83,37 @@ fn links(blocks: &[Block]) -> Vec<LinkTarget> {
     cells.map(|link| link.target).collect()
 }
 
+/// The space around each line of a note in the editor: `before/after` of words, `[height]` of
+/// empty lines.
+#[test]
+fn a_heading_stands_with_its_own_words() {
+    for (note, writing, expected) in [
+        ("Ash\n\n## Road\n\nElm", None, "0/0 [32] 0/0 [8] 0/0"),
+        ("Ash\n\n### Road\n\nElm", None, "0/0 [28] 0/0 [8] 0/0"),
+        // The file has no empty line there: the heading makes the space.
+        ("Ash\n## Road\nElm", None, "0/0 32/8 0/0"),
+        ("# Ash\n\n## Road", None, "0/0 [16] 0/0"),
+        ("# Ash\n## Road", None, "0/8 8/0"),
+        // More empty lines keep a row each.
+        ("## Road\n\n\nElm", None, "0/8 [48] 0/0"),
+        // The next words go on the last line of the note, or on an empty line in it.
+        ("## Road\n\n", None, "0/8 [48]"),
+        ("## Road\n\nElm", Some(8), "0/8 [24] 0/0"),
+    ] {
+        let inputs = Inputs {
+            writing,
+            ..of(Source::Visual)
+        };
+        let spaces = read(note, inputs).blocks;
+        let spaces = spaces.iter().filter_map(|block| match block {
+            Block::Paragraph(p) => Some(format!("{}/{}", p.before.as_f32(), p.after.as_f32())),
+            Block::Blank(height) => Some(format!("[{}]", height.as_f32())),
+            _ => None,
+        });
+        assert_eq!(spaces.collect::<Vec<_>>().join(" "), expected, "{note:?}");
+    }
+}
+
 /// The look of the stretch that is exactly `words`.
 fn look(blocks: &[Block], words: &str) -> Look {
     let looks = paragraphs(blocks).flat_map(|p| {
@@ -107,13 +139,13 @@ fn blocks_keep_headings_lists_quotes_tables_and_links() {
             Mode::Reader,
             note,
             "> Fog.\n> Rain.",
-            &["quote", "Fog.\nRain.", "end"][..],
+            &["quote", "Fog.\nRain.", "end", "gap"][..],
         ),
         (
             Mode::Reader,
             tracked,
             "> Fog.\n> Rain.",
-            &["quote", "Fog. Rain.", "end"],
+            &["quote", "Fog. Rain.", "end", "gap"],
         ),
         (
             Mode::Reader,
@@ -137,6 +169,7 @@ fn blocks_keep_headings_lists_quotes_tables_and_links() {
                 "quote",
                 "quoted",
                 "end",
+                "gap",
                 "A|B/1|2",
                 "code",
                 "rule",
@@ -166,17 +199,21 @@ fn blocks_keep_headings_lists_quotes_tables_and_links() {
             "> [!warning] Bridge %% secret %% out\n> The ford is deep.\n\n\
              > [!tip]-\n> Hidden words.\n\n> > [!NOTE]\n> > Inner.\n",
             &[
-                "quote",
+                "quote Warning",
                 "Warning · Bridge  out\nThe ford is deep.",
                 "end",
-                "quote",
+                "gap",
+                "quote Callout",
                 "Tip",
                 "end",
+                "gap",
                 "quote",
-                "quote",
+                "quote Callout",
                 "Note\nInner.",
                 "end",
+                "gap",
                 "end",
+                "gap",
             ],
         ),
         // A block id is a landing. An id in a link, in emphasis or in code is words.
@@ -250,6 +287,10 @@ fn blocks_keep_headings_lists_quotes_tables_and_links() {
         );
         assert_eq!(shown(&read.blocks), expected, "{words}");
     }
+    // The words of a callout stand upright. A quote in it has its own look.
+    let blocks = reader("> Fog.\n\n> [!Read-aloud] Dusk\n> Bells.\n>\n> > Rain.");
+    let roles = ["Fog.", "Bells.", "Rain."].map(|words| look(&blocks, words).role);
+    assert_eq!(roles, [Type::ProseItalic, Type::Prose, Type::ProseItalic]);
     let blocks = reader("- one\n- two\n  1. inner\n\nSee [it](https://a.example).");
     let spaces: Vec<_> = paragraphs(&blocks).map(|p| (p.depth, p.after)).collect();
     assert_eq!(spaces, [(1, S), (1, XS), (2, M), (0, S)]);
@@ -298,11 +339,11 @@ fn callouts_fold_by_their_own_place() {
     assert_eq!(
         shown(&visual.blocks),
         [
-            "quote",
+            "quote Callout",
             "Note · Outer",
             "end",
             "blank",
-            "quote",
+            "quote Callout",
             "Faq · Last",
             "end",
             "blank"

@@ -10,7 +10,7 @@ use crate::gui::harness::MouseInput::{Down, Move, Up};
 use crate::gui::harness::{Query, Shell};
 use crate::gui::kit::markdown::{CHECK_EVERY_ROW, FOCUSED, FULL_SIZE, LAST_PLACED, ROLL_RESULT};
 use crate::gui::kit::{self, link_card::WAIT};
-use crate::gui::theme::{L, MIN_TARGET, Type, TypeFace, colors};
+use crate::gui::theme::{L, MIN_TARGET, S, Type, TypeFace, XXL, colors};
 use gpui::{IntoElement, ParentElement, ScrollDelta, ScrollHandle, Styled, div, point, px};
 use gpui::{Modifiers, Pixels, Point};
 use splat::content::art::{ART_FILE, ArtIndex};
@@ -398,9 +398,9 @@ fn a_press_and_a_hole_keep_the_source_places() {
     });
     let row = Type::Prose.line_px();
     let title = line(&mut shell, "A title").top();
-    let first = title + Type::Title.line_px() + row * 2.;
-    let section = first + row * 5.;
-    let comment = section + Type::Section.line_px();
+    let first = title + Type::Display.line_px() + S + row * 2.;
+    let section = first + row * 4. + XXL;
+    let comment = section + Type::Title.line_px() + S;
     for (words, y) in [
         ("First line\nsecond linked words", first),
         ("Two birds", first + row * 3.),

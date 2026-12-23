@@ -1261,6 +1261,12 @@ fn a_block_opens_in_place() {
     };
     let rest = rows(&mut bench);
     assert_eq!(rest.len(), 3);
+    let same = |now: Vec<(String, gpui::Bounds<Pixels>)>, open: &str| {
+        for (was, now) in rest.iter().zip(now) {
+            let moved = f32::from((was.1.top() - now.1.top()).abs());
+            assert!(moved <= 1., "{open:?} moves {:?} by {moved}", was.0);
+        }
+    };
     bench.capture("note-editor__01-at-rest__1200x1080");
     for word in [
         "Ashford",
@@ -1280,12 +1286,17 @@ fn a_block_opens_in_place() {
             "{word}: no marks in {shown:?}"
         );
         assert_eq!(rows(&mut bench).len() + usize::from(word == "Later"), 3);
-        for (was, now) in rest.iter().zip(rows(&mut bench)) {
-            let moved = f32::from((was.1.top() - now.1.top()).abs());
-            assert!(moved <= 1., "{word} moves {:?} by {moved}", was.0);
-        }
+        same(rows(&mut bench), word);
         bench.expect_words(NOTE);
     }
+    for (at, _) in NOTE.match_indices("\n\n") {
+        bench.select(at + 1..at + 1, false);
+        same(rows(&mut bench), &NOTE[..at + 1]);
+    }
+    let later = NOTE.find("Later").unwrap();
+    bench.select(later..later, false);
+    let (was, now) = (rest[1].1, bench.at(later));
+    assert!(rest[1].0 == "Later" && (was.left() - now.x).abs() <= px(1.));
     bench.capture("note-editor__02-open__1200x1080");
     bench.press("ctrl-e");
     bench.capture("note-editor__03-source__1200x1080");
@@ -1881,6 +1892,19 @@ fn tables_by_the_keys() {
     bench.expect_unclipped("Edit table as source");
     bench.click("Paste as one line");
     bench.expect_words(&table.replace("L‸ate", "LateNorth Road"));
+    // A column grows with the words while there is room, and keeps its width until the caret
+    // leaves the table.
+    bench.set("| Post | Watch |\n| --- | --- |\n| East | Late |\n\nAf‸ter");
+    let east = bench.cell_at("East");
+    bench.click_at(east);
+    let (late, after) = (bench.cell_at("Late"), bench.cell_at("After"));
+    bench.press("end");
+    bench.type_text(" gate by the old tower");
+    bench.capture("note-table__03-column-grows__1200x800");
+    let grown = bench.cell_at("Late");
+    assert!(grown.x > late.x && bench.cell_at("After") == after);
+    bench.press("ctrl-backspace ctrl-backspace");
+    assert_eq!(bench.cell_at("Late"), grown);
 }
 
 #[test]
@@ -2261,17 +2285,64 @@ pub(crate) fn wrap_breaks(
     (drawn == open).then_some(()).ok_or_else(differ)
 }
 
-pub(crate) fn controls_note(link: &str) -> String {
-    format!(
-        "## What happened\n\nAt the gate.\n\n- [ ] Shut the gate\n\nGo to [[{link}|Gate map]] today.\n\n*Watchtower* ([image](https://a/watchtower.png))\n\n<!-- splat:rolls key=gate_check dice=1d20 -->\n\n| d20 | Result |\n| --- | --- |\n| 1-20 | Arrival. |\n\nLast line."
-    )
-}
+/// A note with each part that a page can hold. `note_art` gives its picture.
+pub(crate) const PAGE: &str = "A walled town on the salt road, half a day from the coast. Its people sell lamp oil and keep the last lighthouse that still burns, and nobody in the town will say who pays for the oil.
 
-/// The picture of `controls_note`, while the folder lives.
-pub(crate) fn controls_art(shell: &mut Shell) -> tempfile::TempDir {
+## Rooms
+
+The gatehouse, the hall and the cellar stand round one yard. [[Lady Isaura Venn]] holds the keys to all three.
+
+### Gate
+
+Two guards stand watch at night. They let in who they know, and they know **everyone** by the sound of a boot on the stones.
+
+- Ask for the captain by name
+- Pay the toll of two silver
+  - Or show a pilgrim's badge
+- [ ] The gate closes at the ninth bell, and it does not open again before the first light of the day
+
+### Hall
+
+> [!read-aloud] The hall at dusk
+> Cold air rolls out of the dark, and a bell answers from far below.
+
+> [!warning] Loose stones
+> A step on the third stone rings the bell.
+
+> [!secret] The cellar door
+> The key is under the third stone.
+
+*The harbour* ([image](https://a/watchtower.png))
+
+The harbour wall was built twice.
+
+## Prices
+
+| Ware | Price | Seller | Where to ask | What the seller wants |
+| --- | --- | --- | --- | --- |
+| Lamp oil | 2 sp | Orrin | At the long table by the door | News from the coast road |
+| Salt fish | 4 cp | Maud | On the quay, before noon | A quiet word with the harbour watch |
+
+> The sea gives back what it is owed.
+
+```
+Watch bell: 3, 6, 9
+```
+
+# After the fire
+
+The town stands again.
+";
+
+/// The picture of `PAGE`, while the folder lives.
+pub(crate) fn note_art(shell: &mut Shell, width: u32, height: u32) -> tempfile::TempDir {
     let root = tempfile::tempdir().expect("a folder");
     std::fs::create_dir(root.path().join("Figures")).expect("the figures folder");
-    let map = image::DynamicImage::new_rgb8(40, 20);
+    let shade = |x: u32, y: u32| ((x * 160 / width) as u8, (y * 160 / height) as u8);
+    let map = image::RgbImage::from_fn(width, height, |x, y| {
+        let (across, down) = shade(x, y);
+        image::Rgb([40 + across / 2, 60 + down / 2, 120 - down / 2])
+    });
     map.save(root.path().join("Figures/map.png"))
         .expect("the image");
     let file = root.path().join(splat::content::art::ART_FILE);
@@ -2280,31 +2351,4 @@ pub(crate) fn controls_art(shell: &mut Shell) -> tempfile::TempDir {
     let index = std::sync::Arc::new(splat::content::art::ArtIndex::load([root.path()]));
     shell.update_and_notify(|root| crate::art::use_index(&root.ctx, index));
     root
-}
-
-/// Each control of `controls_note`, held long, acts as a click does. `rolls`: the page draws the
-/// Roll button.
-pub(crate) fn long_presses_act(shell: &mut Shell, note: &NoteHandle, rolls: bool) {
-    shell.expect_index();
-    shell.update(|_, window, cx| note.set_caret(0, window, cx));
-    let hold = |shell: &mut Shell, label: &str| {
-        let at = shell.scroll_into_view(label);
-        shell.mouse(Down, at, Modifiers::default());
-        shell.wait(Duration::from_millis(1300));
-        shell.mouse(Up, at, Modifiers::default());
-    };
-    hold(shell, "Open task: Shut the gate");
-    let words = shell.inspect(|cx| note.read(cx).words);
-    assert!(words.contains("- [x] Shut the gate"));
-    if rolls {
-        hold(shell, "Roll 1d20");
-        shell.expect_target(kit::markdown::ROLL_RESULT, "the held Roll button rolls");
-    } else {
-        assert!(words.contains("<!-- splat:rolls key=gate_check dice=1d20 -->"));
-        assert!(!shell.has_text(|drawn| drawn.contains("Splat rolls")));
-    }
-    hold(shell, "Watchtower");
-    shell.expect_target(kit::markdown::FULL_SIZE, "the held picture opens");
-    shell.press("escape");
-    hold(shell, "Gate map");
 }

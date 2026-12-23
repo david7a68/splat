@@ -72,7 +72,6 @@ pub struct NoteState {
     pub(super) skip_spelling: Vec<Range<usize>>,
     shown_links: Vec<(Range<usize>, LinkTarget)>,
     prose: Type,
-    pub(super) rules: Rc<Vec<usize>>,
     pub(super) words: SharedString,
     pub(super) reveal: Option<Reveal>,
     pub(super) edits: Vec<Edit>,
@@ -211,7 +210,6 @@ impl NoteState {
             skip_spelling: Vec::new(),
             shown_links: Vec::new(),
             prose: Type::Prose,
-            rules: Rc::default(),
             words: SharedString::default(),
             reveal: None,
             edits: Vec::new(),
@@ -283,7 +281,7 @@ impl NoteState {
             (Some(_), _) => Type::Stat,
             (_, Some(BlockKind::Heading(level))) => {
                 let level = pulldown_cmark::HeadingLevel::try_from(level as usize);
-                level.map_or(Type::Prose, |level| heading_type(level, false))
+                level.map_or(Type::Prose, heading_type)
             }
             (_, Some(BlockKind::Table)) => Type::Mono,
             (_, Some(BlockKind::Code)) => return (Type::Mono, Type::Prose.line_px()),
@@ -765,14 +763,10 @@ impl Ed<'_, '_> {
                 .retain_mut(|look| project(&mut look.range));
             style.skip_spelling.retain_mut(project);
             state.shown_links.retain_mut(|(range, _)| project(range));
-            for rule in &mut style.rules {
-                *rule = map.shown(*rule);
-            }
         }
         state.skip_spelling = style.skip_spelling;
         state.styled = text;
         state.prose = style.prose;
-        state.rules = Rc::new(style.rules);
         self.area(|input, _, cx| input.set_decorations(style.decorations, cx));
     }
 

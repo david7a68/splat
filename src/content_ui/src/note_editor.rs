@@ -648,6 +648,14 @@ impl NoteModel {
             })
     }
 
+    /// The empty line that the last edit put the caret on: the next words go there.
+    pub fn writing_line(&self) -> Option<usize> {
+        let at = self.selection()?.head.0;
+        let start = line_start(&self.source, at);
+        let empty = start == line_end(&self.source, at);
+        (empty && matches!(self.since, Since::Edit | Since::LineBreak)).then_some(start)
+    }
+
     /// Left at the first letter of an item goes over its mark to the end of the block above.
     pub fn step_over_mark(&mut self) -> bool {
         let at_mark = self.at_mark();

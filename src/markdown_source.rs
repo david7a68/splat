@@ -1,5 +1,6 @@
 //! Markdown source, styled where it is typed. Only the look changes: every character stays.
-use pulldown_cmark::{Event, HeadingLevel, Tag};
+use crate::note_editor::callout::callout;
+use pulldown_cmark::{Event, Tag};
 use splat_content::content::source_events;
 use std::{ops::Range, sync::Arc};
 
@@ -12,9 +13,7 @@ pub enum Role {
     StrongItalic,
     InlineCode,
     CodeBlock,
-    Title,
-    Section,
-    MinorHeading,
+    Heading,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -32,7 +31,7 @@ pub struct Look {
 pub type Runs = Arc<Vec<(Range<usize>, Look)>>;
 
 /// The look of each stretch of a text. Together they cover all of it.
-fn looks(text: &str) -> Runs {
+pub fn source_looks(text: &str) -> Runs {
     let mut bytes = vec![Look::default(); text.len()];
     for (event, range) in source_events(text) {
         // A block's own line break stays plain, or the empty line after it takes its height.
@@ -49,14 +48,7 @@ fn looks(text: &str) -> Runs {
             }
         };
         match event {
-            Event::Start(Tag::Heading { level, .. }) => {
-                let role = match level {
-                    HeadingLevel::H1 => Role::Title,
-                    HeadingLevel::H2 | HeadingLevel::H3 => Role::Section,
-                    _ => Role::MinorHeading,
-                };
-                markup(&|look| look.role = role);
-            }
+            Event::Start(Tag::Heading { .. }) => markup(&|look| look.role = Role::Heading),
             Event::Start(Tag::Emphasis) => markup(&|look| {
                 look.role = match look.role {
                     Role::Prose => Role::Italic,
@@ -87,8 +79,13 @@ fn looks(text: &str) -> Runs {
                     .for_each(|look| look.markup = true);
             }
             Event::Start(Tag::BlockQuote(_)) => {
-                for look in looks.iter_mut().filter(|look| look.role == Role::Prose) {
-                    look.role = Role::Italic;
+                // The words of a callout stand upright.
+                let (from, to) = match callout(words) {
+                    Some(_) => (Role::Italic, Role::Prose),
+                    None => (Role::Prose, Role::Italic),
+                };
+                for look in looks.iter_mut().filter(|look| look.role == from) {
+                    look.role = to;
                 }
                 let mut leading = true;
                 for (byte, look) in words.bytes().zip(looks) {
@@ -135,18 +132,6 @@ fn between(text: &str, open: &str, close: &str) -> impl Iterator<Item = Range<us
     })
 }
 
-/// The looks, and the byte where each section heading ends.
-pub fn source_looks(text: &str) -> (Runs, Vec<usize>) {
-    let runs = looks(text);
-    let section = |look: &Look| look.role == Role::Section;
-    let ends = runs.iter().enumerate().filter(|(index, (_, look))| {
-        let next = runs.get(index + 1);
-        section(look) && next.is_none_or(|(_, next)| !section(next))
-    });
-    let ends = ends.map(|(_, (range, _))| range.end).collect();
-    (runs, ends)
-}
-
 /// Whether Splat wrote the mark (`timeline::checks::RoadMark::comment`). A mark that the DM
 /// typed stays in view.
 fn generated(mark: &str) -> bool {
@@ -185,7 +170,7 @@ mod tests {
             "<!-- comment -->\n\n---\n\n![alt](a.png) <b>x</b> ~~old~~\n",
         ] {
             let mut at = 0;
-            for (range, _) in looks(text).iter() {
+            for (range, _) in source_looks(text).iter() {
                 assert_eq!(range.start, at, "{text:?}");
                 at = range.end;
             }
@@ -200,9 +185,9 @@ mod tests {
             (
                 "# Session 4\n\n## What happened\n\n#### Later\n\nBody",
                 &[
-                    ("Session 4", Title),
-                    ("What happened", Section),
-                    ("Later", MinorHeading),
+                    ("Session 4", Heading),
+                    ("What happened", Heading),
+                    ("Later", Heading),
                     ("Body", Prose),
                 ][..],
             ),
@@ -243,8 +228,17 @@ mod tests {
                 "> *a* said\n> again\n",
                 &[("a", Italic), ("said", Italic), ("again", Italic)],
             ),
+            (
+                "> Fog\n> > [!secret]\n> > the *key*\n",
+                &[
+                    ("Fog", Italic),
+                    ("[!secret]", Prose),
+                    ("the", Prose),
+                    ("key", Italic),
+                ],
+            ),
         ] {
-            let runs = looks(text);
+            let runs = source_looks(text);
             let shown = runs.iter().filter(|(_, look)| !look.markup);
             let shown = shown.map(|(range, look)| (text[range.clone()].trim(), look.role));
             let shown: Vec<_> = shown.filter(|(words, _)| !words.is_empty()).collect();
@@ -255,7 +249,7 @@ mod tests {
             }
         }
         // The caret on the line after a heading has its usual height.
-        assert_eq!(looks("## Head\n").last().unwrap().1, Look::default());
+        assert_eq!(source_looks("## Head\n").last().unwrap().1, Look::default());
     }
 
     #[test]
@@ -264,7 +258,7 @@ mod tests {
         let text = format!(
             "- [[Ambush]] {mark} Bring silver.\n- <!-- my note -->\n<!-- splat:rolls key=weather dice=1d6 -->\n- <!-- splat:hello -->\n- <!-- splat:check at=x -->\n- <!-- splat:check journey=t at=24 sum=zz -->\n- <!-- splat:check journey=t\n"
         );
-        let runs = looks(&text);
+        let runs = source_looks(&text);
         let folded = runs.iter().filter(|(_, look)| look.folded);
         let folded: String = folded.map(|(range, _)| &text[range.clone()]).collect();
         assert_eq!(folded, mark);
