@@ -1,5 +1,5 @@
-use crate::gui::theme::{Type, colors};
-use gpui::{Div, HighlightStyle};
+use crate::gui::theme::{S, Type, colors};
+use gpui::{Div, HighlightStyle, IntoElement, ParentElement, Styled};
 use std::fmt::Display;
 
 pub use crate::design::fact::words;
@@ -42,4 +42,20 @@ pub fn secondary_summary(words: String) -> Div {
         previous = word;
     }
     super::secondary_text(line)
+}
+
+/// Facts in a line that wraps, with a dot between two facts of one line. Each fact ends with its
+/// own room, `XS`. The dot before the first fact of a line lies outside the clip.
+pub fn dotted_line(facts: impl IntoIterator<Item = impl IntoElement>) -> Div {
+    let dotted = facts.into_iter().map(|fact| {
+        let dot = super::secondary_text("·").flex_none().w(S);
+        super::flex_row()
+            .items_center()
+            .min_w_0()
+            .max_w_full()
+            .child(dot)
+            .child(fact)
+    });
+    let line = super::wrapping_row().ml(-S).children(dotted);
+    gpui::div().flex_none().overflow_x_hidden().child(line)
 }

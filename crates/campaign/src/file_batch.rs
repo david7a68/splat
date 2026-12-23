@@ -358,7 +358,8 @@ impl<B: PartialEq, A: PartialEq> PartialEq for FileAct<B, A> {
 impl<B: Eq, A: Eq> Eq for FileAct<B, A> {}
 
 impl<B, A> FileAct<B, A> {
-    fn completed(files: Vec<Change<B, A>>) -> Self {
+    /// The act of files that hold their new words already.
+    pub fn completed(files: Vec<Change<B, A>>) -> Self {
         let receipts = files.iter().map(|file| Receipt::watch(&file.path));
         Self {
             receipts: receipts.collect(),

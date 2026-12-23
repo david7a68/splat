@@ -731,10 +731,9 @@ impl CampaignContent {
 
 /// Which packages and entries the campaign uses.
 impl CampaignContent {
-    pub fn context(&self) -> String {
-        let Some(snapshot) = &self.snapshot else {
-            return String::new();
-        };
+    /// How many entries the campaign has, for the page's header.
+    pub fn context(&self) -> Option<String> {
+        let snapshot = self.snapshot.as_ref()?;
         let ticked = snapshot.counts.values().map(|counts| counts.ticked).sum();
         let entries = match ticked {
             0 => "0 package entries".into(),
@@ -744,7 +743,7 @@ impl CampaignContent {
             true => "after saving",
             false => "available",
         };
-        format!("{entries} {when}")
+        Some(format!("{entries} {when}"))
     }
 
     pub fn package_rows(&self) -> Vec<PackageRow> {

@@ -137,7 +137,7 @@ fn suggested_place(
         "world-new-place",
         kit::world_type::Place::Suggested(place),
         index,
-        super::reader::place_choices(Uuid::nil()),
+        super::reader::new_place_choices(Uuid::nil()),
         cx,
         move |root, place| {
             let index = root.app.lookup.index();
@@ -180,10 +180,7 @@ fn new_form(
     let destination = if form.name.trim().is_empty() {
         Err("Type a name first.".to_owned())
     } else {
-        match crate::world::entry_path_problem(index, &path) {
-            Some(reason) => Err(reason),
-            None => Ok(path),
-        }
+        crate::world::destination(index, &form.name, &kind)
     };
     let enter = |cx: &mut Context<SplatRoot>| {
         on_key(cx, move |root, campaign, index, _, _| {

@@ -720,7 +720,7 @@ type Content = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
 
 #[derive(IntoElement)]
 pub struct MenuButton {
-    id: ElementId,
+    pub(super) id: ElementId,
     trigger: MenuTrigger,
     field: Option<super::TextField>,
     heading: Option<SharedString>,
@@ -765,11 +765,49 @@ impl MenuButton {
         }
     }
 
-    pub(super) fn at_text_edge(mut self) -> Self {
+    pub(super) fn map_button(mut self, map: impl FnOnce(super::Button) -> super::Button) -> Self {
         if let MenuTrigger::Button(button) = self.trigger {
-            self.trigger = MenuTrigger::Button(button.at_text_edge());
+            self.trigger = MenuTrigger::Button(map(button));
         }
         self
+    }
+
+    pub(super) fn at_text_edge(self) -> Self {
+        self.map_button(super::Button::at_text_edge)
+    }
+
+    /// A status shows its icon alone, with its words in the hint.
+    pub(super) fn brief(mut self) -> Self {
+        if let MenuTrigger::Status(link) = self.trigger {
+            self.trigger = MenuTrigger::Status(link.brief());
+        }
+        self
+    }
+
+    pub(super) fn width(&self, window: &Window) -> Pixels {
+        match &self.trigger {
+            MenuTrigger::Link(link) => link.width(window),
+            MenuTrigger::Button(button) => button.width(window),
+            MenuTrigger::Status(link) => {
+                let glyph = self.status_glyph();
+                link.width(window) + XS + super::measure::icon_width(window, Type::Small, glyph)
+            }
+        }
+    }
+
+    /// The part of the width that [`Self::brief`] takes away.
+    pub(super) fn words_width(&self, window: &Window) -> Pixels {
+        match &self.trigger {
+            MenuTrigger::Status(link) => link.words_width(window),
+            _ => px(0.0),
+        }
+    }
+
+    fn status_glyph(&self) -> &'static str {
+        match self.popover {
+            Some(_) => icons::INFO,
+            None => icons::DOWN,
+        }
     }
 
     pub fn link(id: impl Into<ElementId>, trigger: super::Link) -> Self {
@@ -835,10 +873,9 @@ impl RenderOnce for MenuButton {
         let id = self.id.clone();
         let toggle =
             move |_: &ClickEvent, window: &mut Window, cx: &mut App| toggle(&id, window, cx);
+        let glyph = self.status_glyph();
         let trigger = match self.trigger {
             MenuTrigger::Status(link) => {
-                let details = self.popover.is_some();
-                let glyph = if details { icons::INFO } else { icons::DOWN };
                 link.opens(open, glyph).on_click(toggle).into_any_element()
             }
             MenuTrigger::Link(link) => link.expanded(open).on_click(toggle).into_any_element(),
