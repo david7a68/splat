@@ -354,7 +354,7 @@ fn focus_row(shell: &mut Shell, row: &RowId) -> gpui::FocusHandle {
 }
 
 /// The rows change their order by keys, by the menu and by a drag. A move writes only the lines
-/// of its item, and its Undo puts back the bytes while the file holds what the move wrote.
+/// of its item. Undo keeps edits to the rest of the note.
 #[test]
 fn plan_rows_change_their_order() {
     let mut shell = Shell::sized("session-plan-add", Seed::Groups, 960.0, 1080.0);
@@ -408,13 +408,30 @@ fn plan_rows_change_their_order() {
     let back = shell.read(|root| root.pages.sessions.plan.row_focus[&dusk].clone());
     assert!(shell.update(move |_, window, _| back.is_focused(window)));
 
-    // A later act on the note ends the Undo before it.
+    // The button names the latest change. The keyboard reaches both moves.
     focus_row(shell, &dusk);
     shell.press("alt-up");
     shell.click_through(&["More actions for Goblin Wave", "Move down"]);
-    shell.expect_no_target(MOVE_DUSK, "one Undo for one note");
-    shell.click("Undo move Goblin Wave");
+    shell.expect_no_target(MOVE_DUSK, "one result for one note");
     let moved = order([GOBLINS, DAWN, DUSK, BRIDGE]);
+    let goblins = RowId::Item {
+        words: GOBLINS.trim_end().into(),
+        nth: 0,
+    };
+    let both = order([DAWN, GOBLINS, DUSK, BRIDGE]);
+    for (key, file, row) in [
+        ("ctrl-z", &moved, &goblins),
+        ("ctrl-z", &start, &dusk),
+        ("ctrl-shift-z", &moved, &dusk),
+        ("ctrl-shift-z", &both, &goblins),
+    ] {
+        shell.press(key);
+        assert_eq!(&read(), file);
+        assert_eq!(note_words(shell), crate::sessions::body_of(file));
+        let focus = shell.read(|root| root.pages.sessions.plan.row_focus[row].clone());
+        assert!(shell.update(move |_, window, _| focus.is_focused(window)));
+    }
+    shell.click("Undo move Goblin Wave");
     assert_eq!(read(), moved);
     shell.click_through(&["More actions for Goblin Wave", "Remove from plan"]);
     let without = moved.replacen(GOBLINS, "", 1);
@@ -430,18 +447,18 @@ fn plan_rows_change_their_order() {
     shell.click("Undo remove Goblin Wave");
     assert_eq!((read(), shell.event_count()), (moved.clone(), events + 1));
 
-    // An outside order with the same rows stays, and ends the Undo.
+    // A sync moves another row. Only the move of Goblin Wave goes back.
     shell.click_through(&["More actions for Goblin Wave", "Move down"]);
     let synced = order([DAWN, GOBLINS, BRIDGE, DUSK]);
     fs::write(&path, &synced).unwrap();
     check_files(shell);
-    shell.expect_no_target("Undo move Goblin Wave", "the note changed since");
-    assert_eq!(read(), synced);
+    shell.click("Undo move Goblin Wave");
+    assert_eq!(read(), start);
     fs::write(&path, &start).unwrap();
     check_files(shell);
 
     // A move that the disk refused is written by the next save: at a switch or `Try to save
-    // again`. Its Undo still works. Words typed after it end the Undo.
+    // again`. Its Undo keeps words typed after the move.
     for later in ["switch", "retry", "typed"] {
         fail_writes(shell, true);
         focus_row(shell, &dusk);
@@ -459,7 +476,9 @@ fn plan_rows_change_their_order() {
                 set_note(shell, &typed);
                 flush(shell);
                 assert!(read().contains("Typed after the move."));
-                shell.expect_no_target(MOVE_DUSK, "the note changed since");
+                shell.click(MOVE_DUSK);
+                assert_eq!(read(), format!("{start}Typed after the move.\n"));
+                shell.capture("session-plan-add__02-kept-typing__960x1080");
                 continue;
             }
         }
@@ -489,7 +508,17 @@ fn plan_rows_change_their_order() {
     shell.release(to);
     assert_eq!(read(), start);
     shell.drag(from, to);
-    assert_eq!(read(), order([DAWN, BRIDGE, GOBLINS, DUSK]));
+    let dragged = order([DAWN, BRIDGE, GOBLINS, DUSK]);
+    assert_eq!(read(), dragged);
+    // An instruction added to the moved row must not pass to another row.
+    let nested = dragged.replace(GOBLINS, &format!("{GOBLINS}  - at midnight\n"));
+    fs::write(&path, &nested).unwrap();
+    check_files(shell);
+    shell.click("Undo move Goblin Wave");
+    assert_eq!(read(), nested);
+    assert_eq!(note_words(shell), crate::sessions::body_of(&nested));
+    fs::write(&path, &dragged).unwrap();
+    check_files(shell);
     shell.click("Undo move Goblin Wave");
     assert_eq!(read(), start);
 }

@@ -5,7 +5,7 @@ use crate::design::memo::Revision;
 use crate::gui::theme::{Density, L, TypeExt, TypeFace as _};
 use crate::state_context::Slot;
 use gpui::{StatefulInteractiveElement as _, px};
-use splat_content::content::creature_filter::Filter;
+use splat_content::content::creature_filter::{Filter, Filtered};
 use splat_content_ui::roster::RunGroup;
 use splat_encounters_ui::encounters::{Found, ResultRow, ResultSort};
 use std::sync::Arc;
@@ -185,6 +185,7 @@ fn search(
         }));
     let choices = || root.app.encounters.filter_choices(roster);
     let filter = kit::FilterBar::new("creature-filter", filter, choices, window, cx);
+    let filter = filter.facts(Filtered::Creature.facets());
     let filter = filter.on_change(kit::on_edit(cx, |root: &mut SplatRoot, filter: &Filter| {
         root.ctx.set(FILTER, filter.clone());
     }));

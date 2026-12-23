@@ -506,6 +506,11 @@ fn headings(
         cx.stop_propagation();
         cx.notify();
     });
+    let enter = cx.listener(move |root, (), window, cx| {
+        if let Some(list) = picker(root) {
+            list.enter(count, window, cx);
+        }
+    });
     let entity = cx.entity().downgrade();
     let row = move |at: usize| {
         let heading = headings.names[at].clone();
@@ -538,12 +543,12 @@ fn headings(
     };
     let list = picker(root).map(|list| {
         list.draw(
-            "screen-section-heading-choices",
-            "Headings",
+            ("screen-section-heading-choices".into(), "Headings".into()),
             Density::Read.control(),
             (count, 10),
             move |range, _, _| range.map(&row).collect(),
-            key,
+            (key, enter),
+            cx,
         )
     });
     let body = div()

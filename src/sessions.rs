@@ -1420,7 +1420,7 @@ impl Draft {
     ) -> Result<NoteUndo, ActFault> {
         self.check_for_act(note)?;
         let (prefix, after) = patch(self.header(), &self.body)?;
-        let act = Box::new(self.core.act(Some(prefix), &after, typed));
+        let act = self.core.act(Some(prefix), &after, typed);
         self.dropped = None;
         self.save();
         Ok(NoteUndo {
@@ -1534,7 +1534,7 @@ impl From<NotShown> for ActFault {
 pub struct NoteUndo {
     path: Box<Path>,
     note: Uuid,
-    act: Box<ActUndo>,
+    act: ActUndo,
 }
 
 #[derive(Clone, Debug)]
@@ -1550,45 +1550,29 @@ pub struct RewardsBlock {
 }
 
 impl NoteUndo {
-    pub fn after(&self) -> &str {
-        self.act.after()
-    }
-
-    pub fn waits(&self, draft: &Draft) -> bool {
-        draft.unsaved() && self.live(draft)
-    }
-
-    pub fn live(&self, draft: &Draft) -> bool {
-        self.owns(draft) && draft.left_by(&self.act)
-    }
-
-    fn owns(&self, draft: &Draft) -> bool {
-        *draft.path == *self.path && draft.note_id() == Some(self.note)
-    }
-
-    pub fn moved(&mut self, from: &Path, to: &Path) {
-        if *self.path == *from {
-            self.path = to.into();
-        }
-    }
-
-    pub fn undo(&self, draft: &mut Draft) -> Result<(), ActFault> {
-        if !self.owns(draft) {
+    /// A moved note keeps its step. A second file with the same id cannot take it.
+    pub fn undo(&self, draft: &mut Draft) -> Result<Self, ActFault> {
+        if draft.note_id() != Some(self.note)
+            || (*draft.path != *self.path && self.path.try_exists().unwrap_or(true))
+        {
             return Err(ActFault::OtherNote);
         }
         let waits = draft.unsaved();
         if !waits {
             draft.core.check_for_act(self.note)?;
+        } else if draft.state.is_conflict() || !draft.file_unchanged() {
+            return Err(ActFault::Changed);
         }
-        draft
-            .core
-            .undo_act(&self.act)
-            .ok_or(ActFault::LineChanged)?;
+        let act = draft.core.undo_act(&self.act).map_err(ActFault::Why)?;
         draft.dropped = None;
         if !waits {
             draft.save();
         }
-        Ok(())
+        Ok(Self {
+            path: draft.path.as_path().into(),
+            note: self.note,
+            act,
+        })
     }
 }
 
@@ -2448,17 +2432,21 @@ mod tests {
         let b = act(&mut second, "- [[Toll Gang]]").unwrap();
         a.undo(&mut draft).unwrap();
         assert_eq!(read(&note), outside);
-        assert!(!a.live(&draft) && b.live(&second));
-        assert!(read(&other).contains("- [[Toll Gang]]"));
+        let with_b = read(&other);
+        assert!(with_b.contains("- [[Toll Gang]]"));
         typed(&mut second, "Typed.\n");
-        assert_eq!(b.undo(&mut second), Err(ActFault::LineChanged));
-        // The file changed on disk after the act, before Undo.
-        let c = act(&mut draft, "- [[Alder]]").unwrap();
-        let later = format!("{}From Obsidian again.\n", read(&note));
-        fs::write(&note.path, &later).unwrap();
-        assert!(c.undo(&mut draft).is_err());
-        assert_eq!(read(&note), later);
-        draft.reload().unwrap();
+        let redo = b.undo(&mut second).unwrap();
+        assert_eq!(
+            second.text(),
+            with_b.replace("- [[Toll Gang]]\n", "") + "Typed.\n"
+        );
+        let b = redo.undo(&mut second).unwrap();
+        assert_eq!(second.text(), with_b.clone() + "Typed.\n");
+        // Two unsaved versions need a choice. Neither one changes.
+        let later = format!("{with_b}From Obsidian again.\n");
+        fs::write(&other.path, &later).unwrap();
+        assert_eq!(b.undo(&mut second), Err(ActFault::Changed));
+        assert_eq!((read(&other), second.text()), (later, with_b + "Typed.\n"));
 
         // An Undo that cannot be saved waits with the words typed before and after it. So does an
         // act, and the next save writes both.
@@ -2493,8 +2481,7 @@ mod tests {
         assert_eq!(act(&mut draft, "- [[Lost]]"), Err(ActFault::Unreadable));
         assert_eq!(read(&note), malformed);
 
-        // The file changes between the act's check and its save: the DM chooses, and Undo takes
-        // the line from the draft alone.
+        // A conflict between the check and save leaves both versions for the DM to choose.
         let third = make(3);
         let mut pending = Draft::open(&third.path, third.id).unwrap();
         let outside = read(&third).replace("happened\n", "happened\n\nOutside.\n");
@@ -2503,8 +2490,10 @@ mod tests {
             Ok(format!("{words}Pending\n"))
         });
         assert!(pending.state.is_conflict());
-        undo.unwrap().undo(&mut pending).unwrap();
-        assert!(!pending.body.contains("Pending") && pending.state.is_conflict());
+        let mine = pending.text();
+        assert_eq!(undo.unwrap().undo(&mut pending), Err(ActFault::Changed));
+        assert_eq!(pending.text(), mine);
+        assert!(pending.body.contains("Pending") && pending.state.is_conflict());
         assert_eq!(read(&third), outside);
     }
 
