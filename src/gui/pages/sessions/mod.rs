@@ -147,7 +147,6 @@ pub(super) fn new_item(root: &mut SplatRoot) {
             root.pages.sessions.focus_template = true;
         }
     } else if !sessions.gv_locked() && !sessions.gv_form_open() {
-        sessions.leave_form();
         sessions.gv_open_form();
     }
 }

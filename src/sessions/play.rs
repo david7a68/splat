@@ -4,10 +4,10 @@ use super::{Book, EventTarget, FolderFault, Sessions};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+/// The form in the UI state.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SessionPlace {
-    Resume(Resume),
+pub struct SessionPlace {
+    pub resume: Resume,
 }
 
 /// Where a session stands, for its title and its row.
@@ -54,8 +54,9 @@ pub struct Section {
 }
 
 impl Sessions {
-    fn place(&self) -> Option<&SessionPlace> {
-        self.places.get(&self.campaign.as_ref()?.id)
+    fn place(&self) -> Option<&Resume> {
+        let place = self.places.get(&self.campaign.as_ref()?.id)?;
+        Some(&place.resume)
     }
 
     pub(super) fn choose(&mut self, choice: Option<Resume>) {
@@ -67,22 +68,27 @@ impl Sessions {
         self.target(target);
     }
 
+    /// The one place where a session goes in play or out of it.
     fn remember(&mut self, choice: Option<Resume>) {
-        if let Some(campaign) = &self.campaign {
-            if let Some(choice) = choice {
+        let Some(campaign) = &self.campaign else {
+            return;
+        };
+        let next = choice.as_ref().map(|place| place.session);
+        let last = match choice {
+            Some(resume) => {
                 self.acts.changed(PLAY);
-                self.places
-                    .insert(campaign.id, SessionPlace::Resume(choice));
-            } else {
-                self.places.remove(&campaign.id);
+                self.places.insert(campaign.id, SessionPlace { resume })
             }
-        }
+            None => self.places.remove(&campaign.id),
+        };
+        let last = last.map(|place| place.resume.session);
+        self.ended.extend(last.filter(|last| Some(*last) != next));
     }
 
     pub(super) fn target(&mut self, target: EventTarget) {
         self.events_to = target;
         self.next_event = None;
-        if self.notes_open && self.current() != self.selected {
+        if self.notes_open && self.notes_session() != self.selected {
             self.notes_open = false;
         }
     }
@@ -177,40 +183,30 @@ impl Sessions {
     }
 
     pub fn live_place(&self) -> Option<&Resume> {
-        match self.place()? {
-            SessionPlace::Resume(place) if self.explicit_play() == Some(place.session) => {
-                Some(place)
-            }
-            _ => None,
-        }
+        self.place()
+            .filter(|place| self.explicit_play() == Some(place.session))
     }
 
     pub fn resume_offer(&self) -> Option<&Resume> {
-        match self.place()? {
-            SessionPlace::Resume(place) if self.explicit_play().is_none() => Some(place),
-            _ => None,
-        }
+        self.place().filter(|_| self.explicit_play().is_none())
     }
 
     pub fn keep_section(&mut self, session: Uuid, section: Section) {
         if self.explicit_play() == Some(session)
             && let Some(campaign) = &self.campaign
-            && let Some(SessionPlace::Resume(place)) = self.places.get_mut(&campaign.id)
+            && let Some(place) = self.places.get_mut(&campaign.id)
         {
-            place.section = Some(section);
+            place.resume.section = Some(section);
         }
     }
 
     /// `None`: Splat has no record of its play, and it is not one of the sessions to come.
     pub fn stage(&self, id: Uuid, book: &Book) -> Option<Stage> {
-        if matches!(self.place(), Some(SessionPlace::Resume(place)) if place.session == id) {
+        if self.place().is_some_and(|place| place.session == id) {
             return Some(Stage::InPlay);
         }
-        let shape = book.shape();
-        let mut events = shape.of_session(Some(id)).iter();
-        let fought = events.any(|at| book.events()[*at].run.is_some());
         let written = self.folder_read.was_played(id);
-        if fought || self.ended.contains(&id) || written == Some(true) {
+        if book.shape().fought(id) || self.ended.contains(&id) || written == Some(true) {
             return Some(Stage::Played);
         }
         let at = self.place_of(id).filter(|_| written.is_some())?;
@@ -262,7 +258,12 @@ impl Sessions {
         } else {
             self.scan_folder();
         }
-        self.resume_blocked(id).is_none() && self.play_at(offer)
+        // Resume in the Notes panel goes on in that panel.
+        let notes = self.notes_open;
+        let resumed = self.resume_blocked(id).is_none() && self.play_at(offer);
+        self.notes_open = notes;
+        self.fresh_focus_in_panel();
+        resumed
     }
 
     fn play_at(&mut self, place: &Resume) -> bool {
@@ -280,20 +281,21 @@ impl Sessions {
         self.begin_play(id, None)
     }
 
-    /// Play ends, also play that waits for the DM after a restart. The session opens, with an
-    /// Undo that plays it again from the same place.
+    /// Play ends, also play that waits for the DM after a restart. The session opens where it can.
+    /// The result stands on the page that is open then, with an Undo that plays the session again
+    /// from the same place.
     pub fn gv_end_play(&mut self) -> bool {
         if self.play_lock().is_some() {
             return false;
         }
         let place = self.place().cloned();
         self.choose(None);
-        if let Some(SessionPlace::Resume(place)) = place
-            && let Some(label) = self.label_of(place.session)
-        {
+        if let Some(place) = place {
             let id = place.session;
-            self.ended.insert(id);
-            self.open(id);
+            let label = self.label_of(id).unwrap_or_else(|| place.label.clone());
+            if self.place_of(id).is_some() {
+                self.open(id);
+            }
             let words = format!("Play of “{label}” ended.");
             self.acts.done(PLAY, words, "Resume play", move |sessions| {
                 match sessions.resume_blocked(id) {
@@ -302,7 +304,8 @@ impl Sessions {
                     None => Err("Splat could not open this session.".to_owned()),
                 }
             });
-            self.acts.owned_by(id);
+            self.acts
+                .owned_by(self.selected.unwrap_or(super::files::EACH_PAGE));
         }
         true
     }

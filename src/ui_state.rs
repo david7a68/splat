@@ -250,11 +250,13 @@ mod tests {
         assert_eq!(read(unknown), expected);
 
         // A choice in a form that Splat does not write now is left out, and the others stay.
-        let resume = SessionPlace::Resume(crate::sessions::page::play::Resume {
-            session,
-            label: "Ferry".into(),
-            section: None,
-        });
+        let resume = SessionPlace {
+            resume: crate::sessions::page::play::Resume {
+                session,
+                label: "Ferry".into(),
+                section: None,
+            },
+        };
         let mut file = serde_json::to_value(&state).unwrap();
         file["session_places"] = serde_json::json!({
             campaign.to_string(): {"resume": false},

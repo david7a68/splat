@@ -227,7 +227,8 @@ pub struct Sessions {
     pub new_template: Option<String>,
     pub templates_list_only: bool,
 
-    today_note: Option<Uuid>,
+    /// The first note of each day.
+    days: HashMap<String, Uuid>,
     pub running: Option<Uuid>,
     next_event: Option<Option<Uuid>>,
     events_to: EventTarget,
@@ -434,7 +435,7 @@ impl Sessions {
                     Changed::Yes
                 });
             }
-            self.today_note = None;
+            self.days.clear();
             self.templates.clear();
             self.timeline_links = None;
             self.folder_read = super::folder_read::SessionFolder::default();
@@ -460,11 +461,10 @@ impl Sessions {
     fn take_folder_read(&mut self) {
         self.timeline_links = None;
         let notes = self.folder_read.notes().to_vec();
-        let today = crate::hermetic::today();
-        self.today_note = notes
-            .iter()
-            .find(|note| note.date == today)
-            .map(|note| note.id);
+        self.days.clear();
+        for note in &notes {
+            self.days.entry(note.date.clone()).or_insert(note.id);
+        }
         let named =
             |(a, b): (&Note, &Note)| a.id == b.id && a.path == b.path && a.label() == b.label();
         if notes.len() != self.notes.len() || !notes.iter().zip(self.notes.iter()).all(named) {
@@ -635,7 +635,7 @@ impl Sessions {
         if let Some(path) = self.draft.as_ref().map(|draft| draft.path.clone()) {
             self.read_file_again(&path);
         }
-        if self.notes_open && session != self.current() {
+        if self.notes_open && session != self.notes_session() {
             self.notes_open = false;
         }
         if self.selected != session {
@@ -683,7 +683,8 @@ impl Sessions {
 
     fn latest_destination(&self) -> Option<Uuid> {
         let first = || self.notes.first().map(|note| note.id);
-        let id = self.today_note.or_else(first)?;
+        let today = self.days.get(&crate::hermetic::today()).copied();
+        let id = today.or_else(first)?;
         (!self.resume_offer().is_some_and(|place| place.session == id)).then_some(id)
     }
 
@@ -1057,45 +1058,67 @@ mod tests {
         let recorded = note("2025-10-03", "");
         let fought = note("2025-10-04", "");
         let broken = note("2026-01-01", "They crossed.");
+        let tonight = note("2026-01-01", "They crossed.");
         let [today, later, newest] =
             ["2026-01-01", "2026-02-01", "2025-10-09"].map(|date| note(date, ""));
-        fs::create_dir_all(crate::sessions::clip::recordings_folder(&folder, recorded)).unwrap();
         let event = book.add(Kind::Event, Some(fought));
         book.edit_event(&event, |event| event.run = Some(Uuid::nil()));
         sessions.refresh();
-        let path = sessions.gv_note_of(broken).unwrap().path.clone();
-        fs::write(&path, [0xff]).unwrap();
+        let path = |sessions: &mut Sessions, id| sessions.gv_note_of(id).unwrap().path.clone();
+        fs::write(path(&mut sessions, broken), [0xff]).unwrap();
         sessions.refresh();
-        for (session, expected) in [
-            (linked, None),
-            (written, Some(Played)),
-            (recorded, Some(Played)),
-            (fought, Some(Played)),
-            (broken, None),
-            (today, Some(Planned)),
-            (later, Some(Planned)),
-            (newest, Some(Planned)),
+        // Sync brings a recording and changes no note.
+        assert_eq!(sessions.stage(recorded, &book), None);
+        fs::create_dir_all(crate::sessions::clip::recordings_folder(&folder, recorded)).unwrap();
+        sessions.refresh();
+        for (session, expected, asks) in [
+            (linked, None, false),
+            (written, Some(Played), true),
+            (recorded, Some(Played), true),
+            (fought, Some(Played), true),
+            (broken, None, false),
+            (tonight, Some(Played), false),
+            (today, Some(Planned), false),
+            (later, Some(Planned), false),
+            (newest, Some(Planned), false),
         ] {
             let note = sessions.gv_note_of(session).unwrap().label();
             assert_eq!(sessions.stage(session, &book), expected, "{note}");
-            let asks = expected == Some(Played);
             let question = sessions.play_question(session, &book);
             assert_eq!(question.is_some(), asks, "{note}");
         }
+        let ended = |sessions: &Sessions, id: Uuid| {
+            let words = format!("Play of “{}” ended.", sessions.label_of(id).unwrap());
+            sessions.acts_here().any(|act| act.words == words)
+        };
         sessions.select(Some(newest));
         assert!(sessions.gv_start_play(newest));
         assert_eq!(sessions.stage(newest, &book), Some(InPlay));
-        assert!(sessions.gv_end_play());
-        assert_eq!(
-            sessions.stage(newest, &book),
-            Some(Played),
-            "it was in play"
-        );
-        // Its Undo says why it cannot play the session again.
-        fs::remove_file(sessions.gv_note_of(newest).unwrap().path.clone()).unwrap();
+        // Its file goes, and comes back later.
+        let file = path(&mut sessions, newest);
+        let bytes = fs::read(&file).unwrap();
+        fs::remove_file(&file).unwrap();
         sessions.refresh();
+        assert!(sessions.gv_end_play());
         let why = undo(&mut sessions, "Resume play");
         assert_eq!(why.as_deref(), Some("Splat cannot find this note."));
+        fs::write(&file, bytes).unwrap();
+        sessions.refresh();
+        assert!(ended(&sessions, newest));
+        assert_eq!(undo(&mut sessions, "Resume play"), None);
+        assert_eq!(sessions.gv_explicit_play(), Some(newest));
+        // Another session takes play. The first one was played.
+        sessions.select(Some(today));
+        assert!(sessions.gv_start_play(today));
+        assert_eq!(sessions.stage(newest, &book), Some(Played));
+        // The open note waits for a choice, so the page does not leave it.
+        sessions.select(Some(later));
+        sessions.gv_note_set("Mine.");
+        fs::write(path(&mut sessions, later), "Other words.").unwrap();
+        sessions.flush();
+        assert!(sessions.gv_locked() && sessions.gv_end_play());
+        assert_eq!(sessions.selected, Some(later));
+        assert!(ended(&sessions, today));
     }
 
     #[test]

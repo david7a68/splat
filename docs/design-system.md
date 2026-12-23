@@ -2674,10 +2674,10 @@ A new note starts in its empty [plan section](#the-sessions-plan), else in the f
 prose.
 
 **Play.** A session is **Planned**, **In play** or **Played**. **Played** needs a record of its play: words
-under **What happened**, a recording, a fight in the timeline, or play that ended since Splat opened.
-**Planned** is the newest session, or one of today or later, with no such record. Any other session has no word:
-a past date alone proves nothing. The title shows the word. A row of **All sessions** leaves out **Played**,
-which most rows would say.
+under **What happened**, a recording (also when its audio is deleted later), a fight in the timeline, or play
+that ended since Splat opened. **Planned** is the newest session, or one of today or later, with no such record.
+Any other session has no word: a past date alone proves nothing. The title shows the word. A row of **All
+sessions** leaves out **Played**, which most rows would say.
 
 **Play session** makes the open session the current one and opens the DM screen on the chosen heading. It does
 not change the date. A play, a fight's start or resume, and the start of a recording choose the same current
@@ -2687,7 +2687,8 @@ shows the session's name, the section menu, **Notes**, a paused fight and **End 
 
 During play the button on the Session page is **Return to play**, with **End play** beside it when the open
 session is the one in play. **End play** waits while a fight is open or a recording runs. It opens the session,
-and the result `Play of “…” ended.` has an Undo that plays it again from the same section.
+and the result `Play of “…” ended.` has an Undo that plays it again from the same section. When the open note
+waits for a choice, that note stays and shows the result.
 
 **Play session** asks first in two cases: the session was **Played** and its date is past (**New session** or
 **Play again**), or the play of another session waits (**Resume session** or **Play this session**). On the DM
@@ -2695,9 +2696,10 @@ screen it opens the Session page with the question.
 
 The campaign keeps the last session and live section. After a restart that session opens, still **In play**.
 **Resume session** and **End play** stand in its header, in the play bar, and on the DM screen with no grid. The
-Notes panel offers **Resume session** too. No new work goes to that session until the DM accepts. When the note
-is missing, unreadable, or in two files, the offer says why it must wait. The live section follows a renamed
-heading. When its heading is gone or repeated, the DM chooses the section again.
+Notes panel offers **Resume session** too, and shows no other session while the offer waits. No new work goes to
+the session in play until the DM accepts. When the note is missing, unreadable, or in two files, the offer says
+why it must wait. The live section follows a renamed heading. When its heading is gone or repeated, the DM
+chooses the section again.
 
 The destination of new events is the session in play, else the highest-numbered session of today, else the
 newest. When it is not the open note, a line says where events go, with a button that opens that session.

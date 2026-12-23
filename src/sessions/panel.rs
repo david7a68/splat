@@ -149,11 +149,16 @@ impl Sessions {
         };
     }
 
+    /// The session whose notes the panel shows. There is none while play waits for the DM.
+    pub(super) fn notes_session(&self) -> Option<Uuid> {
+        self.current().filter(|_| self.resume_offer().is_none())
+    }
+
     pub fn gv_panel(&self) -> NotesPanel {
         if self.selected.is_none() && self.notes.is_empty() {
             return NotesPanel::NoSession;
         }
-        if self.selected.is_none() || self.current() != self.selected {
+        if self.selected.is_none() || self.notes_session() != self.selected {
             return NotesPanel::NoCurrent;
         }
         let note = self.gv_selected_note();
@@ -169,14 +174,15 @@ impl Sessions {
     }
 
     pub fn fresh_focus_in_panel(&mut self) {
-        self.focus_notes = (self.notes_open && self.current().is_some()).then_some(NoteLine::Play);
+        self.focus_notes =
+            (self.notes_open && self.notes_session().is_some()).then_some(NoteLine::Play);
     }
 
     pub fn notes_hint(&mut self) -> String {
         if self.form.is_some() {
             return "Press Escape to keep the draft, then press Ctrl+J for Notes.".into();
         }
-        let Some(id) = self.current() else {
+        let Some(id) = self.notes_session() else {
             let words = match self.resume_offer() {
                 Some(_) => "Resume the last session or end its play before taking notes.",
                 None => "Choose a session to play before taking notes.",
@@ -205,7 +211,7 @@ impl Sessions {
                 return;
             }
         }
-        let Some(current) = self.current() else {
+        let Some(current) = self.notes_session() else {
             if on_this_page {
                 let hint = self.notes_hint();
                 self.acts.refuse(hint);
@@ -232,7 +238,7 @@ impl Sessions {
 
     pub fn notes_come_back(&mut self) {
         self.gv_cancel_note_jump();
-        if self.selected.is_some() && self.current() == self.selected {
+        if self.selected.is_some() && self.notes_session() == self.selected {
             self.notes_open = true;
             self.refocus_note = true;
         } else if !self.on_page {

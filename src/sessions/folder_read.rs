@@ -95,7 +95,8 @@ pub struct SessionFolder {
     planned: Revised<PlannedIn>,
     remember_due: bool,
     words: Words,
-    /// The sessions with a folder of recordings.
+    /// The sessions with a folder of recordings. It stays when the DM deletes the audio: the
+    /// session was played.
     recorded: HashSet<Uuid>,
 }
 
@@ -201,6 +202,11 @@ impl SessionFolder {
             }
             kept.seen == scan
         });
+        let recorded = fs::read_dir(folder.join(super::RECORDINGS)).into_iter();
+        let recorded = recorded.flatten().flatten().map(|entry| entry.file_name());
+        self.recorded = recorded
+            .filter_map(|name| name.to_str()?.parse().ok())
+            .collect();
         changed |= self.follow_known(folder, now);
         if changed {
             self.list(folder);
@@ -318,11 +324,6 @@ impl SessionFolder {
         self.notes = order_notes(folder, notes, &self.known.paths);
         let rows = self.notes.iter().enumerate();
         self.rows = rows.map(|(at, note)| (note.id, at)).collect();
-        let recorded = fs::read_dir(folder.join(super::RECORDINGS)).into_iter();
-        let recorded = recorded.flatten().flatten().map(|entry| entry.file_name());
-        self.recorded = recorded
-            .filter_map(|name| name.to_str()?.parse().ok())
-            .collect();
         self.remember_due = true;
         self.follow_plans(folder);
     }

@@ -815,6 +815,11 @@ fn notebook_layout() {
                 assert!(text.height < crossing(shell).height, "one line less");
                 (previous.size.width, text.width)
             });
+            shell.click_through(&["Play session", "Prep"]);
+            for name in ["End play", "Return to play", "Record"] {
+                shell.expect_unclipped(name);
+            }
+            capture(shell, "in-play");
             (draft.size, reference)
         },
     );
@@ -2636,8 +2641,8 @@ fn resume_play_waits_for_the_dm() {
     shell.expect_contains("The boat.");
     shell.click("Prep");
     new_session(&mut shell, "The landing");
-    let saved = fs::read_to_string(&path).unwrap();
     let landing = shell.selected_session();
+    let other = session_file(&mut shell);
     let mut shell = shell.restart(name, crate::gui::harness::Exit::Crash);
     // The session in play opens. Another session says which one it takes play from.
     shell.click("id:nav-Session");
@@ -2647,10 +2652,48 @@ fn resume_play_waits_for_the_dm() {
     shell.capture("resume-play__02-session-page__1200x800");
     shell.open_session(landing);
     shell.click("Play session");
-    shell.expect_contains("Harbor” is still in play. Play this session instead?");
+    let asks = "Harbor” is still in play. Play this session instead?";
+    shell.expect_contains(asks);
     shell.capture("resume-play__03-another-session__1200x800");
     shell.press("escape");
+    // Notes never open another session while play waits.
+    shell.click("Timeline");
+    shell.press("ctrl-j");
+    shell.expect_contains("Last played “Session 1: Harbor” at “Ferry”.");
+    assert_eq!(shell.explicit_play(), None);
+    shell.capture("resume-play__04-notes-panel__1200x800");
+    shell.click(resume);
+    assert_eq!(
+        (shell.page(), shell.explicit_play()),
+        (Page::Timeline, harbor)
+    );
+    shell.type_text("Rope.");
+    shell.update_app(|app| app.sessions.flush());
+    let saved = fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("Rope.") && !fs::read_to_string(&other).unwrap().contains("Rope."));
+    // Both answers of the question.
+    let mut shell = shell.reopen(name);
+    for (answer, takes) in [("resume", harbor), ("play", landing)] {
+        shell.click("id:nav-Session");
+        shell.open_session(landing);
+        shell.click("Play session");
+        shell.expect_contains(asks);
+        shell.click(&*format!("id:play-question-{answer}"));
+        assert_eq!((shell.page(), shell.explicit_play()), (Page::Screen, takes));
+        shell = shell.reopen(name);
+    }
+    shell.click("id:nav-Session");
+    shell.open_session(harbor);
+    shell.click_through(&["Play session", "id:play-question-play"]);
+    let mut shell = shell.reopen(name);
     shell.click("DM screen");
+    shell.click_through(&[resume, "id:play-current", "Ferry"]);
+    let mut shell = shell.reopen(name);
+    shell.click("DM screen");
+    shell.expect_no_target(
+        "Play Session 2: The landing",
+        "one act goes on with the evening",
+    );
     assert_eq!(shell.explicit_play(), None);
     assert_ne!(shell.read_app(|app| app.sessions.current()), harbor);
     assert!(!has_words(&mut shell, "The boat."));
@@ -2707,6 +2750,7 @@ fn resume_play_respects_the_fight_and_the_recording() {
     };
     new_session_on_page(&mut shell, "Ferry");
     let ferry = shell.selected_session();
+    set_note(&mut shell, "# Session 1: Ferry\n\n## Dock\n");
     shell.click_through(&["Play session", "Prep"]);
     new_session(&mut shell, "Station");
     let station = shell.selected_session();
@@ -2719,7 +2763,11 @@ fn resume_play_respects_the_fight_and_the_recording() {
     campaign(&mut shell, second);
     shell.expect_no_target("Resume session", "the other campaign has no offer");
     campaign(&mut shell, first);
-    assert!(shell.has_text(|line| line.contains("Last played") && line.contains("Ferry")));
+    let words = "Last played “Session 1: Ferry”.";
+    assert!(
+        shell.has_text(|line| line.ends_with(words)),
+        "the title is said once"
+    );
     shell.open_session(station);
     shell.update_app(|app| app.processing.simulate_input("table.mic"));
     shell.click_through(&["Session", "Record", "Start recording"]);

@@ -175,6 +175,13 @@ impl Sessions {
     }
 
     fn resume_form(&mut self, session: Option<Uuid>) -> bool {
+        if self
+            .form
+            .as_ref()
+            .is_some_and(|form| form.owner() != session)
+        {
+            self.leave_form();
+        }
         if self.form.is_none() {
             self.acts.changed(form_key(session));
             let mut others = self.other_forms.iter();

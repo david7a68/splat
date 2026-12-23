@@ -325,10 +325,12 @@ pub(crate) fn play_prepared(root: &mut SplatRoot, id: Uuid, cx: &mut Context<Spl
     if root.app.sessions.gv_list_playing() != Some(id) {
         return;
     }
-    root.app.sessions.select(Some(id));
-    let asks = root.app.sessions.play_question(id, &root.app.timeline);
-    root.pages.sessions.planner.asks_to_play = asks.as_ref().map(|_| id);
-    if asks.is_none() {
+    let sessions = &mut root.app.sessions;
+    if sessions.play_question(id, &root.app.timeline).is_some() {
+        sessions.open(id);
+        root.pages.sessions.planner.asks_to_play = Some(id);
+    } else {
+        sessions.select(Some(id));
         go(root, id, true, cx);
     }
     if root.app.sessions.gv_explicit_play() != Some(id) {
