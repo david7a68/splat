@@ -145,7 +145,7 @@ fn arrange_holds_the_rows_and_gives_the_view_back() {
     shell.expect_tile_focus("clues", "the tile that had it in play");
 
     // The view from before shows a strip of the new tile. It moves to show the title.
-    shell.update_app(|app| app.screen_kept.row_height = Some(112));
+    shell.update_app(|app| app.screen_kept.row_height = Some(108));
     for ends in ["Done", "escape"] {
         write_screen(&mut shell, super::play::THREE);
         shell.click("Arrange");
@@ -159,11 +159,16 @@ fn arrange_holds_the_rows_and_gives_the_view_back() {
         let (seen, scrolls) = super::placement::in_view(&mut shell);
         let titled = seen.iter().any(|(tile, _)| *tile == new);
         assert!(scrolls && titled, "{ends}: {new} in {seen:?}");
+        let scroll = shell.update(|root, _, _| root.pages.screen.grid("table").scroll.clone());
+        let top = tile_box(&mut shell, &new).top() - scroll.offset().y;
+        let strip = scroll.bounds().bottom() - top;
+        assert!(strip > px(0.) && strip < px(28.), "{ends}: {strip:?}");
     }
 
     // A title is in view although no whole row of its tile is.
     write_screen(&mut shell, FAR);
     shell.update_and_notify(|root| {
+        root.app.screen_kept.row_height = Some(112);
         root.pages
             .screen
             .grid("table")
