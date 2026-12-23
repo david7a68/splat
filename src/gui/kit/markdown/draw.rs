@@ -2,8 +2,10 @@
 use super::parse::{Block, Control, Embedded, FoldMark, FoldOf, Mode, Paragraph, Words};
 use super::rows::Row;
 use super::source::Look;
+use super::{
+    DrawnTask, Hole, Markdown, Prepared, TaskAct, fold_name, placed, section_fold_name, select,
+};
 use super::{FOCUSED, SECTION_RULE_GAP, SectionLook, child, parse, rows, source, table, viewer};
-use super::{Hole, Markdown, Prepared, TaskAct, fold_name, placed, section_fold_name, select};
 use super::{follow, task_name, words};
 use crate::gui::icons;
 use crate::gui::kit::focus::{self, Ring};
@@ -585,8 +587,22 @@ impl Draw {
         };
         let (end, done) = visual.task_end.as_ref().zip(paragraph.task)?;
         let start = self.source[at].as_ref()?.range.start;
-        let focus = self.focus("task-end", start, &paragraph.words.text, window, cx);
-        let end = end(start, done, &focus, window, cx)?;
+        // Spaces of its length take the place of a comment's mark, so each link keeps its place.
+        let blank = " ".repeat(parse::COMMENT_MARK.len());
+        let words = &paragraph.words.text.replace(parse::COMMENT_MARK, &blank);
+        let leads = |link: &parse::Link| {
+            let to = follow::destination(&self.doc, &link.target, cx)?;
+            Some((link.range.clone(), to))
+        };
+        let links = paragraph.links.iter().filter_map(leads).collect();
+        let task = DrawnTask {
+            start,
+            done,
+            words,
+            links,
+            focus: self.focus("task-end", start, words, window, cx),
+        };
+        let end = end(&task, window, cx)?;
         let place = flex_row().flex_none().items_center().pl(S);
         let place = place.h(paragraph.words.line).child(end);
         Some(source::control(place, self.presses.as_ref()))
@@ -690,10 +706,7 @@ impl Draw {
         let ring = focus.is_focused(window) && window.last_input_was_keyboard();
         let due = doc.column.is_some() && focus::due(&focus, window, cx);
         let name = follow::accessible_name(doc, &words, &target);
-        let to = match &doc.destinations {
-            Some(resolve) => resolve(&target, doc.file.as_ref(), cx),
-            None => follow::destination(doc, &target),
-        };
+        let to = follow::destination(doc, &target, cx);
         let link_id = self.part(format!("card-{control}"));
         let card = to.clone().map(|to| {
             let to = link_card::Subject::Link(to);

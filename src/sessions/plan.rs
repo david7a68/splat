@@ -8,14 +8,15 @@ use crate::{
     design::memo::Revision,
     encounter_run::{DeletedRun, FightSummary, RunTarget},
     encounters::PlanFight,
-    lookup::{ContentIndex, NoteFile},
+    lookup::{ContentIndex, card::Destination},
     resolved::Resolved,
     saved_runs::SavedRuns,
     sessions::{
         ActFault, Draft, Headings, NoteUndo, PlanLine, PlanLink, add_scene, bare, change_line,
-        entries_in, linked_names_in, plain_links, plan_entries_in, ticked, xp_in_note,
+        linked_names_in, plain_links, plan_entries_in, ticked, xp_in_note,
     },
     timeline::{self, Book, Kind, checks},
+    world::SceneSession,
 };
 use splat::content::links::same_name;
 use splat_content::matching::choices::ChoiceList;
@@ -155,16 +156,6 @@ pub enum What {
     Many(Vec<String>, bool),
 }
 
-/// A task of the note that links World entries: when it is done, the DM can add it to a Log.
-pub struct LogTask {
-    /// The start of its line in the note.
-    pub start: usize,
-    pub name: String,
-    words: String,
-    /// The entries, each with the name that a choice between them shows.
-    pub logs: Vec<(Uuid, String)>,
-}
-
 /// A line that this session wrote in the Log of a World entry.
 pub struct LogLine {
     pub id: Uuid,
@@ -176,8 +167,6 @@ pub struct LogLine {
 #[derive(Default)]
 pub struct Rows {
     pub list: Vec<Row>,
-    /// In the order of the note.
-    pub log_tasks: Vec<LogTask>,
     pub changes: Vec<LogLine>,
     /// The Timeline events that the note links.
     pub linked: HashSet<String>,
@@ -224,49 +213,43 @@ impl timeline::page::PlanNames {
     }
 }
 
-impl LogTask {
-    fn read(
-        entry: crate::sessions::PlanEntry,
-        source: Option<&NoteFile>,
-        index: &ContentIndex,
-    ) -> Option<Self> {
-        let PlanLine::Task(task) = entry.line else {
-            return None;
-        };
-        let mut found = Vec::new();
-        for link in &entry.links {
-            if let crate::world::Go::Item(at, _) = index.resolve_link(&link.name, source)
-                && !found.contains(&at)
-                && crate::world::edit::editable(&index.items[at], index)
-            {
-                found.push(at);
-            }
+/// The Logs that a task of the note can go to: one for each World entry that its `words` link.
+/// The words outside the links start the line.
+pub fn scene_logs(
+    words: &str,
+    links: &[(Range<usize>, Destination)],
+    session: &SceneSession,
+    index: &ContentIndex,
+) -> Vec<SceneLog> {
+    let (mut found, mut line, mut end) = (Vec::new(), String::new(), 0);
+    for (range, to) in links {
+        line += &words[end..range.start];
+        end = range.end;
+        if let Destination::Object { id, path, .. } = to
+            && let Some(at) = index.at_file(*id, path)
+            && !found.contains(&at)
+            && crate::world::edit::editable(&index.items[at], index)
+        {
+            found.push(at);
         }
-        let name = |at: &usize| {
-            let entry = &index.items[*at].entry;
-            let same = |other: &&usize| index.items[**other].entry.name == entry.name;
-            let label = match found.iter().filter(same).count() {
+    }
+    line += &words[end..];
+    let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    let ends = |c: char| c.is_whitespace() || ":;,-–—".contains(c);
+    let log = |at: &usize| {
+        let entry = &index.items[*at].entry;
+        let same = |other: &&usize| index.items[**other].entry.name == entry.name;
+        SceneLog {
+            entry: entry.id,
+            name: match found.iter().filter(same).count() {
                 1 => entry.name.clone(),
                 _ => format!("{} · {}", entry.name, entry.path),
-            };
-            (entry.id, label)
-        };
-        let logs: Vec<_> = found.iter().map(name).collect();
-        (!logs.is_empty()).then(|| Self {
-            start: entry.links[0].line.start,
-            name: plain_links(&task.words),
-            words: task.words,
-            logs,
-        })
-    }
-
-    /// The words outside the links, which start the field of `Add to Log`.
-    fn log_words(&self) -> String {
-        let words = splat_content::content::uses::map_link_words(&self.words, |_| "");
-        let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
-        let ends = |c: char| c.is_whitespace() || ":;,-–—".contains(c);
-        words.trim_matches(ends).to_owned()
-    }
+            },
+            words: line.trim_matches(ends).to_owned(),
+            session: session.clone(),
+        }
+    };
+    found.iter().map(log).collect()
 }
 
 impl crate::sessions::PlanEntry {
@@ -333,13 +316,6 @@ impl Rows {
                 words: line.words(),
             });
         }
-        let source =
-            index.and_then(|i| Some(NoteFile::session(&i.campaign.as_ref()?.path, note.path?)));
-        let log_tasks = index.into_iter().flat_map(|index| {
-            let entries = entries_in(note.headings, 0..body.len()).into_iter();
-            entries.filter_map(|entry| LogTask::read(entry, source.as_ref(), index))
-        });
-        let log_tasks = log_tasks.collect();
 
         let mut played = played_in(events, note.session, runs, false);
         // A group has one row, wherever the note links it.
@@ -417,7 +393,6 @@ impl Rows {
         let of_last = |event: &timeline::Event| event.is_in(note.session) && event.run == last;
         Self {
             list,
-            log_tasks,
             changes,
             linked: note.linked.iter().cloned().collect(),
             continues: last.and_then(|_| events.iter().position(of_last)),
@@ -959,12 +934,11 @@ impl Sessions {
         true
     }
 
-    /// A rest of the party ticks its reminder in the open plan.
+    /// A rest of the party ticks its reminder in the plan.
     pub fn complete_rest(&mut self, session: Uuid, rest: &str) {
-        let Some(draft) = self.session_draft(session) else {
-            return;
-        };
-        let mut lines = crate::sessions::plan_lines(&draft.body).into_iter();
+        self.words_revision(session);
+        let words = self.words_of(session).unwrap_or_default();
+        let mut lines = crate::sessions::plan_lines(words).into_iter();
         let task = lines.find_map(|line| match line {
             PlanLine::Task(task) if !task.done && task.words == rest => Some(task),
             _ => None,
@@ -998,21 +972,10 @@ impl Sessions {
         });
     }
 
-    /// The entry `at` of `task` opens in Lookup, with the words of the task in its Log field.
-    pub fn add_to_log(&mut self, task: &LogTask, at: usize) {
-        let Some((entry, name)) = task.logs.get(at).cloned() else {
-            return;
-        };
-        let session = self.selected.and_then(|id| {
-            let link = self.link_to(id)?;
-            Some(crate::world::SceneSession { id, link })
-        });
-        self.asks.push(Ask::SceneLog(SceneLog {
-            entry,
-            name,
-            words: task.log_words(),
-            session,
-        }));
+    /// The stamp of a Log line that is written from the note of `session`.
+    pub fn scene_session(&mut self, session: Uuid) -> Option<SceneSession> {
+        let link = self.link_to(session)?;
+        Some(SceneSession { id: session, link })
     }
 
     pub fn delete_run(&mut self, target: &RunTarget, book: &Book, plan: &Plan<'_>) {

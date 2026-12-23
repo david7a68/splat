@@ -53,11 +53,13 @@ pub enum Ask {
     RunGroup(String),
 }
 
+/// A line for the Log of `entry` from a task of a session’s note.
+#[derive(Clone)]
 pub struct SceneLog {
     pub entry: Uuid,
     pub name: String,
     pub words: String,
-    pub session: Option<SceneSession>,
+    pub session: SceneSession,
 }
 
 /// A file to repair in the Library, and the link in it that is wrong.

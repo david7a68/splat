@@ -123,6 +123,14 @@ fn the_note_shows_its_plan() {
     assert_eq!(now, next, "a tick moves no line");
     shell.click_starting("Done task: Ask");
     shell.expect_no_target(&log, "a task to do has none");
+    // The keyboard in a scene keeps the heading of the plan above it.
+    shell.click("Events");
+    let scene = note_words(shell).find("Pay the ferryman").unwrap();
+    shell.focus_note_at(scene);
+    let line = shell.expect_unclipped("Open task: Pay the ferryman");
+    let heading = shell.expect_text("Plan for tonight".into());
+    assert!(heading.bottom() <= line.top() && heading.size.height > px(0.));
+    shell.click("Events");
     // A scene that links a creature starts its fight from the link.
     shell.click(VARRA);
     shell.expect_unclipped("Start fight");
@@ -262,7 +270,9 @@ fn plan_rows_change_their_order() {
     plan_open(shell, TITLE);
     expect_fights(shell);
     // A scene is no row, and keeps its place.
-    let plan = |[a, b, c, d]: [&str; 4]| format!("{a}{b}- [ ] Pay the toll\n{c}{d}");
+    let plan = |[a, b, c, d]: [&str; 4]| {
+        format!("{a}{b}- [ ] Pay the toll\n  - in silver\n    - or in salt\n{c}{d}")
+    };
     set_plan_text(shell, &plan([GOBLINS, DAWN, BRIDGE, DUSK]));
     flush(shell);
     let (first, path) = (shell.selected_session().unwrap(), session_file(shell));
@@ -534,6 +544,15 @@ fn plan_scene_field() {
     assert!(!shell.update(|root, window, cx| root.should_close(window, cx)));
     shell.expect_no_target("Save and close", "a save does not add the scene");
     shell.click_through(&["Keep editing", field]);
+    let note = shell.expect_unclipped("Note text");
+    let up = gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(4000.)));
+    shell.scroll(note.center(), up, Default::default());
+    let bottom = shell.expect_unclipped("Note text").bottom();
+    let end = shell.bounds("Open task: Short rest");
+    assert!(
+        end.is_none_or(|end| end.top() >= bottom),
+        "the end of the plan is out of view"
+    );
     shell.press("enter");
     assert!(note_words(shell).contains("- [ ] Meet the ferryman"));
     shell.expect_unclipped("Open task: Meet the ferryman");
@@ -1047,12 +1066,88 @@ fn log_from_play() {
     };
     assert!(stamped("Session 2", "Returned the key."), "{words}");
     assert!(stamped("Session 1", "Paid the pilot."), "{words}");
+    shell.click("Close Lookup");
+
+    // The entries are those that the note shows as links, in every form of task.
+    let [rowan, hobb] = ["Rowan", "Hobb"].map(|name| {
+        shell.world_entry(&format!("NPCs/{name}.md"), "npc", "");
+        shell.campaign().path.join(format!("NPCs/{name}.md"))
+    });
+    let id = shell.world_entry("NPCs/Wren.md", "npc", "");
+    shell.reload_index(Some(id));
+    let hidden = fs::read_to_string(&hobb).unwrap();
+    let tasks = "1. [x] Met [the scout](../NPCs/Rowan.md) at dawn %% [[Hobb]] %%\n2. Rest\n   - [x] Saw [[Wren]]\n";
+    shell.replace_in_note(
+        "## What happened\n",
+        &format!("## What happened\n\n{tasks}"),
+    );
+    shell.expect_bounds("Add to Log: Saw Wren", "a nested task");
+    let met = shell.target_starting("Add to Log: Met the scout at dawn");
+    shell.click(&met);
+    shell.press("enter");
+    shell.settle();
+    let words = fs::read_to_string(&rowan).unwrap();
+    assert!(words.trim_end().ends_with(": Met at dawn"), "{words}");
+    assert_eq!(fs::read_to_string(&hobb).unwrap(), hidden);
+    shell.click("Close Lookup");
+
+    // The keyboard reaches the action from the task.
+    let short = format!("Add to Log: {VARRA}: Returned the key.");
+    let task = note_words(shell).find("Returned the key.").unwrap();
+    shell.focus_note_at(task);
+    shell.press("escape tab enter");
+    shell.expect_bounds(&field, "Tab, then Enter, opens the Log");
+    shell.click("Close Lookup");
+
+    // The file of the note goes away under words that are not saved: no session can stamp a line.
+    let typed = note_words(shell) + "Typed after the last save.\n";
+    set_note(shell, &typed);
+    fs::remove_file(session_file(shell)).unwrap();
+    shell.refresh_sessions();
+    shell.expect_words("Typed after the last save.");
+    shell.expect_no_target(&short, "its session is not known");
+}
+
+/// A tick is an edit of the note: Ctrl+Z takes it back, a refused save keeps it, and a file that
+/// changed outside stays as it is.
+#[test]
+fn a_tick_of_a_scene_is_an_edit_of_the_note() {
+    let mut shell = Shell::new("session-scene-tick", Seed::Campaign);
+    let shell = &mut shell;
+    new_session_on_page(shell, TITLE);
+    set_plan_text(shell, "- [ ] Meet the ferryman\n");
+    flush(shell);
+    let (note, before) = (note_words(shell), saved(shell));
+    let done = before.replace("- [ ] Meet", "- [x] Meet");
+    shell.click("Open task: Meet the ferryman");
+    shell.press("ctrl-s");
+    assert_eq!(saved(shell), done);
+    shell.press("ctrl-z ctrl-s");
+    assert_eq!(saved(shell), before);
+
+    fail_writes(shell, true);
+    shell.click("Open task: Meet the ferryman");
+    shell.press("ctrl-s");
+    shell.expect_contains("Disk is full");
+    shell.expect_unclipped("Done task: Meet the ferryman");
+    assert_eq!(saved(shell), before);
+    fail_writes(shell, false);
+    shell.click("Try to save again");
+    assert_eq!(saved(shell), done);
+
+    let outside = done.replace("## What happened", "## What happened\n\nObsidian");
+    shell.click("Done task: Meet the ferryman");
+    fs::write(session_file(shell), &outside).unwrap();
+    shell.press("ctrl-s");
+    assert_eq!(saved(shell), outside);
+    shell.expect_note(&note, "the note keeps the tick, and the DM chooses");
 }
 
 /// A scene that links several entries asks which one, by file where the names are equal.
 #[test]
 fn a_scene_with_two_entries_asks_for_one() {
     const PATHS: [&str; 2] = ["North/Rowan.md", "South/Rowan.md"];
+    const ADD: &str = "Add to Log: Scout Smith";
     let name = "Rowan · South/Rowan.md";
     let layout = crate::gui::harness::layout(
         "session-namesakes",
@@ -1069,14 +1164,14 @@ fn a_scene_with_two_entries_asks_for_one() {
                     "- [x] [[../North/Rowan|Scout]] [[../South/Rowan|Smith]]\n- [ ] [[{VARRA}]]\n"
                 ),
             );
-            shell.click("Add to Log: Scout Smith");
+            shell.click(ADD);
         },
         |shell| {
             shell.expect_unclipped(Query::menu(name));
             let editor = shell.expect_unclipped("Note text");
             shell.press("escape");
             if shell.size().height == px(640.) {
-                shell.click("Add to Log: Scout Smith");
+                shell.click(ADD);
                 let folder = shell.campaign().path;
                 let read = || PATHS.map(|path| fs::read_to_string(folder.join(path)).unwrap());
                 let before = read();
@@ -1087,6 +1182,32 @@ fn a_scene_with_two_entries_asks_for_one() {
                 shell.click("Undo add Log line");
                 assert_eq!(read(), before);
                 shell.click("Close Lookup");
+            }
+            if (shell.size().width, shell.size().height) == (px(1920.), px(1080.)) {
+                // Each editor has its own menu, which gives the keyboard back to its button.
+                shell.choose_menu("Left panel view", "Editor");
+                let buttons = probe::find_all(ADD);
+                assert_eq!(buttons.len(), 2);
+                for button in buttons {
+                    shell.click_at(button.center());
+                    for keys in ["", "escape enter"] {
+                        shell.press(keys);
+                        let menu = shell.expect_unclipped(Query::menu(name));
+                        assert!(menu.top() >= button.bottom());
+                        assert!(menu.left() < button.right() && button.left() < menu.right());
+                    }
+                    shell.press("escape");
+                }
+                // A sync puts another task in the place of the one with the open menu.
+                shell.click_at(probe::find_all(ADD)[1].center());
+                let path = session_file(shell);
+                let file = path.strip_prefix(shell.campaign().path).unwrap().to_owned();
+                let words = saved(shell).replace("|Scout]]", "|Guide]]");
+                shell.synced_change_of(file.to_str().unwrap(), words.as_bytes(), |root| {
+                    let note = root.app.sessions.gv_note_snapshot();
+                    note.is_some_and(|note| note.words.contains("Guide"))
+                });
+                shell.expect_no_target("Rowan · North/Rowan.md", "the task of the menu is gone");
             }
             editor
         },

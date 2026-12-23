@@ -185,9 +185,8 @@ impl NoteEditor {
         self
     }
 
-    /// `end` reads the words that `previews` read.
-    pub(crate) fn task_end(mut self, end: TaskEnd) -> Self {
-        self.visual.task_end = Some(end);
+    pub(crate) fn task_end(mut self, end: Option<TaskEnd>) -> Self {
+        self.visual.task_end = end;
         self
     }
 

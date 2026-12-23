@@ -106,7 +106,10 @@ pub(super) fn hint(target: &LinkTarget) -> Option<String> {
     }
 }
 
-pub(super) fn destination(doc: &Markdown, target: &LinkTarget) -> Option<Destination> {
+pub(super) fn destination(doc: &Markdown, target: &LinkTarget, cx: &App) -> Option<Destination> {
+    if let Some(resolve) = &doc.destinations {
+        return resolve(target, doc.file.as_ref(), cx);
+    }
     let index = doc.ctx.as_ref()?.get(LINK_INDEX)?;
     match target {
         LinkTarget::Note(words) => Some(index.note_link(words, doc.file.as_ref())),

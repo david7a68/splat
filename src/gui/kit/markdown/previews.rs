@@ -1,6 +1,6 @@
 //! Read-only content that a page shows in place of whole blocks of an editable note.
 use crate::design::memo::Revised;
-use crate::lookup::NoteFile;
+use crate::lookup::{NoteFile, card::Destination};
 use gpui::{AnyElement, App, FocusHandle, SharedString, Window};
 use splat_content_ui::note_editor::history::BodyRevision;
 use std::ops::Range;
@@ -58,10 +58,20 @@ impl Previews {
 
 pub(crate) type OnEmbed = Rc<dyn Fn(&NoteFile, &mut Window, &mut App)>;
 pub(crate) type EditEmbed = Rc<dyn Fn(Range<usize>, &mut Window, &mut App)>;
-/// What the page puts at the end of a task's first line, by the start of that line. A control in
-/// it takes the given keyboard stop.
-pub(crate) type TaskEnd =
-    Rc<dyn Fn(usize, bool, &FocusHandle, &mut Window, &mut App) -> Option<AnyElement>>;
+/// A task as the note shows it.
+pub(crate) struct DrawnTask<'a> {
+    /// The start of its line in the note.
+    pub start: usize,
+    pub done: bool,
+    pub words: &'a str,
+    /// The place of each link in `words`, and where a press on it goes.
+    pub links: Vec<(Range<usize>, Destination)>,
+    /// The keyboard stop for a control at its end.
+    pub focus: FocusHandle,
+}
+
+/// What the page puts at the end of a task's first line.
+pub(crate) type TaskEnd = Rc<dyn Fn(&DrawnTask, &mut Window, &mut App) -> Option<AnyElement>>;
 
 #[derive(Clone, Default)]
 pub(crate) struct Visual {
@@ -77,7 +87,6 @@ impl Visual {
     pub(crate) fn at(mut self, revision: Option<BodyRevision>) -> Self {
         let fresh = |items: &Previews| Some(items.revision) == revision;
         self.previews = self.previews.filter(fresh);
-        self.task_end = self.task_end.filter(|_| self.previews.is_some());
         self
     }
 }

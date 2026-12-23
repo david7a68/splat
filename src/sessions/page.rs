@@ -72,7 +72,7 @@ use panel::PanelState;
 pub use panel::{Notebook, NotesPanel, Panel};
 pub use plan::{
     AddFile, AddNames, FIGHT_SEARCH_FROM, PlanAct, PlayedFault, Reveal, Row, Rows, What,
-    fight_words, in_party_order,
+    fight_words, in_party_order, scene_logs,
 };
 pub use plan_order::{Item, RowId};
 pub use recap::{Comparison, LastTimeView};

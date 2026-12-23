@@ -1028,15 +1028,13 @@ impl PlanEntry {
 }
 
 pub fn plan_entries_in(headings: &Headings<'_>) -> Vec<PlanEntry> {
-    let plan = plan_section(headings);
-    entries_in(headings, plan.map_or(0..0, |plan| plan.words))
-}
-
-fn entries_in(headings: &Headings<'_>, within: Range<usize>) -> Vec<PlanEntry> {
     let body = headings.body();
+    let Some(plan) = plan_section(headings) else {
+        return Vec::new();
+    };
     let comments = crate::note_editor::comments::Commented::of(body);
     headings
-        .blocks(within)
+        .blocks(plan.words)
         .filter_map(|block| {
             let start = block.lines.start;
             if comments.holds(start) {
