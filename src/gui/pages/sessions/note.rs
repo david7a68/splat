@@ -1,8 +1,8 @@
 //! The session's note saves a moment after the DM stops and at Ctrl+S. If the file
 //! changes on disk, show the draft beside the file (`grouped_draft_comparison`).
-use super::NoteView;
+use super::{NoteView, with_plan};
 use crate::design::memo::{Memo, Revised, Revision};
-use crate::gui::{SplatRoot, kit, theme, theme::TypeFace as _};
+use crate::gui::{SplatRoot, icons, kit, theme, theme::TypeFace as _};
 use crate::requests::Ask;
 use crate::sessions::page::{EmbedFrom, PreviewContent};
 use gpui::{
@@ -10,7 +10,7 @@ use gpui::{
     SharedString, Styled, Window, div,
 };
 use splat_content_ui::note_editor::history::Snapshot;
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, rc::Rc, sync::Arc};
 use uuid::Uuid;
 
 #[derive(Default)]
@@ -329,9 +329,13 @@ pub(super) fn render(
         None => editor,
     };
     let editor = editor.search_in(&find);
-    let editor = if !in_panel && let Some(items) = previews(root) {
+    let task_end = (!in_panel).then(|| log_ends(root, cx));
+    let editor = if let Some(task_end) = task_end
+        && let Some(items) = previews(root)
+    {
         let targets = Arc::clone(&items.targets);
         editor
+            .task_end(task_end)
             .previews(
                 kit::markdown::Previews::new(revision, items.rows.clone())
                     .after_header(items.body_start),
@@ -370,6 +374,58 @@ pub(super) fn render(
     };
     root.pages.sessions.note.page_visible |= view == NoteView::Page;
     (drawn, Some(handle))
+}
+
+/// `Add to Log` at the end of each done task that links a World entry. A task that is not done
+/// keeps the room for it, so a tick wraps no words again.
+fn log_ends(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> kit::markdown::TaskEnd {
+    let index = root.app.lookup.index();
+    let rows = with_plan(root, |sessions, _, book, plan| {
+        sessions.open_plan(book, plan, index.as_deref())
+    });
+    let rows = rows.unwrap_or_default();
+    let pressed = rows.clone();
+    let log = Rc::new(kit::on_edit(
+        cx,
+        move |root: &mut SplatRoot, &(task, entry): &(usize, usize)| {
+            let sessions = &mut root.app.sessions;
+            sessions.add_to_log(&pressed.log_tasks[task], entry);
+        },
+    ));
+    Rc::new(move |start, done, focus, window, _| {
+        let tasks = &rows.log_tasks;
+        let at = tasks.binary_search_by_key(&start, |task| task.start).ok()?;
+        let task = &tasks[at];
+        let id = |part: &str| ElementId::Name(format!("{part}-{start}").into());
+        let button = kit::Button::quiet(id("note-log"), "Add to Log")
+            .in_line()
+            .name(format!("Add to Log: {}", task.name))
+            .track(focus);
+        let one = task.logs.len() == 1;
+        let button = if one {
+            button
+        } else {
+            button.icon_after(icons::DOWN)
+        };
+        if !done {
+            return Some(div().w(button.width(window)).into_any_element());
+        }
+        let log = |entry| {
+            let log = log.clone();
+            move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                log(&(at, entry), window, cx)
+            }
+        };
+        if one {
+            return Some(button.on_click(log(0)).into_any_element());
+        }
+        let menu = kit::MenuButton::new(id("note-log-entries"), button);
+        let entries = task.logs.iter().enumerate();
+        let menu = entries.fold(menu, |menu, (entry, (_, name))| {
+            menu.item(kit::MenuItem::new(name.clone()).on_click(log(entry)))
+        });
+        Some(menu.into_any_element())
+    })
 }
 
 pub(crate) fn follow_link(

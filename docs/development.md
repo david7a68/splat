@@ -269,7 +269,7 @@ page's sides. `rail_width` and `side_width` are the shell's columns in this fram
 the rail or panel tokens: the DM can drag both. The touchpad speed (Settings → Campaigns and account →
 Touchpad) scales every touchpad scroll in the window (`gui::touchpad`), so a page does nothing for it.
 
-On Session, `PanelState` tracks the left panel and `Agenda` tracks **Plan**
+On Session, `PanelState` tracks the left panel and `Agenda` tracks **Events**
 in the draft. The list and title picker both use `choose_draft` so changing notes keeps
 the list open. Every view uses the same left column and splitter. The two full
 editors use separate handles (`NoteView::Left` and `NoteView::Page`) for the same

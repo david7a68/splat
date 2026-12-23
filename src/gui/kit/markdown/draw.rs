@@ -247,9 +247,8 @@ impl Draw {
                 self.source_block(at, muted(parse::COMMENT_MARK.to_owned()))
             }
             Block::Paragraph(p) => {
-                let spaced = !written
-                    && !matches!(self.doc.mode, Mode::Row { .. })
-                    && (self.doc.mode != Mode::Dense || at + 1 != self.blocks.len());
+                let spaced =
+                    !written && (self.doc.mode != Mode::Dense || at + 1 != self.blocks.len());
                 self.measured(v_flex())
                     .when(p.code_block, |body| {
                         body.rounded(RADIUS_CONTROL)
@@ -564,15 +563,33 @@ impl Draw {
                 .children(record)
                 .children(self.task_box(paragraph, window, cx))
         });
-        let room = match self.doc.mode {
-            Mode::Row { .. } => px(0.0),
-            _ => XL * paragraph.depth as f32,
-        };
+        let room = XL * paragraph.depth as f32;
         let lead = flex_row().flex_none().min_w(room).justify_end();
         flex_row()
             .child(lead.children(mark))
             .child(div().flex_1().min_w_0().child(words))
+            .children(self.task_end(at, paragraph, window, cx))
             .into_any_element()
+    }
+
+    /// It takes the height of the line, so a tick moves no row.
+    fn task_end(
+        &self,
+        at: usize,
+        paragraph: &Paragraph,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<impl IntoElement> {
+        let super::View::Formatted(visual) = &self.doc.view else {
+            return None;
+        };
+        let (end, done) = visual.task_end.as_ref().zip(paragraph.task)?;
+        let start = self.source[at].as_ref()?.range.start;
+        let focus = self.focus("task-end", start, &paragraph.words.text, window, cx);
+        let end = end(start, done, &focus, window, cx)?;
+        let place = flex_row().flex_none().items_center().pl(S);
+        let place = place.h(paragraph.words.line).child(end);
+        Some(source::control(place, self.presses.as_ref()))
     }
 
     fn words(

@@ -285,9 +285,6 @@ pub(crate) enum Mode {
     Compact,
     Card,
     Dense,
-    Row {
-        muted: bool,
-    },
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -336,7 +333,6 @@ impl Inputs<'_> {
         match self.mode {
             Mode::Compact if self.source.written() => Type::Prose,
             Mode::Dense => Type::Stat,
-            Mode::Row { .. } => Type::Body,
             Mode::Compact | Mode::Card => Type::ProseCompact,
             Mode::Reader | Mode::Tile => Type::Prose,
         }
@@ -486,35 +482,16 @@ impl Reader<'_> {
         self.inputs.mode == Mode::Tile
     }
 
-    fn in_row(&self) -> bool {
-        matches!(self.inputs.mode, Mode::Row { .. })
-    }
-
     fn written(&self) -> bool {
         self.inputs.source.written()
     }
 
-    fn done_row(&self) -> bool {
-        self.inputs.mode == Mode::Row { muted: true }
-    }
-
     fn line(&self) -> Pixels {
-        match self.in_row() {
-            true => XL,
-            false => self.inputs.prose().line_px(),
-        }
-    }
-
-    fn link_color(&self) -> Hsla {
-        match self.done_row() {
-            true => colors().muted,
-            false => colors().accent,
-        }
+        self.inputs.prose().line_px()
     }
 
     fn plain(&self, role: Type) -> Look {
-        let c = colors();
-        Look::plain(role, if self.done_row() { c.muted } else { c.text })
+        Look::plain(role, colors().text)
     }
 
     fn muted(&self) -> Look {
@@ -554,13 +531,13 @@ impl Reader<'_> {
     }
 
     fn look(&self, code: bool) -> (Look, Pixels) {
-        let (dense, in_row) = (self.dense(), self.in_row());
+        let dense = self.dense();
         let (strong, emphasis) = (self.strong > 0, self.emphasis > 0);
         let missing = matches!(self.link, Some((_, LinkTarget::Missing(_), _)));
         let linked = self.link.is_some() && !missing;
         let color = match linked {
             _ if missing => colors().muted,
-            true => self.link_color(),
+            true => colors().accent,
             false => self.plain(Type::Stat).color,
         };
         let marked = Look {
@@ -580,13 +557,12 @@ impl Reader<'_> {
             look.fill = Some(colors().hover);
             return (look, Type::Mono.line_px());
         }
-        let prose = !dense && !in_row;
+        let prose = !dense;
         let italic = emphasis || (self.quotes > 0 && prose);
         let role = match heading {
             _ if self.next.to.code_block => Type::Mono,
             Some(level) => heading_type(level, dense),
             None if strong && dense => Type::StatLabel,
-            None if strong && in_row => Type::Strong,
             None if strong => Type::ProseStrong,
             None if italic && prose => Type::ProseItalic,
             None => self.inputs.prose(),
@@ -647,7 +623,7 @@ impl Reader<'_> {
         }
         let role = role.unwrap_or(self.inputs.prose());
         to.size = if to.code_block { Type::Mono } else { role }.size_px();
-        to.depth = if self.in_row() { 0 } else { self.lists.len() };
+        to.depth = self.lists.len();
         to.after = S;
         to.section_rule = written && heading.is_some_and(|level| section_rule(level, dense));
         to.code_block &= !dense && self.inputs.source == Source::Visual;
@@ -792,24 +768,15 @@ impl Reader<'_> {
         }
     }
 
-    fn row_indent(&self) -> String {
-        let depth = if self.in_row() { self.lists.len() } else { 0 };
-        "  ".repeat(depth.saturating_sub(1))
-    }
-
     fn task(&mut self, done: bool, range: Range<usize>) {
         use icons::phosphor::{CHECK_SQUARE, SQUARE};
-        let (indent, in_row) = (self.row_indent(), self.in_row());
         let (look, line) = (self.muted(), self.line());
         let numbered = matches!(self.lists.last(), Some(Some(_)));
-        let mark = match in_row {
-            true => &mut self.next.to.words,
-            false => self.next.to.lead.get_or_insert_default(),
-        };
+        let mark = self.next.to.lead.get_or_insert_default();
         let before = if numbered {
             std::mem::take(&mut mark.text)
         } else {
-            indent
+            String::new()
         };
         *mark = Words::default();
         let icon = if done { CHECK_SQUARE } else { SQUARE };
@@ -907,18 +874,14 @@ impl Reader<'_> {
                 let at = range.start..range.start;
                 let (look, line) = (self.muted(), self.line());
                 self.next.span = Some(at.clone());
-                let mut mark = self.row_indent();
-                match self.lists.last_mut() {
+                let mark = match self.lists.last_mut() {
                     Some(Some(number)) => {
-                        mark.push_str(&format!("{number}. "));
                         *number += 1;
+                        format!("{}. ", *number - 1)
                     }
-                    _ => mark.push_str("• "),
-                }
-                let words = match self.in_row() {
-                    true => &mut self.next.to.words,
-                    false => self.next.to.lead.insert(Words::default()),
+                    _ => "• ".to_owned(),
                 };
+                let words = self.next.to.lead.insert(Words::default());
                 words.push(&mark, look, line, at, false);
             }
             Tag::Table(alignments) => {
@@ -1074,11 +1037,7 @@ impl Reader<'_> {
                 target = Some(LinkTarget::Missing(name.to_owned()));
                 let look = Look::plain(self.inputs.prose(), colors().result.warning);
                 let line = self.line();
-                let first = self.in_row() && self.next.to.words.text.is_empty();
-                let words = match first {
-                    true => self.next.to.lead.insert(Words::default()),
-                    false => &mut self.next.to.words,
-                };
+                let words = &mut self.next.to.words;
                 let at = range.start..range.start;
                 let icon = Look { icon: true, ..look };
                 words.push(icons::WARN, icon, line, at.clone(), false);
@@ -1093,7 +1052,7 @@ impl Reader<'_> {
         let Some((start, control)) = self.strong_link.take() else {
             return;
         };
-        let color = self.link_color();
+        let color = colors().accent;
         let words = &mut self.next.to.words;
         let name = words.text[start..].trim().to_owned();
         let caption = words.text[..start].trim().is_empty()

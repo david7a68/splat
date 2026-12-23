@@ -5,7 +5,7 @@ A draft keeps the work it would take the DM to start again. The number of fields
 
 | Work | What Splat saves | What the DM still decides |
 | --- | --- | --- |
-| Session notes, campaign templates, World text in either reader or a tile, event notes in Plan and Timeline | The file after two seconds without an edit or ten seconds from the first edit, whichever comes first. A failed write keeps a local copy. | Resolve a conflict or retry a failed write. |
+| Session notes, campaign templates, World text in either reader or a tile, event notes in Events and Timeline | The file after two seconds without an edit or ten seconds from the first edit, whichever comes first. A failed write keeps a local copy. | Resolve a conflict or retry a failed write. |
 | Session details, new session, scene | Unfinished values, including invalid text, with their session or event | Save details, create or add. |
 | World and Lookup | Free text fields save on the same schedule as note text, except for Status during play. Local drafts keep pending fields, repairs, Log lines, Storyline outcomes, a new note’s form, answers and generated NPCs. | During play, save Status to record the change and its Log line together. Confirm relationship and visibility choices. Save or edit each restored field. **Unfinished answers** opens Questions. Type `/gen` in the same note to resume its NPC at the current cursor. |
 | Open threads | Unfinished tasks for each World entry and session | Open the same entry with that session in play. Save the thread to add the task to the session. |

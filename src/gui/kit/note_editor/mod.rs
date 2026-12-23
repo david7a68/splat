@@ -2,7 +2,7 @@
 //! area in its place. Each edit goes to the caller's draft, which owns the words and their Undo.
 use super::button::element_name;
 use super::field::{self, Links};
-use super::markdown::{Landing, Markdown, Previews, View, Visual};
+use super::markdown::{Landing, Markdown, Previews, TaskEnd, View, Visual};
 use super::{Chord, KeyRow, find, target};
 use crate::gui::theme::{FOCUS_WIDTH, HAIRLINE_WIDTH, PANEL_MIN_WIDTH, S, Type, TypeExt as _};
 use crate::gui::theme::{RADIUS_CONTROL, TypeFace as _, XS, colors};
@@ -182,6 +182,12 @@ impl NoteEditor {
 
     pub(crate) fn previews(mut self, previews: Previews) -> Self {
         self.visual.previews = Some(previews);
+        self
+    }
+
+    /// `end` reads the words that `previews` read.
+    pub(crate) fn task_end(mut self, end: TaskEnd) -> Self {
+        self.visual.task_end = Some(end);
         self
     }
 
