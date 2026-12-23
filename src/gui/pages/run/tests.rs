@@ -1627,12 +1627,14 @@ fn a_creature_is_found_or_made_up_and_joins() {
     assert_eq!(count(&mut shell), before);
     shell.press("backspace");
     shell.click("Add Ghost of the Mill");
-    shell.expect_contains("Ghost of the Mill joins. ");
+    shell.expect_contains("Ghost of the Mill joins at 9.");
     let ghost = row(&mut shell, "Ghost of the Mill");
     assert_eq!(
         (ghost.hp(), ghost.armor_class, ghost.initiative),
         (Some(22), Some(14), Some(9))
     );
+    // The new row has a still mark.
+    shell.expect_unclipped("New in the fight: Ghost of the Mill");
     shell.capture("run-add-creature__04-arrivals-made-up-added__1200x800");
 
     // Two creatures of one name are two choices, and the DM's fields stay when they choose.

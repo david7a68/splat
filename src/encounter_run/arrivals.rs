@@ -265,7 +265,7 @@ impl Run {
             Err(reason) => self.error = Some(reason),
             Ok(total) => {
                 let join = Command::Join(group, total, super::command::Joins::Group);
-                if self.arrives("run", join) {
+                if self.arrives(super::ON_RUN, join) {
                     self.take_typed(&id.to_string(), Field::Total);
                 }
             }

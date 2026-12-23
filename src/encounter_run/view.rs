@@ -451,6 +451,14 @@ impl Run {
         Some(life(now)? - life(was)?).filter(|change| *change != 0)
     }
 
+    /// The last step put the row in the fight. It is so until the next step.
+    pub fn just_joined(&self, row: usize) -> bool {
+        let step = self.next_step(false);
+        let step = step.filter(|_| self.state.phase == Phase::Running);
+        step.and_then(|step| step.rows.get(&row))
+            .is_some_and(|[was, now]| was.is_none() && now.is_some())
+    }
+
     /// Makes the panel name `row`. One of several targets comes first and leaves none out.
     pub(super) fn bring(&mut self, row: usize) {
         if self.page.also.contains(&row) {

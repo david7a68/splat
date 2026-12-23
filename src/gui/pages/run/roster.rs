@@ -269,15 +269,25 @@ pub(super) fn life(
         number(p.hp()),
         crate::design::fraction("", number(p.max_hp)),
     );
-    let change = run.hp_change(index);
-    let change = change.map(|change| (change < 0, crate::design::signed(change)));
+    // The mark of the last step: what it did to the HP, or that it put the row in the fight.
+    let new = run
+        .just_joined(index)
+        .then(|| (Type::Small, c.muted, "New".to_owned()));
+    let change = new.or_else(|| {
+        let change = run.hp_change(index)?;
+        let color = match change < 0 {
+            true => c.result.error,
+            false => c.result.success,
+        };
+        Some((Type::Numeral, color, crate::design::signed(change)))
+    });
     let column = column.filter(|_| p.temporary_hp > 0);
     let whole = column.is_none_or(|(room, window)| {
         let width = |ty, size: f32, words: &str| measure::width_at(window, ty, px(size), words);
         let temp = kit::hp::temp_words(p.temporary_hp, true);
         let temp = theme::XS + kit::measure::width(window, Type::Small, &temp);
-        let change = change.as_ref().map_or(px(0.), |(_, words)| {
-            theme::S + width(Type::Numeral, scale.hp * 0.8, words)
+        let change = change.as_ref().map_or(px(0.), |(ty, _, words)| {
+            theme::S + width(*ty, scale.hp * 0.8, words)
         });
         let hp = width(hp_type, scale.hp, &hp) + width(Type::Numeral, scale.hp_max, &max);
         hp + temp + change <= room
@@ -306,16 +316,17 @@ pub(super) fn life(
                 .when(p.temporary_hp > 0, |line| {
                     line.child(kit::hp::temp(p.temporary_hp, whole).ml(theme::XS))
                 })
-                .children(change.map(|(lost, words)| {
-                    let color = match lost {
-                        true => c.result.error,
-                        false => c.result.success,
-                    };
-                    let text = kit::text(Type::Numeral, color, words.clone())
+                .children(change.map(|(ty, color, words)| {
+                    let text = kit::text(ty, color, words.clone())
                         .text_size(px(scale.hp * 0.8))
                         .line_height(px(scale.hp))
                         .ml(theme::S);
-                    kit::target(text, format!("{words} HP for {}", p.shown_name()))
+                    let of = if ty == Type::Numeral {
+                        "HP for"
+                    } else {
+                        "in the fight:"
+                    };
+                    kit::target(text, format!("{words} {of} {}", p.shown_name()))
                 })),
         )
         .child(bar)

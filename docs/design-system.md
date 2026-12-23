@@ -3066,9 +3066,11 @@ A member that is missing, unread or invalid stays out. Its fault stands under `C
 and with `Campaign → Packages` when a package is missing. Add then says how many join (`Add 1`). When nobody can
 join, the total is blocked and the handle does not drag.
 
-The result names who joined and their initiative, with Undo. On a tie it offers `Move A before B`, which puts
-the arrival before the whole block of one roll. It ends with the next step. A row that is waiting to move has no
-place yet, so nothing moves before it. A result made on the Session plan shows there.
+The result names who joined and their initiative with its roll: `Cinder Wolf joins at 9 (7 + 2).` It has no
+Undo on the Run page, because the header has that one. The new row shows `New` beside its HP until the next
+step, where a changed row shows `−13`. On a tie the result offers `Move A before B`, which puts the arrival
+before the whole block of one roll. It ends with the next step. A row that is waiting to move has no place yet,
+so nothing moves before it. A result made on the Session plan or in the Library shows there, with Undo.
 
 ### Saving and closing
 

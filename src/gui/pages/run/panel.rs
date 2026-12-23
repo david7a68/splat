@@ -2,7 +2,7 @@
 //! Prep and arrivals. In a fight, the amount and the actions stay above it.
 use super::{arrivals, correct, named, on_run, on_value};
 use crate::encounter_run::attack::Enter;
-use crate::encounter_run::{Panel, Phase, RowFocus, Run, view};
+use crate::encounter_run::{ON_RUN, Panel, Phase, RowFocus, Run, view};
 use crate::gui::kit::WithTooltip;
 use crate::gui::pages::party::sheet::{self as party_sheet, RunRow, page_body};
 use crate::gui::pages::party::sync_editor;
@@ -144,7 +144,7 @@ pub(super) fn render(
             super::footer::notes("run-reference-footer", run.snapshot_note(index), cx)
         }
         Panel::Record => sync_editor::result(sync_editor::Host::Run(index), sync, cx),
-        Panel::Groups => super::added(root, "run-arrivals-footer", "run", cx),
+        Panel::Groups => super::added(root, "run-arrivals-footer", ON_RUN, cx),
         _ => Vec::new(),
     };
     let row = if fight {
