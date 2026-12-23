@@ -145,10 +145,12 @@ fn arrange_holds_the_rows_and_gives_the_view_back() {
     assert_eq!(tile_box(&mut shell, "party").top(), top + between.y);
     shell.expect_tile_focus("clues", "the tile that had it in play");
 
-    // The view from before shows a strip of the new tile. It moves to show the title.
-    shell.update_app(|app| app.screen_kept.row_height = Some(108));
+    // The view from before shows a strip of the new tile. It moves to show the title. A tile of
+    // three rows is too small to take Lookup as a tab.
+    shell.update_app(|app| app.screen_kept.row_height = Some(152));
+    let low = super::play::THREE.replace("\"rows\": 4", "\"rows\": 3");
     for ends in ["Done", "escape"] {
-        write_screen(&mut shell, super::play::THREE);
+        write_screen(&mut shell, &low);
         shell.click("Arrange");
         shell.choose_menu("Add tile", "Lookup");
         match ends {
