@@ -1,5 +1,5 @@
 //! The visit owns the words until they reach the board or return to a local draft.
-use super::{Campaign, Mode, Selection, SplatRoot, State, kit, theme, viewport};
+use super::{Mode, Selection, SplatRoot, State, kit, theme, viewport};
 use crate::canvas::{Card, Content, TextCard};
 use crate::design::{DraftChoice, OVERWRITE_DRAFT, RELOAD_DRAFT};
 use crate::gui::theme::{Type, TypeFace};
@@ -116,31 +116,26 @@ impl State {
         }
     }
 
-    pub(crate) fn recover_text(&mut self, drafts: &mut recovery::Drafts, campaign: &Campaign) {
-        let owner = (campaign.id, campaign.path.clone());
-        let active = self.owner.as_ref() == Some(&owner);
-        let text = if active {
+    pub(crate) fn recover_text(&mut self, drafts: &mut recovery::Drafts, campaign: Uuid) {
+        let text = if self.active_id() == Some(campaign) {
             &mut self.active.text
         } else {
-            &mut self.parked.entry(owner).or_default().text
+            &mut self.parked.entry(campaign).or_default().text
         };
         let (claim, saved) = drafts.claim::<Vec<TextCard>>(&text.editor, Kind::CANVAS_TEXT);
         for card in saved.unwrap_or_default() {
             text.park(card);
         }
-        let pending: Vec<_> = self.text_drafts(campaign.id).collect();
+        let pending: Vec<_> = self.text_drafts(campaign).collect();
         claim.changes(drafts, !pending.is_empty(), || pending);
     }
 
     pub(crate) fn text_drafts(&self, campaign: Uuid) -> impl Iterator<Item = &TextCard> {
-        let active = self.owner.as_ref().is_some_and(|o| o.0 == campaign);
+        let active = self.active_id() == Some(campaign);
         let workspace = if active {
             Some(&self.active)
         } else {
-            self.parked
-                .iter()
-                .find(|(o, _)| o.0 == campaign)
-                .map(|(_, space)| space)
+            self.parked.get(&campaign)
         };
         workspace
             .into_iter()

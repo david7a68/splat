@@ -662,6 +662,16 @@ impl Board {
         })
     }
 
+    /// A campaign can move while this tab is parked. Its next read and write
+    /// must use the new folder, also for tabs that are still in the background.
+    pub fn follow_folder(&mut self, root: &Path) {
+        let here = path(root, &self.name).expect("an open canvas has a valid file name");
+        if here != self.path {
+            self.path = here;
+            self.receipt = Receipt::watch(&self.path);
+        }
+    }
+
     /// Read the file again. A failed read leaves the last good layout, whose bytes still guard
     /// the next edit. The answer says whether the file changed.
     pub fn refresh(&mut self) -> Result<bool, String> {

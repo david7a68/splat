@@ -45,7 +45,7 @@ pub(crate) struct Workspace {
 pub(crate) struct State {
     owner: Option<Owner>,
     pub(crate) active: Workspace,
-    parked: HashMap<Owner, Workspace>,
+    parked: HashMap<Uuid, Workspace>,
     names: Vec<String>,
     name_choices: Revised<ChoiceList<String>>,
     follow: crate::screen::Follow,
@@ -400,27 +400,35 @@ impl State {
         self.active.properties.reader.as_deref_mut()
     }
 
+    fn active_id(&self) -> Option<Uuid> {
+        self.owner.as_ref().map(|(id, _)| *id)
+    }
+
     fn visit(&mut self, owner: Option<Owner>) {
         if self.owner == owner {
             return;
         }
         self.finish_text();
         let mut parked = std::mem::take(&mut self.parked);
-        if let Some(previous) = self.owner.take() {
+        if let Some((previous, _)) = self.owner.take() {
             self.active.acts.clear();
             if let Some(reader) = self.property_reader() {
                 reader.acts.clear();
             }
             parked.insert(previous, std::mem::take(&mut self.active));
         }
-        let active = owner.as_ref().and_then(|owner| parked.remove(owner));
-        let active = active.unwrap_or_default();
+        let active = owner.as_ref().and_then(|(id, _)| parked.remove(id));
         *self = Self {
-            active,
+            active: active.unwrap_or_default(),
             owner,
             parked,
             ..Default::default()
         };
+        if let Some((_, folder)) = &self.owner {
+            for tab in self.active.open.values_mut() {
+                tab.board.follow_folder(folder);
+            }
+        }
         self.reload();
     }
 
@@ -1280,9 +1288,7 @@ pub(crate) fn poll(root: &mut SplatRoot, activated: bool) {
     let visible = shown(root);
     let state = &mut root.pages.canvas;
     if state
-        .owner
-        .as_ref()
-        .map(|(id, _)| *id)
+        .active_id()
         .is_some_and(|id| Some(id) != root.app.campaigns.active_id())
     {
         state.visit(None);
@@ -1313,7 +1319,7 @@ pub(crate) fn history(root: &mut SplatRoot, navigating: bool) {
     };
     let visible = shown(root);
     let state = &mut root.pages.canvas;
-    if state.owner.as_ref().is_none_or(|owner| owner.0 != campaign) {
+    if state.active_id() != Some(campaign) {
         return;
     }
     if navigating {

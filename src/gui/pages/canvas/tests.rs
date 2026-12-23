@@ -645,6 +645,30 @@ fn obsidian_canvas_layout() {
             );
             let count = whole_targets("Canvas item ", area);
             let original = read(shell, BOARD);
+            let mut compact: serde_json::Value = serde_json::from_str(&original).unwrap();
+            compact["nodes"].as_array_mut().unwrap().push(json!({
+                "id":"label","type":"text","text":"Low tide","x":290,"y":170,"width":120,"height":24
+            }));
+            write(shell, BOARD, &compact.to_string());
+            shell.focus_window_again();
+            shell.click("Canvas item Low tide");
+            shell.press("enter ctrl-a");
+            shell.insert_text("Slack tide");
+            let editor = shell.expect_unclipped("Text card editor");
+            assert!(
+                editor.size.height >= Type::Body.line_px() + S * 2.,
+                "a compact label needs one whole line: {editor:?}"
+            );
+            shell.capture_step("world-canvas-text__compact");
+            shell.click("Done");
+            let saved = board(shell);
+            let label = saved.card("label").unwrap();
+            assert_eq!(
+                (label.caption(), label.width, label.height),
+                ("Slack tide", 120, 24)
+            );
+            write(shell, BOARD, &original);
+            shell.focus_window_again();
             let tide = "Canvas item The tide turns at midnight.";
             shell.right_click(tide);
             shell.expect_unclipped(Query::menu("Edit text"));
@@ -1645,13 +1669,23 @@ fn pasted_text_survives_sync_and_restart() {
     let mut shell = shell.restart("canvas-text-sync", crate::gui::harness::Exit::Crash);
     shell.open_draft("Text card · Low water · Sunset");
     assert_eq!(read(&mut shell, BOARD), outside);
+    shell.expect_contains("High tide");
+    shell.expect_contains("Sunset");
+    write(&mut shell, BOARD, &after);
+    shell.click(crate::design::OVERWRITE_DRAFT);
+    shell.expect_unclipped(crate::design::OVERWRITE_DRAFT);
+    assert_eq!(read(&mut shell, BOARD), after, "the file changed again");
     let same = outside.replace("High tide", "Sunset");
     write(&mut shell, BOARD, &same);
     shell.focus_window_again();
     write(&mut shell, BOARD, &after);
     shell.click(crate::design::OVERWRITE_DRAFT);
     shell.expect_unclipped(crate::design::OVERWRITE_DRAFT);
-    assert_eq!(read(&mut shell, BOARD), after, "the file changed again");
+    assert_eq!(
+        read(&mut shell, BOARD),
+        after,
+        "even equal words need a fresh check"
+    );
     write(&mut shell, BOARD, &outside);
     shell.focus_window_again();
     shell.click(crate::design::OVERWRITE_DRAFT);
@@ -1722,6 +1756,48 @@ fn pasted_text_survives_sync_and_restart() {
         shell.click("Copy my draft");
         shell.expect_clipboard(words, "both versions survive a board rename");
         shell.click("Keep draft");
+    }
+}
+
+#[test]
+fn a_text_draft_follows_a_moved_campaign() {
+    for move_first in [true, false] {
+        let mut shell = world("canvas-moved", 1200., 800.);
+        let campaign = shell.campaign();
+        let away = campaign.path.with_extension("away");
+        let outside = format!("{}\n", read(&mut shell, BOARD));
+        for relocate in [move_first, !move_first] {
+            if relocate {
+                shell.click("Settings");
+                splat_campaign::file_batch::move_new(&campaign.path, &away).unwrap();
+                shell.click(&format!("id:campaign-edit-{}", campaign.id));
+                crate::hermetic::closed::next_folder(away.clone());
+                shell.click(&format!("id:campaign-browse-{}", campaign.id));
+                shell.click("Save details");
+                assert_eq!(shell.campaign().path, away);
+                shell.click_through(&["World", "Canvases"]);
+            } else {
+                shell.click("Card Mara Venn");
+                shell.press("t");
+                shell.insert_text("At the jetty");
+                write(&mut shell, BOARD, &outside);
+                shell.focus_window_again();
+                shell.click("Keep draft");
+            }
+        }
+        let parked = shell.read(|root| root.pages.canvas.parked.len());
+        shell.click("Settings");
+        let other = shell.read_app(|app| app.campaigns.all()[1].id);
+        shell.click(&format!("id:campaign-open-{other}"));
+        assert_eq!(shell.campaign().id, other);
+        shell.click(&format!("id:campaign-open-{}", campaign.id));
+        assert_eq!(shell.campaign().path, away);
+        let mut shell = shell.reopen("canvas-moved");
+        shell.open_draft("Text card · Low water · At the jetty");
+        shell.click("Copy my draft");
+        shell.expect_clipboard("At the jetty", "the draft follows its campaign");
+        assert_eq!(read(&mut shell, BOARD), outside);
+        assert_eq!(parked, 0, "the old folder kept a second workspace");
     }
 }
 

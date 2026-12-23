@@ -2046,7 +2046,9 @@ Double-click a text card, press Enter or choose **Edit text**. **Done** or Escap
 Ctrl+Z edits the words there. On the board it reverses one visit, including all automatic saves.
 An empty new card leaves no file change. Keep a local draft for unsaved words. Compare it with the file
 before replacing outside changes. After a restart, let the DM choose what to keep.
-Use the same size and text inset while editing. Show the saved card and give it the keyboard.
+Use the same size and text inset while editing, with room for at least one whole line.
+Below 100% zoom, the editor stays at full size and **Done** shows the smaller card again.
+Show the saved card and give it the keyboard.
 End the visit before placing a note, choosing an Undo step, changing campaigns or closing.
 
 A new text card has the width of a note card. At each visit, fit its height to the lines up to 280 px
