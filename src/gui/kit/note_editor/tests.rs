@@ -2377,6 +2377,7 @@ fn tables_by_the_keys() {
     let [quote, item] = ["> ", "  "].map(|lead| plain.replace('\n', &format!("\n{lead}")));
     for (above, below, typed) in [
         (plain.clone(), "", "\n\nGold."),
+        (plain.clone(), "\n", "\n\nGold.\n"),
         (plain.clone(), "\n\nAt dawn", "\n\nGold.\n\nAt dawn"),
         (plain.clone(), "\n# Dawn", "\n\nGold.\n\n# Dawn"),
         (format!("> {quote}"), "", "\n>\n> Gold."),
@@ -2470,16 +2471,22 @@ fn tables_by_the_mouse() {
     bench.expect_words(&words.replace("gate | Bell", "**gate** | Bell"));
     bench.press("ctrl-z");
     // A right click opens its cell, and the one menu there has the clipboard too.
-    let first = bench.cell_at("First");
+    let first = bench.text_bounds(|drawn| drawn == "First");
+    let first = first.expect("the first cell");
+    let first = point(first.left() + px(12.), first.center().y);
     let right = pointer::click(first, MouseButton::Right, Modifiers::default(), 1);
     bench.pointer_batch(right.into());
     assert_eq!(bench.cell(), Some((1, 0)));
+    let (word, caret) = (bench.of("First"), bench.selection().start);
+    assert!(word < caret && caret < word + "First".len());
     bench.expect_unclipped("Delete row");
     bench.update(|_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string("Gold".into())));
     bench.click("Paste");
-    let pasted = bench.words().replacen("Gold", "", 1);
-    assert_eq!((bench.cell(), &*pasted), (Some((1, 0)), words));
+    let (before, after) = words.split_at(caret);
+    bench.expect_words(&format!("{before}Gold{after}"));
+    assert_eq!(bench.cell(), Some((1, 0)));
     bench.press("ctrl-z");
+    bench.expect_words(words);
     // The menu of a cell: each act is one step.
     for (action, gone, stays) in [
         ("Delete row", "First", "Second"),
