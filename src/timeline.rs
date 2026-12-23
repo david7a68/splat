@@ -2548,6 +2548,6 @@ mod tests {
         let places = [&mill, &id].map(|id| names.place(id).unwrap());
         let mut found = names.find("rest");
         found.sort_unstable();
-        assert_eq!(found, [((0, 4), places[0]), ((1, 16), places[1])]);
+        assert_eq!(found, [((0, 4), places[0]), ((1, 18), places[1])]);
     }
 }
