@@ -1157,13 +1157,13 @@ fn tracker_panel_layout() {
             shell.press("ctrl-t");
             shell.capture_step("trackers__teams");
             let take = shell.expect_bounds("Take seal: Old Guard", "the team action");
-            let value = shell.expect_bounds("Set value: Seals · Old Guard", "the team value");
+            let team_value = shell.expect_bounds("Set value: Seals · Old Guard", "the team value");
             let next = shell.expect_bounds("Take seal: Keyring", "the next team");
             let lose = shell.expect_bounds("Lose seal: Old Guard", "the other action");
             let (_, name) = shell
                 .unique_text(|text, b| text == "Old Guard" && b.top() < next.top())
                 .expect("team name");
-            assert_eq!(take.center().y, value.center().y);
+            assert_eq!(take.center().y, team_value.center().y);
             assert_eq!(take.center().y, lose.center().y);
             assert!(
                 name.center().y >= take.top() && name.center().y <= take.bottom(),
@@ -1179,6 +1179,27 @@ fn tracker_panel_layout() {
             let (before, rest) = note.split_once("> trackers:\n").unwrap();
             let (_, after) = rest.split_once("> ```\n").unwrap();
             let change = |members: &str| format!("{before}{members}> ```\n{after}");
+            let team = change(
+                "> trackers:\n>   seals: {name: Seals, per: [Party], start: 9, min: 0, goal: 100, quick: [{label: Take seal, add: 1}, {label: Lose seal, add: -1}]}\n",
+            );
+            shell.outside_change_of("Tournament.md", team.as_bytes(), |root| {
+                root.app
+                    .trackers
+                    .rules
+                    .def("seals")
+                    .is_some_and(|def| def.goal == Some(100))
+            });
+            shell.press("ctrl-t");
+            let buttons = |shell: &mut Shell| {
+                ["Take seal: Party", "Lose seal: Party"].map(|name| shell.expect_unclipped(name))
+            };
+            let before = buttons(shell);
+            shell.click("Take seal: Party");
+            assert_eq!(value(shell, "seals", Some("Party")), 10);
+            assert_eq!(buttons(shell), before);
+            shell.click("Set value: Seals · Party");
+            assert_eq!(buttons(shell), before);
+            shell.press("escape ctrl-t");
             let empty = change("> trackers: {}\n");
             shell.outside_change_of("Tournament.md", empty.as_bytes(), |root| {
                 !root.app.trackers.rules.empty_notes.is_empty()

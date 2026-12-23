@@ -213,7 +213,7 @@ pub(crate) fn form(
     let list = || kit::v_flex().gap(XS);
     let mut choices = list().child(kit::group_heading("Actions", 0, false));
     let mut keys = list().child(kit::group_heading("Key order", 0, false));
-    for (action, words, label) in &boxes {
+    for (action, _, label) in &boxes {
         let at = chosen.iter().position(|chosen| chosen == action);
         let toggled = action.clone();
         let toggle = change(cx, move |chosen| {
@@ -229,7 +229,6 @@ pub(crate) fn form(
         };
         let id = ElementId::Name(format!("screen-settings-{}", id_part(action)).into());
         let choice = kit::Checkbox::new(id, label.clone(), at.is_some())
-            .name(words.clone())
             .blocked(waits)
             .on_click(toggle);
         choices = choices.child(choice);

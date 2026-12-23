@@ -800,16 +800,31 @@ fn journey_form_layout() {
         shell.capture_layout("journey-form");
         shell.expect_unclipped("Enter a roll for Day 1");
         let all = shell.expect_unclipped("Roll all 3");
-        let width = shell.expect_bounds("Title", "the form").size.width;
+        let title = shell.expect_bounds("Title", "the form");
+        let view = shell.read(|root| root.pages.timeline.form.bounds());
+        let beside = shell
+            .bounds(NOTES)
+            .is_some_and(|notes| notes.left() > title.right());
+        let fits = shell
+            .bounds("Enter a roll for Day 3")
+            .is_some_and(|last| last.bottom() < view.bottom());
         (
             all.size.width,
-            width,
+            title.size.width,
             shell.read(|root| root.pages.timeline.form.max_offset().y),
+            view.size.height,
+            beside && fits,
         )
     });
     assert!(sizes.compact.0 < sizes.compact.1, "Roll all fits its words");
     assert!(sizes.compact.1 < sizes.desktop.1);
     assert!(sizes.minimum.2 > sizes.narrow.2 && sizes.compact.2 > sizes.desktop.2);
+    assert!(sizes.narrow.1 < sizes.desktop.1, "{sizes:?}");
+    assert!(sizes.desktop.3 < sizes.tall.3);
+    assert!(
+        sizes.full_4k.4,
+        "Notes beside the form and all checks in view"
+    );
 }
 
 /// The checks of a journey work in the plan and in the Timeline.

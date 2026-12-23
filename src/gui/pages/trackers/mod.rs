@@ -999,8 +999,24 @@ impl View<'_> {
             tracker: key.to_owned(),
             line: line.map(str::to_owned),
         };
+        let number = self.trackers.state.value(&self.trackers.rules, key, line);
+        let goal = def.goal.map(|goal| format!("/ {goal}"));
         let width = if line.is_some() {
-            measure::width(window, Type::Body, "-00000").ceil() + M
+            // A second press must still hit the same action when the value gains a digit.
+            let digits = match def.goal {
+                Some(goal) if number.unsigned_abs() <= goal.unsigned_abs() => {
+                    goal.to_string().len().max(number.to_string().len())
+                }
+                _ => number.to_string().len() + 1,
+            }
+            .max(3);
+            let suffix = goal.as_ref().map_or(px(0.), |goal| {
+                XS + kit::measure::width(window, Type::Small, goal)
+            });
+            kit::measure::digit_width(window, Type::Numeral) * digits as f32
+                + suffix
+                + kit::measure::icon_width(window, Type::Body, icons::EDIT)
+                + XS * 3.
         } else {
             measure::amount_width(window)
         };
@@ -1015,11 +1031,9 @@ impl View<'_> {
             return number_slot(window, field, width, self.focus_field).into_any_element();
         }
         let c = colors();
-        let number = self.trackers.state.value(&self.trackers.rules, key, line);
-        let description = def
-            .goal
-            .map_or_else(|| number.to_string(), |goal| format!("{number} / {goal}"));
-        let goal = def.goal.map(|goal| format!("/ {goal}"));
+        let description = goal
+            .as_ref()
+            .map_or_else(|| number.to_string(), |goal| format!("{number} {goal}"));
         let button = kit::h_flex()
             .id(id.clone())
             .flex_none()
