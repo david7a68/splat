@@ -50,7 +50,7 @@ fn worst(faults: impl IntoIterator<Item = Fault>) -> Option<Fault> {
     })
 }
 
-const REPAIR: &str = "Repair this encounter in Library → Campaign only.";
+const REPAIR: &str = "Repair this encounter in Library → Made for this campaign.";
 pub const PARTY_SOURCE: &str = "Party members come from the sheets Splat saved last.";
 pub(super) const NOT_FOUND: &str = "Not found. Its package entry was deleted.";
 const LINKED_CAUSE: &str = "it is a character, so it joins from the roster";
@@ -230,7 +230,7 @@ impl Encounter {
             let reference = match (&row.creature, &row.party_slot) {
                 (Some(reference), None) => reference,
                 (None, Some(_)) => {
-                    return Err("This encounter fills some rows from the campaign’s party. Edit those rows in Library → Campaign only. This editor adds party members from the sheets Splat saved last.".to_owned().into());
+                    return Err("This encounter fills some rows from the campaign’s party. Edit those rows in Library → Made for this campaign. This editor adds party members from the sheets Splat saved last.".to_owned().into());
                 }
                 _ => return Err(at(" needs one creature or one party member.".into())),
             };

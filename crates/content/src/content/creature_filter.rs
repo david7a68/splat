@@ -51,7 +51,7 @@ macro_rules! facets {
         }
 
         impl Facet {
-            pub const ALL: [Facet; 17] = [$( $(Self::$facet),+ ),+];
+            pub const ALL: [Facet; 24] = [$( $(Self::$facet),+ ),+];
 
             pub const fn filtered(self) -> Filtered {
                 match self { $( $(Self::$facet)|+ => Filtered::$kind ),+ }
@@ -74,11 +74,11 @@ macro_rules! facets {
 
 facets! {
     Creature {
-        Habitat => ("Habitat", &["habitat", "environment", "env", "terrain"], None),
+        Challenge => ("Challenge", &["cr", "challenge"], None),
         Type => ("Type", &["type"], None),
         Size => ("Size", &["size"], None),
+        Habitat => ("Habitat", &["habitat", "environment", "env", "terrain"], None),
         Alignment => ("Alignment", &["alignment", "align"], None),
-        Challenge => ("Challenge", &["cr", "challenge"], None),
         Movement => ("Movement", &["speed", "movement", "move"], None),
         Senses => ("Senses", &["senses", "sense"], None),
         Languages => ("Languages", &["languages", "language", "lang"], None),
@@ -88,10 +88,17 @@ facets! {
     }
     Spell {
         SpellLevel => ("Level", &["level", "lvl"], Some(("splat_spell", "level"))),
+        School => ("School", &["school"], Some(("splat_spell", "school"))),
         SpellClass => ("Class", &["class", "classes"], Some(("splat_spell", "classes"))),
+        CastingTime => ("Casting time", &["casting"], Some(("splat_spell", "casting_time"))),
+        Concentration => ("Concentration", &["concentration"], Some(("splat_spell", "concentration"))),
+        Ritual => ("Ritual", &["ritual"], Some(("splat_spell", "ritual"))),
     }
     Item {
+        ItemKind => ("Kind", &[], Some(("splat_item", "rarity"))),
+        ItemType => ("Type", &["category"], Some(("splat_item", "category"))),
         Rarity => ("Rarity", &["rarity"], Some(("splat_item", "rarity"))),
+        Attunement => ("Attunement", &["attunement"], Some(("splat_item", "equipment"))),
     }
     World {
         WorldType => ("Type", &[], None),
@@ -106,7 +113,43 @@ impl Facet {
             .into_iter()
             .find(|facet| facet.search_names().contains(&word))
     }
+
+    /// Plain words of a search find these facts. The others need the fact's name: `ritual:yes`.
+    fn in_words(self) -> bool {
+        use Facet::*;
+        !matches!(
+            self,
+            School | CastingTime | Concentration | Ritual | ItemKind | ItemType | Attunement
+        )
+    }
+
+    /// Where a value stands among the others of its fact. Values of one rank go by their letters.
+    pub fn rank(self, value: &str) -> usize {
+        let among = |known: &[&str]| known.iter().position(|it| *it == value);
+        match self {
+            // An eighth is the smallest step.
+            Facet::Challenge => challenge_value(value).map(|cr| (cr * 8.0) as usize),
+            Facet::Size => among(&SIZES),
+            // Cantrip first, then by number.
+            Facet::SpellLevel if value == "Cantrip" => Some(0),
+            Facet::SpellLevel => value.parse().ok(),
+            Facet::CastingTime => among(&CASTING_TIMES).or_else(|| {
+                let (amount, unit) = value.split_once(' ')?;
+                let minutes = if unit.starts_with("hour") { 60 } else { 1 };
+                Some(CASTING_TIMES.len() + amount.parse::<usize>().ok()? * minutes)
+            }),
+            Facet::ItemKind => among(&[MAGIC_ITEM, EQUIPMENT]),
+            Facet::Rarity => among(&RARITIES),
+            Facet::Concentration | Facet::Ritual | Facet::Attunement => among(&["Yes", "No"]),
+            _ => Some(0),
+        }
+        .unwrap_or(usize::MAX)
+    }
 }
+
+pub const MAGIC_ITEM: &str = "Magic item";
+pub const EQUIPMENT: &str = "Equipment";
+const CASTING_TIMES: [&str; 3] = ["Action", "Bonus Action", "Reaction"];
 
 pub(super) const SIZES: [&str; 6] = ["Tiny", "Small", "Medium", "Large", "Huge", "Gargantuan"];
 pub(super) const TYPES: [&str; 14] = [
@@ -280,6 +323,7 @@ impl Facets {
     pub fn texts(&self) -> impl Iterator<Item = &str> {
         self.values
             .iter()
+            .filter(|(facet, _)| facet.in_words())
             .map(|(_, value)| value.as_str())
             .chain(self.tags.iter().map(String::as_str))
     }
@@ -383,7 +427,39 @@ fn creature_defences(creature: Option<&Value>) -> Vec<Defence> {
     found
 }
 
+/// `Action or Ritual` is an action, and `Reaction, which you take when …` a reaction.
+fn casting_times(value: &Value) -> Vec<String> {
+    let unit = value.get("unit").unwrap_or(value).as_str().unwrap_or("");
+    let amount = value.get("amount").and_then(Value::as_u64);
+    let text = amount.map_or(unit.to_owned(), |amount| format!("{amount} {unit}"));
+    let times = text.split(',').next().unwrap_or("").split(" or ");
+    let times = times.map(|time| time.split(" (").next().unwrap_or("").trim());
+    let times = times.filter(|time| !time.is_empty() && !time.eq_ignore_ascii_case("ritual"));
+    times
+        .map(
+            |time| match time.starts_with(|c: char| c.is_ascii_digit()) {
+                true => time.to_lowercase(),
+                false => title_words(&time.to_lowercase()),
+            },
+        )
+        .collect()
+}
+
 fn field_words(facet: Facet, value: Option<&Value>) -> Vec<String> {
+    let yes = |on: bool| vec![if on { "Yes" } else { "No" }.to_owned()];
+    match (facet, value) {
+        (Facet::ItemKind, Some(_)) => return vec![MAGIC_ITEM.to_owned()],
+        (Facet::ItemKind, None) => return vec![EQUIPMENT.to_owned()],
+        (Facet::CastingTime, Some(time)) => return casting_times(time),
+        (Facet::Concentration | Facet::Ritual, Some(on)) => {
+            return on.as_bool().map(yes).unwrap_or_default();
+        }
+        (Facet::Attunement, Some(equipment)) => {
+            let needs = equipment.get("attunement").and_then(Value::as_str);
+            return needs.map(|needs| yes(needs != "none")).unwrap_or_default();
+        }
+        _ => {}
+    }
     let word = |value: &Value| match value {
         Value::Number(n) if facet == Facet::SpellLevel => Some(match n.as_u64() {
             Some(0) => "Cantrip".to_owned(),
@@ -631,25 +707,7 @@ impl Counts {
             .iter()
             .map(|(&facet, values)| {
                 let mut values: Vec<_> = values.iter().map(|(v, n)| (v.clone(), *n)).collect();
-                match facet {
-                    Facet::Challenge => values.sort_by(|a, b| {
-                        challenge_value(&a.0)
-                            .partial_cmp(&challenge_value(&b.0))
-                            .unwrap_or(std::cmp::Ordering::Equal)
-                    }),
-                    Facet::Size => values.sort_by_key(|(v, _)| SIZES.iter().position(|s| s == v)),
-                    // Cantrip first, then by number.
-                    Facet::SpellLevel => {
-                        values.sort_by_key(|(v, _)| (v != "Cantrip", v.parse::<u32>().ok()));
-                    }
-                    Facet::Rarity => values.sort_by_key(|(v, _)| {
-                        RARITIES
-                            .iter()
-                            .position(|r| r == v)
-                            .unwrap_or(RARITIES.len())
-                    }),
-                    _ => {}
-                }
+                values.sort_by_key(|(value, _)| facet.rank(value));
                 (facet, values)
             })
             .collect()
@@ -992,5 +1050,22 @@ mod tests {
         assert!(Query::parse("language:\"deep speech\"").matches_facts(&facets));
         // An unknown fact name is a plain word.
         assert_eq!(Query::parse("note:x").words, "note:x");
+    }
+
+    #[test]
+    fn a_casting_time_is_the_action_that_it_takes() {
+        for (time, expected) in [
+            ("Action or Ritual", &["Action"][..]),
+            ("Bonus action", &["Bonus Action"]),
+            ("Reaction, which you take when you fall", &["Reaction"]),
+            ("1 minute or Ritual", &["1 minute"]),
+            ("{amount: 8, unit: hours}", &["8 hours"]),
+        ] {
+            let time: Value = serde_yaml_ng::from_str(time).unwrap();
+            assert_eq!(casting_times(&time), expected);
+        }
+        let mut times = ["1 hour", "Reaction", "10 minutes", "Action"];
+        times.sort_by_key(|time| Facet::CastingTime.rank(time));
+        assert_eq!(times, ["Action", "Reaction", "10 minutes", "1 hour"]);
     }
 }

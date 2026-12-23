@@ -522,7 +522,7 @@ fn list_tools(mut shell: Shell) {
     }
     shell.click(&format!("id:world-note-{}", ferry.as_u128() as u64));
     shell.click("Filter notes");
-    let filter = || Query::child("world-filter", "fact:Status", "Status");
+    let filter = || Query::child("world-filter", "fact:WorldStatus", "Status");
     shell.click(filter());
     shell.click("Filter Status: Missing");
     shell.press("escape escape");

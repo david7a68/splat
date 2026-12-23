@@ -384,7 +384,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Text (`text`) | `text(Type, Hsla, words)`, `body_text(words)`, `secondary_text(words)`, `text::one_line(Type, Hsla, words)`, `text::lines(Type, Hsla, words, n)`, `text::path_line(Type, Hsla, path)`, `text::as_written(Type, Hsla, words)`, `text::with_strong(words, ranges)`, `marked(Type, Hsla, words, terms)`, `icon(glyph, Type, Hsla)`, `rule()`, `gap(px)` | `lines` cuts the last line with `…`. `path_line` cuts a path at its start. `as_written` keeps the DM's own words out of capitals. `marked` shows the search terms |
 | Headings (`text`) | `group_heading(title, count, first)`, `text::group_label(words, count)`, `label(words, count)`, `heading(Type, title, first)`, `ruled_heading(title, first)`, `text::stat_heading(title)` | Use `group_heading` for a group, `group_label` on an existing line and `label` for compact captions and column headings in tracked capitals. `heading` takes the rank: `Section`, `Heading` for a panel or `Display` for an object’s name |
 | Measure (`measure`) | `measure::width(window, Type, words)`, `exact_width(window, Type, words)`, `icon_width(window, Type, glyph)`, `digit_width(window, Type)` | The widest line before wrapping |
-| Button (`button`) | `Button::{primary, secondary, quiet, destructive}(id, label)`, `Button::row_add(id)`, `Button::primary_when(bool, id, label)`, `Button::history(id, step, name)`, then `.icon(glyph)`, `.icon_after(glyph)`, `.name(words)`, `.hint(words)`, `.blocked(Option<reason>)`, `.selected(bool)`, `.copied(bool)`, `.key(words)`, `.key_when(words, shown)`, `.reserve_label(words)`, `.fit()`, `.compact()`, `.in_line()`, `.full_width()`, `.density(Density)`, `.focus_handle(&FocusHandle)`, `.on_click(f)` | One enabled primary per window. A dialog reserves it for its commit. Otherwise it is the first primary that the page draws. Other candidates use a secondary border. A primary's key matches the colour of its words. With `focus_handle` a button shows its focus ring whenever it has the keyboard, even when a click opened its dialog. A test finds it by its words, its `.name`, or `id:<id>` (`button::element_name`) |
+| Button (`button`) | `Button::{primary, secondary, quiet, destructive}(id, label)`, `Button::row_add(id)`, `Button::primary_when(bool, id, label)`, `Button::history(id, step, name)`, then `.icon(glyph)`, `.icon_after(glyph)`, `.name(words)`, `.hint(words)`, `.blocked(Option<reason>)`, `.selected(bool)`, `.copied(bool)`, `.key(words)`, `.key_when(words, shown)`, `.reserve_label(words)`, `.fit()`, `.compact()`, `.small()`, `.in_line()`, `.full_width()`, `.density(Density)`, `.focus_handle(&FocusHandle)`, `.on_click(f)` | One enabled primary per window. A dialog reserves it for its commit. Otherwise it is the first primary that the page draws. Other candidates use a secondary border. A primary's key matches the colour of its words. With `focus_handle` a button shows its focus ring whenever it has the keyboard, even when a click opened its dialog. A test finds it by its words, its `.name`, or `id:<id>` (`button::element_name`) |
 | Action rows (`button`) | `button::line(buttons)`, `flush_line(buttons)`, `inline_line(buttons)`, `toolbar(first)`, `inset_toolbar(first)`, `form_actions(cancel, commit)`, `inline_form_actions(cancel, commit)`, `form_with_hint(cancel, hint, commit)`, `create_actions(cancel, create, path)` | The row aligns each target and makes room for its neighbours. Give it the controls themselves. `create_actions` shows the new file's path or the reason that blocks Create. See [Buttons and actions](#buttons-and-actions) |
 | Icon button | `IconButton::new(id, glyph, name)`, `IconButton::overflow(id, name)`, `IconButton::more(id, subject)`, then the methods of `Button` | `×`, a view toggle, `⋯`; never an action that needs words. A blocked icon shows its reason on hover and keyboard focus, as a text button does. Use `more` for a row’s `⋯` and `overflow` for a named group. Reserve `IconButton::SIZE` |
 | Clipboard (`copied`) | `Copied::write(owner, text, window, cx)`, `Copied::file(owner, path, window, cx)` | Keep the receipt with the object. Show confirmation while `owner()` matches. Keep the file receipt alive after confirmation so other apps can paste the file. Report a failed copy |
@@ -407,7 +407,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Picker (`picker`) | `Picker::new(id, name, source, cx).chosen(words, Option<key>).title().search_name(..).initial_search(words).clear(words).create(verb).create_alternate(label, action).density(..).width(px).blocked(..).on_pick(\|root, Pick<key>, window, cx\| Answer)`; `on_search_pick` also gives the typed words; the source is a `PickerSource<V>` or a `picker::Indexed`; `picker::open(id, window, cx)` opens it from a menu item | Choose one object from a list that can grow with the campaign. See [Pickers](#pickers) |
 | Choices beside a field (`picker`) | `Hosted::new(id, name, (source, view), create, on_pick, cx)`, then `.stacked()`, `.compact()`, `.wrap_arrows(cx)`, `.create_alternate(..)`, `.set_words(words, cx)`, `.field(name, focus, cx)`, `.list(cx)` | The list of a picker without its frame |
 | World type and place (`world_type`) | `world_type::menu_for(id, Action::{Field, Choose, Create}, window, cx, pick)`, `world_type::place(id, Place, index, source, cx, pick)` | The same descriptions in World, Lookup and canvas. `Another type` searches the campaign types and takes a new one. Creation shows the folder and any campaign template. Keep an unavailable parent visible by name until the DM clears or replaces it |
-| Entry filter (`creature_filter`) | `FilterBar::new(id, &Filter, \|\| choices, window, cx).entries("spells").facts(..).beside(element).below(element).search_actions(element, count).on_change(\|&Filter, window, cx\|)`, `FilterBar::menu_id(&id)` | The Filter menu (a submenu for each fact, the challenge's Lowest and Highest rows), a chip for each chosen value, and Clear filters. `choices` runs only while the menu is open and gives an `Arc` the caller keeps. `search_actions` puts a page's search choices in the same menu, and the button counts them with the chosen facts. The caller keeps the filter |
+| Entry filter (`creature_filter`) | `FilterBar::new(id, &Filter, \|\| choices, window, cx).entries("spells").facts(..).beside(element).below(element).search_actions(element, count).counts_help(words).on_change(\|&Filter, window, cx\|)`, `FilterBar::menu_id(&id)` | The Filter menu (a submenu for each fact, one row of challenge ratings), a chip for each chosen value, and Clear filters. `choices` runs only while the menu is open and gives an `Arc` the caller keeps. `search_actions` puts a page's search choices in the same menu, and the button counts them with the chosen facts. The caller keeps the filter |
 | Section (`section`) | `Section::new(id, title, open).blocked(..).warning().focus(bool).on_toggle(\|&bool, window, cx\|).children_when_open(\|window, cx\| ..).child(..)` | A `Strong` title after a caret. With `on_toggle` the caller keeps whether it is open; without it the section keeps that under its id, starting at `open`. `children_when_open` makes a costly body only while it is open. See [Sections](#sections) |
 | Quiet section (`section`) | `QuietSection::new(id, title)`, a `Section` | A caret and muted `Small` words, closed at first, that open what most readers skip (Technical details), at a page's end |
 | Fold heading (`fold`) | `FoldHeading::new(id, name, open).small().blocked(..).on_toggle(\|&bool, window, cx\|).child(..)` | The heading of a part that a page folds itself. Every fold heading has one height. Left closes it and Right opens it |
@@ -522,6 +522,9 @@ A window's state never goes in a GPUI global: the design lint finds one (`window
   and closes by itself. The sections scroll when they are taller than 60% of the window.
 - Each section tells a screen reader whether it is open, and Tab reaches each section and then its
   choices. A label that needs more room is cut and shows its whole words on hover and keyboard focus.
+- The challenge has one button for each rating. One press chooses that rating, a second one the range between
+  the two, and a third one starts again. It is open when the menu has the facts of creatures alone.
+- A page whose counts are not for its current matches says so under the open values (`counts_help`).
 - A click inside keeps the menu open. A click outside it closes it. Escape closes the last opened
   row first, one per press, and the menu when none is open. The rows open again as the DM left them.
 
@@ -782,9 +785,9 @@ save row in place through the first write so that it stays in reach on long form
   The view is the one value the page makes the list from (its filters and search words). A visit to
   another page or campaign, a sync, a note added above and a rebuilt list show that row at the top
   again while it is still there. A list at its very top stays there, so rows that came above show. A new
-  view starts at its top. The Library's Back keeps the place with the entry. A page gives the part its
-  rows' ids one at a time and keeps no scroll of its own. `splice` moves the place with a fold.
-  The window keeps 256 places. The least recently used leaves first.
+  view starts at its top. The Library's Back keeps the place with the entry. Rows that get another height keep
+  the same row at the top. A page gives the part its rows' ids one at a time and keeps no scroll of its own.
+  `splice` moves the place with a fold. The window keeps 256 places. The least recently used leaves first.
 
 ### Key lists
 
@@ -1097,8 +1100,8 @@ While a text search runs, Library and Lookup say `Searching…` and keep the nam
 the text results before showing a count or offering to widen an empty search.
 
 **The Library's columns.** The sections column shows when the page has 900 px. On a narrower page the section
-and scope pickers replace it. The list widens for longer names and paths up to 560 px, and gives its reader
-the reading measure first. The DM can move each splitter, and a saved width waits until it fits again.
+and scope pickers replace it. The list widens for more facts up to 880 px (`LIST_MEASURE`), and gives its
+reader the reading measure first. The DM can move each splitter, and a saved width waits until it fits again.
 
 ### The save row
 
@@ -1390,14 +1393,15 @@ of the scope beside the title when it is not zero and the page is at least `READ
 the page is for, which actions need a campaign, and give one quiet action: `Add campaign`, or `Open a
 campaign`, which opens the rail's switcher.
 
-**Scope and sections.** Library opens on `Available here`, what this campaign can use. `All sources`, one
-package or `Campaign only` changes the list, never the active campaign. Another scope starts at `All kinds`.
-Keep the search and the open entry. In the interface say package, never module. At 900 px and more the
-sections have a column, with the scope menu above them. In a narrower page the scope and section menus stand
-above Search with equal space, and stack when one would get less than 136 px. Hide the entry list when it
-would crowd the source editor. Counts are for the whole scope, also during a search. Hide an empty section
-and an empty heading. A group with one row has its count in the heading only. The total of `All kinds` is
-only in its accessible name.
+**Scope and sections.** Library opens on `This campaign can use`. `Made for this campaign`, `Everything on
+this computer` or one package changes the list, never the active campaign. The menu gives each choice its
+count, and the closed menu has the same words. Another scope starts at `All kinds`. Keep the search and the
+open entry. In the interface say package, never module. At 900 px and more the sections have a column, with
+the scope menu above them. In a narrower page the scope and section menus stand above Search, and stack when
+the scope would get less than its width in the sections column. Hide the entry list when it would crowd the
+source editor. Counts are for the whole scope, also during a search. Hide an empty section and an empty
+heading. A group with one row has its count in the heading only. The total of `All kinds` is only in its
+accessible name.
 
 `About <package>` is the first row of a package's sections. It opens the manifest, which is no entry and is
 never counted as one. Its mark is the error icon for a manifest that cannot be read, and the warning icon
@@ -1424,17 +1428,27 @@ the filters. The sources change only when they hide the matches.
 A scope with no entry gives one primary `New entry…`. Enter in Search opens the row, and Ctrl+F then opens
 Find in that entry.
 
-**Rows.** A row has the name, then the kind and facts, the source unless the scope says it, and the folder
-that tells two files apart. When a filter fact matched, show it (`Class: Wizard`). When only the text
+**Rows.** A row has what a DM chooses by. A list of creatures, spells or items has a column for each fact from
+480 px, on one line. In a narrower list, in a search and in All kinds the facts are the second line: `CR 3 ·
+AC 15 · HP 52 · Monstrosity · Large`. `Fact::of` has the facts of each kind in their order, and a wider list
+shows more of them. A missing value is `—`, and of a yes or no only the `Yes` shows. The source follows unless
+the scope says it (in a table only when two entries have one name), and then the folder that tells two files
+apart. The facts are cut first. When a filter fact matched, show it (`Class: Wizard`). When only the text
 matched, the second line is the kind and a short excerpt. A fault, or a folder that tells two entries apart,
-takes precedence over the excerpt. The folder comes last and is never cut. Hover gives the name, the
-details, the path and the excerpt. A built-in entry says `SRD` when a package or campaign entry has its
-name.
+takes precedence over the excerpt. The folder comes last and is never cut. Hover gives the name, the details,
+the path and the excerpt. A built-in entry says `SRD` when a package or campaign entry has its name.
+
+The names of the facts stand above the rows and sort them: one press sorts, one more turns the order around,
+and the arrow shows it. Entries without the fact come last in both orders, and equal ones go by name. Each
+kind keeps its order until Splat closes. A new order shows the start of the list. An entry that the DM opened
+stays open, and one that the list opened gives way to the new first entry. A search has its own order, the
+best match first, and no headings.
 
 A link, `Open in Library` or `Edit the copy` selects the entry's section, clears Search and widens the scope
-when the scope hides the entry (`Scope is now All sources, to show <name>.`). An entry that the filters hide
-is named above the matches (`“<name>” is outside these results.`) and is not in their count. Back and
-Forward put back the file, the scope, the section, the filters, the search and the place in the list.
+when the scope hides the entry (`The list now has everything on this computer, to show <name>.`). An entry
+that the filters hide is named above the matches (`“<name>” is outside these results.`) and is not in their
+count. Back and Forward put back the file, the scope, the section, the filters, the search, the order and the
+place in the list.
 
 **Files to fix.** The header's `<N> files need fixing` opens a menu with a link to each problem, five on a
 page with `Page <N>`, no wider than `READER_MEASURE`. A file counts once, however many faults it has, and a

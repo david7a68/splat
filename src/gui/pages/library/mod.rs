@@ -118,6 +118,8 @@ pub(crate) fn link_index(root: &SplatRoot) -> Option<Arc<ContentIndex>> {
 }
 
 const SECTIONS_WIDTH: f32 = 900.;
+/// `This campaign can use` fits on one line of the scope menu.
+const SCOPE_WIDTH: Pixels = px(166.0);
 const READER_MIN: f32 = crate::gui::WINDOW_MIN_SIZE.0
     - crate::design::RAIL_WIDTH
     - crate::design::PANEL_MIN_WIDTH
@@ -314,7 +316,7 @@ fn body(
     let compact = width < SECTIONS_WIDTH || library.disk.is_some();
     let editing = library.dirty() || library.source;
     let lane = theme::SCROLL_BAR_WIDTH + kit::ListDetail::LIST_GUTTER;
-    let sections_width = f32::from(px(166.0) + lane);
+    let sections_width = f32::from(SCOPE_WIDTH + lane);
     let rest = width - if compact { 0. } else { sections_width };
     let gutter = f32::from(kit::ListDetail::DETAIL_GUTTER);
     if library.disk.is_some() || (rest - gutter < 680. && editing) {
@@ -337,7 +339,8 @@ fn body(
         None => 260.,
     }
     .min(rest - list_min);
-    let list_limit = (rest - gutter - f32::from(reader::measure())).clamp(420., 560.);
+    let list_limit = rest - gutter - f32::from(reader::measure());
+    let list_limit = list_limit.clamp(420., crate::design::LIST_MEASURE);
     let list_width = (rest * 0.38)
         .clamp(list_min, list_limit)
         .min(rest - reader_min);
@@ -346,15 +349,18 @@ fn body(
         true => 0.,
         false => widest.clamp(sections_width, f32::from(px(280.) + lane)),
     };
-    let list_max = (width - sections_max - reader_min).clamp(list_min, 560.);
-    let entries = list::entries_column(root, index, compact, window, cx);
+    let list_max = (width - sections_max - reader_min).clamp(list_min, crate::design::LIST_MEASURE);
     let size = px(list_min)..px(list_max);
     let size = kit::EdgeColumn::list(kit::edge::ENTRIES, px(list_width), size);
     let columns = if compact {
+        let list = size.width(px(width), cx);
+        let entries = list::entries_column(root, index, compact, list, window, cx);
         kit::ListDetail::new("library-columns-list", size, entries)
     } else {
         let range = px(150.0) + lane..px(sections_max);
         let first = kit::EdgeColumn::list(kit::edge::CATEGORIES, px(sections_width), range);
+        let list = size.width(px(width) - first.width(px(width - list_min), cx), cx);
+        let entries = list::entries_column(root, index, compact, list, window, cx);
         let sections = list::sections_column(root, window, cx);
         kit::ListDetail::new("library-columns-3", first, sections).list(size, entries)
     };

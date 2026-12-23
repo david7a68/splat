@@ -166,12 +166,12 @@ impl Loaded {
         if self.doubled.contains(&at) {
             marks.push(SAME_ENTRY.to_owned());
         }
-        // The subtitle says which values were not read.
-        let unsaid = |entry: &Entry| entry.flags.is_empty() && !note.is_manifest();
-        if marks.is_empty() && !problems.is_empty() && note.entry.as_ref().is_some_and(unsaid) {
+        let entry = note.entry.as_ref();
+        marks.extend(entry.and_then(presentation::values_not_read));
+        if marks.is_empty() && !problems.is_empty() && entry.is_some() && !note.is_manifest() {
             marks.push("Needs fixing".to_owned());
         }
-        (!marks.is_empty()).then(|| format!("{} {}", icons::WARN, marks.join(" · ")))
+        (!marks.is_empty()).then(|| marks.join(" · "))
     }
 
     /// The files to fix. It is made again only after a change of a note or of what links lead to.

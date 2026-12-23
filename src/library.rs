@@ -540,7 +540,10 @@ impl Library {
         };
         let note = &loaded.notes[at];
         if !note.is_manifest() && !loaded.in_scope(at, self.view.scope) {
-            let words = format!("Scope is now All sources, to show {}.", note.name());
+            let words = format!(
+                "The list now has everything on this computer, to show {}.",
+                note.name()
+            );
             self.view.scope = Scope::All;
             self.acts.say("scope", words);
         }

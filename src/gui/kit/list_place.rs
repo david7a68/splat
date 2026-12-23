@@ -1,11 +1,15 @@
 use crate::design::list_place::Places;
 pub use crate::design::list_place::{ListPlace, PlaceKey, RowKey};
-use gpui::{ListOffset, ListState, ScrollStrategy, UniformListScrollHandle, px};
+use gpui::{ListOffset, ListState, Pixels, ScrollStrategy, UniformListScrollHandle, px};
 use std::collections::HashMap;
 
 pub trait Scroller {
     fn top(&self, laid: Option<usize>) -> Option<(usize, f32)>;
     fn show(&self, index: usize, within: f32, laid: Option<usize>);
+    /// The rows get another height now, so the place needs another offset.
+    fn resized(&self, _laid: Option<usize>) -> bool {
+        false
+    }
 }
 
 fn uniform_row_height(handle: &UniformListScrollHandle, laid: Option<usize>) -> Option<f32> {
@@ -33,6 +37,25 @@ impl Scroller for UniformListScrollHandle {
             }
             None => self.scroll_to_item_strict(index, ScrollStrategy::Top),
         }
+    }
+}
+
+/// A uniform list whose rows can have another height than at its last draw.
+pub struct Rows<'a>(pub &'a UniformListScrollHandle, pub Pixels);
+
+impl Scroller for Rows<'_> {
+    fn top(&self, laid: Option<usize>) -> Option<(usize, f32)> {
+        self.0.top(laid)
+    }
+
+    fn show(&self, index: usize, within: f32, _laid: Option<usize>) {
+        let base = self.0.0.borrow().base_handle.clone();
+        let top = self.1 * index as f32 + px(within).min(self.1);
+        base.set_offset(gpui::point(base.offset().x, -top));
+    }
+
+    fn resized(&self, laid: Option<usize>) -> bool {
+        uniform_row_height(self.0, laid).is_some_and(|height| (px(height) - self.1).abs() > px(0.5))
     }
 }
 
@@ -68,7 +91,9 @@ impl ListPlaces {
     ) {
         // The count this list was drawn with last: a uniform list's row height comes from it.
         let laid = self.laid.insert(key.list(), count);
-        if let Some((index, within)) = self.places.keep(key, || scroll.top(laid), count, row) {
+        let shown = self.places.keep(key, || scroll.top(laid), count, row);
+        let shown = shown.or_else(|| scroll.top(laid).filter(|_| scroll.resized(laid)));
+        if let Some((index, within)) = shown {
             scroll.show(index, within, laid);
         }
     }

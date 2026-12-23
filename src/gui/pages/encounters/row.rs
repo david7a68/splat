@@ -391,7 +391,7 @@ fn form(
     let values = match &now.values {
         Ok(values) => values,
         Err(error) => {
-            let repair = "Repair it in Library → Campaign only.";
+            let repair = "Repair it in Library → Made for this campaign.";
             return column.child(wrong(format!("{error} {repair}")));
         }
     };
