@@ -3193,16 +3193,11 @@ fn package_delete_entry() {
     library(&mut shell);
     search(&mut shell, "Ash Exposure");
     open_row(&mut shell, "Ash Exposure · ");
+    let names = shell.texts().into_iter();
+    let mut names = names.filter(|(text, _)| text == "Cinder Wolf");
     assert!(
-        shell
-            .texts()
-            .iter()
-            .any(|(text, _)| *text == format!("{} Cinder Wolf", crate::design::icons::WARN)),
-        "the reader lays out the missing-link mark and the deleted creature's words in view: {:?}",
-        shell
-            .visible_words()
-            .filter(|text| text.contains("Wolf"))
-            .collect::<Vec<_>>()
+        names.any(|(_, at)| shell.has_missing_mark(at)),
+        "the reader puts dots under the words of the link to the deleted creature"
     );
     shell.capture("package-delete-entry__04-deleted-package-entry-reader-link__1200x800");
     let append = |shell: &mut Shell, words: &'static str| {

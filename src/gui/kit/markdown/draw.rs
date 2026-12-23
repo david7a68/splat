@@ -19,8 +19,8 @@ use crate::markdown_view::LinkTarget;
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, ContentMask, Div, ElementId, Entity, FocusHandle,
     FontStyle, FontWeight, Hsla, IntoElement, ObjectFit, PaintQuad, ParentElement, Pixels, Point,
-    SharedString, StrikethroughStyle, Styled, StyledImage, StyledText, TextRun, UnderlineStyle,
-    Window, div, fill, img, point, prelude::*, px, size,
+    SharedString, StrikethroughStyle, Styled, StyledImage, StyledText, TextLayout, TextRun,
+    UnderlineStyle, Window, div, fill, img, point, prelude::*, px, size,
 };
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -105,6 +105,17 @@ pub(in crate::gui::kit) fn missing_mark(words: Bounds<Pixels>, window: &mut Wind
         let bounds = Bounds::new(point(x, y), size(dot, px(1.5)));
         window.paint_quad(fill(bounds, colors().result.warning));
         x += dot * 2.;
+    }
+}
+
+/// The same under each of these `links` in a drawn text.
+pub(super) fn missing_marks(text: &TextLayout, links: &[Range<usize>], window: &mut Window) {
+    for link in links {
+        for line in words::Line::of(text) {
+            if let Some(part) = line.part(link) {
+                missing_mark(part, window);
+            }
+        }
     }
 }
 

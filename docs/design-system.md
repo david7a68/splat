@@ -1290,7 +1290,7 @@ Timeline give the same choices:
 - `Compare changes` comes first where the comparison can close. Then `Copy my draft` copies the whole draft, and
   `Use disk version` and `Overwrite with my draft` follow. Where one of the two has no Undo, the message says
   so, and that write asks in a menu, with Cancel first.
-- After a choice in a note, the keyboard is back at the caret.
+- After a choice in a note, the keyboard is back at the caret, in the editor that had it last.
 - When the file is gone, the choices are to save the draft again or to discard it. When it moved, they name
   the new path. For an encounter, a group or a creature, a second file that claims the same identity is named
   above the choices.

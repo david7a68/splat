@@ -1115,6 +1115,15 @@ fn a_template_conflict_is_its_own() {
     shell.click("Compare changes");
     shell.expect_unclipped("Template comparison");
     shell.expect_contains("Template “Journey” changed on disk.");
+    // A narrow page can show the list alone. The comparison opens the template there.
+    shell.click_through(&["Hide comparison", "Lookup"]);
+    shell.resize(960., 640.);
+    shell.click("All templates");
+    shell.expect_no_target("Template text", "the list is alone");
+    shell.click("Compare changes");
+    shell.expect_unclipped("Template comparison");
+    shell.update_app(|app| app.lookup.close());
+    shell.resize(1200., 800.);
     shell.click("Copy my draft");
     assert!(shell.clipboard_text().unwrap().ends_with("The road forks."));
     shell.click("Use disk version");
@@ -2581,6 +2590,15 @@ fn two_editors_share_one_draft() {
             let at = shell.inspect(|cx| left.caret(cx));
             assert!(words[at..].starts_with(rest), "{key}: {:?}", &words[at..]);
         }
+    }
+    // After a choice in a conflict, the DM goes on in the editor that they wrote in.
+    for (editor, name) in [(&left, "Left note text"), (&page, "Note text")] {
+        shell.click(name);
+        shell.type_text("Elm ");
+        edit_on_disk_then_flush(&mut shell);
+        shell.click("Overwrite with my draft");
+        let focused = shell.read_root_window(|_, window, cx| editor.focused(window, cx));
+        assert!(focused, "{name} has the keyboard");
     }
 }
 
