@@ -189,12 +189,15 @@ fn sections_list(
         stops.len(),
         |root: &mut SplatRoot| &mut root.pages.library.sections,
         move |root: &mut SplatRoot, row, _, cx| {
+            cx.notify();
             match stops.get(row) {
                 Some(Some(None)) => root.app.library.open_about(),
-                Some(Some(Some(section))) => root.app.library.choose_section(*section),
-                _ => return,
+                Some(Some(Some(section))) => {
+                    root.app.library.choose_section(*section);
+                    true
+                }
+                _ => false,
             }
-            cx.notify();
         },
     )
     .start_at(open)

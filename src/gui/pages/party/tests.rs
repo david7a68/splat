@@ -1278,7 +1278,11 @@ fn starts_at(shell: &mut Shell, id: &str, way: &str) {
     expect_opened(shell, id, &format!("{way}: Enter in the picker"));
     to_list(shell);
     shell.press("ctrl-k escape");
-    shell.expect_member(id, &format!("{way}: the wide page"));
+    let (pane, part) = match id.parse::<uuid::Uuid>() {
+        Ok(id) => (format!("party-hand-scroll:{id}"), "Level"),
+        Err(_) => (format!("party-stats-{id}"), "party-score-strength"),
+    };
+    shell.expect_bounds(Query::under(pane, part), &format!("{way}: the wide page"));
     shell.press("ctrl-k");
 }
 
@@ -1293,7 +1297,8 @@ fn every_way_to_a_member_makes_it_current() {
         shell.new_member(name, "15", "22");
         shell.press("ctrl-s");
     }
-    // A form with unsaved values refuses another member, and the keyboard stays on its own.
+    // A form with unsaved values keeps the page. After a press on another member, or on its own,
+    // the keyboard is on the open member, also when an arrow took it away before.
     let hands = shell.read_app(|app| {
         app.party
             .by_hand
@@ -1310,15 +1315,20 @@ fn every_way_to_a_member_makes_it_current() {
     };
     shell.click(&format!("id:party-member-{ana}"));
     shell.replace_in("Level", "4");
-    shell.click(&format!("id:party-member-{bex}"));
-    shell.expect_member(&ana, "the unsaved level holds the form");
-    shell.press("delete");
-    let left = shell.read_app(|app| app.party.by_hand.members().len());
-    assert_eq!(
-        left, 2,
-        "Delete is for the open member, and waits for its values"
-    );
-    keyboard_on(&mut shell, &ana, "a refused press");
+    for pressed in [&bex, &ana] {
+        focus_ribbon(&mut shell);
+        shell.press("down");
+        keyboard_on(&mut shell, &bex, "an arrow before the press");
+        shell.click(&format!("id:party-member-{pressed}"));
+        shell.expect_member(&ana, "the unsaved level holds the form");
+        shell.press("delete");
+        let left = shell.read_app(|app| app.party.by_hand.members().len());
+        assert_eq!(
+            left, 2,
+            "Delete is for the open member, and waits for its values"
+        );
+        keyboard_on(&mut shell, &ana, "a press that opens no other member");
+    }
     shell.press("ctrl-s down");
     keyboard_on(&mut shell, &bex, "an arrow moves only the keyboard");
     shell.expect_member(&ana, "the mark waits for Enter");
@@ -1432,6 +1442,28 @@ fn a_member_by_hand_beside_the_linked_ones() {
     shell.capture("signed-in__10-lookup-sheet__960x640");
     shell.click("Background");
     assert_eq!(shell.read(|root| root.pages.party.page), 5);
+    // Without a roster the choice of the DM holds too: the save of a member, and an Undo.
+    shell.press("ctrl-k escape");
+    shell.new_member("Cid Hand", "12", "9");
+    shell.press("ctrl-s");
+    let reopen = |shell: Shell| {
+        let mut shell = shell.reopen("signed-in-hand");
+        shell.wait_until("the linked members from the cache", |root| {
+            !root.app.party.reader.loading() && !root.app.party.reader.sheets.is_empty()
+        });
+        shell
+    };
+    shell = reopen(shell);
+    shell.expect_bounds("Delete Cid Hand", "the saved member is open again");
+    shell.replace_in("Level", "3");
+    shell.click_through(&[
+        "Discard",
+        "id:party-member-9100001",
+        "Undo discard Cid Hand",
+    ]);
+    shell.replace_in("Level", "1");
+    shell = reopen(shell);
+    shell.expect_bounds("Delete Cid Hand", "the member of the Undo is open again");
 }
 /// Presses through the editor change the sync's values: HP, inspiration, a condition, a coin,
 /// an item's charges, and a short rest that is set up and cancelled.
@@ -1990,10 +2022,6 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
         for bloodied in ["Iselle Marrowind", "Kestrel Dunmoor", "Oren Thistlewick"] {
             shell.expect_unclipped(&format!("{bloodied} state"));
         }
-        // The temporary HP of Brannoch and Sable, beside its icon.
-        for temp in ["+5", "+3"] {
-            shell.expect_words(temp);
-        }
         let [most, others @ ..] = PLAYERS.map(|(name, has)| {
             let shown = STATS.map(|stat| shell.bounds(&format!("{name} {stat}")));
             let count = shown.iter().flatten().count();
@@ -2008,9 +2036,25 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
         }
         most.1
     };
-    let tile = |shell: &mut Shell, cols: usize| {
+    // The temporary HP of Brannoch and Sable, after the thin lines of a teal shield.
+    let shields = |shell: &mut Shell| {
+        let picture = shell.screenshot();
+        let scale = picture.width() as f32 / f32::from(shell.size().width);
+        for temp in ["+5", "+3"] {
+            let value = shell.text_bounds(|text| text == temp).expect(temp);
+            let at = |at: gpui::Pixels| (f32::from(at) * scale) as u32;
+            let mut room = at(value.left() - px(16.))..at(value.left() - px(4.));
+            let icon = room.any(|x| {
+                let ink = picture.get_pixel(x, at(value.center().y));
+                ink[1] > ink[0].saturating_add(30)
+            });
+            assert!(icon, "{temp} has no icon: {value:?}");
+        }
+    };
+    let tile = |shell: &mut Shell, cols: usize, rows: usize| {
         let grid = String::from_utf8_lossy(PARTY_TILE);
         let grid = grid.replace("\"cols\":12", &format!("\"cols\":{cols}"));
+        let grid = grid.replace("\"rows\":6", &format!("\"rows\":{rows}"));
         shell.outside_change(grid.as_bytes());
         shell.expect_unclipped("tile Party");
     };
@@ -2018,13 +2062,15 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
         crowded_fight(shell);
         shell.capture_layout("party-bar-narrow");
         let bar = shown(shell);
+        shields(shell);
         shell.click("DM screen");
         let [small, tile] = [2, 4].map(|cols| {
-            tile(shell, cols);
+            tile(shell, cols, 6);
             shell.capture_layout(&format!("party-tile-{cols}-columns"));
             for name in ["Brannoch", "Iselle", "Kestrel", "Oren", "Sable"] {
                 shell.expect_words(name);
             }
+            shields(shell);
             shown(shell)
         });
         [bar, small, tile]
@@ -2047,15 +2093,31 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
         let mut shell = Shell::sized("party-bar-narrow", Seed::Campaign, width, 1080.);
         crowded_fight(&mut shell);
         shell.click("DM screen");
-        [2, 4].map(|cols| {
-            tile(&mut shell, cols);
+        let [small, tall] = [2, 4].map(|cols| {
+            tile(&mut shell, cols, 6);
             shown(&mut shell)
-        })
+        });
+        // In a short tile the rows can scroll: the first player's values, and whether the last shows.
+        tile(&mut shell, 2, 2);
+        let short = STATS.map(|stat| shell.bounds(&format!("Brannoch Vale {stat}")));
+        let last = shell.shows_text("+3");
+        ([small, tall], (short.iter().flatten().count(), last))
     });
     for at in [0, 1] {
-        let counts = widths.map(|counts| counts[at]);
+        let counts = widths.map(|(counts, _)| counts[at]);
         assert!(counts.is_sorted(), "a wider tile lost values: {counts:?}");
     }
+    let short = widths.map(|(_, short)| short);
+    let kept = |wide: &[(usize, bool)]| {
+        let [(before, _), (after, every)] = wide else {
+            unreachable!()
+        };
+        (*before).min(1) <= *after && (before <= after || *every)
+    };
+    assert!(
+        short.windows(2).all(kept) && short[3].0 > 0 && short[7].1,
+        "a wider short tile keeps passive Perception, and gives up others only for a player: {short:?}"
+    );
     let sizes = [sizes.minimum, sizes.compact, sizes.desktop, sizes.full_4k];
     let four = sizes.map(|counts| counts[2]);
     assert_eq!(
@@ -2070,6 +2132,8 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
             "a wider window shows more values: {counts:?}"
         );
     }
+    let ac = [1, 2].map(|size| sizes[size][1] >= 2);
+    assert_eq!(ac, [true; 2], "AC shows from the default window: {sizes:?}");
 }
 
 /// When the window is too narrow for every player, `N more` holds the rest.

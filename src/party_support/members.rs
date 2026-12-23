@@ -523,6 +523,8 @@ pub struct ByHand {
     pub form: Option<Draft>,
     /// The member whose form a new character replaced. Cancel opens it again.
     back: Option<Uuid>,
+    /// The member that a Save or an Undo opened, until the party writes the choice.
+    pub(crate) chosen: Option<Uuid>,
     pub acts: Acts<ByHand>,
     portraits_for: Option<(Option<u64>, Revision)>,
 }
@@ -697,6 +699,7 @@ impl ByHand {
                         return Err(SAVE_OR_DISCARD.into());
                     }
                     hand.form = Some(draft.clone());
+                    hand.chosen = draft.id();
                     Ok(())
                 });
         }
@@ -728,10 +731,13 @@ impl ByHand {
         }
     }
 
-    pub fn leave(&mut self) {
-        if self.may_leave() {
+    /// False when the form keeps unsaved values.
+    pub fn leave(&mut self) -> bool {
+        let leave = self.may_leave();
+        if leave {
             self.form = None;
         }
+        leave
     }
 
     pub fn cancel(&mut self) {
@@ -818,6 +824,7 @@ impl ByHand {
             Ok((entry, _)) => {
                 self.reload();
                 self.open(entry.id);
+                self.chosen = Some(entry.id);
                 if let Some(draft) = &mut self.form {
                     draft.written = true;
                 }

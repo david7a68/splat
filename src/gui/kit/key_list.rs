@@ -332,23 +332,6 @@ type Act<V> = Rc<dyn Fn(&mut V, &mut Window, &mut Context<V>)>;
 type RowAct<V> = Rc<dyn Fn(&mut V, usize, &mut Window, &mut Context<V>)>;
 type Choose<V> = Rc<dyn Fn(&mut V, usize, &mut Window, &mut Context<V>) -> bool>;
 
-/// What the page did with a choice. `false`: it refused, and keeps the row that is open.
-pub trait Taken {
-    fn taken(self) -> bool;
-}
-
-impl Taken for () {
-    fn taken(self) -> bool {
-        true
-    }
-}
-
-impl Taken for bool {
-    fn taken(self) -> bool {
-        self
-    }
-}
-
 pub struct TreeNode {
     pub parent: Option<usize>,
     pub open: Option<bool>,
@@ -613,15 +596,17 @@ impl<V: 'static> Keys<V> {
         super::list::Listed::in_list(self.tree.is_some(), self.menus.is_some())
     }
 
-    pub fn new<T: Taken>(
+    /// `act` answers whether the pressed row is the one that acts go to now. False: the page
+    /// refused, and they go to the open object ([`Self::start_at`]).
+    pub fn new(
         count: usize,
         page: usize,
         owner: impl Fn(&mut V) -> &mut KeyList + 'static,
-        act: impl Fn(&mut V, usize, &mut Window, &mut Context<V>) -> T + 'static,
+        act: impl Fn(&mut V, usize, &mut Window, &mut Context<V>) -> bool + 'static,
     ) -> Self {
         Self {
             owner: Rc::new(owner),
-            act: Rc::new(move |view, row, window, cx| act(view, row, window, cx).taken()),
+            act: Rc::new(act),
             toggle: None,
             count,
             page,
@@ -753,13 +738,20 @@ impl<V: 'static> Keys<V> {
     }
 
     fn act_on(&self, view: &mut V, row: usize, window: &mut Window, cx: &mut Context<V>) {
-        let list = (self.owner)(view);
-        let before = (list.active, list.active_id.clone(), list.suggested);
         self.set_active(view, row);
         if !(self.act)(view, row, window, cx) {
-            let list = (self.owner)(view);
-            (list.active, list.active_id, list.suggested) = before;
+            let open = self.open_row(view);
+            let id = self.start.clone().filter(|_| open.is_some());
+            (self.owner)(view).replace_results(open, id, false);
         }
+    }
+
+    /// The row of the open object, while the list shows it.
+    fn open_row(&self, view: &mut V) -> Option<usize> {
+        let (rows, open) = (self.rows.as_ref()?, self.start.as_ref()?);
+        (rows.index)(view)
+            .row_of(open)
+            .filter(|&at| at < self.count)
     }
 
     fn id(&self, view: &mut V, row: usize) -> Option<SharedString> {
@@ -923,12 +915,8 @@ impl<V: 'static> Keys<V> {
             return true;
         }
         // The first step enters the list at the open object.
-        let start = match (&self.rows, &self.start) {
-            (Some(rows), Some(id)) if active.is_none() && command.is_step() => {
-                (rows.index)(view).row_of(id).filter(|&at| at < self.count)
-            }
-            _ => None,
-        };
+        let enters = active.is_none() && command.is_step();
+        let start = enters.then(|| self.open_row(view)).flatten();
         let Some(mut row) = start.or_else(|| command.step(active, count, self.page, wrap)) else {
             return false;
         };

@@ -67,7 +67,12 @@ struct Layout {
 }
 
 impl Layout {
-    fn new(rows: &[Measured], (width, height): (Pixels, Pixels), rests: Option<f32>) -> Self {
+    /// `height` leaves room for the foot, which goes when `body` shows every player without it.
+    fn new(
+        rows: &[Measured],
+        (width, height, body): (Pixels, Pixels, Pixels),
+        rests: Option<f32>,
+    ) -> Self {
         let counted = |row: &Measured| {
             if row.count > 0.0 {
                 S_F + row.count
@@ -108,17 +113,20 @@ impl Layout {
             })
         };
         let wrapped = fullest(fits).unwrap_or(LEAST);
-        // The form with more values wins. One line for each player is calmer, so the table wins an
-        // equal number, and a tile with no room for two lines.
+        // First the form that shows passive Perception wins, then the one that shows every player,
+        // the one with whole names and the one with more values. One line for each player is
+        // calmer, so the table wins an equal answer.
         let values = |step: Step| {
             rows.iter()
                 .map(|row| row.stats.len().min(step.shown))
                 .sum::<usize>()
         };
-        let wins = |step: &Step| {
-            let whole = step.names == Names::First && values(*step) >= values(wrapped);
-            whole || !lines(2.0)
+        let shows = |step: Step, lines: f32| {
+            let every = Density::Scan.row() * lines * count <= body;
+            let whole = lines > 1.0 || step.names == Names::First;
+            (values(step) > 0, every, whole, values(step))
         };
+        let wins = |step: &Step| shows(*step, 1.0) >= shows(wrapped, 2.0);
         let step = fullest(|step| table(step) + reserve <= room);
         if let Some(step) = step.filter(wins) {
             let columns = Columns::of(rows, step);
@@ -185,13 +193,14 @@ pub(super) fn view(room: &mut Room) -> View {
         kit::measure::width(window, Type::Small, label) + XS + px(buttons) <= room.width
     });
     let foot_height = label.map_or(px(0.), |_| Density::Read.control() + S);
-    let size = (room.content_width(), room.body_height - foot_height);
+    let body = room.body_height;
+    let size = (room.content_width(), body - foot_height, body);
     let rests = on_sheets && !app.encounters.has_run() && !app.rests.waiting();
     let layout = Layout::new(&measured, size, rests.then_some(buttons));
     let height = Density::Scan.row() * layout.lines;
     let all = height * glances.len() as f32;
     // Without the foot, every player can show.
-    let label = label.filter(|_| all <= size.1 || all > room.body_height);
+    let label = label.filter(|_| all <= size.1 || all > body);
     let foot = label.map(|label| foot(room, label));
     let items = |_: &Room| {
         let glances = glances.iter();

@@ -141,10 +141,12 @@ pub(super) fn keys(root: &mut SplatRoot) -> kit::Keys<SplatRoot> {
         page,
         |root: &mut SplatRoot| &mut root.pages.timeline.list,
         |root: &mut SplatRoot, row, _, cx| {
-            if let Some(id) = event_id(root, row) {
-                root.app.timeline_page.open_match(id, &root.app.timeline);
-                cx.notify();
-            }
+            let Some(id) = event_id(root, row) else {
+                return false;
+            };
+            root.app.timeline_page.open_match(id, &root.app.timeline);
+            cx.notify();
+            true
         },
     )
     .start_at(start)

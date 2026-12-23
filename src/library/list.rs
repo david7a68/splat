@@ -382,15 +382,17 @@ impl Library {
         })
     }
 
-    pub fn open_about(&mut self) {
-        if self.dirty() {
+    /// False when the draft of an entry holds the page.
+    pub fn open_about(&mut self) -> bool {
+        let (draft, open) = (self.dirty(), self.about_open());
+        if draft && !open {
             let why = "Save or discard the open draft to read the package details.";
-            return self.acts.refuse(why);
+            self.acts.refuse(why);
+            return false;
         }
-        if let Some(at) = self.about() {
-            self.press(at);
-            self.view.section = Section::All;
-        }
+        let Some(at) = self.about() else { return false };
+        self.view.section = Section::All;
+        draft || self.press(at)
     }
 
     fn hidden(&self) -> Option<(index::HiddenBy, usize)> {

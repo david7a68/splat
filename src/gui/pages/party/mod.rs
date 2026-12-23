@@ -111,8 +111,7 @@ pub(crate) fn show_selected(root: &mut SplatRoot) {
 /// The way back to the members, from everything that takes their place.
 fn show_members(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     let party = &mut root.app.party;
-    party.by_hand.leave();
-    if party.by_hand.form.is_none() {
+    if party.by_hand.leave() {
         party.reader.inventory.close();
         root.app.party_sheet_open = false;
         root.pages.party.members.reset();
