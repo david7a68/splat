@@ -226,6 +226,7 @@ The Trackers label opens or closes the panel, as Ctrl+T does, even when a notice
 
 In a reader or on a Party sheet, outside a fight, show the total with its dice beside
 the pressed number until the next press (`13 to hit · d20 7 + 6`). An action tile on a sheet does the same.
+The answer belongs to its roll: when a read of the sheet puts another number there, the answer goes.
 Keep the control under the pointer or keyboard in place.
 Keep the result in the rail’s status area. Name the entry with `Roll`. Let the name wrap and
 include it in the hint. Below the name,
@@ -3611,7 +3612,7 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - The search and the rule for an action compare `plain_words`: no capitals, a line break as a space, and no
   punctuation or bracket around a word. A number, its sign and dice stay whole.
 - The run shows the same pages under the same names in its panel (`page_body`), with the row's live values and
-  its own rolls. See
+  its own rolls. The panel is narrow, so each group of **Stat block** has a tab there, and `Correct` changes HP. See
   [Header and selected participant](#header-and-selected-participant).
 
 ### Characters made by hand
@@ -3619,8 +3620,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - The form has Name, Level, Class, Armor class, Maximum HP, Initiative modifier, the three passive scores and
   **Guest**. It uses [the save row](#the-save-row) and Ctrl+S. The first wrong value shows under the row, on a
   line that is there from the start (`SaveBar::steady`), so no field moves. A value that is still missing shows
-  only after a Save (`ByHand::bar_state`). Escape leaves a new form with no words in it, as `Cancel` does. A
-  guest counts toward encounter budgets until removed.
+  only after a Save (`ByHand::bar_state`). Escape leaves a new form with no words in it, as `Cancel` does, and
+  the button that opens the form has the keyboard. A guest counts toward encounter budgets until removed.
 - A form with changes keeps its place: opening another member or New character says
   `Save or discard this character first.` Its words survive a close or crash.
 - A save changes only the values that the DM changed and keeps every other word of the note. When Splat cannot
@@ -3649,7 +3650,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - `Refresh party` reads the sheets and the open sheet's combat values. In the run, where the header has no such
   button, the panel has `Refresh sheet`.
 - A conflict shows both values with `Use D&D Beyond’s value` and `Send Splat’s value`, or
-  `Keep Splat’s value here` when the sheet cannot take it. A value that D&D Beyond sends in a wrong form has no
+  `Keep Splat’s value here` when the sheet cannot take it. An unsent count of what is left also conflicts when its
+  limit changes on D&D Beyond (`Remote::moved_limit`). A value that D&D Beyond sends in a wrong form has no
   control and is named.
 - `Short rest…`, `Long rest…` and, at 0 HP, `Restore to life…` open one dialog. It names the character and says
   that D&D Beyond cannot undo it. `Cancel` comes first. A short rest offers Hit Dice; a restore has one button

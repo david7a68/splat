@@ -437,14 +437,15 @@ fn linked_sheet_layout() {
             ] {
                 shell.expect_words(words);
             }
-            let [first, second] = [1, 2].map(|level| {
+            let [first, second, third] = [1, 2, 3].map(|level| {
                 let slots = format!("Spell slots, level {level}: ");
                 shell
                     .text_bounds(|words| words.starts_with(&slots))
                     .unwrap()
                     .top()
             });
-            assert_eq!(first == second, width >= px(1920.), "one line of slots");
+            assert_eq!(first, second, "the slots share their lines");
+            assert_eq!(second == third, width >= px(1920.), "one line of slots");
             shell.expect_no_target("Decrease Current HP", "nothing to change offline");
             shell.capture_step("party-sheet-sync__layout");
             (view.size, cards, whole)
@@ -850,7 +851,11 @@ fn sheet_entries_keep_their_owner_and_keyboard() {
         staff["name"] = "Quarterstaff".into();
         sheet.character.attacks.insert(0, staff);
     });
-    assert_eq!(shell.expect_unclipped("Quarterstaff"), dagger);
+    let staff = shell.expect_unclipped("Quarterstaff");
+    assert_eq!(
+        staff.origin, dagger.origin,
+        "the staff has the dagger's place"
+    );
     shell.expect_no_target("Roll result", "a read put another attack there");
     shell.click(&second);
     shell.expect_no_target("Roll result", "the second sheet has not rolled");
@@ -888,7 +893,7 @@ fn a_new_character_form_stands_still() {
         shell.expect_words(why);
         assert_eq!(form(shell), place, "a Save that needs a value");
         shell.capture_step("party-new-form__layout");
-        shell.click("Cancel");
+        shell.click("Discard");
         expect_form_closed(shell);
     });
 }
@@ -1788,6 +1793,7 @@ fn party_sheet_review() {
     let undo = format!("Undo discard {second}");
     shell.click("Refresh party");
     shell.click(&undo);
+    shell.click(Query::under("party-review", "Unsent sheet changes"));
     shell.expect_words("HP: 58/62 HP, 6 temporary HP");
     shell.click(&format!("Discard changes to {second}"));
     shell.expect_unclipped(&undo);
