@@ -440,7 +440,8 @@ fn line(
     })
 }
 
-pub(super) fn visible(body: &str) -> std::borrow::Cow<'_, str> {
+/// The same text with spaces in place of its comments: each line keeps its number.
+pub(crate) fn visible(body: &str) -> std::borrow::Cow<'_, str> {
     let comments = crate::note_editor::comments::comments(body);
     if comments.is_empty() {
         return body.into();

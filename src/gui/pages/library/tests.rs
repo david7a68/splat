@@ -457,12 +457,9 @@ fn library_spell_layout() {
         },
         |shell| {
             let room = shell.read(|root| root.pages.library.scroll.bounds());
-            let facts = shell
-                .visible_words()
-                .filter(|words| words == "School: Transmutation")
-                .count();
-            assert_eq!(facts, 1);
-            assert!(!shell.has_text(|s| s.contains("Transmutation Cantrip")));
+            let words = shell.visible_words();
+            let kind = words.filter(|words| words.contains("Transmutation Cantrip"));
+            assert_eq!(kind.count(), 1, "the printed line does not come again");
             let end = shell.text_bounds(|s| s.starts_with("Minor Creation."));
             (room, end)
         },
@@ -2825,6 +2822,17 @@ fn creature_filter() {
     search(&mut shell, "sword");
     assert!(shell.has_target("Remove filter Rarity: Legendary"));
     shell.press("escape");
+    // The search reads the facts that the reader shows, and no word of the file's own fields.
+    shell.click("Remove filter Rarity: Legendary");
+    for (words, shown) in [
+        ("stealth_disadvantage false", false),
+        ("14 + dex (max 2)", true),
+    ] {
+        search(&mut shell, words);
+        let (_, count) = list_heading(&mut shell);
+        assert_eq!(count > 0, shown, "{words}: {count}");
+    }
+    shell.press("escape");
     shell.click("Spells");
     assert!(shell.has_target("Remove filter Level: 3"));
     assert!(!shell.has_target("Remove filter Class: Ranger"));
@@ -4574,7 +4582,8 @@ fn package_to_table() {
         "the reader lays out the spell's words in view: {:?}",
         shell.visible_words().collect::<Vec<_>>()
     );
-    shell.expect_words("Range: 60 feet");
+    let range = ["Range", "60 feet"].map(|part| shell.expect_text(part.into()));
+    assert!(range[0].right() <= range[1].left() && range[0].center().y == range[1].center().y);
     assert!(!shell.shows_text("Spell · Level 1 Evocation"));
     shell.click("id:nav-Encounters");
     shell.replace_in("Encounter name", "Copper Coast patrol");
@@ -4665,9 +4674,16 @@ fn builtin_reader_text() {
             .collect::<Vec<_>>()
             .join("\n");
         assert_eq!(text.matches("65 (10d8 + 20)").count(), 1, "{text}");
-        for expected in ["ARMOR CLASS", "STR", "Save +5", "Vampiric Connection."] {
+        for expected in ["ARMOR CLASS", "STR", "SAVE", "Vampiric Connection."] {
             assert!(text.contains(expected), "{expected}: {text}");
         }
+        let save = shell.expect_bounds("Dexterity save +5", "each save has its number");
+        assert!(
+            words
+                .iter()
+                .any(|(words, at)| words == "+5" && save.contains(&at.center())),
+            "the number shows at {width}: {save:?}"
+        );
         let tile = shell.expect_bounds("Umbral Dagger", "the Umbral Dagger tile");
         assert!(
             words

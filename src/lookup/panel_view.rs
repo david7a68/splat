@@ -1289,7 +1289,7 @@ impl Lookup {
         let mut shown = ResultRow {
             title: String::new(),
             detail: String::new(),
-            line: found.excerpt(row).map(|(words, _)| words),
+            line: found.second_line(row),
             folder: false,
             terms: found.terms.clone(),
             selected: Some(row) == self.here.highlight,
@@ -1310,8 +1310,7 @@ impl Lookup {
                     shown.detail = format!("{} · {}", item.entry.path, shown.detail);
                 }
                 let summary = item.summary();
-                if shown.line.is_some()
-                    && !summary.is_empty()
+                if !summary.is_empty()
                     && let Some(rest) = shown.detail.strip_suffix(summary)
                 {
                     shown.detail = rest.trim_end_matches(" · ").to_owned();

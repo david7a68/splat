@@ -904,7 +904,7 @@ fn sheet_entries_keep_their_owner_and_keyboard() {
     shell.replace_in("Filter this page", "concentration");
     shell.expect_bounds("Cantrips 1", "the hidden details are searchable");
     shell.expect_unclipped("Ash Veil");
-    shell.expect_words("30\u{a0}ft ·\u{a0}Action ·\u{a0}Concentration");
+    shell.expect_words("30\u{a0}ft\u{a0}· Action\u{a0}· Concentration");
     assert!(!shell.shows_text("A cloud of ash rises."));
     shell.capture("party-disclosures__02-cantrip__1200x800");
     shell.click("Filter this page");

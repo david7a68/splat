@@ -120,6 +120,7 @@ pub(super) struct Matches {
     pub terms: Vec<String>,
     pub hits: Vec<Hit>,
     lines: std::cell::RefCell<HashMap<usize, Option<Excerpt>>>,
+    first_lines: std::cell::RefCell<HashMap<usize, String>>,
     pub new_name: bool,
 }
 
@@ -162,6 +163,7 @@ impl Snapshot {
             query,
             hits,
             lines: Default::default(),
+            first_lines: Default::default(),
             new_name,
         }
     }
@@ -177,12 +179,32 @@ impl Matches {
             Hit::Entry(at) => index.match_excerpt(at, &self.terms),
             Hit::Heading(..) => None,
             Hit::Written(at) => {
-                let words = self.source.written.notes[at].visible_words();
-                Some((matching::match_line(words.lines(), &self.terms)?, None))
+                let note = &self.source.written.notes[at];
+                let words = note.visible_words();
+                let lines = words.lines().filter(|line| !note.says(line));
+                Some((matching::match_line(lines, &self.terms)?, None))
             }
         };
         let mut lines = self.lines.borrow_mut();
         lines.entry(row).or_insert_with(read).clone()
+    }
+
+    /// The line under the title of a row: its words with a match, else its facts or its first words.
+    pub fn second_line(&self, row: usize) -> Option<String> {
+        if let Some((words, _)) = self.excerpt(row) {
+            return Some(words);
+        }
+        let hit = *self.hits.get(row)?;
+        let read = || match hit {
+            Hit::Entry(at) => super::card::result_line(&self.source.index.items[at]),
+            Hit::Heading(at, n) => {
+                super::card::line_under(&self.source.index.items[at], n).unwrap_or_default()
+            }
+            Hit::Written(at) => super::card::written_line(&self.source.written.notes[at]),
+        };
+        let mut lines = self.first_lines.borrow_mut();
+        let line = lines.entry(row).or_insert_with(read).clone();
+        Some(line).filter(|line| !line.is_empty())
     }
 }
 
