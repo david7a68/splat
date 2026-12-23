@@ -111,6 +111,11 @@ impl RenderOnce for Modes {
             };
             let keyboard = self.keyboard.clone();
             let mut item = super::MenuItem::new(words);
+            item = match mode {
+                rolls::Mode::Advantage if !inspired => item.key("Shift+click"),
+                rolls::Mode::Disadvantage => item.key("Ctrl+click"),
+                _ => item,
+            };
             if at == 0 {
                 item = item.heading_before(rolls::link_label(&ask.link).to_owned());
             }

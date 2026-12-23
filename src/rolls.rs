@@ -1310,9 +1310,8 @@ mod tests {
         assert_eq!(critical, "25 to hit; 15 damage: 8 piercing, 7 fire");
         let tile = tile_detail(&with_changes(&bite, (1, 1)));
         assert_eq!(tile, "+5 · 1d6+5 piercing, 1d6 fire");
-        assert!(
-            hint(&bite).starts_with("Roll 1d20 + 4: Grab attack and damage. Shift: advantage.")
-        );
+        let words = "Roll 1d20 + 4: Grab attack and damage. Right-click for advantage.";
+        assert_eq!(hint(&bite), words);
         // A part that takes the first one's place has the change too.
         let when = Some("if the attack roll had Advantage");
         let gore = attack(vec![

@@ -305,8 +305,7 @@ fn card_box(shown: Shown, widest: Pixels, tallest: Pixels) -> gpui::Div {
                 spell,
                 Some(above.into_any_element()),
                 false,
-            ))
-            .children(edit);
+            ));
         let content = super::scroll_column("spell-card-scroll", content).fit();
         let card = short
             .max_w(widest)
@@ -336,5 +335,4 @@ fn card_box(shown: Shown, widest: Pixels, tallest: Pixels) -> gpui::Div {
         .child(kind)
         .children(lines.map(small))
         .children((!facts.line.is_empty()).then_some(last))
-        .children(edit)
 }
