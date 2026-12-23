@@ -1464,7 +1464,7 @@ mod tests {
         reason = "a test writes its fixtures and outside changes in a temporary folder"
     )]
     use super::*;
-    use crate::combat_sync::{CombatSync, SyncState};
+    use crate::combat_sync::SyncState;
     use effect::Move;
     use notes::Fix;
     use splat_campaign::encounter_run::{NOBODY_ACTS, NOBODY_PRESENT};
@@ -2330,8 +2330,10 @@ mod tests {
         assert_ne!(old, broken);
         fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
         let mut old = Run::open(&path, campaign).unwrap();
-        for hurt in [None, Some(0)] {
-            hurt.map(|row| old.play(Command::Damage(row, 99)));
+        for hurt in [false, true] {
+            if hurt {
+                old.play(Command::Damage(0, 99));
+            }
             let turns = (old.state().listed(), old.current(), old.next_up());
             assert_eq!(turns, (vec![0, 1, 2], Some(1), Some(2)), "{hurt:?}");
         }
