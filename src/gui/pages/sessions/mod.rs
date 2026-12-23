@@ -165,7 +165,7 @@ pub(crate) fn pane_key(root: &mut SplatRoot, list: bool, window: &Window) {
 pub(super) fn new_item(root: &mut SplatRoot) {
     let sessions = &mut root.app.sessions;
     if sessions.folder_missing() {
-        return;
+        return sessions.acts.refuse(NO_FOLDER);
     }
     if sessions.gv_templates_shown() {
         if !sessions.gv_new_template_open() {

@@ -68,23 +68,6 @@ impl Form {
         self.editing.as_ref().map(|note| note.id)
     }
 
-    fn check(&self, templates: &[Template]) -> Result<u32, &'static str> {
-        let number = self.number.trim().parse();
-        let number = number.map_err(|_| "Enter the session number as a whole number.")?;
-        if Date::parse(&self.date).is_none() {
-            return Err("Enter a valid date as YYYY-MM-DD.");
-        }
-        if self.editing.is_none() && !templates.is_empty() {
-            let template = templates.iter().find(|t| t.name == self.template);
-            let template =
-                template.ok_or("The chosen template is gone from the folder. Choose another.")?;
-            if template.body.is_err() {
-                return Err("Try again or choose another template.");
-            }
-        }
-        Ok(number)
-    }
-
     fn label(&self) -> String {
         let label = self.editing.as_ref().map(Note::label);
         label.unwrap_or_else(|| "New session".to_owned())
@@ -145,7 +128,7 @@ impl Sessions {
         let Some(form) = &self.form else {
             return Ok(None);
         };
-        let number = form.check(&self.templates)?;
+        let (number, _) = self.check_form(form)?;
         let folder = self.folder.as_ref().filter(|_| form.editing.is_none());
         Ok(folder.map(|folder| {
             let path = super::super::note_path(folder, number, &form.title);
@@ -154,17 +137,41 @@ impl Sessions {
         }))
     }
 
-    /// Why the fields in the header cannot be saved.
-    pub fn details_fault(&self) -> Option<&'static str> {
-        let fault = self.form_ready().err();
-        fault.filter(|_| self.gv_editing_details())
+    /// The day that the date of the form names. A session to come takes the next `3 january`, and
+    /// one that was played the nearest.
+    pub fn form_day(&self, form: &Form) -> Option<Date> {
+        let today = Date::parse(&crate::hermetic::today())?;
+        let played = form.owner().is_some_and(|id| self.was_played(id));
+        Date::typed(&form.date, today, !played)
+    }
+
+    fn check_form(&self, form: &Form) -> Result<(u32, Date), &'static str> {
+        let number = form.number.trim().parse();
+        let number = number.map_err(|_| "Enter the session number as a whole number.")?;
+        let day = self.form_day(form);
+        let day = day.ok_or("Enter a date such as 3 January or 2027-01-03.")?;
+        if form.editing.is_none() && !self.templates.is_empty() {
+            let template = self.templates.iter().find(|t| t.name == form.template);
+            let template =
+                template.ok_or("The chosen template is gone from the folder. Choose another.")?;
+            if template.body.is_err() {
+                return Err("Try again or choose another template.");
+            }
+        }
+        Ok((number, day))
+    }
+
+    /// The line under the fields in the header: the day that Splat reads, or why they cannot be
+    /// saved.
+    pub fn details_line(&self) -> Option<Result<String, &'static str>> {
+        let form = self.form.as_ref().filter(|_| self.gv_editing_details())?;
+        Some(self.check_form(form).map(|(_, day)| day.words()))
     }
 
     pub fn gv_step_date(&mut self, forward: bool) {
-        if let Some(form) = &mut self.form
-            && let Some(date) = Date::parse(&form.date)
-        {
-            form.date = date.stepped(forward);
+        let day = self.form.as_ref().and_then(|form| self.form_day(form));
+        if let (Some(form), Some(day)) = (&mut self.form, day) {
+            form.date = day.stepped(forward);
         }
     }
 
@@ -271,10 +278,11 @@ impl Sessions {
         {
             self.templates = list_templates(folder);
         }
-        let Ok(number) = form.check(&self.templates) else {
+        let Ok((number, day)) = self.check_form(&form) else {
             self.form = Some(form);
             return;
         };
+        form.date = day.0.to_string();
         let made = match form.editing.clone() {
             Some(note) => self.save_details(note, &form, number),
             None => self.create_session(&form, number),
@@ -558,7 +566,7 @@ impl Sessions {
                 self.other_forms.is_empty()
                     && owner.is_some()
                     && form.owner() == owner
-                    && form.check(&self.templates).is_ok()
+                    && self.check_form(form).is_ok()
             }),
             _ => (self.edited_files()).any(|(of, draft)| of == item && draft.can_save()),
         }

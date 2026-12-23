@@ -50,7 +50,8 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   **Ctrl+Shift+O** to find another note by number, date, title or text.
 - To change the title or number, choose **Rename…** from the menu at the end of
   the header. To change the date, select it beside the title. Enter a date as
-  YYYY-MM-DD. Use Up or Down to change the date by one day. Select **Save
+  YYYY-MM-DD, `today`, or a day and a month such as `3 January`. Splat shows the
+  full date under the fields. Use Up or Down to change the date by one day. Select **Save
   session**, press Ctrl+S or press Enter to apply all three fields. Escape keeps
   the draft for later. **Cancel** discards the edit, with Undo.
 - Press **Ctrl+N**, or choose **New session…** from the menu at the end of the

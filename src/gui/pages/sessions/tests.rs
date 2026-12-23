@@ -1148,8 +1148,16 @@ fn a_form_creates_and_edits_a_session() {
     shell.replace_in("Number", "1");
     shell.replace_in("Date", "2026-02-29");
     shell.press("enter");
-    shell.expect_words("Enter a valid date as YYYY-MM-DD.");
-    shell.replace_in("Date", "2024-03-01");
+    shell.expect_words("Enter a date such as 3 January or 2027-01-03.");
+    shell.replace_in("Date", "today");
+    shell.expect_words("Thursday 1 January 2026");
+    assert_eq!(shell.session_form().date, "today", "the words stay");
+    let template = shell.expect_unclipped("Session template");
+    shell.replace_in("Date", "20 december");
+    shell.expect_words("Sunday 20 December 2026");
+    shell.replace_in("Date", "march 1 2024");
+    shell.expect_words("Friday 1 March 2024");
+    assert_eq!(shell.expect_unclipped("Session template"), template);
     shell.press("down");
     assert_eq!(shell.session_form().date, "2024-02-29");
     shell.capture("session-notes__02-session-form__1200x800");
@@ -1183,7 +1191,7 @@ fn a_form_creates_and_edits_a_session() {
     let path = session_file(&mut shell);
     let note = shell.expect_unclipped("Note text");
     shell.replace_in("Edit date", "wrong");
-    shell.expect_words("Enter a valid date as YYYY-MM-DD.");
+    shell.expect_words("Enter a date such as 3 January or 2027-01-03.");
     assert_eq!(
         shell.expect_unclipped("Note text"),
         note,
@@ -1198,7 +1206,8 @@ fn a_form_creates_and_edits_a_session() {
     shell.press("ctrl-q");
     assert!(!shell.has_target("Save and close"), "the date is not valid");
     shell.press("escape");
-    shell.replace_in("Date", "2026-03-04");
+    shell.replace_in("Date", "4 march");
+    shell.expect_words("Wednesday 4 March 2026");
     shell.press("ctrl-q");
     let read = || std::fs::read_to_string(&path).unwrap();
     let before = read();
@@ -1609,9 +1618,11 @@ fn the_header_keeps_its_place_in_each_state() {
             shell.click("Edit date");
             assert_eq!(shell.expect_unclipped("Note text").top(), top, "{list}");
             shell.replace_in("Date", "wrong");
-            shell.expect_words("Enter a valid date as YYYY-MM-DD.");
+            shell.expect_words("Enter a date such as 3 January or 2027-01-03.");
             assert_eq!(shell.expect_unclipped("Note text").top(), top, "{list}");
             shell.click("Cancel");
+            // The pictures show the page as the DM normally sees it.
+            shell.click("Dismiss this message");
         }
         shell.press("ctrl-\\");
         state(
@@ -1631,6 +1642,10 @@ fn the_header_keeps_its_place_in_each_state() {
         state(&mut shell, "played", "Played", &["Record", "Play session"]);
         let picker = shell.expect_unclipped("Session picker").center();
         shell.hint_at(picker, &format!("{label} (Ctrl+Shift+O)"));
+        // A session that was played takes the nearest day.
+        shell.click("Edit date");
+        shell.replace_in("Date", "20 december");
+        shell.expect_words("Saturday 20 December 2025");
     }
 }
 
