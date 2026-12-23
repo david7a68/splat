@@ -2662,7 +2662,7 @@ impl CopyPlan {
             {
                 return Err("Required note folder is missing".to_owned().into());
             }
-            Self::check_name(entry, &entry.name)?;
+            Self::check_name(entry, &entry.name).map_err(String::from)?;
             let (id, file) = Self::copy_file(entry, text, &self.root, &entry.name, folder)?;
             mapping.push((entry, id));
             self.shared.push(file);
@@ -2672,12 +2672,17 @@ impl CopyPlan {
         for dependency in &mut self.shared {
             dependency.text = redirects.apply(&dependency.text)?;
         }
-        let mut paths = BTreeSet::from([&self.relative]);
+        let mut paths = BTreeSet::new();
         for file in &self.shared {
-            if !paths.insert(&file.relative) {
+            if file.relative == self.relative {
                 return Err(CopyRefusal::Words(
-                    "Two copies need the same file name. Rename a source note before sharing.",
+                    "An entry that comes along needs this file name. Choose another name.",
                 ));
+            }
+            if !paths.insert(&file.relative) {
+                let why =
+                    "Two copies need the same file name. Rename a source note before sharing.";
+                return Err(why.to_owned().into());
             }
         }
         Ok(())
@@ -3319,6 +3324,34 @@ mod tests {
             assert!(
                 matches!(plan, Err(CopyRefusal::Words(_))),
                 "another word is the next try: {name} in {folder}"
+            );
+        }
+        // Only a change of a source note ends a fault in the name of an entry that comes along.
+        for names in [&["Enlarge/Reduce"][..], &["Watch", "Watch"]] {
+            let mut catalogue = Catalogue::default();
+            let mut needs = Vec::new();
+            for (at, name) in names.iter().enumerate() {
+                let text = note_text(name, "creature", None);
+                let entry = Entry::parse(&format!("Needed {at}.md"), &text).unwrap();
+                needs.push(EntryRef::id(entry.id));
+                let file = (source_root.join(&entry.path), text.as_str().into());
+                catalogue.files.insert(entry.id, file);
+                catalogue.insert(entry, owner, true).unwrap();
+            }
+            let needs = Some(serde_yaml_ng::to_value(needs).unwrap());
+            let text = patch_fields(&source_text, &[("splat_requires", needs)]).unwrap();
+            let entry = Entry::parse(&source_entry.path, &text).unwrap();
+            catalogue.insert(entry.clone(), owner, true).unwrap();
+            let source = CopySource {
+                entry,
+                text,
+                root: Some(source_root.clone()),
+                campaign: None,
+            };
+            let plan = CopyPlan::review(&source, &destination, None, "Orders", "New", &catalogue);
+            assert!(
+                matches!(plan, Err(CopyRefusal::Check(_))),
+                "try again after a repair of {names:?}"
             );
         }
         let other = destination.join("Other.md");

@@ -1266,7 +1266,7 @@ fn library_to_encounter_copy() {
         shell
             .texts()
             .iter()
-            .any(|(text, _)| text.starts_with("Another entry has the name “Aboleth”."))
+            .any(|(text, _)| text.starts_with("Another entry has this name."))
     };
     assert!(!keeps_name(&mut shell));
     shell.press("ctrl-a");

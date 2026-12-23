@@ -358,6 +358,7 @@ impl Library {
         self.view.scope = Scope::Campaign;
         self.view.section = Section::All;
         self.view.search.clear();
+        self.ask();
     }
 
     /// Open a file from the menu of the files to fix.

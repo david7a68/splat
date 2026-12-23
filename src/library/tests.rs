@@ -713,10 +713,15 @@ fn an_entry_that_the_list_did_not_open_follows_one_rule() {
 #[test]
 fn a_later_act_ends_the_copy_that_waits_for_its_load() {
     type Act = fn(&mut Bench);
-    let acts: [(&str, Act, &str); 7] = [
+    let acts: [(&str, Act, &str); 8] = [
         ("a row", |b| b.library.press(b.at("Birch.md")), "Birch"),
         ("the original", Bench::press_offer, "Ash"),
         ("a search", |b| b.library.set_search("birch"), "Birch"),
+        (
+            "Open campaign entries",
+            |b| b.library.show_campaign_entries(),
+            "",
+        ),
         ("New entry", |b| b.library.open_new_entry(), "Ash"),
         (
             "Manage packages",

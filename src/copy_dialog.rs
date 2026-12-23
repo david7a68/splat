@@ -600,6 +600,6 @@ pub fn name_taken_warning(
         } else {
             "If the campaign uses both, name links ask you to choose."
         };
-        format!("Another entry has the name “{name}”. {effect} ID links keep their target.")
+        format!("Another entry has this name. {effect} ID links keep their target.")
     })
 }

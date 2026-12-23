@@ -1213,17 +1213,23 @@ fn a_program_write_keeps_the_text_undo_when_it_is_the_fields_own() {
 #[test]
 fn dialogs() {
     let mut shell = Shell::new("dialogs", Seed::Campaign);
+    let long = "The Long and Weary Watch over the Drowned Ford of the Emberfall Marches";
+    let watch = crate::library::note_text(long, "rule", None);
+    std::fs::write(shell.campaign().path.join("Watch.md"), &watch).unwrap();
     shell.block_campaign_drafts();
     shell.click("Library");
     super::pages::library::tests::loaded(&mut shell);
     shell.click("Creatures");
     shell.click_starting("Aboleth ·");
-    let open_copy = |shell: &mut Shell| {
-        shell.click("Copy to…");
+    let planned = |shell: &mut Shell| {
         shell.wait_until("the copy plan", |root| {
             let dialog = root.app.copy_dialog.as_ref();
             dialog.is_some_and(|dialog| dialog.plan().is_some())
         });
+    };
+    let open_copy = |shell: &mut Shell| {
+        shell.click("Copy to…");
+        planned(shell);
     };
     open_copy(&mut shell);
     let saved =
@@ -1332,6 +1338,25 @@ fn dialogs() {
             .as_deref(),
         Some("Watch Aboleth")
     );
+
+    // The warning has two lines for a long name too.
+    let id = splat::content::Entry::parse("Watch.md", &watch).unwrap().id;
+    shell.update_and_notify(|root| {
+        root.app.library.open_link_to(id, "Watch.md", None);
+    });
+    shell.click("Copy to…");
+    shell.click_through(&["Destination", "Campaign · The Emberfall Marches"]);
+    planned(&mut shell);
+    shell.click("Copy name");
+    let warned = |shell: &mut Shell| shell.has_text(|text| text.starts_with("Another entry has"));
+    assert!(warned(&mut shell));
+    let before = places(&mut shell);
+    shell.capture("dialogs__04-copy-long-name__1200x800");
+    shell.press("end backspace");
+    assert!(!warned(&mut shell));
+    assert_eq!(places(&mut shell), before, "a long name");
+    shell.click("Clear changes");
+    shell.press("escape");
 
     draft_ash_rule(&mut shell, " Draft ruling.");
     let file = shell.read_app(|app| app.library.open_file().unwrap());
