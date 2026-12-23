@@ -274,7 +274,7 @@ fn add(party: &mut ByHand, name: &str) -> Uuid {
         party.edit(field, words);
     }
     party.save();
-    shown(&party).unwrap()
+    shown(party).unwrap()
 }
 
 fn shown(party: &ByHand) -> Option<Uuid> {
