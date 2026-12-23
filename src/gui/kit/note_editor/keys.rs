@@ -502,7 +502,7 @@ impl NoteState {
     ) -> Option<Beside> {
         let (model, input) = (&self.model, self.input.read(cx));
         let (seat, view) = (model.seat()?, model.display()?);
-        if model.head_apart() {
+        if model.covered() {
             return None;
         }
         let painted = *model.read(self.painted.as_ref()?)?;

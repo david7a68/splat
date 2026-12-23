@@ -3258,13 +3258,13 @@ says why.
 **Selection and clipboard.** A drag selects over blocks; a second press takes words and a third lines. A drag
 scrolls the note at its edge. In formatted text a selection over several blocks changes no block to Markdown: each
 stays as the page draws it, with a tint, until the DM types or deletes. It takes both marks of a pair, or neither.
-Shift with an arrow goes over a link, a pair of marks or a table row in one step. Copy gives the words as shown, and
-Markdown when they are pasted in Splat; over several blocks it gives the Markdown. Cut gives the Markdown. A copy
-also has the words of a closed section in the selection. A key that would take them away opens the section and
-changes nothing, and the next press acts. A web address pasted over selected words makes them a link. When it
-cannot, nothing changes, and the editor says why. Rich text becomes Markdown where the clipboard offers HTML.
-Ctrl+Shift+V always pastes plain words, in place of the selected ones. Outside the editor's menu, a press on a
-link, a task box or a **Roll** button acts at its release.
+Shift with an arrow goes over a link, a pair of marks or a table row in one step. Copy gives the words as shown,
+and Markdown when they are pasted in Splat. Cut gives the Markdown. A copy also has the words of a closed section
+in the selection. A key that would take them away opens the section and changes nothing, and the next press acts.
+A web address pasted over selected words makes them a link. When it cannot, nothing changes, and the editor says
+why. Rich text becomes Markdown where the clipboard offers HTML. Ctrl+Shift+V always pastes plain words, in place
+of the selected ones. Outside the editor's menu, a press on a link, a task box or a **Roll** button acts at its
+release.
 
 **Menu.** A right click or Shift+F10 opens the one menu of a place: **Edit label**, **Open beside**, **Follow
 link**, **Change link** and **Remove link** on a link; **Bold**, **Italic** and **Link** on selected words;

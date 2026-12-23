@@ -450,7 +450,7 @@ impl NoteState {
     }
 
     pub(super) fn caret_line(&self, cx: &App) -> Option<Bounds<Pixels>> {
-        if self.model.head_apart() {
+        if self.model.covered() {
             let at = self.probe.point(self.model.selection()?.head.get())?;
             return Some(Bounds::new(at, size(px(0.), Type::Prose.line_px())));
         }

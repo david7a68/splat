@@ -302,8 +302,6 @@ impl NoteEditor {
     fn area(&self, state: &Entity<NoteState>, frame: &Frame, cx: &mut App) -> AnyElement {
         let editor = state.read(cx);
         let (input, line) = (editor.input.clone(), frame.line);
-        // A selection at rest can have its head outside the text area.
-        let mark = (!editor.model.head_apart()).then(|| field::caret_mark(input.clone()));
         let side = gpui_component::Size::XSmall.input_px();
         let textarea = Textarea::new(&input)
             .appearance(false)
@@ -331,7 +329,7 @@ impl NoteEditor {
             .child(super::on_paint(move |_, window, cx| {
                 marks.update(cx, |state, cx| state.paint_spelling(window, cx));
             }))
-            .children(mark)
+            .child(field::caret_mark(input.clone()))
             .capture_any_mouse_down(move |down, window, cx| {
                 if presses.read(cx).off_open_row(down.position.y) {
                     return window.prevent_default();
