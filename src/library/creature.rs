@@ -223,7 +223,7 @@ fn spell_rows<const N: usize>(rows: [&serde_yaml_ng::Value; N]) -> Vec<Reference
 }
 
 pub const ABILITY_CELLS: [f32; 3] = [30.0, 24.0, 26.0];
-pub const SAVE_CELL: f32 = 56.0;
+pub const SAVE_CELL: f32 = 36.0;
 
 pub fn skills_markdown(text: &str) -> Option<String> {
     let mut markdown = String::new();

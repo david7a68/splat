@@ -325,7 +325,7 @@ fn tools(
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
     let narrow = width < NARROW;
-    let undo = (width * 0.34).clamp(px(180.0), px(300.0));
+    let undo = (width * 0.42).clamp(px(180.0), px(300.0));
     let add = add_to_fight(run, false, cx);
     let add = match width < px(theme::RUN_REGULAR.max_width) {
         true => add.glyph(icons::ADD),

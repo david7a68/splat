@@ -10,7 +10,7 @@ use crate::gui::kit::link_card::WAIT;
 use crate::gui::kit::markdown::FOCUSED;
 use crate::gui::pages::reader::Preview;
 use crate::gui::pages::reader::tests::rest_pointer;
-use crate::gui::theme::{L, MIN_TARGET, Type, TypeFace, colors};
+use crate::gui::theme::{L, MIN_TARGET, colors};
 use crate::library::view::{Links, NoLinks};
 use gpui::{IntoElement, ParentElement, ScrollHandle, Styled, div, point, px};
 use splat::content::Entry;
@@ -127,8 +127,10 @@ fn creature_stat_block_and_its_dice() {
         .link
         .clone();
     let skill = RollLink::d20(D20::Skill, 11, "Perception");
+    let save = RollLink::d20(D20::Save, 7, "Dexterity");
     for (link, name) in [
         (&check, format!("{} +6", crate::rolls::link_label(&check))),
+        (&save, "Dexterity save +7".to_owned()),
         (&action, crate::rolls::link_label(&action).to_owned()),
         (&skill, "Perception +11".to_owned()),
     ] {
@@ -152,6 +154,9 @@ fn creature_stat_block_and_its_dice() {
             rolled(&mut shell, &dragon_rolls, link).is_some(),
             "Enter rolls {name} again"
         );
+        // The answer can cover the number of the next case, and it takes the press there.
+        shell.press("escape");
+        shell.expect_no_target("Roll result", "Escape takes the answer away");
     }
     // The name has its recharge or its uses beside it.
     scroll.set_offset(point(px(0.0), px(0.0)));
@@ -387,8 +392,14 @@ fn the_reader_hides_storage_and_machine_lines() {
     for (kind, fields, facts) in [
         (
             "item",
-            "splat_item: {category: wondrous_item, rarity: uncommon, equipment: {attunement: required}}",
-            &["Wondrous Item, Uncommon (Requires Attunement)"][..],
+            "splat_item: {category: wondrous_item, rarity: uncommon, mass: {value: 3, unit: lb}, properties: Finesse, equipment: {attunement: required, attunement_requirement_text: a Druid}}",
+            &[
+                "Wondrous Item, Uncommon (Requires Attunement by a Druid)",
+                "Properties",
+                "Finesse",
+                "Weight",
+                "3 lb",
+            ][..],
         ),
         (
             "spell",
@@ -399,11 +410,15 @@ fn the_reader_hides_storage_and_machine_lines() {
             "spell",
             "splat_spell: {level: 1, casting_time: Action, range_text: Self, components: [verbal], duration: '1 minute'}",
             &[
-                "Level: 1",
-                "Casting time: Action",
-                "Range: Self",
-                "Components: V",
-                "Duration: 1 minute",
+                "Level 1",
+                "Casting Time",
+                "Action",
+                "Range",
+                "Self",
+                "Components",
+                "V",
+                "Duration",
+                "1 minute",
             ],
         ),
     ] {
@@ -435,10 +450,21 @@ fn the_reader_hides_storage_and_machine_lines() {
             assert_eq!(once(hidden), 0, "{hidden}: {text:?}");
         }
         assert!(!text.iter().any(|t| t.contains("%% splat")), "{text:?}");
-        for fact in facts.iter().filter(|_| kind == "spell") {
-            let height = shell.text_bounds(|s| s == *fact).unwrap().size.height;
-            assert_eq!(height, Type::Small.line_px(), "{fact}");
+        // Each value starts at one edge beside its label.
+        let mut edges = Vec::new();
+        let labelled = facts.get(1..).unwrap_or_default();
+        for fact in labelled.chunks(2) {
+            let [label, value] = fact else { continue };
+            let [label, value] = [label, value].map(|part| shell.text_bounds(|s| s == *part));
+            let (label, value) = (label.unwrap(), value.unwrap());
+            assert!(
+                (label.center().y - value.center().y).abs() < px(2.),
+                "{fact:?}"
+            );
+            edges.push(value.left());
         }
+        edges.dedup();
+        assert_eq!(edges.len(), usize::from(!labelled.is_empty()), "{edges:?}");
     }
 }
 

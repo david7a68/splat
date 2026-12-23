@@ -1,6 +1,6 @@
 //! Canvas file discovery and the cards and links that a World rename can update.
 use super::file_fault::{FileFault, read_note};
-use crate::link_rename::{PlannedEdits, Renames};
+use crate::link_rename::{Asked, PlannedEdits, Renames, To};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use splat::content::links::with_edits;
@@ -67,18 +67,21 @@ pub(super) fn plan(
                 continue;
             }
         };
-        let mut stays = Vec::new();
+        let mut asked = Asked::default();
         let edit = read_note(root, &path).and_then(|before| {
-            let card = |file: &str| (file == from).then(|| to.to_owned());
-            // The words of a card are a body: `---` starts no properties in them.
-            let mut words = |words: &str| {
-                let edits = renames.in_body(&path, words, &mut stays);
-                (!edits.is_empty()).then(|| with_edits(words, &edits))
+            let mut new = |held: &str, is_file: bool| {
+                if is_file {
+                    let follows = (held == from).then(|| to.to_owned());
+                    return asked.link(To::Card(held.to_owned()), Ok(follows));
+                }
+                // The words of a card are a body: `---` starts no properties in them.
+                let edits = renames.in_body(&path, held, &mut asked);
+                (!edits.is_empty()).then(|| with_edits(held, &edits))
             };
-            let after = relinked(&before, id, &card, &mut words)?;
+            let after = relinked(&before, id, &mut new)?;
             Ok(after.map(|after| (before, after)))
         });
-        edits.include(root, path, edit, stays);
+        edits.include(root, path, edit, asked);
     }
 }
 
@@ -104,12 +107,12 @@ struct Node<'a> {
     note_id: Option<Uuid>,
 }
 
-/// The canvas with other files in the cards of the note and other links in the text cards.
+/// The canvas with other files in the cards of the note and other links in the text cards. `new`
+/// gets the file of a card or the words of a text card, and whether it is a file.
 fn relinked(
     text: &str,
     id: Uuid,
-    card: &dyn Fn(&str) -> Option<String>,
-    words: &mut dyn FnMut(&str) -> Option<String>,
+    new: &mut dyn FnMut(&str, bool) -> Option<String>,
 ) -> Result<Option<String>, String> {
     let board: Canvas<'_> =
         serde_json::from_str(text).map_err(|error| format!("Cannot read the canvas. {error}"))?;
@@ -126,7 +129,7 @@ fn relinked(
             continue;
         };
         let held = serde_json::from_str::<String>(raw).ok();
-        let new = held.and_then(|held| if is_file { card(&held) } else { words(&held) });
+        let new = held.and_then(|held| new(&held, is_file));
         let Some(new) = new else {
             continue;
         };

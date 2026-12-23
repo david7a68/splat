@@ -60,7 +60,8 @@ impl Doc {
     pub fn follow(&mut self) {
         let snapshot = self.words.snapshot();
         let changes = path(&snapshot, self.at, Some(snapshot.revision)).unwrap();
-        self.model.follow(&snapshot.words, &changes);
+        self.model
+            .follow(&snapshot.words, snapshot.header, &changes);
         self.at = snapshot.revision;
     }
 
@@ -669,10 +670,6 @@ proptest! {
         let mut first = doc.words.to_string();
         for ((kind, a, b, flag), own) in steps.into_iter().zip('А'..) {
             let words = doc.words.to_string();
-            if words.contains("|]]") {
-                // The parser gives the words after an empty label two times.
-                break;
-            }
             let kept = doc.model.stamp(());
             let items: Vec<_> = segments(&words).into_iter().filter(|part| part.mark.is_some()).collect();
             let item = items.get(a % items.len().max(1));
@@ -702,6 +699,16 @@ proptest! {
                     doc.model.settle();
                 }
                 7 | 8 => doc.mark_over(pick.0, pick.1, flag)?,
+                9 if flag => {
+                    let parts = segments(&words);
+                    let start = parts[pick.0 % parts.len()].text.start;
+                    doc.model.set_selection(doc.model.caret(start));
+                    if doc.model.takes_mark()
+                        && let Some(edit) = doc.model.markdown_key(Unmark).flatten()
+                    {
+                        doc.hand(edit);
+                    }
+                }
                 9 => {
                     let mark = item.and_then(|item| item.mark.clone());
                     doc.model.set_selection(doc.model.caret(mark.map_or(0, |mark| mark.end)));
@@ -954,6 +961,34 @@ fn the_seat_widens_and_settles() {
     assert_eq!(open(&model), "Feed");
 }
 
+/// The title lines that the page shows in its own head are only in Source.
+#[test]
+fn the_caret_stays_below_a_hidden_title() {
+    let body = "# Session 8: Dusk\n\n2026-01-02\n\nThe bell.\n\nDawn.";
+    let (start, len) = (body.find("The").unwrap(), body.len());
+    let mut model = NoteModel::new(body);
+    model.follow(body, start, &[]);
+    let selected = |model: &NoteModel| model.selection().unwrap().range();
+    model.set_selection(Selection::caret(3));
+    assert_eq!(selected(&model), start..start);
+    assert!(!model.widen(Toward::Start));
+    model.set_selection(model.select(0..len, false));
+    assert_eq!(selected(&model), start..len);
+    model.toggle_source();
+    model.set_selection(Selection::caret(3));
+    assert_eq!(selected(&model), 3..3);
+    model.toggle_source();
+    assert_eq!(selected(&model), start..start);
+    // With no line below it, the title shows: a letter never goes into words that are out of view.
+    for (body, first) in [("# Dusk", 0), ("# Dusk\n", 7), ("# Dusk\n\n", 8)] {
+        let mut model = NoteModel::new(body);
+        model.follow(body, body.len(), &[]);
+        assert_eq!(model.window().start().get(), first, "{body:?}");
+        model.move_to_edge(Toward::End);
+        assert_eq!(selected(&model), body.len()..body.len());
+    }
+}
+
 #[test]
 fn a_task_box_changes_one_byte() {
     let source = "- [ ] Feed the horses\n- [X] Pay the toll\n\nNot [ ] a task.\n";
@@ -978,6 +1013,11 @@ fn a_task_box_changes_one_byte() {
 /// A write moves the selection with its words. One that the write cuts becomes a caret.
 #[test]
 fn a_selection_follows_a_write() {
+    let mut doc = Doc::new("14 11 18");
+    doc.model.set_selection(Selection::caret(4));
+    doc.words.loaded("15 11 19");
+    doc.follow();
+    assert_eq!(doc.model.selection(), Some(Selection::caret(4)));
     let old = "The scout reached the red tower at noon.\n";
     for (words, now) in [("reached", "reached"), ("ower at noon", "")] {
         let mut doc = Doc::new(old);

@@ -12,6 +12,7 @@ pub(crate) fn protect(root: &mut SplatRoot) {
     };
     let app = &mut root.app;
     let mut drafts = app.world_page.draft_uses();
+    drafts.extend(app.world_notes.link_uses(campaign.id));
     drafts.extend(app.world_page.reader.draft_uses());
     drafts.extend(app.lookup.reader.draft_uses());
     drafts.extend(
@@ -22,6 +23,7 @@ pub(crate) fn protect(root: &mut SplatRoot) {
     drafts.extend(root.pages.world.thread_uses(campaign.id));
     drafts.extend(app.sessions.draft_uses(&campaign.path, &app.timeline));
     drafts.extend(app.encounters.draft_uses());
+    drafts.extend(root.pages.canvas.protect_text(campaign.id));
     drafts.extend(root.pages.canvas.label_uses());
     if app.library.dirty()
         && let Some(file) = app.library.open_file()
@@ -40,7 +42,7 @@ pub(crate) fn protect(root: &mut SplatRoot) {
     ];
 }
 
-fn guard() -> Guard {
+pub(crate) fn guard() -> Guard {
     Guard {
         blocked: None,
         allow: |root| {

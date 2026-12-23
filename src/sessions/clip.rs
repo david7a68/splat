@@ -34,7 +34,7 @@ impl Made {
     pub fn word(self) -> &'static str {
         match self {
             Self::Transcript => "Raw transcript",
-            Self::Marked => "Final transcript",
+            Self::Marked => "Transcript",
             Self::First => "First pass (unchecked)",
             Self::Review => "What the check changed",
             Self::Summary => "Summary",
@@ -176,6 +176,13 @@ impl Recording {
 
     pub fn has(&self, made: Made) -> bool {
         self.made.contains(&made)
+    }
+
+    /// The summary, and the best transcript so far. The others are steps on the way to them.
+    pub fn is_result(&self, made: Made) -> bool {
+        let best = [Made::Marked, Made::First, Made::Transcript];
+        let best = best.into_iter().find(|made| self.has(*made));
+        made == Made::Summary || Some(made) == best
     }
 
     pub fn can_continue(&self) -> bool {

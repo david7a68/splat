@@ -366,10 +366,7 @@ pub(super) fn render(
     let editor = if !in_panel && let Some(items) = previews(root) {
         let targets = Arc::clone(&items.targets);
         editor
-            .previews(
-                kit::markdown::Previews::new(revision, items.rows.clone())
-                    .after_header(items.body_start),
-            )
+            .previews(kit::markdown::Previews::new(revision, items.rows.clone()))
             .on_destination(kit::on_edit(
                 cx,
                 |root, to: &crate::lookup::card::Destination| {
@@ -505,7 +502,6 @@ pub(super) fn toggle_note_source(
 }
 
 struct PreviewRows {
-    body_start: usize,
     rows: Revised<Arc<[kit::markdown::Preview]>>,
     targets: Arc<HashMap<crate::lookup::NoteFile, EmbedFrom>>,
 }
@@ -517,37 +513,29 @@ fn previews(root: &mut SplatRoot) -> Option<&PreviewRows> {
     Some(kept.get_or(items.revision(), || {
         use kit::markdown::PreviewContent as Show;
         let mut targets = HashMap::new();
-        let mut body_start = 0;
         let rows = items
             .iter()
-            .filter_map(|item| {
-                Some(kit::markdown::Preview {
-                    range: item.range.clone(),
-                    content: match &item.content {
-                        PreviewContent::Header => {
-                            body_start = item.range.end;
-                            return None;
+            .map(|item| kit::markdown::Preview {
+                range: item.range.clone(),
+                content: match &item.content {
+                    PreviewContent::Warning(line) => Show::Warning(line.clone().into()),
+                    PreviewContent::Embed {
+                        file,
+                        label,
+                        words,
+                        from,
+                    } => {
+                        targets.insert(file.clone(), from.clone());
+                        Show::Embed {
+                            file: file.clone(),
+                            label: label.clone().into(),
+                            words: words.clone().into(),
                         }
-                        PreviewContent::Warning(line) => Show::Warning(line.clone().into()),
-                        PreviewContent::Embed {
-                            file,
-                            label,
-                            words,
-                            from,
-                        } => {
-                            targets.insert(file.clone(), from.clone());
-                            Show::Embed {
-                                file: file.clone(),
-                                label: label.clone().into(),
-                                words: words.clone().into(),
-                            }
-                        }
-                    },
-                })
+                    }
+                },
             })
             .collect();
         PreviewRows {
-            body_start,
             rows: Revised::new(rows),
             targets: Arc::new(targets),
         }
