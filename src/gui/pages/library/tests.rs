@@ -1616,6 +1616,7 @@ fn acts_of(shell: &mut Shell, name: &str) -> String {
         "Open a campaign first. An NPC note belongs to a campaign." => "campaign",
         "Add a campaign or a package to copy entries into." => "nowhere",
         "Already in the roster." => "there",
+        "More than one file has this entry." => "one of two",
         _ => panic!("{name}: {why}"),
     };
     shell.read(|root| {
@@ -1809,9 +1810,28 @@ fn the_acts_of_an_entry_follow_its_owner_and_its_state() {
          Open in Lookup (two files) · Delete entry (save)"
     );
     assert!(!shell.drag_starts("Pin…"));
+
+    // Lookup has the two files of a member of the party, and the file of the row is the last one.
+    let own = "Characters/D&D Beyond/Brannoch Vale.md";
+    let text = read(campaign.join(own));
+    let id = splat::content::Entry::parse("Vale.md", &text).unwrap().id;
+    let text = text.replace("splat_name: Brannoch Vale", "splat_name: A copy");
+    shell.synced_change_of("A copy.md", text.as_bytes(), |root| {
+        let index = root.app.lookup.index().expect("the index");
+        let files = index.files_with_id(id).iter();
+        let files = files.map(|at| index.items[*at].entry.path.as_str());
+        files.eq(["A copy.md", own])
+    });
+    assert_eq!(
+        acts_of(&mut shell, MEMBER),
+        "Edit Markdown (save) · Pin… (two files) · Copy to… (save) · Make NPC note (two files) · \
+         Open in Lookup (two files) · Delete entry (save)"
+    );
     shell.click("Discard");
+    std::fs::remove_file(campaign.join("A copy.md")).unwrap();
     std::fs::remove_file(by_hand).unwrap();
     reload(&mut shell);
+    shell.reload_index(Some(id));
     assert!(drags(&mut shell, MEMBER));
     shell.resize(960., 640.);
 

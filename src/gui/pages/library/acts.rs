@@ -46,12 +46,12 @@ enum Fight {
 fn shares_id(root: &SplatRoot, at: usize) -> bool {
     let library = &root.app.library;
     let twins = library.loaded.as_ref().map(|all| all.duplicates(at));
-    let own = library.note_file(at);
-    let found = own.as_ref().and_then(|own| {
-        let index = root.app.lookup.index()?;
-        index.entry_file(index.position(own.id)?)
-    });
-    twins.is_some_and(|twins| !twins.is_empty()) || found.is_some() && found != own
+    let in_lookup = library.note_file(at).zip(root.app.lookup.index());
+    twins.is_some_and(|twins| !twins.is_empty())
+        || in_lookup.is_some_and(|(own, index)| {
+            let mut files = index.files_with_id(own.id).iter();
+            files.any(|&file| index.entry_file(file).as_ref() != Some(&own))
+        })
 }
 
 /// What the creature can join, the words of the act, and why it waits.
