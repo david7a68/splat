@@ -146,8 +146,8 @@ impl<V: Host> kit::PickerSource<V> for Fights {
         keys.iter()
             .copied()
             .map(|key| {
-                // A folder distinguishes these fights. For a number after the title,
-                // use Detail::Numbered so a long name cannot hide the number.
+                // These fights have a path detail. For a folder or number that is
+                // part of the title, use Detail::Suffix so a long title cannot hide it.
                 let (words, detail) = fight(key);
                 kit::PickerRow {
                     key,
@@ -156,6 +156,17 @@ impl<V: Host> kit::PickerSource<V> for Fights {
                 }
             })
             .collect()
+    }
+
+    fn sides(&self, _: &V, matches: &Self::Matches, row: usize) -> kit::picker::Sides {
+        let night = |row: usize| matches.get(row).map(|key| key / 5 + 1);
+        let own = night(row).unwrap_or_default();
+        let starts = row.checked_sub(1).and_then(night) != Some(own);
+        let label = starts.then(|| format!("Night {own}"));
+        kit::picker::Sides {
+            group: Some(label.unwrap_or_default().into()),
+            facts: vec![crate::design::count(own as usize, "round", "rounds").into()],
+        }
     }
 
     fn position(&self, _: &V, matches: &Self::Matches, key: &u32) -> Option<usize> {
@@ -375,6 +386,7 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
             None => picker.placeholder("Choose a rematch"),
         }
     }
+    .wide_rows(px(400.))
     .search_name("Find a rematch")
     .initial_search(match &gallery.picked {
         Some(kit::Pick::Create(words)) => words.clone(),

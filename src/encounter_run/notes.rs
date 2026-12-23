@@ -216,7 +216,7 @@ impl Run {
         if !self.roster_faults.is_empty() {
             return Some("Fix the unread row first.".to_owned());
         }
-        typed().or_else(|| self.state.not_ready())
+        typed().or_else(|| self.state.not_ready(&self.initiative))
     }
 
     pub fn close_note(&self, pending_forms: bool) -> &'static str {

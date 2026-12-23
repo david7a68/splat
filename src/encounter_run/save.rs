@@ -382,7 +382,6 @@ impl Run {
         }
         let was = self.install(state);
         let started = was != Phase::Running && self.state.phase == Phase::Running;
-        let turn = step.words == NEXT_STEP;
         self.notice = None;
         self.waiting = None;
         self.travel_numbers(&step, forward);
@@ -405,6 +404,7 @@ impl Run {
                 }
             }
         }
+        let starts_turn = step.starts_turn && self.state.phase == Phase::Running;
         if !forward && step.words == END_STEP {
             self.steps.retain(RunStep::applied);
         } else {
@@ -416,7 +416,7 @@ impl Run {
             && self.amount().is_empty()
             && self.keyboard_mark().is_none()
             && self.dock.shares.is_empty();
-        if (turn && (forward || untouched)) || (forward && started) {
+        if starts_turn && (forward || (untouched && !started)) {
             self.follow_turn();
         }
         self.error = None;

@@ -32,7 +32,11 @@ pub(super) fn view(room: &mut Room) -> View {
                 .into_any_element()
         }));
         for (state, label) in [(HpState::Zero, "At 0 HP"), (HpState::Bloodied, "Bloodied")] {
-            let all = run.state().participants.iter().filter(|one| one.present);
+            let all = run
+                .state()
+                .participants
+                .iter()
+                .filter(|one| one.takes_turns());
             let hurt = all.filter(|one| hp_state(one.hp(), one.max_hp) == state);
             let names: Vec<_> = hurt.map(|one| one.shown_name()).collect();
             if !names.is_empty() {
