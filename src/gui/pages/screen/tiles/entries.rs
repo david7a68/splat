@@ -549,7 +549,7 @@ fn reader(room: &mut Room, index: &Arc<ContentIndex>, at: usize) -> AnyElement {
     let world = item.entry.kind == "world" || item.is_world_note();
     let facts = world.then(|| {
         let reader = &room.root.app.lookup.reader;
-        let open = |to| -> Box<dyn Fn(&_, &mut Window, &mut gpui::App)> {
+        let open = |to| -> world::Handler<gpui::ClickEvent> {
             let (note, to) = (note.clone(), index.destination_of(to));
             Box::new(move |_, window, cx| {
                 if let Some(to) = &to {
