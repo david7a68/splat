@@ -234,6 +234,17 @@ fn list_and_sheet() {
     shell = shell.reopen("party");
     shell.wait_until("the roster on restart", sheet_ready);
     shell.expect_member(&members[1], "the second sheet opens again after a restart");
+    // The cache can lack the sheet of this member. Only the roster says who left.
+    let campaign = shell.campaign().id;
+    let cache = crate::hermetic::character_cache().unwrap();
+    let remote = crate::fixtures::REMOTE_CAMPAIGN;
+    cache.save_roster(campaign, remote, &members[..1]).unwrap();
+    let all = shell.read_app(|app| app.party.reader.members.clone());
+    shell = shell.reopen("party");
+    shell.wait_until("the first sheet on restart", sheet_ready);
+    shell.expect_member(&members[0], "the only sheet in the cache");
+    shell.update_app(|app| app.party.reader.simulate_roster(all));
+    shell.expect_member(&members[1], "the roster has the saved member");
     shell.update_app(|app| {
         let reader = &mut app.party.reader;
         reader.simulate_roster(vec![reader.members[0].clone()]);
@@ -1233,6 +1244,21 @@ fn to_list(shell: &mut Shell) {
     }
 }
 
+/// This member's form or sheet took the place of the list.
+#[track_caller]
+fn expect_opened(shell: &mut Shell, id: &str, why: &str) {
+    shell.expect_member(id, why);
+    shell.expect_bounds("Back to the party", why);
+    shell.expect_no_target(&format!("id:party-member-{id}"), why);
+    match id.parse::<uuid::Uuid>() {
+        Ok(id) => shell.expect_bounds(
+            Query::under(format!("party-hand-scroll:{id}"), "Level"),
+            why,
+        ),
+        Err(_) => shell.expect_bounds("Stat block", why),
+    };
+}
+
 /// Beside Lookup the list marks this member, and Enter and the picker open it without a step.
 /// Without Lookup the page opens it by itself.
 #[track_caller]
@@ -1243,12 +1269,13 @@ fn starts_at(shell: &mut Shell, id: &str, way: &str) {
     shell.press("shift-tab");
     let picture = shell.screenshot();
     shell.expect_ring_color(&picture, &row, crate::gui::theme::colors().selected_mark);
-    shell.press("tab enter");
-    shell.expect_member(id, &format!("{way}: Enter in the list"));
+    focus_ribbon(shell);
+    shell.press("enter");
+    expect_opened(shell, id, &format!("{way}: Enter in the list"));
     to_list(shell);
     shell.click("Find a party member");
     shell.press("enter");
-    shell.expect_member(id, &format!("{way}: Enter in the picker"));
+    expect_opened(shell, id, &format!("{way}: Enter in the picker"));
     to_list(shell);
     shell.press("ctrl-k escape");
     shell.expect_member(id, &format!("{way}: the wide page"));
@@ -1266,6 +1293,37 @@ fn every_way_to_a_member_makes_it_current() {
         shell.new_member(name, "15", "22");
         shell.press("ctrl-s");
     }
+    // A form with unsaved values refuses another member, and the keyboard stays on its own.
+    let hands = shell.read_app(|app| {
+        app.party
+            .by_hand
+            .members()
+            .iter()
+            .map(|m| m.id)
+            .collect::<Vec<_>>()
+    });
+    let [ana, bex] = [0, 1].map(|at| hands[at].to_string());
+    let keyboard_on = |shell: &mut Shell, id: &str, why: &str| {
+        let row = shell.expect_bounds(&format!("id:party-member-{id}"), why);
+        let ring = shell.expect_bounds("Keyboard row", why);
+        assert!(row.contains(&ring.center()), "{why}: {row:?} {ring:?}");
+    };
+    shell.click(&format!("id:party-member-{ana}"));
+    shell.replace_in("Level", "4");
+    shell.click(&format!("id:party-member-{bex}"));
+    shell.expect_member(&ana, "the unsaved level holds the form");
+    shell.press("delete");
+    let left = shell.read_app(|app| app.party.by_hand.members().len());
+    assert_eq!(
+        left, 2,
+        "Delete is for the open member, and waits for its values"
+    );
+    keyboard_on(&mut shell, &ana, "a refused press");
+    shell.press("ctrl-s down");
+    keyboard_on(&mut shell, &bex, "an arrow moves only the keyboard");
+    shell.expect_member(&ana, "the mark waits for Enter");
+    shell.press("enter");
+    shell.expect_member(&bex, "Enter opens the row of the keyboard");
     shell.update_app(|app| app.sessions.party_bar = Some(true));
     shell.press("ctrl-k");
     let members = shell.read_app(|app| {
@@ -1296,7 +1354,8 @@ fn every_way_to_a_member_makes_it_current() {
         let (id, name) = &members[at];
         for (way, act) in ways {
             to_list(&mut shell);
-            shell.press("home enter");
+            shell.click(&format!("id:party-member-{}", members[0].0));
+            expect_opened(&mut shell, &members[0].0, "the first member");
             to_list(&mut shell);
             act(&mut shell, at, id, name);
             starts_at(&mut shell, id, way);
@@ -1918,17 +1977,42 @@ fn crowded_fight(shell: &mut Shell) {
 #[test]
 fn passive_perception_stays_in_a_narrow_bar_and_tile() {
     const STATS: [&str; 4] = ["PP", "AC", "Ins", "DC"];
+    // Two of the players cast no spells.
+    const PLAYERS: [(&str, usize); 5] = [
+        ("Iselle Marrowind", 4),
+        ("Brannoch Vale", 3),
+        ("Kestrel Dunmoor", 3),
+        ("Oren Thistlewick", 4),
+        ("Sable Harrowgate", 4),
+    ];
+    // How many values each player shows, the first ones first.
     let shown = |shell: &mut Shell| {
         for bloodied in ["Iselle Marrowind", "Kestrel Dunmoor", "Oren Thistlewick"] {
             shell.expect_unclipped(&format!("{bloodied} state"));
         }
-        let shown = STATS.map(|stat| shell.bounds(&format!("Iselle Marrowind {stat}")));
-        let count = shown.iter().flatten().count();
-        assert!(shown[..count].is_sorted_by_key(|at| at.map(|at| at.left())));
-        for stat in &STATS[..count] {
-            shell.expect_unclipped(&format!("Iselle Marrowind {stat}"));
+        // The temporary HP of Brannoch and Sable, beside its icon.
+        for temp in ["+5", "+3"] {
+            shell.expect_words(temp);
         }
-        count
+        let [most, others @ ..] = PLAYERS.map(|(name, has)| {
+            let shown = STATS.map(|stat| shell.bounds(&format!("{name} {stat}")));
+            let count = shown.iter().flatten().count();
+            assert!(shown[..count].is_sorted_by_key(|at| at.map(|at| at.left())));
+            for stat in &STATS[..count] {
+                shell.expect_unclipped(&format!("{name} {stat}"));
+            }
+            (name, count, has)
+        });
+        for (name, count, has) in others {
+            assert_eq!(count, most.1.min(has), "{name}");
+        }
+        most.1
+    };
+    let tile = |shell: &mut Shell, cols: usize| {
+        let grid = String::from_utf8_lossy(PARTY_TILE);
+        let grid = grid.replace("\"cols\":12", &format!("\"cols\":{cols}"));
+        shell.outside_change(grid.as_bytes());
+        shell.expect_unclipped("tile Party");
     };
     let steps = |shell: &mut Shell| {
         crowded_fight(shell);
@@ -1936,10 +2020,7 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
         let bar = shown(shell);
         shell.click("DM screen");
         let [small, tile] = [2, 4].map(|cols| {
-            let grid = String::from_utf8_lossy(PARTY_TILE);
-            let grid = grid.replace("\"cols\":12", &format!("\"cols\":{cols}"));
-            shell.outside_change(grid.as_bytes());
-            shell.expect_unclipped("tile Party");
+            tile(shell, cols);
             shell.capture_layout(&format!("party-tile-{cols}-columns"));
             for name in ["Brannoch", "Iselle", "Kestrel", "Oren", "Sable"] {
                 shell.expect_words(name);
@@ -1961,9 +2042,28 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
         sizes.narrow[1], 1,
         "a tall tile of two columns shows passive Perception"
     );
+    // At one height a wider tile keeps each value, also where a table takes the place of the lines.
+    let widths = [960., 1040., 1120., 1200., 1360., 1520., 1720., 1920.].map(|width| {
+        let mut shell = Shell::sized("party-bar-narrow", Seed::Campaign, width, 1080.);
+        crowded_fight(&mut shell);
+        shell.click("DM screen");
+        [2, 4].map(|cols| {
+            tile(&mut shell, cols);
+            shown(&mut shell)
+        })
+    });
+    for at in [0, 1] {
+        let counts = widths.map(|counts| counts[at]);
+        assert!(counts.is_sorted(), "a wider tile lost values: {counts:?}");
+    }
     let sizes = [sizes.minimum, sizes.compact, sizes.desktop, sizes.full_4k];
+    let four = sizes.map(|counts| counts[2]);
+    assert_eq!(
+        four, [4; 4],
+        "a tile of four columns has room for each value"
+    );
     // In a tile of two columns the values give way last to the name and the HP.
-    for (place, from) in [(0, 0), (1, 1), (2, 0)] {
+    for (place, from) in [(0, 0), (1, 1)] {
         let counts = sizes.map(|counts| counts[place]);
         assert!(
             counts.is_sorted() && counts[from] > 0 && counts[1] < counts[3] && counts[3] == 4,

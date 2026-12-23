@@ -1354,7 +1354,16 @@ fn nav_state() {
     shell.wait_until("the party is read", |root| {
         !root.app.party.reader.members.is_empty() && !root.app.party.reader.loading()
     });
-    shell.click_through(&["id:party-member-9100002", "Equipment"]);
+    // Beside Lookup the list shows. Back brings back the list, or the sheet that the DM opened.
+    let second = "id:party-member-9100002";
+    shell.press("ctrl-k");
+    shell.click_through(&["Session", "Go back"]);
+    shell.expect_unclipped(second);
+    shell.expect_no_target("Back to the party", "the DM opened no sheet");
+    shell.click_through(&[second, "Session", "Go back"]);
+    shell.expect_unclipped("Back to the party");
+    shell.press("ctrl-k escape");
+    shell.click_through(&[second, "Equipment"]);
     let party = |root: &super::SplatRoot| {
         let member = root.app.party.current().map(|member| member.to_string());
         (member, root.pages.party.page)

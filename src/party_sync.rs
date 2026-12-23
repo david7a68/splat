@@ -446,6 +446,10 @@ impl Reader {
         self.pending.is_some()
     }
 
+    pub(crate) fn has_roster(&self) -> bool {
+        self.last_roster.is_some()
+    }
+
     pub fn refresh_wait(&self) -> Option<String> {
         if self.loading() {
             return Some("Already refreshing.".into());

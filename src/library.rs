@@ -495,28 +495,31 @@ impl Library {
     }
 
     /// A press on a row. An unsaved draft stays, and the entry opens beside it.
-    pub fn press(&mut self, at: usize) {
+    /// False when a draft holds the page, and Lookup cannot show the entry beside it.
+    pub fn press(&mut self, at: usize) -> bool {
         if self.dirty() {
-            self.peek_at(at);
-        } else {
-            self.form = Form::Closed;
-            self.reveal = None;
-            self.show(at, OpenedBy::Dm);
+            return self.peek_at(at);
         }
+        self.form = Form::Closed;
+        self.reveal = None;
+        self.show(at, OpenedBy::Dm);
+        true
     }
 
-    fn peek_at(&mut self, at: usize) {
-        let Some(note) = self.note(at) else { return };
-        match entry_file(note) {
-            Some(file) => self.peek = Some(Peek::File(file)),
-            None => {
-                let why = format!(
-                    "Save or discard the open draft to inspect {}. Lookup cannot read this file.",
-                    note.path
-                );
-                self.acts.refuse(why);
-            }
-        }
+    fn peek_at(&mut self, at: usize) -> bool {
+        let Some(note) = self.note(at) else {
+            return false;
+        };
+        let Some(file) = entry_file(note) else {
+            let why = format!(
+                "Save or discard the open draft to inspect {}. Lookup cannot read this file.",
+                note.path
+            );
+            self.acts.refuse(why);
+            return false;
+        };
+        self.peek = Some(Peek::File(file));
+        true
     }
 
     pub fn peek_open(&mut self) {

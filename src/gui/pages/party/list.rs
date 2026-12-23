@@ -106,9 +106,8 @@ pub(super) fn list(
         page,
         |root: &mut SplatRoot| &mut root.pages.party.members.keys,
         move |root, at, _, cx| {
-            if let Some(id) = opened.id(at) {
-                super::open_member(root, id.to_string(), cx);
-            }
+            let id = opened.id(at);
+            id.is_some_and(|id| super::open_member(root, id.to_string(), cx))
         },
     )
     .start_at(current.clone())

@@ -84,8 +84,9 @@ pub(crate) fn escape_spell(root: &mut SplatRoot, window: &Window, cx: &gpui::App
     closes
 }
 
-pub(crate) fn open_member(root: &mut SplatRoot, id: String, cx: &mut Context<SplatRoot>) {
-    root.app.party.choose(id);
+/// False when another member keeps the page ([`splat_party::party::Party::choose`]).
+pub(crate) fn open_member(root: &mut SplatRoot, id: String, cx: &mut Context<SplatRoot>) -> bool {
+    let taken = root.app.party.choose(id);
     show_selected(root);
     if root.app.page == crate::Page::Party {
         cx.notify();
@@ -93,11 +94,17 @@ pub(crate) fn open_member(root: &mut SplatRoot, id: String, cx: &mut Context<Spl
         root.pages.party.members.reset();
         root.show_page(crate::Page::Party, cx);
     }
+    taken
+}
+
+/// The page shows its members or their sheet, not the review or the inventory's keyboard.
+pub(crate) fn uncover(root: &mut SplatRoot) {
+    root.pages.party.reviewing = false;
+    root.pages.party.inventory.focus = false;
 }
 
 pub(crate) fn show_selected(root: &mut SplatRoot) {
-    root.pages.party.reviewing = false;
-    root.pages.party.inventory.focus = false;
+    uncover(root);
     root.app.party_sheet_open = root.app.party.by_hand.form.is_none();
 }
 

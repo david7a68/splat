@@ -465,16 +465,18 @@ impl Sessions {
         self.view = View::Notes;
     }
 
-    pub(super) fn select_template(&mut self, name: &str) {
+    /// False when the open template keeps words that it cannot save.
+    pub(super) fn select_template(&mut self, name: &str) -> bool {
         self.flush();
         if self.template_draft.as_ref().is_some_and(Draft::locks) {
-            return;
+            return false;
         }
         self.template = Some(name.to_owned());
         let path = self
             .listed_template(name)
             .and_then(|template| template.path.as_deref());
         self.template_draft = path.and_then(|path| Draft::without_id(path).ok());
+        true
     }
 
     pub fn listed_template(&self, name: &str) -> Option<&Template> {
@@ -496,10 +498,10 @@ impl Sessions {
         self.template.clone()
     }
 
-    pub fn gv_choose_template(&mut self, name: &str) {
+    pub fn gv_choose_template(&mut self, name: &str) -> bool {
         self.templates_list_only = false;
-        self.select_template(name);
         self.new_template = None;
+        self.select_template(name)
     }
 
     pub fn gv_new_template(&mut self) {

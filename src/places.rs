@@ -4,7 +4,6 @@
 use crate::design::memo::Revision;
 use crate::history::{Step, Trail};
 use crate::{EncounterSection, Page, PageTab, Splat};
-use splat_party::party::Member;
 use uuid::Uuid;
 
 pub(crate) const KEPT: usize = 200;
@@ -37,8 +36,8 @@ enum Item {
     Session(Uuid),
     /// The open event, independent of the list cursor.
     Event(String),
-    /// A character the DM opened, never the roster's default preview.
-    Sheet(String),
+    /// The current character, and whether the DM opened it: a narrow page shows the list until then.
+    Sheet(String, bool),
     Inventory,
     Tab(PageTab),
     Ledger(EncounterSection),
@@ -56,7 +55,7 @@ impl Item {
             Self::World(_) => Page::World,
             Self::Session(_) => Page::Sessions,
             Self::Event(_) => Page::Timeline,
-            Self::Sheet(_) | Self::Inventory => Page::Party,
+            Self::Sheet(..) | Self::Inventory => Page::Party,
             Self::Ledger(_) | Self::Group(_) | Self::Encounter(_) => Page::Encounters,
             Self::Run(_) => Page::Run,
             Self::Library(_) => Page::Library,
@@ -73,6 +72,7 @@ impl Item {
             }
             (Self::World(a), Self::World(b)) => a.is(b),
             (Self::Library(a), Self::Library(b)) => a.file == b.file,
+            (Self::Sheet(a, _), Self::Sheet(b, _)) => a == b,
             _ => self == other,
         }
     }
@@ -141,7 +141,7 @@ impl Places {
 
     pub(crate) fn on_sheet(&self) -> bool {
         let here = self.here.as_ref();
-        here.is_some_and(|here| matches!(here.item, Item::Sheet(_)))
+        here.is_some_and(|here| matches!(here.item, Item::Sheet(..)))
     }
 
     /// Until another press, a reveal or a change of owner belongs to the history step.
@@ -270,7 +270,8 @@ impl Place {
                 let (timeline, at) = (&app.timeline, app.timeline.position(id)?);
                 Some(timeline.events()[at].label(timeline.shape().days[at]))
             }
-            Item::Sheet(id) => name(app.sheet_title(id)?),
+            Item::Sheet(_, false) => name(""),
+            Item::Sheet(id, true) => name(app.sheet_title(id)?),
             Item::Run(id) => {
                 let run = app.encounters.run().filter(|run| run.id() == *id);
                 name(&run?.name)
@@ -316,14 +317,6 @@ impl Splat {
         Some(&by_hand.find(|member| member.id == id)?.facts.name)
     }
 
-    fn opened_sheet(&self) -> Option<Member<'_>> {
-        let shown = |member: &Member| match member {
-            Member::Sheet(_) => true,
-            Member::ByHand(_) => self.party.by_hand.form.is_some(),
-        };
-        self.party.current().filter(shown)
-    }
-
     /// A wide window can show both panes. The last selection owns the history entry.
     pub(crate) fn inventory_selected(&self) -> bool {
         self.party.reader.inventory.open
@@ -363,7 +356,10 @@ impl Splat {
             Page::Settings => Some(Item::Tab(PageTab::Settings(self.settings_tab))),
             Page::Campaign => Some(Item::Tab(PageTab::Campaign(self.campaign_tab()))),
             Page::Party if self.inventory_selected() => Some(Item::Inventory),
-            Page::Party => self.opened_sheet().map(|id| Item::Sheet(id.to_string())),
+            Page::Party => self.party.current().map(|member| {
+                let opened = self.party_sheet_open || self.party.by_hand.form.is_some();
+                Item::Sheet(member.to_string(), opened)
+            }),
             Page::Encounters => Some(
                 self.encounters
                     .open_encounter()
@@ -406,7 +402,7 @@ impl Splat {
     fn open_place(&mut self, place: &Place) -> bool {
         self.page = place.item.page();
         let already_open = match &place.item {
-            Item::World(_) => self.shows(place),
+            Item::World(_) | Item::Sheet(..) => self.shows(place),
             Item::Library(_) if !self.library.dirty() => self.shows(place),
             _ => self.current_item().holds(&place.item),
         };
@@ -446,12 +442,15 @@ impl Splat {
                 true
             }
             Item::Inventory => self.open_party_inventory(),
-            Item::Sheet(id) => {
-                self.party.choose(id.clone());
-                if !self.opened_sheet().is_some_and(|open| open.is(id)) {
+            Item::Sheet(id, opened) => {
+                if !self.party.choose(id.clone()) {
                     return false;
                 }
-                self.party_sheet_open = self.party.by_hand.form.is_none();
+                if !opened {
+                    self.party.by_hand.leave();
+                    self.party.reader.inventory.close();
+                }
+                self.party_sheet_open = *opened && self.party.by_hand.form.is_none();
                 true
             }
             Item::Library(at) => self.library.open_place(at),

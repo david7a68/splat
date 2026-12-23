@@ -528,7 +528,7 @@ fn a_link_or_the_history_opens_beside_a_draft() {
     let routes: [fn(&mut Bench, usize, &Place); 3] = [
         |b, _, place| assert!(!b.library.open_place(place)),
         |b, at, _| _ = b.library.open_link(at),
-        |b, at, _| b.library.press(at),
+        |b, at, _| _ = b.library.press(at),
     ];
     for route in routes {
         route(&mut bench, ash, &place);

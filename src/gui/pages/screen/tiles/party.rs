@@ -108,11 +108,19 @@ impl Layout {
             })
         };
         let wrapped = fullest(fits).unwrap_or(LEAST);
-        // One line for each player is calmer, but it does not cost a tall tile the AC.
-        let enough = |step: &Step| step.shown >= if detail { wrapped.shown.min(2) } else { 0 };
+        // The form with more values wins. One line for each player is calmer, so the table wins an
+        // equal number, and a tile with no room for two lines.
+        let values = |step: Step| {
+            rows.iter()
+                .map(|row| row.stats.len().min(step.shown))
+                .sum::<usize>()
+        };
+        let wins = |step: &Step| {
+            let whole = step.names == Names::First && values(*step) >= values(wrapped);
+            whole || !lines(2.0)
+        };
         let step = fullest(|step| table(step) + reserve <= room);
-        let step = step.filter(|step| step.names == Names::First || !lines(2.0));
-        if let Some(step) = step.filter(enough) {
+        if let Some(step) = step.filter(wins) {
             let columns = Columns::of(rows, step);
             let words = rows.iter().filter(|row| row.conditions > 0.0);
             let words = words.map(|row| S_F + row.conditions);
@@ -354,7 +362,7 @@ fn item(room: &mut Room, glance: &Glance, layout: &Layout, at: usize, tip: bool)
         ruled: rest == Rest::BOTH[0],
         ..Control::new(party_label(root, rest), "", ask(rest, Who::Party, key))
     });
-    let open: RowAct = Rc::new(move |root, _, cx| party::open_member(root, member.clone(), cx));
+    let open: RowAct = Rc::new(move |root, _, cx| _ = party::open_member(root, member.clone(), cx));
     RowContent {
         hover: Some(hover),
         asides: asides.unwrap_or_default(),
