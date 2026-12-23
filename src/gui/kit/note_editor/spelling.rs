@@ -418,7 +418,6 @@ fn ruled(item: MenuItem, rule: bool) -> MenuItem {
 /// The word that this editor added to the campaign's words, with Undo.
 pub(super) fn spell_result(
     state: &Entity<NoteState>,
-    id: &ElementId,
     window: &Window,
     cx: &App,
 ) -> Option<AnyElement> {
@@ -431,8 +430,7 @@ pub(super) fn spell_result(
     let added = word.map(|word| {
         let label = format!("Undo add “{word}”");
         let button = kit::Button::quiet(("undo-word", owner), label).density(Density::Read);
-        let scope = kit::UndoScope::new(id.clone());
-        let undo = kit::Undo::new(&scope, None, button, move |window, cx| {
+        let undo = kit::undo_button(button, move |window, cx| {
             spelling::change(owner, None, window, cx);
         });
         let words = format!("Added “{word}” to campaign words.");

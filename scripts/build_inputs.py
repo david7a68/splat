@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 
 def prepare(root, listing):
@@ -38,14 +39,20 @@ def prepare(root, listing):
 
     # Cargo trusts mtimes relative to its outputs, not to the previous check.
     # An input can even change between that check and the end of a build.
-    if not previous or previous.keys() - current.keys() or (
-        earliest is not None and any(
-            (Path(folder) / name).lstat().st_mtime_ns >= earliest
-            for folder, _, names in os.walk(target)
-            for name in names
-        )
+    # A deleted input needs no rule: Cargo misses each file that a build named.
+    reason = None
+    if not previous:
+        reason = "no record"
+    elif earliest is not None and any(
+        (Path(folder) / name).lstat().st_mtime_ns >= earliest
+        for folder, _, names in os.walk(target)
+        for name in names
     ):
-        print("Splat: rebuilding workspace outputs with unverified timestamps", file=sys.stderr)
+        reason = "old timestamp"
+    if reason:
+        # devenv hides this script's output when it succeeds, so keep a record.
+        with open(target / ".splat-cleans.log", "a") as log:
+            print(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), reason, file=log)
         subprocess.run(["cargo", "clean", "--locked", "--workspace", "--target-dir", target],
                        cwd=root, check=True, env=dict(os.environ, CARGO_BUILD_BUILD_DIR=str(target)))
     if current != previous:

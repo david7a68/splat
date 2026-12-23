@@ -74,16 +74,35 @@ fn a_quick_action_is_the_trackers_own_act() {
     let from_tile = newest(&mut shell);
     result_at_footer(&mut shell, "Undo: Enter room");
     shell.press("f6 ctrl-z");
-    assert_eq!(
-        clock(&mut shell),
-        10,
-        "Ctrl+Z in another tile is not this one's"
-    );
-    shell.press("alt-1 ctrl-z");
-    assert_eq!(clock(&mut shell), 0, "in the tile it is its Undo");
+    assert_eq!(clock(&mut shell), 0, "Undo from another tile");
     shell.press("ctrl-t");
+    shell.choose_menu("More actions for Elapsed race time", "Edit tracker…");
+    shell.type_text("Lap time");
+    shell.press("enter");
+    shell.expect_bounds("More actions for Lap time", "the renamed tracker");
+    shell.press("ctrl-z");
+    shell.expect_bounds(
+        "More actions for Elapsed race time",
+        "Undo belongs to Trackers",
+    );
     shell.click(Query::under("trackers-scroll", "Enter room"));
     assert_eq!(newest(&mut shell), from_tile, "one change from both places");
+    shell.click("New tracker");
+    shell.type_text("Watch");
+    shell.press("enter");
+    shell.click("Set value: Watch");
+    shell.type_text("7");
+    assert_eq!(asking(&mut shell).as_deref(), Some("7"));
+    shell.choose_menu("More actions for Watch", "Delete tracker");
+    assert_eq!(asking(&mut shell), None);
+    shell.press("alt-1 1");
+    assert_eq!(
+        clock(&mut shell),
+        20,
+        "the deleted field no longer owns the digits"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(clock(&mut shell), 10);
     // An amount that waits in Trackers goes when Trackers does, and the digits act again.
     shell.click(Query::under("trackers-scroll", "Fight minute…"));
     shell.type_text("7");
@@ -406,7 +425,7 @@ fn the_due_tile_is_the_trackers_due_list() {
             let trackers = &mut root.app.trackers;
             let first = trackers.due_rows[0].clone();
             let ticks: Vec<_> = first.checks.into_iter().map(|(_, tick)| tick).collect();
-            trackers.press_done(&first.notice, &ticks, &AskedIn::Trackers, now);
+            trackers.press_done(&first.notice, &ticks, now);
         });
     };
     finish_first(&mut shell);
@@ -512,4 +531,8 @@ fn trackers_in_the_lookup_tile_and_the_timeline_result() {
     assert_eq!((events(&mut shell), clock(&mut shell)), (before, now));
     shell.click_through(&["Add to Timeline", "Show event"]);
     assert_eq!(shell.page(), Page::Timeline);
+    shell.click(&undo);
+    shell.click("DM screen");
+    shell.press("f6 ctrl-z");
+    assert_eq!(clock(&mut shell), now - 10, "one ticket for the event");
 }

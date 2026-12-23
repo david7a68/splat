@@ -4,7 +4,7 @@ use crate::gui::kit;
 use crate::gui::pages::trackers::{self, measure};
 use crate::gui::theme::{Density, L, S, Type, TypeFace as _, XS, colors};
 use crate::trackers::ledger::NoticeRef;
-use crate::trackers::view::{AskedIn, DueRow};
+use crate::trackers::view::DueRow;
 use crate::trackers::{Act, Clock, Trackers, clock_now};
 use gpui::{ParentElement, Pixels, Styled, Window, px};
 use std::rc::Rc;
@@ -121,7 +121,7 @@ pub(super) fn view(room: &mut Room) -> View {
 
 fn notice(room: &Room, due: &DueRow, layout: Layout, controls: &RowControls) -> RowContent {
     let c = colors();
-    let (window, from) = (&*room.window, super::asked_in(&room.key));
+    let window = &*room.window;
     let Layout {
         below,
         width,
@@ -163,25 +163,25 @@ fn notice(room: &Room, due: &DueRow, layout: Layout, controls: &RowControls) -> 
         .child(words)
         .children(changes.map(|words| kit::text::one_line(Type::Small, c.muted, words)))
         .children(link);
-    let act = |act: fn(&mut Trackers, &DueRow, &AskedIn, Clock<'_>)| -> RowAct {
-        let (due, from) = (due.clone(), from.clone());
+    let act = |act: fn(&mut Trackers, &DueRow, Clock<'_>)| -> RowAct {
+        let due = due.clone();
         Rc::new(move |root, _, _| {
             let now = clock_now(&mut root.app.timeline);
-            act(&mut root.app.trackers, &due, &from, now);
+            act(&mut root.app.trackers, &due, now);
         })
     };
-    let dismiss = act(|trackers, due, from, now| {
+    let dismiss = act(|trackers, due, now| {
         let drawn = &due.notice;
-        trackers.end(drawn, Act::Dismiss { drawn }, from, now);
+        trackers.end(drawn, Act::Dismiss { drawn }, now);
     });
     let checks = !due.checks.is_empty();
     let mut menu = Vec::new();
     if has_menu(due, below) {
         menu.extend(checks.then(|| Control::new("Dismiss", "", dismiss.clone())));
         menu.extend(due.dismiss_series.as_ref().map(|label| {
-            let all = act(|trackers, due, from, now| {
+            let all = act(|trackers, due, now| {
                 let drawn = &due.notice;
-                trackers.end(drawn, Act::DismissAll { drawn }, from, now);
+                trackers.end(drawn, Act::DismissAll { drawn }, now);
             });
             Control::new(label, "", all)
         }));
@@ -204,9 +204,9 @@ fn notice(room: &Room, due: &DueRow, layout: Layout, controls: &RowControls) -> 
     let button = match review {
         true => Control::new(label, format!("Review in Trackers: {short}"), open.clone()),
         false => {
-            let done = act(|trackers, due, from, now| {
+            let done = act(|trackers, due, now| {
                 let ticks: Vec<_> = due.checks.iter().map(|(_, tick)| tick.clone()).collect();
-                trackers.press_done(&due.notice, &ticks, from, now);
+                trackers.press_done(&due.notice, &ticks, now);
             });
             Control::new(label, format!("Done: {short}"), done)
         }

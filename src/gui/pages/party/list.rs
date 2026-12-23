@@ -42,6 +42,28 @@ impl Ribbon {
     }
 }
 
+/// The room for the cards, and how many show whole.
+pub(super) struct Fit {
+    bag: Pixels,
+    room: Pixels,
+    page: usize,
+}
+
+impl Fit {
+    pub(super) fn of(root: &SplatRoot, width: Pixels) -> Self {
+        let shared = root.app.settings.campaign_session().1.is_some()
+            && root.app.party.reader.local_scope().is_some();
+        let bag = if shared { px(96.) } else { Pixels::ZERO };
+        let room = (width - bag).max(px(1.));
+        let page = ((room / CARD_MIN).floor() as usize).max(1);
+        Self { bag, room, page }
+    }
+
+    pub(super) fn hides(&self, count: usize) -> bool {
+        count > self.page
+    }
+}
+
 fn selected(root: &SplatRoot) -> Option<String> {
     let party = &root.app.party;
     let by_hand = party.by_hand.selected.map(|id| id.to_string());
@@ -54,22 +76,20 @@ pub(super) fn list(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let shared = root.app.settings.campaign_session().1.is_some()
-        && root.app.party.reader.local_scope().is_some();
-    let bag = if shared { px(96.) } else { Pixels::ZERO };
-    let room = (width - bag).max(px(1.));
+    let fit = Fit::of(root, width);
+    let (bag, room) = (fit.bag, fit.room);
     let chosen = selected(root);
     let glances = super::glances(root);
     let state = &mut root.pages.party.members;
     let ids = |glances: &Vec<Glance>| glances.iter().map(|g| Some(g.id.clone().into())).collect();
     let index = state.index.of(&glances, ids);
     let count = index.len();
-    let page = ((room / CARD_MIN).floor() as usize).clamp(1, count.max(1));
+    let page = fit.page.min(count.max(1));
     let step = (room / page as f32).min(px(320.));
     let lines = Type::Name.line_px() + Type::Numeral.line_px() + Type::Small.line_px() * 2.;
     let height = lines + S * 2. + XS;
     let body = height
-        + if count > page {
+        + if fit.hides(count) {
             SCROLL_BAR_WIDTH
         } else {
             Pixels::ZERO
@@ -99,7 +119,7 @@ pub(super) fn list(
     };
     let name = ("party_members_list", "Party members");
     let line = keys.strip(name, root, (room, step), card, window, cx);
-    let inventory = shared.then(|| inventory(root, bag, body, window, cx));
+    let inventory = (bag > Pixels::ZERO).then(|| inventory(root, bag, body, window, cx));
     kit::h_flex()
         .w_full()
         .flex_none()
@@ -164,7 +184,13 @@ fn inventory(
 
 fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
     let Ok(id) = id.parse::<Uuid>() else {
-        return Vec::new();
+        let member = id.to_owned();
+        let copy = move |root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>| {
+            copy_details(root, &member, window, cx);
+        };
+        let copy = kit::RowCommand::menu("Copy sheet details", copy);
+        let read = root.app.party.sheet(id).is_some();
+        return Vec::from_iter(read.then_some(copy));
     };
     let by_hand = &root.app.party.by_hand;
     let unsaved = by_hand
@@ -180,9 +206,25 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
     member.into_iter().collect()
 }
 
+/// What the import made of a sheet, for a report. The DM can change none of it here.
+fn copy_details(root: &mut SplatRoot, id: &str, window: &mut Window, cx: &mut gpui::App) {
+    let party = &root.app.party;
+    let Some(record) = party.sheet(id) else {
+        return;
+    };
+    let mut lines = splat_party_page::technical(record);
+    let folder = party.reader.campaign_path();
+    let path = folder.map(|folder| record.campaign_path(folder));
+    lines.extend(path.map(|path| format!("Campaign copy: {}", path.display())));
+    let keys = &mut root.pages.party.members.keys;
+    keys.copy_link(id.to_owned().into(), lines.join("\n"), window, cx);
+}
+
 struct Member<'a> {
     glance: &'a Glance,
     summary: String,
+    /// The class and the level in the card's few letters: `Fighter 6`.
+    class: String,
     source: Option<String>,
     conditions: Vec<String>,
     attention: Option<kit::Status>,
@@ -207,21 +249,37 @@ impl<'a> Member<'a> {
             .unwrap_or_default();
         let conflict = party.combat_for(&glance.id);
         let conflict = conflict.is_some_and(|sync| matches!(sync.state(), SyncState::Conflict));
-        let sheet = conflict.then_some("the last full sheet");
-        let source = glance.hp_from.words().or(sheet);
+        let from = &glance.hp_from;
+        let source = match from.words() {
+            None if conflict => Some("the last full sheet"),
+            words => glance.hp_apart.then(|| words.unwrap_or("the sheet")),
+        };
         let source = source.map(|source| format!("HP from {source}"));
-        let class = splat_party_page::classes_and_level;
-        let summary = match (by_hand, record) {
-            (Some(member), _) => class(&member.facts.class, member.facts.level),
-            (_, Some(record)) => class(
-                &splat_party_page::classes(record),
-                Some(record.character.level),
-            ),
-            _ => super::sheet::missing_sheet(party.connected()).to_owned(),
+        let class = match (by_hand, record) {
+            (Some(member), _) => {
+                let level = member.facts.level.map(|level| level.to_string());
+                Some((member.facts.class.clone(), level))
+            }
+            (_, Some(record)) => {
+                let level = record.character.level.to_string();
+                Some((splat_party_page::classes(record), Some(level)))
+            }
+            _ => None,
+        };
+        let missing = || super::sheet::missing_sheet(party.connected()).to_owned();
+        let (summary, class) = match class {
+            None => (missing(), "Not read yet".to_owned()),
+            Some((class, level)) => {
+                let summary = splat_party_page::classes_and_level(&class, level.as_ref());
+                let short = level.filter(|_| !class.is_empty());
+                let short = short.map(|level| format!("{class} {level}"));
+                (summary.clone(), short.unwrap_or(summary))
+            }
         };
         Self {
             glance,
             summary,
+            class,
             source,
             conditions,
             attention: attention(root, &glance.id),
@@ -259,20 +317,22 @@ impl<'a> Member<'a> {
         let c = colors();
         let line = kit::h_flex()
             .h(Type::Small.line_px())
-            .gap(XS)
+            .gap(S)
             .whitespace_nowrap();
         let small =
             |color, words: &SharedString| kit::text::one_line(Type::Small, color, words.clone());
         let attention = self.attention.as_ref();
-        let line = line
+        let conditions = (!self.glance.conditions.is_empty()).then(|| {
+            let words = self.glance.condition_words().into();
+            let words = small(c.participant.condition, &words);
+            kit::target(words.min_w_0(), self.part("conditions"))
+        });
+        let quiet = |words: &String| small(c.muted, &words.clone().into()).min_w_0();
+        line.child(quiet(&self.class).flex_none().max_w(gpui::relative(0.6)))
+            .children(self.kind.map(|kind| kit::secondary_text(kind).flex_none()))
             .children(attention.map(|status| small(status.color, &status.word).flex_none()))
-            .children(self.kind.map(|kind| kit::secondary_text(kind).flex_none()));
-        if !self.conditions.is_empty() {
-            let words = small(c.participant.condition, &self.conditions.join(" · ").into());
-            return line.child(kit::target(words.min_w_0(), self.part("conditions")));
-        }
-        let summary = self.source.as_ref().unwrap_or(&self.summary);
-        line.child(small(c.muted, &summary.clone().into()).min_w_0())
+            .children(conditions)
+            .children(self.source.as_ref().map(quiet))
     }
 
     fn health(&self, room: Pixels) -> gpui::Div {

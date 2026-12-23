@@ -141,8 +141,10 @@ patch digest, source trees, executables and exit codes. The label defaults to th
 
 On a verified offload run the scheduler compares the input digests before the command.
 The shell checks the listed files against the checkout's Cargo cache. It discards workspace
-outputs if a file disappeared, a changed input has an old timestamp, or the cache lacks a
-record. Use the checkout's default target directory. Test both checks with
+outputs if a changed input has an old timestamp or the cache lacks a record, and adds a line
+with the time and the reason to `target/.splat-cleans.log`. Cargo finds a deleted file by its
+name, so a build script must name each file it reads, not only the folder. Use the checkout's
+default target directory. Test both checks with
 `devenv shell -- python3 scripts/test_red_run.py`.
 
 ## Build layout
@@ -380,7 +382,7 @@ window to clear the samples. You can leave Splat running.
 
 - **Controls** shows actions, fields, choices, pickers, menus, messages, Undo and a dialog.
   Try Tab, Space and Escape. The action label shows which sample you pressed.
-  Press Ctrl+Z after a press in one of the two panes: it undoes that pane's action.
+  Try the Undo buttons for Ash and Rook. Each button identifies its own action.
 - **List and editor** lets you search, choose a session with the arrows and Enter, edit its
   Markdown and move the splitter.
 
