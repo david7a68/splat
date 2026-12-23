@@ -168,6 +168,27 @@ fn library_search_layout() {
                 arrow.left()
             };
             assert_eq!(caret(shell, "Habitat"), caret(shell, "Size"));
+            shell.press("escape");
+            // With a package New entry is ready, and an edit blocks it. Neither moves Manage packages.
+            let package =
+                crate::library::create_module(&shell.home().join("frost"), "Frost", "frost")
+                    .unwrap();
+            let text = crate::library::note_text("Deep frost", "rule", None);
+            std::fs::write(package.path.join("Deep frost.md"), text).unwrap();
+            shell.update_app(|app| app.campaigns.register_module(package).unwrap());
+            loaded(shell);
+            search(shell, "Deep frost");
+            shell.click_starting("Deep frost · ");
+            shell.click("Edit Markdown");
+            let ready = |shell: &mut Shell| {
+                shell.read_app(|app| app.library.new_entry_blocked(&app.campaigns).is_none())
+            };
+            assert!(ready(shell));
+            assert_eq!(shell.expect_unclipped("id:library-packages"), manage);
+            shell.click("Markdown editor");
+            shell.type_text("Cold.");
+            assert!(shell.library_dirty() && !ready(shell));
+            assert_eq!(shell.expect_unclipped("id:library-packages"), manage);
             results
         },
     );

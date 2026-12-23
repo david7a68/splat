@@ -1436,9 +1436,10 @@ table.
 
 Library is one catalogue of built-in, package and campaign entries. Its [header](#page-headers) has the
 count of the scope, the files to fix, `New entry…` as the main act, and `Manage packages…` in `⋯`. When Library
-cannot read its entries, the message has `Try again`. With no campaign open, `New entry…` is blocked, so
-`Manage packages…` stands beside it as a quiet act. The page then says what it is for and which actions need
-a campaign, and gives one quiet action: `Add campaign`, or `Open a campaign`, which opens the rail's switcher.
+cannot read its entries, the message has `Try again`. With no campaign open, a package is the next step, so
+`Manage packages…` stands beside `New entry…` as a quiet act. Only the campaign decides its place, never an
+edit. The page then says what it is for and which actions need a campaign, and gives one quiet action:
+`Add campaign`, or `Open a campaign`, which opens the rail's switcher.
 
 **Scope and sections.** Library opens on `This campaign can use`. `Made for this campaign`, `Everything on
 this computer` or one package changes the list, never the active campaign. The menu gives each choice its

@@ -112,7 +112,6 @@ pub(super) fn render(
     let blocked = library.new_entry_blocked(campaigns);
     let packages = kit::clicked(cx, |root| root.app.library.toggle_package_form());
     let manage = "Manage packages…";
-    let first = no_campaign && blocked.is_some();
     let header = kit::Header::new("Library")
         .count((total > 0).then(|| crate::design::count(total, "entry", "entries")))
         .status(issues(root, index, cx))
@@ -123,8 +122,8 @@ pub(super) fn render(
                 .blocked(blocked)
                 .on_click(kit::clicked(cx, super::new_item)),
         );
-    // With no campaign and no package, a package is the next step.
-    let header = if first {
+    // With no campaign, a package is the next step. An edit must not move the act.
+    let header = if no_campaign {
         let packages = kit::Button::quiet("library-packages", manage).on_click(packages);
         header.quiet(packages.blocked(locked))
     } else {
