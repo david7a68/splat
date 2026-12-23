@@ -1129,9 +1129,13 @@ fn places_groups_and_events_connect_from_both_ends() {
     let facts = world::related::related_facts(&index.items[at("Guild")], &index);
     let from = facts.from.iter().flat_map(|group| &group.pages);
     let said: Vec<_> = from
-        .flat_map(|(_, _, lines)| lines.iter().map(|line| &*line.0))
+        .flat_map(|(source, _, lines)| {
+            let name = &*index.items[*source].entry.name;
+            lines.iter().map(move |line| (name, &*line.0))
+        })
         .collect();
-    assert_eq!(said, ["Member of Guild.", "Owes Guild money."]);
+    let expected = [("Rook", "Member of Guild."), ("Zarel", "Owes Guild money.")];
+    assert_eq!(said, expected);
     let relations = |name: &str| {
         let facts = world::related::related_facts(&index.items[at(name)], &index);
         let facts = facts.relationships.into_iter();
