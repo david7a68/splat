@@ -261,7 +261,7 @@ fn npc_fields(
     };
     let save = picker.on(|ed, (): &()| ed.save_npc());
     let parts = npc_card::npc_parts(
-        (child(id, "npc-name"), child(id, "npc-reroll")),
+        (child(id, "npc-name"), child(id, "npc-reroll"), false),
         npc,
         &destination,
         picker.on(|ed, words: &str| {

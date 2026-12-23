@@ -266,7 +266,7 @@ Read the part's doc comment and its callers. See
 | Offer a first step in an empty pane | [Empty state](../src/gui/kit/empty.rs) fits each action to its label and gives forms the available width up to the reading measure | Supply the purpose, first action or form and any alternatives |
 | Say what an act did, with its Undo | [`kit::acts`](../src/gui/kit/acts.rs) draws the refusal, the newest result and the older ones of an `Acts` store | Name the object, the words and what Undo does. See [Messages and results](#messages-and-results) |
 | Save a draft | [`SaveBar`](../src/gui/kit/acts.rs) draws the state, Discard or Cancel, and Save | Fill a `design::Save`. See [The save row](#the-save-row) |
-| Resolve a changed file | [`Message::draft_choices`](../src/gui/kit/message.rs) orders the actions and asks before a write that has no Undo. [`DraftComparison`](../src/gui/kit/comparison.rs) aligns changed lines, scrolls to the selected group and copies either side | Supply the draft and the disk text, the risk of each choice and the checked writes |
+| Resolve a changed file | [`Message::draft_choices`](../src/gui/kit/message.rs) orders the actions and asks before a write that has no Undo. [`DraftComparison`](../src/gui/kit/comparison.rs) aligns changed lines, scrolls to the selected group and copies either side. Use `file_first` for Encounters | Supply the draft and the disk text, the risk of each choice and the checked writes |
 | Return from a form or panel | [`pane_step::Detour`](../src/gui/kit/pane_step.rs) remembers the control and checks that it is still on screen after closing | Identify the owner, the page and when the detour is open |
 | Find and edit a passage | [`FindBar`](../src/gui/kit/find.rs) owns the query, the options, navigation, Edit match and Replace | Which documents share the same `FindHandle` |
 | Show copy confirmation | [`Button::copied`](../src/gui/kit/button.rs) reserves both labels and keeps the action name. [`Copied`](../src/gui/kit/copied.rs) writes the text or the file and times the confirmation | Supply the owner and the text or file |
@@ -284,7 +284,7 @@ Read the part's doc comment and its callers. See
 | Show HP | [`hp::readout`](../src/gui/kit/hp.rs) draws lost HP with more weight. `hp::current_type` is the type to measure with | Current and maximum HP |
 | Edit a short preview | [`markdown::card`](../src/gui/kit/markdown/card.rs) fits complete lines and maps a press to the Markdown byte | Supply room after the title, properties and actions and open the editor there |
 | Show prose in a DM screen tile | [`TileProse`](../src/gui/kit/markdown/tile.rs) sets the measure, the headings and the tables of a tile | Supply the note and its actions |
-| Inspect a map or picture | [`markdown::image_preview(id, path, name, size)`](../src/gui/kit/markdown/viewer.rs) keeps small art at its own size and opens the same viewer as a Markdown figure | A stable id, local file, label and thumbnail size |
+| Inspect a map or picture | [`markdown::image_preview(id, path, name, size)`](../src/gui/kit/markdown/viewer.rs) keeps small art at its own size. Use `markdown::framed_image` to fit the picture to a document’s frame. Both open the same viewer as a Markdown figure. Use `picture` for a noninteractive background | A stable id, local file, label and thumbnail size or frame |
 | Edit a document | [`NoteEditor::fill`](../src/gui/kit/note_editor/mod.rs) and [`TextEditor::fill`](../src/gui/kit/field.rs) use the page surface and show the focus ring while editing. Use the note editor for link completion, repair, changes and removal | Document, source mode and actions |
 | Preview an object | [`link_card`](../src/gui/kit/link_card.rs) shows the object a link or row opens | Give an object row its key list and row number. Use `None` where the arrows open the row in the reader, and omit the card for the open result |
 | Read a spell | [`spell`](../src/gui/kit/spell.rs) draws the casting facts and the description, including options, tables and upgrades | Supply the casting facts for this creature or sheet. Use `parts` in a reader and `compact` elsewhere. The reader owns navigation and Find |
@@ -292,7 +292,7 @@ Read the part's doc comment and its callers. See
 | Jump to a section or search excerpt | [`note_outline`](../src/gui/kit/note_outline.rs) numbers repeated headings. `NoteHandle::show_passage` reveals and marks the destination. Use [`Markdown::excerpt`](../src/gui/kit/markdown/mod.rs) with an [`Excerpt`](../src/gui/kit/markdown/jump.rs) for a read-only note | Supply the byte range in the current document and keep each visit with its pane |
 | Scroll a passage under a fixed heading | [`scroll_column(…).fit().reading()`](../src/gui/kit/scroll.rs) keeps short text compact and gives long text the reader’s keys | Set the maximum height and supply the heading and text |
 | Measure text or an action | [`measure::width`](../src/gui/kit/measure.rs) uses the widest line when text includes a line break. [`Button::width`](../src/gui/kit/button.rs) and [`Link::width`](../src/gui/kit/link.rs) measure the configured control | Supply the type and words as drawn, or which actions to show |
-| Edit a required number | [`Stepper::review`](../src/gui/kit/stepper.rs) keeps incomplete input in the same field while the DM corrects it | Give the accepted value and any rejected words. Use `on_escape` when the form owns Escape |
+| Edit a required number | [`Stepper::review`](../src/gui/kit/stepper.rs) keeps incomplete input in the same field while the DM corrects it. A new value replaces a valid number | Give the accepted value and any rejected words. Use `on_escape` when the form owns Escape |
 | Suggest a completion | [`MenuButton::in_field`](../src/gui/kit/menu.rs) puts a menu of names inside a text field | Which names fit and what a choice writes |
 | Browse for a folder | [`TextField::with_browse`](../src/gui/kit/field.rs) keeps a quiet Browse beside the field | When to block Browse and how to use the path |
 | Filter a search in place | [`TextField::search_for`](../src/gui/kit/field.rs) keeps Clear, focus and Undo. [`FilterBar::search_actions`](../src/gui/kit/creature_filter.rs) adds search commands to the Filter menu and counts the typed filters | Which words to insert or remove |
@@ -397,7 +397,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Physical roll (`field`) | `field::roll(id, typed, label)`, `field::roll_label(typed, automatic)` | Keep the action beside the field. Enter and Use roll record the typed result. Only an empty field permits a new roll |
 | Editor (`field`) | `TextEditor::new(id, value).placeholder(..).name(..).rows(n).indent(bool).mono().text_type(Type).fill().read_only(..).focus(bool).handle(&EditorHandle).follow_links(from).on_note_link(f).on_change(f)` | Several lines that wrap. A press anywhere in its frame puts the caret in it. Its words are `Body` by default and `Mono` with `mono()`. With `follow_links(from)`, Ctrl+click (Cmd on a Mac) follows a link in the words: a note opens in Lookup, a web link in the browser. A link that names nothing and a dice link do nothing. A plain press only places the caret. `on_note_link(f)` opens a note link the caller's way |
 | Editor handle | `EditorHandle::new(placeholder, window, cx)`, `.words(cx)`, `.show_words(words, window, cx)`, `.caret(cx)`, `.set_caret(byte, cx)`, `.selection(cx)`, `.select(range, cx)`, `.focus(window, cx)`, `.bounds_at(byte, cx)` | An editor state that the page keeps, to read and place the caret and to write at it. `show_words` keeps the field's Undo history. `bounds_at` places a layer at a character |
-| Number (`stepper`) | `Stepper::new(id, name, value, range)`, then `.on_enter_or_leave(f)` or `.review(rejected, f)`; `.well(px).step(n).change().signed().beside().blocked(Option<reason>).on_escape(f)`; `stepper::well_for(window, digits)`, `stepper::digits(n)` | A value that the DM can change: `Decrease <name>`, a well to type in, `Increase <name>`. See [Editable numbers](#editable-numbers) |
+| Number (`stepper`) | `Stepper::new(id, name, value, range)`, then `.on_enter_or_leave(f)` or `.review(rejected, f)`; `.well(px).step(n).change().signed().beside().blocked(Option<reason>).on_escape(f)`; `stepper::well_for(window, digits)`, `stepper::digits(n)` | A change from the page replaces a valid number. The DM has `Decrease <name>`, a well to type in, `Increase <name>`. See [Editable numbers](#editable-numbers) |
 | Checkbox (`checkbox`) | `Checkbox::new(id, label, checked).mixed(bool).name(words).hint(words).blocked(..).focus_handle(&FocusHandle).on_click(f)`, `Switch::new(id, label, on).blocked(..).on_click(f)` | Yes/no settings. `mixed` draws a dash and reports a mixed state. Words that wrap stay inside the press target. A line that cannot be chosen shows its words alone, muted, in `Small`, with no box |
 | Tabs (`tabs`) | `Segmented::new(id, options, chosen).small().width(px).on_select(\|&usize, window, cx\|)`, `tabs::scope(element, row_id)`, `scope_with(element, "Context", row_id)` | Page tabs and small exclusive choices: words with an underline, no pill and no fill. Each segment is as wide as its words in their widest state (`Strong`), and its words start `S` from its left edge, so nothing moves when the choice changes. Tab stops once, on the chosen segment. There, Left and Right choose the segment before or after and wrap. Ctrl+Tab and Ctrl+Shift+Tab step the row of the innermost tabs scope on the keyboard's path: give the narrowest element that holds the row and its page the scope. A small exclusive choice gets no scope, because it heads nothing |
 | Menu (`menu`) | `MenuButton::new(id, Button)`, `::icon(id, IconButton)`, `::more(menu_id, trigger_id, subject)`, `::link(id, Link)`, `::status(id, StatusLink)`, then `.heading(words).item(MenuItem).items_when_open(f).match_width().in_field(TextField).undo_in(scope)`; `MenuItem::new(label)` or `::keyed(id, label)`, then `.icon(..).checked(bool).detail(words).key(words).rule_before().heading_before(words).blocked(Option<reason>).destructive().removal().on_click(f)` | `MenuItem::detail` is one muted `Small` line under the words that says what the choice is, read as part of its name; a blocked reason takes its place. `removal` puts the item last. `items_when_open` makes items from data only while the menu is open. `match_width` makes the menu at least as wide as its button. See [Menus, drop-downs and choices](#menus-drop-downs-and-choices) |
@@ -444,8 +444,8 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Markdown (`markdown`) | `markdown(id, source)`, then `.document(NoteFile)`, `.rolls_of(id)`, `.in_row()`, `.entry(name)`, `.find(&FindHandle)`, `.jump_in(&ScrollHandle)`, `.lands(&Landing)`, `.excerpt(Option<&Excerpt>)`, `.compact()`, `.full_width()`, `.wide_tables()`, `.start(byte)`, `.end(byte)` | Every Markdown document, including links in table cells. For a read-only passage, keep `markdown::Excerpt::new(document, bytes, scroll)` with the visit: it reveals the passage and marks it briefly. See [Reader parts](#reader-parts) |
 | Tile prose | `TileProse::new(id, words)`, `::show(markdown)`, `::editor(id, snapshot, links)`, `::preview(words, width, height)`, `::heading(title, first)` | A note, an entry or an editor in a DM screen tile. The design lint (`tile-prose`) keeps the tiles to it |
 | Card preview | `markdown::card(words, width, height, hits, window)` | A clickable excerpt with the reader’s source positions. It keeps only complete lines, with an ellipsis when more follows |
-| Picture | `markdown::image_preview(id, path, name, size)` | A standalone thumbnail. Its target can exceed the picture’s native size |
-| Comparison (`comparison`) | `DraftComparison::new(id, draft, disk).source().compare(f)` | Aligns the two texts with `design::aligned`. Marks changed lines and hatches missing ones. Shows the count, Previous and Next, and a copy button on each side of the selected change. It follows the draft as the DM types. See [Keeping a draft](#keeping-a-draft) |
+| Picture | `markdown::image_preview(id, path, name, size)`, `markdown::framed_image(id, path, name)`, `markdown::picture(path, fit)` | A standalone thumbnail, a picture fitted to its frame or a background without a control |
+| Comparison (`comparison`) | `DraftComparison::new(id, draft, disk).source().file_first().compare(f)` | Aligns the two texts with `design::aligned`. Marks changed lines and hatches missing ones. Shows the count, Previous and Next, and a copy button on each side of the selected change. It follows the draft as the DM types. See [Keeping a draft](#keeping-a-draft) |
 | Empty state (`empty`) | `empty_state(glyph, title, body, Option<action>)`, `empty::with_link(glyph, title, (before, link, after), action)`, `empty::beside_form(glyph, title)`, `empty::steps(buttons)` | An empty pane or page: icon, serif title with no full stop (`Nothing planned yet`), purpose and one next step, at the top with normal padding. Omit the invitation to create while the creation form is open. `steps` separates first steps by `L` across and `S` down. A page’s own empty state comes from `pages::page_empty(page, …)`: its body starts with the page’s purpose line (`Page::purpose`), and the no-campaign state uses the same line |
 | Pager (`pager`) | `Pager::new(section, previous, next).count(words).name(words).on_turn(f)` or `.icons(name, f)` | Previous and next for a part that shows one page of a list |
 | Rail item (`nav`) | `NavItem::new(id, glyph, words).selected(bool).key(words).waiting(bool).count(Option<Button>).hint(..).on_click(f)` | The rail only. A page is selected with the fill and an accent bar. With a key, the item is a panel beside the page: its accessible name is its word alone, and open is its expanded state |
@@ -633,8 +633,8 @@ layer. `Hosted` is the same list beside a field that the page owns.
   ends the pending break.
 - A list filter says `Find <thing>…`. Library and Lookup say `Search <scope>…`. A search
   (`TextField::search_for`) reserves room for Clear even when empty. Clear and Escape empty it and keep
-  the keyboard in it. The next Escape closes the picker or panel. In Lookup, Clear also closes the
-  result, and Escape belongs to the panel (`on_clear`). A disabled field has no Clear.
+  the keyboard in it. The next Escape closes the picker or panel. In Lookup, Escape belongs to the
+  panel and leaves the words (`keeps_on_escape`). An empty or disabled field has no Clear.
 - When fewer words can help, `design::no_matches` says `No <things> match. Try fewer words.`
   When a scope or filter can hide a match, offer to search more widely or remove the filter.
 - Tab and Shift+Tab leave a `TextEditor` and type nothing. With `indent(true)` they indent and outdent,
@@ -668,7 +668,8 @@ layer. `Hosted` is the same list beside a field that the page owns.
 - Numbers of a thousand or more show commas (`1,000`), and a typed number can have them or not.
   `Stepper::change` shows a change (`+3`, `−1`) and its steps skip 0. `Stepper::signed` shows a modifier
   (`+0`, `−1`).
-- The well keeps the DM's words while they type. A typed number acts on Enter or when the well loses the
+- The well keeps the DM's words while they type. When the page supplies a different value, it replaces
+  a valid number even in a focused well. A typed number acts on Enter or when the well loses the
   keyboard (`on_enter_or_leave`), so it is one command, one Log line and one Undo step. A press on − or +
   starts from the typed number, and both are one change.
 - A wrong number keeps its words in the well and says why: `Enter a whole number.`,
@@ -1209,7 +1210,8 @@ the first difference, with context above, and follows the draft as the DM types.
 - Notes use the prose face, up to `READER_MEASURE` for each side. Sources use `Mono` and the available width.
 - In a session note, a template and World text, `Compare changes` and `Hide comparison` open and close it, and
   the editor keeps its place below. In the encounter editor, one line for each part that differs says it in the
-  DM's words (`your draft says “…”; the file says “…”.`), and the texts are under `Compare source text`.
+  DM's words (`your draft says “…”; the file says “…”.`). Under `Compare source text`, show the file on the
+  left and the original draft on the right (`file_first`).
 
 ## The Reader
 
@@ -1403,12 +1405,23 @@ never counted as one. Its mark is the error icon for a manifest that cannot be r
 for a deleted manifest or another problem. A choice of section closes an About with no draft. With a draft
 open, the row says `Save or discard the open draft to read the package details.`
 
-**Search and filters.** `Search name or text…` searches the chosen section, and another section keeps the
-words. The heading is `Search results` with a search, `Matches` with filters alone. When only close names
-match, say so (`matching::CLOSE_NAMES`). Creatures, spells, items and All kinds each keep their own filter.
-A search starts with the filter of the list and keeps its own changes. The menu's counts are for all the
-entries of the selected sources; `LibraryIndex::choices` works them out once for each change. With no match,
-offer `Search all sources`, or `Search all kinds` when the scope is already all sources, and keep the words.
+**Search and filters.** `Search name or text…` searches the chosen section, and another section keeps the words.
+New words close an About and open their best match, also when only close names match. Here and in Lookup, a
+space at an end or a capital letter makes no new words. The open entry is the active row: Enter goes to it, and
+Down goes on from it. A draft keeps the reader, and the best match is then the active row
+(`Library::leading_row`). An entry that the DM opened stays while the DM changes the section or the filters and
+the list holds it. A change outside Splat never moves the reader to a better match. The heading is `Results`
+with a search, `Matches` with filters alone. When only close names match, say so (`matching::CLOSE_NAMES`).
+Creatures, spells, items and All kinds each keep their own filter. A search starts with the filter of the list
+and keeps its own changes. The menu's counts are for all the entries of the selected sources;
+`LibraryIndex::choices` works them out once for each change.
+
+A search in one kind counts the matches of the other kinds beside the heading (`<N> more in other kinds`). With
+no match here, say `No matches in <kind>.` with `<N> matches in other kinds` below it. When no kind of these
+sources has one, count the other sources in the same way (`Found::hidden`). The count comes from the lists and
+the index, and ranks no hidden entry that has the words together. One press shows them and keeps the words and
+the filters. The sources change only when they hide the matches.
+
 A scope with no entry gives one primary `New entry…`. Enter in Search opens the row, and Ctrl+F then opens
 Find in that entry.
 
@@ -1517,18 +1530,25 @@ Search, so that its row can still be dragged. An open note that an edit took out
 `Outside these results`. The row menu has `Copy link` and `Add to <name>` for the open encounter or group. A
 drop and the copy both check the file and the heading again.
 
-With no words, list under `Recent` the last five entries and notes that Lookup showed. While an entry is
-open, fold them into `Recent (<N>)`. `Clear` empties the search, and `Clear entry` takes the open entry off
-the screen; Back returns to it. Another campaign starts Lookup again.
+The words stay until the DM changes them. A link leaves them with `Show <N> results`, and Enter in the search
+then opens the best match. `Clear` empties the search and leaves the open entry.
 
-**The reader.** Back and Forward put back the search, its result and the place in the text. Their hints name
-the keys only while Lookup has the keyboard. A link that matches several notes asks, and Back, Cancel or
-Escape return to its source. On Session, `Keep Lookup open` keeps the panel while the DM changes sections.
-The title line has `Open in World`, `Open in Library`, `Open this session` or `Open on the timeline`; the
-button takes its own line at the text edge when the title line has no room. The jump keeps the heading or
-the found passage. While a Library draft blocks it, say why above the entry. A session note or an event
-lists up to three lines under `Found here`, and a press goes to that line. World notes that cannot be read
-are one line with `Show`.
+With no words, list under `Recent` the last five entries and notes that Lookup showed. While an entry is
+open, fold them into `Recent (<N>)`. Another campaign starts Lookup again.
+
+**The keyboard** stays in Lookup while it is open. When the control with the keyboard goes away, what replaces it
+takes the keyboard (`pages::lookup::keeps_lost_focus`): the results after `Show all <N>`, the reader after a
+link, the name after `Generate NPC`, else the search. So no key runs a command of the page behind. Escape in
+Lookup closes Lookup first, also beside an open Library form.
+
+**The reader.** Back and Forward put back the words that stood beside the entry, its row when those words found
+it, and the place in the text. Their hints name the keys only while Lookup has the keyboard. A link that matches
+several notes asks, and Back, Cancel or Escape return to its source. On Session, `Keep Lookup open` keeps the
+panel while the DM changes sections. The title line has `Open in World`, `Open in Library`, `Open this session`
+or `Open on the timeline`; the button takes its own line at the text edge when the title line has no room. The
+jump keeps the heading or the found passage. While a Library draft blocks it, say why above the entry. A session
+note or an event lists up to three lines under `Found here`, and a press goes to that line. World notes that
+cannot be read are one line with `Show`.
 
 **New notes.** With a campaign open and no note of the exact name, offer `New NPC`, `New location` and a
 menu of every type, with `Plain note`, under the name. When other notes match, fold these under `Create a
@@ -1540,9 +1560,9 @@ or discards it, also through a restart ([Keeping a draft](#keeping-a-draft)). Wh
 one row names it with `Show`. Name and places scroll above Save, reroll and Discard.
 
 **Trackers** is a view of Lookup, never a third panel. Ctrl+T shows it, and Ctrl+T again shows what Lookup
-held, or closes the panel when Ctrl+T opened it. Ctrl+K and `Lookup` go to the search with its words
-selected; Ctrl+K inside Lookup closes the panel. A tile stays open. Ctrl+K in a note edits a link ([Links in
-a note](#links-in-a-note)). Ctrl+T restores its position and the last tracker control. Focus the search when
+held, or closes the panel when Ctrl+T opened it. Ctrl+K and `Lookup` always go to the search with its words
+selected, also from inside Lookup. Escape and Close close the panel; a tile stays open. Ctrl+K in a note edits a
+link ([Links in a note](#links-in-a-note)). Ctrl+T restores its position and the last tracker control. Focus the search when
 that control is gone, and the setup action when no tracker is in play.
 
 `Find a tracker…` filters trackers, lines, actions, day marks and notices. A match of the tracker or of an
@@ -1857,6 +1877,15 @@ title edits the note, and **Done** or Escape returns to the title. The card owns
 owns the words. **Open in World** opens that exact file, and Back returns to the card. Show **Insert link** only
 beside the session draft.
 
+**JSON Canvas.** Draw each item at its saved position and size. If the fields and arrows leave fewer
+than four lines for the editor, or a file card is narrow, show its title and open it in World on Enter.
+Keep all note and arrow actions in the menu at every size, including **Reconnect** for a missing
+note and **Insert link** beside a session draft. Larger cards also show shortcuts. Draw groups behind their contents. Keep text, web links,
+pictures, other files and references to part of a note on the board and in Overview. They have no note
+editor, Reconnect or removal action. Pictures and group backgrounds use exact campaign paths. Use the
+colours in the file. Add note leaves space for all these items. Ctrl+Alt+arrows work on every item.
+Tab into long text to use the reading keys.
+
 Drag the title to move a card. Save one move on release, and cancel on Escape or a release outside the canvas.
 Tab moves the focus ring between titles. Press Space to select a focused card. Delete, A and movement
 keys require the selected title to have the keyboard. Arrows move the card. Shift+arrows move it five
@@ -2125,7 +2154,8 @@ Splat cannot read stays under In progress with its file, and History names it on
 same name, each shows its folder or file everywhere it is named.
 
 The search finds encounters, groups and fights by name. It opens the first tab with a match when the open tab
-has none. Clear returns to the tab where the search began, unless the DM chose a tab in the meantime.
+has none. New words choose the first match, so the pane shows it and Enter acts on it. Clear returns to the
+tab where the search began, unless the DM chose a tab in the meantime, and to the row that the DM chose last.
 
 A click selects a row, and the row holds buttons for Start and Edit. The arrows move from file to file, past
 headings and unread files. Enter resumes a paused fight, returns to the open one, edits an encounter or a group,
@@ -2244,8 +2274,15 @@ the result below the stepper. An impossible result names the limit in the same p
 conditions and effects, the note, the loot and, in a roster, side, initiative group and starting HP. D&D Beyond
 decides the HP of a player while the encounter syncs. The form says so.
 
+A clean encounter or group follows changes to its file in place. Copy gives the original draft. Under the
+summary, name the parts that Overwrite takes from the draft. It keeps the other parts from the file.
+If Splat cannot separate Loot from notes safely, keep both versions and explain why.
+Check the file again on each attempt. Show a newer version for a fresh choice or name the file and the
+reason for a failure. After saving, show what the file holds.
+
 Each row, group and file owns its last result with its Undo. An edit of the row ends it. Save ends the results
-of the rows. Undo of a discard brings the draft back with them.
+of the rows. Keep a notice about cleared rolls through file comparisons and saves until the DM
+dismisses it or leaves the editor. Undo of a discard brings the draft back with its row results.
 
 ### Loot lists
 
@@ -2265,7 +2302,7 @@ lower count hides results and draws none again when it goes back up. A result th
 roll has to be added by hand. A missing or faulty table says why it cannot roll.
 
 The draft keeps typed words, a quantity and rolled results for their own encounter. A roll holds neither Back
-nor Save.
+nor Save. When Splat reloads a changed file, it clears that file’s pending rolls and says so.
 
 A creature's list is one cell of a table, so it refuses `;`. A Loot section that holds more than a list belongs
 to the text, and the editor says so.
@@ -3200,7 +3237,7 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - Ctrl+K and the rail's `Lookup` select its tab and focus the search with its words selected. Ctrl+T switches to
   Trackers and back. When the grid has no Lookup tile, they open the side panel.
 - A link in another tile opens here and brings the tab into view. Back goes through later passages and then to
-  the source tab.
+  the source tab. When both tabs share a tile, the linked entry has the keyboard, so Ctrl+F finds in it.
 - The tile has no Close. A short tile shows one result above its reader, and `Show all` expands the list.
 
 ### Placing a reference

@@ -186,6 +186,10 @@ impl RenderOnce for Stepper {
         let (low, high) = (*range.start(), *range.end());
         let locked = field.blocked.is_some();
         let (words, current) = entry.update(cx, |e, _| {
+            // Never submit an old number on blur. Unfinished words still need correction.
+            if e.value != field.value && e.current(shown, &range).is_some() {
+                e.typed = None;
+            }
             if let Some(kept) = &kept
                 && (kept.is_some() || e.current(shown, &range).is_none())
             {

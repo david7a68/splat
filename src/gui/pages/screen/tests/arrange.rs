@@ -107,7 +107,7 @@ fn a_drag_ends_with_its_grid_and_its_measures() {
     shell.pointer_batch(vec![keystroke("ctrl-k"), moved(free), button(false, free)]);
     assert!(side_panel(&mut shell) && arranging(&mut shell));
     expect_place(&mut shell, "fight", from, "its cells are gone");
-    shell.press("ctrl-k");
+    shell.click("Close Lookup");
     shell.click_through(&["Add grid", "Keep Grid 2"]);
     shell.press("ctrl-1");
     shell.mouse(Down, fight, none);
@@ -345,7 +345,7 @@ fn the_arrange_band_fits_a_narrow_page() {
     shell.expect_grid("Table", "the list of grids");
     shell.press("f2");
     shell.type_text("Camp");
-    shell.update_app(|app| app.toggle_lookup());
+    shell.update_app(|app| app.search_lookup());
     assert_eq!(
         renamed_to(&mut shell).as_deref(),
         Some("Camp"),

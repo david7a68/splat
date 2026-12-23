@@ -44,7 +44,9 @@ Six simulated prep sessions led to these checks.
 
 Save placements and visual connections in [JSON Canvas 1.0](https://jsoncanvas.org/spec/1.0/).
 Each note card refers to a Markdown file by its exact campaign path. Its ID
-belongs to that placement. Preserve unfamiliar data on save. Name a missing
+belongs to that placement. Draw the sizes, colours and positions from the file.
+Show text cards, groups, links, pictures and file references as read-only items.
+Keep their original JSON on save, including unfamiliar fields. Name a missing
 path and let the DM choose a replacement without losing the connections.
 Apply the [campaign file guarantees](../../AGENTS.md#data-integrity) to both
 files. Recovery never submits an action.
@@ -55,7 +57,7 @@ files. Recovery never submits an action.
   insert live excerpts. Ordinary copy and paste covers the first release.
 - **Connections** — Draw lines from fields or sentences and offer handles
   for frequently edited fields. Derive the lines from the notes.
-- **Workspace** — Add long-form note tabs, saved view positions, groups and
-  media cards.
+- **Workspace** — Add long-form note tabs, saved view positions and editing of
+  groups and media cards.
 - **Continuity** — Explore dated milestones and nested storylines if a DM
   still loses track of active leads across sessions.
