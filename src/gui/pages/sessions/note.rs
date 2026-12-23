@@ -22,7 +22,7 @@ pub(crate) struct State {
     previews: Memo<Revision, PreviewRows>,
     /// The conflicts that show a comparison: the note's and the template's.
     compared: [Option<u64>; 2],
-    page_text: Option<kit::NoteHandle>,
+    page_text: Option<PageText>,
     #[cfg(test)]
     pub(crate) platform_text: Option<kit::NoteHandle>,
 }
@@ -42,8 +42,36 @@ impl State {
     }
 }
 
+struct PageText {
+    note: kit::NoteHandle,
+    chosen: bool,
+}
+
+/// Only a press on empty page space offers the next words to this note.
+pub(crate) fn press_page(root: &mut SplatRoot, window: &mut Window, cx: &mut App) -> bool {
+    let run = root.app.page == crate::Page::Run;
+    let Some(text) = &mut root.pages.sessions.note.page_text else {
+        return run;
+    };
+    text.chosen = (run || !kit::field::typing(window) || text.note.focused(window, cx))
+        && !text.note.composing(window, cx);
+    run || text.chosen
+}
+
+pub(crate) fn leave_page_text(root: &mut SplatRoot) {
+    if let Some(text) = &mut root.pages.sessions.note.page_text {
+        text.chosen = false;
+    }
+}
+
 pub(crate) fn set_page_text(root: &mut SplatRoot, text: Option<kit::NoteHandle>) {
-    root.pages.sessions.note.page_text = text;
+    let current = &mut root.pages.sessions.note.page_text;
+    if current.as_ref().map(|text| &text.note) != text.as_ref() {
+        *current = text.map(|note| PageText {
+            note,
+            chosen: false,
+        });
+    }
     #[cfg(test)]
     {
         root.pages.sessions.note.platform_text = None;
@@ -69,8 +97,9 @@ pub(crate) fn text_input(
     window.handle_input(area, text.input_handler(cx), cx);
 }
 
-pub(crate) fn page_text(root: &SplatRoot) -> Option<kit::NoteHandle> {
-    root.pages.sessions.note.page_text.clone()
+pub(crate) fn page_text(root: &SplatRoot, window: &Window) -> Option<kit::NoteHandle> {
+    let text = root.pages.sessions.note.page_text.as_ref()?;
+    (text.chosen && root.focus.is_focused(window)).then(|| text.note.clone())
 }
 
 pub(super) fn handle(root: &SplatRoot, view: NoteView) -> Option<kit::NoteHandle> {
@@ -102,13 +131,12 @@ pub(super) fn keys(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    let Some(text) = page_text(root) else {
+    let Some(text) = page_text(root, window) else {
         return;
     };
-    let on_nothing = window
-        .focused(cx)
-        .is_none_or(|focused| focused == root.focus);
-    if !on_nothing || root.modal_open(window, cx) {
+    leave_page_text(root);
+    cx.notify();
+    if root.modal_open(window, cx) {
         return;
     }
     let modifiers = keystroke.modifiers;
@@ -118,7 +146,6 @@ pub(super) fn keys(
         if !modifiers.shift {
             text.paste_from_page(clipboard, window, cx);
             cx.stop_propagation();
-            cx.notify();
             return;
         }
         clipboard.and_then(|item| item.text())
@@ -143,7 +170,6 @@ pub(super) fn keys(
         cx,
     );
     cx.stop_propagation();
-    cx.notify();
 }
 
 pub(crate) fn edited(
@@ -273,7 +299,7 @@ pub(super) fn render(
         session.map_or_else(String::new, |id| id.to_string()),
     )));
     let (on_edit, on_step, on_move) = (cx.weak_entity(), cx.weak_entity(), cx.weak_entity());
-    let typed_here = in_panel && root.focus.is_focused(window);
+    let typed_here = in_panel && page_text(root, window).as_ref() == Some(&handle);
     if typed_here && handle.composing(window, cx) {
         handle.focus(window, cx);
     }

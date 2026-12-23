@@ -3666,12 +3666,26 @@ fn a_thread_draft_belongs_to_its_note() {
         assert!(shell.update_app(|app| app.sessions.gv_start_play(session)));
         (session, session_file(shell))
     };
+    let side = harness::layouts("world-thread-opener", Seed::Campaign, |shell| {
+        let id = shell.flat_note("Ira.md", "splat_type: npc", "");
+        play(shell, "Fog");
+        show(shell, id);
+        shell.scroll_into_view("Add thread…");
+        shell.click("Add thread…");
+        shell.press("escape");
+        shell.expect_focus("Add thread…");
+        shell.capture_layout("world-thread-opener");
+        shell.read(|root| root.pages.world.separate_connections)
+    });
+    assert!(!side.minimum && !side.narrow);
+    assert!(side.desktop && side.tall && side.full_4k);
     let (fog, first) = play(&mut shell, "Fog");
     let first_words = read_note(&first);
     show(&mut shell, ira);
     shell.click("Add thread…");
     shell.press("escape");
     shell.expect_no_target("Thread", "Escape closes an untouched thread");
+    shell.expect_focus("Add thread…");
     shell.click("Add thread…");
     let thread = "[[Ira]] owes a chart.";
     shell.replace_in("Thread", thread);

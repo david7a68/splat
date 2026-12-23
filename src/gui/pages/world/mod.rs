@@ -161,6 +161,14 @@ pub(crate) fn render(
         window,
         cx,
     );
+    let thread = page
+        .selected()
+        .zip(root.app.sessions.gv_played())
+        .map(|(note, session)| (campaign.id, note, session));
+    root.pages
+        .world
+        .threads
+        .show(thread, &root.focus, window, cx);
     super::canvas::visit(root);
     let width = root.page_width(window, cx);
     let directory = matches!(root.app.world_page.at.layout, Layout::Directory(_));

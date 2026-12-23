@@ -25,9 +25,21 @@ pub(crate) struct Fields {
     drafts: BTreeMap<Key, String>,
     pub(crate) acts: Acts<Fields>,
     focus: bool,
+    origin: kit::pane_step::Detour<Option<Key>>,
 }
 
 impl Fields {
+    pub(super) fn show(
+        &mut self,
+        key: Option<Key>,
+        page: &gpui::FocusHandle,
+        window: &mut gpui::Window,
+        cx: &mut gpui::App,
+    ) {
+        let open = key.is_some_and(|key| self.drafts.contains_key(&key));
+        self.origin.show(key, open, page, window, cx);
+    }
+
     /// Closes the draft. Words that the DM typed leave an Undo.
     fn close(&mut self, key: Key, name: &str, untouched: bool) {
         let Some(words) = self.drafts.remove(&key).filter(|_| !untouched) else {
@@ -244,7 +256,8 @@ pub(super) fn render(
                 },
             ))
         };
-        return Some(column.child(kit::button::line([button])).into_any_element());
+        let add = kit::button::flush_line([button]);
+        return Some(column.child(add).into_any_element());
     };
     let focus = std::mem::take(&mut fields.focus);
     let untouched = words.trim().is_empty() || words.trim() == link;

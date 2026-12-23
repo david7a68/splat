@@ -118,24 +118,18 @@ fn event_id(root: &mut SplatRoot, row: usize) -> Option<String> {
 
 pub(super) fn keys(root: &mut SplatRoot) -> kit::Keys<SplatRoot> {
     let count = view(root).len();
-    let (first, page) = root
-        .pages
-        .timeline
-        .column
-        .as_ref()
-        .map_or((0, 10), |(_, list)| {
-            let first = first_whole(list);
-            let bottom = list.viewport_bounds().bottom();
-            let shown = (first..count)
-                .take_while(|&row| {
-                    list.bounds_for_item(row)
-                        .is_some_and(|b| b.bottom() <= bottom)
-                })
-                .count();
-            (first, shown.max(1))
-        });
-    let open = open_row(root).filter(|row| (first..first + page).contains(row));
-    let start = event_id(root, open.unwrap_or(first));
+    let page = root.pages.timeline.column.as_ref().map_or(10, |(_, list)| {
+        let first = first_whole(list);
+        let bottom = list.viewport_bounds().bottom();
+        let shown = (first..count)
+            .take_while(|&row| {
+                list.bounds_for_item(row)
+                    .is_some_and(|b| b.bottom() <= bottom)
+            })
+            .count();
+        shown.max(1)
+    });
+    let start = root.app.timeline_page.selected.clone();
     kit::Keys::new(
         count,
         page,
@@ -180,13 +174,14 @@ pub(crate) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         )
         .into_any_element();
     }
-    let reveal = root.app.timeline_page.scroll_to.is_some();
-    let scroll = follow_place(root, &rows);
+    let (scroll, reveal) = follow_place(root, &rows);
     let first = first_whole(&scroll);
     let marks = Marks::of(root);
     let keys = keys(root);
-    if reveal && let Some(row) = open_row(root) {
+    if let Some(row) = reveal {
         keys.track_active(root, row);
+    } else if keys.active(root).is_none() && open_row(root).is_none() {
+        keys.suggest(root, Some(first), false);
     }
     let row_keys = keys.clone();
     let entity = cx.entity();
@@ -215,7 +210,7 @@ fn first_whole(list: &ListState) -> usize {
 }
 
 /// Keep the reader's place when the events or the filters change.
-fn follow_place(root: &mut SplatRoot, rows: &Arc<Vec<usize>>) -> ListState {
+fn follow_place(root: &mut SplatRoot, rows: &Arc<Vec<usize>>) -> (ListState, Option<usize>) {
     let filters = root.app.timeline_page.filters.clone();
     let campaign = root.app.campaigns.active_id();
     let key = kit::PlaceKey::new("timeline-list", campaign).view(&filters);
@@ -246,15 +241,19 @@ fn follow_place(root: &mut SplatRoot, rows: &Arc<Vec<usize>>) -> ListState {
     });
     let order = rows.iter().map(|&at| kit::RowKey::of(&events[at].id));
     root.pages.lists.measured(&key, scroll, changed, order);
-    if let Some(target) = root.app.timeline_page.scroll_to.take()
-        && let Ok(row) = rows.binary_search(&target)
-    {
+    let reveal = root
+        .app
+        .timeline_page
+        .scroll_to
+        .take()
+        .and_then(|at| rows.binary_search(&at).ok());
+    if let Some(row) = reveal {
         scroll.show(row.saturating_sub(1), 0., None);
     }
     let top = scroll.top(Some(rows.len())).map_or(0, |(row, _)| row);
     let top = rows[top.min(rows.len() - 1)];
     root.pages.timeline.last_list = Some((filters, top));
-    scroll.clone()
+    (scroll.clone(), reveal)
 }
 
 pub(super) fn delete_event(

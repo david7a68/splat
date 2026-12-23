@@ -526,7 +526,7 @@ impl Shell {
                 if matches!(frames, Settle::Input { .. }) {
                     self.read_root_window(|root, window, cx| {
                         // Previews can be drawings with no controls. The page itself
-                        // accepts the fight keys and takes typed words for Notes.
+                        // accepts fight keys and, after a blank press, words for Notes.
                         if root.pages.reader.preview.is_some() {
                             return;
                         }
@@ -536,7 +536,8 @@ impl Shell {
                             focus.is_rendered(window)
                                 && (focus != root.focus
                                     || page == crate::Page::Run
-                                    || super::pages::sessions::note::page_text(root).is_some()),
+                                    || super::pages::sessions::note::page_text(root, window)
+                                        .is_some()),
                             "Input left no control with the keyboard on {page:?}, {:?}",
                             window.context_stack()
                         );

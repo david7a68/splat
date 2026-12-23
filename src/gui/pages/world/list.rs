@@ -42,11 +42,19 @@ enum Flat {
 }
 
 impl Flat {
+    fn check_id(title: &str) -> String {
+        format!("check:{title}")
+    }
+
+    fn file_id(path: &str) -> String {
+        format!("file:{path}")
+    }
+
     fn id(&self) -> Option<SharedString> {
         match self {
-            Self::Check(_, title, _) => Some(format!("check:{title}").into()),
+            Self::Check(_, title, _) => Some(Self::check_id(title).into()),
             Self::Note { id, .. } => Some(id.to_string().into()),
-            Self::File { path, .. } => Some(format!("file:{path}").into()),
+            Self::File { path, .. } => Some(Self::file_id(path).into()),
             _ => None,
         }
     }
@@ -357,19 +365,14 @@ pub(super) fn render(
     root.pages
         .lists
         .measured(&place, &state, changed, rows.all.iter().map(Flat::key));
-    if let Some(at) = reveal.and_then(|id| rows.row_of(&id.to_string())) {
-        let keys = keys(count);
-        if keys.active(root).is_some() {
-            keys.set_active(root, at);
-        } else {
-            state.scroll_to_reveal_item(at);
-        }
-    }
     if query_changed {
         root.pages.world.list.keys.reset();
     }
     let searching = !search.trim().is_empty();
-    if searching && (query_changed || changed && root.pages.world.list.keys.suggested()) {
+    if let Some(at) = reveal.and_then(|id| rows.row_of(&id.to_string())) {
+        keys(count).track_active(root, at);
+        state.scroll_to_reveal_item(at);
+    } else if searching && (query_changed || changed && root.pages.world.list.keys.suggested()) {
         if query_changed {
             state.scroll_to(gpui::ListOffset {
                 item_ix: 0,
@@ -419,6 +422,14 @@ pub(super) fn render(
     } else {
         filter_bar
     };
+    let open = open.or_else(|| {
+        if let Some(repair) = page.open_repair() {
+            return Some(Flat::file_id(&repair.path));
+        }
+        let checks = &root.pages.world.list.key.as_ref()?.checks;
+        let (_, title, _) = checks.iter().find(|(view, ..)| *view == page.view())?;
+        Some(Flat::check_id(title))
+    });
     let mut keys = keys(count).start_at(open);
     if page.tree_shown() {
         keys = keys.tree(tree_node, |root, at, open| {

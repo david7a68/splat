@@ -223,6 +223,7 @@ impl SplatRoot {
         cx: &mut Context<Self>,
     ) -> Vec<gpui::Subscription> {
         let lost = cx.on_focus_lost(window, |root, window, cx| {
+            pages::sessions::note::leave_page_text(root);
             let keeps = kit::pane_step::back(window, cx)
                 .or_else(|| pages::lookup::keeps_lost_focus(root, window, cx))
                 .or_else(|| pages::canvas::board_focus(root))
@@ -340,6 +341,7 @@ impl SplatRoot {
         if self.app.page == Page::Run && page == Page::Encounters {
             self.app.encounters.return_to(None);
         }
+        pages::sessions::note::leave_page_text(self);
         self.app.page = page;
         self.copied = None;
         cx.notify();
@@ -717,13 +719,8 @@ impl SplatRoot {
     }
 
     /// The one focusable wrapper around the page shown. The page's keys hang on it.
-    fn page_area(
-        &mut self,
-        entering: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let (content, keyed) = self.page(entering, window, cx);
+    fn page_area(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let (content, keyed) = self.page(window, cx);
         let mut area = div()
             .id("page-area")
             .track_focus(&self.focus)
@@ -733,14 +730,9 @@ impl SplatRoot {
                 if window.default_prevented() {
                     return;
                 }
-                let note = pages::sessions::note::page_text(root);
-                if root.app.page == Page::Run
-                    || note.is_some_and(|text| {
-                        (!kit::field::typing(window) || text.focused(window, cx))
-                            && !text.composing(window, cx)
-                    })
-                {
+                if pages::sessions::note::press_page(root, window, cx) {
                     window.focus(&root.focus, cx);
+                    cx.notify();
                 }
                 window.prevent_default();
             }))
@@ -755,7 +747,7 @@ impl SplatRoot {
             area = pages::keys(self, area, cx);
         }
         // Beside the Notes panel, composed text goes to the note, as typed words do.
-        let text = pages::sessions::note::page_text(self).map(|text| {
+        let text = pages::sessions::note::page_text(self, window).map(|text| {
             let (focus, root) = (self.focus.clone(), cx.entity().downgrade());
             let input = move |_, _, window: &mut Window, cx: &mut App| {
                 pages::sessions::note::text_input(&root, text, &focus, window, cx);
@@ -765,12 +757,7 @@ impl SplatRoot {
         area.children(text).child(content).into_any_element()
     }
 
-    fn page(
-        &mut self,
-        entering: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> (AnyElement, bool) {
+    fn page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> (AnyElement, bool) {
         #[cfg(test)]
         if self.gallery.is_some() {
             return (gallery::render(self, window, cx).into_any_element(), false);
@@ -781,9 +768,7 @@ impl SplatRoot {
         }
         // Only the empty page area can take text for Notes. A control that
         // disappears beside Notes still needs its normal return.
-        let writing = !entering
-            && self.focus.is_focused(window)
-            && pages::sessions::note::page_text(self).is_some();
+        let writing = pages::sessions::note::page_text(self, window).is_some();
         if self.app.page != Page::Run && !writing {
             kit::pane_step::settle(&self.focus, window, cx);
         }
@@ -1014,12 +999,15 @@ impl Render for SplatRoot {
         let party_bar = pages::party::render_bar(self, window, cx);
         let room = self.work_width(window, cx);
         let column = self.side_column(window, room);
+        if previous != self.app.page || !self.focus.is_focused(window) {
+            pages::sessions::note::leave_page_text(self);
+        }
         let side = self.side_panel(window, cx);
         if window.focused(cx).is_none() {
             window.focus(&self.focus, cx);
         }
         self.pages.save = pages::save::Focus::read(self, window, cx);
-        let page = self.page_area(previous != self.app.page, window, cx);
+        let page = self.page_area(window, cx);
         let side = side.zip(column).map(|(side, column)| {
             let side = div()
                 .size_full()
@@ -1181,6 +1169,7 @@ pub(crate) const PRESSED: crate::state_context::Slot<()> =
 fn on_press(ctx: StateContext, cx: &Context<SplatRoot>) -> impl IntoElement {
     let pressed = cx.listener(|root, _: &gpui::MouseDownEvent, _, cx| {
         root.places.pressed();
+        pages::sessions::note::leave_page_text(root);
         root.cancel_undo(cx);
     });
     let scrolled = cx.listener(|root, _: &gpui::ScrollEvent, _, cx| root.cancel_undo(cx));

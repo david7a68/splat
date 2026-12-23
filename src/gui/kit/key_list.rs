@@ -26,8 +26,7 @@ pub struct KeyList {
     scroll: UniformListScrollHandle,
     active: Option<usize>,
     active_id: Option<SharedString>,
-    /// The page chose the active row, and may choose another one.
-    suggested: bool,
+    choice: Choice,
     pub(super) wrap_arrows: bool,
     focus: Option<FocusHandle>,
     field: Option<FocusHandle>,
@@ -39,6 +38,18 @@ pub struct KeyList {
     strip: Option<(gpui::ScrollHandle, Option<usize>)>,
     /// The columns changed: keep the active row in view.
     reflow: bool,
+}
+
+#[derive(Default, PartialEq)]
+enum Choice {
+    #[default]
+    Follow,
+    /// The page ranked its results and may rank them again.
+    Suggested,
+    /// A press, a key or an act named this row.
+    Target,
+    /// The request waits while this list and the same reader stay on screen.
+    Waiting(Option<SharedString>),
 }
 
 /// One line of a list in two columns.
@@ -133,7 +144,7 @@ impl KeyList {
     pub fn reset(&mut self) {
         self.active = None;
         self.active_id = None;
-        self.suggested = false;
+        self.choice = Choice::Follow;
         self.copied = None;
     }
 
@@ -198,15 +209,41 @@ impl KeyList {
     fn track_row(&mut self, row: usize, id: Option<SharedString>) {
         self.active = Some(row);
         self.active_id = id;
-        self.suggested = false;
+        self.choice = Choice::Follow;
+    }
+
+    /// A named target wins the first time the keyboard arrives, including after
+    /// a sort or an Undo whose button still has the keyboard during this draw.
+    fn take_target(&mut self, open: &Option<SharedString>, window: &Window) -> bool {
+        let take = match &self.choice {
+            Choice::Target => true,
+            Choice::Waiting(then) => {
+                then == open && self.focus.as_ref().is_some_and(|f| f.is_rendered(window))
+            }
+            _ => return false,
+        };
+        self.choice = if take && !self.focused(window) {
+            Choice::Waiting(open.clone())
+        } else {
+            Choice::Follow
+        };
+        take
+    }
+
+    fn start_at(&mut self, id: Option<&SharedString>, index: &dyn RowIds) {
+        if let Some(id) = id
+            && let Some(row) = index.row_of(id)
+        {
+            self.track_row(row, Some(id.clone()));
+        }
     }
 
     pub fn suggested(&self) -> bool {
-        self.suggested
+        self.choice == Choice::Suggested
     }
 
     pub(super) fn mark_suggested(&mut self) {
-        self.suggested = true;
+        self.choice = Choice::Suggested;
     }
 
     fn reveal(&mut self, row: usize) {
@@ -256,7 +293,7 @@ impl KeyList {
     /// row out of view.
     pub fn enter(&mut self, count: usize, window: &mut Window, cx: &mut App) {
         let focus = self.focus_handle(cx);
-        if super::focus::due(&focus, window, cx)
+        if (super::focus::arrived(&focus, window, cx) || super::focus::due(&focus, window, cx))
             && let Some(row) = self.active(count)
         {
             self.reveal(row);
@@ -722,7 +759,7 @@ impl<V: 'static> Keys<V> {
 
     pub fn suggest(&self, view: &mut V, row: Option<usize>, reveal: bool) {
         let list = (self.owner)(view);
-        if list.active.is_some() && !list.suggested {
+        if list.active.is_some() && !list.suggested() {
             return self.follow(view);
         }
         let id = row.and_then(|row| self.id(view, row));
@@ -743,6 +780,8 @@ impl<V: 'static> Keys<V> {
 
     fn act_on(&self, view: &mut V, row: usize, window: &mut Window, cx: &mut Context<V>) {
         self.set_active(view, row);
+        // Opening a row can replace the whole list on a narrow page.
+        (self.owner)(view).choice = Choice::Waiting(self.start.clone());
         (self.act)(view, row, window, cx);
     }
 
@@ -752,7 +791,9 @@ impl<V: 'static> Keys<V> {
 
     pub fn track_active(&self, view: &mut V, row: usize) {
         let id = self.id(view, row);
-        (self.owner)(view).track_row(row, id);
+        let list = (self.owner)(view);
+        list.track_row(row, id);
+        list.choice = Choice::Target;
     }
 
     /// The active row is its object's row now.
@@ -768,15 +809,14 @@ impl<V: 'static> Keys<V> {
                 .and_then(|at| super::pane_step::neighbor(at, self.count))
             {
                 let next = self.object_row(view, row, true);
-                self.set_active(view, next);
+                let list = (self.owner)(view);
+                list.track_row(next, index.id(next));
+                list.reveal(next);
             } else {
                 list.reset();
             }
-        } else if list.active.is_none()
-            && let Some(id) = &self.start
-            && let Some(row) = index.row_of(id)
-        {
-            self.track_active(view, row);
+        } else if list.active.is_none() {
+            list.start_at(self.start.as_ref(), index.as_ref());
         }
     }
 
@@ -858,6 +898,15 @@ impl<V: 'static> Keys<V> {
     fn enter(&self, cx: &mut Context<V>) -> impl Fn(&(), &mut Window, &mut App) + 'static {
         let keys = self.clone();
         cx.listener(move |view, (), window, cx| {
+            let list = (keys.owner)(view);
+            let focus = list.focus_handle(cx);
+            if !list.take_target(&keys.start, window)
+                && super::focus::arrived(&focus, window, cx)
+                && let Some(rows) = &keys.rows
+            {
+                let index = (rows.index)(view);
+                (keys.owner)(view).start_at(keys.start.as_ref(), index.as_ref());
+            }
             (keys.owner)(view).enter(keys.count, window, cx);
         })
     }

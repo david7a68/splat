@@ -1524,6 +1524,27 @@ fn session_delete_and_undo() {
 /// Templates: a built-in one customized, a new one, delete with Undo, and one Undo history each.
 #[test]
 fn templates_keep_their_words() {
+    {
+        let mut shell = Shell::sized("template-return", Seed::Campaign, 1920., 1080.);
+        shell.click_through(&["Session", "Templates", "New template"]);
+        shell.type_text("Travel");
+        shell.press("enter");
+        shell.click_through(&["id:template-row-Travel", "New template"]);
+        shell.type_text("Downtime");
+        shell.press("enter");
+        shell.type_in("Template text", "Market day.");
+        shell.press("ctrl-s");
+        let path = shell.read_app(|app| app.sessions.editor_draft(true).unwrap().path.clone());
+        shell.click_through(&["Settings", "id:nav-Session"]);
+        shell.press("f12");
+        expect_active_template(&mut shell, "Downtime");
+        shell.capture("template-return__downtime__1920x1080");
+        shell.press("delete");
+        assert!(!path.exists() && path.with_file_name("Travel.md").exists());
+        shell.click("New template");
+        shell.press("escape");
+        shell.expect_focus("New template");
+    }
     let mut shell = Shell::new("session-templates", Seed::Campaign);
     shell.click_through(&["Session", "Templates"]);
     shell.capture("session-notes__29-templates-built-in__1200x800");
@@ -1591,6 +1612,8 @@ fn templates_keep_their_words() {
     shell.click("Undo delete Town  notes");
     assert_eq!(read(&hand), market);
     shell.click(&row("Town  notes"));
+    shell.press("f12");
+    expect_active_template(&mut shell, "Town  notes");
     shell.press("delete");
     assert!(!hand.exists());
     // A file that goes away leaves the typed words on screen, with the choices.
@@ -1616,6 +1639,19 @@ fn templates_keep_their_words() {
     shell.expect_contains("In the market");
     shell.type_in("Create session", "Light the lamps.");
     shell.expect_note_end("## In the market\n\nLight the lamps.", "the first prompt");
+}
+
+fn expect_active_template(shell: &mut Shell, name: &str) {
+    let active = shell.read(|root| {
+        let items = &root.app.sessions.templates;
+        let keys = &root.pages.sessions.template_keys;
+        let row = keys.active(items.len()).unwrap();
+        items[row].name.clone()
+    });
+    assert_eq!(active, name);
+    let row = shell.expect_unclipped(&format!("id:template-row-{name}"));
+    let ring = shell.expect_unclipped("Keyboard row");
+    assert!(ring.contains(&row.center()));
 }
 
 fn select_in_panel(shell: &mut Shell, words: &str) {
@@ -1692,7 +1728,7 @@ fn the_notes_panel_shows_one_part_of_the_note() {
     assert!(!shell.notes_open());
 }
 
-/// Beside every page, words with no control of their own go into the note.
+/// A press on empty page space sends the next words to the pinned note.
 #[test]
 fn words_beside_a_page_go_into_the_note() {
     let mut shell = Shell::new("session-stray-words", Seed::Campaign);
@@ -1716,6 +1752,24 @@ fn words_beside_a_page_go_into_the_note() {
         )
     );
     shell.click("All events");
+    let rest = shell.read_app(|app| app.timeline.events()[1].id.clone());
+    shell.press("home down");
+    crate::gui::pages::timeline::tests::expect_active(&mut shell, &rest);
+    shell.press("delete");
+    shell.click("Undo delete Long rest");
+    let before = note_words(&mut shell);
+    shell
+        .update(|_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("Stray.".into())));
+    shell.press("ctrl-v");
+    assert_eq!(note_words(&mut shell), before, "Undo is a page action");
+    let blank = page_blank(&mut shell, Corner::BottomLeft);
+    shell.click_at(blank);
+    shell.press("ctrl-alt-4 ctrl-v");
+    assert_eq!(
+        note_words(&mut shell),
+        before,
+        "the shortcut ends page typing"
+    );
     let views = [Page::Timeline, Page::Encounters, Page::World, Page::Party];
     let others = [Page::Library, Page::Campaign, Page::Settings, Page::Screen];
     for page in views.into_iter().chain(others).chain([Page::Run]) {

@@ -706,6 +706,9 @@ fn plan_scene_field() {
     shell.press("space tab tab enter");
     shell.expect_bounds("New encounter", "the Fight menu");
     shell.press("escape");
+    shell.click("Add a scene");
+    shell.press("escape");
+    shell.expect_focus("Add a scene");
     // The end of this plan is out of view.
     set_plan_text(shell, &"- [ ] Check the wards\n".repeat(30));
 

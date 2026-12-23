@@ -54,6 +54,8 @@ pub struct State {
     pub(super) template_keys: crate::gui::kit::KeyList,
     pub(super) list_index: crate::gui::kit::KeptIndex,
     form_origin: kit::pane_step::Detour<Option<uuid::Uuid>>,
+    scene_origin: kit::pane_step::Detour<Option<uuid::Uuid>>,
+    template_origin: kit::pane_step::Detour<Option<uuid::Uuid>>,
     saved_runs: Option<(SavedRunsKey, std::rc::Rc<crate::encounters::SavedRuns>)>,
 }
 
@@ -308,6 +310,20 @@ pub(crate) fn render(
     root.pages.sessions.form_origin.show(
         root.app.sessions.gv_selected(),
         root.app.sessions.gv_form_open(),
+        &root.focus,
+        window,
+        cx,
+    );
+    root.pages.sessions.scene_origin.show(
+        root.app.sessions.gv_selected(),
+        root.app.sessions.scene_field().is_some(),
+        &root.focus,
+        window,
+        cx,
+    );
+    root.pages.sessions.template_origin.show(
+        root.app.campaigns.active_id(),
+        root.app.sessions.gv_new_template_open(),
         &root.focus,
         window,
         cx,

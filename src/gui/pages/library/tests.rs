@@ -1542,6 +1542,8 @@ fn library_order() {
     // Tab passes the headings after CR, which are all but Name.
     let tabs = names_starting("Sort by ").len();
     shell.press(&vec!["tab"; tabs].join(" "));
+    let ring = shell.expect_unclipped("Keyboard row");
+    assert!(ring.contains(&shell.expect_unclipped(&row).center()));
     shell.press("enter");
     assert_eq!(open_name(&mut shell), name, "Enter acts on the row in view");
     scroll_over(&mut shell, "Entries", px(-900.0));

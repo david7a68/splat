@@ -49,6 +49,16 @@ fn row(id: &str) -> String {
     format!("id:timeline-row-{id}")
 }
 
+#[track_caller]
+pub(crate) fn expect_active(shell: &mut Shell, id: &str) {
+    let rows = rows(shell);
+    let active = shell.read(|root| root.pages.timeline.list.active(rows.len()));
+    assert_eq!(ids(shell)[rows[active.unwrap()]], id);
+    let event = shell.expect_unclipped(&row(id));
+    let ring = shell.expect_unclipped("Keyboard row");
+    assert!(ring.contains(&event.center()), "{id}");
+}
+
 fn open(shell: &mut Shell, id: &str) {
     let id = id.to_owned();
     shell.update_and_notify(|root| root.app.timeline_page.select(Some(id)));
@@ -134,6 +144,8 @@ fn events_are_added_edited_moved_and_deleted() {
 
     for by_key in [false, true] {
         if by_key {
+            shell.press("f12");
+            expect_active(&mut shell, &rest.id);
             shell.press("delete");
         } else {
             shell.click_through(&["More actions for Rest at the mill", "Delete event"]);
@@ -165,8 +177,34 @@ fn events_are_added_edited_moved_and_deleted() {
     assert_eq!(kinds(&mut shell), [Kind::LongRest, Kind::Day]);
     shell.click("Undo move Rest at the mill");
     assert_eq!(kinds(&mut shell), [Kind::Day, Kind::LongRest]);
+
+    // An active row can differ from the event open beside it.
     shell.update(super::focus_list);
-    shell.press("home delete");
+    for (keys, target) in [
+        ("home enter down", &rest.id),
+        ("alt-up", &rest.id),
+        ("alt-down", &rest.id),
+        ("ctrl-, ctrl-alt-4", &day),
+        ("down alt-up", &rest.id),
+    ] {
+        shell.press(keys);
+        assert_eq!(selected(&mut shell).as_deref(), Some(day.as_str()));
+        expect_active(&mut shell, target);
+    }
+    assert_eq!(kinds(&mut shell), [Kind::LongRest, Kind::Day]);
+    shell.press("delete");
+    assert_eq!(ids(&mut shell), std::slice::from_ref(&day));
+    shell.click("Undo delete Rest at the mill");
+    assert_eq!(kinds(&mut shell), [Kind::LongRest, Kind::Day]);
+    shell.press("f12");
+    expect_active(&mut shell, &rest.id);
+    shell.capture("timeline-events__restored-beside-day__1200x800");
+    shell.press("ctrl-z");
+    assert_eq!(kinds(&mut shell), [Kind::Day, Kind::LongRest]);
+    shell.update(super::focus_list);
+    shell.press("home");
+    expect_active(&mut shell, &day);
+    shell.press("delete");
     assert_eq!(kinds(&mut shell), [Kind::LongRest]);
     shell.click("Undo delete Day 1");
     assert_eq!(kinds(&mut shell), [Kind::Day, Kind::LongRest]);
@@ -819,6 +857,8 @@ fn a_long_timeline_opens_at_its_end_and_keeps_its_place() {
     shell.update(super::close_details);
     shell.update_and_notify(|root| root.app.timeline_page.scroll_to = Some(36));
     shell.click(&row(&ids[35]));
+    shell.press("f12");
+    expect_active(&mut shell, &ids[35]);
     shell.press("delete");
     shell.expect_unclipped(&row(&ids[36]));
     assert_eq!(
@@ -831,6 +871,10 @@ fn a_long_timeline_opens_at_its_end_and_keeps_its_place() {
     shell.click_at(list);
     shell.update(super::close_details);
     let up = gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(900.)));
+    shell.scroll(list, up, gpui::Modifiers::default());
+    assert!(shell.bounds(&row(&ids[35])).is_none());
+    shell.press("ctrl-, ctrl-alt-4");
+    expect_active(&mut shell, &ids[35]);
     shell.scroll(list, up, gpui::Modifiers::default());
     assert!(shell.bounds(&row(&ids[35])).is_none());
     let ring = shell.tab_to_active_row("Search the timeline");
