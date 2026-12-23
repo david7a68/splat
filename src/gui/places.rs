@@ -33,7 +33,12 @@ pub(super) struct Keyboard {
 fn text_has_keyboard(root: &SplatRoot, window: &Window, cx: &Context<SplatRoot>) -> bool {
     match root.app.page {
         Page::World => root.pages.world.jump.writing(window, cx).is_some(),
-        _ => root.app.sessions.gv_templates_shown() && kit::field::typing(window),
+        // The name of a new template is a field, and not the text.
+        _ => {
+            let sessions = &root.app.sessions;
+            let text = sessions.gv_templates_shown() && sessions.gv_new_template_name().is_none();
+            text && kit::field::typing(window)
+        }
     }
 }
 

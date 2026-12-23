@@ -1749,7 +1749,7 @@ fn the_list_finds_and_opens_sessions() {
         }
     }
     shell.capture("session-list__02-no-word-break__1200x800");
-    // The first mark of the row is the place that the row opens at.
+    // The row opens at a marked place.
     shell.replace_in(field, "ferry-man");
     let marked = crate::matching::marks(twice, &["ferry-man".to_owned()]);
     assert_eq!(marked, [0..5, 6..9, 13..22]);
@@ -2442,9 +2442,11 @@ fn a_recorder_that_stops_says_why() {
             }
         }
         assert!(is_recording(&mut shell), "each question starts at its act");
-        shell.expect_no_target(&retry, "the later recording settled it");
     }
+    // Not before the stop: no recording has this act while another one runs.
     shell.click_through(&["Cancel", "Stop recording"]);
+    let again = shell.has_text(|text| text.starts_with("Record again"));
+    assert!(!again, "the later recording settled each one before it");
     assert!(shell.has_text(|text| text.starts_with("Reason: ") && text.contains("device busy")));
     // The question that opens on the way back has the keyboard, not a half-typed scene behind it.
     let note = note_words(&mut shell);
@@ -2466,7 +2468,25 @@ fn a_recorder_that_stops_says_why() {
     });
     assert_eq!(scene.as_deref(), Some("Meet"));
     assert_eq!(note_words(&mut shell), note);
+    // Nor the half-typed name of a new template.
+    shell.click_through(&["Stop recording", "id:session-actions-button", "Templates"]);
+    shell.click("New template");
+    shell.type_text("Journey");
+    shell.press("ctrl-alt-3");
+    shell.update_app(|app| app.processing.simulate_input("table.mic"));
+    shell.click_through(&["Record", "Change input"]);
+    shell.press("enter");
+    shell.click("Desk microphone");
+    shell.press("ctrl-s");
+    shell.right_click("id:nav-back");
+    shell.click(Query::menu("Templates"));
+    shell.expect_unclipped("Start recording");
+    shell.press("enter");
+    assert!(is_recording(&mut shell), "Enter answers the question");
+    let name = shell.read_app(|app| app.sessions.gv_new_template_name().map(str::to_owned));
+    assert_eq!(name.as_deref(), Some("Journey"));
     shell.click("Stop recording");
+    shell.press("ctrl-alt-3");
     shell.update_and_notify(|root| root.app.processing.simulate_no_recorder());
     shell.click("Recording settings");
     shell.expect_contains("No recorder found.");
