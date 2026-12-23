@@ -1559,6 +1559,44 @@ fn find_and_replace_in_the_note() {
     bench.update(move |_, window, cx| note.focus(window, cx));
     bench.press("ctrl-z");
     bench.expect_words("The ferry waits. The **barge** sinks.\n\n- One ferry");
+    // The marks of Find and of a drag show on each ground: a box, code, and code in a line.
+    let boxes = "By `reed 9` here.\n\n> [!read-aloud] Dusk\n> A reed bends low.\n\n> [!secret] Key\n> One reed hides it.\n\n> [!warning] Ice\n> No reed holds you.\n\n```\nreed 3, 6\n```\n\nThe end.";
+    bench.set(&format!("{boxes}‸"));
+    let differs = |picture: &image::RgbaImage, mark: &Bounds<Pixels>| {
+        let scale = picture.width() as f32 / 1200.;
+        let ink = |x: Pixels| {
+            let y = f32::from(mark.top()) + 1.;
+            *picture.get_pixel((f32::from(x) * scale) as u32, (y * scale) as u32)
+        };
+        ink(mark.left() + px(1.)) != ink(mark.right() + px(2.))
+    };
+    bench.press("ctrl-f");
+    bench.type_text("reed");
+    kit::markdown::FOUND.take();
+    let picture = bench.capture_pixels("note-editor__19-marks-on-grounds__1200x800");
+    let found = kit::markdown::FOUND.take();
+    assert!(found.len() >= 5, "{found:?}");
+    for (mark, _) in &found {
+        assert!(
+            differs(&picture, mark),
+            "the ground covers the match at {mark:?}"
+        );
+    }
+    bench.press("escape");
+    let (from, to) = (bench.of("By"), bench.of(" 3, 6"));
+    let (from, to) = (bench.at(from), bench.at(to));
+    bench.hold_and_move(from, to);
+    kit::markdown::TINTED.take();
+    let picture = bench.screenshot();
+    let tinted = kit::markdown::TINTED.take();
+    assert!(tinted.len() >= 8, "{tinted:?}");
+    for mark in &tinted {
+        assert!(
+            differs(&picture, mark),
+            "the ground covers the selection at {mark:?}"
+        );
+    }
+    bench.release(to);
 }
 
 /// A campaign with two notes of one name, a note with a heading, and a book's creature.

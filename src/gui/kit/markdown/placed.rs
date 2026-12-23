@@ -532,6 +532,7 @@ impl Element for PlacedRows {
             let settled = self.heights.borrow().settled_above(usize::MAX);
             landing.painted(self.draw.doc.note(), complete, settled, window, cx);
         }
+        self.draw.grounds.clear();
         let mut elements = Vec::new();
         let mut placement = Placement {
             top,
@@ -591,6 +592,7 @@ impl Element for PlacedRows {
     ) {
         let (doc, c) = (&self.draw.doc, colors());
         let presses = self.draw.presses.as_ref();
+        self.draw.grounds.paint(window);
         if let Some((presses, marks)) = presses.zip(self.marks.as_ref()) {
             let clip = window.content_mask().bounds;
             let mut mark = |at: usize, bounds: Bounds<Pixels>| {
