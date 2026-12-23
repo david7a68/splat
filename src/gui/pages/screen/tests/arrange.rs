@@ -108,7 +108,7 @@ fn the_pointer_moves_swaps_and_resizes_tiles() {
     shell.click_through(&["Add tile here", "Empty tile"]);
     let new = focused_tile(&mut shell).expect("the new tile");
     let new = place_of(&mut shell, &new).unwrap();
-    let cell = (from.col + 1, from.row + 5);
+    let cell = (from.col + 2, from.row + 6);
     assert!(
         (new.col..new.col + new.span.cols).contains(&cell.0),
         "{new:?}"
@@ -375,7 +375,7 @@ fn a_tile_splits_and_loses_one_tab() {
         })
     };
     assert_eq!(tabs(&mut shell), Some(2), "one tab goes");
-    shell.click("Undo remove “Due”");
+    shell.click("Undo remove tab “Due”");
     file.expect_bytes(TABS.as_bytes(), "Undo of a tab");
     shell.press("alt-1 delete");
     assert_eq!(tabs(&mut shell), None, "on the tile, the whole tile goes");
@@ -570,14 +570,14 @@ fn a_grid_is_copied_and_moved() {
     assert_eq!(tiles, [3, 2]);
     shell.press("ctrl-z");
     let before = file.read().unwrap();
-    shell.choose_menu("More actions for grid “2 · Table copy”", "Move left");
+    shell.choose_menu("More actions for grid “Table copy”", "Move left");
     assert_eq!(names(&mut shell), "Table copy, Table");
     shell.expect_grid("Table copy", "it still shows");
     shell.click("Undo move grid “Table copy”");
     file.expect_bytes(&before, "Undo gives the order back");
     // A removed grid goes back to the place that it had after a move.
-    shell.choose_menu("More actions for grid “2 · Table copy”", "Move left");
-    shell.choose_menu("More actions for grid “1 · Table copy”", "Remove grid");
+    shell.choose_menu("More actions for grid “Table copy”", "Move left");
+    shell.choose_menu("More actions for grid “Table copy”", "Remove grid");
     assert_eq!(names(&mut shell), "Table");
     shell.press("ctrl-z");
     assert_eq!(names(&mut shell), "Table copy, Table");

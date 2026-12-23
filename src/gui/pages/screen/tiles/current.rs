@@ -66,7 +66,7 @@ pub(super) fn view(room: &mut Room) -> View {
     };
     if room.arranging {
         let prose = kit::TileProse::new(room.id("still"), section.words);
-        return View::body(Body::Content(prose.still(section.body)));
+        return View::body(Body::Content(prose.still(section.body, false)));
     }
     let actions = actions(room, &section);
     let label = section.outline.label(section.at);

@@ -647,7 +647,7 @@ pub(super) fn view(room: &mut Room, section: &Section) -> View {
             _ => 0..0,
         };
         let prose = kit::TileProse::new(room.id("still"), text);
-        return View::body(Body::Content(prose.still(words)));
+        return View::body(Body::Content(prose.still(words, editing.is_some())));
     }
     if editing.is_none() {
         keyboard_to_tile(room);

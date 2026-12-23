@@ -77,11 +77,15 @@ impl TileProse {
         )
     }
 
-    /// The words as [`Self::section`] shows them, with no control that takes the keyboard. The
-    /// caller puts a layer over them for the pointer.
-    pub(crate) fn still(self, body: Range<usize>) -> AnyElement {
-        let words = self.0.read_note().still();
-        Self::show(words.start(body.start).end(body.end))
+    /// The words as [`Self::section`] shows them, or as [`Self::editor`] does, with no control that
+    /// takes the keyboard. The caller puts a layer over them for the pointer.
+    pub(crate) fn still(self, body: Range<usize>, edits: bool) -> AnyElement {
+        let words = self.0.start(body.start).end(body.end).still();
+        if !edits {
+            return Self::show(words.read_note());
+        }
+        let words = words.written().prose_width(Self::MEASURE).wide_tables();
+        words.into_any_element()
     }
 
     pub(crate) fn editor(id: ElementId, snapshot: Snapshot, links: NoteLinks) -> NoteEditor {
