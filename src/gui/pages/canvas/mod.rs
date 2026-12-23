@@ -491,13 +491,8 @@ impl State {
             return;
         };
         let name = tab.board.name().to_owned();
-        if let Some(labels) = self.active.labels.remove(old) {
-            self.active
-                .labels
-                .entry(name.clone())
-                .or_default()
-                .extend(labels);
-        }
+        let labels = self.active.labels.remove(old).unwrap_or_default();
+        self.active.labels.insert(name.clone(), labels);
         self.active.open.insert(name.clone(), tab);
         let mut names = std::mem::take(&mut self.names);
         names.retain(|other| other != old);

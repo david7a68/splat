@@ -2133,6 +2133,42 @@ fn an_arrow_label_is_never_written_over_an_outside_change() {
             assert_eq!(read(&mut shell, BOARD), original);
         }
     }
+    // A copy has the same arrow IDs. Reusing its name must not join the drafts.
+    for draft in [Some("At dusk"), None] {
+        let copy = "Canvases/High water.canvas";
+        write(&mut shell, copy, &original);
+        shell.choose_menu("More actions for Low water", "Reload canvases");
+        shell.click_through(&["High water", edit, "Edit label"]);
+        shell.replace_in("Arrow label (optional)", "At sunrise");
+        shell.press("escape");
+        shell.choose_menu("More actions for High water", "Remove canvas");
+        if let Some(words) = draft {
+            shell.click_through(&[edit, "Edit label"]);
+            shell.replace_in("Arrow label (optional)", words);
+            shell.press("escape");
+        }
+        shell.choose_menu("More actions for Low water", "Rename canvas…");
+        shell.replace_in("Canvas name", "High water");
+        shell.press("enter");
+        for file in [copy, BOARD] {
+            if file == BOARD {
+                shell.click_starting("Undo rename");
+            }
+            assert_eq!(read(&mut shell, file), original);
+            assert_eq!(shell.has_target("Resume label"), draft.is_some(), "{file}");
+            shell.click_through(&[edit, "Edit label"]);
+            shell.update(|_, _, cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string("other".into()))
+            });
+            shell.press("ctrl-a ctrl-c");
+            shell.expect_clipboard(draft.unwrap_or("Goes home?"), file);
+            shell.press("escape");
+        }
+        if draft.is_some() {
+            shell.click_through(&["Resume label", "Cancel"]);
+        }
+        shell.expect_no_target("Resume label", "the removed copy left no label");
+    }
     Board::create(&shell.campaign().path, "Boats").unwrap();
     shell.choose_menu("More actions for Low water", "Reload canvases");
     // Leave a resumed label by each route. Only explicit Cancel discards it.
@@ -2163,12 +2199,13 @@ fn an_arrow_label_is_never_written_over_an_outside_change() {
     }
     for key in ["escape", "tab tab escape", "shift-escape"] {
         shell.click_through(&[edit, "Edit label"]);
-        shell.replace_in("Arrow label (optional)", "In the morning");
+        let words = format!("In the morning · {key}");
+        shell.replace_in("Arrow label (optional)", &words);
         shell.press(key);
         shell.expect_unclipped("Resume label");
         shell.click_through(&[edit, "Edit label"]);
         shell.press("ctrl-a ctrl-c");
-        shell.expect_clipboard("In the morning", key);
+        shell.expect_clipboard(&words, key);
         shell.click("Cancel");
         assert_eq!(read(&mut shell, BOARD), original);
     }
