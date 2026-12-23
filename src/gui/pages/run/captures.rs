@@ -184,6 +184,7 @@ fn a_save_hits_each_target_by_its_own_result() {
     // The Log hides the action's controls, and Enter still shows what it does.
     shell.click_through(&["Log", "Amount"]);
     enter_is_on(&mut shell, "Roll damage");
+    assert!(shell.shows_text("2 targets. Enter rolls the damage. H halves one share."));
     shell.capture("run-rolls__07d-save-beside-the-log__1200x800");
     shell.press("enter");
     let other = index(&mut shell, OTHER);
@@ -678,6 +679,13 @@ fn fight_layouts() {
         shell.click_through(&[WOLF, OTHER]);
         let controls = ["Stop", "Apply", "Heal", "Replace temporary HP"];
         let before = controls.map(|name| shell.expect_unclipped(name));
+        // The next act stays in the line of Amount while the Log hides the action's controls.
+        on_run(shell, |run| run.page.show(Panel::Log));
+        enter_is_on(shell, "Roll damage");
+        let line = ["Amount", "Heal", "Replace temporary HP"];
+        let line = line.map(|name| shell.expect_unclipped(name).center().y);
+        assert!(line[0] == line[1] && line[1] == line[2], "{line:?}");
+        on_run(shell, |run| run.page.show(Panel::Reference));
         enter_is_on(shell, "Roll damage");
         shell.click("Roll damage");
         assert_eq!(controls.map(|name| shell.expect_unclipped(name)), before);

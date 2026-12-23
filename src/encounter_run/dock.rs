@@ -1,4 +1,5 @@
 //! Amount: what the DM types, and what it does to the targets.
+use super::attack::Enter;
 use super::rolling::{Cast, RowChoice, Share, ask_ruling};
 use super::{Command, FocusTarget, Panel, Run};
 use serde::{Deserialize, Serialize};
@@ -563,7 +564,11 @@ impl Run {
         } else if many && words.starts_with('+') {
             Some(format!("Enter heals {count} targets."))
         } else {
-            many.then(|| format!("{count} targets. Enter deals damage. H halves one share."))
+            let does = match self.enter_does() {
+                Some(Enter::RollDamage) => "rolls the damage",
+                _ => "deals damage",
+            };
+            many.then(|| format!("{count} targets. Enter {does}. H halves one share."))
         }
     }
 
