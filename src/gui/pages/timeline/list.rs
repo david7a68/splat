@@ -183,6 +183,7 @@ pub(crate) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
     }
     let scroll = follow_place(root, &rows);
     let first = first_whole(&scroll);
+    let width = scroll.viewport_bounds().size.width;
     let marks = Marks::of(root);
     let keys = keys(root);
     let row_keys = keys.clone();
@@ -194,9 +195,12 @@ pub(crate) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         })
     };
     let list = keys.measured("timeline-list", "Events", root, &scroll, draw, cx);
-    // The first layout may have filled the viewport back from the end.
+    // GPUI clears height hints when it first learns the width or the width changes.
     let follow = kit::on_prepaint(move |_, window, _| {
-        if first_whole(&scroll) != first {
+        if scroll.viewport_bounds().size.width != width {
+            scroll.with_uniform_item_height(Density::Read.row());
+            kit::refresh_next_frame(window);
+        } else if first_whole(&scroll) != first {
             kit::refresh_next_frame(window);
         }
     });
@@ -234,8 +238,7 @@ fn follow_place(root: &mut SplatRoot, rows: &Arc<Vec<usize>>) -> ListState {
         root.pages.lists.rebuilt(&key);
         (
             rows.clone(),
-            ListState::new(rows.len(), gpui::ListAlignment::Top, px(0.))
-                .with_uniform_item_height(Density::Read.row()),
+            ListState::new(rows.len(), gpui::ListAlignment::Top, px(0.)),
         )
     });
     root.pages.lists.keep(&key, scroll, rows.len(), |row| {
@@ -335,15 +338,13 @@ fn session_label(root: &SplatRoot, event: &Event) -> Option<String> {
 fn preview(root: &SplatRoot, event: &Event) -> Option<AnyElement> {
     let search = root.app.timeline_page.filters.search.trim();
     let hit = matching_passage(event, &search.to_lowercase()).map(|(_, line)| line);
-    let first = || {
-        event
-            .notes
-            .lines()
-            .next()
-            .filter(|_| matches!(event.kind, Kind::Event | Kind::Encounter | Kind::Day))
-            .map(str::to_owned)
+    let line = match hit.as_deref() {
+        Some(hit) => hit,
+        None if matches!(event.kind, Kind::Event | Kind::Encounter | Kind::Day) => {
+            event.notes.lines().next()?
+        }
+        None => return None,
     };
-    let line = hit.or_else(first)?;
     let marks = |c: char| matches!(c, '-' | '*' | '+' | '#') || c.is_whitespace();
     let line = line.trim_start_matches(marks);
     if line.is_empty() {
@@ -351,7 +352,16 @@ fn preview(root: &SplatRoot, event: &Event) -> Option<AnyElement> {
     }
     if line.contains("[[") {
         let key = ElementId::Name(format!("timeline-note-{}", event.id).into());
-        let text = line.chars().take(180).collect::<String>();
+        let text = match line.char_indices().nth(180) {
+            Some((end, _)) => {
+                let preview = &line[..end];
+                let cut = preview
+                    .rsplit_once("[[")
+                    .filter(|(_, tail)| !tail.contains("]]"));
+                format!("{}…", cut.map_or(preview, |(text, _)| text))
+            }
+            None => line.to_owned(),
+        };
         return Some(kit::markdown(key, text).row_words(false).into_any_element());
     }
     Some(kit::text::one_line(Type::Body, colors().text, line.to_owned()).into_any_element())
