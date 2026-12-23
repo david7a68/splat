@@ -1704,6 +1704,11 @@ fn effects_and_counters_act_on_their_own_row() {
     shell.click("id:run-dock-conditions");
     shell.click("Frightened");
     shell.capture("encounter-run__07-condition-added__1200x800");
+    let said = shell.read_run(|run| run.state().log.last().unwrap().clone());
+    assert!(
+        said.starts_with("Add Frightened on ") && !said.contains(':'),
+        "{said}"
+    );
     give(
         &mut shell,
         HERO,
