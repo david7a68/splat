@@ -2,7 +2,7 @@
 //! and each block that the DM did not select is as it was. Both notes are read as the Reader draws
 //! them.
 use super::history::Edit;
-use super::markdown_keys::{Declared, LinkProposal, Proposal};
+use super::markdown_keys::{Declared, Proposal};
 use super::{callout::callout, comments::comments, parse};
 use pulldown_cmark::{Event, Tag, TagEnd};
 use std::ops::Range;
@@ -192,7 +192,7 @@ pub(super) fn accepts(words: &str, proposal: &Proposal) -> bool {
 
 fn declared(words: &str, proposal: &Proposal) -> Option<bool> {
     use Declared::{
-        ItemGone, ItemOut, Letters, Nest, NewItem, Pair, QuoteLine, Style, TaskGone, Words,
+        ItemGone, ItemOut, Letters, Link, Nest, NewItem, Pair, QuoteLine, Style, TaskGone, Words,
     };
     let edit = &proposal.edit;
     let selected = edit.before.range();
@@ -203,7 +203,7 @@ fn declared(words: &str, proposal: &Proposal) -> Option<bool> {
     }
     if !matches!(
         proposal.declared,
-        Style { .. } | Pair | Letters | Nest { .. }
+        Style { .. } | Pair | Letters | Link(_) | Nest { .. }
     ) {
         before.retain(|shown| !selected.contains(&shown.at));
     }
@@ -258,6 +258,18 @@ fn declared(words: &str, proposal: &Proposal) -> Option<bool> {
                 return None;
             }
         }
+        Link(url) => {
+            let to = |shown: &Shown| shown.kind == Some(TagEnd::Link);
+            let own = after.extract_if(.., |shown| to(shown) && shown.at == own.start);
+            if own.map(|shown| shown.char).ne(url.chars()) {
+                return None;
+            }
+            for shown in &mut before {
+                if edit.range.contains(&shown.at) && !to(shown) {
+                    shown.style |= LINK;
+                }
+            }
+        }
         Pair => {
             for (all, own) in [(&mut before, &edit.range), (&mut after, &own)] {
                 if take(all, &|at| own.contains(&at)) != own.len() {
@@ -269,22 +281,28 @@ fn declared(words: &str, proposal: &Proposal) -> Option<bool> {
             let inside = |shown: &Shown| moved.contains(&shown.at);
             let marks: Vec<_> = before.iter().filter(|shown| shown.mark()).collect();
             let list = marks.iter().find(|mark| inside(mark))?.item;
+            let own = |mark: &&Shown| inside(mark) && mark.item == list;
+            let last = marks.iter().rposition(own)?;
             let to = if *out {
                 marks[list?].item
             } else {
                 let above = |mark: &&Shown| mark.at < moved.start && mark.item == list;
                 Some(marks.iter().rposition(above)?)
             };
-            for at in 0..before.len().min(after.len()) {
-                let (old, new) = (&mut before[at], &after[at]);
-                if !inside(old) {
+            let mut taken = *out;
+            for (old, new) in before.iter_mut().zip(&after) {
+                let moves = inside(old);
+                if moves {
+                    old.depth = old.depth.wrapping_add_signed(if *out { -1 } else { 1 });
+                }
+                if !old.mark() || old.item != list || old.at < moved.start {
                     continue;
                 }
-                old.depth = old.depth.wrapping_add_signed(if *out { -1 } else { 1 });
-                if old.mark() && old.item == list {
+                taken &= moves || !old.first;
+                if moves || taken {
                     // It counts in its new list.
-                    let number = old.number.and(new.number);
-                    (old.item, old.number, old.first) = (to, number, new.first);
+                    old.item = if moves { to } else { Some(last) };
+                    (old.number, old.first) = (old.number.and(new.number), new.first);
                 }
             }
         }
@@ -357,25 +375,6 @@ fn declared(words: &str, proposal: &Proposal) -> Option<bool> {
     let breaks = matches!(proposal.declared, NewItem | QuoteLine);
     let split = before.iter().position(|shown| shown.at >= selected.start);
     Some(same(&before, &after, split.filter(|_| breaks)))
-}
-
-/// Whether the edit makes one link of the selected words, to the pasted address.
-pub(super) fn accepts_link(words: &str, proposal: &LinkProposal) -> bool {
-    let after = applied(words, &proposal.edit);
-    let mut links = parse(&after).filter_map(|(event, range)| match event {
-        Event::Start(Tag::Link { dest_url, .. }) => Some((dest_url, range)),
-        _ => None,
-    });
-    let count = |words: &str| {
-        let link = |event: &Event| matches!(event, Event::Start(Tag::Link { .. }));
-        parse(words).filter(|(event, _)| link(event)).count()
-    };
-    count(words) + 1 == count(&after)
-        && links.any(|(url, range)| {
-            *url == *proposal.url
-                && range.start + 1 == proposal.label.start
-                && range.end == proposal.edit.range.start + proposal.edit.text.len()
-        })
 }
 
 #[cfg(test)]

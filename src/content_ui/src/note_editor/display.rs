@@ -12,7 +12,7 @@ use std::{ops::Range, sync::Arc};
 const NOTE_CLIPBOARD: &str = "splat:markdown\n";
 pub const NO_STYLE: &str = "Select words in one paragraph or cell, outside code and marks.";
 pub const HIDDEN_WORDS: &str = "A hidden comment is in the selection. Select words beside it.";
-pub const KEEPS_WORDS: &str = "This mark would change other words, a style or a link here.";
+pub const KEEPS_WORDS: &str = "This would change other words, a style or a link here.";
 
 pub struct CopiedNote<'a> {
     text: Option<&'a str>,
@@ -239,6 +239,46 @@ impl NoteModel {
         if let Some(edit) = (mark == "[").then(|| self.unbracket()).flatten() {
             return Some(Taken::Linked(edit));
         }
+        let (before, style) = (self.selection()?, if self.literal() { 0 } else { style });
+        let taken = self.around(mark, close, |words| match style {
+            0 => Declared::Letters,
+            _ => Declared::Style {
+                after: words.start + 1..words.end + 1,
+                before: words,
+                style,
+                on: true,
+                typed: true,
+            },
+        });
+        if mark == "[" && matches!(taken, Some(Taken::Edited(_))) {
+            self.since = Since::Bracket(before);
+        }
+        taken
+    }
+
+    /// A web address pasted over words makes them a link, or it goes nowhere. `None`: it is no
+    /// address, no words are selected, or the words are source: it takes their place.
+    pub fn paste_link(&mut self, pasted: &str) -> Option<Taken> {
+        let url = pasted.trim();
+        let other = |c: char| c.is_whitespace() || c.is_control() || matches!(c, '<' | '>');
+        if !super::web_link(url) || url.contains(other) {
+            return None;
+        }
+        let close = match url.contains(['(', ')']) {
+            true => format!("](<{url}>)"),
+            false => format!("]({url})"),
+        };
+        let taken = self.around("[", &close, |_| Declared::Link(url.to_owned()));
+        taken.filter(|taken| !matches!(taken, Taken::Refused(_)) || !self.literal())
+    }
+
+    /// Puts `open` and `close` around the selected words. `None`: no words are selected.
+    fn around(
+        &mut self,
+        open: &str,
+        close: &str,
+        declared: impl Fn(Range<usize>) -> Declared,
+    ) -> Option<Taken> {
         let (before, start) = (self.selection()?, self.seat()?.start.0);
         let range = before.range();
         let words = &self.source[range.clone()];
@@ -251,11 +291,13 @@ impl NoteModel {
         if words.contains('\n') || !self.can_pick(&range) {
             return Some(Taken::Refused(NO_STYLE));
         }
-        let style = if self.literal() { 0 } else { style };
         // The mark of a style beside a space, or a letter before an indent, does not stand there.
         let from = range.start + words.len() - words.trim_start().len();
         let bare = from..from + words.trim().len();
-        let range = if style > 0 { bare.clone() } else { range };
+        let range = match declared(bare.clone()) {
+            Declared::Style { .. } => bare.clone(),
+            _ => range,
+        };
         // The ends of the selection, else past the hidden marks beside them. Never over words.
         let outer = self.projection().map(|map| {
             let [from, to] = [range.start, range.end].map(|at| map.shown(at - start));
@@ -264,30 +306,22 @@ impl NoteModel {
         let outer = outer.filter(|outer| !self.touches_hidden_comment(outer));
         let places = [Some(range), outer, Some(bare)].into_iter().flatten();
         let edit = places.into_iter().find_map(|range| {
-            let text = format!("{mark}{}{close}", &self.source[range.clone()]);
-            let after = Selection::of(range.start + 1..range.end + 1, before.reversed());
-            let declared = match style {
-                0 => Declared::Letters,
-                _ => Declared::Style {
-                    before: range.clone(),
-                    after: after.range(),
-                    style,
-                    on: true,
-                    typed: true,
-                },
+            let declared = declared(range.clone());
+            let link = matches!(declared, Declared::Link(_));
+            let text = format!("{open}{}{close}", &self.source[range.clone()]);
+            let after = match link {
+                true => Selection::caret(range.start + text.len()),
+                false => Selection::of(range.start + 1..range.end + 1, before.reversed()),
             };
             let edit = Edit::alone(range, text, before, after);
             let made = Proposal { edit, declared };
-            (self.source_view || accepts(&self.source, &made)).then_some(made.edit)
+            let source = self.source_view && !link;
+            (source || accepts(&self.source, &made)).then_some(made.edit)
         });
-        let Some(edit) = edit else {
-            return Some(Taken::Refused(KEEPS_WORDS));
-        };
-        let edit = self.write(edit);
-        if mark == "[" {
-            self.since = Since::Bracket(before);
-        }
-        Some(Taken::Edited(edit))
+        Some(match edit {
+            Some(edit) => Taken::Edited(self.write(edit)),
+            None => Taken::Refused(KEEPS_WORDS),
+        })
     }
 
     /// Takes back the `[` that the DM just typed over the selected words.
@@ -383,7 +417,7 @@ impl NoteModel {
             };
             let view = Selection::of(range, selection.reversed());
             let now = seat.selection(view).map(|at| self.byte(at).0);
-            self.since = Since::Move;
+            self.moved();
             self.set_open(now, seat);
             return Taken::Moved;
         }

@@ -2,7 +2,7 @@ use super::*;
 use crate::note_editor::markdown_keys::MarkdownKey::{
     Emphasis, Enter, Nest, Strong, Unlist, Unmark, Unnest,
 };
-use crate::note_editor::markdown_keys::{MarkdownKey, link_over, markdown_key};
+use crate::note_editor::markdown_keys::{MarkdownKey, markdown_key};
 
 /// `‸` is the caret, `«` and `»` the ends of a selection.
 fn press(key: MarkdownKey, marked: &str) -> Option<String> {
@@ -148,21 +148,4 @@ fn keys_change_only_what_they_say() {
         .filter(|(_, _, got, after)| got.as_deref() != **after)
         .collect();
     assert!(faults.is_empty(), "{faults:#?}");
-}
-
-#[test]
-fn a_pasted_address_becomes_one_link() {
-    let paste = |words: &str, selected: &str| {
-        let start = words.find(selected).unwrap();
-        let range = start..start + selected.len();
-        let proposal = link_over(words, range, false, "https://example.com/gåte")?;
-        accepts_link(words, &proposal).then(|| applied(words, &proposal.edit))
-    };
-    let words = "Café 🐉 by the gate. See [Gate](https://example.com/old). A ] in [words.";
-    assert_eq!(
-        paste(words, "Café 🐉"),
-        Some(words.replace("Café 🐉", "[Café 🐉](https://example.com/gåte)"))
-    );
-    assert_eq!(paste(words, "Gate"), None);
-    assert_eq!(paste(words, "A ] in"), None);
 }

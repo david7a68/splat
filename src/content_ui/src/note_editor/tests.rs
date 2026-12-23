@@ -215,9 +215,21 @@ impl Doc {
             ("\"", "\""),
             ("(", ")"),
             ("[", "]"),
-        ][(a / 7) % 7];
+            ("https://w.example/Gate", ""),
+        ][(a / 7) % 8];
         let fault = format!("{mark} over {chosen:?} of {words:?}");
-        let edit = match type_over(&mut self.model, mark) {
+        let link = close.is_empty();
+        let taken = match link {
+            false => type_over(&mut self.model, mark),
+            true => match self.model.paste_link(mark) {
+                Some(taken) => taken,
+                None => {
+                    prop_assert!(self.model.literal(), "no link for {}", fault);
+                    return Ok(());
+                }
+            },
+        };
+        let edit = match taken {
             Taken::Edited(edit) => edit,
             Taken::Refused(_) => {
                 // Whole words with no mark on their line always take one.
@@ -227,12 +239,12 @@ impl Doc {
                 // `[x]` is a task, and `(word)` under a link's definition is its title.
                 let other = words.contains("%%") || words.contains("]:");
                 let own = whole && bare && text.chars().all(plain) && !other;
-                let link = mark == "[" && text[over].trim() == "x";
+                let task = mark == "[" && text[over].trim() == "x";
                 let known = matches!(
                     kind,
                     Some(BlockKind::Paragraph | BlockKind::Item | BlockKind::Heading(_))
                 );
-                prop_assert!(!own || link || !known, "no {}", fault);
+                prop_assert!(!own || task || !known, "no {}", fault);
                 prop_assert_eq!(self.state(), before);
                 return Ok(());
             }
@@ -244,7 +256,7 @@ impl Doc {
         let to = words.len() - words[edit.range.end..].trim_start_matches(runs).len();
         self.hand(edit);
         let new = self.words.to_string();
-        if raw {
+        if raw && !link {
             let own = [&words[..chosen.start], mark, &words[chosen.clone()], close];
             prop_assert_eq!(&new, &(own.concat() + &words[chosen.end..]));
         } else {
@@ -252,13 +264,18 @@ impl Doc {
                 rest_stays(&words, &new, &(from..to))?.map(|text| text.replace(runs, ""));
             let own = [from..to, chosen.clone()].map(|at| drawn(&words, &at).replace(runs, ""));
             prop_assert_eq!(&own[0], &own[1], "{}", fault);
-            let letters = matches!(kind, Some(Code | Html | Rule | Table)) || "\"([".contains(mark);
+            let letters =
+                matches!(kind, Some(Code | Html | Rule | Table)) || "\"([".contains(mark) || link;
             let own = if letters {
                 [mark, &was, close].concat()
             } else {
                 was
             };
             prop_assert_eq!(is, own.replace(runs, ""), "{}", fault);
+        }
+        if link {
+            self.goes_back_to(&before);
+            return Ok(());
         }
         let view = self.model.display().unwrap();
         let now = view.selection.range();
@@ -350,7 +367,7 @@ impl Doc {
 
     /// Enter, Tab, a space, then one or `two` items: they are one level in, and all else is as
     /// without Tab.
-    fn nest_a_new_item(&mut self, own: char, two: bool) -> Result<(), TestCaseError> {
+    fn nest_a_new_item(&mut self, own: char, two: bool, marks: &str) -> Result<(), TestCaseError> {
         let Some(edit) = self.model.markdown_key(Enter).flatten() else {
             return Ok(());
         };
@@ -361,6 +378,13 @@ impl Doc {
             return Ok(());
         }
         prop_assert_eq!(type_over(&mut self.model, " "), Taken::Same);
+        for mark in marks.chars().map(String::from).filter(|_| !two) {
+            let Taken::Edited(edit) = type_over(&mut self.model, &mark) else {
+                return Err(TestCaseError::fail("the mark is not taken"));
+            };
+            self.hand(edit);
+            type_over(&mut outer, &mark);
+        }
         let at = before.1.unwrap().head.0;
         let line = &before.0[line_start(&before.0, at)..at];
         let mark = line.trim_start_matches([' ', '\t', '>']);
@@ -398,7 +422,39 @@ impl Doc {
             let (declared, range) = (made.unwrap().declared, edit.before.range());
             let item = held(self.words.as_str(), range.start);
             let chosen = match (&declared, item) {
-                (Declared::Nest { moved, .. }, _) => moved.clone(),
+                (Declared::Nest { moved, out: false }, _) => moved.clone(),
+                // The next items of its list become its own. Each keeps its words and its look.
+                (Declared::Nest { moved, .. }, _) => {
+                    let words = self.words.as_str();
+                    let all = read(words);
+                    let first = all
+                        .iter()
+                        .find(|shown| shown.mark() && moved.contains(&shown.at));
+                    let end = held(words, first.unwrap().at + 1).unwrap().1.max(moved.end);
+                    let looks = |words: &str, count: Option<usize>| {
+                        let mut all = read(words);
+                        let from = count.map_or_else(
+                            || all.partition_point(|shown| shown.at < moved.end),
+                            |count| all.len() - count,
+                        );
+                        let rest = all.drain(from..);
+                        rest.map(|shown| {
+                            (
+                                shown.char,
+                                shown.kind,
+                                shown.style,
+                                shown.quotes,
+                                shown.depth,
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                    };
+                    let mut new = words.to_owned();
+                    new.replace_range(edit.range.clone(), &edit.text);
+                    let old = looks(words, None);
+                    prop_assert_eq!(looks(&new, Some(old.len())), old, "{:?}", words);
+                    moved.start..end
+                }
                 (Declared::NewItem, Some((item, _))) => item,
                 // The items after an empty one are a list of their own, or go with it.
                 (Declared::ItemGone { .. } | Declared::ItemOut, Some((item, end))) => {
@@ -653,7 +709,8 @@ proptest! {
                 }
                 10 => {
                     doc.model.set_selection(doc.model.caret(item.map_or(0, |item| item.text.end)));
-                    doc.nest_a_new_item(own, flag)?;
+                    let marks = ["", "-", "*", "+", "1", ">", "#", "[", "`", "**"][pick.1 % 10];
+                    doc.nest_a_new_item(own, flag, marks)?;
                 }
                 11 => doc.press([Enter, Strong, Emphasis, Nest, Unnest][pick.0 % 5])?,
                 _ if flag => doc.wait_for_words([Strong, Emphasis][pick.0 % 2], pick.1 % 2 == 0, own)?,
@@ -678,6 +735,51 @@ proptest! {
         }
         while doc.step(true) {}
         prop_assert_eq!(doc.words.as_str(), first);
+    }
+}
+
+#[test]
+fn a_pasted_address_links_the_words_or_says_why() {
+    let url = "https://w.example/Gate_(ruin)";
+    let link = |marked: &str, pasted: &str| {
+        let (start, end) = (marked.find('«').unwrap(), marked.find('»').unwrap());
+        let mut model = NoteModel::new(marked.replace(['«', '»'], ""));
+        model.set_selection(select(start..end - '«'.len_utf8(), false));
+        let taken = model.paste_link(pasted)?;
+        Some(match taken {
+            Taken::Edited(_) => model.source().to_owned(),
+            Taken::Refused(why) => why.to_owned(),
+            taken => panic!("{taken:?}"),
+        })
+    };
+    let made = format!("[gate](<{url}>)");
+    for (words, linked) in [
+        ("The «gate».", format!("The {made}.")),
+        (
+            "A %% secret %% «gate» here.",
+            format!("A %% secret %% {made} here."),
+        ),
+        (
+            "| A |\n| - |\n| «gate» |",
+            format!("| A |\n| - |\n| {made} |"),
+        ),
+        ("«Red %%secret%% gate»", HIDDEN_WORDS.into()),
+        ("«The\ngate».", NO_STYLE.into()),
+        ("Go «**red» gate**", KEEPS_WORDS.into()),
+        ("A «] in» [words.", KEEPS_WORDS.into()),
+        ("See [«Gate»](old.md)", KEEPS_WORDS.into()),
+    ] {
+        assert_eq!(link(words, &format!(" {url} ")), Some(linked), "{words}");
+    }
+    for (words, pasted) in [
+        ("The gate«».", url),
+        ("The «gate».", "see https://example.com"),
+        ("The «gate».", "mailto:dm@example.com"),
+        ("The «gate».", "HTTPS://example.com"),
+        ("The «gate».", "https://example.com/<a>"),
+        ("```\nthe «gate»\n```", url),
+    ] {
+        assert_eq!(link(words, pasted), None, "{pasted} on {words}");
     }
 }
 

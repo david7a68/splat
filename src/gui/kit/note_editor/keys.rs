@@ -16,8 +16,8 @@ use splat_content_ui::note_editor::history::Edit;
 use splat_content_ui::note_editor::markdown_keys::MarkdownKey;
 use splat_content_ui::note_editor::table::{Cell, Insert, Move};
 use splat_content_ui::note_editor::{
-    BlockKind, CopiedNote, NO_STYLE, NoteByte, NoteModel, NotePaste, Selection, Stamped, Toward,
-    slice,
+    BlockKind, CopiedNote, NO_STYLE, NoteByte, NoteModel, NotePaste, Selection, Stamped, Taken,
+    Toward, slice,
 };
 use std::ops::Range;
 
@@ -63,7 +63,8 @@ pub(super) enum Key {
 
 pub(super) const KEEPS_MARK: &str =
     "This list mark must stay. Other lines would change without it.";
-pub(super) const KEEPS_LEVEL: &str = "Other lines would change. Select them with this item.";
+pub(super) const KEEPS_LEVEL: &str =
+    "This item must stay at its level. Other lines would change with it.";
 
 /// Where Up or Down goes: the byte, the column to keep, and the table cell to open there.
 type Beside = (Option<NoteByte>, Option<Pixels>, Option<(Cell, usize)>);
@@ -262,9 +263,13 @@ impl Ed<'_, '_> {
             self.attach_at(self.model.insert_place(), images);
             return true;
         }
-        let link = self.dm(|model| model.paste_link(text.as_deref()?));
-        if self.edited(link) {
-            return true;
+        match self.dm(|model| model.paste_link(text.as_deref()?)) {
+            Some(Taken::Edited(edit)) => return self.edited(Some(edit)),
+            Some(Taken::Refused(reason)) => {
+                self.say_at_caret(reason);
+                return true;
+            }
+            _ => {}
         }
         if let Some(words) = rich_paste::markdown(clipboard.as_ref()) {
             return self.offer_cell_paste(&words) || self.paste_words(&words);

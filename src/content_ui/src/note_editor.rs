@@ -677,13 +677,22 @@ impl NoteModel {
         (&self.source[start..range.end], range.start - start)
     }
 
-    /// Ends what waits for the next key: a style, an indent or a second `[`. Each change of the
-    /// words, the selection or the view comes here.
+    /// Ends what waits for the next key: a style, a broken line, an indent or a second `[`. Each
+    /// change of the words, the selection or the view comes here, and nothing else ends them. Typed
+    /// words take what waits.
     pub fn stop_waiting(&mut self) {
         self.style = None;
-        if matches!(self.since, Since::Nested | Since::Bracket(_)) {
-            self.since = Since::Move;
-        }
+        self.since = match self.since {
+            Since::LineBreak | Since::Nested | Since::Bracket(_) => Since::Move,
+            since @ (Since::Edit | Since::Move | Since::TypingPosition | Since::FreshLine(_)) => {
+                since
+            }
+        };
+    }
+
+    pub(in crate::note_editor) fn moved(&mut self) {
+        self.stop_waiting();
+        self.since = Since::Move;
     }
 
     fn resplit(&mut self) {
@@ -949,7 +958,7 @@ impl NoteModel {
     }
 
     pub fn set_selection(&mut self, selection: Selection) {
-        self.since = Since::Move;
+        self.moved();
         self.go(selection.map(|at| self.byte(at).0));
     }
 
@@ -960,6 +969,7 @@ impl NoteModel {
         } else if line.before.is_empty() && line.then.is_empty() {
             self.jump_to(line.at);
         } else {
+            self.moved();
             self.since = Since::FreshLine(line);
             self.go(caret);
         }
@@ -1029,7 +1039,7 @@ impl NoteModel {
             }
         }
         if stated.is_none() || !matches!(self.since, Since::Edit | Since::Move) {
-            self.since = Since::Move;
+            self.moved();
         }
         let mut after = after.unwrap_or_default().map(|at| self.in_words(at));
         let table = self.table_at(after.head.0).filter(|_| cells);
@@ -1147,8 +1157,9 @@ impl NoteModel {
         nested
     }
 
-    /// The empty item at the caret one level deeper, with its first `words`. The lines after the
-    /// first stand as the item does.
+    /// The empty item at the caret one level deeper, with its first `words`. A letter shows where the
+    /// item goes, because its first words can be marks too. The lines after the first stand as the
+    /// item does.
     fn nested(&self, words: &str, caret: usize) -> Option<Edit> {
         let before = self.selection().filter(|_| self.at_mark())?;
         let at = before.head.0;
@@ -1160,29 +1171,29 @@ impl NoteModel {
         } else {
             " "
         };
-        let (words, below) = words.split_at(words.find('\n').unwrap_or(words.len()));
         let mut new = self.source.clone();
-        new.insert_str(at, &format!("{lead}{words}"));
-        let caret = Selection::caret(at + lead.len() + caret.min(words.len()));
-        let made = markdown_keys::propose(markdown_keys::MarkdownKey::Nest, &new, caret, None)?;
-        if words.is_empty() || !reader::accepts(&new, &made) {
+        new.insert_str(at, &format!("{lead}x"));
+        let caret_now = Selection::caret(at + lead.len() + 1);
+        let made = markdown_keys::propose(markdown_keys::MarkdownKey::Nest, &new, caret_now, None)?;
+        if !reader::accepts(&new, &made) {
             return None;
         }
         new.replace_range(made.edit.range, &made.edit.text);
-        let mut after = made.edit.after.head.0;
-        if !below.is_empty() {
-            let item = &new[line_start(&new, after)..after];
-            let indent = &item[..item.len() - item.trim_start().len()];
-            let below = below.replace('\n', &format!("\n{indent}"));
-            new.insert_str(after, &below);
-            after += below.len();
-        }
+        let letter = made.edit.after.head.0 - 1;
+        let item = &new[line_start(&new, letter)..letter];
+        let indent = item.len() - markdown_keys::after_indent(item).len();
+        let line = format!("\n{}", &item[..indent]);
+        let own = words.trim_start_matches([' ', '\t']);
+        let caret = caret.saturating_sub(words.len() - own.len());
+        let [words, to_caret] = [own, &own[..caret]].map(|words| words.replace('\n', &line));
+        new.replace_range(letter..=letter, &words);
         let (prefix, suffix) = common(&self.source, &new);
         let range = prefix..self.source.len() - suffix;
         let text = new[prefix..new.len() - suffix].to_owned();
+        let after = Selection::caret(letter + to_caret.len());
         Some(Edit {
             joining: Joining::NewThought,
-            ..Edit::alone(range, text, before, Selection::caret(after))
+            ..Edit::alone(range, text, before, after)
         })
     }
 
@@ -1191,16 +1202,6 @@ impl NoteModel {
             && self.selection().is_some_and(|selection| {
                 markdown_keys::in_list_item(&self.source, selection.range())
             })
-    }
-
-    pub fn paste_link(&mut self, pasted: &str) -> Option<Edit> {
-        let selection = self.selection()?;
-        let range = selection.range();
-        if !self.can_pick(&range) {
-            return None;
-        }
-        let proposal = markdown_keys::link_over(&self.source, range, selection.reversed(), pasted)?;
-        reader::accepts_link(&self.source, &proposal).then(|| self.write(proposal.edit))
     }
 
     pub fn replace_matches(
@@ -1285,7 +1286,7 @@ impl NoteModel {
     }
 
     fn write(&mut self, mut edit: Edit) -> Edit {
-        self.since = Since::Move;
+        self.moved();
         let from_cell = self.active_cell().is_some();
         let cells = self.uses_cells();
         self.replace_bytes(edit.range.clone(), &edit.text);
@@ -1354,7 +1355,7 @@ impl NoteModel {
             let anchor = open.selection.anchor.0;
             let head = head.unwrap_or(open.selection.head).0;
             let selection = self.drawn_range(anchor, head, open.seat.map(Seat::range));
-            self.since = Since::Move;
+            self.moved();
             self.go(selection);
         }
     }

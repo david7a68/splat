@@ -2809,12 +2809,12 @@ selection and the scroll position. Source has no previews; it uses the Reader's 
 - Backspace at the first letter of an item takes the task box away, then moves the item one level out, then makes it
   a paragraph. An item that cannot move out becomes a paragraph where it is. When other lines would change with it,
   nothing changes, and the editor says so. Backspace never takes one letter of a hidden mark.
-- Tab and Shift+Tab in a list item move it one level in or out, with all that it holds. An item does not move out
-  while the next items of its list would become its children: select them too. Elsewhere the two keys move the
-  keyboard on. Escape, then Tab, leaves the note from a list too. Ctrl+] and Ctrl+[ also nest. Where Markdown cannot
-  hold an empty item one level in, formatted text draws it there and writes it with the first words, typed or
-  pasted. A space before those words changes nothing. The lines after them get the same indent. A caret move, a
-  press outside the note, Source and a change of the file put the item back.
+- Tab and Shift+Tab in a list item move it one level in or out, with all that it holds. An item that moves out takes
+  the next items of its list as its own. When a paragraph would change with it, nothing changes, and the editor says
+  so. Elsewhere the two keys move the keyboard on. Escape, then Tab, leaves the note from a list too. Ctrl+] and
+  Ctrl+[ also nest. Where Markdown cannot hold an empty item one level in, formatted text draws it there and writes
+  it with the first words, typed or pasted. A space before those words changes nothing. The lines after them get the
+  same indent. A caret move, a press outside the note, Source and a change of the file put the item back.
 - Ctrl+B and Ctrl+I put the style on the selected words or take it away. Without a selection they switch it on for
   the words typed next, over spaces, until the same key, a caret move or Enter. A hint shows the style at the caret
   before the first letter. Pasted words do not take it, and stay out of a style that the DM ended. When the words
@@ -2828,15 +2828,17 @@ selection and the scroll position. Source has no previews; it uses the Reader's 
 
 A key that adds, moves or takes away marks acts only when the note then shows the same words, and each block that
 the DM did not select keeps its kind, level, parent, number and style. An item that begins a list keeps the number
-that it had. `splat_content_ui::note_editor::reader` owns this rule. When a key would break it, nothing changes, and
-the editor says why.
+that it had. Only Shift+Tab changes other items: the next ones become children of the item that moves out.
+`splat_content_ui::note_editor::reader` owns this rule. When a key would break it, nothing changes, and the editor
+says why.
 
 **Selection and clipboard.** A drag selects over blocks; a second press takes words and a third lines. A drag
 scrolls the note at its edge. In formatted text a selection over drawn blocks takes both marks of a pair, or
 neither. Copy gives the words as shown, and Markdown when they are pasted in Splat. Cut gives the Markdown.
 Neither takes the words of a section that is folded. A web address pasted over selected words makes them a link.
-Rich text becomes Markdown where the clipboard offers HTML. Ctrl+Shift+V always pastes plain words. Outside the
-editor's menu, a press on a link, a task box or a **Roll** button acts at its release.
+When it cannot, nothing changes, and the editor says why. Rich text becomes Markdown where the clipboard offers
+HTML. Ctrl+Shift+V always pastes plain words, in place of the selected ones. Outside the editor's menu, a press on
+a link, a task box or a **Roll** button acts at its release.
 
 **Menu.** A right click or Shift+F10 opens the one menu of a place: **Edit label**, **Open beside**, **Follow
 link**, **Change link** and **Remove link** on a link; **Bold**, **Italic** and **Link** on selected words;

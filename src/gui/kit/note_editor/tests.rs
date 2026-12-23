@@ -358,6 +358,23 @@ fn keys_edit_the_markdown_and_undo_in_one_step() {
         ("- ash\n- b‸irch", "tab", "- ash\n  - b‸irch"),
         ("- ash\n  - b‸irch", "tab", "- ash\n  - b‸irch"),
         ("- ash\n  - b‸irch", "shift-tab", "- ash\n- b‸irch"),
+        // Going out, it takes the next items of its list as its own.
+        (
+            "- ash\n  - b‸irch\n  - elm\n  - fir",
+            "shift-tab",
+            "- ash\n- b‸irch\n  - elm\n  - fir",
+        ),
+        (
+            "1. ash\n   1. b‸irch\n   2. elm",
+            "ctrl-[",
+            "1. ash\n2. b‸irch\n   1. elm",
+        ),
+        // In a quote too.
+        (
+            "> - ash\n>   - b‸irch\n>   - elm",
+            "shift-tab tab",
+            "> - ash\n>   - b‸irch\n>     - elm",
+        ),
         ("- ash\n- b‸irch", "ctrl-]", "- ash\n  - b‸irch"),
         ("- ash\n  - b‸irch", "ctrl-[", "- ash\n- b‸irch"),
         ("- ash‸", "ctrl-]", "- ash‸"),
@@ -380,9 +397,14 @@ fn keys_edit_the_markdown_and_undo_in_one_step() {
             "- ash\n\n  ‸elm\n\n  tail",
         ),
         (
-            "> - ash\n>   - ‸elm",
+            "> - ash\n>   - ‸elm\n>   - fir",
             "ctrl-backspace",
-            "> - ash\n>\n>   ‸elm",
+            "> - ash\n>\n>   ‸elm\n>\n>   - fir",
+        ),
+        (
+            "> - ash\n>   - ‸elm",
+            "backspace backspace",
+            "> - ash\n>\n> ‸elm",
         ),
         // Tab on a new item waits for words, until the caret moves.
         ("- ash\n- ‸", "tab left right backspace", "- ash\n‸"),
@@ -449,10 +471,10 @@ fn keys_edit_the_markdown_and_undo_in_one_step() {
     bench.press("backspace");
     bench.expect(rows);
     assert!(bench.shows_text(super::keys::KEEPS_MARK));
-    // An item does not leave its level when the next item would become its child.
-    bench.set("- ash\n  - b‸irch\n  - elm");
+    // An item does not leave its level when a paragraph below would go into it.
+    bench.set("- ash\n  - b‸irch\n\n  tail");
     bench.press("shift-tab");
-    bench.expect("- ash\n  - b‸irch\n  - elm");
+    bench.expect("- ash\n  - b‸irch\n\n  tail");
     assert!(bench.shows_text(super::keys::KEEPS_LEVEL));
     bench.capture("note-editor__13-item-keeps-its-level__1200x800");
     bench.set("«Ash\n\nElm»");
@@ -489,10 +511,25 @@ fn typed_words_are_the_block_that_they_look_like() {
         (&format!("{table}‸"), "", "Elm", &format!("{table}\nElm‸")),
         (&format!("{table}‸"), "", "| c", &format!("{table}| c‸")),
         ("- ash‸", "shift-enter", "elm", "- ash\nelm‸"),
+        (
+            "- ash‸",
+            "shift-enter ctrl-e ctrl-e",
+            "elm",
+            "- ash\n\nelm‸",
+        ),
         // Tab moves a new item in at once. Markdown has it there with its first letter.
         ("- ash\n- ‸", "tab", "elm", "- ash\n  - elm‸"),
         ("- ash\n- ‸", "tab", " elm", "- ash\n  - elm‸"),
         ("- ash\n- ‸", "tab backspace", "elm", "- ash\n- elm‸"),
+        ("> - ash\n> - ‸", "tab", "elm", "> - ash\n>   - elm‸"),
+        // Its first letters can be marks too.
+        ("- ash\n- ‸", "tab", "-5 to hit", "- ash\n  - -5 to hit‸"),
+        (
+            "- ash\n- ‸",
+            "tab",
+            "**Elm** oak",
+            "- ash\n  - **Elm** oak‸",
+        ),
         // A mark over words on one line goes around them, and they stay selected.
         ("Go «far» now", "", "**", "Go **«far»** now"),
         ("Go «far » now", "", "_", "Go _«far»_  now"),
@@ -932,6 +969,20 @@ fn copy_cut_and_paste() {
         bench.press("ctrl-z");
         bench.expect(before);
     }
+    // An address that cannot link the selected words changes nothing, and the editor says why.
+    bench.clip(ClipboardItem::new_string(url.into()));
+    for (before, why) in [
+        ("«Red %%secret%% Dragon»", HIDDEN_WORDS),
+        ("«Go **red» dragon**", KEEPS_WORDS),
+        ("One «two\n\nthree» four", NO_STYLE),
+    ] {
+        bench.set(before);
+        bench.press("ctrl-v");
+        bench.expect(before);
+        assert!(bench.shows_text(why), "{before:?} says {why}");
+    }
+    bench.press("ctrl-shift-v");
+    bench.expect("One https://example.com/gate‸ four");
     // A paste right after typed words is a step of its own.
     bench.clip(ClipboardItem::new_string("Oak".into()));
     bench.set("‸");
