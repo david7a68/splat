@@ -109,6 +109,10 @@ pub(super) fn runs(looks: &[(Range<usize>, parse::Look)]) -> Vec<TextRun> {
 }
 
 impl Draw {
+    fn link_stops(&self) -> bool {
+        self.doc.in_row || self.doc.column.is_some()
+    }
+
     pub fn part(&self, name: impl Into<String>) -> ElementId {
         child(&self.doc.id, name.into())
     }
@@ -149,7 +153,7 @@ impl Draw {
         let doc = &self.doc;
         let repair = doc.on_missing_link.is_some();
         let shown = |link: &parse::Link| repair || !matches!(link.target, LinkTarget::Missing(_));
-        let linked = |links: &[parse::Link]| doc.column.is_some() && links.iter().any(shown);
+        let linked = |links: &[parse::Link]| self.link_stops() && links.iter().any(shown);
         let stops = |block: &Block| match block {
             Block::Paragraph(p) => {
                 let task = doc.on_task_press.is_some() && p.task_source.is_some();
@@ -705,7 +709,7 @@ impl Draw {
             cx,
         );
         let ring = focus.is_focused(window) && window.last_input_was_keyboard();
-        let due = doc.column.is_some() && focus::due(&focus, window, cx);
+        let due = self.link_stops() && focus::due(&focus, window, cx);
         let name = follow::accessible_name(doc, &words, &target);
         let to = follow::destination(doc, &target, cx);
         let link_id = self.part(format!("card-{control}"));
@@ -756,6 +760,9 @@ impl Draw {
                     .h(height)
                     .cursor_pointer()
                     .on_click(pressed(move |window, cx| press(window, cx)));
+                if draw.doc.in_row {
+                    element = kit::link::in_row(element);
+                }
                 if let Some(presses) = editable {
                     let (presses, focus) = (presses.clone(), focus.clone());
                     element = element.child(kit::on_paint(move |bounds, _, _| {
@@ -770,6 +777,9 @@ impl Draw {
                 }
                 element = source::control(element, presses);
                 if let Some((to, _)) = &card {
+                    if let link_card::Subject::Link(destination) = to {
+                        element = kit::link::middle_click(element, destination.clone());
+                    }
                     element = link_card::hook(element, link_id.clone(), id, to.clone());
                 } else if let Some(tip) = follow::hint(&target) {
                     element = element.tooltip(kit::tooltip::tip(tip.into()));
@@ -784,7 +794,7 @@ impl Draw {
                         roll_link::modes(element, link_id.clone(), ask.clone(), focus, inspired);
                 }
                 // Tab reaches a link only where it can come into view.
-                if draw.doc.column.is_some() {
+                if draw.link_stops() {
                     element = focus::tab_stop_due(element, &focus, Ring::None, due);
                 }
                 element = element

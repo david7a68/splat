@@ -803,7 +803,7 @@ impl Splat {
     }
 
     /// Before the Run page draws. False when there is no run.
-    pub(crate) fn run_page_begin(&mut self, room: f32, window: f32) -> bool {
+    pub(crate) fn run_page_begin(&mut self, compact: bool) -> bool {
         if !self.encounters.has_run() {
             return false;
         }
@@ -820,9 +820,7 @@ impl Splat {
             let panel = self.lookup.place() == lookup::Place::Panel || notes;
             // Letters go to the note only while the panel shows one that takes them.
             let takes_words = notes && self.sessions.gv_panel_takes_words();
-            let left = room - design::side_panel_width(window);
-            run.page
-                .beside(panel, takes_words, left < design::RUN_COMPACT.max_width);
+            run.page.beside(panel, takes_words, compact);
             run.content = self.lookup.index();
             let sheet = run.wanted_sheet();
             run.set_sheet(sheet.and_then(|id| self.party.reader.sheets.get(&id)));
@@ -843,11 +841,6 @@ impl Splat {
         }
         if run.page.focus == Some(encounter_run::FocusTarget::Side) {
             self.sessions.after_a_step_back_to_note(self.notes_gave_way);
-        }
-        if std::mem::take(&mut run.page.wants_side_closed) && run.page.hide_panel {
-            self.sessions.notes_open = false;
-            self.notes_gave_way = false;
-            self.lookup.make_room_for_run();
         }
     }
 

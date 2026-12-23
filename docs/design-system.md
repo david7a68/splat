@@ -300,6 +300,7 @@ Read the part's doc comment and its callers. See
 | Show a file and template under a creation action | [`Hosted::stacked`](../src/gui/kit/picker.rs) puts the detail below the name | The path and template |
 | Complete a search value | [`Hosted`](../src/gui/kit/picker.rs) keeps typing in the field while the list handles navigation and selection | Which values to suggest and how to insert them |
 | Give a row commands | [`Keys::rows`](../src/gui/kit/key_list.rs) gives a list's rows one menu and the row keys, below or above the whole row | Supply each object's commands |
+| Put links inside a row | Use `link::in_row` for a link or `Markdown::in_row()` for links in text | The link gets the press with any modifiers. The wheel scrolls the list |
 | Give a row one action for click and Enter | [`Row::bind`](../src/gui/kit/list.rs) uses the list's focus and action | What opening the row does |
 | Show a title and detail | [`two_line_row` or `list::two_lines`](../src/gui/kit/list.rs) lays out both lines | Content and search terms |
 | Choose and inspect an entry | `Keys::toggle_on_space` gives Space to the box and leaves Enter and click to the row | What to tick and what to open |
@@ -422,9 +423,9 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Spell (`spell`) | `spell::parts(id, spell, mark)` for a reader, `spell::compact(id, spell, above, fight)` for a card, combat panel or character sheet, `spell::facts(spell, mark)` for the facts alone | The same labelled facts go above the description. Below them, `compact` puts school, components and classes on a muted line. In a fight, components stay with the casting facts, and school and classes come after the rules. Label the printed level of an upcast spell just above its description. Apply creature exceptions to the cast and keep the printed spell intact. Keep the imported description and casting facts for a character’s own spell. When only the sheet attack gives its range, use it on the card and in both open sheet views |
 | Rows (`list`) | `Row::new(id, name).height(px).grows().steady().selected(bool).unsaved(bool).bind(&keys, at, view).object(..).drags(..).on_click(f).child(..)`, `two_line_row(id, title, detail, selected)`, `list::two_lines(title, detail)`, `list::title(words, selected, terms)`, `list::detail(words, line)`; `selected_look(element)`, `selected_mark()`, `unsaved_mark(id)` | List rows with hover, selection and focus. `grows` makes `height` a minimum, for words that wrap. `steady` draws the focus ring inside the edge. `list::detail` draws the sign of a fault before its words |
 | Tree lists (`list`) | `TreeRow::Plain`, `TreeRow::Fold(Option<FoldHeading>)`, then `.show(width, depth, row)`, `.compact(row, depth)` or `.inset(depth)`; `tree_heading(title, count, first, fold)` | Use it with `Keys::tree(node, set_open)`. The arrow folds the branch and the name selects the row. Left and Right move between parent and child or fold and expand a branch. Pass the width clear of the scroll bar; the row receives the width left after the indent, arrow and gap. Siblings share one column, leaves included |
-| Key list (`key_list`) | `Keys::new(count, page, \|root\| &mut KeyList, \|root, row, window, cx\| ..)`, then `.rows(index, commands)` or `.indexed(index)`, `.toggle_on_space(f)`, `.start_at(id)`, `.opens_as_it_moves(total, f)`, `.tree(node, set_open)`, `.menus_on(\|id\| bool)`, `.no_menus()`; `RowCommand::keyed(RowAction, words, act)` or `::menu(words, act)`; draw with `.field(search_field, cx)` and `.list(..)`, `.fill(..)`, `.column(..)`, `.strip(..)` or `.measured(..)` | Every list of a page, and a long list with a search. See [Key lists](#key-lists) |
+| Key list (`key_list`) | `Keys::new(count, page, \|root\| &mut KeyList, \|root, row, window, cx\| ..)`, then `.rows(index, commands)` or `.indexed(index)`, `.toggle_on_space(f)`, `.start_at(id)`, `.opens_as_it_moves(total, f)`, `.tree(node, set_open)`, `.menus_on(\|id\| bool)`, `.no_menus()`; `RowCommand::keyed(RowAction, words, act)` or `::menu(words, act)`; draw with `.field(search_field, cx)` and `.list(..)`, `.fill(..)`, `.column(..)`, `.strip(..)` or `.measured(..)` | A link in a row takes the press with any modifiers. Ctrl+click on the row itself only opens beside. Every list of a page, and a long list with a search. See [Key lists](#key-lists) |
 | Virtual list (`virtual_list`) | `uniform_column(id, &UniformListScrollHandle, count, visible_rows(cx, \|root, at, window, cx\| Option<row>))`, `measured_column(id, &ListState, \|at, window, cx\| AnyElement)`, `placed_rows(..)` | A long list that builds only the rows in view, in a column that keeps its bar's lane. Use `uniform_column` when every row has one height and `measured_column` when rows have their own; `splice` the `ListState` when the rows change |
-| List place (`list_place`) | `root.pages.lists.keep(&PlaceKey, &handle, count, \|row\| Some(RowKey::of(&id)))` | The row at a list's top, kept by the window for each list, campaign and view ([Lists and rows](#lists-and-rows)). A row's id is asked for only when the place needs it |
+| List place (`list_place`) | `root.pages.lists.keep(&PlaceKey, &handle, count, \|row\| Some(RowKey::of(&id)))` | The row at a list's top, kept by the window for each list, campaign and view ([Lists and rows](#lists-and-rows)). Use `measured(&key, &state, rebuilt, ids)` for a measured list. It reads the order only on a rebuild |
 | Key table (`key_table`) | `key_table::actions! { pub(super) Action, KEYS { Next [Chord::Ctrl("enter")] => "Next turn", } }` or `KeyRow::new(action, chords, words)`; `key_table::find(KEYS, key, modifiers, ctrl)` in a key listener, or `key_table::bindings(KEYS, \|action\| .., cx)` for GPUI actions; `Section::new(heading, KEYS)`, `::in_mode(heading, when, KEYS)` or `::in_field(heading, when, KEYS)` for the Keys panel | Keys as tables: each row is an action, its chords and its words. A key exists only as a row: the dispatch and the Keys panel read the same rows. The design lint refuses a `KeyBinding` made elsewhere (`key-by-hand`). `gui::keys` holds the common and navigation tables (`APP_KEYS`, `PAGE_KEYS`) and each page's sections. A test refuses one keystroke in two rows that are live together on a page (`key_table::clashes`). The app's Escape and Ctrl+Z rows give the order of every press of those keys (`Section::orders`), so one page row of such a key under them is no clash |
 | Panes (`panes`) | `Pane::new(id)`, `Pane::form(id, &scope)` or `Pane::editor(id, &scope, header, body)`, then `.header(..).find(&handle, placeholder).footer(element).messages(lines).child(..)`; `.fit()`, `.fixed()`, `.scroll(&ScrollHandle)`, `.scroll_ruled(&ScrollHandle)`, `.note_column()`, `.inset()`, `.flush()`; `ListDetail::new(id, EdgeColumn, list).detail(reader)` | Task columns with splitters, and messages in the footer. `.fit()` is for a form above a separate reader. `.fixed()` is for a body that owns its scroll. `.note_column()` is for an editor that fills the width its neighbours leave. See [Panes and footers](#panes-and-footers) |
 | Form layout (`panes`) | `FormLayout::new(width)`, then `.groups(first, second)`, `.groups_width()` for a fixed save row, `.with_instructions(fields, instructions)`; `FormLayout::pair(first, second)` | Use groups for a single scroll and pairs for related fields |
@@ -440,7 +441,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Note editor (`note_editor`) | `NoteEditor::new(id, Snapshot, NoteLinks).handle(&NoteHandle).name(..).fill().rows(n).document(NoteFile).rolls_of(id).file(path).on_edit(f).on_step(f).on_move(f).on_note_link(f).on_table(f).scroll_in(&ScrollHandle).lands(&Landing).find(&FindHandle).entry(name).managed(..)` | Edit [formatted words in place](#notes-and-templates). The caller's draft owns the Markdown, revision and typing history. Each editor follows its snapshot by the logged changes. `on_edit` takes an edit to the draft and answers in the same call. `on_step` asks the draft to undo or redo. `rows(n)` gives the text a scrolling field of n lines. `scroll_in` puts the note in the caller's page: no box and no fill, its words at the page's text edge, and a focus ring around the words while it has the keyboard. `lands` lets the pane's typed jump to a heading land on the note. `task_end` puts a control at the right end of a task line, from the words and links that the line shows. `managed` names the blocks the caller manages (a world entry's Splat data): Up and Down skip one, a press opens it whole, and it reads as one muted `Small` line. When the pane shrinks, the caret stays visible unless the DM scrolled away from it |
 | Note handle | `NoteHandle::new(placeholder, window, cx)`, `NoteHandle::part(..)`, `.read(cx)` (`NoteRead`), `.toggle_source(window, cx)`, `.is_source(cx)`, `.caret(cx)`, `.set_caret(byte, window, cx)`, `.select(range, window, cx)`, `.show_passage(range, window, cx)`, `.follow(&Snapshot, window, cx)`, `.focus(window, cx)` | A note editor's state that the page keeps, one per note and place, in bytes of the note's Markdown. A new handle is at rest: nothing is open and the whole note is drawn. The page writes words only to its draft |
 | Sections menu (`note_outline`) | `note_outline::button(id, trigger, word_count)`, `note_outline::choices(&headings, jump)` | Build choices when the menu opens, from the note’s current headings in order. Repeated headings show their occurrence and count |
-| Markdown (`markdown`) | `markdown(id, source)`, then `.document(NoteFile)`, `.rolls_of(id)`, `.entry(name)`, `.find(&FindHandle)`, `.jump_in(&ScrollHandle)`, `.lands(&Landing)`, `.excerpt(Option<&Excerpt>)`, `.compact()`, `.full_width()`, `.wide_tables()`, `.start(byte)`, `.end(byte)` | Every Markdown document, including links in table cells. For a read-only passage, keep `markdown::Excerpt::new(document, bytes, scroll)` with the visit: it reveals the passage and marks it briefly. See [Reader parts](#reader-parts) |
+| Markdown (`markdown`) | `markdown(id, source)`, then `.document(NoteFile)`, `.rolls_of(id)`, `.in_row()`, `.entry(name)`, `.find(&FindHandle)`, `.jump_in(&ScrollHandle)`, `.lands(&Landing)`, `.excerpt(Option<&Excerpt>)`, `.compact()`, `.full_width()`, `.wide_tables()`, `.start(byte)`, `.end(byte)` | Every Markdown document, including links in table cells. For a read-only passage, keep `markdown::Excerpt::new(document, bytes, scroll)` with the visit: it reveals the passage and marks it briefly. See [Reader parts](#reader-parts) |
 | Tile prose | `TileProse::new(id, words)`, `::show(markdown)`, `::editor(id, snapshot, links)`, `::preview(words, width, height)`, `::heading(title, first)` | A note, an entry or an editor in a DM screen tile. The design lint (`tile-prose`) keeps the tiles to it |
 | Card preview | `markdown::card(words, width, height, hits, window)` | A clickable excerpt with the reader’s source positions. It keeps only complete lines, with an ellipsis when more follows |
 | Picture | `markdown::image_preview(id, path, name, size)`, `markdown::framed_image(id, path, name)`, `markdown::picture(path, fit)` | A standalone thumbnail, a picture fitted to its frame or a background without a control |
@@ -781,9 +782,10 @@ save row in place through the first write so that it stays in reach on long form
   list, campaign and view, the row at the top of the list by its id and how far into it the view starts.
   The view is the one value the page makes the list from (its filters and search words). A visit to
   another page or campaign, a sync, a note added above and a rebuilt list show that row at the top
-  again while it is still there. A list at its very top stays there, so rows that came above show. A new
+  again while it is still there. If a rebuild removes the top row, show the first row after it that
+  remains, else the last one before it. A list at its very top stays there, so rows that came above show. A new
   view starts at its top. The Library's Back keeps the place with the entry. A page gives the part its
-  rows' ids one at a time and keeps no scroll of its own. `splice` moves the place with a fold.
+  rows’ ids and keeps no scroll of its own. `splice` moves the place with a fold.
   The window keeps 256 places. The least recently used leaves first.
 
 ### Key lists
@@ -794,7 +796,8 @@ shows them. A page keeps no second active row or scroll for such a list.
 - Up, Down, Page Up, Page Down, Home and End move the active row into view. Enter or Space opens it.
   Shift+F10, the Menu key or a right-click opens its commands. In a list whose object has the command,
   F2 renames, Delete removes, Ctrl+C copies the link, Alt+Up and Alt+Down move the row, and Ctrl+Enter
-  does the alternate act. Ctrl+click or a middle click opens the object in Lookup. In a tree, Left and
+  does the alternate act. Ctrl+click or a middle click opens the object in Lookup when it has that
+  command. A link in a row takes the press itself, including Ctrl+click and middle click. In a tree, Left and
   Right fold and unfold, or go to the parent or the first child.
 - From the list's search field, Up, Down and Enter move and open as in the list, and only the Menu key
   and Ctrl+Enter reach the row's commands. The other keys edit the words.
@@ -1852,8 +1855,7 @@ Folder groups show the path with a `/` after it, and notes directly in the campa
 ### Canvases
 
 **Canvases** takes the space of both World columns. The Session page shows the same canvases in its **Canvas**
-panel, with the same cards, selection, position, edits and Undo. A canvas works before the first session. On a
-page change, scroll just enough to show the selected card.
+panel, with the same cards, selection, position, edits and Undo. A canvas works before the first session.
 
 Put the canvas names and **New canvas** in one row. The canvas menu has **Rename canvas…**, **Reload canvases**
 and **Remove canvas**, which keeps all World notes and has an Undo. A name field keeps its words only while it
@@ -1880,8 +1882,8 @@ beside the session draft.
 **JSON Canvas.** Draw each item at its saved position and size. If the fields and arrows leave fewer
 than four lines for the editor, or a file card is narrow, show its title and open it in World on Enter.
 Keep all note and arrow actions in the menu at every size, including **Reconnect** for a missing
-note and **Insert link** beside a session draft. Larger cards also show shortcuts. Draw groups behind their contents. Keep text, web links,
-pictures, other files and references to part of a note on the board and in Overview. They have no note
+note and **Insert link** beside a session draft. Larger cards also show shortcuts. Draw groups behind
+their contents. Keep text, web links, pictures, other files and references to part of a note at every zoom. They have no note
 editor, Reconnect or removal action. Pictures and group backgrounds use exact campaign paths. Use the
 colours in the file. Add note leaves space for all these items. Ctrl+Alt+arrows work on every item.
 Tab into long text to use the reading keys.
@@ -1899,7 +1901,7 @@ If the file changed before Undo, keep it and explain the refusal. A refresh that
 ends the result without a message. When a card disappears, give the board the keyboard only if that
 card had it. Escape on the title and a click on empty space close the editor, keep the draft and
 clear the selection. Allow up to 2 px of pointer movement for a click. A pan keeps the selection.
-After a rename, a change of Place or closing Overview, return the keyboard to the visible title or the board.
+After a rename, a change of Place or closing the editor, return the keyboard to the visible title or the board.
 
 A card whose file is gone says `Check the note path` with **Reconnect**. When a moved note has the same ID,
 write its name in that search and wait for the DM to choose. Never find a card by its title alone: two files can
@@ -1911,10 +1913,19 @@ canvas. List a card's arrows at its foot, each with its label, target, **Edit la
 press on one goes to the target. When the label changed in the file, say so and keep the DM's words for the next
 save.
 
-**Move around.** Drag empty space to pan. **Cards** finds a card by name. **Overview** fits the layout to the
-window with readable titles, and a press on a card returns to it at reading size. The search and the overview
-have their own scroll positions, so the reading view stays. When the selected card is off screen, its name
-beside the actions goes back to it. Back and Forward retrace jumps between cards.
+**Move around.** Keep one position and zoom per open board, shared by World and Session. Only a pan, zoom
+or deliberate jump moves the view. **Cards**, a link, Ctrl+Alt+arrows and Back or Forward go to a card.
+Opening the other page goes to the selected card with the least movement needed.
+When the selected title is out of view, its name beside the actions goes back to it. Show a newly added
+card if it is wholly outside the view. Leave the board still for a drop, an edit, Escape, Undo and a
+change on disk. At the edge, bring the open editor inside the view. Keep the other cards in place.
+
+Drag empty space to pan. Ctrl+wheel and pinch zoom at the pointer or the centre of the gesture.
+Zoom keys work anywhere while the board is visible, except in a text field, menu or dialog.
+When a control disappears, the board takes its keyboard. A restored card takes it if its title is visible.
+Ctrl+plus and Ctrl+minus step the zoom. Ctrl+0 or the percentage button restores 100%.
+**Fit** or Shift+1 shows the whole board up to 100%. Keep card actions available at every zoom.
+As space runs out, show the title and type, then just the title. Keep targets at least 24 px.
 
 An Undo of an added card keeps the note. An Undo of a new note also removes its unchanged card, and refuses when
 another canvas uses the note. A rename in World updates the file cards on every canvas.
@@ -2966,8 +2977,16 @@ The Timeline is one file, `Timeline.md`, with all events in story order. The pag
 spine. A press on an event opens its form beside the list; in a narrow window the form takes the place of the
 list and **Events** goes back.
 
+**Reading the story.** A day heads its events with its number, title and session. Repeat the day and session
+when they change or the heading is out of view. A major event or fight shows the opening line of its notes
+under its title. A search shows the line it found. Links in the notes and places with a World note open
+in Lookup. Travel and rests take one quiet line. A long rest shows **Full starting HP** only when it counts.
+Show due day marks under their day or the journey or rest that crossed it. Show the next mark at the end.
+A press opens Trackers at the notice or the upcoming mark.
+
 **Header and filters.** The header gives the count and the campaign's clock (`Now: Day 2, 14:00`). Below stand a
-filter by kind, a search and a filter by session. The search reads titles, places, notes, results and checks;
+filter by kind, a search that fills the space and a filter that shows the short session name.
+The search reads titles, places, notes, results and checks;
 `day 3` finds one day. When an event outside the filters is added or opened from another page, the list shows it
 too.
 
@@ -2981,8 +3000,10 @@ event menu when the list is hidden. Choosing a place returns the keyboard to Whe
 number themselves. The length takes words (`4 hours`, `1 day`, `half a day`); one that the clock cannot count
 gives a warning. A place that names a World note has a link to it; else the field offers similar names. A long
 rest asks if it counts for starting HP in its session. A fight that went on over several sessions names each.
-Below stand the fight's result from the run, the notes that mention the event, and fields in the file that Splat
-does not know.
+A fight shows its result under the title. **Open the log** leads to the live fight. For a paused or
+ended fight it shows the saved log here without resuming play.
+**Add long rest after this fight** stands on its own line. Notes that mention the event and fields in
+the file that Splat does not know come last.
 
 **Clock.** Each event starts when the one before it ends. A day heading gives the day only. The header,
 list, form and **Events** show a time of day once a length gives one. **Start Day N** names the day at the end of

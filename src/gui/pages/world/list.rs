@@ -279,9 +279,8 @@ fn rows(root: &mut SplatRoot, index: &ContentIndex, key: &Key) -> Vec<Flat> {
 }
 
 /// Makes the rows again after a change, and keeps the heights of the rows that stay.
-fn follow(root: &mut SplatRoot, index: &ContentIndex, key: Key, place: &kit::PlaceKey) {
+fn follow(root: &mut SplatRoot, index: &ContentIndex, key: Key) {
     let made = rows(root, index, &key);
-    root.pages.lists.rebuilt(place);
     let cache = &mut root.pages.world.list;
     let old = &cache.rows.all;
     let same = |(a, b): &(&Flat, &Flat)| a.same(b);
@@ -349,14 +348,14 @@ pub(super) fn render(
     let query_changed = kept
         .is_none_or(|kept| kept.search != search || kept.layout != layout || kept.filter != filter);
     if changed {
-        follow(root, index, key, &place);
+        follow(root, index, key);
     }
     let list = &root.pages.world.list;
     let (rows, state) = (list.rows.clone(), list.state.clone());
     let count = rows.all.len();
     root.pages
         .lists
-        .keep(&place, &state, count, |at| rows.all.get(at).map(Flat::key));
+        .measured(&place, &state, changed, rows.all.iter().map(Flat::key));
     if let Some(at) = reveal.and_then(|id| rows.row_of(&id.to_string())) {
         let keys = keys(count);
         if keys.active(root).is_some() {

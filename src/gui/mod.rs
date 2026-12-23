@@ -219,7 +219,8 @@ impl SplatRoot {
         cx: &mut Context<Self>,
     ) -> Vec<gpui::Subscription> {
         let lost = cx.on_focus_lost(window, |root, window, cx| {
-            let keeps = pages::lookup::keeps_lost_focus(root, window, cx);
+            let keeps = pages::lookup::keeps_lost_focus(root, window, cx)
+                .or_else(|| pages::canvas::board_focus(root));
             let to = keeps.unwrap_or_else(|| root.focus.clone());
             kit::menu::take_lost_focus(&to, window, cx);
         });
@@ -499,7 +500,7 @@ impl SplatRoot {
         let canvas = (crate::sessions::page::Panel::Canvas, true);
         let limit = pages::encounters::work_limit(self).or_else(|| {
             let beside = app.page == Page::Sessions && self.lookup_beside();
-            (beside && app.sessions.gv_left_panel() != canvas).then_some(
+            (beside && pages::sessions::beside_draft(&app.sessions) != canvas).then_some(
                 (theme::PANEL_DRAG_MAX_WIDTH + theme::READER_MEASURE + M + theme::L) * 2.,
             )
         });
@@ -1078,6 +1079,7 @@ impl SplatRoot {
                 pages::lookup::press_step(root, crate::history::Step::Forward, window, cx);
             }));
         places::listeners(keys::listeners(surface, cx), cx)
+            .on_key_down(cx.listener(pages::canvas::zoom_key))
             .on_key_down(cx.listener(pages::screen::key_down))
             .when(self.app.page == Page::Screen, |root| {
                 root.on_modifiers_changed(move |event, window, _| {

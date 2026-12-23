@@ -26,7 +26,7 @@ pub(crate) struct CardVisit {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum CanvasTarget {
     Card(String),
-    View(gpui::Point<gpui::Pixels>),
+    View(gpui::Point<gpui::Pixels>, f32),
 }
 
 #[derive(Clone, Debug, PartialEq)]

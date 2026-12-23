@@ -365,7 +365,6 @@ fn ledger_body(
         let jump = typed && wanted.is_none() && !words.trim().is_empty();
         let column = Column::new(ledger, words.clone(), section, jump);
         root.app.encounter_section = column.section;
-        root.pages.lists.rebuilt(&place(column.section));
         state.column = Some(column);
     }
     let column = state.column.as_ref().expect("made above");
@@ -378,14 +377,14 @@ fn ledger_body(
     }
     let (list, lines) = (column.list.clone(), Rc::clone(&column.lines));
     let count = lines.len();
-    root.pages.lists.keep(&place(section), &list, count, |at| {
-        let line = lines.get(at)?;
-        Some(
-            column
-                .row(at)
-                .map_or_else(|| kit::RowKey::of(line), |row| kit::RowKey::of(&row.id)),
-        )
+    let order = lines.iter().enumerate().map(|(at, line)| {
+        column
+            .row(at)
+            .map_or_else(|| kit::RowKey::of(line), |row| kit::RowKey::of(&row.id))
     });
+    root.pages
+        .lists
+        .measured(&place(section), &list, !same, order);
     let to = wanted.and_then(|id| column.index.row_of(&id));
     let (first, counts, paused) = (column.first, column.counts, column.paused.clone());
     let keys = keys(count);

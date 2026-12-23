@@ -843,6 +843,16 @@ fn a_new_encounter_is_built_saved_and_removed() {
     );
     assert_eq!(saved.len(), before_saved.len() + 1);
     // The paused run resumed, then back to the list: the new encounter's Ready row menu.
+    let resume = shell.target_starting("id:resume:");
+    let at = shell.scroll_into_view(&resume);
+    shell.click_at_with(
+        at,
+        gpui::Modifiers {
+            control: true,
+            ..Default::default()
+        },
+    );
+    assert!(!shell.read_app(|app| app.encounters.has_run()));
     shell.click("Resume fight");
     assert!(shell.read_app(|app| app.encounters.run().is_some()));
     ready(&mut shell);
