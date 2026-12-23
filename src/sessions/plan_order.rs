@@ -35,7 +35,7 @@ impl Item {
         Self { at, text }
     }
 
-    pub fn nested_lines(&self) -> usize {
+    fn nested_lines(&self) -> usize {
         self.text.matches('\n').count()
     }
 

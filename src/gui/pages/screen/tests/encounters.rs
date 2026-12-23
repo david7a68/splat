@@ -127,7 +127,7 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
     assert!(!shell.read_app(|app| app.encounters.has_run()));
     shell.click(&format!("Edit group for {GROUP_GOBLINS}"));
     assert!(shell.read_app(|app| app.encounters.group_open_in_plan()));
-    shell.click_through(&["Back to the plan", "DM screen"]);
+    shell.click_through(&["Back to events", "DM screen"]);
 
     shell.press("alt-4 down down down tab tab enter");
     let open = shell.read_run(|run| run.name.clone());
