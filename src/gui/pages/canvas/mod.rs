@@ -528,11 +528,11 @@ impl State {
         tab.acted = Some(tab.board.revision());
         let (key, opened) = (tab.key(), tab.opened);
         let mut act = wrote.act;
-        let mut kept = if act.files().iter().all(|file| file.after.is_none()) {
-            self.take_board()
-        } else {
-            None
-        };
+        let mut kept = act
+            .files()
+            .iter()
+            .all(|file| file.after.is_none())
+            .then(|| self.take_board());
         self.active
             .acts
             .swap(key, wrote.words, wrote.undo, move |state| {
@@ -558,19 +558,19 @@ impl State {
 
     // The step holds the tab only while the file is absent. A later canvas
     // can use the same path without inheriting the selection or unfinished labels.
-    fn take_board(&mut self) -> Option<Tab> {
-        let name = self.active.current.clone()?;
+    fn take_board(&mut self) -> Box<Tab> {
+        let name = self.active.current.clone().expect("the removed canvas");
         self.switch(None);
-        let tab = self.active.open.remove(&name);
+        let tab = self.active.open.remove(&name).expect("the open tab");
         self.reload();
-        tab
+        Box::new(tab)
     }
 
     fn swap_board(
         &mut self,
         opened: Revision,
         act: &mut Arc<FileAct>,
-        kept: &mut Option<Tab>,
+        kept: &mut Option<Box<Tab>>,
     ) -> Result<(), String> {
         // A path can be reused even by a byte-for-byte copy of a canvas.
         let mut current = None;
@@ -591,7 +591,7 @@ impl State {
         Arc::make_mut(act).swap()?;
         if let Some(tab) = kept.take() {
             let name = tab.board.name().to_owned();
-            self.active.open.insert(name.clone(), tab);
+            self.active.open.insert(name.clone(), *tab);
             self.switch(Some(name));
             self.reload();
             self.resume();
@@ -602,7 +602,7 @@ impl State {
             self.switch(Some(name.clone()));
         }
         let Some(file) = act.files().iter().find(|file| file.after.is_some()) else {
-            *kept = self.take_board();
+            *kept = Some(self.take_board());
             return Ok(());
         };
         let tab = self.tab_mut().expect("checked the open canvas");

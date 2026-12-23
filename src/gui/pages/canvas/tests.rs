@@ -2382,7 +2382,10 @@ fn a_canvas_is_renamed_and_removed_with_undo() {
         assert_eq!(board(&mut shell).card("mara").unwrap().x, 16 * x);
         positions.push(read(&mut shell, BOARD));
     }
-    shell.expect_no_target("1 older result", "one result for this board");
+    assert!(
+        !shell.has_text(|words| words.contains("older result")),
+        "one result for this board"
+    );
     shell.click("Undo move card");
     assert_eq!(read(&mut shell, BOARD), positions[4]);
     for (key, steps) in [
@@ -2397,6 +2400,7 @@ fn a_canvas_is_renamed_and_removed_with_undo() {
     shell.click("Party");
     shell.press("ctrl-z");
     shell.expect_contains("Press again to undo.");
+    shell.capture("world-canvas__undo-away__1200x800");
     assert_eq!(read(&mut shell, BOARD), positions[5]);
     shell.press("ctrl-z");
     assert_eq!(read(&mut shell, BOARD), positions[4]);
@@ -2464,6 +2468,7 @@ fn a_canvas_is_renamed_and_removed_with_undo() {
     shell.click_starting("Undo remove");
     assert_eq!(read(&mut shell, BOARD), new);
     shell.expect_contains("Low water.canvas already exists");
+    shell.capture("world-canvas__undo-name-in-use__1200x800");
     shell.choose_menu("More actions for Low water", "Remove canvas");
     shell.click("Party");
     Board::create(&shell.campaign().path, "Outer harbour").unwrap();
@@ -2768,6 +2773,17 @@ fn an_outside_change_of_the_canvas_shows() {
     write(&mut shell, BOARD, r#"{"nodes":[]}"#);
     shell.focus_window_again();
     shell.expect_no_target("Card Mara Venn", "removed outside Splat");
+
+    shell.choose_menu("More actions for Low water", "Remove canvas");
+    shell.click_starting("Undo remove");
+    write(&mut shell, BOARD, &original);
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("Low water.canvas changed on disk");
+    assert_eq!(
+        read(&mut shell, BOARD),
+        original,
+        "Redo keeps the outside edit"
+    );
 }
 
 #[test]
