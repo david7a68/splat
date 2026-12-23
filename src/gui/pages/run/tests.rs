@@ -789,9 +789,15 @@ fn correct_makes_one_step_of_one_typed_value() {
     let was = hp(&mut shell, CASTER);
     shell.replace_in("Current HP", "3");
     shell.press("escape");
-    assert_eq!((panel(&mut shell), hp(&mut shell, CASTER)), (Panel::Record, was));
+    assert_eq!(
+        (panel(&mut shell), hp(&mut shell, CASTER)),
+        (Panel::Record, was)
+    );
     shell.press("escape");
-    assert_eq!((panel(&mut shell), hp(&mut shell, CASTER)), (Panel::Reference, was));
+    assert_eq!(
+        (panel(&mut shell), hp(&mut shell, CASTER)),
+        (Panel::Reference, was)
+    );
 
     // Death saves act on their row on any turn.
     enter(&mut shell, PLAYER, "=0");

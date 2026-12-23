@@ -731,7 +731,10 @@ mod tests {
             let mut notes = run.notes().into_iter();
             notes.find_map(|note| note.words.starts_with("Kept").then_some(note.words))
         };
-        (run.fixture_row(0).temporary_hp, run.fixture_row(1).temporary_hp) = (9, 0);
+        (
+            run.fixture_row(0).temporary_hp,
+            run.fixture_row(1).temporary_hp,
+        ) = (9, 0);
         run.page.select_row(0);
         run.page.add_target(1);
         run.edit_amount("4".into());

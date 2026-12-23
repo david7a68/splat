@@ -1,6 +1,7 @@
 //! The run page's messages, each with what the DM can do about it.
 use super::{
-    Command, Fault, FaultKind, Field, MemberFault, Participant, Phase, REST_LOG, Run, RunGroup, hp_words,
+    Command, Fault, FaultKind, Field, MemberFault, Participant, Phase, REST_LOG, Run, RunGroup,
+    hp_words,
 };
 use crate::content::{Entry, Reference};
 use crate::design::Tone;

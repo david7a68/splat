@@ -3034,11 +3034,18 @@ mod tests {
         run.undo();
         assert_eq!(left(&run)[0], "Fire Breath ready", "Undo gives it back");
 
-        for (now, faces) in [("1 of 2", [9, 3, 3]), ("0 of 2", [9, 3, 3]), ("0 of 2", [2, 3, 3])] {
+        for (now, faces) in [
+            ("1 of 2", [9, 3, 3]),
+            ("0 of 2", [9, 3, 3]),
+            ("0 of 2", [2, 3, 3]),
+        ] {
             run.use_link(spear());
             run.faces(faces);
             run.target(1, None);
-            assert_eq!(left(&run), ["Fire Breath ready".to_owned(), format!("Spear {now}")]);
+            assert_eq!(
+                left(&run),
+                ["Fire Breath ready".to_owned(), format!("Spear {now}")]
+            );
             run.disarm();
         }
         assert_eq!(run.error, None, "a spent action still rolls");
