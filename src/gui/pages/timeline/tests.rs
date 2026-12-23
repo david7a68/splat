@@ -730,6 +730,18 @@ fn a_long_timeline_opens_at_its_end_and_keeps_its_place() {
     assert_eq!(self::ids(&mut shell), ids);
     assert_eq!(event(&mut shell, &ids[10]).notes, "The bell.");
     shell.capture("timeline-long__01-moved-back__1200x640");
+    shell.update(super::close_details);
+    shell.update_and_notify(|root| root.app.timeline_page.scroll_to = Some(36));
+    shell.click(&row(&ids[35]));
+    shell.press("delete");
+    shell.expect_unclipped(&row(&ids[36]));
+    assert_eq!(
+        shell.read(|root| root.pages.timeline.list.active(59)),
+        Some(35)
+    );
+    shell.click("Undo delete Stop 35");
+    assert_eq!(self::ids(&mut shell), ids);
+    shell.expect_unclipped(&row(&ids[35]));
 }
 
 #[test]
@@ -764,10 +776,16 @@ fn an_open_fight_links_to_its_run_and_a_crash_makes_no_second_event() {
     let fight = of_run(&mut shell).id;
     shell.click(&row(&fight));
     shell.expect_no_target("Kind of event", "the run gives the kind");
+    let entry = shell.read_run(|run| run.state().log.last().unwrap().clone());
     shell.click(&row(&fight));
     shell.press("tab enter");
     assert_eq!(shell.page(), crate::Page::Run);
-    assert!(shell.read_run(|run| matches!(run.page.panel, crate::encounter_run::Panel::Log)));
+    shell.expect_words(&entry);
+    shell.show_page(crate::Page::Timeline);
+    shell.press("ctrl-k");
+    shell.click("Open the log");
+    assert_eq!(shell.page(), crate::Page::Run);
+    shell.expect_words(&entry);
 
     let path = file(&mut shell);
     shell.update(|root, _, _| {
@@ -781,57 +799,96 @@ fn an_open_fight_links_to_its_run_and_a_crash_makes_no_second_event() {
     });
     let mut shell = shell.restart(NAME, crate::gui::harness::Exit::Crash);
     let restored = of_run(&mut shell);
-    assert_eq!((restored.id, &*restored.notes), (fight, "The ogre fled."));
+    assert_eq!((&restored.id, &*restored.notes), (&fight, "The ogre fled."));
+    shell.show_page(crate::Page::Run);
+    shell.click("Pause fight");
+    shell.show_page(crate::Page::Timeline);
+    open(&mut shell, &fight);
+    shell.click("Open the log");
+    shell.expect_words(&entry);
+    assert!(!shell.read_app(|app| app.encounters.has_run()));
 }
 
 #[test]
 fn the_result_opens_the_ended_fights_log() {
-    let mut shell = Shell::new("timeline-log", Seed::History);
-    crate::gui::pages::encounters::tests::ready(&mut shell);
-    shell.show_page(crate::Page::Timeline);
-    let id = events(&mut shell)
-        .into_iter()
-        .find(|event| event.run.is_some())
-        .unwrap()
-        .id;
-    shell.click(&row(&id));
-    shell.expect_unclipped("Open the log");
-    shell.capture_step("timeline-log__result");
-    shell.click("Open the log");
-    assert_eq!(shell.page(), crate::Page::Encounters);
-    shell.expect_unclipped("Copy rewards");
+    let views = crate::gui::harness::layouts("timeline-log", Seed::History, |shell| {
+        crate::gui::pages::encounters::tests::ready(shell);
+        shell.show_page(crate::Page::Timeline);
+        let fight = events(shell)
+            .into_iter()
+            .find(|event| event.run.is_some())
+            .unwrap();
+        shell.click(&row(&fight.id));
+        let log = shell.expect_unclipped("Open the log");
+        let rest = shell.expect_unclipped("Add long rest after fight");
+        assert!(log.bottom() <= rest.top());
+        let width = shell.expect_unclipped("Title").size.width;
+        shell.capture_step("timeline-log__result");
+        shell.click("Open the log");
+        shell.expect_words("Ended in round 1. Outcome: Party won.");
+        shell.capture_step("timeline-log__entries");
+        shell.scroll_into_view(NOTES);
+        (width, shell.expect_bounds(NOTES, "the notes").size.height)
+    });
+    assert!(views.narrow.0 < views.desktop.0);
+    assert!(views.compact.1 < views.full_4k.1);
 }
 
 #[test]
 fn a_journey_crosses_a_day_mark_and_points_to_the_next_one() {
-    let mut shell = Shell::new("timeline-marks", Seed::Campaign);
-    crate::gui::pages::trackers::tests::race_in_play(&mut shell);
-    let note = fs::read_to_string(shell.campaign().path.join("Tournament.md")).unwrap();
-    let rules = note.replace("> trackers:\n","> day_marks:\n>   market: {name: Night market, at: 3, say: Market.}\n>   oath: {name: Tribute, at: 9, say: Oath.}\n> trackers:\n");
-    shell.outside_change_of("Tournament.md", rules.as_bytes(), |root| {
-        root.app.trackers.rules.day_marks.len() == 2
+    let views = crate::gui::harness::layouts("timeline-marks", Seed::Campaign, |shell| {
+        crate::gui::pages::trackers::tests::race_in_play(shell);
+        let note = fs::read_to_string(shell.campaign().path.join("Tournament.md")).unwrap();
+        let marks = "> day_marks:
+>   start: {name: Departure, at: 1, say: Go.}
+>   market: {name: Night market, at: 3, say: Market.}
+>   oath: {name: Tribute, at: 9, say: Oath.}
+> trackers:";
+        let rules = note
+            .replace("name: Seals", "name: Tribute")
+            .replace("> trackers:", marks);
+        shell.outside_change_of("Tournament.md", rules.as_bytes(), |root| {
+            root.app.trackers.rules.day_marks.len() == 3
+        });
+        shell.update_and_notify(|root| {
+            let book = &mut root.app.timeline;
+            for _ in 0..75 {
+                book.add(Kind::Travel, None);
+            }
+            book.add(Kind::Day, None);
+            let road = book.add(Kind::Travel, None);
+            book.edit_event(&road, |e| e.duration = "4 days".into());
+            book.add(Kind::Day, None);
+            book.save();
+        });
+        shell.show_page(crate::Page::Timeline);
+        let due = "Due: Night market, Day 3";
+        let upcoming = "Coming up: Tribute, Day 9";
+        let events = ids(shell);
+        let heading = shell.expect_unclipped(&row(&events[75]));
+        let start = shell.expect_unclipped("Due: Departure, Day 1");
+        assert!(heading.top() < start.top() && start.bottom() <= heading.bottom());
+        let road = shell.expect_unclipped(&row(&events[76]));
+        let mark = shell.expect_unclipped(due);
+        assert!(road.top() <= mark.top() && road.bottom() >= mark.bottom());
+        shell.capture_step("timeline-marks__crossing");
+        let rows = shell.whole_rows("timeline-row-t-");
+        if shell.size().width == px(1200.) {
+            shell.click_through(&[due, "Done: Night market, Day 3"]);
+            shell.press("escape");
+            shell.expect_no_target(due, "the market is done");
+            shell.click(upcoming);
+            let note = splat::character::stable_id("Tournament.md");
+            crate::gui::pages::trackers::tests::expect_focus(
+                shell,
+                &format!("id:trackers-history-{note}-oath"),
+            );
+            shell.expect_words("Next on Day 9");
+        }
+        (road.size.width, rows)
     });
-    shell.update_and_notify(|root| {
-        let book = &mut root.app.timeline;
-        book.add(Kind::Day, None);
-        let road = book.add(Kind::Travel, None);
-        book.edit_event(&road, |e| e.duration = "4 days".into());
-        book.add(Kind::Day, None);
-        book.save();
-    });
-    shell.show_page(crate::Page::Timeline);
-    let due = "Due: Night market, Day 3";
-    let upcoming = "Coming up: Tribute, Day 9";
-    let events = ids(&mut shell);
-    let road = shell.expect_unclipped(&row(&events[1]));
-    let mark = shell.expect_unclipped(due);
-    assert!(road.top() <= mark.top() && road.bottom() >= mark.bottom());
-    shell.capture_step("timeline-marks__crossing");
-    shell.click_through(&[due, "Done: Night market, Day 3"]);
-    shell.press("escape");
-    shell.expect_no_target(due, "the market is done");
-    shell.click(upcoming);
-    shell.expect_words("Next on Day 9");
+    assert!(views.narrow.0 < views.desktop.0 && views.tall.0 < views.full_4k.0);
+    assert!(views.compact.1 < views.desktop.1 && views.desktop.1 < views.tall.1);
 }
 
 #[test]
@@ -910,117 +967,153 @@ fn a_place_in_world_completes_where_and_outside_words_stay() {
 
 #[test]
 fn the_timeline_at_each_window_size() {
-    let views = crate::gui::harness::layout(
-        "timeline-layout",
-        Seed::Campaign,
-        |shell| {
-            for (name, kind) in [
-                ("Mara", crate::world::WorldType::NPC),
-                ("Low Quay", crate::world::WorldType::LOCATION),
+    let views = crate::gui::harness::layouts("timeline-layout", Seed::Campaign, |shell| {
+        for (name, kind) in [
+            ("Mara", crate::world::WorldType::NPC),
+            ("Low Quay", crate::world::WorldType::LOCATION),
+        ] {
+            crate::world::create_made(&shell.campaign(), name, &kind, "").unwrap();
+        }
+        shell.update_app(|app| app.lookup.refresh());
+        new_session_on_page(shell, "The road to the last watchtower");
+        let session = shell.selected_session().unwrap();
+        shell.update_and_notify(|root| {
+            let book = &mut root.app.timeline;
+            for day in 1..=17 {
+                book.add(Kind::Day, Some(session));
+                for stop in 1..=5 {
+                    let id = book.add(Kind::Travel, Some(session));
+                    book.edit_event(&id, |e| e.title = format!("Mile {}", (day - 1) * 5 + stop));
+                }
+            }
+            for (kind, title, duration, place, notes) in [
+                (Kind::Travel, "Across the salt flats", "12 days", "", ""),
+                (Kind::Day, "Landfall at Low Quay", "", "", ""),
+                (
+                    Kind::Event,
+                    "A bargain at the docks",
+                    "",
+                    "Low Quay",
+                    "[[Mara]] agreed to hide the crew until winter.",
+                ),
+                (Kind::ShortRest, "", "", "The bell tower", ""),
+                (Kind::Encounter, "Dockside knives", "1 hour", "Low Quay", ""),
+                (Kind::Day, "The city falls", "", "", ""),
+                (
+                    Kind::Event,
+                    "The gates open",
+                    "",
+                    "",
+                    "The captain handed over the keys before dawn.",
+                ),
             ] {
-                crate::world::create_made(&shell.campaign(), name, &kind, "").unwrap();
+                let id = book.add(kind, Some(session));
+                book.edit_event(&id, |e| {
+                    e.title = title.into();
+                    e.duration = duration.into();
+                    e.place = place.into();
+                    e.notes = notes.into();
+                });
             }
-            shell.update_app(|app| app.lookup.refresh());
-            new_session_on_page(shell, "The road to the last watchtower");
-            let session = shell.selected_session().unwrap();
-            shell.update_and_notify(|root| {
-                let book = &mut root.app.timeline;
-                for day in 1..=17 {
-                    book.add(Kind::Day, Some(session));
-                    for stop in 1..=5 {
-                        let id = book.add(Kind::Travel, Some(session));
-                        book.edit_event(&id, |e| {
-                            e.title = format!("Mile {}", (day - 1) * 5 + stop)
-                        });
-                    }
-                }
-                for (kind, title, duration, place, notes) in [
-                    (Kind::Travel, "Across the salt flats", "12 days", "", ""),
-                    (Kind::Day, "Landfall at Low Quay", "", "", ""),
-                    (
-                        Kind::Event,
-                        "A bargain at the docks",
-                        "",
-                        "Low Quay",
-                        "[[Mara]] agreed to hide the crew until winter.",
-                    ),
-                    (Kind::ShortRest, "", "", "The bell tower", ""),
-                    (Kind::Encounter, "Dockside knives", "1 hour", "Low Quay", ""),
-                    (Kind::Day, "The city falls", "", "", ""),
-                    (
-                        Kind::Event,
-                        "The gates open",
-                        "",
-                        "",
-                        "The captain handed over the keys before dawn.",
-                    ),
-                ] {
-                    let id = book.add(kind, Some(session));
-                    book.edit_event(&id, |e| {
-                        e.title = title.into();
-                        e.duration = duration.into();
-                        e.place = place.into();
-                        e.notes = notes.into();
-                    });
-                }
-                book.save();
-            });
-            shell.click("id:nav-Timeline");
-            shell.capture_step("timeline-story__read");
-            let heading = shell.text_bounds(|text| text == "The gates open").unwrap();
-            let note = shell
-                .text_bounds(|text| text.starts_with("The captain handed"))
-                .unwrap();
-            assert!(
-                note.top() >= heading.bottom() && note.left() == heading.left(),
-                "notes below their title: {heading:?} {note:?}"
+            book.save();
+        });
+        shell.click("id:nav-Timeline");
+        shell.capture_step("timeline-story__read");
+        let heading = shell.text_bounds(|text| text == "The gates open").unwrap();
+        let note = shell
+            .text_bounds(|text| text.starts_with("The captain handed"))
+            .unwrap();
+        assert!(
+            note.top() >= heading.bottom() && note.left() == heading.left(),
+            "notes below their title: {heading:?} {note:?}"
+        );
+        let events = ids(shell);
+        let height = |shell: &mut Shell, at: usize| {
+            shell
+                .expect_unclipped(&row(&events[events.len() - at]))
+                .size
+                .height
+        };
+        assert_eq!(
+            height(shell, 7),
+            height(shell, 8),
+            "a twelve-day trip takes one line"
+        );
+        assert!(height(shell, 7) < height(shell, 1));
+        let reading = shell.whole_rows("timeline-row-t-");
+        let search = shell.expect_unclipped("Search the timeline").size.width;
+        shell.expect_unclipped("Mara");
+        if shell.size().width == px(1920.) && shell.size().height == px(1080.) {
+            let gate = events.last().unwrap();
+            shell.click(&row(gate));
+            shell.click("Mara");
+            assert_eq!(shell.lookup_entry_name().as_deref(), Some("Mara"));
+            assert_eq!(selected(shell).as_ref(), Some(gate));
+            shell.press("escape");
+            let place =
+                shell.expect_unclipped(&format!("id:timeline-place-{}", events[events.len() - 5]));
+            shell.click_at_with(
+                place.center(),
+                gpui::Modifiers {
+                    control: true,
+                    ..Default::default()
+                },
             );
-            let events = ids(shell);
-            let height = |shell: &mut Shell, at: usize| {
-                shell
-                    .expect_unclipped(&row(&events[events.len() - at]))
-                    .size
-                    .height
-            };
-            assert!(
-                height(shell, 7) < height(shell, 1),
-                "twelve days on the road take one line"
-            );
-            shell.expect_unclipped("Mara");
-            if shell.size().width == px(1200.) {
-                shell.click("Mara");
-                assert_eq!(shell.lookup_entry_name().as_deref(), Some("Mara"));
-                shell.press("escape");
+            assert_eq!(shell.lookup_entry_name().as_deref(), Some("Low Quay"));
+            assert_eq!(selected(shell).as_ref(), Some(gate));
+            shell.press("escape");
+            shell.update(super::focus_list);
+            for _ in 0..50 {
+                shell.press("tab");
+                if shell.bounds("Focus: Mara").is_some() {
+                    break;
+                }
             }
-            let filter = shell.expect_unclipped("Show one session");
-            shell.type_in("Show one session", "watchtower");
+            shell.expect_unclipped("Focus: Mara");
             shell.press("enter");
-            assert!(shell.read_app(|app| app.timeline_page.filters.session.is_some()));
-            assert_eq!(filter, shell.expect_unclipped("Show one session"));
-            shell.expect_unclipped("Search the timeline");
-            shell.click("Add long rest to Timeline");
-            let rest = selected(shell).unwrap();
-            edit(shell, &rest, |event| {
-                event.notes = "- A watch by the [[Well of gravel|well]].\n".repeat(100);
-            });
-        },
-        |shell| {
-            let rest = selected(shell).unwrap();
-            let width = shell.expect_unclipped("Title").size.width;
-            for part in ["Add long rest to Timeline", "Close details", &row(&rest)] {
-                shell.expect_unclipped(part);
-            }
-            let notes = shell.scroll_into_view(NOTES);
-            let height = shell.expect_bounds(NOTES, "the notes").size.height;
-            assert!(notes.y > px(0.));
-            (
-                height,
-                shell.whole_rows("timeline-row-t-"),
-                width,
-                shell.expect_unclipped("Search the timeline").size.width,
-            )
-        },
-    );
+            assert_eq!(shell.lookup_entry_name().as_deref(), Some("Mara"));
+            shell.press("escape");
+            shell.update(super::close_details);
+        }
+        let filter = shell.expect_unclipped("Show one session");
+        shell.type_in("Show one session", "watchtower");
+        shell.press("enter");
+        assert!(shell.read_app(|app| app.timeline_page.filters.session.is_some()));
+        assert_eq!(filter, shell.expect_unclipped("Show one session"));
+        shell.click("Major events");
+        let gate = events.last().unwrap();
+        for words in ["Day 30", "Session 1"] {
+            shell.expect_text(Query::under(format!("timeline-row-{gate}"), words));
+        }
+        shell.click("All");
+        shell.update_and_notify(|root| root.app.timeline_page.scroll_to = Some(14));
+        for words in ["Day 3", "Session 1"] {
+            shell.expect_text(Query::under(format!("timeline-row-{}", events[13]), words));
+        }
+        shell.click("Add long rest to Timeline");
+        let rest = selected(shell).unwrap();
+        edit(shell, &rest, |event| {
+            event.notes = "- A watch by the [[Well of gravel|well]].\n".repeat(100);
+        });
+        shell.capture_layout("timeline-layout");
+        let width = shell.expect_unclipped("Title").size.width;
+        for part in ["Add long rest to Timeline", "Close details", &row(&rest)] {
+            shell.expect_unclipped(part);
+        }
+        let notes = shell.scroll_into_view(NOTES);
+        let height = shell.expect_bounds(NOTES, "the notes").size.height;
+        assert!(notes.y > px(0.));
+        (
+            height,
+            shell.whole_rows("timeline-row-t-"),
+            width,
+            shell.expect_unclipped("Search the timeline").size.width,
+            reading,
+            search,
+        )
+    });
+    assert!(views.compact.4 < views.desktop.4 && views.desktop.4 < views.tall.4);
+    assert!(views.narrow.5 < views.desktop.5 && views.tall.5 < views.full_4k.5);
     assert!(views.narrow.2 < views.desktop.2, "more room for the title");
     assert!(
         views.narrow.3 < views.desktop.3 && views.tall.3 < views.full_4k.3,

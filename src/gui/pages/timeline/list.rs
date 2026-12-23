@@ -61,36 +61,35 @@ impl Marks {
 
     fn links(&self, root: &SplatRoot, at: usize, cx: &Context<SplatRoot>) -> Vec<kit::Link> {
         let trackers = &root.app.trackers;
-        let mut links = Vec::new();
-        for &index in self.due.get(&at).into_iter().flatten() {
-            let row = &trackers.due_rows[index];
-            let notice = row.notice.id.clone();
-            let key = ElementId::Name(format!("timeline-mark-{index}").into());
-            links.push(
-                kit::link(key, format!("Due: {}", row.short))
-                    .small()
-                    .wrap()
-                    .on_click(kit::clicked(cx, move |root| {
-                        super::super::trackers::show(root, Some(notice.clone()))
-                    })),
-            );
-        }
-        if at + 1 == root.app.timeline.events().len()
-            && let Some((day, index)) = self.next
-            && let Ok(mark) = &trackers.rules.day_marks[index].def
-        {
-            let name = mark.title().to_owned();
-            links.push(
-                kit::link(
-                    "timeline-next-mark",
-                    format!("Coming up: {name}, Day {day}"),
-                )
+        let link = |key, words: String, notice: NoticeRef| {
+            kit::link(key, words)
                 .small()
                 .wrap()
                 .on_click(kit::clicked(cx, move |root| {
-                    super::super::trackers::show_upcoming(root, &name)
-                })),
-            );
+                    super::super::trackers::show(root, Some(notice.clone()))
+                }))
+        };
+        let mut links = Vec::new();
+        for &index in self.due.get(&at).into_iter().flatten() {
+            let row = &trackers.due_rows[index];
+            let key = ElementId::Name(format!("timeline-mark-{index}").into());
+            links.push(link(
+                key,
+                format!("Due: {}", row.short),
+                row.notice.id.clone(),
+            ));
+        }
+        if at + 1 == root.app.timeline.events().len()
+            && let Some((day, index)) = self.next
+            && let Some(mark) = trackers.rules.day_marks.get(index)
+            && let Ok(def) = &mark.def
+        {
+            let words = format!("Coming up: {}, Day {day}", def.title());
+            let notice = NoticeRef::Day {
+                mark: mark.key.clone(),
+                day,
+            };
+            links.push(link("timeline-next-mark".into(), words, notice));
         }
         links
     }
@@ -268,13 +267,23 @@ pub(super) fn delete_event(
         app.timeline_page.select(None);
     }
     cx.notify();
-    let count = view(root).len();
-    if count == 0 {
+    let rows = view(root);
+    if rows.is_empty() {
         root.pages.timeline.list.reset();
         return;
     }
     if let Some(row) = row {
-        keys(root).set_active(root, row.min(count - 1));
+        let next = row.min(rows.len() - 1);
+        if root
+            .pages
+            .timeline
+            .column
+            .as_ref()
+            .is_some_and(|(_, list)| list.logical_scroll_top().item_ix == row)
+        {
+            root.app.timeline_page.scroll_to = Some(rows[next]);
+        }
+        keys(root).set_active(root, next);
     }
     super::focus_list(root, window, cx);
 }
@@ -364,12 +373,17 @@ fn preview(root: &SplatRoot, event: &Event) -> Option<AnyElement> {
         };
         return Some(
             kit::markdown(key, text)
+                .in_row()
                 .fields()
                 .full_width()
                 .into_any_element(),
         );
     }
     Some(kit::text::one_line(Type::Body, colors().text, line.to_owned()).into_any_element())
+}
+
+fn control(link: kit::Link) -> gpui::Div {
+    kit::row_control(div().min_w_0().child(link))
 }
 
 fn row_element(
@@ -422,7 +436,9 @@ fn row_element(
     if let Some(open) = words.open {
         name.push(open.clone());
         let key = ElementId::Name(format!("timeline-run-{id}").into());
-        first = first.children(super::detail::log_link(root, event, key, open, cx));
+        if let Some(run) = event.run {
+            first = first.child(control(super::detail::live_log(run, key, open, cx)));
+        }
     }
     for (part, color) in words.detail {
         name.push(part.clone());
@@ -440,11 +456,11 @@ fn row_element(
             .and_then(|index| index.place_named(&place.to_lowercase()).map(|e| e.id));
         first = if let Some(to) = found {
             let key = ElementId::Name(format!("timeline-place-{id}").into());
-            first.child(
+            first.child(control(
                 super::detail::place_link(key, place.to_owned(), to, cx)
                     .small()
                     .cut(),
-            )
+            ))
         } else {
             first.child(kit::text::one_line(Type::Small, c.muted, place.to_owned()).min_w_0())
         };
@@ -456,7 +472,7 @@ fn row_element(
         .items_start()
         .child(first)
         .children(preview(root, event))
-        .children(marks.links(root, at, cx));
+        .children(marks.links(root, at, cx).into_iter().map(control));
     let key = ElementId::Name(format!("timeline-row-{id}").into());
     let element = kit::Row::new(key, name.join(" · "))
         .bind(keys, row, cx.weak_entity())

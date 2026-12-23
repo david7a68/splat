@@ -182,17 +182,46 @@ fn form(
         .max_w(FORM_WIDTH)
         .child(kit::field("Title", numbered, None, title));
     let runs = &root.app.timeline_page.plan_names.saved_runs;
-    let result = root.app.timeline.fight_status(&event, runs).summary(false);
+    let status = root.app.timeline.fight_status(&event, runs);
+    let result = status.summary(false);
     if !result.is_empty() {
-        let link = log_link(root, &event, part(id, "log"), "Open the log".into(), cx);
+        let key = part(id, "log");
+        let words = "Open the log";
         let result = kit::body_text(format!("Result: {result}"));
-        let line = kit::h_flex()
-            .flex_wrap()
-            .gap(S)
-            .pb(M)
-            .child(result)
-            .children(link);
-        form = form.child(line);
+        let mut line = kit::h_flex().flex_wrap().gap(S).pb(M).child(result);
+        let mut entries = Vec::new();
+        match (status, event.run) {
+            (FightStatus::Live(_), Some(run)) => {
+                line = line.child(live_log(run, key, words.into(), cx))
+            }
+            (FightStatus::Saved(_), Some(run)) => {
+                let state = window.use_keyed_state(key.clone(), cx, |_, _| false);
+                let open = *state.read(cx);
+                let label = if open { "Close the log" } else { words };
+                let log = kit::FoldHeading::new(key, label, open)
+                    .child(kit::secondary_text(label))
+                    .on_toggle(move |open, window, cx| {
+                        state.update(cx, |state, _| *state = *open);
+                        window.refresh();
+                    });
+                line = line.child(log);
+                if open
+                    && let Some(fight) =
+                        super::super::sessions::with_plan(root, |sessions, _, _, plan| {
+                            sessions.played_fight(run, plan)
+                        })
+                {
+                    match &*fight {
+                        Ok(fight) => {
+                            entries.extend(fight.log.iter().cloned().map(kit::secondary_text))
+                        }
+                        Err(why) => entries.push(kit::secondary_text(why.clone())),
+                    }
+                }
+            }
+            _ => {}
+        }
+        form = form.child(line).children(entries);
     }
     let kind = kind_field(root, &event, cx);
     if event.kind == Kind::Day {
@@ -297,49 +326,22 @@ fn kind_field(root: &mut SplatRoot, event: &Event, cx: &mut Context<SplatRoot>) 
     kit::button::flush_line([rest])
 }
 
-pub(super) fn log_link(
-    root: &SplatRoot,
-    event: &Event,
+pub(super) fn live_log(
+    id: uuid::Uuid,
     key: ElementId,
     words: String,
     cx: &Context<SplatRoot>,
-) -> Option<AnyElement> {
-    let id = event.run?;
-    let runs = &root.app.timeline_page.plan_names.saved_runs;
-    let link = kit::link(key, words).small().wrap();
-    match root.app.timeline.fight_status(event, runs) {
-        FightStatus::Live(_) => Some(
-            link.on_click(kit::clicked(cx, move |root| {
-                if let Some(run) = root.app.encounters.run_mut().filter(|run| run.id() == id) {
-                    run.page.show(crate::encounter_run::Panel::Log);
-                    run.page.make_room();
-                    root.app.page = crate::Page::Run;
-                }
-            }))
-            .into_any_element(),
-        ),
-        FightStatus::Saved(saved) if saved.standing == crate::encounter_run::Standing::Ended => {
-            if root.app.encounters.editor_open() {
-                return Some(
-                    kit::secondary_text("Close the encounter editor to read the log.")
-                        .into_any_element(),
-                );
+) -> kit::Link {
+    kit::link(key, words)
+        .small()
+        .wrap()
+        .on_click(kit::clicked(cx, move |root| {
+            if let Some(run) = root.app.encounters.run_mut().filter(|run| run.id() == id) {
+                run.page.show(crate::encounter_run::Panel::Log);
+                run.page.wants_side_closed = true;
+                root.app.page = crate::Page::Run;
             }
-            Some(
-                link.on_click(kit::clicked(cx, move |root| {
-                    let runs = root.app.encounters.saved_runs();
-                    if let Some(saved) = runs.unique(id) {
-                        root.app
-                            .act_on_fight(crate::encounters::ListAction::ReadHistory(
-                                saved.path.clone(),
-                            ));
-                    }
-                }))
-                .into_any_element(),
-            )
-        }
-        _ => None,
-    }
+        }))
 }
 
 /// When the event starts and ends, or how to start the clock before it.

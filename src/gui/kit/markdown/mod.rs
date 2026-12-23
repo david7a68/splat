@@ -136,6 +136,7 @@ pub struct Options {
     sections: Option<parse::Sections>,
     measure: Option<Pixels>,
     wide_tables: bool,
+    in_row: bool,
     unruled: bool,
     file: Option<NoteFile>,
     rolls: Option<Uuid>,
@@ -347,6 +348,8 @@ impl Markdown {
     properties! {
         /// Tables take the parent's whole width while prose keeps its measure.
         wide_tables,
+        /// The list reveals the row. Its links take Tab and their own presses.
+        in_row,
         /// Draw from this byte on. The whole source still parses.
         start(usize),
         end(usize),

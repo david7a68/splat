@@ -178,11 +178,6 @@ pub(crate) fn show(root: &mut SplatRoot, notice: Option<NoticeRef>) {
     }
 }
 
-pub(crate) fn show_upcoming(root: &mut SplatRoot, name: &str) {
-    show(root, None);
-    name.clone_into(&mut root.pages.trackers.find);
-}
-
 pub(crate) fn toggle(root: &mut SplatRoot) {
     if reveal(root, None) {
         root.app.lookup.toggle_trackers();
@@ -416,7 +411,7 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     let jump = root.pages.trackers.jump.take();
     let readable = root.app.trackers.fault().is_none();
     let focus_field = readable && root.app.trackers.take_focus_asking(&HERE);
-    let back = root.app.lookup.take_tracker_focus();
+    let mut back = root.app.lookup.take_tracker_focus();
     let trackers = &root.app.trackers;
     if let Some(fault) = trackers.fault() {
         let mut message = kit::Message::new(Tone::Error, fault);
@@ -433,6 +428,12 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         return div().pt(S).child(message).into_any_element();
     }
     let rules = &trackers.rules;
+    if let Some(NoticeRef::Day { mark, .. }) = &jump
+        && !trackers.due_rows.iter().any(|row| &row.notice.key == mark)
+        && let Some(day) = rules.day_marks.iter().find(|day| &day.key == mark)
+    {
+        back = Some((day.note, mark.clone()));
+    }
     let view = View {
         trackers,
         asking: trackers.asking(&HERE),
@@ -734,7 +735,7 @@ struct View<'a> {
     trackers: &'a Trackers,
     asking: Option<&'a Asking>,
     focus_field: bool,
-    /// The member whose history the DM comes back from.
+    /// The member to reveal after a visit to History or a jump to a future mark.
     back: Option<(uuid::Uuid, String)>,
     state: &'a State,
 }
