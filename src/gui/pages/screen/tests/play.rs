@@ -130,12 +130,12 @@ fn the_page_in_each_state_of_play() {
     shell.click("End play");
     assert_eq!((shell.page(), played(&mut shell)), (Page::Sessions, None));
 
-    // It was played, and its date is past: both Play buttons ask.
+    // It was played, and its date is past: both Play buttons ask, also with an open form.
     shell.click_through(&look);
-    shell.click_through(&["Session", "Rename session", play]);
+    shell.click_through(&["Session", play]);
     shell.expect_contains("Its date is 2025-12-24.");
     shell.press("escape");
-    shell.click_through(&["DM screen", play]);
+    shell.click_through(&["id:session-actions-button", "Rename…", "DM screen", play]);
     shell.expect_contains("Its date is 2025-12-24.");
     shell.capture("play-state__asks__960x1080");
     assert_eq!((shell.page(), played(&mut shell)), (Page::Screen, None));

@@ -191,7 +191,7 @@ pub(super) fn render(
     });
     let shares = placement == Placement::Above && root.app.sessions.gv_event_open();
     let share = shares.then(|| {
-        let label = ["More note space", "More event space"][usize::from(more)];
+        let label = ["Shorter list", "Taller list"][usize::from(more)];
         action("plan-share", label).on_click(kit::clicked(cx, move |root| {
             root.pages.sessions.plan.more_note = !more;
         }))
@@ -1274,7 +1274,8 @@ fn scene_field(sessions: &mut Sessions, cx: &mut Context<SplatRoot>) -> Option<A
             cx.notify();
             kit::Answer::Took
         });
-    let field = kit::TextField::new("plan-scene-field", words)
+    // Equal words in two sessions still have their own field.
+    let field = kit::TextField::new(id(format!("plan-scene-field-{session}")), words)
         .focus(focus)
         .name("Plan a scene: words, a person or a place")
         .placeholder("Plan a scene")
@@ -1302,9 +1303,7 @@ fn scene_field(sessions: &mut Sessions, cx: &mut Context<SplatRoot>) -> Option<A
     let half = || div().flex_1().min_w(MENU_WIDTH);
     let line = kit::wrapping_row().gap(S).child(half().child(field));
     let line = line.child(half().child(link));
-    // Equal words in two sessions still have their own field.
     let column = kit::v_flex()
-        .id(id(format!("plan-scene-{session}")))
         .relative()
         .gap(XS)
         .pt(S)

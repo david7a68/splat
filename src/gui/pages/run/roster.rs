@@ -224,10 +224,13 @@ pub(super) fn life(
     let p = &run.rows()[index];
     let current = run.current() == Some(index);
     let state = hp_state(p.hp(), p.max_hp);
-    let hp_type = if current || kit::hp::emphasize(state) {
-        Type::NumeralLarge
+    let out = run.state().sits_out(index);
+    let (hp_type, hp_color) = if out {
+        (Type::Numeral, c.participant.absent)
+    } else if current || kit::hp::emphasize(state) {
+        (Type::NumeralLarge, kit::hp::current_color(state))
     } else {
-        Type::Numeral
+        (Type::Numeral, kit::hp::current_color(state))
     };
     let bar = kit::hp::bar(p.hp(), p.max_hp, p.temporary_hp, px(scale.hp * 3.1));
     let (hp, max) = (
@@ -257,7 +260,7 @@ pub(super) fn life(
                         .ty(hp_type)
                         .text_size(px(scale.hp))
                         .line_height(px(scale.hp))
-                        .text_color(kit::hp::current_color(state))
+                        .text_color(hp_color)
                         .child(hp),
                 )
                 .child(
@@ -366,11 +369,15 @@ impl States {
         let sync = sync.map(|status| part(status.word.to_string(), status.color).icon(status.icon));
         let mut first = Vec::new();
         let mut last = Vec::new();
+        let out = run.state().sits_out(index);
         if !p.present {
             first.push(part("Absent", c.muted).icon(icons::ABSENT));
         } else {
             let hp = hp_word(p.hp(), p.max_hp);
-            first.extend(hp.map(|(icon, word, color)| part(word, theme::color(color)).icon(icon)));
+            first.extend(hp.map(|(icon, word, color)| {
+                let color = if out { c.muted } else { theme::color(color) };
+                part(word, color).icon(icon)
+            }));
             if p.initiative.is_none() {
                 let name = format!("No initiative for {who}");
                 first.push(part("No initiative", c.accent).act(name, Run::open_initiative));
@@ -441,6 +448,17 @@ impl States {
                 ..part(format!("Save needed: {words}"), c.result.warning)
             };
             first.push(part.menu(format!("Decide {words} to {who}"), p));
+        }
+        if p.shows_death_saves() && (p.successes, p.failures) != (0, 0) {
+            let count = |icon, count: u8, words| Part {
+                short: Some(count.to_string()),
+                ..part(format!("{count} {words}"), c.hp.zero).icon(icon)
+            };
+            first.push(count(icons::CLOSE, p.failures, "failed"));
+            first.push(Part {
+                joined: true,
+                ..count(icons::OK, p.successes, "saved")
+            });
         }
         let turn = run.current() == Some(index);
         let mut shown: Vec<&Condition> = p.conditions.iter().collect();
@@ -838,8 +856,9 @@ fn identity(
         .min(plan.height - 4.0)
         .max(16.0)
         .min(plan.picture));
+    let out = run.state().sits_out(index);
     let picture =
-        kit::portrait(art.as_deref(), &p.name, size).when(!p.present, |circle| circle.opacity(0.5));
+        kit::portrait(art.as_deref(), &p.name, size).when(out, |circle| circle.opacity(0.5));
     let side = div()
         .w(px(plan.scale.name * 0.7))
         .child(side_mark(&p.side, plan.scale.name * 0.55));
@@ -886,10 +905,10 @@ fn row(
         c.turn.current
     } else if selected {
         c.accent
-    } else if p.present {
-        c.text
-    } else {
+    } else if run.state().sits_out(index) {
         c.participant.absent
+    } else {
+        c.text
     };
     let words = measure::fit_name_at(
         window,
@@ -1099,7 +1118,7 @@ fn row_menu(
     if asked {
         return Some(menu.on_row().into_any_element());
     }
-    let (presence, hint) = view::presence_action(p.present);
+    let (turns, hint, _) = run.turns_action(index);
     let mark = if p.concentrates() {
         "Clear concentration"
     } else {
@@ -1125,10 +1144,10 @@ fn row_menu(
                 .on_click(on_row(Run::toggle_concentration)),
         )
         .item(
-            kit::MenuItem::new(presence)
+            kit::MenuItem::new(turns)
                 .key("Alt+A")
                 .detail(hint)
-                .on_click(on_row(Run::toggle_presence)),
+                .on_click(on_row(Run::toggle_turns)),
         );
     for condition in &p.conditions {
         let name = condition.name().to_owned();

@@ -778,7 +778,7 @@ impl Run {
 
     pub fn player(&self, row: usize) -> bool {
         let p = &self.rows()[row];
-        p.side == "party" || super::is_player(p)
+        p.of_party()
     }
 
     pub fn target(&mut self, row: usize, mode: Option<Mode>) -> bool {
@@ -2058,6 +2058,20 @@ mod tests {
         assert_eq!(run.amount(), "15");
         run.damage(&[1, 1, 1, 1]);
         assert_eq!(run.amount(), "4", "a new roll replaces a typed amount");
+        // A second number that the DM types for the only target is exact too, also after Undo,
+        // which puts the save aside.
+        let mut one = started();
+        one.saves(breath(), &[(2, 14)], &[1, 2, 3, 5]);
+        one.leave_amount();
+        one.edit_amount("9".into());
+        for press in ["Enter", "Enter after Undo"] {
+            one.enter();
+            let line = "9 damage to Guard 3, 3 from temporary HP; 11 HP left.";
+            assert_eq!(one.logged(line), 1, "{press}");
+            assert_eq!((one.row(2).hp(), one.row(2).temporary_hp), (Some(11), 0));
+            one.undo();
+            assert_eq!(one.amount(), "9");
+        }
         // The arrow keys leave the save's targets, and its one number waits there.
         run.select(1);
         assert_eq!(run.amount(), "");

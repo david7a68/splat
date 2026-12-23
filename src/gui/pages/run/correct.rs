@@ -246,7 +246,7 @@ pub(super) fn render(
     }
     column = column
         .child(kit::help(
-            "You resolve conditions, Concentration, death saves and recovery. Zero HP does not remove a turn.",
+            "At 0 HP concentration ends. You resolve conditions, death saves and recovery.",
         ))
         .child(kit::group_heading("Initiative", 0, false));
     column = if setup {

@@ -265,7 +265,8 @@ fn a_fight_from_the_screen_takes_its_session_in_play() {
         }
 
         // Splat reads no session file while a form is open: the press finds what a sync did.
-        shell.click_through(&["Session", "New session"]);
+        shell.click("Session");
+        shell.press("ctrl-n");
         shell.type_in("Session title", "The mill");
         shell.click("DM screen");
         let refuses = |shell: &mut Shell, why: &str| {
@@ -364,11 +365,13 @@ fn a_fight_from_the_screen_takes_its_session_in_play() {
                 assert_eq!(shown, (Page::Sessions, session), "in play too");
                 let lost = "Splat cannot find the note of “Session 1: Ash on the Road”.";
                 shell.expect_contains(lost);
-                shell.expect_unclipped("New session");
                 shell.capture(match only {
                     false => "screen-fight-plays__05-in-play__1920x1080",
                     true => "screen-fight-plays__06-only-session__1920x1080",
                 });
+                shell.click("id:session-actions-button");
+                shell.expect_unclipped(Query::menu("New session…"));
+                shell.press("escape");
             }
         }
     }

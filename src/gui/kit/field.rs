@@ -6,8 +6,8 @@ use crate::gui::theme::{
 };
 use gpui::Focusable as _;
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, Entity, IntoElement, ParentElement, RenderOnce,
-    SharedString, Styled, Subscription, Window, div, prelude::*,
+    AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, IntoElement, ParentElement,
+    RenderOnce, SharedString, Styled, Subscription, WeakFocusHandle, Window, div, prelude::*,
 };
 use gpui_base::input::{InputBaseState, InputMode, InputModeKind, TextareaMode};
 use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
@@ -78,6 +78,68 @@ impl<M: InputModeKind> FieldState<M> {
             false => input.set_value(words.clone(), window, cx),
         });
     }
+}
+
+/// A page can draw a field anew while the DM types in it, such as after a resize, or when the DM
+/// comes back to the page. The keyboard then finds the field by its id. The layout can be another
+/// one, so the id has no path: each field has an id of its own on its page.
+#[derive(Default)]
+pub(super) struct Names {
+    /// With its selection, and whether the caret is at the start of it.
+    now: Option<(WeakFocusHandle, ElementId, (Range<usize>, bool))>,
+    /// The field that a way back asks for.
+    pub(super) wanted: Option<ElementId>,
+    /// This frame drew that field, or the one with the keyboard, anew. It takes the keyboard after
+    /// the draw if no other control has it: a field that is still drawn keeps it, and so does a
+    /// search or a question that opens.
+    pub(super) anew: Option<super::OnAct>,
+}
+
+/// The name of the field that has the keyboard with `focus`.
+pub(super) fn name_of(focus: &FocusHandle, window: &Window, cx: &App) -> Option<ElementId> {
+    let (now, name, _) = super::layer::get(window, cx)?.fields.now.as_ref()?;
+    (now == focus).then(|| name.clone())
+}
+
+pub(super) fn names<'a>(window: &Window, cx: &'a mut App) -> &'a mut Names {
+    &mut super::layer::of(window, cx).fields
+}
+
+/// The keyboard of a field in this frame. The field takes it now when it `asks`.
+fn keyboard<M: InputModeKind>(
+    id: &ElementId,
+    input: &Entity<InputBaseState<M>>,
+    asks: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> FocusHandle {
+    if asks {
+        input.update(cx, |input, cx| input.focus(window, cx));
+    }
+    let keyboard = input.read(cx).focus_handle(cx);
+    let words = input.read(cx);
+    let caret = (words.selected_range(), words.is_selection_reversed());
+    let holder = window.focused(cx);
+    let names = names(window, cx);
+    if holder.as_ref() == Some(&keyboard) {
+        names.now = Some((keyboard.downgrade(), id.clone(), caret));
+        return keyboard;
+    }
+    let caret = (names.now.as_ref())
+        .filter(|(now, name, _)| name == id && holder.is_some_and(|holder| *now == holder))
+        .map(|(_, _, caret)| caret.clone());
+    if caret.is_some() || names.wanted.as_ref() == Some(id) {
+        let input = input.clone();
+        names.anew = Some(Rc::new(move |window, cx| {
+            input.update(cx, |input, cx| {
+                if let Some((range, reversed)) = caret.clone() {
+                    input.set_selected_range_with_direction(range, reversed, cx);
+                }
+                input.focus(window, cx);
+            });
+        }));
+    }
+    keyboard
 }
 
 #[derive(IntoElement)]
@@ -302,13 +364,10 @@ impl RenderOnce for TextField {
                 input.set_placeholder(set.placeholder.clone(), window, cx);
             }
         });
-        if set.focus.is_some() {
-            input.update(cx, |input, cx| input.focus(window, cx));
-        }
+        let keyboard = keyboard(&self.id, &input, set.focus.is_some(), window, cx);
         if set.focus == Some(FieldFocus::Select) {
             window.dispatch_action(Box::new(gpui_component::input::SelectAll), cx);
         }
-        let keyboard = input.read(cx).focus_handle(cx);
         let focused = keyboard.is_focused(window);
         #[cfg(test)]
         if focused {
@@ -615,10 +674,7 @@ impl RenderOnce for TextEditor {
             state.show(&self.value, false, window, cx);
         });
         let input = state.read(cx).input.clone();
-        if set.focus {
-            input.update(cx, |input, cx| input.focus(window, cx));
-        }
-        let keyboard = input.read(cx).focus_handle(cx);
+        let keyboard = keyboard(&self.id, &input, set.focus, window, cx);
         let focused = keyboard.is_focused(window);
         let plain = if set.mono { Type::Mono } else { Type::Body };
         let ty = set.text_type.unwrap_or(plain);
