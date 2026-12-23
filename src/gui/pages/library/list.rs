@@ -2,8 +2,8 @@
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::theme::{Density, FOCUS_WIDTH, S, SCROLL_BAR_WIDTH, Type, TypeExt, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::library::facts::{Fact, Sort};
-use crate::library::{EntryRow, Form, Reveal, RowLine, Rows, Scope, Section, View, scope_name};
+use crate::library::facts::{self, Fact, Sort};
+use crate::library::{EntryRow, Form, Library, Reveal, RowLine, Rows, Scope, Section};
 use crate::lookup::{ContentIndex, EntryFile};
 use gpui::{
     AnyElement, Context, Div, ElementId, IntoElement, ParentElement, Pixels, ScrollStrategy,
@@ -15,16 +15,27 @@ use std::{rc::Rc, sync::Arc};
 pub(super) const SEARCH_HINT: &str = "Search name or text…";
 
 fn scope_menu(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> impl IntoElement + use<> {
-    let campaigns = &root.app.campaigns;
-    let (choices, group) = root.app.library.scope_choices(campaigns);
+    let (choices, group) = root.app.library.scope_choices(&root.app.campaigns);
     let scope = root.app.library.view.scope;
+    let label = |scope| choices.iter().find(|(choice, ..)| *choice == scope);
     // Without a campaign, what it can use is every source.
-    let known = choices.iter().any(|(choice, _)| *choice == scope);
-    let chosen = if known { scope } else { Scope::All };
+    let (chosen, label, _) = label(scope)
+        .or_else(|| label(Scope::All))
+        .expect("every source");
+    let (chosen, label) = (*chosen, label.clone());
+    let choices = choices
+        .into_iter()
+        .map(|(scope, label, count)| match count {
+            0 => (scope, label),
+            _ => (
+                scope,
+                format!("{label} ({})", crate::design::count(count, "", "")),
+            ),
+        });
     let name = "What the Library shows";
     kit::Dropdown::keyed("library-scope", name, choices, Some(chosen))
         .group_at(group)
-        .trigger_label(chosen, scope_name(campaigns, chosen))
+        .trigger_label(chosen, label)
         .small()
         .on_select(kit::on_edit(cx, |root, scope: &Scope| {
             root.app.library.choose_scope(*scope)
@@ -241,41 +252,38 @@ struct Columns {
 }
 
 impl Columns {
-    /// The list has room for a table from this width.
-    const TABLE: Pixels = px(480.0);
     /// What the names keep of a table, and the most that they take: the facts stay near them.
     const NAME: (Pixels, Pixels) = (px(136.0), px(320.0));
 
-    fn new(view: &View, gutters: Pixels, width: Pixels, window: &Window) -> Self {
-        let (facts, sort) = (view.columns(), view.sort());
-        let table = !facts.is_empty() && width >= Self::TABLE;
+    fn new(library: &Library, gutters: Pixels, width: Pixels, window: &Window) -> Self {
+        let (all, sort) = (library.view.columns(), library.sort());
         let words = |words| kit::measure::width(window, Type::Small, words);
         let arrow = XS + kit::measure::icon_width(window, Type::Body, icons::MOVE_UP);
-        let column = |fact: Fact| {
-            let widest = if table { fact.widest() } else { "" };
-            words(fact.label()).max(words(widest)) + XS
-        };
-        let name = if table { Self::NAME.0 } else { words("Name") };
-        let room = kit::KeyList::menu_row_width(width - gutters) - S * 2.0;
-        // The fact of the order comes first, with its arrow: the list always shows its order.
-        let sorted = sort.by.map_or(px(0.0), |by| column(by) + S);
-        let mut room = room - name - arrow - sorted;
-        let fits = |&fact: &Fact| {
-            sort.by == Some(fact) || {
-                room -= column(fact) + S;
-                room >= px(0.0)
-            }
-        };
-        let sized = |fact: Fact| {
-            let turned = table && sort.by == Some(fact);
-            let least = if turned {
-                words(fact.label()) + arrow + XS
-            } else {
-                px(0.0)
+        let room = kit::KeyList::menu_row_width(width - gutters) - S * 2.0 - arrow;
+        let fit = |table: bool| {
+            let column = |fact: Fact| {
+                let widest = if table { fact.widest() } else { "" };
+                words(fact.label()).max(words(widest)) + XS
             };
-            (fact, column(fact).max(least))
+            let mut room = room - if table { Self::NAME.0 } else { words("Name") };
+            let kept: Vec<_> = facts::kept(all, sort.by)
+                .take_while(|fact| {
+                    room -= column(*fact) + S;
+                    room >= px(0.0)
+                })
+                .collect();
+            let shown = all.iter().copied().filter(|fact| kept.contains(fact));
+            let sized = shown.map(|fact| {
+                let turned = sort.by == Some(fact);
+                let arrow = if turned { arrow } else { px(0.0) };
+                (fact, column(fact).max(words(fact.label()) + arrow + XS))
+            });
+            sized.collect::<Vec<_>>()
         };
-        let facts = facts.iter().copied().filter(fits).map(sized).collect();
+        // A table shows each fact that a line does, so a wider list never shows fewer.
+        let columns = fit(true);
+        let table = !all.is_empty() && columns.len() >= all.len().min(facts::IN_LINE);
+        let facts = if table { columns } else { fit(false) };
         Self { sort, facts, table }
     }
 
@@ -423,9 +431,10 @@ pub(super) fn entries_column(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let gutters = kit::ListDetail::LIST_GUTTER * if compact { 1.0 } else { 2.0 };
-    let columns = Columns::new(&root.app.library.view, gutters, width, window);
+    let columns = Columns::new(&root.app.library, gutters, width, window);
     let count = root.app.library.found().map_or(0, |found| found.len());
-    let keys = entry_keys(root, count);
+    let reveal = root.app.library.take_reveal();
+    let keys = entry_keys(root, count, reveal == Some(Reveal::Start));
     let mut column = kit::v_flex()
         .size_full()
         .when(compact, |column| column.child(browse_controls(root, cx)))
@@ -489,13 +498,14 @@ pub(super) fn entries_column(
         column = column.child(columns.headings(cx));
     }
     let handle = root.pages.library.keys.scroll().clone();
-    let reveal = root.app.library.take_reveal();
-    if let Some(Reveal::Place(Some(place))) = &reveal {
-        root.pages.lists.restore(*place);
-    }
     let library = &root.app.library;
     let key = kit::PlaceKey::new("library-entries", root.app.campaigns.active_id())
         .view(&library.query());
+    match &reveal {
+        Some(Reveal::Place(Some(place))) => root.pages.lists.restore(*place),
+        Some(Reveal::Start) => root.pages.lists.forget(&key),
+        _ => {}
+    }
     let height = columns.row_height();
     let scroller = kit::list_place::Rows(&handle, height);
     root.pages.lists.keep(&key, &scroller, count, |row| {
@@ -507,12 +517,10 @@ pub(super) fn entries_column(
     let selected = library.selected_row();
     let place = root.pages.lists.place(&key);
     root.app.library.set_list_place(place);
-    if let Some((reveal, row)) = reveal.zip(selected) {
-        let how = match reveal {
-            Reveal::Row => ScrollStrategy::Center,
-            Reveal::Place(_) => ScrollStrategy::Nearest,
-        };
-        handle.scroll_to_item(row, how);
+    match (reveal, selected) {
+        (Some(Reveal::Row), Some(row)) => handle.scroll_to_item(row, ScrollStrategy::Center),
+        (Some(Reveal::Place(_)), Some(row)) => handle.scroll_to_item(row, ScrollStrategy::Nearest),
+        _ => {}
     }
     let index = index.cloned();
     let row_keys = keys.clone();
@@ -573,15 +581,13 @@ impl kit::RowIds for EntryIds {
     }
 }
 
-fn entry_keys(root: &mut SplatRoot, count: usize) -> kit::Keys<SplatRoot> {
+/// At the start of a new order the first row is active, as the row in view.
+fn entry_keys(root: &mut SplatRoot, count: usize, start: bool) -> kit::Keys<SplatRoot> {
     let library = &root.app.library;
     let asked = Some((library.query(), library.searching_bodies()));
     let old = std::mem::replace(&mut root.pages.library.query, asked.clone());
     let answered = old != asked;
-    let (old, asked) = (old.map(|old| old.0), asked.map(|asked| asked.0));
-    let changed = old != asked;
-    // A list in another order shows its start, also when the open entry stands elsewhere.
-    let turned = changed && old.map(|old| old.0) == asked.map(|asked| asked.0);
+    let changed = old.map(|old| old.0) != asked.map(|asked| asked.0);
     if changed {
         root.pages.library.keys.reset();
     }
@@ -608,8 +614,10 @@ fn entry_keys(root: &mut SplatRoot, count: usize) -> kit::Keys<SplatRoot> {
     // The leading row is active until the DM moves to another one.
     let active = keys.active(root);
     let leads = active.is_none() || root.pages.library.keys.suggested();
-    if changed || leads && (answered || active != lead) {
-        keys.suggest(root, lead, answered && !turned);
+    if start && count > 0 {
+        keys.track_active(root, 0);
+    } else if changed || leads && (answered || active != lead) {
+        keys.suggest(root, lead, answered);
     }
     keys
 }

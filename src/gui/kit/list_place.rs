@@ -50,7 +50,9 @@ impl Scroller for Rows<'_> {
 
     fn show(&self, index: usize, within: f32, _laid: Option<usize>) {
         let base = self.0.0.borrow().base_handle.clone();
-        let top = self.1 * index as f32 + px(within).min(self.1);
+        // A place past the end of a lower row shows that row whole.
+        let within = Some(px(within)).filter(|within| *within < self.1);
+        let top = self.1 * index as f32 + within.unwrap_or_default();
         base.set_offset(gpui::point(base.offset().x, -top));
     }
 
@@ -111,6 +113,10 @@ impl ListPlaces {
 
     pub fn rebuilt(&mut self, key: &PlaceKey) {
         self.places.rebuilt(key);
+    }
+
+    pub fn forget(&mut self, key: &PlaceKey) {
+        self.places.forget(key);
     }
 
     pub fn place(&self, key: &PlaceKey) -> Option<ListPlace> {

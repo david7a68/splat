@@ -807,14 +807,14 @@ impl Loaded {
     pub fn row_line(
         &self,
         at: usize,
-        (scope, section): index::Place,
+        ((scope, section), sorted): (index::Place, Option<facts::Fact>),
         index: Option<&crate::lookup::ContentIndex>,
     ) -> RowLine {
         let named = section == Section::All;
         let line = self.described(at, Some(scope), |at, entry| {
             let facts = self.index().facets(at);
             facts
-                .and_then(|facets| facts::line(entry, facets, named))
+                .and_then(|facets| facts::line(entry, facets, named, sorted))
                 .unwrap_or_else(|| presentation::subtitle(entry))
         });
         let mark = self.row_mark(at, index);

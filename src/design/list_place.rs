@@ -125,6 +125,12 @@ impl Places {
         }
     }
 
+    /// The list shows its start at its next draw under that key.
+    pub fn forget(&mut self, key: &PlaceKey) {
+        self.kept.retain(|kept| kept.key != *key);
+        self.shown.remove(key.list);
+    }
+
     /// The page built the list again, which moved it to its top: its next draw is a return.
     pub fn rebuilt(&mut self, key: &PlaceKey) {
         self.shown.remove(key.list);

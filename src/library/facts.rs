@@ -108,12 +108,26 @@ impl Fact {
 }
 
 /// How many facts a line has: a longer one is cut before its end in every window.
-const IN_LINE: usize = 5;
+pub const IN_LINE: usize = 5;
+
+/// The facts that a list keeps when it gets narrower: the one that sorts it, then the first ones.
+pub fn kept(facts: &[Fact], sorted: Option<Fact>) -> impl Iterator<Item = Fact> {
+    let others = facts
+        .iter()
+        .copied()
+        .filter(move |fact| sorted != Some(*fact));
+    sorted.into_iter().chain(others)
+}
 
 /// `CR 3 · AC 15 · HP 52 · Monstrosity · Large`, after the kind when `named`.
-pub(super) fn line(entry: &Entry, facets: &Facets, named: bool) -> Option<String> {
+pub(super) fn line(
+    entry: &Entry,
+    facets: &Facets,
+    named: bool,
+    sorted: Option<Fact>,
+) -> Option<String> {
     let kind = Section::for_entry(entry).filtered()?;
-    let facts = Fact::of(kind).iter().take(IN_LINE);
+    let facts = kept(Fact::of(kind), sorted).take(IN_LINE);
     let facts = facts.filter_map(|fact| fact.words(fact.value(entry, facets)?));
     let mut facts: Vec<_> = facts.collect();
     if named || facts.is_empty() {

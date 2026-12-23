@@ -1,5 +1,5 @@
 //! The list of the Library: what it shows, its search, and the links that open an entry.
-use super::facts::{Fact, Sort};
+use super::facts::Fact;
 use super::*;
 use crate::lookup::card::Destination;
 use crate::matching::CLOSE_NAMES;
@@ -17,8 +17,6 @@ pub struct View {
     pub all_filter: Filter,
     pub search_filter: Filter,
     pub search: String,
-    /// The order that the DM chose for a kind.
-    sorts: HashMap<Section, Sort>,
 }
 
 impl View {
@@ -53,16 +51,10 @@ impl View {
         }
     }
 
-    /// The facts that the rows show and the list sorts by. A search has its own order.
+    /// The facts that the rows show and that sort them.
     pub fn columns(&self) -> &'static [Fact] {
         let kind = self.section.filtered().filter(|_| !self.searching());
         kind.map_or(&[], Fact::of)
-    }
-
-    pub fn sort(&self) -> Sort {
-        let sort = self.sorts.get(&self.section);
-        let sort = sort.filter(|_| !self.columns().is_empty());
-        sort.copied().unwrap_or_default()
     }
 }
 
@@ -71,6 +63,7 @@ impl View {
 pub struct Place {
     pub file: FileId,
     pub view: View,
+    pub sort: Sort,
     pub preview: bool,
     pub list: Option<design::list_place::ListPlace>,
 }
@@ -78,6 +71,8 @@ pub struct Place {
 /// Where the list scrolls to.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Reveal {
+    /// The first row, for a new order.
+    Start,
     Row,
     Place(Option<design::list_place::ListPlace>),
 }
@@ -131,7 +126,20 @@ impl Library {
     pub fn query(&self) -> Query {
         let (words, filter) = (self.view.words(), self.view.filter());
         let shown = (self.view.place(), format!("{words}\n{filter:?}"));
-        (shown, self.view.sort())
+        (shown, self.sort())
+    }
+
+    pub(super) fn kind_sort(&self) -> Sort {
+        let sort = self.sorts.get(&self.view.section);
+        sort.copied().unwrap_or_default()
+    }
+
+    /// The order of the list. A search has its own.
+    pub fn sort(&self) -> Sort {
+        match self.view.columns() {
+            [] => Sort::default(),
+            _ => self.kind_sort(),
+        }
     }
 
     pub fn found(&self) -> Option<&Arc<index::Found>> {
@@ -250,7 +258,7 @@ impl Library {
     }
 
     /// The scopes to choose from, each with its count, and where the group of packages starts.
-    pub fn scope_choices(&self, campaigns: &Campaigns) -> (Vec<(Scope, String)>, usize) {
+    pub fn scope_choices(&self, campaigns: &Campaigns) -> (Vec<(Scope, String, usize)>, usize) {
         let campaign = campaigns.active_id().is_some();
         let own = [Scope::Uses, Scope::Campaign].into_iter();
         let mut choices: Vec<_> = own.filter(|_| campaign).chain([Scope::All]).collect();
@@ -260,12 +268,9 @@ impl Library {
         let packages = campaigns.labeled_packages();
         let packages = packages.map(|(module, label)| (Scope::Package(module.id), label));
         let index = self.loaded.as_ref().map(|loaded| loaded.index());
-        let counted = |(scope, name)| {
+        let counted = |(scope, label)| {
             let count = index.map_or(0, |index| index.count(scope, Section::All));
-            match design::count(count, "", "") {
-                none if none.is_empty() => (scope, name),
-                count => (scope, format!("{name} ({count})")),
-            }
+            (scope, label, count)
         };
         let choices = choices.into_iter().map(named).chain(packages);
         (choices.map(counted).collect(), group)
@@ -336,8 +341,9 @@ impl Library {
         if self.opened_by == OpenedBy::Preview && !self.draft_holds() {
             self.close_entry();
         }
-        let sort = self.view.sort().press(by);
-        self.view.sorts.insert(self.view.section, sort);
+        let sort = self.kind_sort().press(by);
+        self.sorts.insert(self.view.section, sort);
+        self.reveal = Some(Reveal::Start);
     }
 
     pub fn show_campaign_entries(&mut self) {
@@ -447,7 +453,7 @@ impl Library {
         let (loaded, found) = (self.loaded.as_ref()?, self.found()?);
         let at = found.note(row)?;
         let note = &loaded.notes[at];
-        let mut line = loaded.row_line(at, self.view.place(), index);
+        let mut line = loaded.row_line(at, (self.view.place(), self.sort().by), index);
         if note.error.is_some() && self.open == Some(at) && self.dirty() {
             line.facts = format!("On disk · {}", line.facts);
         }

@@ -786,8 +786,9 @@ save row in place through the first write so that it stays in reach on long form
   another page or campaign, a sync, a note added above and a rebuilt list show that row at the top
   again while it is still there. A list at its very top stays there, so rows that came above show. A new
   view starts at its top. The Library's Back keeps the place with the entry. Rows that get another height keep
-  the same row at the top. A page gives the part its rows' ids one at a time and keeps no scroll of its own.
-  `splice` moves the place with a fold. The window keeps 256 places. The least recently used leaves first.
+  the same row at the top. `forget` shows the start again, for a new order. A page gives the part its rows'
+  ids one at a time and keeps no scroll of its own. `splice` moves the place with a fold. The window keeps 256
+  places. The least recently used leaves first.
 
 ### Key lists
 
@@ -1428,27 +1429,28 @@ the filters. The sources change only when they hide the matches.
 A scope with no entry gives one primary `New entry…`. Enter in Search opens the row, and Ctrl+F then opens
 Find in that entry.
 
-**Rows.** A row has what a DM chooses by. A list of creatures, spells or items has a column for each fact from
-480 px, on one line. In a narrower list, in a search and in All kinds the facts are the second line: `CR 3 ·
-AC 15 · HP 52 · Monstrosity · Large`. `Fact::of` has the facts of each kind in their order, and a wider list
-shows more of them. A missing value is `—`, and of a yes or no only the `Yes` shows. The source follows unless
-the scope says it (in a table only when two entries have one name), and then the folder that tells two files
-apart. The facts are cut first. When a filter fact matched, show it (`Class: Wizard`). When only the text
-matched, the second line is the kind and a short excerpt. A fault, or a folder that tells two entries apart,
-takes precedence over the excerpt. The folder comes last and is never cut. Hover gives the name, the details,
-the path and the excerpt. A built-in entry says `SRD` when a package or campaign entry has its name.
+**Rows.** A row has what a DM chooses by. Creatures, spells and items show their facts in a second line: `CR 3
+· AC 15 · HP 52 · Monstrosity · Large`. A list that is wide enough for a column for each fact of that line has
+one line for each row, so a wider list never shows fewer facts. `Fact::of` has the facts of each kind in their
+order. The fact that sorts the list stays when others go (`facts::kept`). A missing value is `—`, and of a yes
+or no only the `Yes` shows. The source follows unless the scope says it (in a table only when two entries have
+one name), and then the folder that tells two files apart. The facts are cut first. When a filter fact
+matched, show it (`Class: Wizard`). When only the text matched, the second line is the kind and a short
+excerpt. A fault, or a folder that tells two entries apart, takes precedence over the excerpt. The folder
+comes last and is never cut. Hover gives the name, the details, the path and the excerpt. A built-in entry
+says `SRD` when a package or campaign entry has its name.
 
 The names of the facts stand above the rows and sort them: one press sorts, one more turns the order around,
 and the arrow shows it. Entries without the fact come last in both orders, and equal ones go by name. Each
-kind keeps its order until Splat closes. A new order shows the start of the list. An entry that the DM opened
-stays open, and one that the list opened gives way to the new first entry. A search has its own order, the
-best match first, and no headings.
+kind keeps its order until Splat closes. A new order shows the start of the list, and its first row is the
+active one. An entry that the DM opened stays open, and one that the list opened gives way to the new first
+entry. A search has its own order, the best match first, and no headings.
 
 A link, `Open in Library` or `Edit the copy` selects the entry's section, clears Search and widens the scope
 when the scope hides the entry (`The list now has everything on this computer, to show <name>.`). An entry
 that the filters hide is named above the matches (`“<name>” is outside these results.`) and is not in their
-count. Back and Forward put back the file, the scope, the section, the filters, the search, the order and the
-place in the list.
+count. Back and Forward put back the file, the scope, the section with its order, the filters, the search and
+the place in the list.
 
 **Files to fix.** The header's `<N> files need fixing` opens a menu with a link to each problem, five on a
 page with `Page <N>`, no wider than `READER_MEASURE`. A file counts once, however many faults it has, and a

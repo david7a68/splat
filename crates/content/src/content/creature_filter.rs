@@ -435,14 +435,11 @@ fn casting_times(value: &Value) -> Vec<String> {
     let times = text.split(',').next().unwrap_or("").split(" or ");
     let times = times.map(|time| time.split(" (").next().unwrap_or("").trim());
     let times = times.filter(|time| !time.is_empty() && !time.eq_ignore_ascii_case("ritual"));
-    times
-        .map(
-            |time| match time.starts_with(|c: char| c.is_ascii_digit()) {
-                true => time.to_lowercase(),
-                false => title_words(&time.to_lowercase()),
-            },
-        )
-        .collect()
+    let word = |time: &str| match time.starts_with(|c: char| c.is_ascii_digit()) {
+        true => time.to_lowercase(),
+        false => title_words(&time.to_lowercase()),
+    };
+    times.map(word).collect()
 }
 
 fn field_words(facet: Facet, value: Option<&Value>) -> Vec<String> {

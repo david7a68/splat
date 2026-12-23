@@ -218,6 +218,23 @@ fn top_row(shell: &mut Shell) -> String {
     rows.into_iter().min().expect("a row").1
 }
 
+/// The words of a row, each of them whole.
+fn row_words(shell: &mut Shell, matches: impl Fn(&str) -> bool) -> Vec<String> {
+    let row = crate::gui::kit::probe::unique_name(matches).expect("one row");
+    let row = shell.expect_unclipped(&row);
+    let mut words = Vec::new();
+    for (text, at) in shell.texts() {
+        if row.contains(&at.center()) {
+            let width = shell.read_window(|window, _| {
+                crate::gui::kit::measure::width(window, crate::gui::theme::Type::Small, &text)
+            });
+            assert!(at.size.width >= width, "{text} is cut");
+            words.push(text.trim_start_matches(" · ").to_owned());
+        }
+    }
+    words
+}
+
 /// The list as a place to choose from: its rows and the facts that it sorts by.
 #[test]
 fn library_browse_layout() {
@@ -235,7 +252,15 @@ fn library_browse_layout() {
             shell.capture_step(&format!("library-browse-layout__{name}"));
             names_starting("Sort by ").len()
         };
+        // A wider list never shows fewer facts.
+        let shows = |shell: &mut Shell, name: &str, facts: &[&str]| {
+            let words = row_words(shell, |row| row.starts_with(name)).join(" · ");
+            assert!(facts.iter().all(|fact| words.contains(fact)), "{words}");
+            words
+        };
         choose(shell, Section::Spells, "spells");
+        let alarm = shows(shell, "Alarm · ", &["Abjuration", "1 minute"]);
+        assert!(alarm.contains("Ritual") || alarm.contains("Yes"), "{alarm}");
         // The campaign has its own Fireball, so each of the two shows its source, whole.
         shell.update_and_notify(|root| {
             let library = &root.app.library;
@@ -247,26 +272,19 @@ fn library_browse_layout() {
             scroll.scroll_to_item_strict(row, gpui::ScrollStrategy::Top);
         });
         shell.capture_step("library-browse-layout__same-name");
-        let list = shell.expect_bounds("Entries", "the list");
         for source in ["SRD", "Campaign"] {
-            let texts = kit::probe::texts();
-            let found = texts.iter().filter(|(text, at)| {
-                text.trim_start_matches(" · ") == source && list.contains(&at.center())
+            let words = row_words(shell, |row| {
+                row.starts_with("Fireball · ") && row.ends_with(source)
             });
-            let found: Vec<_> = found.collect();
-            assert!(!found.is_empty());
-            for (text, at) in found {
-                let words = shell.read_window(|window, _| {
-                    kit::measure::width(window, crate::gui::theme::Type::Small, text)
-                });
-                assert!(at.size.width >= words, "{source} is cut");
-            }
+            assert!(words.iter().any(|word| word == source), "{words:?}");
         }
         choose(shell, Section::Items, "items");
         let facts = choose(shell, Section::Creatures, "creatures");
+        shows(shell, "Aboleth · ", &["Aberration", "Large"]);
         shell.click("Sort by CR");
         shell.capture_step("library-browse-layout__sorted");
-        if shell.size().width >= px(1920.) {
+        let table = shell.size().width >= px(1920.);
+        if table {
             for (fact, value) in [("Type", "Beast"), ("Size", "Tiny")] {
                 let heading = shell.expect_unclipped(&format!("Sort by {fact}")).left();
                 let texts = kit::probe::texts();
@@ -294,8 +312,14 @@ fn library_browse_layout() {
         };
         set_width(shell, Some(300.));
         assert_eq!(top_row(shell), top);
-        // A list with room for few facts still shows the one that it is sorted by.
+        scroll_over(shell, "Entries", px(-8.));
+        let row = shell.expect_bounds(&top, "the end of the row is in view");
+        let cut = shell.expect_bounds("Entries", "the list").top() - row.top();
+        assert!(cut > px(28.), "more than a table row is out of view: {cut}");
         set_width(shell, None);
+        if table {
+            assert_eq!(top_row(shell), top, "a row that gets lower shows whole");
+        }
         shell.click("Sort by Size");
         set_width(shell, Some(220.));
         shell.expect_unclipped("Reverse the order of Size");
@@ -1072,6 +1096,17 @@ fn library_scope() {
     assert_eq!(in_lookup(&mut shell).as_deref(), Some("Cinder Wolf"));
     shell.capture("library-scope__05-compare-in-lookup__1200x800");
 
+    // With two packages of one name, the closed menu says which one the list shows.
+    let first = package_folder(&mut shell);
+    let (second, _) = same_name_package(&mut shell);
+    for package in [second, first] {
+        let folder = package.file_name().unwrap().to_string_lossy();
+        let label = format!("{folder} · Ashen Marches");
+        scope(&mut shell, &label);
+        let menu = shell.expect_unclipped("What the Library shows value");
+        assert_eq!(shell.expect_unclipped(&label), menu);
+    }
+
     let mut cold = Shell::new("library-first-visit", Seed::Campaign);
     assert!(!cold.read_app(|app| app.library.loaded.is_some()));
     cold.press("ctrl-k");
@@ -1462,6 +1497,54 @@ fn library_keys() {
     assert_eq!(shell.page(), crate::Page::Timeline);
 }
 
+/// Each kind has its own order, and a new order starts at its first row.
+#[test]
+fn library_order() {
+    let mut shell = Shell::new("library-order", Seed::Empty);
+    library(&mut shell);
+    let at = |shell: &mut Shell, row: usize| {
+        let row = shell.read_app(|app| app.library.entry_row(row, None, &[]));
+        let row = row.expect("the row");
+        (format!("id:library-row-{}", row.at), Some(row.name))
+    };
+    shell.click("Creatures");
+    let (row, _) = at(&mut shell, 0);
+    shell.click(&row);
+    shell.press("end enter");
+    let last = open_name(&mut shell);
+    shell.click("Sort by CR");
+    assert_eq!(open_name(&mut shell), last, "the reader keeps its entry");
+    let (row, name) = at(&mut shell, 0);
+    assert_eq!(top_row(&mut shell), row);
+    // Tab passes the headings after CR, which are all but Name.
+    let tabs = names_starting("Sort by ").len();
+    shell.press(&vec!["tab"; tabs].join(" "));
+    shell.press("enter");
+    assert_eq!(open_name(&mut shell), name, "Enter acts on the row in view");
+    scroll_over(&mut shell, "Entries", px(-900.0));
+    assert_ne!(top_row(&mut shell), row);
+    for _ in 0..2 {
+        shell.click("Reverse the order of CR");
+        let (row, _) = at(&mut shell, 0);
+        assert_eq!(top_row(&mut shell), row);
+    }
+
+    // Back gives a kind the order that it had, and leaves the order of another kind.
+    let (row, _) = at(&mut shell, 1);
+    shell.click(&row);
+    shell.click("Sort by HP");
+    let (row, _) = at(&mut shell, 0);
+    shell.click(&row);
+    shell.click_through(&["Spells", "Sort by Level"]);
+    shell.press("alt-left");
+    shell.expect_target("Reverse the order of HP", "the order of the place");
+    shell.press("alt-left alt-left");
+    assert_eq!(open_name(&mut shell), name);
+    shell.expect_target("Reverse the order of CR", "the order of a place before");
+    shell.click("Spells");
+    shell.expect_target("Reverse the order of Level", "the order of the spells");
+}
+
 #[test]
 fn library_find() {
     let mut shell = Shell::sized("library-find", Seed::Empty, 960.0, 1080.0);
@@ -1676,6 +1759,7 @@ fn creature_filter() {
 
     shell.click_through(&["Filter creatures", "Filter CR 17"]);
     assert!(shell.has_target("Remove filter CR 17"));
+    assert_eq!(list_heading(&mut shell), (Some("Matches"), 4));
     shell.capture("creature-filter__04-one-rating__1200x800");
     shell.click("Filter CR 17");
     assert!(!shell.has_target("Remove filter CR 17"));
@@ -1709,6 +1793,7 @@ fn creature_filter() {
     shell.click_through(&["Filter spells", "Remove filter Concentration: Yes"]);
     shell.click_through(&["Remove filter Class: Ranger", "Items", "Filter items"]);
     shell.click_through(&["Kind", "Filter Kind: Magic item", "Kind (1)"]);
+    assert_eq!(list_heading(&mut shell), (Some("Matches"), 258));
     open_fact(&mut shell, "Type");
     shell.click_through(&["Filter Type: Wondrous Item", "Type (1)"]);
     open_fact(&mut shell, "Attunement");
