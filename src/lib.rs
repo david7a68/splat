@@ -912,9 +912,22 @@ impl Splat {
         self.world_notes.texts().begin_draw();
     }
 
+    fn around_library(&self) -> library::SeenAround {
+        library::SeenAround {
+            on_page: self.page == Page::Library,
+            campaign: self.campaigns.active_id(),
+            in_lookup: self.lookup.current_id(),
+        }
+    }
+
+    pub(crate) fn keep_library_enter(&mut self) -> bool {
+        self.library.keep_enter(self.around_library())
+    }
+
     /// Does what the parts of the app asked of each other since the last frame.
     fn route(&mut self, ctx: &StateContext) {
         use std::mem::take;
+        self.library.follow_enter(self.around_library());
         if let Some(link) = ctx.take(requests::PRESSED_LINK) {
             let _ = self.answer(link, ctx);
         }

@@ -23,7 +23,7 @@ use crate::{
 use entry::CampaignLink;
 pub use entry::{DiskChange, OPEN_NEEDS_ONE_FILE, Parsed};
 pub use forms::{NewEntry, NewPackage, PackageFocus, Packages};
-pub use list::{EntryRow, LinkChoices, Place, Query, Reveal, Rows, View};
+pub use list::{EntryRow, LinkChoices, Place, Query, Reveal, Rows, SeenAround, View};
 pub use presentation::Section;
 pub use recovery::WaitingSource;
 use splat::content::{self, Entry, Reference, SharedText};
@@ -130,8 +130,8 @@ pub struct Library {
     sorts: HashMap<Section, Sort>,
     found: Option<(list::Query, Arc<index::Found>)>,
     search: index::Search,
-    /// Enter waits for the rows of this search.
-    enter: Option<list::Query>,
+    /// Enter waits for rows, and this is what the DM saw at the press.
+    enter: Option<list::Seen>,
     entered: bool,
     pub reveal: Option<Reveal>,
     /// Where the list was, for the history.
@@ -549,7 +549,6 @@ impl Library {
     fn show(&mut self, at: usize, by: OpenedBy) {
         if by != OpenedBy::Preview {
             self.wanted = None;
-            self.enter = None;
         }
         self.show_again(at, by);
     }

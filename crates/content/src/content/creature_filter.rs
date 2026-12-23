@@ -1,6 +1,8 @@
 use super::Entry;
+use imbl::OrdMap;
 use serde_yaml_ng::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Filtered {
@@ -812,8 +814,8 @@ thread_local! {
 #[derive(Clone, Default)]
 pub struct FactIndex {
     // None holds type tags, found in a search but absent from the menu.
-    values: BTreeMap<Option<Facet>, BTreeMap<String, Vec<u32>>>,
-    numbers: BTreeMap<(Number, i64), Vec<u32>>,
+    values: OrdMap<Option<Facet>, OrdMap<String, Arc<Vec<u32>>>>,
+    numbers: OrdMap<(Number, i64), Arc<Vec<u32>>>,
 }
 
 // f64::total_cmp order with both zeros under one key.
@@ -832,12 +834,15 @@ impl FactIndex {
     }
 
     pub fn apply(&mut self, id: u32, old: Option<&Facets>, new: Option<&Facets>) {
+        if old == new {
+            return;
+        }
         for (facts, add) in [(old, false), (new, true)] {
             let Some(facts) = facts else { continue };
-            let update = |list: &mut Vec<u32>| match (list.binary_search(&id), add) {
-                (Err(i), true) => list.insert(i, id),
+            let update = |list: &mut Arc<Vec<u32>>| match (list.binary_search(&id), add) {
+                (Err(i), true) => Arc::make_mut(list).insert(i, id),
                 (Ok(i), false) => {
-                    list.remove(i);
+                    Arc::make_mut(list).remove(i);
                 }
                 _ => {}
             };
@@ -888,12 +893,12 @@ impl FactIndex {
             .flat_map(|(key, values)| {
                 values
                     .iter()
-                    .map(move |(word, ids)| (format!("{key:?}"), word.clone(), ids.clone()))
+                    .map(move |(word, ids)| (format!("{key:?}"), word.clone(), ids.to_vec()))
             })
             .chain(
                 self.numbers
                     .iter()
-                    .map(|((of, value), ids)| (format!("{of:?}"), value.to_string(), ids.clone())),
+                    .map(|((of, value), ids)| (format!("{of:?}"), value.to_string(), ids.to_vec())),
             )
             .collect()
     }
@@ -910,7 +915,7 @@ impl FactIndex {
                     .iter()
                     .map(String::as_str)
                     .chain((*facet == Facet::Habitat).then_some(ANY_HABITAT))
-                    .filter_map(|value| group.get(&value.to_ascii_lowercase()).map(Vec::as_slice))
+                    .filter_map(|value| Some(group.get(&value.to_ascii_lowercase())?.as_slice()))
                     .collect::<Vec<_>>();
                 #[cfg(any(test, feature = "test-support"))]
                 FACT_VALUES_READ.with(|read| read.set(read.get() + lists.len()));

@@ -103,6 +103,8 @@ pub const SEARCHES: &[Search] = &[
     row("fireball 8d6", "L", &["Fireball"]).only(),
     row("srd 5.2.1 longsword", "L", &["Longsword"]),
     row("flying dragon", "LF", &["Adult Black Dragon"]),
+    // The price `1 SP` is no form of the word.
+    row("spy", "L", &["Spy"]).never(&["Club"]),
     // Words that the DM has not finished.
     row("cr", "L", &["CR 3"]),
     row("dragon a", "LF", &["Adult Black Dragon"]),

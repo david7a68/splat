@@ -651,7 +651,7 @@ fn entry_keys(root: &mut SplatRoot, count: usize, reveal: Option<&Reveal>) -> ki
             taken
         },
     )
-    .keeps_enter(|root: &mut SplatRoot| root.app.library.keep_enter())
+    .keeps_enter(|root: &mut SplatRoot| root.app.keep_library_enter())
     .start_at(open.and_then(|row| library.rows()?.id(row)))
     .rows(
         |root: &mut SplatRoot| Rc::new(EntryIds(root.app.library.rows())),

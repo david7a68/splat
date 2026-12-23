@@ -238,12 +238,13 @@ impl Vocabulary {
     /// The words with the stem of this one that do not start with it.
     pub(super) fn forms(&self, word: &str, out: &mut BTreeSet<String>) {
         let stem_of = stem(word);
-        // `fly` and `flying` share two letters. Two letters that are a word have no other form.
+        // `fly` and `flying` share two letters. Two letters that are a word are of no family: `sp`
+        // is no form of `spy`.
         if stem_of.len() < 2 || stem_of.len() == 2 && stem_of == word {
             return;
         }
         let mut add = |known: &str| {
-            if !known.starts_with(word) && stem(known) == stem_of {
+            if known.len() > 2 && !known.starts_with(word) && stem(known) == stem_of {
                 out.insert(known.to_owned());
             }
         };

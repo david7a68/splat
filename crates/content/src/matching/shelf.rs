@@ -116,6 +116,9 @@ struct Had {
     near: RoaringBitmap,
 }
 
+/// More parts than this are as far from a name as any: ten tiers come before them.
+const FURTHEST: usize = u8::MAX as usize - 10;
+
 /// The entries that a search finds, in no order.
 pub struct Answer {
     /// The words as typed, and without the small words.
@@ -250,7 +253,7 @@ impl Shelf {
         entry_work(EntryWork::Rank);
         let line = self.lines.text(at as usize);
         let name = line.split('\n').next().unwrap_or_default();
-        let far = u8::try_from(answer.far(at)).unwrap_or(u8::MAX - 10);
+        let far = answer.far(at).min(FURTHEST) as u8;
         if !answer.typed.contains(at) {
             return Rank::typo(match (far, answer.in_name(name, true)) {
                 (0, Some(whole)) => u8::from(!whole),

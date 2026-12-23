@@ -20,7 +20,7 @@ use std::{
 pub(crate) const INLINE_LIMIT: usize = 4096;
 
 /// Goes up when a kept row holds other words for the same note, so that Splat makes it again.
-const PROSE: u8 = 5;
+const PROSE: u8 = 6;
 
 pub(crate) fn prose(entry: &Entry) -> String {
     if entry.kind == "world" {
@@ -77,6 +77,10 @@ pub(crate) fn prose(entry: &Entry) -> String {
 }
 
 fn digest(entry: &Entry) -> [u8; 32] {
+    digest_of(PROSE, entry)
+}
+
+fn digest_of(prose: u8, entry: &Entry) -> [u8; 32] {
     let shown = if entry.kind == "world" {
         format!("{:?}", crate::world::aliases(entry))
     } else {
@@ -84,7 +88,7 @@ fn digest(entry: &Entry) -> [u8; 32] {
         format!("{:?}", vitals.collect::<Vec<_>>())
     };
     let (kind, name, body) = (&entry.kind, &entry.name, &*entry.body);
-    Sha256::digest(format!("{PROSE}\0{kind}\0{shown}\0{name}\0{body}")).into()
+    Sha256::digest(format!("{prose}\0{kind}\0{shown}\0{name}\0{body}")).into()
 }
 
 /// A folder, and whether these are its World notes. Lookup searches them in its own index, so its
@@ -437,6 +441,28 @@ mod tests {
         }
         assert_eq!(ids.len(), 1);
         assert!(positions.contains(&(ids[0], 2, letters(&prose(&changed).to_lowercase()))));
+        // A row of the version before numbers had marks at their ends.
+        let save = entry("A DC 15 save.");
+        let text = prose(&save).to_lowercase();
+        let key = digest_of(5, &save);
+        let added = "INSERT INTO docs(digest,letters) VALUES(?,?)";
+        store
+            .db
+            .execute(added, (key.as_slice(), letters(&text)))
+            .unwrap();
+        let id = store.db.last_insert_rowid();
+        fts::insert(&store.db, id, &text, None).unwrap();
+        store
+            .db
+            .execute("DELETE FROM literals WHERE rowid=?", [id])
+            .unwrap();
+        let plain = "INSERT INTO literals(rowid,body) VALUES(?,?)";
+        store.db.execute(plain, (id, &text)).unwrap();
+        drop(store);
+        let (store, positions) = Store::open(Some(&path), &[(3, &save)]).unwrap();
+        let mut ids = Vec::new();
+        fts::holding(&store.db, &[Form::Text("15".into())], |id| ids.push(id)).unwrap();
+        assert_eq!(ids, [positions[0].0]);
     }
 
     #[test]
@@ -481,7 +507,8 @@ mod tests {
             "DC 15… or 5.",
             "Area 1.2",
             "DC 150 for 1,500 gp",
-            "2d6+1 damage, +15 to hit, 15/day",
+            "2d6+1 damage",
+            "+15 to hit, 15/day",
             "From the SRD 5.2.1.",
         ];
         let notes = notes.map(|text| {
@@ -498,14 +525,14 @@ mod tests {
             for (words, expected) in [
                 ("dc 15", &[0, 1][..]),
                 ("dc 1", &[]),
-                ("15", &[0, 1, 4]),
-                ("+15", &[4]),
+                ("15", &[0, 1, 5]),
+                ("+15", &[5]),
                 ("+1", &[4]),
                 ("1", &[4]),
                 ("2", &[4]),
                 ("1.2", &[2]),
                 ("5", &[1]),
-                ("5.2.1", &[5]),
+                ("5.2.1", &[6]),
                 ("5.2", &[]),
                 ("150", &[3]),
                 ("1,500 gp", &[3]),

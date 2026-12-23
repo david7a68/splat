@@ -1558,6 +1558,56 @@ fn presses_while_a_search_runs(shell: &mut Shell) {
     answer(shell);
     assert_eq!(open(shell), third, "the answer leaves it");
     shell.expect_words(&format!("Outside these results: {}", wolves[2]));
+
+    // Enter ends when the DM sees anything else than at the press.
+    ask(shell, "wolf", "fireball");
+    shell.press("enter");
+    shell.click("id:library-new");
+    answer(shell);
+    let form = shell.read_app(|app| app.library.form);
+    assert_eq!(form, crate::library::Form::Entry, "the new form stays");
+    shell.press("escape");
+    ask(shell, "wolf", "fireball");
+    shell.press("enter");
+    shell.click("World");
+    answer(shell);
+    library(shell);
+    assert_eq!(open(shell), best, "Enter ends with the page");
+    ask(shell, "wolf", "fireball");
+    shell.press("enter");
+    let campaigns = shell.read_app(|app| {
+        let home = app.campaigns.active_id();
+        let mut all = app.campaigns.all().iter().map(|campaign| campaign.id);
+        [all.find(|id| Some(*id) != home), home]
+    });
+    for campaign in campaigns {
+        shell.update_and_notify(|root| root.app.campaigns.choose(campaign));
+        loaded(shell);
+        assert_eq!(shell.library_search(), "fireball");
+        answer(shell);
+        assert_eq!(open(shell), best, "Enter ends with the campaign");
+    }
+    // Beside a draft, a row opens in Lookup.
+    search(shell, "ash exposure");
+    shell.press("enter");
+    shell.click_through(&["Edit Markdown", "Markdown editor"]);
+    shell.press("ctrl-end");
+    shell.type_text("Unsaved.");
+    let wolves = ask(shell, "wolf", "fireball");
+    let row = shell.read(|root| root.app.library.found().unwrap().note(2).unwrap());
+    shell.press("enter");
+    shell.click(&format!("id:library-row-{row}"));
+    let beside = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            let (index, id) = (app.lookup.index()?, app.lookup.current_id()?);
+            Some(index.items[index.position(id)?].entry.name.clone())
+        })
+    };
+    assert_eq!(beside(shell).as_ref(), Some(&wolves[2]));
+    answer(shell);
+    assert_eq!(beside(shell).as_ref(), Some(&wolves[2]), "the wolf stays");
+    shell.click("Close Lookup");
+    shell.update_and_notify(|root| root.app.library.discard());
     shell.click("id:library-search");
     shell.press("escape");
 }

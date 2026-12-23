@@ -1609,6 +1609,15 @@ fn the_index_finds_what_a_read_of_every_note_finds() {
     bench.draft("Lantern.md", "It shines on the bridge.");
     bench.library.save();
     assert_eq!(find(&mut bench, "shines bridge"), ["Lantern"]);
+    // A pasted page has more parts than there are ranks.
+    let leaves: Vec<_> = (0..250).map(|n| format!("leaf{n}")).collect();
+    bench.draft(
+        "Lantern.md",
+        &format!("It shines on the bridge. {}", leaves.join(" ")),
+    );
+    bench.library.save();
+    let pasted: Vec<_> = leaves.into_iter().rev().collect();
+    assert_eq!(find(&mut bench, &pasted.join(" ")), ["Lantern"]);
     // The rows of the old words stay while the search runs.
     bench.library.set_search("sleep bridge");
     bench.library.begin(&bench.ctx, &mut bench.campaigns);

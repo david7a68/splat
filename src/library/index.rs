@@ -57,15 +57,15 @@ pub struct PackageCount {
 pub struct LibraryIndex {
     shelf: Shelf,
     bodies: Arc<crate::body_search::Bodies>,
-    // A save while a search runs copies the index, so the large lists share what did not change.
+    // A save while a search runs copies the index, so the long lists share what did not change.
     facets: imbl::Vector<Option<Facets>>,
-    sections: Vec<Section>,
-    origins: Vec<Origin>,
+    sections: imbl::Vector<Section>,
+    origins: imbl::Vector<Origin>,
     keys: imbl::Vector<Vec<(String, u64)>>,
-    order: Vec<u32>,
+    order: Arc<[u32]>,
     /// Where each note stands in `order`. Each list has this order, so a search finds a note in
     /// a list and reads no other row.
-    rows: Vec<u32>,
+    rows: Arc<[u32]>,
     lists: HashMap<Place, Arc<[u32]>>,
     abouts: HashMap<Uuid, usize>,
     packages: HashMap<Uuid, PackageCount>,
@@ -259,8 +259,8 @@ impl LibraryIndex {
                 .iter()
                 .map(|note| super::natural_key(note.name()))
                 .collect(),
-            order: (0..notes.len()).map(number).collect(),
-            rows: Vec::new(),
+            order: Arc::default(),
+            rows: Arc::default(),
             lists: HashMap::new(),
             abouts: HashMap::new(),
             packages: HashMap::new(),
@@ -276,10 +276,9 @@ impl LibraryIndex {
         let note = &loaded.notes[at];
         if at == self.facets.len() {
             self.facets.push_back(None);
-            self.sections.push(Section::All);
-            self.origins.push(Origin::Book);
+            self.sections.push_back(Section::All);
+            self.origins.push_back(Origin::Book);
             self.keys.push_back(Vec::new());
-            self.order.push(number(at));
         }
         let facets = note.entry.as_ref().and_then(Facets::of);
         let lines = &mut self.shelf.lines;
@@ -311,16 +310,18 @@ impl LibraryIndex {
 
     fn list(&mut self, loaded: &Loaded) {
         let keys: Vec<_> = self.keys.iter().collect();
-        self.order
-            .sort_by(|&a, &b| (keys[a as usize], a).cmp(&(keys[b as usize], b)));
-        self.rows.resize(self.order.len(), 0);
-        for (row, &at) in self.order.iter().enumerate() {
-            self.rows[at as usize] = number(row);
+        let mut order = self.order.to_vec();
+        order.extend((order.len()..keys.len()).map(number));
+        order.sort_by(|&a, &b| (keys[a as usize], a).cmp(&(keys[b as usize], b)));
+        let mut rows = vec![0; order.len()];
+        for (row, &at) in order.iter().enumerate() {
+            rows[at as usize] = number(row);
         }
+        (self.order, self.rows) = (order.into(), rows.into());
         let mut lists = HashMap::<Place, Vec<u32>>::new();
         self.abouts.clear();
         self.packages.clear();
-        for &number in &self.order {
+        for &number in self.order.iter() {
             let at = number as usize;
             let note = &loaded.notes[at];
             let own = match &note.owner {

@@ -87,6 +87,25 @@ pub enum Reveal {
     Place(Option<design::list_place::ListPlace>),
 }
 
+/// What the DM sees while Enter waits for the rows of a search.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Seen {
+    query: Query,
+    form: Form,
+    open: Option<(PathBuf, OpenedBy)>,
+    /// The row that goes to Lookup next, beside a draft.
+    peeks: bool,
+    rest: SeenAround,
+}
+
+/// The part of it that the Library does not know.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SeenAround {
+    pub on_page: bool,
+    pub campaign: Option<Uuid>,
+    pub in_lookup: Option<Uuid>,
+}
+
 /// The files that one link can mean.
 #[derive(Clone)]
 pub struct LinkChoices {
@@ -139,12 +158,38 @@ impl Library {
         self.view.searching() && (self.search.busy() || shown != Some(&self.query()))
     }
 
+    fn seen(&self, rest: SeenAround) -> Seen {
+        Seen {
+            query: self.query(),
+            form: self.form,
+            open: self.open_file().map(|file| (file, self.opened_by)),
+            peeks: self.peek.is_some(),
+            rest,
+        }
+    }
+
     /// Enter before the DM chose a row asks for the best match of the words as typed. While their
-    /// rows are not there, it waits for them. Other words end it.
-    pub fn keep_enter(&mut self) -> bool {
+    /// rows are not there, it waits for them.
+    pub fn keep_enter(&mut self, rest: SeenAround) -> bool {
         let waits = self.rows_wait();
-        self.enter = waits.then(|| self.query());
+        self.enter = waits.then(|| self.seen(rest));
         waits
+    }
+
+    /// The Enter that waits opens the best match when the rows come. It ends when the DM sees
+    /// anything else than at the press.
+    pub fn follow_enter(&mut self, rest: SeenAround) {
+        let Some(kept) = &self.enter else { return };
+        let same = *kept == self.seen(rest);
+        if same && self.rows_wait() {
+            return;
+        }
+        self.enter = None;
+        let row = self.leading_row().unwrap_or(0);
+        let best = self.found().and_then(|found| found.note(row));
+        if let Some(at) = best.filter(|_| same) {
+            self.entered = self.press(at);
+        }
     }
 
     /// The rows came, and Enter opened the one it is for.
@@ -194,7 +239,6 @@ impl Library {
         if old.is_some() && !asked && matches!(self.reveal, Some(Reveal::Place(_))) {
             self.reveal = None;
         }
-        self.enter.take_if(|asked| *asked != query);
         let index = loaded.index();
         let keep = old.is_some_and(|(_, found)| found.of(index));
         if !(asked && keep) || self.search.busy() {
@@ -211,12 +255,11 @@ impl Library {
                 self.found = Some((query, Arc::new(found)));
             }
         }
-        if !self.search.busy() && self.enter.take().is_some() {
-            let row = self.leading_row().unwrap_or(0);
-            if let Some(at) = self.found().and_then(|found| found.note(row)) {
-                self.entered = self.press(at);
-                return;
+        if self.enter.is_some() {
+            if let Some(ctx) = self.ctx.as_ref().filter(|_| !self.search.busy()) {
+                ctx.request_repaint();
             }
+            return;
         }
         let linked = self.opened_by == OpenedBy::Link
             && self.open_note().is_some_and(|note| !note.is_manifest());
