@@ -685,7 +685,12 @@ fn quick_actions_amounts_and_values() {
             if leave == "ctrl-k" {
                 shell.press("escape");
             }
-            shell.press("ctrl-z ctrl-z");
+            // Closing Lookup returns to the note, which keeps its own text Undo.
+            shell.press("f6 ctrl-z");
+            shell.expect_contains("Trackers · Crowd Favor changed to 7. Press again to undo.");
+            assert_eq!(value(&mut shell, "favor", None), 7, "{leave}");
+            shell.press("ctrl-z");
+            assert_eq!(value(&mut shell, "favor", None), 1, "{leave}");
             shell.press("ctrl-t");
         }
         assert_eq!(value(&mut shell, "favor", None), 1, "{leave}");
