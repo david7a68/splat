@@ -1862,9 +1862,8 @@ card, A draws an arrow, Delete removes the card and Shift+F10 opens its menu. A 
 and its release saves it. The card menu has **Copy note** (the full Markdown with unsaved edits), **Copy note
 file**, **Copy note link** and **Remove from canvas**. To remove a card removes its arrows and keeps the note.
 Clear the selection and give the keyboard to the board. A second Delete does nothing. Name the card and
-count its arrows in the result. Each removal has its own Undo. Add the removed card back to the
-current file. Restore an arrow when both its cards are back. Keep unrelated edits, including changes
-from outside Splat. If the card is already back, explain why Undo cannot add it.
+count its arrows in the result. Undo restores the whole canvas as it was before the last action.
+If the file changed, keep the new file and explain why Undo cannot restore it.
 Escape on the title and a click on empty space close the editor, keep the draft and clear the selection.
 After a rename, a change of Place or closing Overview, return the keyboard to the visible title or the board.
 

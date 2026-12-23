@@ -518,12 +518,15 @@ fn cards_and_arrows_by_key_and_menu() {
         if keys == "delete" {
             shell.capture("world-canvas__removed__1200x800");
         }
-        shell.click("Card Fallow Reach");
-        shell.press("delete ctrl-z ctrl-z");
+        assert!(
+            shell.has_text(|text| text.contains("Removed “Mara Venn” and 2 arrows.")),
+            "the result names the card and counts the arrows"
+        );
+        shell.press("ctrl-z");
         assert_eq!(
             read(&mut shell, BOARD),
             original,
-            "both cards and labelled arrows return"
+            "Undo restores the whole canvas"
         );
         if keys == "delete" {
             shell.capture("world-canvas__restored__1200x800");

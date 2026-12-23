@@ -97,10 +97,6 @@ impl Tab {
         format!("{:?}", self.opened)
     }
 
-    fn removal_key(&self) -> String {
-        format!("removed/{:?}", self.opened)
-    }
-
     fn selected(&self) -> Option<&str> {
         Some(&self.selection.as_ref()?.id)
     }

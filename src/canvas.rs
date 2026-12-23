@@ -263,13 +263,6 @@ impl Layout {
     }
 }
 
-/// Each position belongs to the file at the time of removal.
-#[derive(Default)]
-struct Missing {
-    nodes: HashMap<String, (usize, Value)>,
-    arrows: HashMap<String, (usize, Value)>,
-}
-
 pub struct Wrote {
     pub act: Arc<FileAct>,
     pub words: String,
@@ -281,7 +274,6 @@ pub struct Board {
     path: PathBuf,
     bytes: Vec<u8>,
     receipt: Receipt,
-    missing: Missing,
     layout: Revised<Layout>,
     pub wrote: Option<Wrote>,
 }
@@ -315,7 +307,6 @@ impl Board {
         Ok(Self {
             name: name.to_owned(),
             receipt: Receipt::watch(&path),
-            missing: Missing::default(),
             path,
             bytes: Vec::new(),
             layout: Revised::default(),
@@ -456,12 +447,6 @@ impl Board {
         verb: (&str, &str),
         object: &str,
     ) -> Result<(), String> {
-        let act = self.install(before, layout)?;
-        self.record(act, verb, object);
-        Ok(())
-    }
-
-    fn install(&mut self, before: Option<Vec<u8>>, layout: Layout) -> Result<FileAct, String> {
         let bytes = layout.document.text()?.into_bytes();
         let after = Some(bytes.clone());
         let act = FileAct::write(vec![Change {
@@ -469,11 +454,10 @@ impl Board {
             before,
             after,
         }])?;
-        self.receipt = Receipt::watch(&self.path);
-        self.wrote = None;
+        self.record(act, verb, object);
         self.layout = Revised::new(layout);
         self.bytes = bytes;
-        Ok(act)
+        Ok(())
     }
 
     fn change(
@@ -533,68 +517,14 @@ impl Board {
 
     pub fn remove_card(&mut self, id: &str) -> Result<usize, String> {
         self.require(id)?;
-        let mut doc = self.layout.document.clone();
-        let at = doc
-            .nodes
-            .iter()
-            .position(|n| n["id"] == id)
-            .expect("a drawn card");
-        let node = doc.nodes.remove(at);
-        let mut arrows = Vec::new();
-        for (at, arrow) in std::mem::take(&mut doc.edges).into_iter().enumerate() {
-            if arrow["fromNode"] == id || arrow["toNode"] == id {
-                arrows.push((arrow["id"].as_str().unwrap().to_owned(), (at, arrow)));
-            } else {
-                doc.edges.push(arrow);
-            }
-        }
-        self.install(Some(self.bytes.clone()), Layout::of(doc)?)?;
-        let count = arrows.len();
-        self.missing.nodes.insert(id.to_owned(), (at, node));
-        self.missing.arrows.extend(arrows);
-        Ok(count)
-    }
-
-    pub fn restore(&mut self, id: &str) -> Result<(), String> {
-        self.refresh()?;
-        let mut doc = self.layout.document.clone();
-        if doc.nodes.iter().any(|n| n["id"] == id) {
-            return Err("This card is already on the canvas.".into());
-        }
-        let (at, node) = self
-            .missing
-            .nodes
-            .get(id)
-            .ok_or("This card is no longer available.")?;
-        doc.nodes.insert((*at).min(doc.nodes.len()), node.clone());
-
-        let ids: HashSet<_> = doc.nodes.iter().map(|n| &n["id"]).collect();
-        let mut ready: Vec<_> = self
-            .missing
-            .arrows
-            .iter()
-            .filter(|(_, (_, edge))| {
-                ids.contains(&edge["fromNode"]) && ids.contains(&edge["toNode"])
-            })
-            .collect();
-        ready.sort_unstable_by_key(|(_, (at, _))| *at);
-        let mut live = std::mem::take(&mut doc.edges).into_iter();
-        let seen: HashSet<_> = live.as_slice().iter().map(|e| e["id"].clone()).collect();
-        for (_, (at, edge)) in &ready {
-            if !seen.contains(&edge["id"]) {
-                doc.edges
-                    .extend(live.by_ref().take(at.saturating_sub(doc.edges.len())));
-                doc.edges.push(edge.clone());
-            }
-        }
-        doc.edges.extend(live);
-        let returned: Vec<_> = ready.into_iter().map(|(id, _)| id.clone()).collect();
-        self.install(Some(self.bytes.clone()), Layout::of(doc)?)?;
-        self.missing.nodes.remove(id);
-        for id in returned {
-            self.missing.arrows.remove(&id);
-        }
-        Ok(())
+        let before = self.layout.document.edges.len();
+        self.change(("Removed", "remove"), "card", |document| {
+            document.nodes.retain(|node| node["id"] != id);
+            document
+                .edges
+                .retain(|edge| edge["fromNode"] != id && edge["toNode"] != id);
+        })?;
+        Ok(before - self.layout.document.edges.len())
     }
 
     pub fn connect(&mut self, from: &str, to: &str, label: &str) -> Result<(), String> {
