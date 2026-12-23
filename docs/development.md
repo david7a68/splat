@@ -141,8 +141,10 @@ patch digest, source trees, executables and exit codes. The label defaults to th
 
 On a verified offload run the scheduler compares the input digests before the command.
 The shell checks the listed files against the checkout's Cargo cache. It discards workspace
-outputs if a file disappeared, a changed input has an old timestamp, or the cache lacks a
-record. Use the checkout's default target directory. Test both checks with
+outputs if a changed input has an old timestamp or the cache lacks a record, and adds a line
+with the time and the reason to `target/.splat-cleans.log`. Cargo finds a deleted file by its
+name, so a build script must name each file it reads, not only the folder. Use the checkout's
+default target directory. Test both checks with
 `devenv shell -- python3 scripts/test_red_run.py`.
 
 ## Build layout
@@ -192,6 +194,8 @@ Development builds leave Splat's code unoptimized. Tests use optimization
 level 2 for the desktop, content, character and content UI crates, and
 level 1 for the other libraries. The asset bundle and command-line tools
 stay unoptimized. External dependencies use level 2 in both profiles.
+Tests set `lto = "off"`. With Cargo's default, an edit of one page optimizes most of
+the desktop crate again.
 
 Both profiles include file and line numbers in backtraces. To see local variables
 in a debugger, pass `--config 'profile.dev.debug=2'` to `cargo run` or
@@ -378,7 +382,7 @@ window to clear the samples. You can leave Splat running.
 
 - **Controls** shows actions, fields, choices, pickers, menus, messages, Undo and a dialog.
   Try Tab, Space and Escape. The action label shows which sample you pressed.
-  Press Ctrl+Z after a press in one of the two panes: it undoes that pane's action.
+  Try the Undo buttons for Ash and Rook. Each button identifies its own action.
 - **List and editor** lets you search, choose a session with the arrows and Enter, edit its
   Markdown and move the splitter.
 

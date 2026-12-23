@@ -1429,8 +1429,12 @@ fn session_delete_and_undo() {
     shell.click("Add a scene");
     shell.press("ctrl-a ctrl-c escape");
     assert_eq!(shell.clipboard_text().as_deref(), Some("Meet the ferryman"));
-    shell.click(undo_mill);
-    assert_eq!(read(&mill.path), mill_bytes);
+    shell.press("ctrl-z");
+    assert_eq!(
+        std::fs::read(&mill.path).ok(),
+        Some(mill_bytes.clone()),
+        "the deleted session returns"
+    );
     // Two files with one id: the question names both, and a stop half-way keeps its Undo.
     let copy = mill.path.with_file_name("Session 2 - Mill (copy).md");
     std::fs::write(&copy, &mill_bytes).unwrap();
@@ -1473,9 +1477,13 @@ fn session_delete_and_undo() {
     });
     delete(&mut shell, mill.id, "Delete session");
     shell.expect_no_target("Resume session", "the DM deleted it");
-    shell.click(undo_mill);
+    shell.press("ctrl-z");
     assert_eq!(shell.selected_session(), Some(mill.id));
     shell.expect_unclipped("Resume session");
+    // A key never deletes a note.
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("Nothing more to redo.");
+    assert!(mill.path.exists() && shell.has_target("Resume session"));
     delete(&mut shell, mill.id, "Delete session");
     shell.open_session(Some(ford.id));
     shell.click_through(&["Play session", "DM screen", "End play", "1 older result"]);
@@ -2931,7 +2939,14 @@ fn a_resume_that_does_nothing_says_why() {
     }
     shell.refresh_sessions();
     shell.click("Resume play");
-    assert!(shell.explicit_play().is_some());
+    let played = shell.explicit_play();
+    assert!(played.is_some());
+    shell.click_through(&["DM screen", "End play"]);
+    shell.press("ctrl-z");
+    assert_eq!(shell.explicit_play(), played, "the key resumes play too");
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("Nothing more to redo.");
+    assert_eq!(shell.explicit_play(), played, "only a press ends play");
 }
 
 /// The offer to resume belongs to its campaign. A fight and a live recording keep their session.

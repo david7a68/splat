@@ -93,7 +93,7 @@ pub(super) fn view(room: &mut Room) -> View {
     if room.arranging {
         return preview(room);
     }
-    let place = (room.width, tile::scope(&room.key));
+    let place = room.width;
     let (root, window) = (&mut *room.root, &mut *room.window);
     if root.app.lookup.on_trackers() {
         return View::body(Body::Fills(lookup::in_tile(

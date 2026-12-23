@@ -176,20 +176,11 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
 }
 
 pub(crate) fn page_keys(
-    root: &SplatRoot,
     area: gpui::Stateful<gpui::Div>,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Stateful<gpui::Div> {
-    let running = root.app.encounters.run().is_some_and(is_running);
     page_scope()
-        .surface_in(
-            area,
-            if running {
-                "RunPage UndoClaimed"
-            } else {
-                "RunPage"
-            },
-        )
+        .surface_in(area, "RunPage")
         .on_key_down(key_listener(cx, KeySource::Page))
 }
 
@@ -454,13 +445,11 @@ pub(crate) fn added(
     root: &SplatRoot,
     id: &'static str,
     from: &'static str,
-    scope: &kit::UndoScope,
     cx: &Context<SplatRoot>,
 ) -> Vec<gpui::AnyElement> {
     let run = root.app.encounters.run();
     kit::acts::guarded(
         id,
-        scope,
         run.into_iter()
             .flat_map(|run| run.added.shown(|owner| owner == from)),
         cx,
@@ -476,6 +465,6 @@ pub(crate) fn added(
     )
 }
 
-fn page_scope() -> kit::UndoScope {
-    kit::UndoScope::new("run-page")
+fn page_scope() -> kit::PaneStop {
+    kit::PaneStop::new("run-page")
 }

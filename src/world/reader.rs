@@ -331,7 +331,6 @@ pub struct Reader {
     facts: Option<((Uuid, u64), Arc<NoteFacts>)>,
     pub asks: Vec<Ask>,
     pub run_owner: Option<RunId>,
-    pub start_blocked: Option<&'static str>,
     pub beside_editor: bool,
     pub sides: Option<Vec<String>>,
     pub in_run: std::collections::BTreeMap<Uuid, (usize, Option<i64>)>,
@@ -445,7 +444,6 @@ impl Reader {
             && (open == Some(note)
                 || elsewhere.any(|(other, on)| other == object && open == Some(*on))
                 || (!part.is_empty() && self.index.as_ref().is_some_and(lost)))
-            && (part != "reload" || self.texts.reloaded(campaign, note))
     }
 
     pub fn clear(&mut self) {
@@ -754,10 +752,7 @@ impl Reader {
                 object(campaign, id, "reload"),
                 "Reloaded from disk. Your previous text is kept until you type in it again.",
                 format!("Undo reload {name}"),
-                move |reader| {
-                    reader.texts.undo_reload(campaign, id);
-                    Ok(())
-                },
+                move |reader| reader.texts.undo_reload(campaign, id),
             ),
             Err(why) => self.acts.refuse(why),
         }
@@ -1734,9 +1729,7 @@ impl Reader {
             return;
         };
         if self.sides.is_none() {
-            if self.start_blocked.is_none() {
-                self.asks.push(Ask::StartFight(fight));
-            }
+            self.asks.push(Ask::StartFight(fight));
         } else if let Some(add) = fight.addition(item.entry.id) {
             self.asks.push(Ask::AddToFight(add));
         } else {

@@ -162,24 +162,13 @@ pub(crate) fn key_sections() -> Vec<kit::key_table::Section> {
     ]
 }
 
-/// One scope for the page: Ctrl+Z takes its newest result, in each view of it.
-fn page_scope() -> kit::UndoScope {
-    kit::UndoScope::new("session")
-}
-
 pub(crate) fn poll(root: &mut SplatRoot) {
     planner::follow_play(root);
 }
 
-fn acts(
-    root: &SplatRoot,
-    id: &'static str,
-    scope: &kit::UndoScope,
-    cx: &Context<SplatRoot>,
-) -> Vec<AnyElement> {
+fn acts(root: &SplatRoot, id: &'static str, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
     kit::acts(
         id,
-        scope,
         root.app.sessions.acts_here(),
         cx,
         |root| &mut root.app.sessions,
@@ -233,6 +222,8 @@ pub(crate) fn with_plan<R>(
         arrivals_open,
         arrivals_source: encounters.run().map(|run| run.source),
         blocked,
+        draft_fight: &|id| encounters.draft_fight(id),
+        fight_blocked: &|id, target| encounters.fight_blocked(id, target),
         run_directory,
         open_encounter: app.timeline.open_id().and_then(|_| {
             let source = encounters.run()?.source;
@@ -340,8 +331,8 @@ pub(crate) fn render(
     let room = div().absolute().top_0().h_full().left(column.start);
     let start = kit::layer::scroll_room_start(kit::note_editor::frame_inset());
     // One place for the results, so that no view of the page leaves one out.
-    let results = acts(root, "session-acts", &page_scope(), cx);
-    let body = kit::Pane::form("session-page", &page_scope())
+    let results = acts(root, "session-acts", cx);
+    let body = kit::Pane::form("session-page")
         .fixed()
         .child(body)
         .messages(results);

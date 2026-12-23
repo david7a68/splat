@@ -65,6 +65,30 @@ fn new_thought(words: &str, edit: &Edit) -> Option<Edit> {
     })
 }
 
+/// Find the same task even if earlier lines moved. Neither a repeated heading nor a
+/// second copy of the task (checked or unchecked) identifies one line.
+fn scene_task_line(
+    headings: &crate::sessions::Headings<'_>,
+    scene: &str,
+    expected: &str,
+    other: &str,
+) -> Option<usize> {
+    use crate::sessions::Kind;
+    let mut sections = headings.sections(scene);
+    let section = sections.next()?;
+    if sections.next().is_some() {
+        return None;
+    }
+    let mut tasks = headings
+        .blocks(section.words)
+        .take_while(|block| block.kind != Kind::Heading)
+        .filter(
+            |block| matches!(block.kind, Kind::Words(line) if line == expected || line == other),
+        );
+    let task = tasks.next()?;
+    (task.kind == Kind::Words(expected) && tasks.next().is_none()).then_some(task.number)
+}
+
 impl Sessions {
     pub(super) fn draft_owner(&self) -> Option<(Uuid, BodyRevision)> {
         Some((self.selected?, self.draft.as_ref()?.body.snapshot().load))
@@ -118,6 +142,45 @@ impl Sessions {
 
     pub fn gv_note_snapshot(&self) -> Option<Snapshot> {
         Some(self.draft.as_ref()?.body.snapshot())
+    }
+
+    pub fn scene_task(&self, session: Uuid) -> Option<&design::acts::Act<Self>> {
+        self.acts.of(format!("scene-task:{session}"))
+    }
+
+    pub fn ticked_scene(&mut self, session: Uuid, at: usize, before: &Snapshot, after: &Snapshot) {
+        let headings = before.headings();
+        let Some(scene) = headings.iter().rfind(|heading| heading.lines.end <= at) else {
+            return;
+        };
+        let scene = scene.words.clone();
+        let number = before.words[..at].matches('\n').count();
+        let (Some(back), Some(expected)) = (
+            before.words.lines().nth(number),
+            after.words.lines().nth(number),
+        ) else {
+            return;
+        };
+        let (mut back, mut expected) = (back.to_owned(), expected.to_owned());
+        let task = plain_links(crate::sessions::bare(&expected));
+        let unique = scene_task_line(&headings, &scene, &back, &expected) == Some(number);
+        self.acts.swap(
+            format!("scene-task:{session}"),
+            format!("Changed task “{task}” in “{scene}”."),
+            format!("Undo task “{task}” in “{scene}”"),
+            move |sessions| {
+                sessions.with_note(session, |draft| {
+                    draft.apply(session, |body| {
+                        let line = scene_task_line(&crate::sessions::headings(body), &scene, &expected, &back);
+                        line.filter(|_| unique)
+                            .and_then(|line| crate::sessions::change_line(body, line, &expected, &back))
+                            .ok_or_else(|| ActFault::Why("The scene or task changed or has a copy. Check the note first.".into()))
+                    })
+                }).map_err(|fault| fault.words().to_owned())?;
+                std::mem::swap(&mut back, &mut expected);
+                Ok(())
+            },
+        );
     }
 
     pub fn gv_played_snapshot(&mut self, played: Uuid) -> Option<Snapshot> {

@@ -117,7 +117,7 @@ fn list(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let back = kit::Button::quiet("templates-back", "Sessions")
         .icon(icons::HISTORY_BACK)
         .on_click(kit::clicked(cx, |root| root.app.sessions.gv_show_notes()));
-    kit::Pane::form("template-list", &super::page_scope())
+    kit::Pane::form("template-list")
         .fixed()
         .header(kit::button::inset_toolbar(back).pb(S))
         .child(div().flex_1().min_h_0().child(list))
@@ -144,10 +144,9 @@ fn editor(
 ) -> AnyElement {
     let new_form = root.app.sessions.gv_new_template_name().map(str::to_owned);
     let focus = std::mem::take(&mut root.pages.sessions.focus_template);
-    let scope = super::page_scope();
     let pane = if let Some(name) = new_form {
         let owns_save = super::form::owns_save(root);
-        kit::Pane::form("template", &scope).child(new_template(name, focus, owns_save, cx))
+        kit::Pane::form("template").child(new_template(name, focus, owns_save, cx))
     } else if let Some(name) = template {
         let listed = root.app.sessions.listed_template(&name).cloned();
         let own = listed
@@ -189,14 +188,9 @@ fn editor(
             "World uses a template named for the type and replaces the default session heading. Use {{title}}, {{date}}, {{date:YYYY-MM-DD}} and {{time}}. Only sessions fill {{number}} and {{campaign}}."
         };
         let header = kit::v_flex().gap(S).pb(S);
-        kit::Pane::editor(
-            "template",
-            &scope,
-            header.child(kit::help(help)).child(line),
-            words,
-        )
+        kit::Pane::editor("template", header.child(kit::help(help)).child(line), words)
     } else {
-        kit::Pane::form("template", &scope)
+        kit::Pane::form("template")
     };
     pane.into_any_element()
 }

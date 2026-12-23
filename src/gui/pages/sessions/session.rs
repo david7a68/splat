@@ -182,9 +182,8 @@ pub(super) fn render(
         .child(draft)
         .note_column();
     let body = body.child(draft);
-    let scope = super::page_scope();
-    let footer = messages(root, &scope, cx);
-    let pane = kit::Pane::editor("session", &scope, top.pb(S), body).messages(footer);
+    let footer = messages(root, cx);
+    let pane = kit::Pane::editor("session", top.pb(S), body).messages(footer);
     (pane.into_any_element(), columns)
 }
 
@@ -217,11 +216,7 @@ fn source_word(editor: &kit::NoteHandle, cx: &gpui::App) -> &'static str {
     }
 }
 
-fn messages(
-    root: &mut SplatRoot,
-    scope: &kit::UndoScope,
-    cx: &mut Context<SplatRoot>,
-) -> Vec<AnyElement> {
+fn messages(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
     let group_open = root.app.encounters.group_open_in_plan();
     let sessions = &mut root.app.sessions;
     let elsewhere = sessions.events_go_elsewhere(group_open).map(|words| {
@@ -243,7 +238,6 @@ fn messages(
     let act = root.app.sessions.event_act.filter(|_| !plan);
     rows.extend(timeline::acts(
         "session-timeline-acts",
-        scope,
         act.and_then(|id| root.app.timeline.act(id)),
         cx,
     ));
@@ -604,5 +598,5 @@ fn gone(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     let editor = has_draft.then(|| super::note::render(root, NoteView::Page, window, cx).0);
     let header = kit::h_flex().min_h(Density::Scan.control()).child(title);
     let body = div().size_full().children(editor);
-    kit::Pane::editor("session-gone", &super::page_scope(), header, body).into_any_element()
+    kit::Pane::editor("session-gone", header, body).into_any_element()
 }
