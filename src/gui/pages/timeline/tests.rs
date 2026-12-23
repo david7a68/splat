@@ -237,6 +237,11 @@ fn events_are_added_edited_moved_and_deleted() {
     shell.update(super::close_details);
     shell.press("home down enter");
     assert_eq!(selected(&mut shell), Some(rest.id.clone()));
+    shell.update(super::focus_list);
+    shell.press("f2");
+    shell.expect_focus("Title");
+    shell.press("enter");
+    shell.update(super::focus_list);
     shell.press("shift-f10 enter");
     let link = shell.read(|root| super::event_reference(root, &rest.id));
     assert_eq!(shell.clipboard_text(), link);

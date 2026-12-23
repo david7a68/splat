@@ -1921,6 +1921,13 @@ fn session_delete_and_undo() {
     let row = format!("id:session-row-{}", mill.id);
     shell.click(&row);
     shell.press("f12");
+    shell.press("shift-f10");
+    for action in ["Rename…", "Copy link", "Edit in Obsidian", "Show file"] {
+        shell.expect_unclipped(Query::menu(action));
+    }
+    shell.capture("session-delete__file-menu__1200x800");
+    shell.press("escape ctrl-c");
+    assert_eq!(shell.clipboard_text(), Some(format!("[[{}]]", mill.link())));
     for _ in 0..2 {
         assert_eq!(shell.selected_session(), Some(mill.id));
         let model = shell.update_app(|app| app.sessions.gv_list());
