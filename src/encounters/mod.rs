@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_yaml_ng::{Mapping, Value};
 use splat::content::{
     self, Entry,
-    creature_filter::{Facets, Filter, Query},
+    creature_filter::{Facets, Filter},
     links,
     list_formats::Column,
     overrides::{self, Overrides, Resolved},
@@ -135,7 +135,8 @@ pub struct Encounters {
     recent: Vec<Uuid>,
     finder: search::Finder,
 
-    plan_read: Revised<Option<Revision>>,
+    /// The read of the plan's fights, or why there is none.
+    plan_read: Revised<(Option<Revision>, Option<String>)>,
     plan_kept: Memo<(Revision, Revision), PlanKept>,
 
     // Fights.

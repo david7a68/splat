@@ -1396,9 +1396,9 @@ fn a_linked_player_plays_from_the_sheet() {
     shell.expect_words("Hurl a mote of fire at a creature or object.");
     shell.expect_words("A cloud of ash rises.");
     // Undo keeps the creature, and never shows a part of a number.
-    let undo = shell.target_starting("Undo: HP");
-    assert!(undo.ends_with("… on Iselle Marrowind"), "{undo}");
-    shell.expect_unclipped(&*undo);
+    let cut =
+        |words: &str| words.starts_with("Undo: HP") && words.ends_with("… on Iselle Marrowind");
+    assert!(shell.text_bounds(cut).is_some());
     shell.capture("run-sync-states__06-two-spells__1200x1600");
     shell.click("id:run-sheet-pages-Actions");
     let attack = shell.read_run(|run| run.chips(run.panel_row())[0].clone());
@@ -1718,6 +1718,11 @@ fn effects_and_counters_act_on_their_own_row() {
     shell.click("id:run-dock-conditions");
     shell.click("Frightened");
     shell.capture("encounter-run__07-condition-added__1200x800");
+    let said = shell.read_run(|run| run.state().log.last().unwrap().clone());
+    assert!(
+        said.starts_with("Add Frightened on ") && !said.contains(':'),
+        "{said}"
+    );
     give(
         &mut shell,
         HERO,

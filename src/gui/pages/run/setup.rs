@@ -453,17 +453,18 @@ fn ties_of(
     };
     let state = run.state();
     let p = &state.participants[index];
+    let who = p.shown_name();
     let move_to = |to: Option<usize>, icon, relation| {
         let id = named(format!("run-tie-{relation}-{}", p.key));
         let Some(to) = to else {
-            let name = format!("Move {} {relation} the tie", p.name);
+            let name = format!("Move {who} {relation} the tie");
             let end = kit::IconButton::new(id, icon, name);
             return end
                 .blocked(Some("No row with this total is there."))
                 .into_any_element();
         };
-        let other = &state.participants[state.order[to]].name;
-        kit::IconButton::new(id, icon, format!("Move {} {relation} {other}", p.name))
+        let other = state.participants[state.order[to]].shown_name();
+        kit::IconButton::new(id, icon, format!("Move {who} {relation} {other}"))
             .on_click(cx.listener(move |root: &mut SplatRoot, event, _, cx| {
                 if let Some(run) = root.app.encounters.run_mut() {
                     run.run_command(Command::Move(position, to));

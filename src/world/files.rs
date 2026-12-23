@@ -3,7 +3,10 @@
 use super::{file_fault::read_note, *};
 use crate::{
     design::Acts,
-    link_rename::{self, Follows, LinkEdits, Linking, Place, PlannedEdits, Renames},
+    link_rename::{
+        self, Asked, Follows, LinkEdits, LinkReport, Linking, Place, PlannedEdits, Renames,
+        Returns, Seen, To,
+    },
     lookup::{Changed, GeneratedCard, NoteFile, RelativeLink},
 };
 use splat::content::{
@@ -158,13 +161,14 @@ impl Target {
     }
 
     pub(super) fn made(made: &MadeNote, index: &ContentIndex) -> Result<Self, String> {
+        Self::created(made.id, &made.relative, index)
+    }
+
+    fn created(id: Uuid, path: &str, index: &ContentIndex) -> Result<Self, String> {
         let at = index
-            .at_file(made.id, &made.relative)
+            .at_file(id, path)
             .filter(|&at| index.items[at].is_private())
-            .ok_or_else(|| {
-                let path = &made.relative;
-                format!("Splat cannot find {path}. Reload from disk and try again.")
-            })?;
+            .ok_or_else(|| format!("Splat cannot find {path}. Reload from disk and try again."))?;
         Ok(Self::of(&index.items[at].entry, index))
     }
 
@@ -244,7 +248,12 @@ impl Target {
                 }
                 let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
                 let uses = uses::of_file(&entry.body, folder, Some(entry));
-                if self.names(&uses) {
+                if self.names(&uses)
+                    || index.items[at]
+                        .session_links
+                        .as_deref()
+                        .is_some_and(|front| self.linked(path, front))
+                {
                     links.insert(path.to_owned());
                 } else if uses.contains(&UseTarget::Anything) || !entry.flags.is_empty() {
                     let why = format!("{path} may use this note. Check that file first.");
@@ -469,6 +478,66 @@ impl Files {
         self.reload.add(Changed::note(campaign.id, path));
     }
 
+    /// The note and its card share one checked write and one canvas Undo.
+    pub fn make_from_card(
+        &mut self,
+        board: &mut crate::canvas::Board,
+        id: &str,
+        name: &str,
+    ) -> Result<(), String> {
+        let (campaign, index) = self.fresh()?;
+        let relative = planned_entry(&campaign, Some(&index), name, &WorldType::NONE)?;
+        let path = writable(&campaign.path, &relative)?;
+        let card = board.card(id).ok_or("The text card is gone.")?;
+        let crate::canvas::Content::Text(words) = &card.content else {
+            return Err("The card no longer holds text.".into());
+        };
+        let title = entry_title(name);
+        let words = splat_content::normalise_line_endings(words);
+        let details = if card.note_name() == Some(title) {
+            words.split_once('\n').map_or("", |(_, rest)| rest)
+        } else {
+            &words
+        };
+        let text = plain_body(title, details);
+        let note = batch::Change {
+            path,
+            before: None,
+            after: Some(text.into_bytes()),
+        };
+        board.convert(id, &relative, note)?;
+        self.wrote(&campaign, &relative);
+        Ok(())
+    }
+
+    /// Recheck references before taking a note off the board and out of World.
+    pub fn swap_canvas(&mut self, act: &mut Arc<batch::FileAct>) -> Result<(), String> {
+        let Some(note) = act
+            .files()
+            .iter()
+            .find(|f| splat::content::is_note_file(&f.path))
+        else {
+            return Arc::make_mut(act).swap();
+        };
+        let (campaign, index) = self.fresh()?;
+        let relative = indexed_path(&campaign.path, &note.path);
+        if writable(&campaign.path, &relative)? != note.path {
+            return Err("Open the campaign of this note first.".into());
+        }
+        let id = note_id(&relative);
+        let removing = note.after.is_some();
+        if removing {
+            let target = Target::created(id, &relative, &index)?;
+            target.unused(&campaign, &index, &self.texts, None, Some(act.clone()))?;
+        }
+        Arc::make_mut(act).swap()?;
+        self.wrote(&campaign, &relative);
+        if removing {
+            self.went.push(Went::Gone(id, None));
+        }
+        Ok(())
+    }
+
     fn object(campaign: &Campaign, note: Uuid) -> String {
         format!("{}/{note}", campaign.id)
     }
@@ -640,11 +709,6 @@ impl Files {
         writable(&campaign.path, &note.path)?;
         let at = note.current(index)?;
         let target = Target::of(&index.items[at].entry, index);
-        let file = sessions_folder(campaign, index).join(timeline::FILE);
-        if retitle.is_some() && target.placed(&file, Some(&note.name)) {
-            let file = timeline::FILE;
-            return Err(format!("{file} links to this note. Remove the link first."));
-        }
         let (before, after, edits) = plan_move(campaign, index, at, to, retitle)?;
         let writes: Vec<_> = edits.paths().collect();
         target.settled(&self.texts, index, campaign.id, &writes)?;
@@ -653,6 +717,7 @@ impl Files {
         let moved = Moved {
             from: note.path.clone(),
             to: to.to_owned(),
+            name: note.name.clone(),
             retitled: retitle.is_some(),
             links: edits.write(),
             before,
@@ -679,21 +744,27 @@ impl Files {
         } else {
             "Undo rename file".to_owned()
         };
-        let kept: Vec<_> = moved.links.report.details().collect();
-        let list = (kept.len() > 1).then(|| kept.join("\n"));
-        let (words, kept) = (moved.words(), object.clone());
+        let list = moved.links.report.list();
+        let (words, now) = (moved.words(), object.clone());
         self.acts.done(object, words, label, move |files| {
             let campaign = files.campaign.clone().ok_or("Open the campaign first.")?;
             let index = files.index.as_ref().ok_or("Open the campaign first.")?;
             let index = index.checked()?;
-            let left = moved.undo(&files.texts, &campaign, &index, [id, from])?;
+            let report = moved.undo(&files.texts, &campaign, &index, [id, from])?;
             files.moved_files(&campaign, &moved);
             files.went.push(Went::Moved { from: id, to: from });
-            if let Some(words) = left {
-                files.acts.say(&kept, words);
+            // The file at the new name is gone, and that must not end the words about the Undo.
+            files.watch.forget(&now);
+            if let Some(words) = report.short() {
+                files.acts.say(Self::object(&campaign, from), words);
+                files.offer_list(report.list());
             }
             Ok(())
         });
+        self.offer_list(list);
+    }
+
+    fn offer_list(&mut self, list: Option<String>) {
         if let Some(list) = list {
             self.acts.offer("Copy file list", move |files| {
                 files.copy = Some(list.clone())
@@ -714,6 +785,8 @@ impl Files {
 struct Moved {
     from: String,
     to: String,
+    /// The name of the note before.
+    name: String,
     before: String,
     after: String,
     retitled: bool,
@@ -738,28 +811,29 @@ impl Moved {
             let boards = design::count(boards, "canvas", "canvases");
             words.push_str(&format!(" Updated {boards}."));
         }
-        if let Some(first) = self.links.report.details().next() {
-            words.push_str(&format!(" {first}"));
-        }
-        if self.links.report.len() > 1 {
-            words.push_str(&format!(" {} more.", self.links.report.len() - 1));
+        if let Some(kept) = self.links.report.short() {
+            words.push_str(&format!(" {kept}"));
         }
         words
     }
 
-    /// Moves the file back, then gives each linking file its words back. The answer names the
-    /// files that keep the new name.
+    /// Moves the file back, then gives each linking file its words back. In a file that changed
+    /// since, only the links go back, as in a rename to the old name. The answer names the files
+    /// that keep the new name.
     fn undo(
         &self,
         texts: &texts::Texts,
         campaign: &Campaign,
         index: &ContentIndex,
         [now, before]: [Uuid; 2],
-    ) -> Result<Option<String>, String> {
+    ) -> Result<LinkReport, String> {
         let at = index
             .at_file(now, &self.to)
             .ok_or_else(|| batch::Refusal::Changed.words(Path::new(&self.to)))?;
         let target = Target::of(&index.items[at].entry, index);
+        let links = NoteLinks::new(index, at, &self.from, &self.name);
+        let (_, mut back) = plan_links(campaign, &links, false)?;
+        back.done(&self.from);
         let writes: Vec<_> = self.links.paths().collect();
         target.settled(texts, index, campaign.id, &writes)?;
         move_retitled(
@@ -769,11 +843,10 @@ impl Moved {
             &self.after,
             &self.before,
         )?;
-        let report = match self.links.undo() {
-            Ok((_, report)) | Err(report) => report,
-        };
+        let stays = format!("It still links to {}.", path_and_stem(&self.to).1);
+        let back = self.links.back(back, &links, &stays);
         texts.moved(campaign, Some(before), &self.from);
-        Ok((report.len() > 0).then(|| report.words()))
+        Ok(back.write().report)
     }
 }
 
@@ -785,20 +858,52 @@ fn plan_move(
     to: &str,
     retitle: Option<bool>,
 ) -> Result<(String, String, PlannedEdits), String> {
+    let item = &index.items[at];
+    let name = match item.is_note() || retitle.is_some() {
+        true => path_and_stem(to).1,
+        false => &item.entry.name,
+    };
+    let links = NoteLinks::new(index, at, to, name);
+    let (before, mut edits) = plan_links(campaign, &links, retitle.is_some())?;
+    let own = edits.take_after(&campaign.path, to);
+    let mut after = own.unwrap_or_else(|| before.clone());
+    if let Some(keep_alias) = retitle {
+        after = retitled(&after, item, name, to)?;
+        if keep_alias {
+            after = fields::keep_alias(&after, &item.entry.name)?;
+        }
+    }
+    Ok((before, after, edits))
+}
+
+/// The words of the note, and the edits of each link to it when it gets its new path and name. A
+/// file that names the note without a link refuses the act, or keeps the name and is in the result.
+fn plan_links(
+    campaign: &Campaign,
+    links: &NoteLinks<'_>,
+    refuse: bool,
+) -> Result<(String, PlannedEdits), String> {
+    let &NoteLinks {
+        now: index,
+        at,
+        from,
+        to,
+        name,
+        ..
+    } = links;
     let entry = &index.items[at].entry;
-    let from = entry.path.as_str();
+    let renamed = entry.name != name;
+    let sessions = sessions_folder(campaign, index);
+    let book = sessions.join(timeline::FILE);
+    let placed = renamed && Target::of(entry, index).placed(&book, Some(&entry.name));
+    if placed && refuse {
+        let file = timeline::FILE;
+        return Err(format!("{file} links to this note. Remove the link first."));
+    }
     let changed =
         |path: &str| format!("{path} changed while the files were checked. Nothing was renamed.");
     let before = index.read_as_seen(from)?.ok_or_else(|| changed(from))?;
     let (old_stem, new_stem) = (path_and_stem(from).1, path_and_stem(to).1);
-    let renamed = index.items[at].is_note() || retitle.is_some();
-    let links = NoteLinks {
-        now: index,
-        then: index.after_move(at, to, if renamed { new_stem } else { &entry.name }),
-        at,
-        from,
-        to,
-    };
     let link = |place: Place<'_>, name: &str| links.link(place, name);
     let markdown = |path: &str, to: &str, angled: bool| links.markdown(path, to, angled);
     let renames = Renames {
@@ -836,12 +941,12 @@ fn plan_move(
                 _ => links.names_in_properties(value),
             })
         });
-        if in_properties && retitle.is_some() {
+        if in_properties && refuse {
             return Err(format!(
                 "{path} uses {old_stem} as a name. Change it to [[{old_stem}]] before renaming the note."
             ));
         }
-        if in_properties && index.items[at].is_note() {
+        if in_properties && renamed {
             edits.keep(path, format!(
                 "Its properties name {old_stem} without a link. Change them to {new_stem} in Obsidian."
             ));
@@ -867,7 +972,6 @@ fn plan_move(
             text,
         });
     }
-    let sessions = sessions_folder(campaign, index);
     outside_notes(campaign, &sessions, &mut linking, &mut edits);
     linking.push(Linking {
         root: campaign.path.clone(),
@@ -876,16 +980,15 @@ fn plan_move(
     });
     edits.plan(linking, renames);
     plan_timeline(campaign, &sessions, renames, &mut edits);
-    canvas::plan(&campaign.path, (from, to, entry.id), renames, &mut edits);
-    let own = edits.take_after(&campaign.path, to);
-    let mut after = own.unwrap_or_else(|| before.clone());
-    if let Some(keep_alias) = retitle {
-        after = retitled(&after, &index.items[at], new_stem, to)?;
-        if keep_alias {
-            after = fields::keep_alias(&after, &entry.name)?;
-        }
+    if placed {
+        let why = format!(
+            "An event has the place {} without a link. Change it to {name}.",
+            entry.name
+        );
+        edits.keep(&indexed_path(&campaign.path, &book), why);
     }
-    Ok((before, after, edits))
+    canvas::plan(&campaign.path, (from, to, entry.id), renames, &mut edits);
+    Ok((before, edits))
 }
 
 fn retitled(text: &str, item: &Item, name: &str, to: &str) -> Result<String, String> {
@@ -910,7 +1013,7 @@ fn retitled(text: &str, item: &Item, name: &str, to: &str) -> Result<String, Str
     Ok(after)
 }
 
-pub(super) fn path_and_stem(path: &str) -> (&str, &str) {
+pub(crate) fn path_and_stem(path: &str) -> (&str, &str) {
     let path = path
         .rsplit_once('.')
         .filter(|(_, ext)| ext.eq_ignore_ascii_case("md"))
@@ -986,10 +1089,10 @@ fn plan_timeline(
         true => &campaign.path,
         false => sessions,
     };
-    let mut stays = Vec::new();
+    let mut asked = Asked::default();
     let edit = file_fault::read_indexed_note(campaign, &path).and_then(|before| {
         let text = splat_content::normalise_line_endings(&before);
-        let find = |words: &str| renames.in_body(&path, words, &mut stays);
+        let find = |words: &str| renames.in_body(&path, words, &mut asked);
         let unread = "Splat could not read it with the new name, so its links stay. Change them in Obsidian.";
         let (after, day_stays) = timeline::formats::map_words(&text, find).ok_or(unread)?;
         if after.is_some() || day_stays {
@@ -999,11 +1102,11 @@ fn plan_timeline(
             return Err(unread.into());
         }
         if day_stays {
-            stays.push("The title of a day keeps the old link. Save the Timeline in Splat, then change the title.".into());
+            asked.stays.push("The title of a day keeps the old link. Save the Timeline in Splat, then change the title.".into());
         }
         Ok(after.map(|after| (before, after)))
     });
-    edits.include(root, path, edit, stays);
+    edits.include(root, path, edit, asked);
 }
 
 /// The links to one note before and after its file moves.
@@ -1013,9 +1116,67 @@ struct NoteLinks<'a> {
     at: usize,
     from: &'a str,
     to: &'a str,
+    /// The name of the note after the move.
+    name: &'a str,
 }
 
-impl NoteLinks<'_> {
+impl Returns for NoteLinks<'_> {
+    fn comes_back(&self, path: &str, link: &Seen) -> bool {
+        match (&link.to, &link.new) {
+            (To::Name(key, name), Some(new)) => {
+                let key = key.as_deref();
+                let value = self.is_value(Place { path, key }, new);
+                self.leads(&self.then, path, name, value.unwrap_or_default())
+            }
+            (To::Markdown(to, _), _) => self.leads_by_path(&self.then, path, to),
+            (To::Card(file), _) => file == self.to,
+            (To::Name(..), None) => false,
+        }
+    }
+
+    fn is_caught(&self, path: &str, link: &Seen) -> bool {
+        let follows = match &link.to {
+            To::Name(key, name) => {
+                let key = key.as_deref();
+                self.link(Place { path, key }, name)
+            }
+            To::Markdown(to, angled) => self.markdown(path, to, *angled),
+            To::Card(file) => return file == self.from,
+        };
+        follows != Ok(None)
+    }
+
+    fn has_new_name(&self, path: &str, to: &To) -> bool {
+        let Some(name) = to.file() else {
+            return false;
+        };
+        let (own_path, own_stem) = path_and_stem(self.from);
+        // A card has the whole path of its file.
+        if !name.contains('/') && !matches!(to, To::Card(_)) {
+            return same_name(&name, own_stem);
+        }
+        let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+        let link = RelativePath {
+            path: name,
+            section: String::new(),
+        };
+        let placed = link.placed(folder);
+        same_name(&link.path, own_path) || placed.is_some_and(|name| same_name(&name, own_path))
+    }
+}
+
+impl<'a> NoteLinks<'a> {
+    fn new(now: &'a ContentIndex, at: usize, to: &'a str, name: &'a str) -> Self {
+        Self {
+            now,
+            then: now.after_move(at, to, name),
+            at,
+            from: &now.items[at].entry.path,
+            to,
+            name,
+        }
+    }
+
     /// The answer of a press on the link. The value of a World field leads to a note of the
     /// campaign before an entry of the Library, so it can lead where the same link in a text asks.
     fn leads(&self, index: &ContentIndex, path: &str, name: &str, value: bool) -> bool {
@@ -1100,15 +1261,17 @@ impl NoteLinks<'_> {
         format!("No link from there leads only to {to}, so “{link}” stays.")
     }
 
+    fn leads_by_path(&self, index: &ContentIndex, path: &str, destination: &str) -> bool {
+        let from = NoteFile::new(Uuid::nil(), path);
+        match index.relative_link(destination, Some(&from)) {
+            Some(RelativeLink::Note(at, _)) => at == self.at,
+            Some(RelativeLink::Name(name, _)) => self.leads(index, path, &name, false),
+            _ => false,
+        }
+    }
+
     fn markdown(&self, path: &str, destination: &str, angled: bool) -> Follows {
-        let leads = |index: &ContentIndex, destination: &str| {
-            let from = NoteFile::new(Uuid::nil(), path);
-            match index.relative_link(destination, Some(&from)) {
-                Some(RelativeLink::Note(at, _)) => at == self.at,
-                Some(RelativeLink::Name(name, _)) => self.leads(index, path, &name, false),
-                _ => false,
-            }
-        };
+        let leads = |index, destination: &str| self.leads_by_path(index, path, destination);
         let old_stem = path_and_stem(self.from).1;
         let (new_path, new_stem) = path_and_stem(self.to);
         let named = RelativePath::of(destination)

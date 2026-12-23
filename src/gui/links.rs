@@ -23,6 +23,9 @@ use std::rc::Rc;
 use std::sync::{Arc, Weak};
 use uuid::Uuid;
 
+pub(crate) mod offers;
+use offers::Offers;
+
 const NO_CAMPAIGN: &str = "Open a campaign first.";
 const LOADING: &str = "The campaign’s notes are still loading.";
 const GONE: &str = "That note is gone from the campaign.";
@@ -329,15 +332,6 @@ pub(crate) fn links_in(
 ) -> kit::NoteLinks {
     let mut links = campaign_links(root, cx);
     links.world_directory = world_directory;
-    links.from = match &host {
-        Host::Session(Some(id)) => root.app.sessions.gv_note_of(*id).and_then(|note| {
-            super::pages::sessions::note::document(&root.app.campaigns, &note.path)
-        }),
-        Host::World(id) => links
-            .index()
-            .and_then(|index| Some(NoteFile::of(&index.items[index.position(*id)?].entry))),
-        _ => None,
-    };
     links.owner = root.app.campaigns.active_id().map(|campaign| {
         let drafts = root.pages.editor_drafts.0.entry(campaign).or_default();
         (host, drafts.clone())
@@ -354,7 +348,6 @@ fn campaign_links(root: &mut SplatRoot, cx: &Context<SplatRoot>) -> CampaignLink
     let generation = index.as_ref().map_or(0, |index| index.generation());
     CampaignLinks {
         owner: None,
-        from: None,
         world_directory: false,
         revision: generation.rotate_left(32) ^ serial,
         index: index.as_ref().map_or_else(Weak::new, Arc::downgrade),
@@ -366,23 +359,12 @@ fn campaign_links(root: &mut SplatRoot, cx: &Context<SplatRoot>) -> CampaignLink
 /// What an editor's link picker reads. It holds the indexes weakly: an editor that no page draws
 /// keeps no old index.
 pub struct CampaignLinks {
-    from: Option<NoteFile>,
     owner: Option<(Host, Drafts)>,
     world_directory: bool,
     index: Weak<ContentIndex>,
     events: Weak<EventNames>,
     revision: u64,
     root: WeakEntity<SplatRoot>,
-}
-
-/// A note or an event that the link picker found.
-pub struct Hit {
-    pub row: PickerRow<NoteKey>,
-    /// How near its name is to the words, or nothing when only its text holds them.
-    pub rank: Option<(u8, bool)>,
-    pub alias: Option<String>,
-    /// The kind of a campaign's note, for two notes with names as near.
-    pub kind: Option<String>,
 }
 
 const SPLAT_ONLY: &str = "Splat only · ";
@@ -402,6 +384,14 @@ fn event_row(events: &EventNames, at: usize) -> Option<PickerRow<NoteKey>> {
     })
 }
 
+fn note_key(index: &ContentIndex, at: usize) -> NoteKey {
+    let entry = &index.items[at].entry;
+    NoteKey::File {
+        id: entry.id,
+        path: entry.path.clone().into(),
+    }
+}
+
 fn note_row(index: &ContentIndex, at: usize) -> Option<PickerRow<NoteKey>> {
     let item = index.items.get(at)?;
     let path = &item.entry.path;
@@ -415,10 +405,7 @@ fn note_row(index: &ContentIndex, at: usize) -> Option<PickerRow<NoteKey>> {
         Detail::Words(format!("{SPLAT_ONLY}{path}").into())
     };
     Some(PickerRow {
-        key: NoteKey::File {
-            id: item.entry.id,
-            path: path.clone().into(),
-        },
+        key: note_key(index, at),
         words: item.entry.name.clone().into(),
         detail: Some(detail),
     })
@@ -811,9 +798,10 @@ impl CampaignLinks {
         }
     }
 
-    pub fn sections(&self, name: &str) -> Option<(NoteKey, Vec<String>)> {
+    /// The headings and blocks of the note that a link in `from` leads to.
+    pub fn sections(&self, name: &str, from: Option<&NoteFile>) -> Option<(NoteKey, Vec<String>)> {
         let index = self.index()?;
-        let Destination::Object { id, path, .. } = index.note_link(name, self.from.as_ref()) else {
+        let Destination::Object { id, path, .. } = index.note_link(name, from) else {
             return None;
         };
         let found = anchors(&index.items[index.at_file(id, &path)?].entry.body);
@@ -897,47 +885,18 @@ impl CampaignLinks {
         self.index.strong_count() == 0
     }
 
-    /// The best rows for `words`, and how many match. Notes and events take turns in one rank.
-    pub fn find(&self, words: &str, best: usize) -> (Vec<Hit>, usize) {
-        let Some(index) = self.index() else {
-            return Default::default();
-        };
-        let note = |at: usize| {
-            let item = &index.items[at];
-            let rank = item.name_match(words);
-            let kind = || match &*item.entry.kind {
-                "world" => crate::world::type_label(&crate::world::world_type(&item.entry)),
-                _ => item.subtitle.clone(),
-            };
-            Some(Hit {
-                row: note_row(&index, at)?,
-                // The campaign's own note comes before a book's entry, except for an exact name.
-                rank: rank.map(|(tier, _)| (tier, tier != 0 && !item.is_private())),
-                alias: item.matched_alias(words).map(str::to_owned),
-                kind: item.is_private().then(kind),
-            })
-        };
-        let events = self.events.upgrade();
-        let event = |at: usize| {
-            let row = event_row(events.as_ref()?, at)?;
-            let rank = splat_content::matching::name_rank(&row.words.to_lowercase(), words);
-            Some(Hit {
-                row,
-                rank: rank.map(|tier| (tier, false)),
-                alias: None,
-                kind: None,
-            })
-        };
-        let (notes, all_notes) = index.search_best(words, best);
-        let found = events.as_ref().map(|events| events.find(words, best));
-        let (found, all_events) = found.unwrap_or_default();
-        let notes = notes.into_iter().filter_map(note).enumerate();
-        let mut hits: Vec<_> = notes
-            .chain(found.into_iter().filter_map(event).enumerate())
-            .collect();
-        hits.sort_by_key(|(at, hit)| (hit.rank.unwrap_or((u8::MAX, false)), *at));
-        let hits = hits.into_iter().take(best).map(|(_, hit)| hit);
-        (hits.collect(), all_notes + all_events)
+    /// The rows for the typed words. `near`: the notes of tonight.
+    pub fn offers(&self, near: &[NoteKey], words: &str) -> Offers {
+        let (index, events) = (self.index(), self.events.upgrade());
+        index.map_or_else(Offers::default, |index| {
+            Offers::new(&index, events.as_deref(), near, words)
+        })
+    }
+
+    /// The notes of tonight, for a link between these words of the file `from`.
+    pub fn near(&self, from: Option<&NoteFile>, around: (&str, &str), cx: &App) -> Vec<NoteKey> {
+        let root = self.root.upgrade();
+        root.map_or_else(Vec::new, |root| offers::near(root.read(cx), from, around))
     }
 
     /// Whether the note has `words` as another name.
@@ -1191,11 +1150,12 @@ impl CampaignLinks {
     }
 }
 
-pub(crate) struct Notes;
+/// The notes to link in a field of this session.
+pub(crate) struct Notes(pub Uuid);
 
 impl kit::PickerSource<SplatRoot> for Notes {
     type Key = NoteKey;
-    type Matches = Vec<usize>;
+    type Matches = Offers;
     type Revision = u64;
 
     fn revision(&self, root: &SplatRoot) -> u64 {
@@ -1203,55 +1163,50 @@ impl kit::PickerSource<SplatRoot> for Notes {
         index.map_or(0, |index| index.generation())
     }
 
-    fn find(&self, root: &SplatRoot, words: &str) -> Vec<usize> {
-        match root.app.lookup.index() {
-            Some(index) if !words.is_empty() => index.search_best(words, kit::note_editor::BEST).0,
-            _ => Vec::new(),
-        }
+    fn find(&self, root: &SplatRoot, words: &str) -> Offers {
+        let Some(index) = root.app.lookup.index() else {
+            return Offers::default();
+        };
+        let file = offers::session_file(root, Some(self.0));
+        let near = offers::near(root, file.as_ref(), ("", ""));
+        Offers::new(&index, None, &near, words)
     }
 
-    fn count(&self, found: &Vec<usize>) -> usize {
-        found.len()
+    fn count(&self, found: &Offers) -> usize {
+        found.rows.len()
     }
 
-    fn ranked(&self, _: &Self::Matches) -> bool {
+    fn ranked(&self, _: &Offers) -> bool {
         true
     }
 
-    fn preselect(
-        &self,
-        root: &SplatRoot,
-        found: &Vec<usize>,
-        words: &str,
-        _: bool,
-    ) -> Option<usize> {
-        let index = root.app.lookup.index()?;
-        let first = found.first().map(|&at| &index.items[at]);
-        if first.is_none_or(|item| item.name_match(words).is_none()) {
-            return Some(found.len());
-        }
-        index.unique_first(found, words).then_some(0)
+    fn suggests(&self, _: &SplatRoot) -> bool {
+        true
+    }
+
+    fn second_part(&self, found: &Offers) -> Option<(usize, &'static str)> {
+        found.second_part
+    }
+
+    fn allow_create(&self, root: &SplatRoot, _: &Offers, _: &str) -> bool {
+        root.app.lookup.index().is_some()
+    }
+
+    fn preselect(&self, _: &SplatRoot, found: &Offers, _: &str) -> Option<usize> {
+        Some(found.enter(true))
     }
 
     fn rows(
         &self,
-        root: &SplatRoot,
-        found: &Vec<usize>,
+        _: &SplatRoot,
+        found: &Offers,
         range: std::ops::Range<usize>,
     ) -> Vec<PickerRow<NoteKey>> {
-        let Some(index) = root.app.lookup.index() else {
-            return Vec::new();
-        };
-        let shown = found.iter().take(range.end).skip(range.start);
-        shown.filter_map(|&at| note_row(&index, at)).collect()
+        found.rows[range].to_vec()
     }
 
-    fn position(&self, root: &SplatRoot, found: &Vec<usize>, key: &NoteKey) -> Option<usize> {
-        let NoteKey::File { id, path } = key else {
-            return None;
-        };
-        let at = root.app.lookup.index()?.at_file(*id, path)?;
-        found.iter().position(|&other| other == at)
+    fn position(&self, _: &SplatRoot, found: &Offers, key: &NoteKey) -> Option<usize> {
+        found.rows.iter().position(|row| row.key == *key)
     }
 }
 
@@ -1408,9 +1363,12 @@ mod tests {
         }
         drop(index);
         let links = shell.update(|root, _, cx| campaign_links(root, cx));
-        let (key, _) = links.sections("Places/Bran").expect("a unique file");
+        let (key, _) = links.sections("Places/Bran", None).expect("a unique file");
         assert_eq!(links.link_text("Room #3|there").name, "Room #3");
-        assert!(links.sections("Bran").is_none(), "two files have the name");
+        assert!(
+            links.sections("Bran", None).is_none(),
+            "two files have the name"
+        );
         assert_eq!(
             links.section_link(&key, "^my-Block", Some("there"), LinkContext::Table),
             Ok("[[Places/Bran#^my-Block\\|there]]".to_owned()),
@@ -1437,20 +1395,34 @@ mod tests {
             day.title = "Storm eve".into();
             let mut storm = Event::new("t-storm".into(), Kind::Event, None);
             storm.title = "Storm over the [ford]|marsh".into();
-            root.app.timeline.events_mut().extend([day, storm]);
+            let rests = ["t-rest-1", "t-rest-2"].map(|id| {
+                let mut rest = Event::new(id.into(), Kind::Event, None);
+                rest.title = "Short rest".into();
+                rest
+            });
+            let events = root.app.timeline.events_mut();
+            events.extend([day, storm].into_iter().chain(rests));
             root.app.timeline.touch();
             root.app.timeline.save();
         });
         let asks = shell.update(|root, _, cx| campaign_links(root, cx));
         outside(&mut shell, move |cx| asks.prepare(cx));
         let links = shell.update(|root, _, cx| campaign_links(root, cx));
-        let row = |id: &str| {
-            let (found, _) = links.find("storm", kit::note_editor::BEST);
-            let mut rows = found.into_iter().map(|hit| hit.row);
+        let row = |words: &str, id: &str| {
+            let mut rows = links.offers(&[], words).rows.into_iter();
             rows.find(|row| row.key == NoteKey::Event { id: id.into() })
                 .unwrap_or_else(|| panic!("{id} is a row"))
         };
-        let (eve, storm) = (row("t-eve"), row("t-storm"));
+        let (eve, storm) = (row("storm", "t-eve"), row("storm", "t-storm"));
+        // Two events with one name on one day are two rows, each with its own link.
+        for id in ["t-rest-1", "t-rest-2"] {
+            let link = links.link(&row("short rest", id).key, None, LinkContext::Prose);
+            let link = link.expect("an event has a link");
+            assert_eq!(crate::timeline::referenced_ids(link.text()), [id]);
+            let place = links.events.upgrade().unwrap().place(id).unwrap() + 1;
+            let detail = format!("Event {place} · Timeline · Day 1").into();
+            assert_eq!(row("short rest", id).detail, Some(Detail::Words(detail)));
+        }
         let day = links.link(&eve.key, None, LinkContext::Prose);
         assert!(splat_only(&eve) && matches!(day, Ok(NoteLink::SplatOnly(_))));
         let index = shell.read(|root| root.app.lookup.index().expect("the index"));

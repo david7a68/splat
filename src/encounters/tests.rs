@@ -216,8 +216,108 @@ fn body(words: &str) -> impl FnOnce(&mut NoteBody) -> Option<()> {
 
 #[test]
 fn a_save_keeps_every_word_that_splat_does_not_own() {
+    let path = "Encounter Groups/Patrol.md";
+    let mut desk = Desk::patrol();
+    let original = desk.text(path);
+    let named = original.replace("Scout]]", "The spy]]");
+    desk.write(path, &named);
+    desk.read();
+    desk.page
+        .list_act(ListAction::OpenGroup(path.into()), &desk.active);
+    desk.page.add_creature(Roster::Group, desk.scout, true);
+    let new = desk.alone().rows[1].key.clone();
+    desk.page.move_row(&new, &RowMove::Up);
+    desk.saves();
+    let line = original
+        .lines()
+        .find(|line| line.contains("[[Scout"))
+        .unwrap();
+    assert_eq!(
+        desk.text(path),
+        original.replace(
+            line,
+            &format!("{line}\n{}", line.replace("Scout]]", "The spy]]"))
+        )
+    );
+
+    // A visible link wins over a stale backup even after a notes-only save.
+    desk.write(path, &original.replace(r"[[Scout\|Scout]]", "[[Guard]]"));
+    desk.read();
+    desk.page
+        .list_act(ListAction::OpenGroup(path.into()), &desk.active);
+    let guard = desk.guard;
+    assert_eq!(
+        desk.alone().rows[0].creature.as_ref().unwrap().id,
+        Some(guard)
+    );
+    desk.alone().notes.loaded("New notes.");
+    desk.saves();
+    assert_eq!(
+        desk.alone().rows[0].creature.as_ref().unwrap().id,
+        Some(guard)
+    );
+
+    // The second save must use the path written by the first save.
     let mut desk = Desk::arena();
-    let by_hand = desk.text(ARENA).replace("splat_schema:", TAGGED) + "\nKept by hand.\n";
+    desk.open(ARENA);
+    let scout = desk.keys()[0].clone();
+    desk.rename("Guard.md", "Keep.md");
+    for count in [2, 3] {
+        if count == 3 {
+            desk.write(
+                "Keep.md",
+                &desk
+                    .text("Keep.md")
+                    .replace("splat_name: Guard", "splat_name: Sentinel"),
+            );
+            creature(desk.dir.path(), "Guard");
+        }
+        desk.read();
+        desk.page.set_count(&scout, &Ok(count));
+        desk.saves();
+        let saved = desk.text(ARENA);
+        let guard = desk.page.rows(Table::Roster)[1].creature.as_ref().unwrap();
+        assert_eq!(guard.link.as_deref(), Some("[[Keep|Guard]]"));
+        assert!(
+            saved.contains(&format!(r"[[Keep\|Guard]] %% splat id={} %%", desk.guard)),
+            "{saved}"
+        );
+    }
+    desk.open(ARENA);
+    assert_eq!(
+        desk.page.rows(Table::Roster)[1]
+            .creature
+            .as_ref()
+            .unwrap()
+            .id,
+        Some(desk.guard)
+    );
+
+    // Replace keeps just the visible name of a missing package creature.
+    let mut desk = Desk::arena();
+    desk.write(
+        ARENA,
+        &desk.text(ARENA).replace(
+            &format!(r"[[Guard\|Guard]] %% splat id={} %%", desk.guard),
+            "[The doorman](splat:book:creatures/warden)",
+        ),
+    );
+    desk.read();
+    desk.open(ARENA);
+    desk.page
+        .replace_creature(&desk.keys()[1], desk.scout, false);
+    assert_eq!(desk.draft().rows[1].overrides["name"], "The doorman");
+
+    let mut desk = Desk::arena();
+    let by_hand = desk
+        .text(ARENA)
+        .replace("splat_schema:", TAGGED)
+        .replace("Guard]]", "The king's spy]]")
+        + "\nKept by hand.\n";
+    let guard = by_hand
+        .lines()
+        .find(|line| line.contains("The king's spy"))
+        .unwrap();
     desk.write(ARENA, &by_hand);
     let linked = desk.text(RIVALS);
     let at = linked.find("splat_encounter:").unwrap();
@@ -243,6 +343,10 @@ fn a_save_keeps_every_word_that_splat_does_not_own() {
     desk.saves();
     let saved = desk.text(ARENA);
     assert!(saved.contains(TAGGED) && saved.contains("Kept by hand."));
+    assert_eq!(
+        saved.lines().find(|line| line.contains("[[Guard")).unwrap(),
+        guard
+    );
     let form = (***desk.draft()).clone();
     desk.open(ARENA);
     assert_eq!((desk.draft().id, desk.draft().name.as_str()), (id, "Pit"));
@@ -1424,6 +1528,48 @@ fn a_waiting_group_keeps_only_its_edits_and_follows_its_file() {
 
 #[test]
 fn drafts_come_back_after_a_restart_with_their_wrong_values() {
+    // Older drafts stored just an ID or key. The labelled row has moved up.
+    fn without_link<T: Serialize + serde::de::DeserializeOwned>(doc: &mut T) {
+        let mut data = serde_json::to_value(&*doc).unwrap();
+        for form in ["now", "saved"] {
+            data[form]["rows"][1]["creature"]
+                .as_object_mut()
+                .unwrap()
+                .remove("link")
+                .unwrap();
+        }
+        *doc = serde_json::from_value(data).unwrap();
+    }
+    let mut desk = Desk::arena();
+    let text = desk.text(ARENA).replace("Guard]]", "The spy]]");
+    let scout = text.lines().find(|line| line.contains("[[Scout")).unwrap();
+    desk.write(ARENA, &text);
+    desk.read();
+    desk.open(ARENA);
+    without_link(&mut desk.draft().doc);
+    desk.page.remove_row(&desk.keys()[0]);
+    let mut drafts = Drafts::new(Some(desk.active.id));
+    desk.restart(&mut drafts);
+    desk.saves();
+    assert_eq!(desk.text(ARENA), text.replace(&format!("{scout}\n"), ""));
+
+    let mut desk = Desk::patrol();
+    let path = "Encounter Groups/Patrol.md";
+    let text = desk.text(path);
+    let scout = text.lines().find(|line| line.contains("[[Scout")).unwrap();
+    let named = "| 1 | [The doorman](splat:dnd2024:creatures/goblin_warrior) |  |  |  |";
+    desk.write(path, &text.replace(scout, &format!("{scout}\n{named}")));
+    desk.read();
+    desk.page
+        .list_act(ListAction::OpenGroup(path.into()), &desk.active);
+    without_link(desk.alone());
+    let key = desk.alone().rows[0].key.clone();
+    desk.page.remove_row(&key);
+    let mut drafts = Drafts::new(Some(desk.active.id));
+    desk.restart(&mut drafts);
+    desk.saves();
+    assert_eq!(desk.text(path), text.replace(scout, named));
+
     let mut desk = Desk::arena();
     let saved = desk.text(ARENA);
     let mut drafts = Drafts::new(Some(desk.active.id));
@@ -2429,4 +2575,15 @@ fn what_belonged_to_a_deleted_encounter_stays_usable_and_never_takes_another() {
     let id = desk.alone().id;
     desk.page.set_owner(id, None);
     assert!(desk.page.save(), "{:?}", desk.page.fault());
+}
+
+#[test]
+fn the_words_of_a_dm_find_what_the_dm_means() {
+    use splat_content_ui::test_support::searches;
+    let mut desk = Desk::arena();
+    searches::check('F', |words| {
+        desk.page.search = words.to_owned();
+        let found = desk.page.results(Roster::Encounter, &Filter::default());
+        found.rows.iter().map(|row| row.name.clone()).collect()
+    });
 }

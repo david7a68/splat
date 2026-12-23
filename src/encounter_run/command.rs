@@ -594,7 +594,12 @@ fn participant(state: &mut State, command: Command, ties: bool) -> Result<Did, S
             let new = condition.name().to_owned();
             let own = condition.is_effect()
                 || (recognized_condition(&new).is_none() && view::exhaustion(&new).is_none());
-            let words = format!(": {}", condition.words());
+            let words = condition.words();
+            let words = if words == new {
+                String::new()
+            } else {
+                format!(": {words}")
+            };
             let Some(at) = p.conditions.iter().position(|c| c.named(&new)) else {
                 p.conditions.push(condition);
                 let kind = if own { "effect " } else { "" };
