@@ -389,6 +389,7 @@ impl Splat {
         self.sessions.places.clone_from(&saved.session_places);
         self.sessions.party_bar = saved.party_bar;
         self.party.sync_off.clone_from(&saved.party_sync_off);
+        self.party.own.clone_from(&saved.party_hp);
         self.party.restore_current(saved.party_member.clone());
         self.sessions.notebooks.clone_from(&saved.notebooks);
         self.screen_kept = saved.dm_screen.clone();
@@ -426,6 +427,7 @@ impl Splat {
             touchpad_speed: self.touchpad_speed,
             party_bar: self.sessions.party_bar,
             party_sync_off: self.party.sync_off.clone(),
+            party_hp: self.party.own.clone(),
             party_member: self.party.current_members().clone(),
             notebooks: self.sessions.notebooks.clone(),
             dm_screen: self.screen_kept.clone(),

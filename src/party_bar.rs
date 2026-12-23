@@ -33,6 +33,8 @@ pub enum HpFrom {
     Fight,
     Tonight(String),
     LongRest,
+    /// The DM set it on the Party page.
+    Page,
     #[default]
     Sheet,
 }
@@ -43,6 +45,7 @@ impl HpFrom {
             Self::Fight => Some("the open fight"),
             Self::Tonight(name) => Some(name),
             Self::LongRest => Some("the long rest"),
+            Self::Page => Some("the Party page"),
             Self::Sheet => None,
         }
     }

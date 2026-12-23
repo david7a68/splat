@@ -343,6 +343,8 @@ impl Member {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Summary {
     pub party: usize,
+    /// The players of the campaign that a fight with some of them does not have.
+    pub missing: usize,
     pub members: Vec<Member>,
     pub facts: Vec<&'static str>,
 }
@@ -358,7 +360,10 @@ impl Summary {
     }
 
     fn line(&self, party: usize, words: fn(&Member) -> String) -> String {
-        let party = (party > 0).then(|| crate::design::count(party, "party", "party"));
+        let party = (party > 0).then(|| match self.missing {
+            0 => crate::design::count(party, "party", "party"),
+            missing => format!("{party} of {} party", party + missing),
+        });
         let members: Vec<_> = self.members.iter().map(words).collect();
         let members = (!members.is_empty()).then(|| members.join(", "));
         let facts = self.facts.iter().map(|fact| (*fact).to_owned());

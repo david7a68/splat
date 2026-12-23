@@ -5,18 +5,21 @@
 use super::sync_editor::{self, Host, LABEL};
 use crate::encounter_run::RowFocus;
 use crate::gui::SplatRoot;
-use crate::gui::kit::{self, Link, MenuButton};
-use crate::gui::theme::{S, XS};
+use crate::gui::kit::{self, Button, Link, MenuButton, Stepper, stepper};
+use crate::gui::theme::{Density, S, XS};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, SharedString, Styled,
     WeakEntity, Window, div, px,
 };
 use splat_party::combat_sync::editor::{Field, SheetValue};
-use splat_party::party::{Hold, SheetOwner, Wait, record_age};
+use splat_party::members::Member;
+use splat_party::party::{CurrentHp, Health, Hold, SheetOwner, Wait, record_age};
+use uuid::Uuid;
 
 const WIDTH: Pixels = px(440.);
 const STATE: &str = "party-sheet-state";
 const FIGHT_HOLDS: &str = "The open fight holds these values.";
+const AMOUNTS: &str = "Type −9 or +5 to change the number by that much.";
 
 #[derive(Clone)]
 pub(super) struct Values {
@@ -72,6 +75,101 @@ impl Values {
     }
 }
 
+/// The HP of a character made by hand. A press changes it.
+pub(super) fn of_hand(
+    root: &SplatRoot,
+    member: &Member,
+    cx: &Context<SplatRoot>,
+) -> Option<AnyElement> {
+    let now = root.app.party.by_hand_hp(&root.pages.party.fight, member);
+    now.max?;
+    let (member, entity) = (member.id, cx.weak_entity());
+    let id = ElementId::Name(format!("party-own-{member}").into());
+    let trigger = kit::Value::new(
+        (id.clone(), "value"),
+        "Change HP",
+        super::sheet::readout(&now),
+    );
+    let layer = MenuButton::value(id, trigger, move |window, cx| {
+        let layer = entity.update(cx, |root, cx| {
+            let party = &root.app.party;
+            let member = party.by_hand.member(member)?;
+            let column = kit::v_flex().w(WIDTH).max_w_full().p(S).gap(XS);
+            if party.in_fight(member.id) {
+                return Some(column.child(fight_line(member.id, false, cx)));
+            }
+            let now = party.by_hand_hp(&root.pages.party.fight, member);
+            Some(column.children(own_rows(member.id, &now, window, cx)))
+        });
+        let layer = layer.ok().flatten().unwrap_or_else(div);
+        layer.into_any_element()
+    });
+    Some(layer.into_any_element())
+}
+
+/// The HP that Splat keeps itself, for the next fight.
+fn own_rows(
+    member: Uuid,
+    now: &CurrentHp,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> Vec<gpui::Div> {
+    const MOST: i64 = 999;
+    let mut first = kit::menu::takes_keyboard(window, cx);
+    let hp = (Health::Hp, now.hp.unwrap_or(0), now.max.unwrap_or(MOST));
+    let rows = [hp, (Health::Temp, now.temp, MOST)].map(|(value, shown, most)| {
+        let id = ElementId::Name(format!("party-own-{member}-{value:?}").into());
+        let set = kit::on_edit(cx, move |root: &mut SplatRoot, to: &i64| {
+            if *to != shown {
+                root.app.party.set_own(member, value, *to);
+            }
+        });
+        let stepper = Stepper::new(id, value.name(), shown, 0..=most)
+            .well(stepper::well_for(window, 3))
+            .beside()
+            .amounts(true)
+            .focus_selected(std::mem::take(&mut first))
+            .on_enter_or_leave(set)
+            .on_escape(|window, cx| {
+                kit::menu::close_open_popup(window, cx);
+            });
+        sync_editor::row(value.name(), LABEL, stepper)
+    });
+    rows.into_iter()
+        .chain([div().child(kit::help(AMOUNTS))])
+        .collect()
+}
+
+/// Splat has a number of its own, and the sheet can have it now.
+fn own_or_sheet(root: &SplatRoot, owner: SheetOwner, cx: &Context<SplatRoot>) -> Option<gpui::Div> {
+    let party = &root.app.party;
+    let record = party.sheet(&owner.character.to_string())?;
+    let member = record.definition.splat_id;
+    if !party.splat_only(member) {
+        return None;
+    }
+    let number = |hp: i64, temp: i64| match temp {
+        0 => format!("{hp} HP"),
+        temp => format!("{hp} HP and {temp} temporary HP"),
+    };
+    let (now, sheet) = (party.sheet_hp(&Default::default(), record), &record.initial);
+    let mine = number(now.hp?, now.temp);
+    let theirs = number(sheet.hp, sheet.temporary_hp);
+    if mine == theirs {
+        return None;
+    }
+    let button = |part: &'static str, label| Button::secondary(part, label).density(Density::Read);
+    let send = button("party-own-send", "Send Splat’s value")
+        .on_click(kit::clicked(cx, move |root| root.app.party.send_own(owner)));
+    let drop = button("party-own-sheet", sync_editor::USE_SHEET)
+        .on_click(kit::clicked(cx, move |root| {
+            root.app.party.drop_own(member)
+        }));
+    let words = format!("Only Splat has {mine}. The sheet has {theirs}.");
+    let block = kit::v_flex().gap(XS).child(kit::help(words));
+    Some(block.child(kit::button::line([send, drop])))
+}
+
 fn layer(
     root: &SplatRoot,
     owner: SheetOwner,
@@ -84,6 +182,14 @@ fn layer(
     let hold = party.hold_of(owner, value);
     let column = kit::v_flex().w(WIDTH).max_w_full().p(S).gap(XS);
     let column = column.children(why(root, owner, value, hold, cx));
+    if let Hold::Splat(_) = hold {
+        let now = party.sheet(&id).map(|record| {
+            let now = party.sheet_hp(&root.pages.party.fight, record);
+            (record.definition.splat_id, now)
+        });
+        let rows = now.map(|(member, now)| own_rows(member, &now, window, cx));
+        return column.children(rows.into_iter().flatten());
+    }
     let sync = party.combat_for(&id).filter(|sync| sync.ready());
     // The fight has its own numbers. The keyboard gets none of the sheet's here.
     let Some(sync) = sync.filter(|_| hold != Hold::Fight) else {
@@ -96,6 +202,8 @@ fn layer(
         _ => key.as_deref() == Some(of),
     };
     let column = column.child(sync_editor::conflicts_of(host, sync, name, ours, cx));
+    let life = *value == SheetValue::Life && hold == Hold::Sheet;
+    let column = column.children(life.then(|| own_or_sheet(root, owner, cx)).flatten());
     let mut steps = party.steps(owner, value);
     steps.retain(|step| party.hold(owner, &step.key) == Hold::Sheet);
     if let SheetValue::Conditions = value {
@@ -112,7 +220,29 @@ fn layer(
             host, sync, step, columns, first, window, cx,
         ));
     }
-    column.children(rows)
+    column
+        .children(rows)
+        .children(life.then(|| kit::help(AMOUNTS)))
+}
+
+/// The one step to the values that the fight holds.
+fn fight_line(member: Uuid, conditions: bool, cx: &Context<SplatRoot>) -> gpui::Div {
+    let open = Link::new("party-value-fight", "Open in the fight").small();
+    let open = open.on_click(cx.listener(move |root, _, window, cx| {
+        kit::menu::close_open_popup(window, cx);
+        let Some(run) = root.app.encounters.run_mut() else {
+            return;
+        };
+        let row = run.rows().iter().position(|p| p.definition.id == member);
+        match row {
+            Some(row) if conditions => run.conditions_for(row),
+            Some(row) => run.inspect_record(row, RowFocus::CorrectTotal),
+            None => {}
+        }
+        root.show_page(crate::Page::Run, cx);
+    }));
+    let line = kit::wrapping_row().gap_x(XS);
+    line.child(kit::help(FIGHT_HOLDS)).child(open)
 }
 
 /// Who holds the value now, with the one step to it.
@@ -123,7 +253,10 @@ fn why(
     hold: Hold,
     cx: &Context<SplatRoot>,
 ) -> Option<gpui::Div> {
-    const CHANGE: &str = "to change these values.";
+    let change = match hold {
+        Hold::Splat(_) => "to change the sheet. Until then, only Splat has these numbers.",
+        _ => "to change these values.",
+    };
     let party = &root.app.party;
     let id = owner.character.to_string();
     let line = kit::wrapping_row().gap_x(XS);
@@ -131,41 +264,28 @@ fn why(
         Hold::Sheet => return None,
         Hold::Fight => {
             let member = party.sheet(&id)?.definition.splat_id;
-            let conditions = *value == SheetValue::Conditions;
-            let open = Link::new("party-value-fight", "Open in the fight").small();
-            let open = open.on_click(cx.listener(move |root, _, window, cx| {
-                kit::menu::close_open_popup(window, cx);
-                let Some(run) = root.app.encounters.run_mut() else {
-                    return;
-                };
-                let row = run.rows().iter().position(|p| p.definition.id == member);
-                match row {
-                    Some(row) if conditions => run.conditions_for(row),
-                    Some(row) => run.inspect_record(row, RowFocus::CorrectTotal),
-                    None => {}
-                }
-                root.show_page(crate::Page::Run, cx);
-            }));
-            line.child(kit::help(FIGHT_HOLDS)).child(open)
+            fight_line(member, *value == SheetValue::Conditions, cx)
         }
-        Hold::Nobody(Wait::Offline) => {
+        Hold::Splat(Wait::Offline) | Hold::Nobody(Wait::Offline) => {
             let age = party.sheet(&id).map(record_age)?;
             line.child(kit::help(format!("Read {age}.")))
                 .child(super::connect("party-value-connect", cx).small())
-                .child(kit::help(CHANGE))
+                .child(kit::help(change))
         }
-        Hold::Nobody(Wait::SyncOff) => {
+        Hold::Splat(Wait::SyncOff) | Hold::Nobody(Wait::SyncOff) => {
             let on = Link::new("party-value-sync", "Turn on Combat sync").small();
             let on = on.on_click(kit::clicked(cx, |root| {
                 root.app.party.request_combat_sync(true);
             }));
-            line.child(on).child(kit::help(CHANGE))
+            line.child(on).child(kit::help(change))
         }
-        Hold::Nobody(Wait::Reading) => {
+        Hold::Splat(Wait::Reading) | Hold::Nobody(Wait::Reading) => {
             let error = party.combat_for(&id).and_then(|sync| sync.error.clone());
             line.child(kit::help(error.unwrap_or_else(|| "Reading sheet…".into())))
         }
-        Hold::Nobody(Wait::Fixed(words)) => line.child(kit::help(words)),
+        Hold::Splat(Wait::Fixed(words)) | Hold::Nobody(Wait::Fixed(words)) => {
+            line.child(kit::help(words))
+        }
     };
     Some(line)
 }

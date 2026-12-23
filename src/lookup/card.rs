@@ -148,6 +148,26 @@ impl ContentIndex {
         }
     }
 
+    /// The rule of an action, such as `Dash [Action]`.
+    pub fn action_rule(&self, name: &str) -> Option<usize> {
+        let name = format!("{} [action]", name.to_lowercase());
+        let mut found = self.titled(&name).peekable();
+        let first = found.peek().copied();
+        found
+            .find(|&at| self.items[at].entry.kind == "rule")
+            .or(first)
+    }
+
+    /// The words of a short rule, for a page that shows them in place.
+    pub fn rule_text(&self, at: usize) -> String {
+        let entry = &self.items[at].entry;
+        let body = crate::body_search::visible_body(entry);
+        let sections = presentation::entry_sections(Some(entry), &body, &entry.name);
+        let text = sections.iter().find(|part| part.title == "Source text");
+        let text = text.or(sections.first()).map(|part| part.body);
+        presentation::overview_markdown(text.unwrap_or_default())
+    }
+
     pub fn destination_of(&self, id: Uuid) -> Option<Destination> {
         Some(self.object_at(self.position(id)?, None))
     }

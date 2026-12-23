@@ -55,6 +55,9 @@ pub struct UiState {
     pub party_bar: Option<bool>,
     pub party_sync_off: BTreeSet<Uuid>,
     pub party_member: BTreeMap<Uuid, String>,
+    /// The HP that the DM set on the Party page.
+    #[serde(deserialize_with = "or_default")]
+    pub party_hp: splat_party::party::OwnValues,
     #[serde(deserialize_with = "entries")]
     pub notebooks: BTreeMap<Uuid, Notebook>,
     pub dm_screen: crate::screen::Kept,

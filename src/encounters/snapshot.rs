@@ -447,6 +447,10 @@ impl Snapshot {
             let total = grouped.entry(key).or_insert(0u64);
             *total = total.saturating_add(count);
         }
+        if !characters.is_empty() {
+            let away = |creature: &&Arc<Creature>| !characters.contains(&creature.id);
+            summary.missing = self.party().filter(away).count();
+        }
         let mut roster = Vec::with_capacity(grouped.len());
         for ((member, base, party), count) in grouped {
             if !party {

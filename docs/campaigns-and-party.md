@@ -116,11 +116,17 @@ first. In the Session party bar, select a name to open that character. If the ba
    item or a companion. Type a number and press Enter. Press Escape to leave the value as it
    was. **Undo** takes the change back. During a fight, change the HP and conditions in the
    fight. When you cannot change a value, the same press says why.
+   To take damage between fights, type **−9**; to heal, type **+5**. Without a connection, and
+   for a character that you made by hand, Splat keeps the HP for the next fight. When you
+   connect again, choose **Send Splat’s value** or **Use D&D Beyond’s value**.
    The words at the end of the tab row say if the sheet has your changes. Select them to see
    which changes need review, and to send a rest.
    In Lookup and on the DM screen, a party member has the same numbers as on **Party**. The line
    under them says whether the HP is from the open fight or from the sheet, and when Splat last
    read the sheet. **Open in Party** goes to the character.
+   To write about a character, such as a secret or what the player wants, select **Add notes**
+   beside its name. Splat makes the World note “*name* notes” and opens it in Lookup. The same
+   place then opens it again as **Notes**.
 3. Select **Refresh party** for the latest sheets. If you are signed out, the same place
    offers **Connect D&D Beyond**.
 

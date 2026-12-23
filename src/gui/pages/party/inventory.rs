@@ -13,6 +13,8 @@ use splat_party::party_sync::Reader;
 pub(super) const WARNING: &str =
     "This changes the party inventory on D&D Beyond. You cannot undo it in Splat.";
 
+const LIMITS: &str = "Manage coins, moves to a character and custom items on";
+
 /// The key context of the pane.
 pub(super) const PANE: &str = "PartyInventory";
 
@@ -218,6 +220,15 @@ pub(super) fn pane(
         .max_w(LIST_MEASURE)
         .gap(S)
         .child(header(root, &keys, title, blocked, cx));
+    let site = root.app.party.reader.remote_campaign();
+    let site = site.map(|id| format!("https://www.dndbeyond.com/campaigns/{id}"));
+    pane = pane.children(site.filter(|_| !adding).map(|url| {
+        let link = kit::Link::new("inventory-ddb", "D&D Beyond ↗").small();
+        kit::wrapping_row()
+            .gap_x(XS)
+            .child(kit::help(LIMITS))
+            .child(link.on_click(move |_, _, cx| cx.open_url(&url)))
+    }));
     let inv = &root.app.party.reader.inventory;
     if let Some(status) = blocked.filter(|_| inv.error.is_none()) {
         pane = pane.child(kit::secondary_text(status));

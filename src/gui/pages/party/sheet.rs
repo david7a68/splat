@@ -21,9 +21,9 @@ use splat_content::combat::Pool;
 use splat_party::combat_sync::editor::{SheetValue, Step};
 use splat_party::combat_sync::fraction;
 use splat_party::party::{
-    BACKGROUND_PAGE, LiveValues, SHEET_PAGES, SheetBody, SheetEntry, SpellFilter, array,
-    casts_from_slots, definition_words, has_spells, overview_death_saves, plain_words, sheet_chips,
-    sheet_entries, signed, skill_order, spell_dc, text, val,
+    BACKGROUND_PAGE, CurrentHp, LiveValues, SHEET_PAGES, SheetBody, SheetEntry, SpellFilter, array,
+    casts_from_slots, definition_words, has_spells, hit_dice, overview_death_saves, plain_words,
+    sheet_chips, sheet_entries, signed, skill_order, spell_dc, text, val,
 };
 use splat_party::party_bar::known;
 use std::{collections::HashMap, sync::Arc};
@@ -273,7 +273,7 @@ pub(super) fn view(
             };
             stats.panel()
         };
-        let summary = identity(record, &selected, separate);
+        let summary = identity(root, record, &selected, separate, cx);
         if !separate {
             let name = record.definition.splat_name.clone();
             column = column
@@ -382,12 +382,20 @@ fn numbers(record: &EntitySnapshot) -> Numbers {
 type Hp = (Option<i64>, Option<i64>, i64);
 
 /// The HP, which opens in its place where the DM can change it.
-fn life((hp, max, temp): Hp, values: Option<&Values>) -> AnyElement {
+pub(super) fn readout(now: &CurrentHp) -> gpui::Div {
+    numbers_of((now.hp, now.max, now.temp))
+}
+
+fn numbers_of((hp, max, temp): Hp) -> gpui::Div {
     let extra = Some(temp).filter(|temp| *temp > 0);
-    let shown = kit::h_flex()
+    kit::h_flex()
         .gap(S)
         .child(kit::hp::readout(hp, max))
-        .children(extra.map(|temp| kit::hp::temp(temp, true)));
+        .children(extra.map(|temp| kit::hp::temp(temp, true)))
+}
+
+fn life(hp: Hp, values: Option<&Values>) -> AnyElement {
+    let shown = numbers_of(hp);
     match values {
         Some(values) => values.on(SheetValue::Life, "Change HP", shown),
         None => shown.into_any_element(),
@@ -405,7 +413,13 @@ pub(super) fn comparisons(hp: Hp, numbers: Numbers, values: Option<&Values>) -> 
     kit::target(row, "Sheet comparisons")
 }
 
-fn identity(record: &EntitySnapshot, selected: &str, named: bool) -> gpui::Div {
+fn identity(
+    root: &SplatRoot,
+    record: &EntitySnapshot,
+    selected: &str,
+    named: bool,
+    cx: &Context<SplatRoot>,
+) -> gpui::Div {
     use kit::WithTooltip as _;
     let c = colors();
     let url = format!("https://www.dndbeyond.com/characters/{selected}");
@@ -428,6 +442,7 @@ fn identity(record: &EntitySnapshot, selected: &str, named: bool) -> gpui::Div {
         .pr(S)
         .children(name)
         .child(div().flex_1().min_w_0().child(summary))
+        .child(super::notes(root, &record.definition.splat_name, cx))
         .child(site)
 }
 

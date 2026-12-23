@@ -524,8 +524,8 @@ fn linked_sheet_layout() {
             shell.click("Change HP");
             shell.expect_words("Read 3 h ago.");
             shell.expect_unclipped("id:party-value-connect");
-            shell.expect_words("to change these values.");
-            shell.expect_no_target("Decrease Current HP", "nothing to change offline");
+            shell.expect_unclipped("Decrease Current HP");
+            shell.expect_unclipped("Increase Temporary HP");
             shell.capture_step("party-value-offline__layout");
             shell.press("escape");
             (view.size, cards, whole)
@@ -1918,7 +1918,7 @@ fn party_sync_editor_edits() {
         shell.wait(std::time::Duration::from_millis(100));
         assert!(shell.read_app(|app| app.party.combat().is_some_and(|sync| !sync.enabled)));
         shell.click("Change HP");
-        shell.expect_no_target("Decrease Current HP", "a check does not enable edits");
+        shell.expect_contains("Until then, only Splat has these numbers.");
         shell.expect_words("Turn on Combat sync");
         shell.press("escape");
     }
@@ -2170,6 +2170,156 @@ fn the_fight_holds_the_values_until_it_ends() {
     shell.click("Undo discard Iselle Marrowind");
     shell.settle();
     assert_eq!(next(&mut shell), (Some(22), Some(22)));
+}
+
+/// A rule of a common action opens under its name and the page stands still. The DM's own words
+/// about a character are a World note, which the first press makes.
+#[test]
+fn a_rule_and_the_dms_note_about_a_character() {
+    let mut shell = signed_in("party-notes", gpui::size(px(1200.), px(800.)));
+    shell.expect_index();
+    let name = shell.read_app(|app| {
+        let party = &app.party;
+        party
+            .reader
+            .member_name(party.selected_sheet().unwrap())
+            .to_owned()
+    });
+    let ribbon = shell.expect_unclipped("Party members");
+    shell.click("Dash");
+    shell.expect_contains("you gain extra movement for the current turn");
+    assert!(!shell.has_text(|text| text.contains("Original layout")));
+    assert_eq!(
+        shell.expect_unclipped("Party members"),
+        ribbon,
+        "the page stands still"
+    );
+    shell.expect_unclipped("Dash");
+    shell.capture("party-notes__01-dash__1200x800");
+    shell.click("Dash");
+    assert!(!shell.has_text(|text| text.contains("you gain extra movement")));
+
+    shell.click(&format!("Add notes about {name}"));
+    shell.expect_contains(&format!("{name} notes"));
+    let note = |shell: &mut Shell| match shell.read_app(|app| app.lookup.member_note(&name)) {
+        Some(crate::lookup::card::Destination::Object { path, .. }) => path,
+        other => panic!("the note about {name}: {other:?}"),
+    };
+    let made = note(&mut shell);
+    let text = std::fs::read_to_string(shell.campaign().path.join(&made)).unwrap();
+    assert!(text.contains(&format!("About [[{name}]].")), "{text}");
+    shell.capture("party-notes__02-note__1200x800");
+    shell.press("ctrl-k escape");
+    shell.expect_index();
+    shell.click(&format!("Notes about {name}"));
+    shell.expect_contains(&format!("{name} notes"));
+    assert_eq!(
+        note(&mut shell),
+        made,
+        "the second press opens the same note"
+    );
+}
+
+/// Between two fights Splat keeps the HP of a character whose sheet cannot change now, and of one
+/// made by hand. It stays through a restart, the next fight starts with it, and the sheet can have
+/// it later.
+#[test]
+fn splat_keeps_the_hp_that_no_sheet_can_have() {
+    let name = "party-own-hp";
+    let mut shell = signed_in(name, gpui::size(px(1200.), px(800.)));
+    let connect = |shell: &mut Shell, account| {
+        shell.update_app(|app| app.settings.simulate(account));
+        shell.settle();
+    };
+    connect(&mut shell, crate::settings::Account::NotConnected);
+    let (id, linked, sheet, max) = shell.read_app(|app| {
+        let party = &app.party;
+        let id = party.selected_sheet().unwrap().to_owned();
+        let record = party.sheet(&id).unwrap();
+        let name = party.reader.member_name(&id).to_owned();
+        (id, name, record.initial.hp, record.stat("max_hp").unwrap())
+    });
+    shell.click("Change HP");
+    shell.expect_contains("Until then, only Splat has these numbers.");
+    shell.type_text("-9");
+    shell.capture("party-own-hp__01-offline__1200x800");
+    shell.press("enter escape");
+    let mine = sheet - 9;
+    assert!(shows_hp(&mut shell, &mine.to_string()));
+    shell.expect_words(&format!("Set Current HP of {linked} to {mine}."));
+    assert!(
+        !shell.read_app(|app| app.party.unconfirmed()),
+        "nothing waits for the sheet"
+    );
+    shell.press("ctrl-z");
+    assert!(shows_hp(&mut shell, &sheet.to_string()));
+    shell.press("ctrl-shift-z");
+    assert!(shows_hp(&mut shell, &mine.to_string()));
+
+    shell.new_member("Nim Tansy", "15", "41");
+    shell.press("ctrl-s");
+    shell.click("Change HP");
+    shell.type_text("-9");
+    shell.press("enter");
+    shell.capture("party-own-hp__02-by-hand__1200x800");
+    shell.press("escape");
+    assert!(shows_hp(&mut shell, "32"));
+    shell.target_starting("Nim Tansy · ");
+    let hp = |shell: &mut Shell| {
+        let party = shell.read_app(|app| app.party.glances(&Default::default()));
+        let of = |name: &str| party.iter().find(|glance| glance.name == name).unwrap().hp;
+        (of(&linked), of("Nim Tansy"))
+    };
+    assert_eq!(hp(&mut shell), (Some(mine), Some(32)));
+
+    shell = shell.reopen(name);
+    shell.wait_until("the linked members on restart", |root| {
+        !root.app.party.reader.loading() && !root.app.party.reader.sheets.is_empty()
+    });
+    assert_eq!(
+        hp(&mut shell),
+        (Some(mine), Some(32)),
+        "a restart keeps them"
+    );
+    let carried = shell.read_app(|app| {
+        let carry = app
+            .encounters
+            .carry
+            .clone()
+            .expect("the next fight has them");
+        carry
+            .values
+            .values()
+            .map(|value| value.0)
+            .collect::<Vec<_>>()
+    });
+    assert!(
+        carried.contains(&mine) && carried.contains(&32),
+        "{carried:?}"
+    );
+
+    // The sheet can change again: the DM chooses which number both have.
+    connect(&mut shell, crate::settings::Account::Connected);
+    shell.click("Party");
+    shell.click(&format!("id:party-member-{id}"));
+    shell.wait_until("the editor of the sheet", sheet_ready);
+    shell.update_app(|app| {
+        let sheet = serde_json::json!({
+            "id": id.parse::<u64>().unwrap(), "canEdit": true,
+            "removedHitPoints": max - sheet, "temporaryHitPoints": 0
+        });
+        app.party.simulate_sheet_read(max, &sheet);
+    });
+    shell.click("Change HP");
+    shell.expect_words(&format!(
+        "Only Splat has {mine} HP. The sheet has {sheet} HP."
+    ));
+    shell.capture("party-own-hp__03-connected__1200x800");
+    shell.click("Send Splat’s value");
+    assert_eq!(values(&mut shell, "hp", "removedHitPoints"), max - mine);
+    shell.expect_no_target("Send Splat’s value", "both have the number");
+    shell.press("escape");
+    assert!(shows_hp(&mut shell, &mine.to_string()));
 }
 
 /// One HP less on the open sheet.
@@ -2989,6 +3139,68 @@ fn crowded_fight(shell: &mut Shell) {
     });
     shell.click("Session");
     shell.expect_bounds("party-bar-items", "the party bar shows");
+}
+
+/// A character that joins the party after the DM prepared a fight: the list counts them, and the
+/// setup names them with the one step that brings them in.
+#[test]
+fn a_new_character_and_the_prepared_fights() {
+    const NIM: &str = "Nim Tansy is not in this fight.";
+    let mut shell = party("party-new-in-fight");
+    shell.new_member("Nim Tansy", "15", "41");
+    shell.press("ctrl-s");
+    shell.click("Encounters");
+    shell.expect_contains("5 of 6 party");
+    shell.capture("party-new-in-fight__01-list__1200x800");
+    shell.click("Start fight for Shrine of Cinders");
+    shell.expect_words(NIM);
+    for (width, height) in [(960., 640.), (1200., 800.)] {
+        shell.resize(width, height);
+        shell.expect_unclipped("Add Nim Tansy to this fight");
+        shell.capture_step("party-new-in-fight__02-setup");
+    }
+    shell.click("Add Nim Tansy to this fight");
+    assert!(!shell.shows_text(NIM));
+    let rows = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            let rows = app.encounters.run().unwrap().rows().iter();
+            rows.filter(|p| p.name == "Nim Tansy").count()
+        })
+    };
+    assert_eq!(rows(&mut shell), 1);
+}
+
+/// One view answers a question about the whole party. A press on a member goes back to the sheet.
+#[test]
+fn compare_the_party() {
+    let mut shell = party("party-compare");
+    shell.new_member("Nim Tansy", "15", "41");
+    shell.replace_in("Passive perception", "31");
+    shell.press("ctrl-s");
+    let words = shell.read(|root| {
+        splat_party_page::compare(&root.app.party, &crate::gui::pages::party::glances(root))
+    });
+    let nim = words
+        .lines()
+        .find(|line| line.starts_with("| Nim Tansy"))
+        .unwrap();
+    let start = "| Nim Tansy | **31** | — | — |";
+    assert!(
+        nim.starts_with(start),
+        "the best Perception is bold: {words}"
+    );
+    assert_eq!(words.matches("**31**").count(), 1);
+    shell.click("Compare");
+    for (width, height) in [(960., 640.), (1200., 800.), (1920., 1080.)] {
+        shell.resize(width, height);
+        for words in ["Passive scores and saves", "Investigation", "Languages"] {
+            shell.expect_words(words);
+        }
+        shell.capture_step("party-compare__01-tables");
+    }
+    shell.click_starting("Iselle Marrowind · ");
+    shell.expect_unclipped("Stat block");
+    shell.expect_no_target("Party comparison", "the sheet took its place");
 }
 
 /// The party's rest from the header says where it goes and what stops it. Its Undo gives each

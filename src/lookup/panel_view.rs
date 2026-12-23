@@ -1340,7 +1340,11 @@ impl Lookup {
     }
 }
 
-/// New notes from the search's words, and the generated NPC.
+fn member_note_title(member: &str) -> String {
+    format!("{member} notes")
+}
+
+/// New notes from the search's words, about a party member, and the generated NPC.
 impl Lookup {
     pub fn new_name(&self) -> Option<String> {
         self.campaign.as_ref()?;
@@ -1353,6 +1357,26 @@ impl Lookup {
         if let Some(name) = self.new_name() {
             let place = self.here.place.clone();
             self.create((&name, kind, ""), place.as_ref(), false, files);
+        }
+    }
+
+    /// The DM's own words about a party member: the World note with this title.
+    pub fn member_note(&self, member: &str) -> Option<card::Destination> {
+        let index = self.index.as_ref()?;
+        let title = member_note_title(member).to_lowercase();
+        let mut notes = index.titled(&title);
+        let at = notes.find(|&at| index.items[at].in_world())?;
+        Some(index.object_at(at, None))
+    }
+
+    /// Opens that note. The first time it makes the note, which names the member.
+    pub fn open_member_note(&mut self, member: &str, files: &mut world::files::Files) {
+        if let Some(note) = self.member_note(member) {
+            self.open_destination(&note);
+        } else if self.index.is_some() {
+            self.show();
+            let (title, about) = (member_note_title(member), format!("About [[{member}]].\n"));
+            self.create((&title, &WorldType::NONE, &about), None, false, files);
         }
     }
 
