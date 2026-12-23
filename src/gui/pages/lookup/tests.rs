@@ -143,7 +143,7 @@ fn a_search_by_keys_and_the_way_back() {
         shell.capture(&format!("run-lookup__00c-other-kinds__{size}"));
         shell.press("escape");
     }
-    assert!(fit[2] >= fit[0], "a wide window shows more kinds: {fit:?}");
+    assert!(fit[2] > fit[0], "a wide window shows more kinds: {fit:?}");
     shell.resize(1200., 800.);
     shell.click(SEARCH_NAME);
     // The wheel reads the entry. It does not fold the results over it.

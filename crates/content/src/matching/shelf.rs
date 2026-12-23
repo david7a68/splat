@@ -329,6 +329,7 @@ impl Answer {
         }
         // All that the DM typed comes before the words without the small ones: `the raven`.
         let tiers = (0..).step_by(4).zip(&self.phrases);
+        let tiers = tiers.filter(|(_, phrase)| has_words(name, phrase));
         let tier = tiers.filter_map(|(from, phrase)| {
             let tier = name_rank(name, phrase)?;
             Some(from + if flat { tier.min(2) } else { tier })
