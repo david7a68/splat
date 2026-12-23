@@ -318,10 +318,12 @@ fn set_in_play(text: &str, ids: &[Uuid]) -> Result<String, String> {
         if !formats::comments(&list_lines.join("\n")).is_empty() {
             return Err(comments.into());
         }
-    } else if list.is_some() && !formats::comments(&front[1..].join("\n")).is_empty() {
+    }
+    let changed = formats::patch_model(text, &[(KEY, value)])?;
+    if !formats::keeps_comments(text, &changed) {
         return Err(comments.into());
     }
-    formats::patch_model(text, &[(KEY, value)])
+    Ok(changed)
 }
 
 impl Rules {
@@ -884,6 +886,7 @@ mod tests {
         for list in [
             format!("\"splat_in_play\":\n- id: {a} # Keep until winter"),
             "splat_in_play: []# Keep until winter".into(),
+            format!("splat_in_play: [\n\t{{id: {a}}} # Keep until winter\n  ]"),
         ] {
             let commented = plain.replacen("\n---\n", &format!("\n{list}\n---\n"), 1);
             let refused = set_in_play(&commented, &[c]).unwrap_err();

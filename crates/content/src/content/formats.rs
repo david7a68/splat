@@ -256,6 +256,14 @@ pub fn comments(yaml: &str) -> Vec<&str> {
     found
 }
 
+/// True when an edit of a note keeps each comment of its front matter. A rewritten list holds its values only.
+pub fn keeps_comments(before: &str, after: &str) -> bool {
+    let [before, after] = [before, after].map(crate::normalise_line_endings);
+    let front = |text| crate::split_note(text).map_or("", |(front, _)| front);
+    let yaml = |text| front(text).trim_end().trim_end_matches("---");
+    comments(yaml(&before)) == comments(yaml(&after))
+}
+
 fn unread_value(text: &str, key_line: usize) -> (String, usize) {
     let lines: Vec<&str> = text.lines().collect();
     let shown = |raw: &str| {
