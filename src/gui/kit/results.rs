@@ -38,7 +38,7 @@ pub(crate) fn begin(window: &Window, cx: &mut Context<SplatRoot>) {
 }
 
 /// Done closes the result of the layout change, leaving its step with the screen.
-pub(crate) fn end(order: ResultOrder, window: &Window, cx: &mut App) {
+pub(crate) fn end(order: ResultOrder, window: &mut Window, cx: &mut App) {
     let results = &mut layer::of(window, cx).results;
     if results.available == Some(order) {
         hide(window, cx);
