@@ -2373,13 +2373,17 @@ fn world_escape_closes_a_picker() {
     shell.world_entry("Locations/North/Gate House.md", "location", "");
     shell.world_entry("Locations/South/Gate House.md", "location", "");
     shell.world_entry("Locations/Salt Pan.md", "location", "");
-    shell.world_entry("Regions/Salt Pan.md", "region", "");
     let path = shell.campaign().path.join("NPCs/Rook.md");
     shell.open_note(rook);
     shell.show_note(rook);
     // Two notes with one name wait for a choice, also in two parts of the list and for a part of it.
+    // The second one can come from a sync while the first one is marked.
     let original = read_note(&path);
-    shell.click("Change Place");
+    shell.type_in("Change Place", "salt");
+    shell.world_entry("Regions/Salt Pan.md", "region", "");
+    shell.reload_index(Some(rook));
+    shell.press("enter");
+    assert_eq!(read_note(&path), original, "the mark went with the sync");
     for words in ["salt", "pan", "salt pan"] {
         shell.press("ctrl-a");
         shell.type_text(words);

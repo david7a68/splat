@@ -897,6 +897,13 @@ fn a_note_made_for_a_link_goes_only_while_nothing_else_uses_it() {
         desk.put(HOB, &moved);
         make(&mut desk);
         assert_eq!((desk.exists(ford), desk.read(HOB)), (false, moved.clone()));
+        // A sync put a file at the path of the new note.
+        desk.put(HOB, &before);
+        desk.put(ford, "From a sync.\n");
+        make(&mut desk);
+        let now = (desk.read(ford), desk.read(HOB));
+        assert_eq!(now, ("From a sync.\n".into(), before));
+        fs::remove_file(desk.dir.path().join(ford)).unwrap();
     }
     // The link finds the new note as it stands, so the Undo takes back only that note. Words that
     // the DM wrote after it stay.
