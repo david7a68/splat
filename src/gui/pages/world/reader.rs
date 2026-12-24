@@ -4,7 +4,7 @@ mod connections;
 mod note;
 mod relationships;
 mod sections;
-mod values;
+pub(super) mod values;
 pub(in crate::gui::pages) mod visits;
 
 use super::panes::conflict_message;

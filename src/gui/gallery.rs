@@ -470,7 +470,7 @@ fn controls<V: Host>(
             // use menu::floating_bar instead, as on a canvas.
             kit::MenuButton::new(
                 "g-menu",
-                kit::Button::quiet("g-menu-button", "Packages").icon(icons::DOWN),
+                kit::Button::quiet("g-menu-button", "Packages").icon_after(icons::DOWN),
             )
             .item(
                 kit::MenuItem::new("Rename")

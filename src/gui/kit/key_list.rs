@@ -651,8 +651,6 @@ pub struct Keys<V> {
     tree: Option<Rc<Tree<V>>>,
     keeps_enter: Option<Keeps<V>>,
     comparison: Option<fn(&mut V) -> Option<FocusHandle>>,
-    /// The active row as the list draws it. A row reads it for the room of its menu.
-    drawn_active: super::list::ActiveRow,
 }
 
 impl<V> Clone for Keys<V> {
@@ -674,7 +672,6 @@ impl<V> Clone for Keys<V> {
             tree: self.tree.clone(),
             keeps_enter: self.keeps_enter.clone(),
             comparison: self.comparison,
-            drawn_active: Rc::clone(&self.drawn_active),
         }
     }
 }
@@ -684,9 +681,8 @@ fn menu_id(list: &ElementId, id: &str) -> ElementId {
 }
 
 impl<V: 'static> Keys<V> {
-    pub fn listed(&self, at: usize) -> super::list::Listed {
-        let active = Some((Rc::clone(&self.drawn_active), at));
-        super::list::Listed::in_list(self.tree.is_some(), self.menus.is_some(), active)
+    pub fn listed(&self) -> super::list::Listed {
+        super::list::Listed::in_list(self.tree.is_some(), self.menus.is_some())
     }
 
     /// `act` answers whether the page took the pressed row. False: it refused, and the keyboard
@@ -710,7 +706,6 @@ impl<V: 'static> Keys<V> {
             tree: None,
             keeps_enter: None,
             comparison: None,
-            drawn_active: Rc::default(),
         }
     }
 
@@ -1247,7 +1242,6 @@ impl<V: 'static> Keys<V> {
             .filter(|_| !matches!(keys.follow, Follow::Each(..)));
         let copied = list.copied_row().map(str::to_owned);
         let active = list.active(self.count);
-        self.drawn_active.set(active);
         let index = self.rows.as_ref().map(|rows| (rows.index)(view));
         move |at, row, stop, window, cx| {
             visit(1);
@@ -1292,12 +1286,18 @@ impl<V: 'static> Keys<V> {
                     menu(window, cx);
                     cx.stop_propagation();
                 });
-                let slot = match selected || expanded {
+                let slot = match ring || expanded {
                     true => div().child(trigger.listed()),
                     false => trigger.on_row_hover(),
                 };
-                // It covers the end of a long name.
-                let ground = if selected { c.selected } else { c.hover };
+                // It covers the end of a long name with the fill of the row: also of the row that
+                // Enter opens from the search field.
+                let live = ring && !focus.is_focused(window);
+                let ground = if live || object == keys.start {
+                    c.selected
+                } else {
+                    c.hover
+                };
                 let slot = slot.flex().items_center().h_full().rounded(RADIUS_CONTROL);
                 end = end.child(slot.bg(ground));
             }

@@ -251,7 +251,10 @@ fn page_list(index: &ContentIndex, positions: &[usize]) -> Vec<PageFacts> {
 fn only_places(line: &str, names: &[String], said: &[&str]) -> bool {
     let line = line.trim_end_matches('.').to_lowercase();
     let mut before = names.iter().filter_map(|name| line.strip_suffix(&**name));
-    before.any(|words| said.contains(&words.trim()))
+    before.any(|words| {
+        let words = words.trim();
+        said.contains(&words.strip_suffix(" the").unwrap_or(words))
+    })
 }
 
 pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
@@ -326,9 +329,9 @@ pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
     names.extend(super::aliases(&item.entry).iter().map(|a| a.to_lowercase()));
     let mut proved: std::collections::HashMap<usize, Vec<&str>> = Default::default();
     let proofs = [
-        (&*here, &["part of", "in"][..]),
+        (&*here, &["part of", "in", "located in"][..]),
         (residents, &["lives in"]),
-        (members, &["member of", "part of"]),
+        (members, &["member of", "a member of", "part of"]),
     ];
     for (notes, words) in proofs {
         for &at in notes {

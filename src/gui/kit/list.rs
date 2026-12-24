@@ -14,32 +14,22 @@ use gpui::{
 };
 
 /// What a row takes from its list.
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 pub struct Listed {
     /// The level in a tree, and whether the branch is open.
     tree: Option<(usize, Option<bool>)>,
     menu: bool,
-    /// The list's active row, and the place of this one. The list knows it when it draws.
-    active: Option<(ActiveRow, usize)>,
 }
 
-pub(super) type ActiveRow = std::rc::Rc<std::cell::Cell<Option<usize>>>;
-
 impl Listed {
-    pub(super) fn in_list(tree: bool, menu: bool, active: Option<(ActiveRow, usize)>) -> Self {
+    pub(super) fn in_list(tree: bool, menu: bool) -> Self {
         let tree = tree.then_some((1, None));
-        Self { tree, menu, active }
-    }
-
-    /// The button of the row's menu shows without the pointer.
-    fn active(&self) -> bool {
-        let active = self.active.as_ref();
-        active.is_some_and(|(active, at)| active.get() == Some(*at))
+        Self { tree, menu }
     }
 
     /// A row of a list that does not use `Keys`.
     pub fn by_hand() -> Self {
-        Self::in_list(false, false, None)
+        Self::in_list(false, false)
     }
 }
 
@@ -105,7 +95,7 @@ impl Row {
         owner: gpui::WeakEntity<V>,
     ) -> Self {
         let keys = keys.clone();
-        self.listed(keys.listed(at)).on_click(move |_, window, cx| {
+        self.listed(keys.listed()).on_click(move |_, window, cx| {
             let _ = owner.update(cx, |view, cx| keys.act(view, at, window, cx));
         })
     }
@@ -145,11 +135,11 @@ impl RenderOnce for Row {
             colors().hover
         };
         let id = self.press.id.clone();
-        // The list draws the button of the row's menu over the end of the row. Words that `…` can
-        // cut use that room until the row is open or active. The button covers them on hover.
-        let listed = self.listed.as_ref().filter(|listed| listed.menu);
-        let rests = self.only_words && !self.selected && !self.unsaved;
-        let menu = listed.is_some_and(|listed| !rests || listed.active());
+        // The list draws the button of the row's menu over the end of the row, for the pointer and
+        // the keyboard. Words that `…` can cut use that room too, so they keep their width when the
+        // row opens. The unsaved mark stands before the button.
+        let menu = self.listed.is_some_and(|listed| listed.menu);
+        let menu = menu && (!self.only_words || self.unsaved);
         let mut row = super::h_flex()
             .id(id.clone())
             .w_full()
@@ -251,10 +241,8 @@ impl TreeRow {
 
     pub fn show(self, width: Pixels, depth: usize, row: impl FnOnce(Pixels) -> Row) -> AnyElement {
         let room = Row::title_detail_width(width) - MIN_TARGET;
-        let step = [M, S]
-            .into_iter()
-            .find(|&step| self.fitted_inset(Self::LEVELS, step) <= room)
-            .unwrap_or(XS);
+        let fits = self.fitted_inset(Self::LEVELS, S) <= room;
+        let step = if fits { S } else { XS };
         let inset = self.fitted_inset(depth, step);
         self.inside(row(width - inset), depth, inset)
             .into_any_element()

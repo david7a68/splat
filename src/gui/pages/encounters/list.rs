@@ -1176,7 +1176,7 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
         content.push(menu(root, format!("menu:{path}"), row, &[], cx).into_any_element());
     }
     kit::Row::new(("encounters-item", at), format!("Select {}", row.name))
-        .listed(keys.listed(at))
+        .listed(keys.listed())
         .height(Density::Scan.row().max(MIN_TARGET) + M)
         .grows()
         .selected(chosen)

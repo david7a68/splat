@@ -202,14 +202,7 @@ pub(super) fn render(
                 Some(Row::Found(lines)) => {
                     let before = rows[..at].last().and_then(|row| row.lines().last());
                     let after = rows.get(at + 1).and_then(|row| row.lines().first());
-                    found_lines(
-                        root,
-                        &index,
-                        lines,
-                        (questions, preview),
-                        (before, after),
-                        cx,
-                    )
+                    found_lines(root, &index, lines, questions, (before, after), cx)
                 }
                 Some(Row::Request(wanted)) => {
                     let all = &root.pages.world.all_links;
@@ -222,19 +215,23 @@ pub(super) fn render(
                 }
                 Some(Row::Notes(words, on)) => {
                     let words = words.clone();
-                    let text = theme::colors().text;
-                    let words = words.map(|words| kit::text(theme::Type::Small, text, words));
+                    let words = words.map(|words| kit::body_text(format!("“{words}”")));
                     let links = on.iter().enumerate().map(|(n, &page)| {
                         note_link(format!("world-check-page-{at}-{n}"), &index, page, cx)
                     });
                     let links: Vec<_> = links.collect();
-                    let row = kit::wrapping_row().gap_x(theme::S);
-                    row.children(words).children(links)
+                    let links = kit::wrapping_row().gap_x(theme::S).children(links);
+                    kit::v_flex().children(words).child(links)
                 }
                 None => div(),
             };
             let goes_on = matches!(rows.get(at + 1), Some(Row::Repairs(..)));
-            let row = row.max_w(width).when(!goes_on, |row| row.pb(theme::XS));
+            let below = match rows.get(at) {
+                Some(Row::Found(_)) => theme::XL,
+                Some(Row::Notes(Some(_), _)) => theme::S,
+                _ => theme::XS,
+            };
+            let row = row.max_w(width).when(!goes_on, |row| row.pb(below));
             div().w_full().pl(theme::S).child(row).into_any_element()
         }),
     );
@@ -338,18 +335,29 @@ fn note_link(
         }))
 }
 
-/// The found lines of a note, and its name. `preview` puts its summary beside them.
+/// The name of a note with its summary, and the found lines of the note under it.
 fn found_lines(
     root: &mut SplatRoot,
     index: &ContentIndex,
     lines: &[Found],
-    (questions, preview): (bool, bool),
+    questions: bool,
     (before, after): (Option<&Found>, Option<&Found>),
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
     let page = lines[0].page;
     let id = index.items[page].entry.id;
-    let mut source = kit::v_flex().gap(theme::XS).min_w_0().flex_1();
+    let summary = index.items[page].summary();
+    let summary = (!summary.is_empty() && summary != lines[0].words).then(|| {
+        let words: String = summary.chars().take(200).collect();
+        kit::secondary_text(words).truncate().flex_1().min_w_0()
+    });
+    let name = note_link(format!("world-check-in-{page}"), index, page, cx);
+    let head = kit::flex_row()
+        .items_baseline()
+        .gap(theme::S)
+        .child(name.strong())
+        .children(summary);
+    let mut source = kit::v_flex().gap(theme::XS).max_w(theme::READER_MEASURE);
     let slot = |line: &Found| (line.page << 32) | line.source.number;
     for (at, line) in lines.iter().enumerate() {
         let excerpt = line.source;
@@ -383,22 +391,7 @@ fn found_lines(
             link.into_any_element()
         });
     }
-    let from = kit::h_flex()
-        .when(questions, |line| line.pl(theme::XXL))
-        .child(kit::secondary_text("In "))
-        .child(note_link(format!("world-check-in-{page}"), index, page, cx).small())
-        .pb(theme::S);
-    let summary = index.items[page].summary();
-    let beside = preview && !summary.is_empty() && summary != lines[0].words;
-    let beside = beside.then(|| {
-        let words: String = summary.chars().take(200).collect();
-        div().flex_1().min_w_0().child(kit::secondary_text(words))
-    });
-    kit::flex_row()
-        .items_start()
-        .gap(theme::L)
-        .child(source.child(from))
-        .children(beside)
+    kit::v_flex().gap(theme::XS).child(head).child(source)
 }
 
 /// A link that has no note: its name, one line that uses it, and what the DM can do.
@@ -610,30 +603,36 @@ pub(super) fn question_row(
         "world-question-{}-{at}",
         index.items[line.page].entry.id
     ));
-    let tick_box = tick.clone().map(|tick| {
-        let action = if resolved { "Reopen" } else { "Resolve" };
-        kit::Checkbox::new(("world-tick", at), "", resolved)
-            .name(format!("{action}: {}", line.words))
-            .on_click(cx.listener(move |root, _, window, cx| {
-                if root.app.world_page.decide(tick.clone()) {
-                    after_question(next, window, cx);
-                }
-                cx.notify();
-            }))
-    });
+    let action = if resolved { "Reopen" } else { "Resolve" };
+    let tick_box = kit::Checkbox::new(("world-tick", at), "", resolved)
+        .name(format!("{action}: {}", line.words));
+    // The box stays beside an answer that is open, and waits for it.
+    let waits = answer
+        .is_some()
+        .then_some("Save or discard the answer first.");
+    let tick_box = match tick.clone() {
+        Some(tick) => Some(tick_box.on_click(cx.listener(move |root, _, window, cx| {
+            if root.app.world_page.decide(tick.clone()) {
+                after_question(next, window, cx);
+            }
+            cx.notify();
+        }))),
+        None => waits.map(|waits| tick_box.blocked(Some(waits))),
+    };
     let start = tick
         .filter(|_| !resolved)
-        .map(|tick| answer_button(tick, at, &line.words, cx));
+        .map(|tick| answer_button(tick, at, &line.words, cx).in_line());
     let row = row
         .items_start()
         .child(div().w(theme::XXL).flex_none().children(tick_box))
-        .child(div().min_w_0().child(words))
+        .child(div().flex_1().min_w_0().child(words))
         .children(start);
     match answer {
-        Some(draft) => kit::v_flex()
-            .child(row)
-            .child(answer_editor(draft, (Some(question), next), focus, cx))
-            .into_any_element(),
+        Some(draft) => {
+            let editor = answer_editor(draft, (Some(question), next), focus, cx);
+            let editor = div().pl(theme::XXL).child(editor);
+            kit::v_flex().child(row).child(editor).into_any_element()
+        }
         None => row.into_any_element(),
     }
 }

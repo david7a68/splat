@@ -910,6 +910,21 @@ impl Reader {
         Ok(())
     }
 
+    /// Puts a note in a place, in its own file. The pane keeps the note that it shows.
+    pub fn put_in(&mut self, note: Uuid, place: Uuid) -> Result<(), String> {
+        let index = self.index.clone().ok_or(NOT_SHOWN)?;
+        let at = |id| index.position(id).ok_or(NOT_SHOWN);
+        let (at, to) = (at(note)?, at(place)?);
+        if !can_go_in(&index, at, to) {
+            return Err(NOT_SHOWN.into());
+        }
+        let link = picked_link(&index, to, false);
+        let object = self.link(&index.items[at], "in", Some(link), None, None)?;
+        let elsewhere = object.zip(self.showing().filter(|&shown| shown != note));
+        self.elsewhere.extend(elsewhere);
+        Ok(())
+    }
+
     pub fn press_table(&mut self, act: TableAct) {
         let Some((campaign, index, at)) = self.shown() else {
             return;
@@ -966,6 +981,12 @@ impl Reader {
         let campaign = self.campaign.clone().ok_or(NOT_SHOWN)?;
         let index = self.index.clone().ok_or(NOT_SHOWN)?;
         let (entry, list) = (&item.entry, is_link_list(key));
+        let place = to.as_ref().filter(|_| key == "in");
+        let place = place.and_then(|to| index.world_value_target(to));
+        let ends = index.position(entry.id).zip(place);
+        if ends.is_some_and(|(note, place)| holds(&index, note, place)) {
+            return Err(PLACE_LOOP.into());
+        }
         let label = field_label(key, item);
         let name = |value: &Value| {
             let values = value
@@ -982,6 +1003,10 @@ impl Reader {
         let texts = self.texts.clone();
         let (mut word, mut made) = (String::new(), None);
         let written = texts.write(&campaign, &entry.path, entry.id, |now| {
+            // A link joins the list as it is now. One value takes the place of what the DM saw.
+            if !list || plan.is_some() {
+                as_shown(entry, now, key)?;
+            }
             let value = if list {
                 let target = |value: &Value| index.world_value_target(value);
                 let same = |a: &Value, b: &Value| {
@@ -1002,9 +1027,6 @@ impl Reader {
             let stored = edit::stored_value(&index, value.clone());
             let (before, after) = set_value(&index, now, key, &value, stored, stamp.as_deref())?;
             if let Some(plan) = plan {
-                if held(&Entry::parse(&entry.path, now)?, key) != held(entry, key) {
-                    return Err(crate::library::NOTE_CHANGED.into());
-                }
                 made = Some(plan.make(&texts, &campaign)?);
             }
             word = change_words(
@@ -1058,6 +1080,29 @@ impl Reader {
         self.picker = None;
         Ok(())
     }
+}
+
+/// Refuses when the file has another value now than the page showed.
+fn as_shown(entry: &Entry, now: &str, key: &str) -> Result<(), String> {
+    match held(&Entry::parse(&entry.path, now)?, key) == held(entry, key) {
+        true => Ok(()),
+        false => Err(batch::Refusal::Changed.words(Path::new(&entry.path))),
+    }
+}
+
+/// Whether a place is the note, or is in it.
+fn holds(index: &ContentIndex, note: usize, place: usize) -> bool {
+    place == note || index.places_above(place).contains(&note)
+}
+
+/// Whether a note can go to a place: not to itself, to a place in it, or to where it is.
+pub fn can_go_in(index: &ContentIndex, note: usize, place: usize) -> bool {
+    let entry = &index.items[note].entry;
+    edit::editable(&index.items[note], index)
+        && details::unread(entry, "in").is_none()
+        && index.place_of(entry.id) != Some(place)
+        && super::SuggestedPlace::eligible(index, place)
+        && !holds(index, note, place)
 }
 
 /// The link fields: the value picker and a note made for a link.
@@ -1238,9 +1283,7 @@ impl Reader {
             return self.change(key, Some(link.into()), None, Some(plan));
         }
         let now = self.texts.whole(&campaign, &entry.path, entry.id)?;
-        if held(&Entry::parse(&entry.path, &now)?, key) != held(entry, key) {
-            return Err(crate::library::NOTE_CHANGED.into());
-        }
+        as_shown(entry, &now, key)?;
         let made = plan.make(&self.texts, &campaign)?;
         let change = Change {
             campaign: campaign.id,
