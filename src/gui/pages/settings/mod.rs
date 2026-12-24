@@ -22,6 +22,8 @@ pub struct State {
     reload: Option<Reload>,
 
     made: Option<ready::Made>,
+    /// What the button of the campaign form said when the mouse went down on it.
+    pressed: Option<crate::campaigns::AddAction>,
     pub(crate) import_open: Option<bool>,
     pub(crate) scroll: gpui::ScrollHandle,
     pub(crate) reveal: Option<Reveal>,

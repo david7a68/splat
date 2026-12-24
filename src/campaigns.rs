@@ -266,6 +266,7 @@ impl Campaigns {
         }
         self.fields = self.held.remove(&self.owner).unwrap_or_default();
         self.folder = Folder::Unchecked;
+        self.asked = None;
         self.form_error = None;
     }
 
@@ -305,6 +306,7 @@ impl Campaigns {
     pub fn leave_form(&mut self) {
         if self.owner == FormOwner::Local {
             self.form_open = false;
+            self.asked = None;
         } else {
             self.show_form(FormOwner::Local);
         }
@@ -1576,7 +1578,12 @@ mod tests {
         let folder = temp.path().join("campaign");
         std::fs::create_dir(&folder).unwrap();
         let mut campaigns = Campaigns::at(temp.path().join("settings.json"));
+        // An act that waits for its folder never acts for the form that the DM opens next.
+        campaigns.set_form_path(&folder.to_string_lossy());
+        let ctx = crate::state_context::StateContext::new();
+        assert!(campaigns.ask_when_read(AddAction::Add, &ctx));
         campaigns.begin_import("12", "First name");
+        assert!(campaigns.fields.suggested && !campaigns.poll_folder());
         campaigns.set_form_path("/typed/folder");
         campaigns.focus_add();
         campaigns.begin_import("12", "Campaign");

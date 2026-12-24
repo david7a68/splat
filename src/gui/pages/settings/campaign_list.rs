@@ -4,12 +4,12 @@ use crate::campaigns::AddAction;
 use crate::gui::kit::{
     self, Button, MenuButton, MenuItem, Message, Section, Status, TextField, Tone, WithTooltip as _,
 };
-use crate::gui::theme::{Density, FORM_WIDTH, L, S, Type, XS, colors};
+use crate::gui::theme::{Density, FORM_WIDTH, L, S, Type, TypeFace as _, XS, colors};
 use crate::gui::{SplatRoot, icons};
 use crate::persistence::Campaign;
 use gpui::{
-    AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
-    Styled, Window, div,
+    AnyElement, ClickEvent, Context, ElementId, InteractiveElement, IntoElement, MouseDownEvent,
+    ParentElement, SharedString, Styled, Window, div,
 };
 use uuid::Uuid;
 
@@ -311,21 +311,30 @@ pub(crate) fn campaign_form(
     } else {
         let action = c.add_action();
         let remote = c.import_id().map(str::to_owned);
-        let add = move |r: &mut SplatRoot| submit(r, action, remote.as_deref());
+        let add = move |r: &mut SplatRoot, action| submit(r, action, remote.as_deref());
+        // The press moves the keyboard out of Folder, so Splat can read the folder and change the
+        // button before the release. The click does what the button said at the press.
+        let (enter, click) = (add.clone(), add);
+        let enter = move |r: &mut SplatRoot| enter(r, action);
+        let click = move |r: &mut SplatRoot, event: &ClickEvent| {
+            let pressed = r.pages.settings.pressed.take();
+            let mouse = matches!(event, ClickEvent::Mouse(_));
+            click(r, pressed.filter(|_| mouse).unwrap_or(action));
+        };
         title = match c.existing_name() {
             Some(saved) => TextField::new("campaign_saved_name-add", saved.to_owned())
                 .name("Saved campaign name")
                 .disabled(true),
-            None => title.on_enter(kit::on_act(cx, add.clone())),
+            None => title.on_enter(kit::on_act(cx, enter.clone())),
         };
         field = field
-            .on_enter(kit::on_act(cx, add.clone()))
+            .on_enter(kit::on_act(cx, enter))
             .on_blur(kit::on_act(cx, |r| r.app.campaigns.inspect_folder(&r.ctx)));
         let primary = reason.is_none()
             && !(root.app.page == crate::Page::Settings && root.app.settings.connect_ready());
         let create = Button::primary_when(primary, "campaign-add", action.label())
             .blocked(reason)
-            .on_click(kit::clicked(cx, add));
+            .on_click(kit::on_edit(cx, click));
         // The form of the first campaign has no other state to go back to.
         let first = c.all().is_empty() && !c.import_open();
         let exit = (!first).then(|| {
@@ -344,7 +353,13 @@ pub(crate) fn campaign_form(
             let line = kit::secondary_text(words.clone()).id("campaign-add-folder");
             kit::named_target(line, gpui::Role::Status, words)
         });
-        actions = Some(kit::v_flex().gap(S).pt(S).children(words).child(row));
+        // The line keeps its room without words, so no button moves under a press.
+        let words = kit::v_flex().min_h(Type::Small.line_px()).children(words);
+        let press = cx.listener(move |r, _: &MouseDownEvent, _, _| {
+            r.pages.settings.pressed = Some(action);
+        });
+        let column = kit::v_flex().gap(S).pt(S).capture_any_mouse_down(press);
+        actions = Some(column.child(words).child(row));
     }
     let browse = kit::clicked(cx, |r| {
         if r.app.campaigns.browse_folder() {

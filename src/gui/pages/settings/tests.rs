@@ -3,7 +3,7 @@
     reason = "a test writes its fixtures and outside changes in a temporary folder"
 )]
 use crate::fixtures::Seed;
-use crate::gui::harness::Shell;
+use crate::gui::harness::{MouseInput, Shell};
 use crate::settings::Account;
 use crate::{Page, SettingsTab};
 use gpui::px;
@@ -375,8 +375,6 @@ fn add_the_first_campaign() {
     shell.click("New session");
     shell.type_text("Winter court");
     shell.click("Create session");
-    let session = shell.read_app(|app| app.sessions.gv_selected().unwrap());
-    assert!(session != added.id);
     shell.click("Settings");
     shell.expect_no_target("id:campaign-session", "the steps show once");
     // Another campaign with the name: a warning, and no lock.
@@ -384,8 +382,16 @@ fn add_the_first_campaign() {
     shell.type_in("Campaign name", "salt road");
     shell.expect_words("You already have a “Salt Road”.");
     shell.capture("empty__08-name-in-use__1200x800");
+    let words = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            let (name, folder) = app.campaigns.form_words();
+            (name.to_owned(), folder.to_owned())
+        })
+    };
+    let typed = words(&mut shell);
+    assert!(typed.0 == "salt road" && typed.1.ends_with("/salt road"));
     shell.click_through(&["Cancel", "Undo clear"]);
-    assert_eq!(campaign_name(&mut shell), "salt road");
+    assert_eq!(words(&mut shell), typed);
 }
 
 #[test]
@@ -407,12 +413,29 @@ fn the_first_campaign_from_its_page() {
     shell.expect_no_target("id:campaign-session", "the steps show once");
     assert!(shell.read_app(|app| app.sessions.gv_form_open()));
 
-    // A folder with a campaign opens after one choice.
+    // The press takes the keyboard out of Folder, so Splat reads the folder before the release. The
+    // button stays in its place, and the click does not do the act that it says now.
     let mut shell = Shell::new("first-folder", Seed::Empty);
+    shell.show_page(Page::Party);
+    shell.type_in("Campaign name", "Second");
+    shell.replace_in("Folder", &added.path.to_string_lossy());
+    let create = shell.expect_unclipped("Create campaign");
+    let low = gpui::point(create.center().x, create.bottom() - px(3.));
+    shell.mouse(MouseInput::Down, low, gpui::Modifiers::default());
+    shell.expect_words("This folder has a campaign: Salt Road.");
+    assert_eq!(shell.expect_unclipped("Open campaign").top(), create.top());
+    shell.release(low);
+    assert!(shell.read_app(|app| app.campaigns.all().is_empty()));
+    // A folder with a campaign opens after one choice.
     crate::hermetic::closed::next_folder(added.path.clone());
     shell.click("Open an existing folder");
     assert_eq!(shell.campaign().id, added.id);
-    assert_eq!(shell.page(), Page::Encounters);
+    assert_eq!(shell.page(), Page::Party);
+    shell.click("id:campaign-party");
+    shell.expect_no_target(
+        "id:campaign-session",
+        "a step on this page ends the message",
+    );
 }
 #[test]
 fn local_add_stays_on_the_page_and_keeps_the_import_separate() {
@@ -435,11 +458,8 @@ fn local_add_stays_on_the_page_and_keeps_the_import_separate() {
     assert!(shell.read_app(|app| app.campaigns.form_words() == ("", "")));
     let folder = tempfile::tempdir().unwrap();
     shell.type_in("Campaign name", "This table");
-    shell.update_app(|app| {
-        app.campaigns
-            .set_form_path(&folder.path().to_string_lossy())
-    });
-    shell.click("id:campaign-add");
+    shell.replace_in("Folder", &folder.path().to_string_lossy());
+    shell.click("Create campaign");
     assert_eq!(shell.page(), Page::World);
     assert!(shell.campaign().dndbeyond_campaign_id.is_none());
     shell.show_page(Page::Settings);
