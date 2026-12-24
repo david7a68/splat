@@ -432,6 +432,8 @@ fn keys_edit_the_markdown_and_undo_in_one_step() {
         ("## ‸Meet [[Oak]]", "backspace", "‸Meet [[Oak]]"),
         ("> [!warning] ‸Ice\n> Thin.", "backspace", "‸Ice\nThin."),
         ("> Ash\n> ‸Elm", "backspace", "> Ash‸Elm"),
+        // The items below keep the right number in the file.
+        ("1. ash‸\n2. elm", "enter", "1. ash\n2. ‸\n3. elm"),
         // An item that cannot go one level out loses its bullet where it is.
         (
             "1. Market\n   1. ‸Buy\n   2. Sell",
@@ -492,6 +494,17 @@ fn keys_edit_the_markdown_and_undo_in_one_step() {
     }
     bench.press("ctrl-shift-z ctrl-y ctrl-y");
     bench.expect("- Count oaks\n- Sit‸");
+    // The DM's numbers are rounds. They stay, also when a new item makes one of them its place.
+    let rounds = "3. Guards arrive\n5. Dragon lands";
+    bench.set(&format!("1. Alarm‸\n{rounds}"));
+    bench.press("enter");
+    bench.type_text("Smoke");
+    bench.press("enter");
+    bench.expect(&format!("1. Alarm\n2. Smoke\n3. ‸\n{rounds}"));
+    for back in ["1. Alarm\n2. Smoke‸", "1. Alarm\n2. ‸", "1. Alarm‸"] {
+        bench.press("ctrl-z");
+        bench.expect(&format!("{back}\n{rounds}"));
+    }
     // A style with no words selected takes the words typed until the same key, and says so at the
     // caret.
     for (before, typed, after) in [
@@ -566,6 +579,12 @@ fn typed_words_are_the_block_that_they_look_like() {
         // Blanks on the line change nothing.
         ("- ash\n‸  ", "", "Elm", "- ash\n\nElm‸  "),
         ("> ash\n  ‸", "", "Elm", "> ash\n\n  Elm‸"),
+        (
+            "1. ash\n2. ‸\n3. fir",
+            "tab",
+            "elm",
+            "1. ash\n   1. elm‸\n2. fir",
+        ),
         ("> ash‸", "enter", "elm", "> ash\n> elm‸"),
         (&format!("{table}‸"), "", "Elm", &format!("{table}\nElm‸")),
         (&format!("{table}‸"), "", "| c", &format!("{table}| c‸")),
@@ -1094,6 +1113,19 @@ fn copy_cut_and_paste() {
         note.paste_from_page(cx.read_from_clipboard(), window, cx);
     });
     bench.expect_words("Ash elm\n");
+    // Words pasted into an item that Tab moved in keep their own numbers.
+    bench.set("1. History\n2. ‸");
+    bench.press("tab");
+    bench.clip(ClipboardItem::new_string(
+        "The gates opened\n1998. That was the year.".into(),
+    ));
+    bench.press("ctrl-v");
+    let pasted = "1. History\n   1. The gates opened\n   1998. That was the year.‸";
+    bench.expect(pasted);
+    bench.press("ctrl-z");
+    bench.expect_words("1. History\n2. ");
+    bench.press("ctrl-shift-z");
+    bench.expect(pasted);
 }
 
 #[test]
