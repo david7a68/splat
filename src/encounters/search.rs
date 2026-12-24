@@ -291,15 +291,29 @@ impl Encounters {
         ))
     }
 
-    /// Enter in the search field adds the first row when it is what the DM typed.
-    pub fn add_best_match(&mut self, roster: Roster) {
-        let found = Arc::clone(&self.finder.found);
-        if let Some(first) = found.rows.first()
-            && !self.search.trim().is_empty()
-            && !found.close_names
-        {
-            self.add_creature(roster, first.id, false);
-        }
+    /// Count only visible search results, in the table that takes the next Add.
+    pub fn copies(&self, roster: Roster, creature: &Creature) -> (u64, &'static str) {
+        let (Some(table), Some(snapshot)) = (self.add_table(roster), &self.snapshot) else {
+            return (0, "");
+        };
+        let rows = self.rows(table).iter().filter(|row| {
+            let Some(entry) = row.entry(&snapshot.catalogue) else {
+                return false;
+            };
+            entry.id == creature.stat_id()
+                && snapshot.npc_name_for(entry, &row.overrides)
+                    == creature.stat.map(|_| creature.name.as_str())
+        });
+        let place = if table == Table::Roster {
+            "roster"
+        } else {
+            "group"
+        };
+        (rows.map(Row::number).sum(), place)
+    }
+
+    pub fn row_stat(&self, key: &str) -> Option<Uuid> {
+        self.row(key)?.id_in(&self.snapshot.as_ref()?.catalogue)
     }
 
     /// The creature that a dropped file adds, or why it cannot.

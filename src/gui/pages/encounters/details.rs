@@ -257,7 +257,7 @@ fn plan_links(plans: &std::sync::Arc<[(String, Uuid)]>, cx: &mut Context<SplatRo
     };
     let links = plans.iter().take(3).map(|(label, id)| {
         let open = open(*id);
-        kit::Link::new(name_id(format!("planned-{id}")), label.clone())
+        kit::Link::object(name_id(format!("planned-{id}")), label.clone(), None)
             .small()
             .wrap()
             .on_click(cx.listener(move |root, _, _, cx| open(root, cx)))

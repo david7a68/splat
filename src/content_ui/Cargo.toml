@@ -44,6 +44,7 @@ proptest = { version = "1", default-features = false, features = ["std", "bit-se
 test-support = ["dep:proptest", "splat-campaign/test-support", "splat-content/test-support", "splat-design/test-support"]
 
 [dev-dependencies]
+splat-combat = { path = "../../crates/combat", features = ["test-support"] }
 # The crate's own tests read its test-support parts.
 splat-content-ui = { path = ".", features = ["test-support"] }
 splat-campaign = { path = "../../crates/campaign", features = ["test-support"] }

@@ -312,9 +312,13 @@ impl Encounters {
 
     pub fn creature_disk(&self) -> Option<DiskView> {
         let form = self.open.creature.as_ref()?;
-        form.disk.change.as_ref()?;
         let what = ("creature", form.fields.name.as_str());
-        form.disk.view(&form.text().unwrap_or_default(), what)
+        form.disk.view(what, || form.text(), || {
+            let CreatureFields { name, hp, armor_class, initiative, cr, body } = &form.fields;
+            format!(
+                "Name: {name}\nHit points: {hp}\nArmor class: {armor_class}\nInitiative: {initiative}\nCR: {cr}\n\nMarkdown:\n{body}"
+            )
+        })
     }
 
     fn open_creature(&mut self, form: CreatureDraft) {

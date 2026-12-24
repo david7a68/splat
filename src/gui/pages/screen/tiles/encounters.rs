@@ -158,7 +158,7 @@ fn coming(rows: &Rows, book: &Book, plan: &Plan<'_>, index: Option<&ContentIndex
         let (kind, what) = match &row.what {
             What::Fight(at, day) => {
                 let fight = &plan.fights[*at];
-                let shown = planned_fight(rows, row, (*at, day.as_deref()), plan);
+                let shown = planned_fight(row, (*at, day.as_deref()), plan);
                 name = shown.name;
                 let act = match (shown.open, shown.saved) {
                     (Some(open), _) => Act::Back(open.back),
@@ -363,7 +363,7 @@ fn row(
     let title = link.and_then(|id| {
         let index = kit::markdown::link_index_of(room.cx);
         let to = index.and_then(|index| index.destination_of(id));
-        controls.link(name.clone(), to, open.clone(), room)
+        controls.name_link(name.clone(), to, open.clone(), room)
     });
     let title = title.unwrap_or_else(|| {
         kit::text::one_line(Type::Body, c.text, name.clone()).into_any_element()

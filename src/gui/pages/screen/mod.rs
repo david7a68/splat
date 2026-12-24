@@ -32,6 +32,7 @@ pub(crate) use arrange::request_trackers;
 pub(crate) use keys::{key_down, save_key, sections as key_sections};
 pub(crate) use tiles::current::show_section;
 pub(crate) use tiles::lookup::take_keyboard as lookup_take_keyboard;
+pub(crate) use tiles::section::notes_key;
 
 #[cfg(test)]
 mod tests;
@@ -246,7 +247,7 @@ fn taken<T>(root: &mut SplatRoot, result: Result<T, String>) -> Option<T> {
     }
 }
 
-fn end_refusal(root: &mut SplatRoot) {
+pub(crate) fn end_refusal(root: &mut SplatRoot) {
     root.app.screen.acts.take_refusal();
 }
 

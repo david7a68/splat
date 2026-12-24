@@ -326,7 +326,7 @@ pub(crate) fn plain_note(
             .map(crate::lookup::text_hash),
         session_links: front
             .filter(|front| role == Role::Session && front.contains("[["))
-            .map(str::to_lowercase),
+            .map(|front| crate::link_rename::names_as_read(front).to_lowercase()),
         properties,
     })
 }
@@ -820,6 +820,11 @@ impl StartFight {
             npc: self.npc,
         })
     }
+
+    /// Why no fight can take the creature: several files have its id.
+    pub fn refused(&self, index: &ContentIndex) -> Option<String> {
+        index.one_file(self.creature?).err()
+    }
 }
 
 pub fn is_world(item: &Item) -> bool {
@@ -1183,7 +1188,7 @@ pub struct NoteFaults {
 
 impl NoteFaults {
     pub fn of(index: &ContentIndex) -> Self {
-        let groups = index.world_groups_filtered("", &Default::default());
+        let groups = index.world_groups(index.world_pages().iter().copied());
         let notes = groups.values().flatten().enumerate();
         let rows: HashMap<_, _> = notes.map(|(row, &(at, _))| (at, row)).collect();
         let faults = rows.iter();
@@ -1385,6 +1390,14 @@ fn default_folder(kind: &WorldType) -> String {
 
 pub fn new_body(name: &str) -> String {
     format!("# {name}\n")
+}
+
+/// A note with headings only, or with nothing.
+pub fn has_no_words(body: &str) -> bool {
+    body.lines().all(|line| {
+        let words = line.trim_start_matches('#');
+        line.trim().is_empty() || words.len() < line.len() && !words.starts_with(|c| c != ' ')
+    })
 }
 
 fn plain_body(name: &str, details: &str) -> String {

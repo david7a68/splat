@@ -1,6 +1,8 @@
 use super::{Button, Link, h_flex, text, v_flex, wrapping_row};
-use crate::gui::theme::{L, READER_MEASURE, S, Type, XS, colors};
-use gpui::{Div, IntoElement, ParentElement, SharedString, Styled};
+use crate::gui::theme::{Density, L, READER_MEASURE, S, Type, XS, colors};
+use gpui::{
+    App, Div, ElementId, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window,
+};
 
 pub fn steps(buttons: impl IntoIterator<Item = Button>) -> Div {
     super::button::inline_line(buttons).gap_x(L)
@@ -49,5 +51,64 @@ fn content(
     match action {
         Some(action) => column.child(v_flex().w_full().items_start().pt(XS).child(action)),
         None => column,
+    }
+}
+
+/// A search of a page that found nothing: the line with its words, `Clear search`, then what the
+/// page can do instead.
+#[derive(IntoElement)]
+pub struct NoMatches {
+    field: ElementId,
+    line: SharedString,
+    acts: Vec<Button>,
+    link: Option<Link>,
+}
+
+impl NoMatches {
+    /// `field` is the id of the search. Clear gives it the keyboard.
+    pub fn new(field: impl Into<ElementId>, things: &str, words: &str) -> Self {
+        Self {
+            field: field.into(),
+            line: crate::design::none_match(things, words).into(),
+            acts: Vec::new(),
+            link: None,
+        }
+    }
+
+    /// Other words for the line, for example the kind that has no match.
+    pub fn line(mut self, line: impl Into<SharedString>) -> Self {
+        self.line = line.into();
+        self
+    }
+
+    pub fn act(mut self, act: Option<Button>) -> Self {
+        self.acts.extend(act);
+        self
+    }
+
+    pub fn link(mut self, link: Option<Link>) -> Self {
+        self.link = link;
+        self
+    }
+}
+
+impl RenderOnce for NoMatches {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let id = ElementId::NamedChild(std::sync::Arc::new(self.field.clone()), "none".into());
+        let field = self.field;
+        let clear = Button::quiet(id, "Clear search")
+            .name("Clear the search")
+            .on_click(move |_, window, cx| super::find::clear_search(&field, window, cx));
+        let acts = std::iter::once(clear).chain(self.acts);
+        let acts = acts.map(|act| act.density(Density::Read));
+        v_flex()
+            .items_start()
+            .child(text(Type::Body, colors().muted, self.line))
+            .child(
+                wrapping_row()
+                    .gap(S)
+                    .child(super::button::flush_line(acts))
+                    .children(self.link),
+            )
     }
 }
