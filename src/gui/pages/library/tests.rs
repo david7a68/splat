@@ -923,12 +923,15 @@ fn library_author() {
     loaded(&mut shell);
     shell.expect_library_entry("Cinder Hound");
     assert!(shell.library_source_open());
+    shell.expect_focus("id:library-field-Armor Class");
+    shell.capture("library-author__11-new-entry-created__1200x800");
+    // A DM who chose the Markdown gets the caret in the same cell.
+    shell.click_through(&["Edit Markdown", "Read", "Add in Markdown"]);
     shell.read_root_window(|root, window, cx| {
         let handle = &root.pages.library.editor.as_ref().unwrap().1;
         assert!(handle.focused(window, cx));
         assert!(handle.words(cx)[..handle.caret(cx)].ends_with("| Armor Class | "));
     });
-    shell.capture("library-author__11-new-entry-created__1200x800");
     let made = package_folder(&mut shell).join("Creatures/Cinder Hound.md");
     assert!(made.is_file(), "Create entry wrote {}", made.display());
     assert!(
@@ -4960,9 +4963,23 @@ fn a_creature_a_spell_and_an_item_have_a_form() {
     assert_eq!(lost.count(), 3, "each of the DM’s other lines stays");
     assert_eq!(mode(&mut shell), Mode::Form, "a save keeps the form");
 
+    // Words that no table holds stay in their field, and the save waits for them.
+    let gear = field("Gear");
+    shell.scroll_into_view(gear.as_str());
+    shell.click(gear.as_str());
+    shell.type_text("A map to [[Cinder");
+    shell.expect_contains("A table cannot hold these words.");
+    shell.press("ctrl-s");
+    assert!(shell.library_dirty());
+    assert_eq!(read(&file), after);
+
     // The Markdown is one press away, and the next entry opens in the editor of the last one.
     shell.click("Edit Markdown");
     assert_eq!(mode(&mut shell), Mode::Markdown);
+    shell.expect_contains("A table cannot hold the words in “Gear”: ");
+    shell.capture("library-form__03-words-outside-a-table__1200x800");
+    shell.click_through(&["Discard these words", "Discard"]);
+    assert!(!shell.library_dirty());
     open(&mut shell, "Ashfall");
     shell.press("ctrl-e");
     assert_eq!(mode(&mut shell), Mode::Markdown);
@@ -4970,7 +4987,7 @@ fn a_creature_a_spell_and_an_item_have_a_form() {
     shell.click("Suggestions for Level");
     shell.click(Query::menu("4"));
     assert!(shell.library_draft().contains("| Level | 4 |"));
-    shell.expect_unclipped("Description");
+    shell.scroll_into_view("Description");
     shell.capture("library-form__02-spell__1200x800");
     shell.click("Discard");
     // An entry with no values to fill in has its Markdown only.

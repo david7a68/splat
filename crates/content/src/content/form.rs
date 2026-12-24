@@ -1,9 +1,11 @@
 //! A creature, a spell and an item as a form: the name, the printed tables and the words below
 //! them. A change replaces one cell of the text and keeps each other word.
+use super::challenge;
 use super::creature_filter::{RARITIES, SIZES, TYPES};
 use super::layout::{Cell, Document, Table, replacement};
 use super::stat_blocks::{self, ABILITIES, ABILITY_HEADERS};
 use pulldown_cmark::HeadingLevel;
+use serde_yaml_ng::{Mapping, Value};
 use std::ops::Range;
 
 /// One value of the form.
@@ -15,6 +17,8 @@ pub struct Field {
     pub choices: &'static [&'static str],
     /// The line of the text, if the table has a row for it.
     pub line: Option<usize>,
+    /// Splat cannot tell where the value ends, so only the Markdown can change it.
+    pub fixed: bool,
 }
 
 pub const NAME: &str = "Name";
@@ -81,13 +85,87 @@ fn property<'a>(text: &'a str, key: &str) -> Option<(Range<usize>, &'a str)> {
     None
 }
 
-fn scalar(value: &str) -> Option<String> {
-    serde_yaml_ng::from_str(value).ok()
+const NAME_KEY: &str = "splat_name";
+
+/// Where the properties stand, between the first two rules.
+fn properties(text: &str) -> Option<Range<usize>> {
+    let mut lines = text.split_inclusive('\n');
+    let first = lines.next()?;
+    let rule = |line: &str| line.trim_end_matches(['\r', '\n']) == "---";
+    if !rule(first.trim_start_matches('\u{feff}')) {
+        return None;
+    }
+    let mut end = first.len();
+    for line in lines {
+        if rule(line) {
+            return Some(first.len()..end);
+        }
+        end += line.len();
+    }
+    None
+}
+
+/// The name in the properties, and the other properties.
+fn name_in(text: &str) -> Option<(String, Mapping)> {
+    let mut all: Mapping = serde_yaml_ng::from_str(&text[properties(text)?]).ok()?;
+    let name = match all.remove(NAME_KEY)? {
+        Value::String(name) => name,
+        Value::Null => String::new(),
+        _ => return None,
+    };
+    Some((name, all))
+}
+
+/// Where the value of the name stands in its line, without the comment after it. None when Splat
+/// cannot tell: the value goes on below, or it has a mark that YAML reads.
+fn name_place(text: &str) -> Option<Range<usize>> {
+    let (line, _) = property(text, NAME_KEY)?;
+    let words = text[line.clone()].trim_start_matches([' ', '\t']);
+    let start = line.end - words.len();
+    let first = words.chars().next().filter(|first| *first != '#');
+    let len = match first {
+        None => {
+            return name_in(text)?
+                .0
+                .is_empty()
+                .then_some(line.start..line.start);
+        }
+        Some(quote @ ('"' | '\'')) => {
+            let mut inside = words.char_indices().skip(1).peekable();
+            let end = loop {
+                match inside.next()? {
+                    (_, '\\') if quote == '"' => drop(inside.next()),
+                    (at, end) if end == quote => {
+                        if quote == '"' || inside.next_if(|(_, next)| *next == quote).is_none() {
+                            break at + 1;
+                        }
+                    }
+                    _ => {}
+                }
+            };
+            let rest = &words[end..];
+            let comment = rest.starts_with([' ', '\t']) && rest.trim_start().starts_with('#');
+            if !comment && !rest.trim().is_empty() {
+                return None;
+            }
+            end
+        }
+        Some(mark) if "&*!|>[]{}%@`,".contains(mark) => return None,
+        Some(_) => {
+            let comment = |at: &usize| words[..*at].ends_with([' ', '\t']);
+            let mut marks = words.match_indices('#').map(|(at, _)| at);
+            let end = marks.find(comment).unwrap_or(words.len());
+            words[..end].trim_end().len()
+        }
+    };
+    let place = start..start + len;
+    let here: String = serde_yaml_ng::from_str(&text[place.clone()]).ok()?;
+    (here == name_in(text)?.0).then_some(place)
 }
 
 /// The title of the note: its first heading, when it is a title.
 fn title(text: &str) -> Option<(Range<usize>, &str)> {
-    let start = property(text, "splat_kind")?.0.end;
+    let start = properties(text)?.end;
     let mut at = start;
     for line in text[start..].split_inclusive('\n') {
         let words = line.trim_end_matches(['\r', '\n']);
@@ -140,18 +218,36 @@ impl Tables {
             (None, _) => stat_blocks::printed_row(&self.values, label),
         }
     }
+
+    /// Where the row of an ability goes: after the ability before it, or else first.
+    fn ability_place(&self, text: &str, label: &str) -> Option<usize> {
+        let table = self.abilities.as_ref()?;
+        let before = ABILITIES.iter().map(|(short, ..)| *short);
+        let before = before.take_while(|short| *short != label);
+        let last = before.filter_map(|short| self.row(short)).last();
+        let first = || table.rows.first().and_then(|row| row.first());
+        Some(match last.and_then(|row| row.first()) {
+            Some(cell) => cell.line_range(text).end,
+            None => first().map_or_else(|| table.end(text), |cell| cell.line_range(text).start),
+        })
+    }
 }
 
 /// The fields of the form, or none when the note has no table that Splat reads.
 pub fn fields(text: &str) -> Vec<Field> {
-    let (Some(tables), Some((_, name))) = (Tables::read(text), property(text, "splat_name")) else {
+    let (Some(tables), Some((_, written))) = (Tables::read(text), property(text, NAME_KEY)) else {
         return Vec::new();
     };
+    let place = name_place(text);
     let name = Field {
         label: NAME,
-        value: scalar(name).unwrap_or_default(),
+        value: match name_in(text) {
+            Some((name, _)) => name,
+            None => written.to_owned(),
+        },
         choices: &[],
         line: None,
+        fixed: place.is_none(),
     };
     let kind = tables.kind.as_str();
     let abilities = ABILITIES.iter().map(|(short, ..)| *short);
@@ -172,6 +268,7 @@ pub fn fields(text: &str) -> Vec<Field> {
                 .map_or_else(String::new, |cell| cell.value.clone()),
             choices: choices(kind, label),
             line: row.and_then(|row| row.first()).map(|cell| cell.line),
+            fixed: row.is_some_and(|row| row.len() < 2),
         }
     };
     [name].into_iter().chain(labels.map(field)).collect()
@@ -193,19 +290,46 @@ fn signed(number: i64) -> String {
     format!("{number:+}")
 }
 
-/// The modifier and the save after a new score. A save keeps what it had above the modifier.
-fn follow_score(row: &[Cell], score: i64) -> Option<[String; 2]> {
-    let modifier = |score: i64| (score - 10).div_euclid(2);
-    let number = |cell: &Cell| cell.value.replace('−', "-").parse::<i64>().ok();
-    let new = modifier(score);
-    let old = number(&row[1]).map(modifier);
-    let save = number(&row[3]).zip(old).map_or(0, |(save, old)| save - old);
-    (1..=30)
-        .contains(&score)
-        .then(|| [signed(new), signed(new + save)])
+fn number(words: &str) -> Option<i64> {
+    words.replace('−', "-").parse().ok()
 }
 
-/// The text with another value in one field. None when a table cannot hold the words.
+fn modifier(score: i64) -> i64 {
+    (score - 10).div_euclid(2)
+}
+
+/// The modifier and the save of a row, with what each has above the modifier of its score. None for
+/// one that the score does not give: the DM wrote it.
+fn above(tables: &Tables, row: &[Cell]) -> [Option<i64>; 2] {
+    let old = row.get(1).and_then(|cell| number(&cell.value));
+    let above = |column: usize| match row.get(column)?.value.as_str() {
+        "" => Some(0),
+        value => Some(number(value)? - modifier(old?)),
+    };
+    let rating = tables.row("Challenge").and_then(|row| row.get(1));
+    let bonus = rating.and_then(|cell| challenge::proficiency(&cell.value));
+    let trained = |above: i64| match bonus {
+        Some(bonus) => above == bonus,
+        None => (2..=9).contains(&above),
+    };
+    [
+        above(2).filter(|above| *above == 0),
+        above(3).filter(|above| *above == 0 || trained(*above)),
+    ]
+}
+
+/// The modifier or the save of this ability stays when the score changes: the old score does not
+/// give it.
+pub fn keeps(text: &str, label: &str) -> bool {
+    let Some(tables) = Tables::read(text).filter(|_| is_ability(label)) else {
+        return false;
+    };
+    let row = tables.row(label);
+    row.is_some_and(|row| above(&tables, row).contains(&None))
+}
+
+/// The text with another value in one field. None when a table cannot hold the words, or when Splat
+/// cannot tell what else the change would take away.
 pub fn with(text: &str, label: &str, value: &str) -> Option<String> {
     let value = value.trim();
     if label == NAME {
@@ -213,27 +337,38 @@ pub fn with(text: &str, label: &str, value: &str) -> Option<String> {
     }
     let tables = Tables::read(text)?;
     let words = replacement(value).ok()?;
+    let score = number(value).filter(|score| is_ability(label) && (1..=30).contains(score));
     let mut text = text.to_owned();
     let Some(row) = tables.row(label) else {
-        if is_ability(label) || value.is_empty() {
+        if value.is_empty() {
             return Some(text);
         }
-        let at = tables.values.end(&text);
-        let line = format!("| {label} | {words} |\n");
+        let (at, line) = match is_ability(label) {
+            false => {
+                let line = format!("| {label} | {words} |\n");
+                (tables.values.end(&text), line)
+            }
+            true => {
+                let after = score.map_or_else(String::new, |score| signed(modifier(score)));
+                let line = format!("| {label} | {words} | {after} | {after} |\n");
+                (tables.ability_place(&text, label)?, line)
+            }
+        };
         let ended = text[..at].ends_with('\n');
         text.insert_str(at, &if ended { line } else { format!("\n{line}") });
         return Some(text);
     };
-    let mut patches = vec![(cell_place(&text, row.get(1)?), words)];
-    if is_ability(label)
-        && row.len() == ABILITY_HEADERS.len()
-        && let Some(after) = value
-            .parse()
-            .ok()
-            .and_then(|score| follow_score(row, score))
-    {
-        let cells = row[2..].iter().map(|cell| cell_place(&text, cell));
-        patches.extend(cells.zip(after));
+    let cell = row.get(1)?;
+    if cell.value == value {
+        return Some(text);
+    }
+    let mut patches = vec![(cell_place(&text, cell), words)];
+    if let Some(score) = score {
+        let cells = row.iter().skip(2).zip(above(&tables, row));
+        patches.extend(cells.filter_map(|(cell, above)| {
+            let value = signed(modifier(score) + above?);
+            Some((cell_place(&text, cell), value))
+        }));
     }
     for (place, words) in patches.into_iter().rev() {
         text.replace_range(place, &format!(" {words} "));
@@ -245,15 +380,20 @@ fn with_name(text: &str, name: &str) -> Option<String> {
     if name.contains(['\n', '\r']) {
         return None;
     }
-    let (place, old) = property(text, "splat_name")?;
-    let old = scalar(old).unwrap_or_default();
+    let (old, others) = name_in(text)?;
+    if name == old {
+        return Some(text.to_owned());
+    }
+    let place = name_place(text)?;
     let yaml = serde_yaml_ng::to_string(name).ok()?;
+    let space = if place.is_empty() { " " } else { "" };
     let mut new = text.to_owned();
     if let Some((heading, _)) = title(text).filter(|(_, title)| *title == old || title.is_empty()) {
         new.replace_range(heading, name);
     }
-    new.replace_range(place, &format!(" {}", yaml.trim_end()));
-    Some(new)
+    new.replace_range(place, &format!("{space}{}", yaml.trim_end()));
+    // Each other property still says the same.
+    (name_in(&new)? == (name.to_owned(), others)).then_some(new)
 }
 
 const PRINTED: &str = "> [!quote]- Printed stat block";
@@ -365,6 +505,30 @@ mod tests {
             "{new}"
         );
         assert_eq!(with(&text, "Immunities", " ").unwrap(), text);
+        // An ability goes to its place in the order.
+        let boss = |out: &[&str]| {
+            let kept = text.split_inclusive('\n');
+            let kept = kept.filter(|line| !out.iter().any(|out| line.starts_with(out)));
+            kept.collect::<String>()
+        };
+        for out in [&["| Dex |"][..], &["| Str |"], &["| Str |", "| Dex |"]] {
+            let less = boss(out);
+            assert_eq!(
+                with(&less, "Dex", "").as_deref() == Some(&*less),
+                out.contains(&"| Dex |")
+            );
+            let [new, whole] = [&less, &text].map(|text| {
+                let new = with(text, "Dex", "18").unwrap();
+                with(&new, "Str", "10").unwrap()
+            });
+            assert_eq!(new, whole, "{out:?}");
+        }
+        let all = [
+            "| Str |", "| Dex |", "| Con |", "| Int |", "| Wis |", "| Cha |",
+        ];
+        let new = with(&boss(&all), "Dex", "18").unwrap();
+        assert!(new.contains("| --- | --- | --- | --- |\n| Dex | 18 | +4 | +4 |\n\n"));
+        assert_eq!(value(&new, "Dex"), "18");
         assert_eq!(with(&text, "Senses", "a\nb"), None);
     }
 
@@ -373,9 +537,27 @@ mod tests {
         let text = builtin("creatures/goblin_boss.md");
         let new = with(&text, "Dex", "18").unwrap();
         assert!(new.contains("| Dex | 18 | +4 | +4 |"), "{new}");
-        let trained = text.replace("| Dex | 15 | +2 | +2 |", "| Dex | 15 | +2 | +5 |");
-        let new = with(&trained, "Dex", "9").unwrap();
-        assert!(new.contains("| Dex | 9 | -1 | +2 |"), "{new}");
+        assert!(!keeps(&text, "Dex"));
+        // Splat changes only what the old score gives, with or without the proficiency bonus of +2.
+        for (old, typed, now, kept) in [
+            ("15 | +2 | +4", "9", "9 | -1 | +1", false),
+            ("15 | +2 | +5", "18", "18 | +4 | +5", true),
+            (
+                "15 | +2 | +5 (against traps)",
+                "18",
+                "18 | +4 | +5 (against traps)",
+                true,
+            ),
+            ("15 | +3 | +2", "18", "18 | +3 | +4", true),
+            ("15 (+2) | +2 | +4", "18", "18 | +2 | +4", true),
+            ("15 |  |  ", "18", "18 | +4 | +4", false),
+        ] {
+            let row = |cells: &str| format!("| Dex | {cells} |");
+            let text = text.replace("| Dex | 15 | +2 | +2 |", &row(old));
+            let new = with(&text, "Dex", typed).unwrap();
+            assert_eq!(new, text.replace(&row(old), &row(now)), "{old}");
+            assert_eq!(keeps(&text, "Dex"), kept, "{old}");
+        }
         // While the DM types, a number that is no score changes only itself.
         for typed in ["", "x", "0"] {
             let new = with(&text, "Dex", typed).unwrap();
@@ -396,6 +578,34 @@ mod tests {
         let other = text.replace("# Fireball", "# The great ball");
         let new = with(&other, NAME, "Ball").unwrap();
         assert!(new.contains("# The great ball"), "a title of its own stays");
+        // The change leaves each other word of the property, or the form cannot make it.
+        let named =
+            |value: &str| text.replace("splat_name: Fireball", &format!("splat_name:{value}"));
+        for (old, now) in [
+            (
+                " Fireball # captain of the guard",
+                " Ball # captain of the guard",
+            ),
+            (" \"Fireball\"  # a \"b\"", " Ball  # a \"b\""),
+            (" 'Fireball' #c", " Ball #c"),
+            (" # no name", " Ball # no name"),
+        ] {
+            let new = with(&named(old), NAME, "Ball").unwrap();
+            let whole = named(now).replace("# Fireball\n", "# Ball\n");
+            let title = old.contains("Fireball");
+            assert_eq!(new, if title { whole } else { named(now) }, "{old}");
+        }
+        for old in [
+            " |-\n  Fireball",
+            " &ball Fireball",
+            " Fire\n  ball",
+            " \"Fire\n  ball\"",
+        ] {
+            let text = named(old);
+            assert_eq!(with(&text, NAME, "Ball"), None, "{old}");
+            assert!(fields(&text)[0].fixed, "{old}");
+        }
+        assert!(!fields(&text)[0].fixed);
         assert_eq!(value(&text, "School"), "Evocation");
         assert_eq!(
             value(&with(&text, "School", "Illusion").unwrap(), "School"),
@@ -436,11 +646,9 @@ mod tests {
                 let fields = fields(&text);
                 assert!(!fields.is_empty(), "{path:?}");
                 for field in fields {
-                    // The score rows follow the score, and a printed row can differ from it.
-                    if !is_ability(field.label) {
-                        let new = with(&text, field.label, &field.value);
-                        assert_eq!(new.as_deref(), Some(&*text), "{path:?} {}", field.label);
-                    }
+                    assert!(!field.fixed, "{path:?} {}", field.label);
+                    let new = with(&text, field.label, &field.value);
+                    assert_eq!(new.as_deref(), Some(&*text), "{path:?} {}", field.label);
                 }
                 assert!(prose(&text).is_some());
             }

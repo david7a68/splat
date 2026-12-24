@@ -2,6 +2,7 @@
 use super::*;
 use serde::{Deserialize, Serialize};
 use splat_content::recovery::{Drafts, Kind};
+use std::collections::BTreeMap;
 
 /// The state that the last checkpoint wrote.
 #[derive(PartialEq)]
@@ -9,6 +10,7 @@ pub(super) struct Stamp {
     file: FileId,
     baseline: SharedText,
     draft: Revision,
+    refused: BTreeMap<String, String>,
 }
 
 /// A draft over the file that it started from.
@@ -18,10 +20,27 @@ pub struct Source {
     unique_id: Option<Uuid>,
     baseline: String,
     manifest_gone: bool,
-    pub words: String,
+    pub(super) words: String,
+    /// The words of each field of the form that its table cannot hold.
+    #[serde(default)]
+    refused: BTreeMap<String, String>,
     /// The DM was in it at the end. The next start opens it again.
     #[serde(default = "yes")]
     open: bool,
+}
+
+impl Source {
+    /// All words of the draft, for the DM to read.
+    pub fn all_words(&self) -> String {
+        let refused = self.refused.iter();
+        let refused = refused.map(|(label, words)| format!("\n\n{label}: {words}"));
+        self.words.clone() + &refused.collect::<String>()
+    }
+
+    /// The file says all that the draft says.
+    fn is_saved(&self, note: &Note) -> bool {
+        self.refused.is_empty() && !note.manifest_gone && *note.text == *self.words
+    }
 }
 
 fn yes() -> bool {
@@ -177,6 +196,7 @@ impl Library {
             baseline: note.text.to_string(),
             manifest_gone: note.manifest_gone,
             words: self.draft.as_str().to_owned(),
+            refused: self.fields.refused.clone(),
             open: true,
         })
     }
@@ -219,7 +239,7 @@ impl Library {
         };
         self.draft_editor = left.editor;
         self.checkpoint = None;
-        self.take_words(at, disk, left.source.words);
+        self.take_words(at, disk, left.source);
     }
 
     /// Open the entry of a draft that the DM left, also when its file is gone.
@@ -323,7 +343,7 @@ impl Library {
             }
             let note = self.file_at(saved.file.0, &saved.file.1);
             let note = note.and_then(|at| self.note(at));
-            if note.is_some_and(|note| !note.manifest_gone && *note.text == *saved.words) {
+            if note.is_some_and(|note| saved.is_saved(note)) {
                 waiting.resolved(drafts);
                 continue;
             }
@@ -353,6 +373,7 @@ impl Library {
             file: note.file(),
             baseline: note.text.clone(),
             draft: self.draft.revision(),
+            refused: self.fields.refused.clone(),
         };
         if self.checkpoint.as_ref() == Some(&stamp)
             && let Some(claim) = claim
@@ -386,8 +407,7 @@ impl Library {
         }
         let owner = self.source_owner(&source)?;
         let (at, disk) = self.over_file(&source)?;
-        let same = |note: &Note| *note.text == *source.words && !note.manifest_gone;
-        if disk.is_none() && self.note(at).is_some_and(same) {
+        if disk.is_none() && self.note(at).is_some_and(|note| source.is_saved(note)) {
             return Some(());
         }
         if let Some(package) = owner.package_id() {
@@ -395,17 +415,18 @@ impl Library {
         }
         self.close_entry();
         self.open_entry(at);
-        self.take_words(at, disk, source.words);
+        self.take_words(at, disk, source);
         Some(())
     }
 
     /// The open entry shows its draft in the editor.
-    fn take_words(&mut self, at: usize, disk: Option<DiskChange>, words: String) {
+    fn take_words(&mut self, at: usize, disk: Option<DiskChange>, source: Source) {
         self.open = Some(at);
         self.source = true;
         self.disk = disk;
         self.parsed.take();
-        self.draft.replace(words);
+        self.start_draft(source.words);
+        self.fields.refused = source.refused;
     }
 
     /// The entry of a draft, with the text that the draft started from, and what happened to its

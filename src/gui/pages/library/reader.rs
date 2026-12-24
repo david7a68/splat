@@ -360,6 +360,15 @@ fn corrections(root: &mut SplatRoot, index: Index, cx: &mut Context<SplatRoot>) 
         let id = format!("library-line-{line}");
         warn(words, quiet_choice(id, label, None, go, cx));
     }
+    for (label, words) in library.words_outside() {
+        let words = format!("A table cannot hold the words in “{label}”: {words}");
+        let id = format!("library-drop-{label}");
+        let drop = move |root: &mut SplatRoot| root.app.library.drop_words(&label);
+        warn(
+            words,
+            quiet_choice(id, "Discard these words", None, drop, cx),
+        );
+    }
     for (at, line) in library.corrections().into_iter().enumerate() {
         let (words, label) = (line.0.clone(), format!("Use {}", line.1));
         let correct = move |root: &mut SplatRoot| root.app.library.correct(&line);

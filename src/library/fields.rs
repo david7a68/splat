@@ -2,6 +2,7 @@
 //! Save, its Discard and its kept copy are those of the Markdown.
 use super::*;
 use splat::content::form;
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 /// The editor of an entry that has a form.
@@ -19,6 +20,8 @@ pub(super) enum EditAs {
 pub(super) struct Fields {
     pub edit_as: EditAs,
     typed: Option<Typed>,
+    /// The words of each field that its table cannot hold. The draft is not whole without them.
+    pub refused: BTreeMap<String, String>,
     prose: Option<(Revision, Range<usize>)>,
 }
 
@@ -37,7 +40,8 @@ struct Typed {
     words: String,
     before: Arc<str>,
     revision: Revision,
-    refused: bool,
+    /// The modifier or the saving throw did not follow this score.
+    kept: bool,
 }
 
 /// Where the keyboard goes in the form.
@@ -146,28 +150,97 @@ impl Library {
 
     /// What the DM typed in a field, and whether the table cannot hold it.
     pub fn typed(&self, label: &str) -> Option<(&str, bool)> {
+        if let Some(words) = self.fields.refused.get(label) {
+            return Some((words, true));
+        }
+        let typed = self.typed_now(label)?;
+        Some((&typed.words, false))
+    }
+
+    fn typed_now(&self, label: &str) -> Option<&Typed> {
         let typed = self.fields.typed.as_ref()?;
-        let now = typed.label == label && typed.revision == self.draft.revision();
-        now.then_some((&typed.words, typed.refused))
+        (typed.label == label && typed.revision == self.draft.revision()).then_some(typed)
+    }
+
+    /// The DM changed this score, and its modifier or its saving throw stays as the DM wrote it.
+    pub fn score_keeps(&self, label: &str) -> bool {
+        self.typed_now(label).is_some_and(|typed| typed.kept)
     }
 
     pub fn set_field(&mut self, label: &'static str, words: &str) {
-        let before = match self.fields.typed.take() {
-            Some(typed) if typed.label == label && typed.revision == self.draft.revision() => {
-                typed.before
-            }
-            _ => self.draft.shared(),
+        let before = match self.typed_now(label) {
+            Some(typed) => Arc::clone(&typed.before),
+            None => self.draft.shared(),
         };
-        let text = form::with(&before, label, words);
-        if let Some(text) = &text {
-            self.edit_draft(text);
-        }
+        let refused = match form::with(&before, label, words) {
+            Some(text) => {
+                self.edit_draft(&text);
+                None
+            }
+            None => Some(words.to_owned()),
+        };
+        self.refuse_words(label, refused);
+        let changed = self.draft.as_str() != &*before;
         self.fields.typed = Some(Typed {
             label,
             words: words.to_owned(),
+            kept: changed && form::keeps(&before, label),
             before,
             revision: self.draft.revision(),
-            refused: text.is_none(),
+        });
+    }
+
+    fn refuse_words(&mut self, label: &str, words: Option<String>) {
+        let refused = &mut self.fields.refused;
+        let old = match &words {
+            Some(words) => refused.insert(label.to_owned(), words.clone()),
+            None => refused.remove(label),
+        };
+        if old != words
+            && let Some(file) = self.open_file()
+        {
+            self.acts.changed(entry::draft_object(&file));
+        }
+    }
+
+    /// The draft starts again from these words.
+    pub(super) fn start_draft(&mut self, words: impl Into<String>) {
+        self.fields.refused.clear();
+        self.draft.replace(words);
+    }
+
+    /// The words that a table cannot hold and that no field on the page shows.
+    pub fn words_outside(&self) -> Vec<(String, String)> {
+        let form = self.parsed().filter(|_| self.mode() == Mode::Form);
+        let shown = |label: &str| {
+            let mut fields = form.iter().flat_map(|draft| &draft.fields);
+            fields.any(|field| field.label == label)
+        };
+        let refused = self.fields.refused.iter();
+        let outside = refused.filter(|(label, _)| !shown(label));
+        outside
+            .map(|(label, words)| (label.clone(), words.clone()))
+            .collect()
+    }
+
+    /// Leave out the words of a field that its table cannot hold.
+    pub fn drop_words(&mut self, label: &str) {
+        let Some(words) = self.fields.refused.get(label).cloned() else {
+            return;
+        };
+        let Some(file) = self.open_file() else { return };
+        self.refuse_words(label, None);
+        let said = format!("Discarded the words in “{label}”.");
+        let undo = format!("Undo discard of {label}");
+        let (object, label) = (entry::draft_object(&file), label.to_owned());
+        self.acts.done(object, said, undo, move |desk: &mut World| {
+            let (library, _) = desk.library();
+            if library.open_file().as_ref() != Some(&file) {
+                return Err("The draft changed. Nothing was undone.".into());
+            }
+            let refused = &mut library.fields.refused;
+            refused.insert(label.clone(), words.clone());
+            Ok(())
         });
     }
 

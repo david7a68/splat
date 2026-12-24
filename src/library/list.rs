@@ -323,7 +323,7 @@ impl Library {
     pub(super) fn close_entry(&mut self) {
         self.open = None;
         self.source = false;
-        self.draft.clear();
+        self.start_draft("");
     }
 
     /// The DM scrolled: the list does not go back to the place of the history.

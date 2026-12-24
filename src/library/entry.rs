@@ -246,6 +246,11 @@ impl Library {
     }
 
     fn refusal(&self) -> Option<String> {
+        if let Some(label) = self.fields.refused.keys().next() {
+            return Some(format!(
+                "A table cannot hold the words in “{label}”. Change them to save."
+            ));
+        }
         let parsed = self.parsed()?;
         self.loaded
             .as_ref()?
@@ -406,7 +411,7 @@ impl Library {
             design::discarded_draft(&name),
             format!("Undo discard of {name}"),
         );
-        self.draft.replace(text);
+        self.start_draft(text);
         self.just_saved = false;
     }
 
@@ -593,7 +598,7 @@ impl Library {
             DiskChange::Missing | DiskChange::Looking(_) => {
                 self.open = None;
                 self.source = false;
-                self.draft.clear();
+                self.start_draft("");
                 return;
             }
             DiskChange::Unreadable(fault) => Note {
@@ -607,7 +612,7 @@ impl Library {
             DiskChange::Moved { owner, path, text } => Note::read(owner, &path, text),
         };
         self.source &= note.fault.is_none();
-        self.draft.replace(note.text.to_string());
+        self.start_draft(note.text.to_string());
         self.rebase(at, note);
     }
 

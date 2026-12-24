@@ -1498,6 +1498,52 @@ fn a_draft_comes_back_after_a_crash_over_the_file_as_it_is_now() {
         bench.library.recover(&mut drafts, &bench.campaigns);
         assert!(drafts.is_empty(), "{name}");
     }
+
+    // The words of a field that its table cannot hold come back too, and no Save leaves them out.
+    let mut bench = Bench::new(&["Ash"]);
+    let mut drafts = Drafts::new(Some(bench.campaign.id));
+    let wolf = note_text("Wolf", "creature", None);
+    bench.write("Wolf.md", wolf.clone());
+    bench.library.reload(&bench.ctx, &bench.campaigns);
+    bench.frame();
+    bench.open("Wolf.md");
+    bench.library.set_source(true);
+    let gear = "Rope, a lamp and a map to [[Cinder";
+    bench.library.set_field("Gear", gear);
+    bench.library.set_field("Hit Points", "22");
+    let whole = |bench: &mut Bench, step: &str| {
+        let library = &mut bench.library;
+        assert_eq!(library.typed("Gear"), Some((gear, true)), "{step}");
+        assert!(library.draft_text().contains("| Hit Points | 22 |"));
+        let wrong = library.save_state().wrong.expect(step);
+        assert!(wrong.contains("“Gear”"), "{step}: {wrong}");
+        library.save();
+        assert_eq!(bench.read("Wolf.md"), wolf, "{step}");
+    };
+    whole(&mut bench, "typed");
+    for step in ["a crash", "another crash"] {
+        restart(&mut bench, &mut drafts, |_| {});
+        whole(&mut bench, step);
+    }
+    bench.library.discard();
+    assert!(!bench.library.dirty());
+    assert_eq!(bench.undo("Undo discard of Wolf"), None);
+    whole(&mut bench, "Undo of the discard");
+    assert!(
+        bench.library.words_outside().is_empty(),
+        "the field shows them"
+    );
+    bench.library.show_as(fields::Mode::Markdown);
+    let outside = [("Gear".to_owned(), gear.to_owned())];
+    assert_eq!(bench.library.words_outside(), outside);
+    bench.library.drop_words("Gear");
+    assert!(bench.library.words_outside().is_empty());
+    assert_eq!(bench.undo("Undo discard of Gear"), None);
+    whole(&mut bench, "Undo of the words");
+    bench.library.set_field("Gear", "Rope");
+    bench.library.save();
+    let saved = bench.read("Wolf.md");
+    assert!(saved.contains("| Gear | Rope |") && saved.contains("| Hit Points | 22 |"));
 }
 
 #[test]
