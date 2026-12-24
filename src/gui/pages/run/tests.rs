@@ -2162,4 +2162,13 @@ fn keys_go_to_the_pane_that_has_them() {
     assert!(!shell.notes_open());
     shell.press("ctrl-enter");
     moves(&mut shell, true, "Ctrl+Enter works after Notes");
+
+    // One press on Amount closes the values of a filter and takes the keyboard.
+    shell.press("ctrl-k");
+    shell.type_text("type:");
+    let values = shell.has_target("Type choices") || shell.shows_text("No matching values.");
+    assert!(values, "the values of the filter show");
+    shell.click("Amount");
+    shell.type_text("9");
+    assert_eq!(aim(&mut shell).2, "9", "the search does not get the number");
 }

@@ -513,7 +513,8 @@ A window's state never goes in a GPUI global: the design lint finds one (`window
 
 - One press on another menu trigger closes the first menu and opens the second. A press on a list row closes
   the menu or picker and opens the row. A press on a text field closes it and puts the keyboard in the field.
-  Another outside press only dismisses the layer. It changes no data and moves no splitter.
+  The same holds while the values of a filter show. Another outside press only dismisses the layer. It changes
+  no data and moves no splitter. The note editor counts as another place: a press there can open a block or a link.
 - A close by a key (Escape, or Enter or Space on a choice) gives the keyboard back to the control that
   opened the layer. A close by the pointer leaves it where the pointer put it.
 - A menu acts on the row that it showed when it opened. It keeps that object's commands when rows move.
