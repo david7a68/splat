@@ -297,7 +297,22 @@ struct Value {
     /// What the setup had when it read Party last. Another value now is the DM's.
     shown: Option<i64>,
     at: Place,
-    own: Option<(Option<i64>, Place)>,
+    own: Option<SetNumber>,
+}
+
+/// A number that the DM set in the setup. Files of an earlier Splat have it as a list of the first
+/// two parts, so their order stays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct SetNumber {
+    hp: Option<i64>,
+    at: Place,
+    /// What Party gave before the DM's first change, and the maximum then. An Undo of the changes
+    /// brings both back, and then Party gives the value again.
+    #[serde(default)]
+    party: Option<(i64, Option<i64>)>,
+    /// At the last read the setup had what Party gives, because something newer gave HP.
+    #[serde(default)]
+    over: bool,
 }
 
 /// How far a setup has read the story of one player.
@@ -325,7 +340,7 @@ impl Mark {
     /// The next event comes after this order.
     pub fn order(&self) -> u64 {
         let values = self.values.iter().flatten();
-        let places = values.flat_map(|value| [Some(value.at), value.own.map(|(_, at)| at)]);
+        let places = values.flat_map(|value| [Some(value.at), value.own.map(|own| own.at)]);
         let after = places.flatten().filter_map(|place| place.after);
         after.map(|stamp| stamp.order).max().unwrap_or(0)
     }
@@ -392,8 +407,9 @@ impl Carry {
 
     /// The only rule of a setup. A player who has `now` gets what Party gives. A number that the DM
     /// set in the setup stays until something newer gives the player HP: a fight, a rest or a
-    /// number on the Party page. The number that Party gives is none of the DM's, also when an Undo
-    /// brings it back. None: Party does not know the player, so nothing changes.
+    /// number on the Party page. The number that Party gives, or gave before the DM's changes, is
+    /// none of the DM's: an Undo brings it back. None: Party does not know the player, so nothing
+    /// changes.
     pub fn follow(
         &self,
         player: Uuid,
@@ -403,19 +419,34 @@ impl Carry {
     ) -> Option<Given> {
         let ((hp, temp), rested) = self.hp(player, max)?;
         let places = self.places(player);
-        let edited = std::mem::replace(&mut mark.max, max) != max;
+        let was = std::mem::replace(&mut mark.max, max);
         let (mut party, mut shown) = (now, now);
         for (at, gives) in [Some(hp), Some(temp)].into_iter().enumerate() {
             let Some(value) = &mut mark.values[at] else {
                 continue;
             };
-            if now[at] != value.shown || edited {
-                value.own = (now[at] != gives).then_some((now[at], value.at));
+            if now[at] != value.shown || was != max {
+                // The setup had a number of the DM, or what Party gave.
+                let party = match value.own.filter(|own| !own.over) {
+                    Some(own) => own.party,
+                    None => value.shown.map(|hp| (hp, was)),
+                };
+                let undone = party.is_some_and(|(hp, of)| (Some(hp), of) == (now[at], max));
+                value.own = (now[at] != gives && !undone).then_some(SetNumber {
+                    hp: now[at],
+                    at: value.at,
+                    party,
+                    over: false,
+                });
             }
             value.at = places[at];
-            let own = value.own;
-            let stays = own.filter(|(_, seen)| self.same(player, seen, &places[at]));
-            value.shown = stays.map_or(gives, |(own, _)| own);
+            value.shown = gives;
+            if let Some(own) = &mut value.own {
+                own.over = !self.same(player, &own.at, &value.at);
+                if !own.over {
+                    value.shown = own.hp;
+                }
+            }
             (party[at], shown[at]) = (gives, value.shown);
         }
         Some(Given {

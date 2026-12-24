@@ -285,15 +285,14 @@ impl kit::PickerSource<SplatRoot> for ValueChoices {
             Named::Nothing => {
                 let plan = self.creation(root, name);
                 let plan = plan.filter(|plan| creates || matches!(plan, Creation::Taken(_)));
-                plan?.made(&index).err()?
+                plan?.made().err()?
             }
         };
         Some(why.into())
     }
 
     fn create_detail(&self, root: &SplatRoot, words: &str) -> Option<kit::picker::Detail> {
-        let index = root.app.lookup.index()?;
-        let (path, _) = self.creation(root, words)?.made(&index).ok()?;
+        let (path, _) = self.creation(root, words)?.made().ok()?;
         Some(kit::picker::Detail::Path(path.into()))
     }
 

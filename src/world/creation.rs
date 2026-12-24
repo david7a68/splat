@@ -14,8 +14,9 @@ pub enum Creation {
         path: String,
         link: Option<String>,
     },
-    /// This note has the name already: as its name, as an alias or as the name of its file.
-    Taken(usize),
+    /// A note has the name already: as its name, as an alias or as the name of its file. It has it
+    /// for each type of the new note.
+    Taken(String),
     Refused(String),
 }
 
@@ -27,10 +28,19 @@ impl Creation {
         let file = sessions::file_safe(title);
         let named = |name: &str| index.notes_named(name).first().copied();
         let taken = named(title).or_else(|| named(&file));
-        match taken.or_else(|| index.note_with_file(&file)) {
-            Some(at) => Self::Taken(at),
-            None => Self::free(index, (note, key), title, new).unwrap_or_else(Self::Refused),
+        if let Some(at) = taken.or_else(|| index.note_with_file(&file)) {
+            let entry = &index.items[at].entry;
+            return Self::Taken(format!(
+                "{} has this name already. Choose “{}”, or change the name.",
+                entry.path, entry.name
+            ));
         }
+        if let Some(path) = index.unread_with_file(&file) {
+            return Self::Taken(format!(
+                "{path} has this name already, and Splat cannot read it. Repair that file, or change the name."
+            ));
+        }
+        Self::free(index, (note, key), title, new).unwrap_or_else(Self::Refused)
     }
 
     fn free(
@@ -71,14 +81,10 @@ impl Creation {
     }
 
     /// The new file and the link to it, or why there is none.
-    pub fn made(self, index: &ContentIndex) -> Result<(String, Option<String>), String> {
+    pub fn made(self) -> Result<(String, Option<String>), String> {
         match self {
             Self::Makes { path, link } => Ok((path, link)),
-            Self::Taken(at) => Err(format!(
-                "{} has this name already. Choose that note, or change the name.",
-                index.items[at].entry.path
-            )),
-            Self::Refused(why) => Err(why),
+            Self::Taken(why) | Self::Refused(why) => Err(why),
         }
     }
 }
@@ -169,7 +175,7 @@ impl PlannedNote {
         (note, key): (Uuid, &str),
         new: FieldCreation,
     ) -> Result<(Option<String>, Self), String> {
-        let (_, link) = Creation::of(index, note, key, &new).made(index)?;
+        let (_, link) = Creation::of(index, note, key, &new).made()?;
         let relative = planned_entry(campaign, Some(index), &new.name, &new.kind)?;
         let place = |id| SuggestedPlace::picked(index, id)?.checked_link(campaign, index);
         let place = new.place.map(|id| place(id).ok_or(PLACE_CHANGED));

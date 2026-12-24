@@ -74,7 +74,7 @@ pub(super) fn preview(
             kit::Answer::Took
         },
     );
-    let destination = Creation::of(index, id, key, creation).made(index);
+    let destination = Creation::of(index, id, key, creation).made();
     let destination = destination.map(|(path, _)| path);
     let words = format!("{} · {}", creation.name, world::type_label(&creation.kind));
     let exclude = if key == "in" { id } else { Uuid::nil() };

@@ -4620,19 +4620,28 @@ mod tests {
         )
         .unwrap();
         run.starting_hp(vec![(0, CarryHp::Both)], &last_fight);
-        run.play(Command::Damage(0, 5));
-        run.follow_party(&last_fight);
-        run.undo();
-        run.follow_party(&last_fight);
-        assert_eq!(health(&run, 0), (Some(7), 2));
         let sheet = Sheet {
             max: Some(41),
             hp: Some(30),
             temp: 0,
         };
         let party = std::iter::once((id, sheet, [None; 2]));
-        run.follow_party(&told(&[], true).carry(party));
-        assert_eq!(health(&run, 0), (Some(30), 0), "another session");
+        let bridge = Told::fight(1, 1, "the bridge", &[(id, (7, 2))]);
+        let other = told(&[bridge], false).carry(party);
+        // Party can have another number at the Undo than at the damage.
+        for (session, gives) in [(&last_fight, (Some(7), 2)), (&other, (Some(30), 0))] {
+            run.play(Command::Damage(0, 4));
+            run.follow_party(&last_fight);
+            run.play(Command::Damage(0, 1));
+            run.follow_party(&last_fight);
+            run.follow_party(session);
+            assert_eq!(health(&run, 0), (Some(4), 0), "the DM's number stays");
+            run.undo();
+            run.follow_party(session);
+            run.undo();
+            run.follow_party(session);
+            assert_eq!(health(&run, 0), gives, "after the Undo");
+        }
         linked(&mut run, 0, "11");
         first_sync(&mut run, 41, 20);
         run.follow_party(&rest);
@@ -4640,6 +4649,80 @@ mod tests {
         run.syncs.get_mut(&0).unwrap().stop();
         run.follow_party(&rest);
         assert_eq!(health(&run, 0), (Some(41), 0), "the sync stopped");
+    }
+
+    /// Party gave the same number before, with another maximum or before a rest. The DM sets it now.
+    #[test]
+    fn a_number_that_the_dm_sets_stays_when_party_gave_the_same_one_before() {
+        let id = Uuid::new_v4();
+        let rows = rows_of([hero(id), creature()]);
+        let mut run = Run::new(Uuid::new_v4(), "Next".into(), rows, String::new()).unwrap();
+        let sheet = Sheet {
+            max: Some(41),
+            hp: Some(41),
+            temp: 0,
+        };
+        let party = std::iter::once((id, sheet, [None; 2]));
+        let full = told(&[], true).carry(party);
+        run.starting_hp(vec![(0, CarryHp::Both)], &full);
+        run.play(Command::Health(0, Some(41), Some(50)));
+        run.follow_party(&full);
+        run.play(Command::Damage(0, 5));
+        run.follow_party(&full);
+        run.undo();
+        run.follow_party(&full);
+        assert_eq!(health(&run, 0), (Some(41), 0), "a new maximum");
+
+        let party = std::iter::once((id, Sheet::default(), [None; 2]));
+        let bridge = Told::fight(1, 1, "the bridge", &[(id, (7, 5))]);
+        let rows = rows_of([hero(id), creature()]);
+        let mut run = Run::new(Uuid::new_v4(), "Next".into(), rows, String::new()).unwrap();
+        run.starting_hp(
+            vec![(0, CarryHp::Both)],
+            &told(&[bridge], true).carry(party),
+        );
+        assert_eq!(health(&run, 0), (Some(7), 5));
+        let rest = carry(1, id);
+        run.play(Command::TempHp(0, 0));
+        run.follow_party(&rest);
+        run.play(Command::TempHp(0, 5));
+        run.follow_party(&rest);
+        assert_eq!(health(&run, 0), (Some(41), 5), "after a rest");
+    }
+
+    /// The first form of a mark has the DM's number as a list, and does not know the sheet.
+    #[test]
+    fn a_setup_opens_with_the_first_form_of_a_number_of_the_dm() {
+        let id = Uuid::new_v4();
+        let (last_fight, rest) = (carry(0, id), carry(1, id));
+        let rows = rows_of([hero(id), creature()]);
+        let mut run = Run::new(Uuid::new_v4(), "Next".into(), rows, String::new()).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        run.starting_hp(vec![(0, CarryHp::Both)], &last_fight);
+        let campaign = stored(&mut run, dir.path());
+        run.play(Command::Damage(0, 5));
+        run.follow_party(&last_fight);
+        run.changed();
+        run.save().unwrap();
+        let path = run.path().unwrap();
+        let mut file: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        let first_form =
+            |at: &serde_json::Value| serde_json::json!({"after": at["after"], "page": at["page"]});
+        for value in file["party"]["0"]["values"].as_array_mut().unwrap() {
+            let own = &value["own"];
+            assert!(own["at"].is_object(), "{own}");
+            *value = serde_json::json!({
+                "shown": value["shown"],
+                "at": first_form(&value["at"]),
+                "own": [own["hp"], first_form(&own["at"])],
+            });
+        }
+        fs::write(path, serde_json::to_vec(&file).unwrap()).unwrap();
+        let mut run = Run::open(path, campaign).unwrap();
+        run.follow_party(&last_fight);
+        assert_eq!(health(&run, 0), (Some(4), 0), "the DM's number stays");
+        run.follow_party(&rest);
+        assert_eq!(health(&run, 0), (Some(41), 0));
     }
 
     /// Without HP the hero cannot fight. The row comes back absent, so that Edit can set it.
