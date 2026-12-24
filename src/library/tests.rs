@@ -1504,6 +1504,9 @@ fn a_file_with_a_fault_stops_only_itself() {
 fn a_note_gets_back_the_property_lines_that_it_lost() {
     const ASH: &str = "Rules/Ash.md";
     let mut bench = Bench::new(&["Wolf"]);
+    // The list holds the entry before and after the repair.
+    bench.library.choose_scope(Scope::All);
+    bench.frame();
     let whole = format!("{}\nMy words.\n", rule("Ash"));
     let id = note_id(&whole);
     let without = |starts: &[&str]| {
