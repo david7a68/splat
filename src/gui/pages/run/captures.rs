@@ -253,7 +253,7 @@ fn a_save_hits_each_target_by_its_own_result() {
         let mut asks: Vec<_> = asks.map(|(words, _)| words).collect();
         asks.retain(|words| words.contains("Save needed"));
         let ask = format!("Save needed: {who} and 1 more.");
-        assert_eq!(asks, [ask.clone()], "one refusal names them");
+        assert_eq!(asks, [&*ask], "one refusal names them");
         shell.expect_unclipped(&*ask);
     };
     asks(
@@ -1032,10 +1032,13 @@ fn fight_layouts() {
                 state.participants.push(copy);
             }
         });
-        let row = index(shell, "Cinder Wolf 9");
-        play(shell, Command::Note(row, "Carries the brass key".into()));
+        for name in ["Cinder Wolf 3", "Cinder Wolf 9"] {
+            let row = index(shell, name);
+            play(shell, Command::Note(row, "Carries the brass key".into()));
+        }
         for (name, states) in [
-            ("Cinder Wolf 4", &["Prone", "Exhaustion (3)"][..]),
+            ("Cinder Wolf 3", &[long][..]),
+            ("Cinder Wolf 4", &["Prone", "Exhaustion (3)"]),
             ("Cinder Wolf 5", &["Exhaustion (3)"]),
             ("Cinder Wolf 6", &["Hunter’s Mark 1 round"]),
             ("Cinder Wolf 7", &["Poisoned"]),
@@ -1166,20 +1169,25 @@ fn fight_layouts() {
         shell.capture_step("fight-phases__18-two-conditions");
         shell.click("Stop");
         // The note keeps its icon beside a long effect and beside what waits. A press opens its
-        // field. A short window has no room for the icon, and the menu of the row has the note.
-        let short = shell.size().height <= px(800.0);
+        // field. A narrow row can have no room for the icon beside a count or two states that always
+        // show, and the menu of the row has the note.
+        let width = shell.size().width;
         let small = px(theme::RUN_COMPACT.condition);
         let icon =
-            shell.update(|_, window, _| measure::width_at(window, Type::Body, small, icons::NOTE));
-        for name in ["Cinder Wolf 9", HERO] {
+            shell.update(|_, window, _| measure::width_at(window, Type::Body, small, icons::NOTES));
+        for (name, may_hide) in [
+            ("Cinder Wolf 3", false),
+            ("Cinder Wolf 9", width <= px(960.0)),
+            (HERO, width <= px(1200.0)),
+        ] {
             let note = format!("Read the note on {name}");
             shell.scroll_into_view(name);
-            if short && !shell.has_target(&note) {
+            if may_hide && !shell.has_target(&note) {
                 continue;
             }
             let target = shell.expect_unclipped(&*note);
             let shown = shell.texts().into_iter().find(|(words, at)| {
-                words.starts_with(icons::NOTE) && target.contains(&at.center())
+                words.starts_with(icons::NOTES) && target.contains(&at.center())
             });
             let (_, at) = shown.expect("the icon of the note");
             assert!(

@@ -261,7 +261,7 @@ mod tests {
         let names: Vec<_> = stages.iter().map(|(_, name)| name.as_str()).collect();
         assert_eq!(
             names,
-            ["Pursuing", "Lead", "active", "Set aside", "Resolved"]
+            ["Pursuing", "Lead", "Active", "Set aside", "Resolved"]
         );
         let live = stages.iter().filter(|(key, _)| *key <= LIVE).count();
         assert_eq!(live, 3);

@@ -6,18 +6,16 @@ pub(crate) enum SettingsForm {
     RunSettings,
     SessionFolder,
     CombatFolder(CombatFolder),
-    CampaignDetails,
     Recording,
 }
 
 impl SettingsForm {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 6] = [
         Self::RunSettings,
         Self::SessionFolder,
         Self::CombatFolder(CombatFolder::Runs),
         Self::CombatFolder(CombatFolder::Encounters),
         Self::CombatFolder(CombatFolder::Groups),
-        Self::CampaignDetails,
         Self::Recording,
     ];
 
@@ -26,7 +24,6 @@ impl SettingsForm {
     fn facts(self) -> (&'static str, &'static str, PageTab) {
         let link = PageTab::Campaign(CampaignTab::Link);
         let rules = PageTab::Campaign(CampaignTab::RunSettings);
-        let account = PageTab::Settings(SettingsTab::Account);
         let recording = PageTab::Settings(SettingsTab::Recording);
         match self {
             Self::RunSettings => ("run-settings", "Run settings", rules),
@@ -36,7 +33,6 @@ impl SettingsForm {
                 ("encounter-folder", "Encounter folder", link)
             }
             Self::CombatFolder(CombatFolder::Groups) => ("group-folder", "Group folder", link),
-            Self::CampaignDetails => ("campaign-details", "Campaign details", account),
             Self::Recording => ("recording-settings", "Recording settings", recording),
         }
     }
@@ -50,7 +46,6 @@ impl SettingsForm {
             Self::RunSettings => app.encounters.settings_unsaved(),
             Self::SessionFolder => app.sessions.folder_unsaved(),
             Self::CombatFolder(kind) => app.encounters.folder_unsaved(kind),
-            Self::CampaignDetails => app.campaigns.details_pending(),
             Self::Recording => app.processing.settings_draft(),
         }
     }
@@ -78,11 +73,10 @@ pub(super) fn work(app: &Splat, rows: &mut Vec<Work>) {
         .filter(|form| form.unsaved(app));
     rows.extend(forms.map(|form| {
         let (id, name, tab) = form.facts();
-        // A folder and the details keep no local draft: they are short.
+        // A folder keeps no local draft: it is short.
         let (draft, lock) = match form {
             SettingsForm::RunSettings => (key::RUN_SETTINGS, Lock::Switch),
             SettingsForm::Recording => (key::RECORDING, Lock::Never),
-            SettingsForm::CampaignDetails => ("", Lock::Never),
             SettingsForm::SessionFolder | SettingsForm::CombatFolder(_) => ("", Lock::Switch),
         };
         let line = match draft {

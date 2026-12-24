@@ -579,7 +579,7 @@ impl States {
             let part = Part {
                 gives: true,
                 short: Some(String::new()),
-                ..part(words, c.text).icon(icons::NOTE)
+                ..part(words, c.text).icon(icons::NOTES)
             };
             part.act(format!("Read the note on {who}"), |run, index| {
                 run.inspect_record(index, RowFocus::Note);
@@ -708,7 +708,11 @@ impl States {
             let always = groups[..cuts].iter().map(|group| sum(group));
             let one = groups.get(cuts).map(|group| sum(group) - spare(group));
             let least = always.chain(one).fold(px(0.0), |a, b| a + b);
-            if all.min(least + more(9, tight, false).width(scale, window)) > end {
+            let rest = match count - cuts > 1 {
+                true => more(9, tight, false).width(scale, window),
+                false => px(0.0),
+            };
+            if all.min(least + rest) > end {
                 end += icon;
                 (note, icon, whole) = (None, px(0.0), false);
             }

@@ -172,12 +172,10 @@ impl Site {
             CampaignList => (Settings.name(), account),
             CampaignForm => {
                 let c = &app.campaigns;
-                let editing = c.editing().is_some_and(|id| owner == id.to_string());
-                let local = owner == "local";
+                let open = c.active_id().is_some_and(|id| owner == id.to_string());
                 (
                     Settings.name(),
-                    account && (editing || local)
-                        || campaign(CampaignTab::Link) && editing && c.editing_active(),
+                    account || campaign(CampaignTab::Link) && open,
                 )
             }
             InCampaign(CampaignTab::RunSettings) => {

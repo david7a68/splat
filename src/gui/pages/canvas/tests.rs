@@ -2086,12 +2086,10 @@ fn pasted_text_survives_sync_and_restart() {
 fn move_campaign(shell: &mut Shell) -> std::path::PathBuf {
     let campaign = shell.campaign();
     let away = campaign.path.with_extension("away");
-    shell.click("Settings");
     splat_campaign::file_batch::move_new(&campaign.path, &away).unwrap();
-    shell.click(&format!("id:campaign-edit-{}", campaign.id));
+    shell.click("Settings");
     crate::hermetic::closed::next_folder(away.clone());
-    shell.click(&format!("id:campaign-browse-{}", campaign.id));
-    shell.click("Save details");
+    shell.click(&format!("id:campaign-find-{}", campaign.id));
     assert_eq!(shell.campaign().path, away);
     away
 }

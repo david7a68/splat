@@ -847,7 +847,9 @@ fn file_commands(root: &SplatRoot, row: &ListRow) -> Vec<kit::RowCommand<SplatRo
         return Vec::new();
     };
     let mut commands = Vec::new();
-    if let Some(edit) = row.enter.clone() {
+    // An encounter has its own `Rename…`. The name of a group is in its editor.
+    let group = matches!(row.kind, RowKind::Group { .. });
+    if let Some(edit) = row.enter.clone().filter(|_| group) {
         commands.push(kit::RowCommand::rename(
             move |root: &mut SplatRoot, _, cx| {
                 run(root, edit.clone());

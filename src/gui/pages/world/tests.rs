@@ -274,17 +274,27 @@ fn world_list_and_new_npc() {
     assert!(!marked(&mut shell), "Save clears the row's mark");
     assert!(!title(&mut shell), "and the title's");
     shell.expect_no_target(undo, "Save ended the creation result");
-    // The first result is the active row and shows its menu. Its words end before the button.
+    // The first result is the active row and shows its menu. The button covers the end of the row,
+    // so the words have the same room when another row is active.
     shell.type_in("Search the world", "Setting");
     let row = shell.target_starting("Setting · ");
     let row = shell.expect_unclipped(&row);
-    let menus = probe::find_all("More actions for the selected row");
-    let menu = menus.iter().find(|menu| row.contains(&menu.center()));
-    let menu = menu.expect("the menu of the active row").left();
-    let words = shell.texts().into_iter();
-    let words: Vec<_> = words.filter(|(_, at)| row.contains(&at.center())).collect();
-    let clear = words.iter().all(|(_, at)| at.right() <= menu);
-    assert!(!words.is_empty() && clear, "{words:?}, {menu}");
+    let menu = || {
+        let menus = probe::find_all("More actions for the selected row");
+        menus.into_iter().find(|menu| row.contains(&menu.center()))
+    };
+    let words = |shell: &mut Shell| {
+        let words = shell.texts().into_iter();
+        Vec::from_iter(words.filter(|(_, at)| row.contains(&at.center())))
+    };
+    let button = menu().expect("the menu of the active row");
+    assert!(button.right() <= row.right(), "{button:?} in {row:?}");
+    let active = words(&mut shell);
+    let inside = active.iter().all(|(_, at)| at.right() <= row.right());
+    assert!(!active.is_empty() && inside, "{active:?}");
+    shell.press("down");
+    assert!(menu().is_none(), "the next result is active");
+    assert_eq!(words(&mut shell), active);
     list_tools(world("world-list", size(px(960.), px(1080.))));
     let mut shell = world_over("world-first", Seed::Campaign, default_size());
     shell.expect_bounds(

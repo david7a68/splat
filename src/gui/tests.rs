@@ -1147,10 +1147,7 @@ fn the_switcher_lists_and_changes_the_campaign() {
     let harbor = switch(&mut shell, HARBOR);
 
     // A switch that cannot be saved keeps the campaign and the outside change.
-    let undo = "Undo discard of Campaign details";
-    shell.click_through(&["Settings", &format!("id:campaign-edit-{harbor}")]);
-    shell.replace_in("Campaign name", "Harbor draft");
-    shell.click("Discard");
+    shell.click("Settings");
     let settings = shell.home().join("gpui-switcher/settings/settings.json");
     let read = |path: &std::path::Path| -> crate::persistence::UserData {
         serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
@@ -1179,14 +1176,8 @@ fn the_switcher_lists_and_changes_the_campaign() {
     assert!(shell.read_app(|app| app.campaigns.all().last().unwrap().name == "Renamed outside"));
     shell.click("Switch failed");
     shell.expect_contains("Settings changed outside this window");
-    shell.click(undo);
-    let name = |shell: &mut Shell| shell.read_app(|app| app.campaigns.form_words().0.to_owned());
-    assert_eq!(name(&mut shell), "Harbor draft");
-    shell.click("Discard");
     assert_eq!(shell.reload_from_disk(), Shell::RELOADED);
     assert!(!shell.has_target("Switch failed"));
-    shell.replace_in("Campaign name", "Second draft");
-    shell.click("Discard");
     assert_eq!(shell.reload_line(), Shell::RELOADED);
     let emberfall = switch(&mut shell, EMBERFALL);
     assert_eq!(shell.page(), Page::Encounters, "where the DM left it");

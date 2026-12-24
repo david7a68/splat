@@ -209,7 +209,7 @@ fn head_line(
     }
     let note = p.note_line().filter(|_| own);
     if let Some(note) = note {
-        let words = format!("{} {note}", icons::NOTE);
+        let words = format!("{} {note}", icons::NOTES);
         let words = kit::text::one_line(Type::Small, c.text, words);
         let words = super::cut("run-head-note", words, p.notes.trim().to_owned());
         let open = on_run(cx, move |run| run.inspect_record(index, RowFocus::Note));

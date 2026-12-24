@@ -18,6 +18,10 @@
   your notes before the change, and unfinished forms wait for their campaign. When something needs
   a decision first, the menu says what and opens it. To remove
   a registration, open **More actions** on its row. The campaign files stay.
+- **Rename.** Open **More actions** on the campaign's row and select **Rename…**. Type the name and press
+  Enter. Escape keeps the old name. The folder keeps its name.
+- **Move the folder.** Move it in your file manager. The campaign's row then says that the folder is
+  missing. Select **Choose the new folder…** there.
 - **Campaign page.** It opens on **Packages**, where a campaign gets its
   content: **Add package…** opens **Manage packages** in the Library. During a
   session, each campaign keeps the tab you chose last.
