@@ -1387,19 +1387,38 @@ fn a_form_creates_and_edits_a_session() {
     shell.click_through(&[menu, "Rename…"]);
     shell.replace_in("Session title", "The Crossing");
     shell.replace_in("Number", "7");
+    shell.replace_in("Date", "2024-03-01");
     shell.press("enter");
     shell.expect_focus(menu);
     let label = "Session 7: The Crossing";
     assert_eq!(selected_label(&mut shell).as_deref(), Some(label));
     let path = session_file(&mut shell);
     let first = format!("Session 1: {TITLE}");
-    shell.expect_words(&format!("Renamed “{first}” to “{label}”."));
+    let renamed = format!("Renamed “{first}” to “{label}”.");
+    shell.expect_words(&format!("{renamed} Changed the date to 2024-03-01."));
     shell.capture("session-notes__03-renamed__1200x800");
-    for (key, name) in [("ctrl-z", &*first), ("ctrl-shift-z", label)] {
-        shell.press(key);
-        assert_eq!(selected_label(&mut shell).as_deref(), Some(name), "{key}");
+    let expect = |shell: &mut Shell, name: &str| {
+        assert_eq!(selected_label(shell).as_deref(), Some(name));
         let file = std::fs::read_to_string(&path).unwrap();
-        assert!(file.contains(&format!("\n# {name}\n")), "{key}: {file}");
+        for words in [&*format!("\n# {name}\n"), "Fog on the pass."] {
+            assert!(file.contains(words), "{words}: {file}");
+        }
+    };
+    // The Undo comes before the save of the words that the DM typed a moment ago.
+    shell.click("Note text");
+    shell.press("ctrl-end");
+    shell.type_text("Fog on the pass.");
+    shell.click(&format!("Undo rename {label}"));
+    expect(&mut shell, &first);
+    shell.click(menu);
+    shell.press("escape");
+    for (key, name) in [
+        ("ctrl-shift-z", label),
+        ("ctrl-z", &*first),
+        ("ctrl-shift-z", label),
+    ] {
+        shell.press(key);
+        expect(&mut shell, name);
     }
     let note = shell.expect_unclipped("Note text");
     shell.replace_in("Edit date", "wrong");
