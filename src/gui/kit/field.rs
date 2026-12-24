@@ -462,7 +462,12 @@ impl RenderOnce for TextField {
                 });
         }
         frame = frame.key_context(context);
-        let words = div().flex_1().min_w_0().child(element);
+        let words = div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .child(element)
+            .child(super::on_prepaint(super::menu::passes));
         #[cfg(test)]
         let words = target(words, format!("{name} words"));
         frame = frame
