@@ -409,10 +409,13 @@ pub(crate) fn campaign_form(
     };
     let title = TextField::new("campaign_name-add", name.to_owned())
         .name("Campaign name")
-        .focus(focus && !named)
         .on_change(kit::on_edit(cx, |r, w: &str| {
             r.app.campaigns.set_form_name(w)
         }));
+    let title = match c.named_by_folder() {
+        true => title.focus_selected(focus && !named),
+        false => title.focus(focus && !named),
+    };
     let title = match c.existing_name() {
         Some(saved) => TextField::new("campaign_saved_name-add", saved.to_owned())
             .name("Saved campaign name")
@@ -477,15 +480,16 @@ pub(crate) fn campaign_form(
     let folder = field.with_browse("campaign-browse-add", |b| {
         b.density(Density::Read).on_click(browse)
     });
-    let mut form = form
-        .child(
-            title
-                .field("Campaign name", c.name_in_use().map(Into::into), None)
-                .pb(S),
-        )
-        .child(kit::field("Folder", None, None, folder).pb(XS))
-        .child(kit::help(crate::campaigns::FOLDER_HELP))
-        .child(actions);
+    let title = title.field("Campaign name", c.name_in_use().map(Into::into), None);
+    let mut form = form.child(title.pb(S));
+    // The start page has `Open an existing folder` under the form, so its folder waits for a name.
+    let starts = first && root.app.page != crate::Page::Settings;
+    if !(starts && c.form_untouched()) {
+        form = form
+            .child(kit::field("Folder", None, None, folder).pb(XS))
+            .child(kit::help(crate::campaigns::FOLDER_HELP));
+    }
+    let mut form = form.child(actions);
     if !c.import_open() {
         form = kit::PaneStop::new("local-campaign-add").surface(form);
     }
@@ -534,10 +538,19 @@ pub(crate) fn open_folder(root: &mut SplatRoot) {
 }
 
 pub(crate) fn commit(root: &mut SplatRoot) {
-    if root.app.campaigns.form_reason_words().is_none()
-        && root.leave_for_list().is_ok()
-        && let Some(before) = root.app.campaigns.commit_form()
-    {
+    if root.app.campaigns.form_reason_words().is_some() || root.leave_for_list().is_err() {
+        return;
+    }
+    let (open, makes) = {
+        let campaigns = &root.app.campaigns;
+        (campaigns.active_id(), campaigns.add_action())
+    };
+    let linked = root.app.campaigns.commit_form();
+    // A new campaign starts with the steps on its DM screen.
+    if makes == AddAction::Add && root.app.campaigns.active_id() != open {
+        root.app.page = crate::Page::Screen;
+    }
+    if let Some(before) = linked {
         let app = &mut root.app;
         app.dndbeyond.record_link(&mut app.campaigns, before);
         app.open_tab(crate::PageTab::Campaign(crate::CampaignTab::Link));

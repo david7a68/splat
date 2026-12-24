@@ -1,7 +1,6 @@
 pub(crate) mod account;
 mod archives;
 pub(crate) mod campaign_list;
-pub(crate) mod ready;
 mod recording;
 #[cfg(test)]
 mod tests;
@@ -21,7 +20,6 @@ pub struct State {
     pub(crate) cookie_help_open: bool,
     reload: Option<Reload>,
 
-    made: Option<ready::Made>,
     rename: Option<campaign_list::Rename>,
     /// The campaign whose new folder Splat did not take, and why.
     refused_folder: Option<(uuid::Uuid, String)>,
@@ -76,7 +74,6 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     if root.app.campaigns.poll_folder() {
         campaign_list::commit(root);
     }
-    ready::poll(root, window, cx);
     archives::poll(root, kit::menu::any_open(window, cx));
 }
 
@@ -113,7 +110,6 @@ pub(crate) fn footer(root: &SplatRoot, list: bool, cx: &mut Context<SplatRoot>) 
                 allow: |r| r.leave_for_list().is_ok(),
             },
         ));
-        lines.extend(ready::message(root, cx).map(IntoElement::into_any_element));
     } else {
         lines.extend(kit::acts(
             "campaign-link",

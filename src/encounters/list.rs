@@ -439,6 +439,12 @@ impl Encounters {
         self.saved_files().with_open(live)
     }
 
+    /// The encounters that the DM made in this campaign.
+    pub fn planned_count(&self) -> usize {
+        let snapshot = self.snapshot.as_ref();
+        snapshot.map_or(0, |snapshot| snapshot.templates.len())
+    }
+
     /// Why the list cannot open another editor now.
     pub fn new_blocked(&self) -> Option<&'static str> {
         self.reading.busy().then_some(STILL_READING)

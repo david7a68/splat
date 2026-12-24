@@ -206,7 +206,11 @@ fn each_page_says_what_it_is_for() {
     ];
     fn says(shell: &mut Shell, page: Page, step: &str) {
         shell.show_page(page);
-        let purpose = page.says(None);
+        // Before the first campaign each page is one start page.
+        let purpose = match shell.read_app(|app| app.campaigns.all().is_empty()) {
+            true => "Prepare sessions, run fights and keep your world in one place.".to_owned(),
+            false => page.says(None),
+        };
         assert!(
             shell.has_text(|text| text.starts_with(&*purpose)),
             "{page:?}: {:?}",
@@ -220,10 +224,7 @@ fn each_page_says_what_it_is_for() {
         for page in PAGES {
             says(&mut shell, page, "id:no-campaign-library");
         }
-        let field = shell.expect_unclipped("Folder");
-        let create = shell.expect_unclipped("Create campaign");
-        let title = shell.expect_unclipped("Campaign name");
-        assert!(title.bottom() < field.top() && field.bottom() < create.top());
+        shell.expect_unclipped("Create campaign");
         assert!(shell.has_text(|text| text == "Welcome to Splat"));
         shell.capture(&format!("gpui-empty__01-campaign-no-campaign__{w}x{h}"));
         shell.show_page(Page::Encounters);

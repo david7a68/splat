@@ -1206,7 +1206,7 @@ fn new_session(root: &SplatRoot, cx: &Context<SplatRoot>) -> kit::Button {
         .on_click(cx.listener(|root, _, _, cx| start_new(root, cx)))
 }
 
-fn start_new(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
+pub(crate) fn start_new(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     start_new_session(root);
     root.show_page(crate::Page::Sessions, cx);
 }

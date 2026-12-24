@@ -130,6 +130,15 @@ impl Encounters {
         snapshot.map_or(SavedRuns::none(), |snapshot| &snapshot.runs.rows)
     }
 
+    /// Whether Splat read each fight of the campaign. None while the first read is on its way.
+    pub fn fights_known(&self) -> Option<bool> {
+        let Some(snapshot) = &self.snapshot else {
+            return (!self.reading.busy()).then_some(false);
+        };
+        let runs = &snapshot.runs;
+        Some(runs.unread.is_none() && runs.unread_files.is_empty())
+    }
+
     pub fn saved_party(&self, run: Uuid) -> Option<&SavedParty> {
         self.snapshot.as_ref()?.runs.rows.party(run)
     }

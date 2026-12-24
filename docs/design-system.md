@@ -4103,7 +4103,7 @@ one session that every tile reads:
 | --- | --- | --- |
 | In play | **Prep**, the session, **Notes**, a paused fight, **End play** | Read and write its note |
 | Not in play: the session whose play waits after a restart, else the one of today, else the newest | The same acts, with `Last played` or the session's word and date, then **Play session**, or **End play** and **Resume session**, and a `⋯` menu | Read its note. Enter in a section and a press on a task say why they do not write |
-| No session | `No session yet`, a paused fight, **New session** | The session tiles say `No session yet`. The others work |
+| No session | `No session yet`, a paused fight, **New session** | The session tiles say `No session yet`. The others work. A new campaign shows [the first steps](#the-first-steps) in place of the grid |
 
 - `⋯` has **New session…**. While the play of one session waits, it also has **Play “…” instead** for the session
   of today or the newest.
@@ -4132,6 +4132,21 @@ one session that every tile reads:
 - A file that Splat cannot read shows its fault under the bar, in the place of the grid.
 - **Play session** on the Session page opens the DM screen. A fight or a recording that starts on another page
   starts play too.
+
+### The first steps
+
+A campaign with no session shows one empty state in place of the grid and the play bar (`screen/start.rs`):
+`“X” is ready`, what the DM screen is for, and three steps: `Add the party`, `Build an encounter` and `New
+session…`. Splat reads each step from the campaign and keeps no state for it. A step that is done has a tick and
+says what the campaign has (`4 characters`), and its button still works. The first step that is not done is the
+primary button and has the keyboard. The page has the steps while the campaign has no session, so they come back
+when the DM deletes the only one.
+
+The grid shows without a session when the DM uses it already: the campaign has a fight or an event in the
+Timeline, or the DM arranged the tiles or pinned one. `Show the tiles` under the steps keeps the built-in tiles as
+the DM's own (`DM screen.json`), with Undo. A fault keeps the grid too, with its message: Splat shows the steps only
+when it read the fights, the sessions, the Timeline and the layout (`start::first`). While the first read runs, the
+page is empty. `Pin to DM screen…` shows the grid for the choice of a place.
 
 ### Grids
 
@@ -4846,19 +4861,21 @@ apply](#how-settings-apply) for saving.
   are locked, the menu opens and only the acts that change something wait.
 - **Add campaign.** `Add campaign…` in the header opens the form and moves the keyboard to it. The order is
   name, folder, what Splat does with the folder, then `Cancel` and `Create campaign`. Splat reads a typed folder
-  when the DM leaves the field or presses Enter, and says `Splat will make this folder.` or `This folder has a
-  campaign: X.` Then the button says `Open campaign` (`AddAction`). One press reads the folder and makes the
+  when the DM leaves the field or presses Enter, and says `Splat will make this folder.`, `Splat will use this
+  folder and add Campaign.md.` or `This folder has a campaign: X.` Then the button says `Open campaign`
+  (`AddAction`). A folder without a campaign gives its name to a form that has none. That name is selected, so
+  the DM can type over it, and another folder gives another name. One press reads the folder and makes the
   campaign. It never opens a campaign when the DM asked to make one: a click does the act that the button had
   when the mouse went down. The line about the folder keeps its room when it has no words, so no button moves
   then. A name in use gives a warning and no lock. A folder that copies a known campaign offers `Add as a new
   campaign`. `Cancel` closes the form, with Undo.
-- **The first campaign.** Before it, each page that needs a campaign shows one start page: `Welcome to Splat`,
-  what Splat is for, one line about the page, and the form without `Cancel`. `Open an existing folder` opens a
-  campaign after one choice. When there are campaigns and none is open, the page lists them, and a press opens
-  one.
-- **The next steps.** A new campaign says `“X” is ready.` on the page where the DM made it, with `New session`
-  (which has the keyboard), `Add the party` and `Build an encounter`. The message shows once: it ends when the DM
-  takes a step, goes to another page or starts an encounter.
+- **The first campaign.** Before it, each page that needs a campaign shows one start page without a page header:
+  `Welcome to Splat`, what Splat is for, and the form without `Cancel`. The form asks for a name only. `Folder`
+  comes with the first letter of the name, or with a folder that the DM chose. Three other ways in stand below
+  it, one on a line: `Open an existing folder…`, `Look at the Library first` and `Connect to D&D Beyond…`. When
+  there are campaigns and none is open, the page lists them, and a press opens one.
+- **The next steps.** `Create campaign` opens the DM screen, which has the
+  [first steps](#the-first-steps) of the campaign.
 - **Rename…** in the row's menu makes the name a field in its place (`campaign_list::name`). Enter or a press
   outside saves it, Escape keeps the old name, and the result has Undo. A name that another program gave stays: the field says so,
   and the next Enter takes its place.

@@ -14,6 +14,7 @@ use gpui::{
     AnyElement, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Pixels,
     ScrollHandle, StatefulInteractiveElement, Styled, Window, div, px,
 };
+use start::First;
 use std::collections::HashMap;
 use uuid::Uuid;
 
@@ -25,6 +26,7 @@ mod keys;
 pub(crate) mod placement;
 mod settings;
 pub(crate) use settings::resume_draft;
+mod start;
 mod tabs;
 mod tile;
 mod tiles;
@@ -237,7 +239,13 @@ pub(crate) fn view(root: &SplatRoot) -> Option<View> {
     root.app.screen.view(campaign, &root.app.screen_kept)
 }
 
+/// The grid on the page. The steps of a new campaign take its place.
 fn shown(root: &SplatRoot) -> Option<ShownGrid> {
+    grid_to_pin(root).filter(|_| start::first(root) == First::Grid)
+}
+
+/// The grid that a pin goes to, also while the page shows the steps of a new campaign.
+fn grid_to_pin(root: &SplatRoot) -> Option<ShownGrid> {
     match view(root)? {
         View::Grid(shown) => Some(shown),
         View::Fault(_) => None,
@@ -613,7 +621,12 @@ pub(crate) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let view = view(root);
+    let first = start::first(root);
+    if first == First::Reading {
+        // The keyboard waits for what the page shows next, and goes to no other control.
+        kit::pane_step::home_action(|_, _| {}, window, cx);
+    }
+    let view = view(root).filter(|_| first == First::Grid);
     if matches!(root.pages.screen.lookup_trip, LookupTrip::Returning(_))
         && let LookupTrip::Returning(origin) = std::mem::take(&mut root.pages.screen.lookup_trip)
     {
@@ -622,6 +635,7 @@ pub(crate) fn render(
     let campaign = view.is_some();
     let drawn = matches!(view, Some(View::Grid(_)));
     let (body, band) = match view {
+        None if first == First::Steps => (start::render(root, window, cx), None),
         None => (div().into_any_element(), None),
         Some(View::Fault(fault)) => {
             // A form that waits has the keyboard again when the file reads again.

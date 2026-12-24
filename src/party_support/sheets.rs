@@ -361,7 +361,11 @@ impl Party {
     }
 
     pub fn has_members(&self) -> bool {
-        !self.reader.members.is_empty() || !self.by_hand.members().is_empty()
+        self.member_count() > 0
+    }
+
+    pub fn member_count(&self) -> usize {
+        self.reader.members.len() + self.by_hand.members().len()
     }
 
     /// The sheets with what the DM set, and the members made by hand.
