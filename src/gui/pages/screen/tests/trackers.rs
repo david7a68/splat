@@ -133,6 +133,7 @@ fn a_quick_action_is_the_trackers_own_act() {
     shell.press("3 escape 1");
     assert_eq!(clock(&mut shell), 42, "after Escape");
     shell.click("Undo: Enter room");
+    assert_eq!(clock(&mut shell), 32, "Undo takes it back");
     shell.press("1");
     assert_eq!(clock(&mut shell), 42, "after an Undo");
     shell.click("Party");
@@ -155,6 +156,33 @@ fn a_quick_action_is_the_trackers_own_act() {
     assert_eq!(clock(&mut shell), 32);
     shell.click("Undo: Enter room");
     assert_eq!(clock(&mut shell), 22, "the page's Undo works in Arrange");
+    shell.click("Done");
+
+    // Two tiles whose key 1 differs. The amount of the second goes with the page, and the digits
+    // are still the second tile's.
+    let seals = r#"[
+      { "tracker": "seals", "for": "Party", "label": "Take seal", "does": { "add": 1 } },
+      { "tracker": "race_clock", "label": "Fight minute", "does": { "add": "ask" } } ]"#;
+    let two = format!(
+        r#"{{ "version": 2, "grids": [ {{ "id": "table", "name": "Table", "tiles": [
+      {{ "id": "quick", "col": 0, "row": 0, "cols": 4, "rows": 3, "tabs": [{{ "id": "view", "kind": "quick-actions",
+        "actions": {RACE_ACTIONS} }}] }},
+      {{ "id": "seals", "col": 4, "row": 0, "cols": 4, "rows": 3, "tabs": [{{ "id": "view", "kind": "quick-actions",
+        "actions": {seals} }}] }} ] }} ] }}"#
+    );
+    write_screen(&mut shell, &two);
+    let taken = |shell: &mut Shell| value(shell, "seals", Some("Party"));
+    let before = taken(&mut shell);
+    shell.press("alt-2 2");
+    shell.type_text("5");
+    assert_eq!(asking(&mut shell).as_deref(), Some("5"));
+    shell.click("Party");
+    shell.press("alt-left 1");
+    assert_eq!(
+        (taken(&mut shell), clock(&mut shell)),
+        (before + 1, 22),
+        "the second tile's key 1"
+    );
 }
 
 /// An amount goes only to the action and the session it was typed for.
@@ -403,7 +431,7 @@ fn the_due_tile_is_the_trackers_due_list() {
     shell.expect_tile_text("due", super::super::tiles::NOTHING_DUE, "empty");
     shell.click(CISTERN);
     // Rolls wait: Done would end the notice without them.
-    let waits = "2 rolls to make · Then Crowd Favor +1";
+    let waits = "4 rolls to make · Then Crowd Favor +1";
     shell.expect_tile_text("due", waits, "the rolls");
     shell.expect_unclipped(in_table("due", "Review in Trackers: Bell"));
     shell.expect_unclipped(in_table("due", "Dismiss Bell without applying changes"));
@@ -411,8 +439,13 @@ fn the_due_tile_is_the_trackers_due_list() {
     shell.press("alt-2 down enter");
     shell.expect_focus("Roll Rival Track");
     shell.click("Roll Rival Track");
-    shell.expect_tile_text("due", "1 roll to make", "one is made");
+    shell.expect_tile_text("due", "3 rolls to make", "one is made");
     shell.click_starting("Roll Wandering");
+    shell.expect_tile_text("due", "2 rolls to make", "Keyring and Convicts wait");
+    shell.expect_unclipped(in_table("due", "Review in Trackers: Bell"));
+    shell.click("Roll Rival Track");
+    shell.expect_tile_text("due", "1 roll to make", "Convicts wait");
+    shell.click("Roll Rival Track");
     shell.press("ctrl-t");
     shell.expect_tile_text("due", "Done applies Crowd Favor +1", "the consequence");
     shell.capture("screen-due__01-notice__1920x1080");

@@ -76,7 +76,12 @@ pub(super) fn keyboard(root: &mut SplatRoot, window: &mut Window, cx: &mut Conte
         match recent.find(|(key, _)| *key == visit && on_page) {
             Some((_, At::Text)) => focus_text(root),
             Some((_, At::Control(origin))) if !left_templates || origin.writing() => {
-                origin.clone().resume(&root.focus, window, cx);
+                // The control can be gone, as the field of an amount is. Its tile is the next best.
+                let tile = super::pages::screen::last_tile(root);
+                let tile = tile.map(|tile| kit::pane_step::Origin::control(&tile));
+                for to in [Some(origin.clone()), tile].into_iter().flatten() {
+                    to.resume(&root.focus, window, cx);
+                }
             }
             _ if on_page && !root.app.lookup.drawn() => {
                 if let Some(tile) = super::pages::screen::last_tile(root) {

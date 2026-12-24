@@ -7,6 +7,7 @@ use crate::gui::theme::{L, MIN_TARGET, S, Type, XS, colors};
 use crate::trackers::ledger::NoticeRef;
 use crate::trackers::view::{Asked, QuickAction, line_actions};
 use gpui::{AnyElement, IntoElement, ParentElement, Pixels, Styled, Window, div, px};
+use std::collections::HashMap;
 
 const NO_TRACKERS: &str = "No trackers in play";
 
@@ -33,13 +34,17 @@ impl Line {
 fn lines(room: &Room) -> Vec<Line> {
     let trackers = &room.root.app.trackers;
     let rules = &trackers.rules;
+    let mut due_rows: HashMap<_, Vec<_>> = HashMap::new();
+    for due in &trackers.due_rows {
+        let line = (due.notice.key.as_str(), due.notice.instance.as_deref());
+        due_rows.entry(line).or_default().push(due);
+    }
     let mut lines = Vec::new();
     for tracker in &rules.trackers {
         let Ok(def) = &tracker.def else { continue };
         for line in def.instances() {
-            let due = trackers.due_rows.iter().filter(|due| {
-                due.notice.key == tracker.key && due.notice.instance.as_deref() == line
-            });
+            let due = due_rows.get(&(tracker.key.as_str(), line));
+            let due = due.into_iter().flatten();
             let due = due.map(|due| (due.notice.id.clone(), format!("Due: {}", due.short)));
             let shown = Line {
                 id: format!("{}-{}", tracker.key, line.unwrap_or_default()),
@@ -154,12 +159,13 @@ fn draw(room: &Room, line: &Line, width: Pixels, beside: bool, focus: bool) -> g
         let link = show(&format!("due-{id}"), words, Some(notice.clone())).small();
         div().w_full().min_w_0().overflow_hidden().child(link)
     });
+    // A press that makes a notice due leaves its button in place.
     kit::v_flex()
         .gap(XS)
         .w_full()
         .child(head)
-        .children(due)
         .children(under)
+        .children(due)
 }
 
 fn button(room: &Room, action: &QuickAction, focus: bool) -> AnyElement {

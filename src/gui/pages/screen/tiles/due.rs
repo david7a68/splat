@@ -29,8 +29,7 @@ fn button_width(window: &Window, label: &str) -> Pixels {
 
 /// The rolls of the notice that the DM did not make yet.
 fn rolls_left(due: &DueRow) -> Option<String> {
-    let left = due.rolls.iter().filter(|roll| roll.results.is_empty());
-    let left = left.count();
+    let left: usize = due.rolls.iter().map(|roll| roll.left).sum();
     (left > 0).then(|| crate::design::count(left, "roll to make", "rolls to make"))
 }
 
