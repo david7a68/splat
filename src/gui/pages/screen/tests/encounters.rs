@@ -90,6 +90,7 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
         format!("Read encounter: {SHRINE}"),
         format!("Read group: {GROUP_GOBLINS}"),
         format!("Read group: {GROUP_RIVALS}"),
+        format!("Read fight: {RUN}"),
     ];
     assert_eq!(rows(&mut shell), planned, "in the plan's order");
     let result = format!("{OUTCOME} · Round 1");
@@ -201,13 +202,12 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
         shell.expect_tile_text(TILE, "Low · 4 × Ember Cultist", step);
     }
 
-    // With no line left: the empty state.
+    // With no line left, the fights of the evening stay, the latest first.
     change_note_outside(&mut shell, |_, file| {
         file.replace("[[", "").replace("]]", "")
     });
-    assert!(rows(&mut shell).is_empty());
-    shell.expect_tile_text(TILE, "No upcoming fights or groups.", "the empty state");
-    shell.expect_unclipped(in_table(TILE, "Open Session"));
+    let ended = [SHRINE, RUN].map(|name| format!("Read fight: {name}"));
+    assert_eq!(rows(&mut shell), ended);
 }
 
 /// From where the DM can start a fight on the DM screen: three acts of the tile, the bar, its menu
@@ -272,6 +272,10 @@ fn a_fight_from_the_screen_takes_its_session_in_play() {
     for (at, way) in WAYS.into_iter().enumerate() {
         let name = format!("{NAME}-{at}");
         let mut shell = tonight(&name, SIZES[usize::from(way != "menu")]);
+        if way == "bar" {
+            // A line for one more fight than the evening has.
+            add_to_plan(&mut shell, &[RUN]);
+        }
         change_note_outside(&mut shell, |_, file| {
             file.replacen(
                 "## What happened\n",
@@ -390,6 +394,13 @@ fn a_fight_from_the_screen_takes_its_session_in_play() {
         assert_eq!(shell.section_title(), "Open threads", "the look stays");
         if ["bar", "menu", "Lookup"].contains(&way) {
             pause(&mut shell);
+            if way == "bar" {
+                // The fight of tonight comes first, and its plan line can start one more.
+                assert_eq!(rows(&mut shell)[0], format!("Read fight: {RUN}"));
+                shell.expect_unclipped(&format!("Resume fight for {RUN}"));
+                shell.expect_unclipped(&format!("Start fight for {RUN}"));
+                shell.capture("screen-fight-plays__07-paused__1920x1080");
+            }
             fight_by(&mut shell, way);
             assert_eq!(now(&mut shell), (Page::Run, session), "{way} in play");
             shell.expect_absent(started, "play goes on");

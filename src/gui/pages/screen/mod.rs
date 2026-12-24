@@ -1,9 +1,9 @@
 //! The DM screen page: tiles on a grid of 12 columns, the band under them, and their keys.
-use crate::encounter_run::RunTarget;
+use crate::encounter_run::{RunTarget, SavedRunInfo};
 use crate::encounters::{Encounters, ListAction};
 use crate::gui::pages::sessions::planner;
 use crate::gui::theme::{self, Density, L, S, Type, XS, colors};
-use crate::gui::{SplatRoot, icons, kit};
+use crate::gui::{SplatRoot, icons, kit, kit::title::Action};
 use crate::persistence::Campaign;
 use crate::rests::AskedIn;
 use crate::screen::{self, Grid, Kind, Place, Rect, RowHeight, ShownGrid, TabKey, Tile, TileKey};
@@ -738,60 +738,90 @@ pub(crate) fn fight_with(root: &mut SplatRoot, fight: &StartFight) {
     taken(root, started);
 }
 
-/// The paused fight, or the list of them: its words, why it waits, and what a press does.
+/// A paused fight that the bar of the DM screen offers.
 pub(super) struct Paused {
-    pub(super) words: String,
-    pub(super) blocked: Option<String>,
-    pub(super) target: Option<RunTarget>,
+    name: String,
+    /// Its round, and when it was saved.
+    state: String,
+    blocked: Option<String>,
+    target: RunTarget,
 }
 
 impl Paused {
-    pub(super) fn of(root: &SplatRoot) -> Option<Self> {
-        let run = root.app.encounters.paused_run()?;
-        let count = root.app.encounters.paused_run_count();
-        if count > 1 {
-            return Some(Self {
-                words: format!("Paused fights ({count})"),
-                blocked: None,
-                target: None,
-            });
-        }
-        let target = run.target();
-        let resume = crate::encounters::RESUME_FIGHT;
-        Some(Self {
-            words: format!("{resume} · {}", run.encounter),
-            blocked: root.app.encounters.fight_blocked(run.source, Some(&target)),
-            target: Some(target),
-        })
-    }
-
-    pub(super) fn press(
-        target: Option<RunTarget>,
-        cx: &Context<SplatRoot>,
-    ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
-        cx.listener(move |root, _, _, cx| match &target {
-            Some(target) => {
-                let started = listed_fight(root, ListAction::Resume(target.clone()));
-                taken(root, started);
-                cx.notify();
-            }
-            None => root.show_page(crate::Page::Encounters, cx),
-        })
-    }
-
-    pub(super) fn button(self, cx: &Context<SplatRoot>) -> kit::Button {
-        let button = kit::Button::secondary("play-resume", self.words.clone()).icon(icons::RUN);
-        let button = match self.target {
-            Some(_) => button
-                .name(crate::encounters::RESUME_FIGHT)
-                .fit()
-                .hint(self.words),
-            None => button.hint("Choose a fight in Encounters"),
+    /// During play only the fights of its session: an old one stays in Encounters.
+    pub(super) fn all(root: &SplatRoot) -> Vec<Self> {
+        let app = &root.app;
+        let played = app.sessions.explicit_play();
+        let of_play = |run: &&SavedRunInfo| {
+            played.is_none() || run.id.and_then(|id| app.timeline.run_session(id)) == played
         };
-        button
-            .blocked(self.blocked)
-            .on_click(Self::press(self.target, cx))
+        let runs = app.encounters.paused_runs().filter(of_play);
+        let runs = runs.map(|run| {
+            let target = run.target();
+            let saved = run.saved_at.map(splat_party::party::calendar_time);
+            let state = [run.state_words(false)].into_iter().chain(saved);
+            Self {
+                name: run.encounter.clone(),
+                state: state.collect::<Vec<_>>().join(" · "),
+                blocked: app.encounters.fight_blocked(run.source, Some(&target)),
+                target,
+            }
+        });
+        runs.collect()
     }
+
+    /// In a menu: with the act where the menu has other acts too.
+    pub(super) fn item(self, words: String, cx: &Context<SplatRoot>) -> kit::MenuItem {
+        let id = format!("resume-{}", self.target.path.display());
+        let item = kit::MenuItem::keyed(id, words).detail(self.state);
+        item.blocked(self.blocked).on_click(resume(self.target, cx))
+    }
+
+    pub(super) fn words(&self) -> String {
+        format!("{} · {}", crate::encounters::RESUME_FIGHT, self.name)
+    }
+
+    fn button(self, cx: &Context<SplatRoot>) -> kit::Button {
+        let words = self.words();
+        kit::Button::secondary("play-resume", words.clone())
+            .icon(icons::RUN)
+            .name(crate::encounters::RESUME_FIGHT)
+            .fit()
+            .hint(format!("{words} · {}", self.state))
+            .blocked(self.blocked)
+            .on_click(resume(self.target, cx))
+    }
+}
+
+/// The most of a bar that the name of a fight takes. Its hint has the whole name.
+const FIGHT_WIDTH: Pixels = px(240.);
+
+/// One paused fight as a button, and more of them as a menu.
+pub(super) fn resume_part(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<Action> {
+    let mut paused = Paused::all(root);
+    if paused.len() < 2 {
+        let button = paused.pop()?.button(cx).density(Density::Read);
+        return Some(div().max_w(FIGHT_WIDTH).child(button).into());
+    }
+    let words = format!("Paused fights ({})", paused.len());
+    let button = kit::Button::secondary("play-paused", words).icon(icons::RUN);
+    let menu = kit::MenuButton::new("play-paused-menu", button.density(Density::Read));
+    let items = paused.into_iter().map(|fight| {
+        let name = fight.name.clone();
+        fight.item(name, cx)
+    });
+    Some(items.fold(menu, kit::MenuButton::item).into())
+}
+
+fn resume(
+    target: RunTarget,
+    cx: &Context<SplatRoot>,
+) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
+    cx.listener(move |root, _, _, cx| {
+        let started = listed_fight(root, ListAction::Resume(target.clone()));
+        taken(root, started);
+        cx.notify();
+    })
 }
 
 const ARRANGE_WAITS: &str = "Fix DM screen.json to arrange tiles.";

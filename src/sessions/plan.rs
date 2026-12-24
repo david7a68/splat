@@ -190,6 +190,8 @@ pub struct Rows {
     pub linked: HashSet<String>,
     /// The place of the fight that Continue fight goes on with, if it is of this session.
     pub continues: Option<usize>,
+    /// The fights of the session that started, the latest one first: the event and its run.
+    pub fights: Vec<(usize, Uuid)>,
     /// The XP that the note's rewards give to the session.
     pub xp: Option<String>,
     pub(super) targets: Arc<Targets>,
@@ -419,11 +421,19 @@ impl Rows {
         let last = timeline::last_play(events);
         let of_last =
             |event: &timeline::Event| event.is_in(note.session) && event.played_run() == last;
+        let started = events.iter().enumerate();
+        let started = started.filter(|(_, event)| event.is_in(note.session));
+        let started =
+            started.filter_map(|(at, event)| Some((event.played_order, at, event.played_run()?)));
+        let mut started: Vec<_> = started.collect();
+        started.sort_by_key(|(order, at, _)| std::cmp::Reverse((*order, *at)));
+        let fights = started.into_iter().map(|(_, at, run)| (at, run));
         Self {
             list,
             changes,
             linked: note.linked.iter().cloned().collect(),
             continues: last.and_then(|_| events.iter().position(of_last)),
+            fights: fights.collect(),
             xp: None,
             targets: targets.clone(),
         }
@@ -463,8 +473,10 @@ pub struct PlannedFight<'a> {
 }
 
 /// The roster is the one that Start will use. Resume keeps its own state. The open run belongs to
-/// one line: the first of its encounter, or none when the run has its event.
+/// one line: the first of its encounter, or none when the run has its event. A paused run with an
+/// event in this session belongs to that event, so the line starts a new fight.
 pub fn planned_fight<'a>(
+    rows: &Rows,
     row: &Row,
     (at, day): (usize, Option<&str>),
     plan: &'a Plan<'_>,
@@ -476,6 +488,8 @@ pub fn planned_fight<'a>(
     let elsewhere = plan.saved_runs.open().filter(|_| open.is_none());
     let saved = fight.saved.as_ref();
     let saved = saved.filter(|saved| elsewhere.is_none_or(|run| run.path != saved.path));
+    let has_event = |run: &SavedRunInfo| rows.fights.iter().any(|(_, id)| run.id == Some(*id));
+    let saved = saved.filter(|saved| !has_event(saved));
     let draft = (plan.draft_fight)(fight.id);
     let mut words = if draft.is_some() {
         "Draft · ".to_owned()

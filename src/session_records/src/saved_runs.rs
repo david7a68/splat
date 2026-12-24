@@ -246,8 +246,9 @@ impl SavedRuns {
             .any(|run| run.standing == Standing::Unfinished && run.round > 0)
     }
 
-    pub fn paused(&self) -> Option<&SavedRunInfo> {
-        self.beside(Some(&self.unfinished)).next()
+    /// The fights that wait, the latest one first.
+    pub fn paused(&self) -> impl Iterator<Item = &SavedRunInfo> + '_ {
+        self.beside(Some(&self.unfinished))
     }
 
     pub fn unfinished_count(&self) -> usize {

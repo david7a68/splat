@@ -14,7 +14,8 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
 - Select a player, or press Enter on the party tile, to read the sheet in
   Lookup. Press Enter on the fight's tile, or select its run icon, to open the
   run.
-- On **Fights and groups**, click a row or press Enter to read the encounter in
+- **Fights and groups** has the fights of this session and the rest of its plan. A
+  paused fight comes first. Click a row or press Enter to read the encounter in
   Lookup or edit the group. Use Tab to reach **Start fight**, **Resume** or
   **Continue fight**. During a fight, **Add to fight now** adds a group at once
   and keeps the DM screen open. **Undo** takes the group out again.

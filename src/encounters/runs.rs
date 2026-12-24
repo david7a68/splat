@@ -132,12 +132,14 @@ impl Encounters {
         self.snapshot.as_ref()?.runs_directory(active).ok()
     }
 
-    pub fn paused_run(&self) -> Option<&SavedRunInfo> {
+    /// The fights that can go on, the latest one first. None while a fight is open.
+    pub fn paused_runs(&self) -> impl Iterator<Item = &SavedRunInfo> {
         self.saved_files().paused().filter(|_| !self.has_run())
     }
 
-    pub fn paused_run_count(&self) -> usize {
-        self.saved_runs().unfinished_count()
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn paused_run(&self) -> Option<&SavedRunInfo> {
+        self.paused_runs().next()
     }
 
     pub fn run_takes_arrivals(&self) -> bool {
@@ -404,7 +406,7 @@ impl Encounters {
             .or_else(|| template.start_blocked().map(str::to_owned))
     }
 
-    pub(super) fn resume_blocked(&self, target: &RunTarget, file_named: bool) -> Option<String> {
+    pub fn resume_blocked(&self, target: &RunTarget, file_named: bool) -> Option<String> {
         if let Some(reason) = self.plan_blocked() {
             return Some(reason.into());
         }
