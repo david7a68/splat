@@ -57,8 +57,7 @@ impl Site {
                 } else {
                     Encounters.name()
                 },
-                (app.page == Encounters || plan && group)
-                    && app.encounters.row_results().any(|act| act.id == id),
+                (app.page == Encounters || plan && group) && app.encounters.owns_row_act(owner),
             ),
             On(Encounters)
                 if plan

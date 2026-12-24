@@ -147,17 +147,17 @@ impl Encounters {
         })
     }
 
-    pub fn row_results(&self) -> impl Iterator<Item = &design::acts::Act<Self>> {
+    /// Whether an act of this owner is on an open table. A later act on the same row can hide its
+    /// result, and Ctrl+Z still takes it back here.
+    pub fn owns_row_act(&self, owner: &str) -> bool {
         let groups = self.all_groups().map(|group| group.key);
-        let draft = self
-            .open
-            .draft
-            .iter()
-            .flat_map(|draft| [draft.key, draft.id]);
-        let open: Vec<_> = groups.chain(draft).map(|id| id.to_string()).collect();
-        self.open
-            .row_acts
-            .shown(move |owner| open.iter().any(|key| key == owner))
+        let draft = self.open.draft.iter();
+        let mut open = groups.chain(draft.flat_map(|draft| [draft.key, draft.id]));
+        open.any(|key| owner == key.to_string())
+    }
+
+    pub fn row_results(&self) -> impl Iterator<Item = &design::acts::Act<Self>> {
+        self.open.row_acts.shown(|owner| self.owns_row_act(owner))
     }
 
     /// The one way to leave a result of the open editor. A later act on the object takes the
