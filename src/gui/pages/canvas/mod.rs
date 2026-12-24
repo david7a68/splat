@@ -1039,24 +1039,11 @@ fn cancel(root: &mut SplatRoot) {
         .error
         .take()
         .filter(|_| matches!(state.mode, Mode::Form(_)));
-    let made = match &state.mode {
-        Mode::Text(v) if v.new => Some(v.card.id.clone()),
-        _ => None,
-    };
-    if let Some(id) = made {
-        // The board has the keyboard, so the next letter starts the next card.
-        state.select(None);
-        state.viewport().return_to(&id);
-        state.viewport().focus_board();
-        // A card that the DM emptied is not on the board. The row goes on from the one before it.
-        if let Some(tab) = state.tab_mut().filter(|tab| tab.board.card(&id).is_some()) {
-            tab.made = Some(id);
-        }
-    } else if state.renaming() {
+    if state.renaming() {
         // The tab or its menu takes the keyboard back. The selected card stays put.
         state.reset();
     } else {
-        state.resume();
+        state.leave(state.new_text());
     }
     state.error = keep;
 }

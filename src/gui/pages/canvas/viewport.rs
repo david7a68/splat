@@ -295,6 +295,13 @@ impl State {
         self.reveal = Some(Reveal::Jump(id.to_owned()));
     }
 
+    /// The pointer is down on the board, so the board moves only for a card that is out of view.
+    pub(super) fn hold_place(&mut self) {
+        if let Some(Reveal::Jump(id)) = self.reveal.take() {
+            self.added(&id);
+        }
+    }
+
     pub(super) fn focus_arrow(&mut self, id: String) {
         self.keyboard = Some(Focus::Arrow(id));
     }
@@ -1724,6 +1731,7 @@ fn background(
             Mode::Form(_) | Mode::Label | Mode::Text(_)
         ) {
             super::cancel(root);
+            root.pages.canvas.viewport().hold_place();
             cx.notify();
         }
     });
