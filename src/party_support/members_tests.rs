@@ -43,6 +43,11 @@ fn a_member_made_by_hand_reads_back_and_edits_keep_other_words() {
         let elsewhere = Entry::parse(elsewhere, &text).unwrap();
         assert_eq!(source(&elsewhere, None), None, "{}", elsewhere.path);
     }
+    // A copy without its campaign belongs to no campaign, also where none is linked.
+    let mut copy = entry.clone();
+    let from = serde_yaml_ng::from_str("{provider: dndbeyond, character_id: '17'}").unwrap();
+    copy.fields.insert("splat_external".into(), from);
+    assert_eq!(source(&copy, None), None);
 
     let with_words = format!("{text}\nKeep these words.\n");
     let mut changed = form("Mira Vey", "4");

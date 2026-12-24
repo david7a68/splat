@@ -1238,6 +1238,31 @@ fn a_deleted_group_goes_with_the_save_and_only_its_own_file() {
     desk.draft().name = "Arena".into();
     desk.refuses();
     assert_eq!(desk.page.save_error(), Some("The disk is full."));
+    // It stays while the note waits, and a read of the folder does not end it.
+    let arena = desk.draft().id;
+    desk.page.new_group();
+    desk.read();
+    let ledger = desk.ledger();
+    let waits = ledger
+        .rows
+        .iter()
+        .find(|row| row.id == format!("draft:{arena}"))
+        .unwrap();
+    assert_eq!(waits.detail, "Draft · Not saved", "the file did not change");
+    assert!(desk.page.resume_draft(arena));
+    assert_eq!(desk.page.save_error(), Some("The disk is full."));
+    // The file of a draft that waits no longer names its note, and then has its words again.
+    desk.saves();
+    desk.draft().name = "Fort".into();
+    let text = desk.text(ARENA);
+    for (words, error) in [("No note.", true), (&*text, false)] {
+        desk.write(ARENA, words);
+        desk.page.new_group();
+        desk.read();
+        assert!(desk.page.resume_draft(arena));
+        let said = desk.page.save_error();
+        assert_eq!(said.is_some(), error, "{said:?}");
+    }
     desk.draft().name = "Pit".into();
     desk.page.new_group();
     assert_eq!(desk.page.save_error(), None);
@@ -2382,6 +2407,12 @@ fn a_reader_shows_the_roster_that_a_fight_starts_with() {
                 "enemies",
                 ", overrides: {name: Fang, max_hp: {add: 10}}",
             ),
+            slot(
+                "f",
+                &by_id,
+                "enemies",
+                ", overrides: {name: Old, max_hp: {set: 10}}",
+            ),
         ];
         let rest = format!(
             "  sides: {{}}\n  assumptions: []\n  completion: {{mode: manual}}\n  limits: {{rounds: {rounds}}}\n"
@@ -2398,8 +2429,9 @@ fn a_reader_shows_the_roster_that_a_fight_starts_with() {
     };
     let table = "| Enemies | AC | HP |\n| --- | --- | --- |\n\
          | [[Guard\\|Fang]] | 15 | 20 |\n\
-         | 4 × [[Scout]] | 15 | 10 |\n\
-         | [[Scout]] | 15 | 3/10 |\n\n\
+         | [[Scout\\|Old]] | 15 | 10 |\n\
+         | [[Scout]] | 15 | 3/10 |\n\
+         | 4 × [[Scout]] | 15 | 10 |\n\n\
          **Party:** 2 × [[Guard]]\n\n";
     assert_eq!(words(&encounter(20)), format!("{table}The ice is thin."));
     let limit = "**Round limit:** 12\n\n";
@@ -2422,6 +2454,22 @@ fn a_reader_shows_the_roster_that_a_fight_starts_with() {
          | Watch | AC | HP |\n| --- | --- | --- |\n| [[Scout]] | 15 | 10 |\n\n\
          The ice is thin."
     );
+
+    // A creature that its own note starts hurt says so, unless its row says another number or
+    // maximum.
+    let hurt = content::formats::patch_model(
+        &desk.text("Scout.md"),
+        &[("splat_initial", Some(map("{hp: 4}").into()))],
+    );
+    desk.write("Scout.md", &hurt.unwrap());
+    desk.read();
+    let (entry, revision) = encounter(20);
+    let words = desk.page.roster_words(&entry, revision).unwrap().0;
+    assert!(
+        words.contains("4 × [[Scout]] | 15 | 4/10") && words.contains("[[Scout]] | 15 | 3/10"),
+        "{words}"
+    );
+    assert!(words.contains("Old]] | 15 | 10 |"), "{words}");
 }
 
 #[test]

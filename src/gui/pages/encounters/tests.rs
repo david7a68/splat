@@ -669,10 +669,8 @@ fn encounter_list() {
         shell.click("Search encounters, groups and fights by name");
         shell.press("down");
         assert!(shown(&mut shell, notes) && !shown(&mut shell, paused_notes));
-        // The heading of the characters says once that these are maximums.
-        shell.expect_words("MAX HP");
-        shell.expect_words("62");
-        assert!(!shell.shows_text("62 max"));
+        // A fight starts with the HP that Party has now.
+        shell.expect_words("58/62 +5 temp");
         shell.capture(&format!("encounter-build__01d-ready-loot__{w}x{h}"));
         shell.click_starting("id:details-menu:Encounters/Shrine of Cinders");
         shell.expect_unclipped("Duplicate");
@@ -2288,6 +2286,16 @@ fn unfinished_ac_keeps_the_other_changes() {
             shell.replace_in("Maximum HP: amount", "-");
             assert_eq!(starting_hp(&mut shell), None, "wait for a valid maximum");
             shell.replace_in("Maximum HP: amount", "10");
+            let set_ac = |shell: &mut Shell, ac| {
+                shell.update_app(|app| {
+                    let key = app.encounters.open.expanded.clone().unwrap();
+                    app.encounters
+                        .change(&key, |values| values.armor_class = ac);
+                });
+            };
+            set_ac(&mut shell, Some(Change::Add(-99)));
+            assert_eq!(starting_hp(&mut shell), Some(43), "a wrong AC keeps the HP");
+            set_ac(&mut shell, None);
         }
         shell.press("escape");
         assert!(shell.shows_text("Rival Captain"), "{name} folded name");
@@ -2393,6 +2401,17 @@ fn the_row_and_its_fold_show_the_same_changes() {
         shell = shell.reopen(NAME);
         ready(&mut shell);
         check(&mut shell, "restart");
+        if case == "hp" {
+            // An edit outside Splat can clear the saved value under the typed one.
+            shell.update_and_notify(|root| {
+                let draft = root.app.encounters.open.draft.as_mut().unwrap();
+                let row = draft.rows.iter_mut().find(|row| row.key == KEY).unwrap();
+                row.initial.remove("hp");
+            });
+            shell.settle();
+            let field = format!("id:roster-number:hp:{KEY}-well");
+            shell.expect_target(field.as_str(), "the words to correct stay on screen");
+        }
         if case == "loot" {
             shell.click_starting("More changes");
             shell.expect_no_target("Other effect", "the DM can fold a known problem");
@@ -2756,7 +2775,7 @@ fn starting_hp_and_temp_hp_each_override_party() {
     let mut shell = Shell::new("encounter-carry", Seed::OwnedGroups);
     ready(&mut shell);
     open_encounter(&mut shell, "Shrine of Cinders");
-    shell.click("id:encounter-sync");
+    shell.click_through(&["id:encounter-sync", "Save encounter"]);
     let party: Vec<_> = shell
         .roster_lines()
         .into_iter()
@@ -2779,14 +2798,22 @@ fn starting_hp_and_temp_hp_each_override_party() {
     });
     shell.settle();
     let campaign = shell.campaign();
+    // The boxes offer what the player gets without them.
+    let offered = shell.read_app(|app| app.encounters.starting(&party[0].key).unwrap());
+    assert_eq!(offered.map(|value| value.usual), [Some(7), Some(2)]);
     shell.update_app(|app| {
         let page = &mut app.encounters;
         for (row, (hp, temp, _)) in party.iter().zip(cases) {
             page.set_starting(&row.key, "hp", hp.map(Ok).as_ref());
             page.set_starting(&row.key, "temporary_hp", temp.map(Ok).as_ref());
         }
-        page.start(false, &campaign);
     });
+    let lines = shell.roster_lines();
+    // The list says the same of the saved encounter.
+    shell.click_through(&["Save encounter", "Back to encounters"]);
+    let saved: Vec<_> = shell.visible_words().collect();
+    open_encounter(&mut shell, "Shrine of Cinders");
+    shell.update_app(|app| app.encounters.start(false, &campaign));
     shell.read_run(|run| {
         for (row, (_, _, (hp, temp))) in party.iter().zip(cases) {
             let player = run
@@ -2801,6 +2828,19 @@ fn starting_hp_and_temp_hp_each_override_party() {
                 "{}",
                 row.name
             );
+            let mut words = format!("{hp}/{}", player.max_hp.unwrap());
+            if temp > 0 {
+                words += &format!(" +{temp} temp");
+            }
+            let line = lines.iter().find(|line| line.key == row.key).unwrap();
+            let fact = format!("HP {words}").replace(' ', "\u{a0}");
+            let facts: Vec<_> = line.facts.iter().map(|(words, ..)| words).collect();
+            assert!(
+                facts.contains(&&fact),
+                "{}: {facts:?}, not {fact}",
+                row.name
+            );
+            assert!(saved.contains(&words), "no {words} among {saved:?}");
         }
     });
     shell.settle();
@@ -4231,6 +4271,8 @@ fn a_changed_file_shows_the_draft_beside_it() {
     shell.click("Other effect");
     shell.press("ctrl-a ctrl-c");
     shell.expect_clipboard("A silver mark", "the member kept the unfinished effect");
+    shell.press("enter");
+    shell.expect_words("Use one word of letters and hyphens, for example silver-mark.");
     // The Changes cell accepts a hyphenated condition.
     shell.replace_in("Other effect", "Silver-mark");
     shell.press("enter");

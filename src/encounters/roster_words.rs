@@ -21,12 +21,12 @@ impl Encounters {
         let snapshot = self.snapshot.as_ref()?;
         let kept = self.roster_words.entry(entry.id).or_default();
         let key = (revision, snapshot.revision);
-        let words = kept.get_or(key, || words(snapshot, entry).map(Arc::from));
+        let words = kept.get_or(key, || words(snapshot, entry, &self.carry).map(Arc::from));
         Some((words.clone()?, snapshot.revision))
     }
 }
 
-fn words(snapshot: &Snapshot, entry: &Entry) -> Option<String> {
+fn words(snapshot: &Snapshot, entry: &Entry, carry: &Carry) -> Option<String> {
     let (rows, plan) = if entry.kind == "encounter" {
         let setup = doc::setup_of::<Setup>(entry, Plan::FIELD).ok()?;
         (setup.roster, setup.plan)
@@ -71,7 +71,8 @@ fn words(snapshot: &Snapshot, entry: &Entry) -> Option<String> {
             let ac = member
                 .ac
                 .map_or_else(|| "?".to_owned(), |ac| ac.to_string());
-            let hp = member.hp.as_deref().unwrap_or("?");
+            let hp = member.hp.words(carry);
+            let hp = hp.as_deref().unwrap_or("?");
             body.push_str(&format!("| {cell} | {ac} | {hp} |\n"));
         }
         body.push('\n');

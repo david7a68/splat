@@ -4,6 +4,7 @@ use super::*;
 use crate::design::reader::human_label;
 use crate::gui::theme::{Density, FORM_WIDTH, HAIRLINE_WIDTH, ICON_SLOT, L, TypeExt};
 use gpui::{prelude::FluentBuilder, px};
+use splat_content::content::list_formats::is_condition;
 use splat_content::content::overrides::{Change, MAX_NAME, Overrides, same_condition};
 use splat_encounters_ui::encounter_run::change_preview;
 use splat_encounters_ui::encounters::{
@@ -699,17 +700,17 @@ fn starting(root: &SplatRoot, key: &str, cx: &mut Context<SplatRoot>) -> Div {
     for value in values {
         let (field, now) = (value.field, value.value);
         let next = value.usual.filter(|_| now.is_none());
-        let blocked = (now.is_none() && next.is_none()).then_some("Set Maximum HP first.");
         let on = now.is_some() || page.typed(key, field).is_some();
+        let blocked = (!on && next.is_none()).then_some("Set Maximum HP first.");
         let id = name_id(format!("roster-value:{field}:{key}"));
         let tick = kit::Checkbox::new(id, value.label, on)
             .blocked(blocked)
             .on_click(act(key, cx, move |page, key| {
                 page.set_starting(key, field, next.map(Ok).as_ref());
             }));
-        let stepper = now.map(|now| {
+        let stepper = on.then(|| {
             let id = name_id(format!("roster-number:{field}:{key}"));
-            kit::Stepper::new(id, value.label, now, 0..=i64::MAX)
+            kit::Stepper::new(id, value.label, now.unwrap_or(0), 0..=i64::MAX)
                 .well(px(64.0))
                 .on_escape(kit::on_act(cx, close_changes))
                 .review(
@@ -778,7 +779,10 @@ fn conditions(
     }
     let typed = root.app.encounters.typed(key, "effect");
     let typed = typed.unwrap_or_default().to_owned();
+    let wrong_name = (!is_condition(typed.trim()))
+        .then_some("Use one word of letters and hyphens, for example silver-mark.");
     let waits = typed.trim().is_empty().then_some("Type an effect first.");
+    let waits = waits.or(wrong_name);
     let owner = key.to_owned();
     let add = move |root: &mut SplatRoot| {
         let page = &mut root.app.encounters;
@@ -787,6 +791,11 @@ fn conditions(
             .unwrap_or_default()
             .trim()
             .to_owned();
+        if !is_condition(&words) {
+            // The reason comes into view with its field.
+            root.pages.encounters.focus = Some((owner.clone(), "effect"));
+            return;
+        }
         let changes = page.changing(&owner).and_then(|now| now.values.ok());
         let there = changes.is_some_and(|c| c.conditions.iter().any(|c| same_condition(c, &words)));
         if !words.is_empty() && !there {
@@ -811,6 +820,7 @@ fn conditions(
     let field = div().flex_1().child(field);
     let line = kit::h_flex().gap(XS).max_w(FORM_WIDTH);
     let line = line.child(field).child(button);
+    let line = kit::v_flex().child(line).children(wrong_name.map(wrong));
     column.child(kit::reveal::revealed(line, focus.then_some(Align::Least)))
 }
 

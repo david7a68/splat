@@ -3,7 +3,7 @@
 use crate::content_workspace::{Catalogue, EntryRef, note_id};
 use crate::design::memo::{Changed, Memo, Revised, Revision};
 use crate::design::{self, Acts, Tone, colors, icons};
-use crate::encounter_run::{FaultKind, RunGroup};
+use crate::encounter_run::{Carry, FaultKind, RunGroup};
 use crate::library::note_path;
 use crate::persistence::{Campaign, Module};
 use crate::state_context::StateContext;
@@ -149,7 +149,7 @@ pub struct Encounters {
     run: Option<crate::encounter_run::Run>,
     runs_known: Option<Uuid>,
     run_facts: Revised<RunFacts>,
-    pub carry: crate::encounter_run::Carry,
+    pub carry: Carry,
     history_shown: Option<Uuid>,
     history_blocked: Option<&'static str>,
     continue_key: Option<(u64, Option<Uuid>, Option<Uuid>, bool)>,

@@ -208,6 +208,7 @@ impl Open {
     }
 
     pub(super) fn follow(&mut self, snapshot: &Snapshot, files: &disk::Files<'_>) {
+        let conflict = self.conflict();
         let mut result = self.refresh(snapshot);
         if let Some(draft) = self.draft.as_mut().filter(|d| !d.source.is_empty()) {
             result = result.and(draft.check_disk(files));
@@ -218,7 +219,18 @@ impl Open {
         if let Some(form) = self.creature.as_mut().filter(|form| form.dirty()) {
             result = result.and(form.check_disk(files));
         }
-        self.saved = result.err().map(Err);
+        // The files say nothing about a write that failed: its words still wait.
+        if result.is_err() || conflict || !self.not_saved() {
+            self.saved = result.err().map(Err);
+        }
+    }
+
+    /// Whether a file of this editor was not as its draft read it.
+    pub(super) fn conflict(&self) -> bool {
+        let draft = self.draft.iter().map(|draft| &draft.disk);
+        let groups = self.groups().map(|group| &group.disk);
+        let form = self.creature.iter().map(|form| &form.disk);
+        draft.chain(groups).chain(form).any(disk::Conflict::differs)
     }
 
     pub(super) fn all_groups_mut(&mut self) -> impl Iterator<Item = &mut Doc<Team>> {

@@ -151,15 +151,26 @@ impl Encounters {
         let row = draft.row(key)?;
         let entry = row.entry(&snapshot.catalogue)?;
         let saved = snapshot.starting(row, draft.more.combat_sync)?;
-        let initial = |field: &str| entry.fields.get("splat_initial")?.get(field)?.as_i64();
         let changes = Overrides::parse(&row.overrides).ok()?;
-        let hp = if self.typed(key, "max_hp").is_some() {
-            None
-        } else if changes.max_hp.is_some() {
-            changes.resolve_for(entry, &row.side).ok()?.max_hp
+        let max = if changes.max_hp.is_some() {
+            // A fault in another stat says nothing about HP.
+            let alone = Overrides {
+                max_hp: changes.max_hp,
+                ..Overrides::default()
+            };
+            let now = alone.resolve_for(entry, &row.side);
+            now.ok().and_then(|now| now.max_hp)
         } else {
-            initial("hp").or_else(|| entry.stat("max_hp").filter(|max| *max > 0))
+            entry.stat("max_hp").filter(|max| *max > 0)
         };
+        // What the row gets without the box.
+        let usual =
+            |row: &Mapping| StartHp::of(entry, max, changes.max_hp.is_some(), row).now(&self.carry);
+        let [hp, _] = usual(&Mapping::new());
+        let mut other = saved.clone();
+        other.remove("temporary_hp");
+        let [_, temporary] = usual(&other);
+        let half_typed = self.typed(key, "max_hp").is_some();
         let value = |field: &str| saved.get(field).and_then(Value::as_i64);
         let starting = |field, label, usual| Starting {
             field,
@@ -167,10 +178,9 @@ impl Encounters {
             usual,
             value: value(field).filter(|value| *value >= 0),
         };
-        let temporary = initial("temporary_hp").unwrap_or(0);
         Some([
-            starting("hp", "Starting HP", hp),
-            starting("temporary_hp", "Temp HP", Some(temporary)),
+            starting("hp", "Starting HP", hp.filter(|_| !half_typed)),
+            starting("temporary_hp", "Temp HP", temporary.or(Some(0))),
         ])
     }
 

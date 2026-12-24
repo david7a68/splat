@@ -36,7 +36,8 @@ pub fn source(entry: &Entry, linked_campaign: Option<&str>) -> Option<Source> {
         });
     };
     let text = |key: &str| external.get(key).and_then(Value::as_str);
-    let linked = text("provider") == Some("dndbeyond") && text("campaign_id") == linked_campaign;
+    let linked = text("provider") == Some("dndbeyond")
+        && linked_campaign.is_some_and(|id| text("campaign_id") == Some(id));
     linked.then(|| Source::Linked {
         character_id: text("character_id").unwrap_or_default().to_owned(),
     })

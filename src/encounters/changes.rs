@@ -1,6 +1,7 @@
 //! How a row differs from its creature, and what the table shows for a row.
 
 use super::*;
+use crate::encounter_run::party_member;
 use splat::content::overrides::{Base, Change, same_condition};
 use std::ops::RangeInclusive;
 
@@ -235,17 +236,70 @@ pub fn max_hp(entry: &Entry, changed: Option<&Resolved>) -> Option<i64> {
     changed.map_or_else(|| entry.stat("max_hp"), |changed| changed.max_hp)
 }
 
-pub(super) fn starting_hp(max: i64, initial: &Mapping, party: bool) -> String {
-    let value = |field: &str| initial.get(field)?.as_u64();
-    let mut text = match value("hp") {
-        Some(hp) => design::fraction(hp, max),
-        None if party => format!("{max} max"),
-        None => max.to_string(),
-    };
-    if let Some(temp) = value("temporary_hp").filter(|n| *n > 0) {
-        text.push_str(&format!(" {}", design::temp_hp_text(temp)));
+/// The HP that a creature starts a fight with, as [`Encounters::start`] gives it.
+#[derive(Clone, Default, Hash, PartialEq, Eq, PartialOrd, Ord)]
+pub struct StartHp {
+    max: Option<i64>,
+    /// HP and temporary HP of the row, else of the creature's note.
+    own: [Option<i64>; 2],
+    party: bool,
+    /// The player that Party gives HP to, and whether it gives the temporary HP too.
+    player: Option<(Uuid, bool)>,
+}
+
+impl StartHp {
+    /// `max`: with the changes of the row. `changed`: the row has a maximum of its own, which takes
+    /// the place of the HP in the note. `initial`: what the row says.
+    pub(super) fn of(entry: &Entry, max: Option<i64>, changed: bool, initial: &Mapping) -> Self {
+        let row = |field: &str| initial.get(field)?.as_i64();
+        let note = |field: &str| entry.fields.get("splat_initial")?.get(field)?.as_i64();
+        let hp = row("hp").or_else(|| note("hp").filter(|_| !changed));
+        let temp = row("temporary_hp");
+        let party = party_member(entry);
+        Self {
+            max,
+            own: [hp.or(max), temp.or_else(|| note("temporary_hp"))],
+            party,
+            player: (party && row("hp").is_none()).then_some((entry.id, temp.is_none())),
+        }
     }
-    text
+
+    /// The maximum alone, where nothing knows what Party gives.
+    pub(super) fn most(entry: &Entry) -> Self {
+        let max = entry.stat("max_hp");
+        Self {
+            max,
+            own: [max, None],
+            party: party_member(entry),
+            player: None,
+        }
+    }
+
+    /// HP and temporary HP. Party decides for a player that it knows.
+    pub(super) fn now(&self, carry: &Carry) -> [Option<i64>; 2] {
+        let [hp, temp] = self.own;
+        let given = self.player.and_then(|(id, both)| {
+            let ([hp, temp], _) = carry.hp(id, self.max)?;
+            Some([hp, temp.filter(|_| both)])
+        });
+        let [now, extra] = given.unwrap_or_default();
+        [now.or(hp), extra.or(temp)]
+    }
+
+    /// `None` without a maximum.
+    pub fn words(&self, carry: &Carry) -> Option<String> {
+        let max = self.max?;
+        let [hp, temp] = self.now(carry);
+        let mut text = match hp.filter(|hp| *hp != max) {
+            Some(hp) => design::fraction(hp, max),
+            None if self.party => format!("{max} max"),
+            None => max.to_string(),
+        };
+        if let Some(temp) = temp.filter(|n| *n > 0) {
+            text.push_str(&format!(" {}", design::temp_hp_text(temp)));
+        }
+        Some(text)
+    }
 }
 
 pub const HP_NOT_SET: &str = "HP not set";
@@ -253,16 +307,15 @@ pub const HP_NOT_SET: &str = "HP not set";
 /// CR, XP, HP and AC, in that order.
 pub(super) fn stat_facts(
     entry: &Entry,
-    party: bool,
     changed: Option<&Resolved>,
-    initial: &Mapping,
+    hp: Option<String>,
 ) -> Vec<String> {
     let challenge = crate::library::presentation::challenge_text(entry);
     let cr = challenge.and_then(|text| text.split_whitespace().next());
     let xp = cr.and(challenge).and_then(content::challenge::xp);
     let ac = changed.map_or_else(|| entry.stat("armor_class"), |changed| changed.armor_class);
-    let hp = match max_hp(entry, changed) {
-        Some(max) => format!("HP {}", starting_hp(max, initial, party)),
+    let hp = match hp {
+        Some(hp) => format!("HP {hp}"),
         None => format!("{} {HP_NOT_SET}", icons::WARN),
     };
     cr.map(|cr| format!("CR {cr}"))
@@ -340,7 +393,7 @@ impl Snapshot {
         row: &Row,
         group: &str,
         open: bool,
-        (live, sync): (Option<&Party>, bool),
+        (live, sync, carry): (Option<&Party>, bool, &Carry),
         typed: &[(&str, &str)],
         ctx: &StateContext,
     ) -> RowLine {
@@ -369,9 +422,11 @@ impl Snapshot {
         });
         if let Some(line) = line {
             facts.extend(line.split(" · ").map(fact));
-        } else if let Some((entry, creature)) = entry.zip(creature) {
+        } else if let Some(entry) = entry.filter(|_| creature.is_some()) {
             let stats = resolved.as_ref().and_then(|stats| stats.as_ref().ok());
-            let stats = stat_facts(entry, creature.member.is_some(), stats, initial);
+            let changed = values.as_ref().is_ok_and(|values| values.max_hp.is_some());
+            let hp = StartHp::of(entry, max_hp(entry, stats), changed, initial).words(carry);
+            let stats = stat_facts(entry, stats, hp);
             facts.extend(stats.iter().map(|words| fact(words)));
         }
         let name = row.name(self);
@@ -466,7 +521,7 @@ impl Encounters {
                 row,
                 "",
                 self.open.expanded.as_ref() == Some(&row.key),
-                (live, draft.more.combat_sync),
+                (live, draft.more.combat_sync, &self.carry),
                 &typed,
                 ctx,
             );
@@ -502,7 +557,7 @@ impl Encounters {
                 row,
                 &group.more.side,
                 self.open.expanded.as_ref() == Some(&row.key),
-                (None, false),
+                (None, false, &self.carry),
                 &typed,
                 ctx,
             );
