@@ -132,6 +132,7 @@ pub(super) fn render(
         true => c.turn.current,
         false => c.text,
     };
+    let title_width = measure::width(window, Type::Title, &title);
     let name = kit::text::one_line(Type::Title, ink, title.clone());
     let name = kit::target(name.flex_1(), format!("Selected: {title}"));
     let first = kit::h_flex()
@@ -176,9 +177,12 @@ pub(super) fn render(
                 run.page.wants_side_closed = true;
             }
         }));
-    let life = several.is_none();
-    let life =
-        life.then(|| super::roster::life(run, index, theme::RUN_REGULAR, None, None, window));
+    // The name comes before the last change of HP, which the row has too.
+    let beside_name = width - title_width - correct.width(window) - theme::S * 4.0;
+    let life = several.is_none().then(|| {
+        let column = Some(beside_name);
+        super::roster::life(run, index, theme::RUN_REGULAR, column, None, window)
+    });
     let heading = kit::h_flex()
         .gap(theme::S)
         .child(name)

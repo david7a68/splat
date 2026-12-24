@@ -165,7 +165,8 @@ impl Stats<'_> {
         let header = heading("Skills", pitch)
             .gap(XS)
             .child(dot())
-            .child(kit::secondary_text("Proficient"));
+            // The scroll bar stands at this edge.
+            .child(kit::secondary_text("Proficient").pr(S));
         let rows = skill_order(self.record).into_iter().map(|at| {
             let skill = &self.record.character.skills[at];
             let half = skill.half_proficient && !skill.proficient && !skill.expertise;

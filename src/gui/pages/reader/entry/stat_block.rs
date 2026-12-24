@@ -116,6 +116,9 @@ pub(super) fn draw_prose(out: &mut Out<'_>, prose: &Prose, spells: &mut Spells) 
         match step {
             Step::Action(paragraph, step) => action(out, paragraph, step),
             Step::Paragraph(prose) => {
+                if let Some(control) = combat::counter_of(out, prose) {
+                    out.push(control);
+                }
                 if !combat || !combat::paragraph(out, prose) {
                     out.prose(prose);
                 }
@@ -230,8 +233,10 @@ fn action(out: &mut Out<'_>, paragraph: &str, action: &Action) {
         kit::target(row, name.clone())
     };
     let armed = (!fight).then(|| armed(out, &id, &[chip])).flatten();
+    // On the line of the name, so that it stands with no other action.
+    let counter = combat::counter_of(out, &chip.text);
     let line = kit::h_flex().w_full().flex_wrap().gap_x(S);
-    out.push(line.child(row).children(armed));
+    out.push(line.child(row).children(counter).children(armed));
     let text = out
         .actions
         .borrow_mut()

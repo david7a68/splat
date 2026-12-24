@@ -5,6 +5,7 @@ use super::tests_open::{open_saved, start};
 use crate::Page;
 use crate::combat_sync::SyncState;
 use crate::encounter_run::attack::Enter;
+use crate::encounter_run::effect::Move;
 use crate::encounter_run::{Command, Field, Panel, Phase, Run};
 use crate::fixtures::{RUN, RUN_12, RUN_20, RUN_ARENA, Seed};
 use crate::gui::harness::{Query, Shell, layouts};
@@ -14,6 +15,7 @@ use crate::gui::pages::screen::tests::rests::rolls_of;
 use crate::gui::theme::{self, Type};
 use crate::rolls::Mode;
 use gpui::{Bounds, Modifiers, Pixels, ScrollDelta, point, px};
+use splat::content::dice_text::{D20, RollLink};
 use splat::content::inspiration::Inspiration;
 use splat::dice::Random;
 use splat_campaign::file_batch::outside;
@@ -662,6 +664,12 @@ fn a_spellbook_spends_rolls_and_targets_from_the_card() {
     // The first roll of an action that recharges spends it, on the row and in the card.
     shell.click("Actions");
     shell.scroll_into_view(Query::under("run-reader", "Mark Cold Breath spent"));
+    let mark = shell.expect_unclipped(Query::under("run-reader", "Mark Cold Breath spent"));
+    let reader = shell.read(|root| root.pages.run.roster_scroll.bounds().right());
+    let mut names = shell.texts().into_iter();
+    let name = names.find(|(words, at)| words.starts_with("Cold Breath") && at.left() > reader);
+    let off = f32::from(name.unwrap().1.center().y - mark.center().y).abs();
+    assert!(off < 6.0, "the use is {off} px off the line of its action");
     on_run(&mut shell, |run| {
         let mut chips = run.chips(silver).into_iter();
         let breath = chips.position(|chip| chip.label.starts_with("Cold Breath"));
@@ -669,6 +677,8 @@ fn a_spellbook_spends_rolls_and_targets_from_the_card() {
     });
     shell.click_through(&[OTHER, "Roll damage"]);
     shell.expect_unclipped("Cold Breath is spent");
+    // While the action takes targets, the words of a row are a part of the target.
+    shell.click("Stop action");
     let name = shell.read_run(|run| run.rows()[silver].shown_name());
     let menu = format!("Cold Breath of {name} rolls by itself: open its menu");
     shell.scroll_into_view(&*menu);
@@ -742,6 +752,45 @@ fn a_long_roster_builds_only_the_rows_in_view() {
         "states that are nearly empty give their room to the names"
     );
     shell.capture("run-large-roster__02-roster-of-20__960x640");
+    // In one narrow line, the result of a roll goes before the note, and what has no room is in a
+    // count. An action that recharges shows `spent` alone.
+    let [noted, due, spent] = ["Cinder Wolf 3", "Cinder Wolf 1", "Cinder Wolf 5"];
+    let at = [noted, due, spent].map(|name| index(&mut shell, name));
+    play(
+        &mut shell,
+        Command::Note(at[0], "Holds the bridge until the dawn bell".into()),
+    );
+    play(&mut shell, Command::Damage(at[1], 1));
+    give(&mut shell, due, "Prone");
+    give(&mut shell, spent, "Fire Breath recharge 5-6");
+    on_run(&mut shell, |run| {
+        let check = RollLink::d20(D20::Check, 1, "Strength");
+        for row in &at[..2] {
+            run.roll_alone(*row, &check, Mode::Normal, false).unwrap();
+        }
+    });
+    on_run(&mut shell, |run| {
+        let mut breath = run.rows()[at[2]].conditions.iter();
+        let breath = breath.position(|it| it.name() == "Fire Breath").unwrap();
+        run.apply(Command::Counter(at[2], breath, Move::Recharge))
+            .unwrap();
+        while run.current() != Some(at[2]) {
+            run.fixture_state().random = Random::controlled([1; 6]);
+            run.next_turn();
+        }
+    });
+    shell.capture("run-large-roster__03-narrow-states__960x640");
+    shell.expect_unclipped(&*format!("Read the note on {noted}"));
+    let counts = ["Read all conditions for", "More that waits for"];
+    let count = counts.map(|count| format!("{count} {due}"));
+    assert!(
+        count.iter().any(|count| shell.has_target(count)),
+        "Prone has no count"
+    );
+    let line = shell.expect_unclipped(spent);
+    let words = shell.drawn_words().into_iter();
+    let mut words = words.filter(|(_, at)| line.contains(&at.center()));
+    assert!(words.any(|(words, _)| words.ends_with(" spent") && !words.contains("Fire")));
     on_run(&mut shell, |run| {
         let model = run.rows()[run.state().order[0]].clone();
         for at in 0..280 {
@@ -797,11 +846,7 @@ fn a_long_roster_builds_only_the_rows_in_view() {
     assert!(shell.shows_text(&last), "a new line shows at the top");
 
     // Prep of 300 lines builds those in view, and Tab brings a far link into view.
-    let link = splat::content::dice_text::RollLink::d20(
-        splat::content::dice_text::D20::Check,
-        6,
-        "Strength",
-    );
+    let link = RollLink::d20(D20::Check, 6, "Strength");
     let lines = "A line of the plan.\n\n".repeat(300);
     on_run(&mut shell, |run| {
         run.setup_details = format!("{lines}{} to lift the gate.\n", link.markdown("+6"));
@@ -867,13 +912,18 @@ fn long_names_keep_the_header_and_the_roster_readable() {
         let cell = shell.expect_unclipped(&*format!("Name of {name}"));
         let states = shell.expect_unclipped(&*format!("Read all conditions for {name}"));
         assert!(!cell.intersects(&states));
-        // A part shows with its word or it is in the count: no icon stands alone.
-        let first = match state {
-            SyncState::Conflict => format!("Review conflict for {name}"),
-            _ => "Rule: Blinded".to_owned(),
-        };
-        let first = shell.expect_unclipped(&*first);
-        assert!(first.size.width >= px(48.0) && first.right() <= states.left());
+        // A part shows with its word or it is in the count: no icon stands alone. What waits for the
+        // DM comes before the end of a name, and a name of usual length before the conditions.
+        if state == SyncState::Conflict {
+            let first = shell.expect_unclipped(&*format!("Review conflict for {name}"));
+            assert!(first.size.width >= px(48.0) && first.right() <= states.left());
+        } else {
+            let wolf = shell.expect_unclipped("Name of Cinder Wolf 5");
+            let mut words = shell.drawn_words().into_iter();
+            assert!(
+                words.any(|(words, at)| words == "Cinder Wolf 5" && wolf.contains(&at.center()))
+            );
+        }
         let size = if state == SyncState::Error { "b" } else { "a" };
         shell.capture(&format!("run-roster-conflict__06{size}-long-name__960x640"));
         shell.click(&format!("Read all conditions for {name}"));
@@ -942,6 +992,7 @@ fn a_long_fight_says_in_words_what_the_dm_must_hear() {
     let views = layouts("fight-words", Seed::LargeRosters, |shell| {
         open_saved(shell, RUN_20);
         let wolf = turn(shell).unwrap();
+        let redo = shell.expect_unclipped("id:run-redo");
         for words in ["Frightened", "Bless 1 round"] {
             give(shell, &wolf, words);
         }
@@ -964,7 +1015,6 @@ fn a_long_fight_says_in_words_what_the_dm_must_hear() {
         word(shell, reminder, if narrow { &count } else { "Bless" });
         shell.capture_step("fight-words__01-turn");
         // More than the line has room for: whole words, then how many more there are.
-        let redo = shell.expect_unclipped("id:run-redo");
         let long = ["Held by the roots", "Blinded by ash", "Marked by the wolf"];
         for words in long {
             give(shell, &wolf, words);
@@ -1180,6 +1230,16 @@ fn fight_layouts() {
         give(shell, quiet, "Prone");
         let moved = still.top() - name_of(shell, quiet).top();
         on_run(shell, Run::undo);
+        let words = "Holds the bridge until the dawn bell";
+        let row = index(shell, quiet);
+        play(shell, Command::Note(row, words.into()));
+        let mut texts = shell.texts().into_iter();
+        assert!(
+            texts.any(|(text, _)| text.contains(words)),
+            "a note with room is whole"
+        );
+        shell.capture_step("fight-phases__10c-whole-note");
+        on_run(shell, Run::undo);
         shell.press("ctrl-1");
         let next = shell.read_run(|run| (run.enter_does(), index_in(run, OTHER)));
         assert_eq!(next.0, Some(Enter::Target(next.1)), "at the same target");
@@ -1188,6 +1248,33 @@ fn fight_layouts() {
         shell.press("ctrl-z ctrl-z");
         whole(shell, &[verdict]);
         shell.press("m enter escape");
+        // The largest change of HP stands whole beside the menu of its row. In the panel the name
+        // comes before it.
+        let large = "Adult Black Dragon";
+        let was = shell.read_run(|run| run.rows()[index_in(run, OTHER)].clone());
+        let row = index(shell, OTHER);
+        on_run(shell, |run| {
+            let row = &mut run.fixture_state().participants[row];
+            (row.name, row.hp_by) = (large.into(), was.hp_by);
+            row.set_health(Some(195), Some(195)).unwrap();
+        });
+        shell.click(large);
+        play(shell, Command::Damage(row, 182));
+        let trace = format!("\u{2212}182 HP for {large}");
+        let trace = shell.expect_unclipped(Query::under("run-roster", &trace));
+        let menu = shell.expect_unclipped(&*format!("id:run-row-more-{}", was.key));
+        assert!(!trace.intersects(&menu), "{menu:?} covers {trace:?}");
+        let title = shell.expect_unclipped(&*format!("Selected: {large}"));
+        let need = shell.update(|_, window, _| measure::width(window, Type::Title, large));
+        assert!(
+            title.size.width >= need - px(1.0),
+            "{title:?} cuts the name"
+        );
+        shell.capture_step("fight-phases__10b-large-change");
+        on_run(shell, |run| {
+            run.undo();
+            run.fixture_state().participants[row] = was;
+        });
 
         // The card opens at the actions, and later at the place where the DM left it.
         shell.click(CASTER);
@@ -1297,16 +1384,12 @@ fn fight_layouts() {
         on_run(shell, Run::enter);
         if shell.shows_text("Ember Cultist:") {
             let actor = shell.expect_text(Query::from("Ember Cultist:"));
-            // The narrowest head has the actions in their menu.
-            let narrow = shell.size().width <= px(960.0);
-            let action = match narrow {
-                true => "id:run-compact-more".to_owned(),
-                false => shell.target_starting("Scorching Sickle"),
-            };
+            let action = shell.target_starting("Scorching Sickle");
             assert!(actor.right() <= shell.expect_unclipped(&*action).left());
-            if narrow {
-                shell.click(&action);
-                let item = shell.target_starting(Query::menu("Scorching Sickle"));
+            // The narrowest head has one action, and the others in their menu.
+            if shell.size().width <= px(960.0) {
+                shell.click("id:run-compact-more");
+                let item = shell.target_starting(Query::menu("Ember Burst"));
                 shell.expect_unclipped(Query::menu(&item));
                 shell.press("escape");
             }
@@ -1544,13 +1627,27 @@ fn fight_layouts() {
         });
         for (name, last) in [("Cinder Wolf 8", "Poisoned"), ("Cinder Wolf 9", "Prone")] {
             shell.scroll_into_view(name);
-            let count = format!("Read all conditions for {name}");
-            if shell.has_target(&count) {
-                shell.expect_unclipped(&*count);
+            // While the action takes targets, the count is a part of the target.
+            let row = shell.expect_unclipped(name);
+            let words = Vec::from_iter(shell.texts());
+            let counts = |words: &str| {
+                let words = words.trim();
+                let count = words.strip_prefix('+').or(words.strip_suffix(" more"));
+                count.is_some_and(|count| count.parse::<u8>().is_ok())
+            };
+            let mut own = words.iter().filter(|(_, at)| row.contains(&at.center()));
+            if let Some((words, at)) = own.find(|(words, _)| counts(words)) {
+                let sizes = [theme::RUN_COMPACT, theme::RUN_REGULAR, theme::RUN_LARGE];
+                let whole = shell.update(|_, window, _| {
+                    let width = |size| measure::width_at(window, Type::Body, px(size), words);
+                    let mut widths = sizes.map(|scale| width(scale.condition)).into_iter();
+                    widths.any(|width| (width - at.size.width).abs() <= px(1.0))
+                });
+                let inside = at.left() >= row.left() && at.right() <= row.right();
+                assert!(whole && inside, "{name} cuts {words:?}: {at:?} in {row:?}");
                 continue;
             }
-            let row = shell.expect_unclipped(name);
-            let words = shell.texts().into_iter();
+            let words = words.into_iter();
             let words = Vec::from_iter(words.filter(|(words, _)| words.trim() == last));
             let whole = words.iter().map(|(_, at)| at.size.width).max();
             let mut own = words.iter().filter(|(_, at)| row.contains(&at.center()));

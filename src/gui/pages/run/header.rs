@@ -416,8 +416,8 @@ fn tools(
     let free = |add: &kit::Button| width - taken - add.width(window);
 
     // Undo has its width from the room beside the words of `Add to fight`, so that Redo keeps its
-    // place under the pointer when a roll comes. Only a long reminder makes Undo smaller.
-    let undo = (free(&add) * 0.5).clamp(UNDO_LEAST, px(300.0));
+    // place under the pointer when a roll or a reminder comes.
+    let undo = (free(&add) * 0.35).clamp(UNDO_LEAST, px(300.0));
     let wide = free(&add) - undo >= px(360.0);
     let add = match rolled && !wide {
         true => add.glyph(icons::ADD),
@@ -435,10 +435,6 @@ fn tools(
         false => px(0.0),
     };
     let needs = reminders.as_ref().map(|it| reminder_widths(it, window));
-    let undo = match needs {
-        Some((whole, _)) => undo.min(free - whole - claim).max(UNDO_LEAST),
-        None => undo,
-    };
     // The total of a roll is never cut. Beside ten reminders or more Undo gives the last pixels.
     let gap = if narrow { theme::XS } else { theme::S };
     let total = crate::gui::live_rolls::total_width(reader, window);

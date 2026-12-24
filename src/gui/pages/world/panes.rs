@@ -368,7 +368,8 @@ fn repair(
         .child(kit::OpenFile::Edit(path.clone()).link("world-repair-edit"))
         .child(kit::OpenFile::Show(path).link("world-repair-show"))
         .child(close);
-    let head = kit::v_flex()
+    let leave = kit::on_act(cx, |root| root.app.world_page.close_repair());
+    let head = kit::pane_step::form(Default::default(), leave)
         .gap(theme::S)
         .child(kit::text(title, theme::colors().text, file.to_owned()))
         .child(links);

@@ -3238,11 +3238,19 @@ is armed the column says `HIT` and gives the chance to hit.
 - In a list with more rows, from 760 px the roster uses the regular type and a separate states column. Below
   that it uses the compact type. When the rows do not fit at 52 px, a roster from 560 px wide or with ten rows or more keeps the states
   beside HP and lets the rows shrink to 28 px (32 px from 760 px wide). Else the states go below the name.
-- The name takes at most 432 px. Keep a copy number or a tag when a name is cut. In a narrow roster the names
-  take the width that no state needs.
+- The name takes at most 432 px. Keep a copy number or a tag when a name is cut. In a narrow roster a name of up
+  to 120 px is whole before the conditions get more, and a longer one takes the width that no state needs.
+- **What gives way in a narrow row**, from the first to the last: the words of the note and
+  the facts at the end, the conditions after the first (they go into the count), the result of a roll, the mark of the
+  note, the first condition, the end of the name, what waits for the DM, and the HP with its change. `Plan::new` gives the HP, what waits and the name their room, and
+  `States::fitted` does the rest. The count always has its room, and the menu of the row has what waits. The hint has
+  what went. An action that recharges shows `spent` alone when the name of its action has no room.
+- The HP column has room for the largest change that a creature can get. In one line, a change that is wider takes
+  its room from the states of its own row, so no change moves a column.
 - States below a name stand close under it. Their links start under the middle of the row, because a click on
   the middle chooses the creature. A name keeps its line with no state too, so a state that comes moves nothing.
-- Each row of a running fight keeps the room of its menu button, so the button covers no link under the pointer.
+- Each row of a running fight keeps the room of its menu button, so the button covers no number and no link. When
+  the names need that room in a list of two lines, the button stands at the end of the second line.
 - A row shows a hint only when it cuts something: the whole name, all the states, or both. Else a hint would cover
   the next targets. What a click does stands beside the armed action and on `Damage`.
 - `State::listed` gives the rows in the order on screen, and the keyboard goes through the same list: in Setup
@@ -3257,7 +3265,7 @@ is armed the column says `HIT` and gives the chance to hit.
 - `State::turn_after` says who is next, for the chevron, for `Next: …` and for `Next turn`. A creature that
   waits to move to a lower total can be next again. That is a new turn: targets, shares and Amount clear.
 - Show current and maximum HP above a thin bar, with temporary HP as `+5 temp` and its own part
-  of the bar. In a narrow row `temp` goes before the last change is cut. HP is bold on the current row and
+  of the bar. In a narrow row the word `temp` goes first, then the last change. In the panel the name comes before the change. HP is bold on the current row and
   when it is damaged. Every number and word beside it stands on its baseline (`hp::beside`), because
   GPUI lines up the boxes of two sizes and not their letters. The card uses the same display (`roster::life`).
 - Every row keeps its side mark and portrait. The right end of a row has its menu button, as in a list
@@ -3269,14 +3277,16 @@ is armed the column says `HIT` and gives the chance to hit.
 **States** (`roster::States`). First come the HP word and what waits for the DM: a missing initiative, a conflict,
 a due save and a number. The two answers of an open save have their question: `Save? Failed · Saved`. Then death saves and concentration, the effects, and the plain conditions. When space is
 short, the HP word goes first, because the number says it, and so does `Concentrating` beside a due save. The DM's
-note comes after the conditions and their count, with its icon and as many of its first words as have room, else
+note comes after the conditions and their count, with its icon and as many of its words as have room, else
 its icon alone. The first states, one condition and the count keep their room before that icon. Without it, the note is
 in the hint of the row and in its menu. The other words become short (`Conc.`, `DC 12`, `Apply 8`). The name of the
 first condition can be cut to a few letters, and the level of Exhaustion always stays. No other icon stands without
 its word or its number: what does not fit counts in `2 more` (`+2` in a narrow room). What waits for the DM has its
-room before that count and before the result of a roll. When there is no room for the result too, the hint has it.
-Last come the facts that show only when there is room: a side of its own, `as <creature>`, changes, loot and the
-sync state. The accessible name holds every word. Each part has its own press:
+room before the other states. When there is no room for the result of a roll too, the hint has it.
+Last come the facts: a side of its own, `as <creature>`, changes, loot and the
+sync state. They have their room before the words of the note. The accessible name holds every word. While an action
+takes targets, the conditions, the note, the count and the facts of a possible target are a part of it, so a click on
+them chooses the row. Else each part has its own press:
 
 | Part | Press |
 | --- | --- |
@@ -3358,8 +3368,8 @@ the rows or their places. In a list below 640 px the phase has one more line, ov
    its smaller size, then both names are cut.
 2. Undo and Redo, one place for what the DM must hear now (the turn's reminders and the last D&D Beyond roll, else
    the fight's name when it has room), `Add to fight`, the `Fight` menu and the `Log` and `Prep` tabs. The last roll
-   always shows, in a small place its total only, because the DM waits for it. The reminders get the room beside it. When
-   their words do not fit there, Undo gives some of its width. After the first roll `Add to fight` is its icon in a line
+   always shows, in a small place its total only, because the DM waits for it. The reminders get the room beside it.
+   After the first roll `Add to fight` is its icon in a line
    that is not wide, and the next roll moves nothing. `Alt+R` opens the list of the rolls.
    Reminders that do not fit show the start of the first one and how many
    more there are, `Lair action at 20 +2`, and only the number in the narrowest place; a press opens the list. The menu has the acts on the whole fight: the way
@@ -3413,7 +3423,8 @@ which scrolls. A stat block opens at its actions the first time in a fight, and 
 
 Each number stands under the name of its own creature (`Run::card_apart`). While an action has another target,
 the top is about the target (an attack adds its AC: `AC 13 · Bite by Cinder Wolf 1`), and the name of the actor comes first
-in the line over its stat block. Beside Lookup the actor's name comes before its actions. The help on how to use
+in the line over its stat block. Beside Lookup the actor's name comes before its actions, and the first
+action keeps its button in the narrowest head. The help on how to use
 an action shows until the first one of the fight. The place of the action keeps its room, so that a click on an
 action or a target moves nothing.
 
@@ -3558,8 +3569,8 @@ The first roll of an action with a recharge or with uses per day spends one, and
 `Legendary Actions` spends a legendary use (`Run::use_of`). One Undo step
 has the use and the concentration that the roll starts. The rolls of one spell in one turn spend one use, and
 so do those of a spell that its caster still holds.
-The card shows `Ready` or `Spent` beside the action. At the start of the turn the header's reminder says the
-roll: `Fire Breath: rolled 3, still spent`. For that turn the row says `recharged` or `still spent` in place of
+The card shows `Ready` or `Spent` on the line of the action's name. At the start of the turn the header's reminder says the
+roll: `Fire Breath: rolled 3, still spent`. For that turn the row says `recharged` or `still spent` (`spent` in a narrow row) in place of
 `ready` or `spent`, and the card says `Recharged` or `Still spent` (`effect::rolled_now`). After damage to a row that concentrates, each hit adds one save,
 saved with the run. The oldest shows first, and the menu says how many more are due. A failed save or the end
 of concentration ends them all. Another row's step ends none, and Undo of a hit takes back the save it added.
