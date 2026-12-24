@@ -915,8 +915,8 @@ impl States {
     /// end of a name only for what waits.
     ///
     /// Returns the parts that fit, whether they are all of the words, and how many of these have no
-    /// room: something that waits, the count, the mark of the note. A part of `first` with a press
-    /// waits.
+    /// room: something that waits, the first condition, the count, the mark of the note. A part of
+    /// `first` with a press waits.
     fn fitted(
         mut self,
         p: &Participant,
@@ -1053,6 +1053,7 @@ impl States {
             } else {
                 hidden += 1;
                 waiting += usize::from(waits);
+                lost += usize::from(at == cuts);
             }
         }
         lost += waiting;
@@ -1606,8 +1607,8 @@ fn row(
     });
     let fitted = |room| States::new(run, index).fitted(p, room, scale, window);
     let (mut parts, mut whole, lost) = fitted(room - taken);
-    // The result of a roll goes before the mark of the note, the count and what waits. The hint has
-    // it then.
+    // The result of a roll goes before the mark of the note, the first condition, the count and what
+    // waits. The hint has it then.
     if lost > 0 && taken > px(0.0) {
         let (more, _, less) = fitted(room);
         if less < lost {

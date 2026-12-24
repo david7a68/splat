@@ -13,6 +13,8 @@ pub(super) struct Step {
     pub spells: Vec<u64>,
     /// The use that is spent while this step stands.
     pub used: Option<rolling::Used>,
+    /// What the DM chose for the armed action before this step. Undo gives it back.
+    pub chosen: Vec<rolling::Chosen>,
     /// The numbers that this step applied. Undo gives them back.
     pub numbers: dock::Applied,
     /// A turn starts with this act. Its creature can be the one that had the turn before it.

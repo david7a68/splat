@@ -354,6 +354,10 @@ impl Run {
     }
 
     pub fn toggle_target(&mut self, index: usize) {
+        self.choose_targets(|run| run.put_or_take_target(index));
+    }
+
+    fn put_or_take_target(&mut self, index: usize) {
         if self.is_target(index) {
             if !self.retarget(|run| run.page.remove_target(index)) {
                 return;
@@ -477,7 +481,8 @@ impl Run {
             return;
         }
         let half = self.takes_half(index);
-        self.set_share(index, if half { Share::Full } else { Share::Half });
+        let share = if half { Share::Full } else { Share::Half };
+        self.choose_targets(|run| run.set_share(index, share));
         self.page.focus = Some(FocusTarget::Amount);
     }
 

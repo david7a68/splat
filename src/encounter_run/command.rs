@@ -428,15 +428,18 @@ fn several(next: &mut State, commands: Vec<Command>, ties: bool) -> Result<Did, 
     let many = rows.len() > 1 && rows.len() == commands.len() && commands.windows(2).all(same);
     let mut labels: Vec<StepWords> = Vec::new();
     let mut most = (0, 0);
-    for (at, command) in commands.into_iter().enumerate() {
+    for command in commands {
         if let Command::Damage(_, amount) | Command::Hit(_, amount, _) = command {
-            most = most.max((amount, at));
+            most = most.max((amount, labels.len()));
         }
+        let counts = matches!(command, Command::Counter(..));
         let (label, line) = match command {
             Command::Counter(index, at, press) => counter(next, index, at, press)?,
             command => participant(next, command, ties)?,
         };
-        labels.push(label);
+        // Two uses of one counter are one act.
+        let again = counts && labels.last().is_some_and(|last| last.whole == label.whole);
+        labels.extend((!again).then_some(label));
         next.log.push(line);
     }
     let last = next.log.pop().filter(|_| !labels.is_empty());

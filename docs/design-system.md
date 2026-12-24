@@ -3401,10 +3401,13 @@ fight, also from Amount until the DM types there. Then it edits the field. Ctrl+
 several rows counts them (`10 damage for 3 participants`), and one with different acts says `2 changes` when its
 words do not fit. The steps last until the run closes, at most 100.
 
-- While an action waits for its targets, Undo takes back what the DM chose for it, newest first: each target that
-  came or went (`Undo: target Cinder Wolf 2`), then the action itself, as Stop does (`Undo: choose Fireball`). This
-  writes nothing, and it has no Redo. The next Undo takes back a step of the fight. The choices end with the roll of
-  the damage, a step of the fight, an outside change of the fight file, or a creature that leaves (`Dock::chosen`).
+- While an action waits for its targets, Undo takes back what the DM did for it, newest first: each target that
+  came or went (`Undo: target Cinder Wolf 2`), each ruling on a save (`Undo: ruling on Cinder Wolf 2`), then the
+  action itself, as Stop does (`Undo: choose Fireball`). This writes nothing, and it has no Redo. The next Undo takes
+  back a step of the fight. All of this is one list (`Dock::chosen`), and an act on the targets goes through
+  `Run::choose_targets`. A step of the fight takes the list with it, and its Undo gives the list back. `Resume` gives
+  it back too. A key that leaves the targets ends the entries for them. The roll of the damage, an outside change of
+  the fight file, or a creature that leaves ends the entries from before it.
 - Undo writes the file first, and only while the file holds the bytes that the run wrote or read. Else nothing
   changes and the footer says why, with the file's choices.
 - Each step holds only what its act changed (`src/encounter_run/step.rs`). A value that something else changed
@@ -3577,9 +3580,11 @@ Words read `Bless 9`, `Bless · last round`, `Bless · time is up`, `Legendary a
 counter that is full does not show in the roster. The row's menu has the same moves under `Counters`.
 
 The first roll of an action with a recharge or with uses per day spends one, and that of an action under
-`Legendary Actions` spends a legendary use (`Run::use_of`). One Undo step
-has the use and the concentration that the roll starts. The rolls of one spell in one turn spend one use, and
-so do those of a spell that its caster still holds.
+`Legendary Actions` spends a legendary use, or as many as `(Costs 2 Actions)` says (`Run::uses_of`). The counter
+`Legendary actions` can be from the stat block or typed by the DM. One Undo step has the uses and the concentration
+that the roll starts. In one turn, a spell, a save or a legendary action spends its use one time, also when the DM
+arms it again. An attack with uses per day (`Spear (2/Day)`) spends one for each attack. A spell that its caster still
+holds spends no more, but a legendary action that casts it does.
 The card shows `Ready` or `Spent` on the line of the action's name. At the start of the turn the header's reminder says the
 roll: `Fire Breath: rolled 3, still spent`. For that turn the row says `recharged` or `still spent` (`spent` in a narrow row) in place of
 `ready` or `spent`, and the card says `Recharged` or `Still spent` (`effect::rolled_now`). After damage to a row that concentrates, each hit adds one save,
@@ -5072,7 +5077,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   another limit for it, or none (`Remote::moved_limit`). The question shows the DM's own number (`1 left`) beside
   the sheet's (`2 of 4 left`). Of the slot levels it names each one that the choice settles: another count, or a
   count that the DM set against another limit. The list of unsent changes does the same, and names every level
-  after an Undo, until the next read. Only the choice sets the count against the new limit. A value that D&D
+  after an Undo, until the next read. Only the choice sets the count against the new limit. When Splat itself wrote
+  the new maximum HP, it asks nothing: the HP that are gone stay gone, as on the sheet (29 of 30 is 34 of 35). A value that D&D
   Beyond sends in a wrong form has no control and is named.
 - `Short rest…`, `Long rest…` and, at 0 HP, `Restore to life…` open one dialog. It names the character and says
   that D&D Beyond cannot undo it. `Cancel` comes first. A short rest offers Hit Dice; a restore has one button

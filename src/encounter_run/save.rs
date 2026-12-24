@@ -317,14 +317,13 @@ impl Run {
         }
         let undo = Some(format!("Undo: {}", label.whole));
         step.short = label.short;
+        step.chosen = std::mem::take(&mut self.dock.chosen);
         let id = ResultOrder::step(HasUndo::Now);
         self.steps.push(RunStep::new(id, label.whole, undo, step));
         self.count_change(RunAct::Done(id.number()));
     }
 
     fn count_change(&mut self, act: RunAct) {
-        // The choices for an action are newer than each step, or they end.
-        self.dock.chosen.clear();
         self.added.clear();
         self.last_act = act;
         self.count_step();
@@ -440,6 +439,7 @@ impl Run {
         (self.notice, self.kept_temp) = (None, None);
         self.end_waiting();
         self.travel_numbers(&step, forward);
+        let chosen = std::mem::take(&mut self.dock.chosen);
         let act = if forward {
             RunAct::Done
         } else {
@@ -466,6 +466,11 @@ impl Run {
             if matches!(step.numbers, dock::Applied::Field { .. }) {
                 self.returned = self.field_now();
             }
+        }
+        // The choices from before the step are the older ones.
+        step.chosen.extend(chosen);
+        if !forward && self.armed().is_some() {
+            self.dock.chosen = std::mem::take(&mut step.chosen);
         }
         let starts_turn = step.starts_turn && self.state.phase == Phase::Running;
         if !forward && step.words == END_STEP {

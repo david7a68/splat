@@ -450,18 +450,21 @@ fn hp_exchange_reads_before_sending_and_confirms_with_a_fresh_sheet() {
     turn(&mut sync, &mut wire, false);
     assert_eq!((wire.writes.len(), wire.remote.max_hp), (2, 35));
     assert!(asked(&sync).is_empty() && !sync.pending_changes());
-    // The DM changes the HP while the new maximum is on its way. Splat made that difference
-    // itself. It asks when another person changed the HP, or when the DM wants the old maximum.
+    // The DM changes the HP while the new maximum is on its way, from 25 of 30. The HP that are
+    // gone stay gone, also when the DM wants the old maximum again. Splat asks only when another
+    // person changed the HP.
     let part = |sync: &CombatSync, label: &str| {
         let mut life = sync.editor().unwrap().life.into_iter();
         life.find(|step| step.label == label).unwrap()
     };
-    for (hp, theirs, back, asks) in [
-        (29, None, false, false),
-        (30, Some(("removedHitPoints", 12)), false, true),
-        (30, Some(("temporaryHitPoints", 4)), false, true),
-        (29, None, true, true),
+    for (hp, theirs, back, most) in [
+        (29, None, false, Some(35)),
+        (25, None, false, Some(35)),
+        (30, Some(("removedHitPoints", 12)), false, None),
+        (30, Some(("temporaryHitPoints", 4)), false, None),
+        (29, None, true, Some(30)),
     ] {
+        let asks = most.is_none();
         let mut wire = Fake::new(full_remote(true));
         wire.remote.groups.get_mut("hp").unwrap()["removedHitPoints"] = 5.into();
         let mut sync = synced(&wire.remote);
@@ -471,8 +474,10 @@ fn hp_exchange_reads_before_sending_and_confirms_with_a_fresh_sheet() {
         let bonus = part(&sync, "Maximum HP modifier");
         sync.step(&bonus, 5);
         send(&mut sync, &mut wire);
-        let life = part(&sync, "Current HP");
-        sync.step(&life, hp);
+        for hp in [26, hp] {
+            let life = part(&sync, "Current HP");
+            sync.step(&life, hp);
+        }
         if back {
             sync.step(&bonus, 0);
         }
@@ -484,12 +489,10 @@ fn hp_exchange_reads_before_sending_and_confirms_with_a_fresh_sheet() {
             .writes
             .iter()
             .filter(|sent| sent.route.ends_with("taken"));
-        assert_eq!(sent.count(), usize::from(!asks), "{case}");
-        let left = wire.remote.max_hp
-            - wire.remote.groups["hp"]["removedHitPoints"]
-                .as_i64()
-                .unwrap();
-        assert!(asks || (left == hp && !sync.pending_changes()), "{case}");
+        assert_eq!(sent.count(), usize::from(!asks && hp != 25), "{case}");
+        let gone = &wire.remote.groups["hp"]["removedHitPoints"];
+        let same = most == Some(wire.remote.max_hp) && *gone == json!(30 - hp);
+        assert!(asks || (same && !sync.pending_changes()), "{case}");
     }
 }
 #[test]
@@ -838,7 +841,7 @@ fn response_keeps_newer_edits_and_does_not_conflict_with_own_write() {
 #[test]
 fn a_read_with_nothing_to_send_does_not_hold_a_close_and_a_write_does() {
     let old = remote();
-    for (lost_reply, restart) in [(false, true), (true, true), (true, false)] {
+    for (wordsreply, restart) in [(false, true), (true, true), (true, false)] {
         let mut sync = synced(&old);
         sync.dispatch(|_, _| mpsc::channel().1);
         assert!(sync.busy() && !sync.unconfirmed());
@@ -864,7 +867,7 @@ fn a_read_with_nothing_to_send_does_not_hold_a_close_and_a_write_does() {
         assert!(sync.unconfirmed(), "the DM's change is on its way");
         // Both values were stepped back while the write was on its way. The
         // earlier values reached the sheet before the fresh read.
-        if lost_reply {
+        if wordsreply {
             // The fake transport dropped its sender after dispatch.
             sync.poll_exchange();
             assert_eq!(
@@ -1200,12 +1203,19 @@ fn a_rest_waits_for_unsent_changes_and_conflicts_and_goes_only_once() {
     sync.start();
     assert!(!sync.awaiting_action(), "restarting never repeats the rest");
 }
-/// A number of HP that the DM chose, as they read it: what is left of `most`.
+/// The HP that the DM chose, as they read it on the screen: `left` of `most`.
 #[derive(Clone, Copy)]
 struct Chosen {
-    count: Count,
+    left: i64,
+    most: i64,
     /// The DM only put back what the sheet had, or what was on its way.
     same: bool,
+}
+impl Chosen {
+    /// The sheet can say that more is gone than there is.
+    fn is(self, gone: i64) -> bool {
+        gone == self.most - self.left || (self.left == 0 && gone >= self.most)
+    }
 }
 /// The DM and another person change one sheet. The rule that each write must keep: Splat writes a
 /// number only when the DM chose exactly that number, and only over a value that the DM saw.
@@ -1222,6 +1232,8 @@ struct Table {
     /// The HP that the sheet took, until the maximum of the DM is there too.
     taken: Option<Chosen>,
     others: bool,
+    /// Another person changed the sheet, a reply was lost, or Splat stopped. Else it asks nothing.
+    disturbed: bool,
     trace: Vec<String>,
     fault: Option<&'static str>,
 }
@@ -1239,6 +1251,7 @@ impl Table {
             written: BTreeSet::new(),
             taken: None,
             others: false,
+            disturbed: false,
             trace: Vec::new(),
             fault: None,
         }
@@ -1251,7 +1264,7 @@ impl Table {
     }
     fn theirs(&mut self, (what, more): (u32, i64)) {
         self.trace.push(format!("another person: {what} {more}"));
-        self.others = true;
+        (self.others, self.disturbed) = (true, true);
         let sheet = &mut self.wire.remote;
         let (key, field) = match what {
             1 => ("hp", "removedHitPoints"),
@@ -1280,8 +1293,11 @@ impl Table {
             2 => ("Temporary HP", value),
             _ => ("Maximum HP modifier", (value % 3) * 5),
         };
-        let life = sync.editor().unwrap().life;
-        let step = life.into_iter().find(|step| step.label == label).unwrap();
+        let Some(editor) = sync.editor() else {
+            return;
+        };
+        let mut life = editor.life.into_iter();
+        let step = life.find(|step| step.label == label).unwrap();
         let (field, was) = (editor::Field::of(&step), step.value);
         sync.step(&step, value);
         let now = sync.value(&field).unwrap();
@@ -1290,7 +1306,6 @@ impl Table {
         }
         self.trace.push(format!("the DM: {label} {was} to {now}"));
         self.saw(sync, &step.key);
-        let count = sync.count("hp", "removedHitPoints").unwrap();
         let sent = sync.pending.as_ref();
         let sent = sent.filter(|pending| pending.writes.contains(&step.key));
         let last = sent.map(|pending| &pending.sent[&step.key]);
@@ -1301,21 +1316,26 @@ impl Table {
             self.written.insert(step.key.clone());
         }
         match what {
-            1 => (self.hp, self.taken) = (Some(Chosen { count, same }), None),
-            2 => self.temporary = (!same).then_some(now),
-            _ => {
-                self.bonus = Some(now);
-                // The DM reads the HP again beside the new maximum.
-                for hp in self.hp.iter_mut().chain(&mut self.taken) {
-                    hp.count = count;
-                }
+            1 => {
+                let most = Self::most(&step);
+                let left = now;
+                (self.hp, self.taken) = (Some(Chosen { left, most, same }), None);
             }
+            2 => self.temporary = (!same).then_some(now),
+            _ => self.bonus = Some(now),
         }
     }
+    /// `of 30`, beside the HP.
+    fn most(step: &editor::Step) -> i64 {
+        let note = step.note.as_ref().unwrap();
+        note.strip_prefix("of ").unwrap().parse().unwrap()
+    }
     fn answers(&mut self, sync: &mut CombatSync, keep: bool) {
-        let Some(key) = sync.blocked.keys().next().cloned() else {
+        let mut questions = sync.conflict_rows().into_iter();
+        let Some(row) = questions.find(|row| row.busy.is_none()) else {
             return;
         };
+        let key = row.key.clone();
         self.trace.push(format!("the DM: keep {keep} for {key}"));
         if !keep {
             sync.use_remote(&key);
@@ -1328,44 +1348,72 @@ impl Table {
         sync.keep_local(&key);
         self.saw(sync, &key);
         self.written.remove(&key);
+        // The DM reads `29/35 HP, 0 temporary HP`, or `29 HP` against another maximum.
+        let numbers = |words: &str| -> Vec<i64> {
+            let parts = words.split([' ', '/']);
+            parts.filter_map(crate::design::parse_signed).collect()
+        };
+        let own = numbers(&row.splat);
         if key == "hp" {
-            // A number that the DM never typed is kept as the sheet counts it.
-            let own = sync
-                .counts
-                .get("hp")
-                .and_then(|own| own.get("removedHitPoints"));
-            let gone = sync.desired["hp"]["removedHitPoints"].as_i64().unwrap();
-            let count = own.copied().unwrap_or(Count::of(gone, None));
-            self.hp = Some(Chosen { count, same: false });
-            self.temporary = sync.desired["hp"]["temporaryHitPoints"].as_i64();
+            let most = numbers(&row.beyond)[1];
+            // No more can be left than the maximum.
+            let left = own[0].min(most);
+            self.hp = Some(Chosen {
+                left,
+                most,
+                same: false,
+            });
+            self.temporary = own.last().copied();
         } else {
-            self.bonus = sync.desired[&key]["bonusHitPoints"].as_i64();
+            self.bonus = own.first().copied();
         }
     }
-    fn sends(&mut self, sync: &mut CombatSync) {
-        self.trace.push("Splat sends".into());
+    /// Splat closes and starts again with its draft. The answer to what it sent never comes.
+    fn restarts(&mut self, sync: &mut CombatSync) {
+        self.trace.push("Splat starts again".into());
+        self.disturbed = true;
+        sync.stop();
+        let draft = serde_json::to_string(&sync.sheet_edits()).unwrap();
+        let draft: Option<SheetEdits> = serde_json::from_str(&draft).unwrap();
+        *sync = CombatSync::for_party();
+        sync.enabled = true;
+        draft
+            .into_iter()
+            .for_each(|edits| sync.restore_edits(edits));
+    }
+    fn sends(&mut self, sync: &mut CombatSync, lost: bool) {
+        let words = if lost { ", and the reply is lost" } else { "" };
+        self.trace.push(format!("Splat sends{words}"));
+        self.disturbed |= lost;
         sync.dispatch(|request, _| {
             let (sender, receiver) = mpsc::channel();
-            sender.send(request.send(self)).unwrap();
+            let reply = request.send(self);
+            let lost = lost.then(|| Err("No reply.".into()));
+            sender.send(lost.unwrap_or(reply)).unwrap();
             receiver
         });
         // The sheet has the number that the DM sent, whoever typed it there.
         for (key, [_, own]) in &mut self.seen {
-            let (sent, now) = (&sync.desired[key], &self.wire.remote.groups[key]);
-            if sent == now {
+            let (sent, now) = (sync.desired.get(key), &self.wire.remote.groups[key]);
+            if sent == Some(now) {
                 own.clone_from(now);
             }
         }
     }
     /// After an answer of the sheet: each choice is there, or was there, or Splat asks.
     fn settled(&mut self, sync: &CombatSync) {
+        if sync.error.is_some() {
+            return self.trace.push("no answer comes".into());
+        }
         self.trace.push("the answer comes".into());
+        let quiet = self.disturbed || sync.blocked.is_empty();
+        self.must(quiet, "a question about the DM's own changes");
         let sheet = sync.remote.as_ref().unwrap();
         let clean = |key: &str| {
             !sync.blocked.contains_key(key) && sync.desired.get(key) == sheet.groups.get(key)
         };
         let gone = Self::value(sheet, "hp", "removedHitPoints");
-        let is = |hp: Chosen| hp.same || hp.count.spent(Some(sheet.max_hp)) == gone;
+        let is = |hp: Chosen| hp.same || hp.is(gone);
         if clean("hp") {
             let there = self.written.contains("hp");
             let temporary = Self::value(sheet, "hp", "temporaryHitPoints");
@@ -1381,13 +1429,19 @@ impl Table {
                 && let Some(hp) = self.taken.take()
             {
                 // A new maximum of the DM leaves the missing HP as it is, as on the sheet.
-                let missing = hp.count.spent(None) == gone;
-                self.must(self.others || missing || is(hp), "wrong HP");
+                self.must(self.others || is(hp), "wrong HP");
             }
         }
         let wire = &self.wire.remote;
         let read = sheet.groups == wire.groups && sheet.max_hp == wire.max_hp;
-        self.others &= !(read && clean("hp") && clean("hp_bonus"));
+        if read && clean("hp") && clean("hp_bonus") {
+            self.others = false;
+            let life = sync.editor().unwrap().life;
+            let shown = life.iter().find(|step| step.label == "Current HP").unwrap();
+            let left = (wire.max_hp - gone).max(0);
+            let same = (shown.value, Self::most(shown)) == (left, wire.max_hp);
+            self.must(same, "the screen and the sheet differ");
+        }
     }
 }
 impl Transport for Table {
@@ -1405,9 +1459,9 @@ impl Transport for Table {
         let sheet = &self.wire.remote;
         let chosen = if hp {
             let gone = Self::value(sheet, key, "removedHitPoints");
-            let own = self.hp.map(|hp| hp.count.spent(Some(sheet.max_hp)));
             let temporary = Self::value(sheet, key, "temporaryHitPoints");
-            new("removedHitPoints") == own.unwrap_or(gone)
+            let new_gone = new("removedHitPoints");
+            self.hp.map_or(new_gone == gone, |hp| hp.is(new_gone))
                 && new("temporaryHitPoints") == self.temporary.unwrap_or(temporary)
         } else {
             Some(new("bonusHitPoints")) == self.bonus
@@ -1429,15 +1483,16 @@ fn splat_writes_only_the_hp_that_the_dm_chose() {
         let mut die = |sides| dice.die(sides).unwrap();
         let mut table = Table::new();
         let mut sync = synced(&table.wire.remote);
+        sync.keeps_all_unsent = true;
         for _ in 0..14 {
-            match die(8) {
+            match die(9) {
                 1..=3 => table.chooses(&mut sync, die(3), die(10).into()),
                 4 => table.theirs((die(4), die(7).into())),
                 5 | 6 if !sync.busy() => {
                     let mut act = || (die(4) == 1).then(|| (die(4), die(7).into()));
                     table.between = vec![act(), act(), act()];
                     sync.refresh_only = die(5) == 1;
-                    table.sends(&mut sync);
+                    table.sends(&mut sync, die(12) == 1);
                 }
                 7 if sync.busy() => {
                     sync.poll_exchange();
@@ -1445,6 +1500,7 @@ fn splat_writes_only_the_hp_that_the_dm_chose() {
                     asked += usize::from(!sync.blocked.is_empty());
                 }
                 8 if !sync.busy() => table.answers(&mut sync, die(2) == 1),
+                9 if die(6) == 1 => table.restarts(&mut sync),
                 _ => {}
             }
             if let Some(fault) = table.fault {
