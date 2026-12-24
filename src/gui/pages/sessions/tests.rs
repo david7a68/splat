@@ -4925,7 +4925,14 @@ fn resume_play_respects_the_fight_and_the_recording() {
     new_session_on_page(&mut shell, "Ferry");
     let ferry = shell.selected_session();
     set_note(&mut shell, "# Session 1: Ferry\n\n## Dock\n");
-    shell.click_through(&["Play session", "Prep"]);
+    // Play opens the DM screen. There the key names the start, and a second press takes it back.
+    shell.click("Play session");
+    shell.press("ctrl-z");
+    shell.expect_contains("started. Press again to undo.");
+    assert_eq!(shell.explicit_play(), ferry);
+    shell.press("ctrl-z");
+    assert_eq!(shell.explicit_play(), None);
+    shell.click_through(&["Session", "Play session", "Prep"]);
     new_session(&mut shell, "Station");
     let station = shell.selected_session();
     let more = "More actions for this session";

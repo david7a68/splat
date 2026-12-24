@@ -747,7 +747,8 @@ impl Reader<'_> {
             .map_or("", |end| &self.note[..end]);
         line.rsplit('\n')
             .next()
-            .is_some_and(|line| line.trim().is_empty())
+            // In a quote it is `>`.
+            .is_some_and(|line| line.replace('>', "").trim().is_empty())
     }
 
     fn gap_after_listed(&mut self, gap: Pixels) {

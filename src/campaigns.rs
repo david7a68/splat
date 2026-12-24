@@ -1,6 +1,7 @@
 use crate::{
-    content_workspace::{CampaignDocument, ManifestWrite, PackageCopy},
-    design,
+    content_workspace::{CampaignDocument, ManifestWrite, PackageCopy, old_names},
+    design, file_act,
+    file_batch::Change,
     persistence::{Campaign, FolderKind, Module, Store, UserData, old_names_after},
 };
 use std::{
@@ -644,24 +645,30 @@ impl Campaigns {
         let before = self.campaign(id).map(|campaign| campaign.old_names.clone());
         let before = before.unwrap_or_default();
         // The notes of its sessions have the old name in the line of the date.
-        self.set_name(id, from, to, old_names_after(before.clone(), from, to))?;
+        let names = old_names_after(before.clone(), from, to);
+        let wrote = self.set_name(id, from, to, names, None)?;
         let (old, new) = (from.to_owned(), to.to_owned());
         self.forms.done(
             id,
             format!("Renamed “{old}” to “{new}”."),
             format!("Undo rename {old}"),
-            move |page| page.set_name(id, &new, &old, before.clone()),
+            move |page| {
+                page.set_name(id, &new, &old, before.clone(), wrote.as_ref())
+                    .map(drop)
+            },
         );
         Ok(())
     }
 
+    /// Gives what it wrote in the file. With `undo` the lines come back that this change replaced.
     fn set_name(
         &mut self,
         id: Uuid,
         from: &str,
         to: &str,
         old_names: Vec<String>,
-    ) -> Result<(), String> {
+        undo: Option<&Change>,
+    ) -> Result<Option<Change>, String> {
         let mut data = self.data.clone();
         let campaign = data.campaigns.iter_mut().find(|c| c.id == id);
         let campaign = campaign.ok_or("This campaign is not in Splat now.")?;
@@ -672,7 +679,15 @@ impl Campaigns {
             ));
         }
         (campaign.name, campaign.old_names) = (to.into(), old_names);
-        self.persist(data)
+        let mut changes = self.manifest_changes(&data)?;
+        if let Some((undo, now)) = undo.zip(changes.first_mut()) {
+            let [before, after, held] = [&undo.before, &undo.after, &now.before]
+                .map(|bytes| String::from_utf8_lossy(bytes.as_deref().unwrap_or_default()));
+            now.after = Some(file_act::put_back(&before, &after, &held)?.into_bytes());
+        }
+        let wrote = changes.first().cloned();
+        self.persist_with(data, changes)?;
+        Ok(wrote)
     }
 
     /// Read a campaign in the folder that has it now.
@@ -917,7 +932,12 @@ impl Campaigns {
 
     /// Write the settings, and each manifest whose campaign changed, as one save.
     fn persist(&mut self, data: UserData) -> Result<(), String> {
-        self.check_settings(&data)?;
+        let changes = self.manifest_changes(&data)?;
+        self.persist_with(data, changes)
+    }
+
+    fn manifest_changes(&self, data: &UserData) -> Result<Vec<Change>, String> {
+        self.check_settings(data)?;
         let mut changes = Vec::new();
         for campaign in &data.campaigns {
             let previous = self.campaign(campaign.id);
@@ -928,6 +948,10 @@ impl Campaigns {
                 }
             }
         }
+        Ok(changes)
+    }
+
+    fn persist_with(&mut self, data: UserData, changes: Vec<Change>) -> Result<(), String> {
         if self.data.same_settings(&data) {
             crate::file_batch::apply(&changes)?;
         } else if let Some(store) = &mut self.store {
@@ -1222,6 +1246,7 @@ fn name_in(campaign: Campaign, file: &str) -> Option<NameRead> {
     let own = entry.kind == "campaign" && entry.id == campaign.id;
     let read = Campaign {
         name: entry.name.clone(),
+        old_names: old_names(&entry),
         ..campaign.clone()
     };
     own.then(|| (campaign, read, (file.to_owned(), text)))
@@ -1389,6 +1414,17 @@ mod tests {
         assert_eq!(saved(&campaigns), "Ash");
         assert_eq!(undo(&mut campaigns), None);
         assert_eq!(std::fs::read_to_string(&manifest).unwrap(), words);
+        // The DM can write the list too, or one name as a text.
+        for by_hand in ["\n  - The Reach # the first", " The Reach"] {
+            let line = format!("splat_name: North\nsplat_old_names:{by_hand}");
+            let words = words.replace("splat_name: North", &line);
+            std::fs::write(&manifest, &words).unwrap();
+            campaigns.reload_from_disk();
+            campaigns.rename(north.id, "North", "Ash").unwrap();
+            assert_eq!(old(&campaigns), ["The Reach", "North"]);
+            assert_eq!(undo(&mut campaigns), None);
+            assert_eq!(std::fs::read_to_string(&manifest).unwrap(), words);
+        }
         campaigns.rename(north.id, "North", "Ash").unwrap();
         // Another program writes a name: it stays, before and after Splat reads it.
         let words = std::fs::read_to_string(&manifest).unwrap();
@@ -1575,7 +1611,13 @@ mod tests {
         assert_eq!(back(&mut campaigns), "Linked, South", "no folder");
         std::fs::rename(&away, &folders[0]).unwrap();
         // The copy that a repair writes has the last words, also those that came after the name.
-        let more = named("Fourth") + "\nA storm comes.\n";
+        let more = named("Fourth\nsplat_old_names: [North]") + "\nA storm comes.\n";
+        std::fs::write(&file, &more).unwrap();
+        assert_eq!(back(&mut campaigns), "Fourth, South");
+        // Splat on another machine gave it that name. The old one came along, so a name from here
+        // is no fault.
+        assert_eq!(campaigns.all()[0].old_names, ["North"]);
+        campaigns.rename(ids[0], "Fourth", "Mine").unwrap();
         std::fs::write(&file, &more).unwrap();
         assert_eq!(back(&mut campaigns), "Fourth, South");
         std::fs::remove_file(&file).unwrap();

@@ -1967,11 +1967,11 @@ fn has_loose_note(folder: &content::Folder) -> bool {
 
 const OLD_NAMES: &str = "splat_old_names";
 
-/// A value with another type gives no names, and stays in the file.
-fn old_names(entry: &Entry) -> Vec<String> {
-    let names = entry.fields.get(OLD_NAMES).cloned();
-    let names = names.and_then(|names| serde_yaml_ng::from_value(names).ok());
-    names.unwrap_or_default()
+/// The DM can write one name as a text. A value with another type gives no names.
+pub(crate) fn old_names(entry: &Entry) -> Vec<String> {
+    let names = entry.fields.get(OLD_NAMES).into_iter();
+    let names = names.flat_map(content::formats::one_or_many);
+    names.map(str::to_owned).collect()
 }
 
 fn names_value(names: Vec<String>) -> Option<Value> {
