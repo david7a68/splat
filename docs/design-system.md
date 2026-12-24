@@ -1746,7 +1746,8 @@ the history. A press or Enter closes the list and gives the keyboard to the read
 search that is not ready. A closed list has `Show <N> results`; a list of one has a down arrow beside
 Search, so that its row can still be dragged. An open note that an edit took out of the results stays, with
 `Outside these results`. The row menu has what the reader offers for the same entry: `Open in <page>`, `Pin…`,
-`Add to fight` during a fight, `Copy link`, `Add to <name>` for the open encounter or group, and `Add to encounter…`. `Add to fight`
+`Add to fight` during a fight, `Copy link`, `Add to <name>` for the open encounter or group, and `Add to
+encounter…`. Beside the editor it has only the roster or the group that takes the creature. `Add to fight`
 waits while several files have the id of the creature, and its reason names them. The menu leaves the mark on
 the open row, and Ctrl+C copies the marked row. A
 drop and the copy both check the file and the heading again.
