@@ -182,7 +182,8 @@ impl Run {
         let near: std::collections::HashSet<_> = near.collect();
         let (first, others): (Vec<_>, Vec<_>) = found.into_iter().partition(|id| near.contains(id));
         let near = first.len();
-        let creatures = self.creatures.find(&words.trim().to_lowercase());
+        let words = words.trim().to_lowercase();
+        let creatures = self.creatures.find(&words);
         let rows = first.into_iter().map(Arrival::Group);
         let rows = rows.chain(creatures.map(|creature| Arrival::Creature(creature.entry.id)));
         let rows = rows.chain(others.into_iter().map(Arrival::Group)).collect();
