@@ -1072,6 +1072,7 @@ mod tests {
                 "As printed → +1 on each hit · in Splat’s rolls",
             ),
             ("1000000", "-28", false, false, "1,000,000 → −28"),
+            ("21", "21", false, false, "Fixed at 21"),
         ] {
             let (label, base, changed) = ("Speed", base.into(), changed.into());
             assert_eq!(

@@ -335,7 +335,7 @@ Read the part's doc comment and its callers. See
 | Scroll a passage under a fixed heading | [`scroll_column(…).fit().reading()`](../src/gui/kit/scroll.rs) keeps short text compact and gives long text the reader’s keys | Set the maximum height and supply the heading and text |
 | Measure text or an action | [`measure::width`](../src/gui/kit/measure.rs) uses the widest line when text includes a line break. [`Button::width`](../src/gui/kit/button.rs) and [`Link::width`](../src/gui/kit/link.rs) measure the configured control | Supply the type and words as drawn, or which actions to show |
 | Change a value where the page shows it | [`Value`](../src/gui/kit/value.rs) underlines the value and gives it a press. [`MenuButton::value`](../src/gui/kit/menu.rs) opens its numbers under it | Say what the press does. Say in the layer who holds the value when it cannot change now |
-| Edit a required number | [`Stepper::review`](../src/gui/kit/stepper.rs) keeps incomplete input in the same field while the DM corrects it. A new value replaces a valid number | Give the accepted value and any rejected words. Use `on_escape` when the form owns Escape |
+| Edit a required number | [`Stepper::review`](../src/gui/kit/stepper.rs) keeps incomplete input in the same field while the DM corrects it. A click that gives the field the keyboard selects the number | Give the accepted value and any rejected words. Use `on_escape` when the form owns Escape |
 | Suggest a completion | [`MenuButton::in_field`](../src/gui/kit/menu.rs) puts a menu of names inside a text field | Which names fit and what a choice writes |
 | Edit a name at the head of a page | [`TextField::text_type`](../src/gui/kit/field.rs) gives the type its full line height | The name and type |
 | Send typing to a field from another control | [`TextField::focus_typed`](../src/gui/kit/field.rs) gives the field focus and lets it undo the edit. The input method keeps Enter while composing | Which keys to send and the new value |
@@ -756,6 +756,9 @@ layer. `Hosted` is the same list beside a field that the page owns.
 - Numbers of a thousand or more show commas (`1,000`), and a typed number can have them or not.
   `Stepper::change` shows a change (`+3`, `−1`) and its steps skip 0. `Stepper::signed` shows a modifier
   (`+0`, `−1`).
+- A click that gives a number the keyboard selects its whole value on release. The next click places the
+  caret. A drag or a click with a modifier keeps the usual selection. Use `focus_selected(true)` when
+  opening a number from a menu.
 - The well keeps the DM's words while they type. When the page supplies a different value, it replaces
   a valid number even in a focused well. So does another meaning of the number: `of 4 left`, then
   `spent, limit unknown` (`Stepper::of`). A typed number acts on Enter or when the well loses the
@@ -2801,8 +2804,10 @@ turns sync off. They do not block Save or Start while hidden. A player with star
 the previous fight or rest. Otherwise carry over HP and any temp HP the DM left blank. The fold opens for
 a fault or unfinished text. After the DM folds it, a new problem or `Show the row` opens it again.
 
-Drag a row, use the menu or press Alt+Up and Alt+Down to move it. The menu also
-has Open in Lookup, Duplicate, `Make it yours` (a package creature) or `Edit creature` (the campaign's own), and
+Drag a row, use the menu or press Alt+Up and Alt+Down to move it within its block. Party rows move
+among Party rows. A group has one block. `Change one` splits one creature into the next row and opens
+its name. Duplicate adds the whole count and says how many it added. The menu also
+has Open in Lookup, `Make it yours` (a package creature) or `Edit creature` (the campaign's own), and
 Remove. A character with a sheet counts once and has no Duplicate. Other creatures keep their count on every
 side, including Party.
 
@@ -2880,7 +2885,8 @@ needs a group with no fault.
 
 **Changes** opens below its row, with the keyboard in Display name. `Done` or Escape closes it and keeps
 unfinished words in the draft. Each number offers Same, Set to or Add, with the printed value beside Same and
-the result below the stepper. An impossible result names the limit in the same place. The form also holds
+the result below the stepper. Set to and Add select the number for typing. Set to fixes the value even
+if it matches the printed one. The preview says `Fixed at 21` in that case. An impossible result names the limit in the same place. The form also holds
 conditions and effects, the note, the loot and, in a roster, side, initiative group and starting HP. D&D Beyond
 decides the HP of a player while the encounter syncs. The form says so.
 
@@ -2899,8 +2905,9 @@ the named note. Keep the other forms and the files they started from.
 Check the file again on each attempt. Show a newer version for a fresh choice or name the file and the
 reason for a failure. After saving, show what the file holds.
 
-Each row, group and file owns its last result with its Undo. An edit of the row ends it. Save ends the results
-of the rows. Keep a notice about cleared rolls through file comparisons and saves until the DM
+Each row, group and file owns its last result with its Undo. An edit of the row ends it. The result of a split
+or a duplicate stays when the new row moves, so Ctrl+Z takes back the move and then the row. Save ends the
+results of the rows. Keep a notice about cleared rolls through file comparisons and saves until the DM
 dismisses it or leaves the editor. Undo of a discard brings the draft back with its row results.
 
 ### Loot lists

@@ -72,6 +72,12 @@ impl Row {
     }
 }
 
+/// The object of a split or a duplicate. A move of the new row has a result of its own, so
+/// Ctrl+Z takes back the move and then the row. An edit of the row ends both.
+fn made_by_copy(key: &str) -> String {
+    format!("copy:{key}")
+}
+
 fn new_row(table: Table, id: Uuid, party: bool) -> Row {
     match table {
         Table::Roster => Row::slot(id, if party { "party" } else { "enemies" }),
@@ -175,7 +181,9 @@ impl Encounters {
     /// The object changed by other means: its result ends.
     pub(super) fn row_changed(&mut self, owner: Owner, object: &str) {
         if let Some(key) = self.result_owner(owner) {
-            self.open.row_acts.changed(format!("{key}:{object}"));
+            for object in [object, &made_by_copy(object)] {
+                self.open.row_acts.changed(format!("{key}:{object}"));
+            }
         }
     }
 
@@ -369,9 +377,17 @@ impl Encounters {
             let as_made =
                 |row: &Row| rows.contains(row) && (mine(row) || !half_typed(typed, &row.key));
             made.iter().all(as_made).then_some(())?;
-            rows.retain(|row| index(&made, &row.key).is_none());
+            // A count or a replacement changes a row in place. Only a removed or
+            // moved row needs its neighbours to find its old place.
+            rows.retain(|row| {
+                !made.contains(row) || was.iter().any(|(_, old)| old.key == row.key && old != row)
+            });
             for (place, row) in &was {
-                place.restore(rows, row.clone());
+                if let Some(at) = index(rows, &row.key) {
+                    rows[at] = row.clone();
+                } else {
+                    place.restore(rows, row.clone());
+                }
             }
             typed.extend(half.clone());
             if let Some(draft) = &mut world.open.draft {
@@ -400,6 +416,20 @@ impl Encounters {
         let Some(table) = self.table_of(key) else {
             return;
         };
+        let rows = self.rows(table);
+        let at = index(rows, key).expect("the row in its table");
+        let next = self
+            .move_target(table, at, &RowMove::Down)
+            .or_else(|| self.move_target(table, at, &RowMove::Up))
+            .or_else(|| {
+                let party = row_count::is_party(rows[at].side_now(""));
+                if party {
+                    rows.iter().position(|r| r.key != key)
+                } else {
+                    rows.iter().rposition(|r| r.key != key)
+                }
+            });
+        self.row_focus = next.map(|at| rows[at].key.clone());
         let name = self.row_title(key);
         let said = (format!("Removed “{name}”."), format!("Undo remove {name}"));
         self.row_act(table, key, said, &Sides::default(), |rows| {
@@ -417,37 +447,78 @@ impl Encounters {
     }
 
     pub fn duplicate_row(&mut self, key: &str) {
-        let (Some(row), Some(table)) = (self.row(key), self.table_of(key)) else {
-            return;
-        };
-        let snapshot = self.snapshot.as_ref();
-        let creature = snapshot.and_then(|s| s.creature(row.id_in(&s.catalogue)?));
-        if !creature.is_some_and(|c| c.can_repeat()) {
-            return;
+        if let Some(key) = self.copy_row(key, false) {
+            self.row_focus = Some(key);
         }
-        let (copy, name) = (row.copy(), self.row_title(key));
+    }
+
+    pub fn change_one(&mut self, key: &str) -> Option<String> {
+        self.copy_row(key, true)
+    }
+
+    fn copy_row(&mut self, key: &str, split: bool) -> Option<String> {
+        let table = self.table_of(key)?;
+        let at = index(self.rows(table), key)?;
+        let row = &self.rows(table)[at];
+        let snapshot = self.snapshot.as_ref()?;
+        let creature = snapshot.creature(row.id_in(&snapshot.catalogue)?)?;
+        if !creature.can_repeat()
+            || split && (row.count.is_one() || self.typed(key, "count").is_some())
+        {
+            return None;
+        }
+        let mut copy = row.copy();
+        let name = self.row_title(key);
+        let count = copy.number();
         let made = copy.key.clone();
-        self.row_focus = Some(made.clone());
-        self.row_added = Some(made.clone());
-        let said = (format!("Added “{name}”."), format!("Undo add {name}"));
-        self.row_act(table, &made, said, &Sides::default(), |rows| {
-            let at = index(rows, key).map_or(0, |at| at + 1);
-            rows.insert(at, copy);
+        let said = if split {
+            // The source keeps its own previous step.
+            copy.count = RowCount::ONE;
+            (
+                format!("Separated one “{name}” from {count}."),
+                format!("Undo split {name}"),
+            )
+        } else {
+            let what = if count > 1 {
+                format!("{count} × {name}")
+            } else {
+                format!("“{name}”")
+            };
+            (format!("Added {what}."), format!("Undo add {name}"))
+        };
+        let object = made_by_copy(&made);
+        self.row_act(table, &object, said, &Sides::default(), |rows| {
+            if split {
+                rows[at].count = RowCount::new(count - 1);
+            }
+            rows.insert(at + 1, copy);
         });
+        Some(made)
+    }
+
+    /// Only the roster has a separate Party block. A group has one list of members.
+    pub fn move_target(&self, table: Table, from: usize, to: &RowMove) -> Option<usize> {
+        let rows = self.rows(table);
+        let party = |row: &Row| table == Table::Roster && row_count::is_party(row.side_now(""));
+        let source = party(rows.get(from)?);
+        let same = |at: &usize| source == party(&rows[*at]);
+        match to {
+            RowMove::Up => (0..from).rev().find(same),
+            RowMove::Down => (from + 1..rows.len()).find(same),
+            RowMove::Onto(target) => index(rows, target).filter(|at| *at != from && same(at)),
+        }
     }
 
     pub fn move_row(&mut self, key: &str, to: &RowMove) {
         let Some(table) = self.table_of(key) else {
             return;
         };
-        let rows = self.rows(table);
-        let Some(from) = index(rows, key) else { return };
-        let to = match to {
-            RowMove::Up => from.checked_sub(1),
-            RowMove::Down => (from + 1 < rows.len()).then_some(from + 1),
-            RowMove::Onto(target) => index(rows, target).filter(|to| *to != from),
+        let Some(from) = index(self.rows(table), key) else {
+            return;
         };
-        let Some(to) = to else { return };
+        let Some(to) = self.move_target(table, from, to) else {
+            return;
+        };
         self.row_focus = Some(key.to_owned());
         let name = self.row_title(key);
         let said = (format!("Moved “{name}”."), format!("Undo move {name}"));

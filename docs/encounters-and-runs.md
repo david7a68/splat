@@ -35,8 +35,10 @@ opens a saved fight at its current turn. **Edit encounter** opens the prepared e
 Use **Ctrl+B** for bold, **Ctrl+I** for italics and `[[` to link a note.
 Each field has its own Undo history. Save the encounter or group to write the changes to its file.
 
-Use Alt+Up or Alt+Down to move a roster row or group member. The row's menu also lets you
-move, duplicate or remove a roster row. **Make it yours** copies a package creature into the
+Use Alt+Up or Alt+Down to move a roster row within its block or a member within its group.
+To give one of four creatures a name or different HP, choose **Change one** in the row menu.
+The new row takes one creature from the four. **Duplicate** adds another four.
+Click a count once and type to replace it. **Set to** and **Add** select the number for you. **Make it yours** copies a package creature into the
 campaign so you can change it; for a creature the campaign already owns, the menu says **Edit
 creature**. **Copy goes here** marks the row that will receive the copy when you save it.
 If you remove the row, undo the removal or choose **Use a new row** before you save.

@@ -23,6 +23,8 @@ struct FieldState<M: InputModeKind> {
     last: SharedString,
     on_change: Option<OnChange>,
     on_blur: Option<super::OnAct>,
+    // A press that gave a number the keyboard. Selection waits for release so a drag wins.
+    first_press: Option<gpui::Point<gpui::Pixels>>,
     _changes: Subscription,
 }
 
@@ -58,6 +60,7 @@ impl<M: InputModeKind> FieldState<M> {
             last: SharedString::default(),
             on_change: None,
             on_blur: None,
+            first_press: None,
             _changes: changes,
         }
     }
@@ -128,6 +131,7 @@ struct FieldSettings {
     on_blur: Option<super::OnAct>,
     on_focused: Option<super::OnAct>,
     focus: Option<FieldFocus>,
+    number: bool,
     text_type: Option<Type>,
     search: bool,
     tight: bool,
@@ -276,6 +280,11 @@ impl TextField {
         self
     }
 
+    pub(super) fn number(mut self) -> Self {
+        self.set.number = true;
+        self
+    }
+
     /// Accept a keystroke sent here by the page as an edit of this field.
     pub fn focus_typed(mut self) -> Self {
         self.set.focus = Some(FieldFocus::Typed);
@@ -421,6 +430,36 @@ impl RenderOnce for TextField {
         }
         if set.search && !set.keeps_on_escape && !set.disabled && !value.is_empty() {
             context.add("FilledSearch");
+        }
+        if set.number && !set.disabled {
+            let pressed = state.clone();
+            frame = frame
+                .capture_any_mouse_down(move |down, window, cx| {
+                    pressed.update(cx, |field, cx| {
+                        let input = field.input.read(cx);
+                        let first = down.button == gpui::MouseButton::Left
+                            && down.click_count == 1
+                            && !down.modifiers.modified()
+                            && !input.focus_handle(cx).is_focused(window)
+                            && !input.is_composing();
+                        field.first_press = first.then_some(down.position);
+                    });
+                })
+                .on_mouse_up(gpui::MouseButton::Left, move |up, window, cx| {
+                    let at = state.update(cx, |field, _| field.first_press.take());
+                    if at.is_some_and(|at| !past_slop(at, up.position)) {
+                        let field = state.read(cx).input.clone();
+                        field.update(cx, |input, cx| {
+                            if input.focus_handle(cx).is_focused(window)
+                                && input.is_editable()
+                                && !input.is_composing()
+                                && input.selected_range().is_empty()
+                            {
+                                input.select_all(window, cx);
+                            }
+                        });
+                    }
+                });
         }
         frame = frame.key_context(context);
         let words = div().flex_1().min_w_0().child(element);

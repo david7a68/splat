@@ -3,7 +3,7 @@
 use super::*;
 use crate::design::reader::human_label;
 use crate::gui::theme::{Density, FORM_WIDTH, HAIRLINE_WIDTH, ICON_SLOT, L, TypeExt};
-use gpui::px;
+use gpui::{prelude::FluentBuilder, px};
 use splat_content::content::overrides::{Change, MAX_NAME, Overrides, same_condition};
 use splat_encounters_ui::encounter_run::change_preview;
 use splat_encounters_ui::encounters::{
@@ -46,6 +46,7 @@ fn act(
 #[derive(Clone)]
 struct Dragged {
     table: Table,
+    party: bool,
     key: String,
     at: usize,
 }
@@ -115,7 +116,7 @@ pub(super) fn row(
     root: &mut SplatRoot,
     table: Table,
     line: &RowLine,
-    (at, count): (usize, usize),
+    at: usize,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -172,6 +173,7 @@ pub(super) fn row(
     };
     let drag = Dragged {
         table,
+        party: table == Table::Roster && line.party,
         key: key.clone(),
         at,
     };
@@ -251,12 +253,30 @@ pub(super) fn row(
         let peek = app_act(cx, move |app| app.peek_creature(creature));
         items.push(kit::MenuItem::new("Open in Lookup").on_click(peek));
     }
-    for (up, edge) in [(true, at == 0), (false, at + 1 == count)] {
-        let to = if up { RowMove::Up } else { RowMove::Down };
+    for (up, to) in [(true, RowMove::Up), (false, RowMove::Down)] {
+        let edge = root.app.encounters.move_target(table, at, &to).is_none();
         let step = act(key, cx, move |page, key| page.move_row(key, &to));
         items.push(kit::key_list::move_at_edge(up, edge).on_click(step));
     }
     if line.can_repeat {
+        if line.count > 1 {
+            let source = key.clone();
+            let split = super::press(cx, move |root| {
+                if let Some(key) = root.app.encounters.change_one(&source) {
+                    toggle(root, &key, "name");
+                }
+            });
+            let blocked = root
+                .app
+                .encounters
+                .typed(key, "count")
+                .map(|_| "Correct the count first.");
+            items.push(
+                kit::MenuItem::new("Change one")
+                    .blocked(blocked)
+                    .on_click(split),
+            );
+        }
         let copy = act(key, cx, |page, key| page.duplicate_row(key));
         items.push(kit::MenuItem::new("Duplicate").on_click(copy));
     }
@@ -325,7 +345,8 @@ fn place(
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
     let (key, table, at) = (row.key.clone(), row.table, row.at);
-    let accepts = move |drag: &Dragged| drag.table == table && drag.at != at;
+    let accepts =
+        move |drag: &Dragged| drag.table == table && drag.party == row.party && drag.at != at;
     let block = kit::drag::target_with_feedback(
         block,
         move |drag: &Dragged, _| {
@@ -390,7 +411,7 @@ fn form(
     };
     let changed = values.side.as_deref();
     if row.edits_base_side() {
-        let side = side_choice(
+        let (side, typing) = side_choice(
             root,
             (format!("roster-side:{key}"), key, "side", "Side"),
             &row.side,
@@ -399,6 +420,7 @@ fn form(
         );
         common = common.child(
             kit::v_flex()
+                .when(typing, |column| column.w_full())
                 .child(inline("Side", side))
                 .children(hostility(
                     root,
@@ -411,7 +433,7 @@ fn form(
     } else {
         let side = changed.unwrap_or(&now.base.side);
         let ids = format!("changes-side:{key}");
-        let choice = side_choice(
+        let (choice, typing) = side_choice(
             root,
             (ids.clone(), key, "changed side", "Changed side"),
             side,
@@ -431,6 +453,7 @@ fn form(
         let hostile = changed.and_then(|side| hostility(root, ids, table, side, cx));
         common = common.child(
             kit::v_flex()
+                .when(typing, |column| column.w_full())
                 .child(inline("Side", choice).children(changed.map(|_| same)))
                 .children(hostile),
         );
@@ -475,7 +498,15 @@ fn form(
         if stat.key == "max_hp" && now.linked && values.max_hp.is_none() {
             continue;
         }
-        let (drawn, fault) = stat_row(root, key, stat, values, &now.base, cx);
+        let (drawn, fault) = stat_row(
+            root,
+            key,
+            stat,
+            values,
+            &now.base,
+            focus == Some(stat.key),
+            cx,
+        );
         faulty |= fault;
         if stat.key == "max_hp" {
             common = common.child(drawn);
@@ -574,6 +605,7 @@ fn stat_row(
     stat: &'static Stat,
     values: &Overrides,
     base: &splat_content::content::overrides::Base,
+    focus: bool,
     cx: &mut Context<SplatRoot>,
 ) -> (Div, bool) {
     let id = |part: &str| name_id(format!("changes-{part}:{}:{key}", stat.label));
@@ -594,13 +626,15 @@ fn stat_row(
     if stat.set.is_some() {
         hows.insert(1, (How::Set, "Set to"));
     }
-    let choose = on_row(key, cx, move |page, key, how: &How| {
+    let owner = key.to_owned();
+    let choose = kit::on_edit(cx, move |root: &mut SplatRoot, how: &How| {
         let value = match how {
             How::Same => None,
             How::Set => Some((true, effective.ok_or_else(String::new))),
             How::Add => Some((false, Ok(1))),
         };
-        page.change_stat(key, stat, value);
+        root.pages.encounters.focus = value.as_ref().map(|_| (owner.clone(), stat.key));
+        root.app.encounters.change_stat(&owner, stat, value);
     });
     let name = format!("{}: how it changes", stat.label);
     let menu = kit::Dropdown::keyed(id("how"), name, hows, Some(how))
@@ -633,6 +667,7 @@ fn stat_row(
         });
         let stepper = kit::Stepper::new(id(word), format!("{}: {word}", stat.label), number, range)
             .well(STAT_WELL)
+            .focus_selected(focus)
             .on_escape(kit::on_act(cx, close_changes))
             .review(typed.map(|(_, words)| words), change);
         line = line.child(if set { stepper } else { stepper.change() });
@@ -781,7 +816,7 @@ pub(super) fn side_choice(
     side: &str,
     pick: fn(&mut Encounters, &str, &str),
     cx: &mut Context<SplatRoot>,
-) -> Div {
+) -> (Div, bool) {
     let page = &root.app.encounters;
     let choices = page.sides();
     let mut sides: Vec<_> = choices.names().map(str::to_owned).collect();
@@ -812,7 +847,7 @@ pub(super) fn side_choice(
         ));
     let row = kit::wrapping_row().gap(S).child(menu);
     if !other {
-        return row;
+        return (row, false);
     }
     let owner = key.to_owned();
     let end = move |root: &mut SplatRoot, take: bool| {
@@ -830,19 +865,21 @@ pub(super) fn side_choice(
     };
     let (enter, blur, escape) = (end.clone(), end.clone(), end);
     let text = typed.unwrap_or_default().to_owned();
-    row.child(
-        kit::TextField::new(name_id(format!("{id}:other")), text)
-            .name(format!("Other side for {name}"))
-            .placeholder("Side name")
-            .width(px(96.0))
-            .focus(root.pages.encounters.focus_other_side.take())
-            .on_change(on_row(key, cx, move |page, key, words: &str| {
-                page.type_in(key, field, Some(words.to_owned()));
-            }))
-            .on_enter(kit::on_act(cx, move |root| enter(root, true)))
-            .on_blur(kit::on_act(cx, move |root| blur(root, true)))
-            .on_escape(kit::on_act(cx, move |root| escape(root, false))),
-    )
+    let row = row.w_full().child(
+        div().flex_1().min_w(px(160.)).child(
+            kit::TextField::new(name_id(format!("{id}:other")), text)
+                .name(format!("Other side for {name}"))
+                .placeholder("Side name")
+                .focus(root.pages.encounters.focus_other_side.take())
+                .on_change(on_row(key, cx, move |page, key, words: &str| {
+                    page.type_in(key, field, Some(words.to_owned()));
+                }))
+                .on_enter(kit::on_act(cx, move |root| enter(root, true)))
+                .on_blur(kit::on_act(cx, move |root| blur(root, true)))
+                .on_escape(kit::on_act(cx, move |root| escape(root, false))),
+        ),
+    );
+    (row, true)
 }
 
 /// Whether a side of the DM's own fights the party.
