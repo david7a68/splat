@@ -168,7 +168,8 @@ pub(super) fn render(
     // The preview has the lines of the editor, which keeps the room of its scroll bar.
     let (width, height) = (room.0 - theme::SCROLL_BAR_WIDTH, room.1);
     if !super::editing(root, card) {
-        if !super::chosen(root, card) {
+        // With more cards selected the wheel stays with the board.
+        if !super::selection(root).is_some_and(|selection| selection.only(card)) {
             return preview(root, at, (width, height), Some(hits), window);
         }
         let words = preview(root, at, (width, height.max(READ)), Some(hits), window);

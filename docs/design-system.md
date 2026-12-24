@@ -2432,6 +2432,7 @@ Centre the first hint on an empty board. Put the canvas names and **New canvas**
 When the column is at least 610 px wide, put **Add note**, the card picker and zoom on that row too.
 Double-click a tab, or press F2 there, to rename the canvas. Escape returns to the tab.
 Right-click a tab or press Shift+F10 there for **Rename…** and **Remove canvas**. The menu acts on that tab.
+After the removal of another canvas, the open one stays.
 A rename changes each link to the canvas file too, by the rules of a [note](#files-and-repairs): Splat opens no
 canvas from a link, but Obsidian does. The result counts the files and names each one that keeps the old name.
 Use tabs while they fit, then a picker at most 280 px wide. When Ctrl+Tab or Ctrl+Shift+Tab reaches
@@ -2469,7 +2470,8 @@ if the saved height is within 2 px of that fit. Keep a different saved size. Scr
 right of the selected card, with 120 px for the words of an arrow or else with 36 px, then below it, then as close to the middle of the view as possible. If the view
 is full, pan to show the picker. Cancel reverses that pan until the DM pans or zooms. The new card takes
 the picker's place. For a note with words, it takes their height, up to 400 px. It keeps room for four
-lines, so that it opens in place. A created note starts at 280 px. With the picker open, double-click empty space to place it there. Keep the picker inside the
+lines, so that it opens in place. If it would cover another card there, find free space for its height, except at a
+point that the DM chose. A created note starts at 280 px. With the picker open, double-click empty space to place it there. Keep the picker inside the
 view and use the accent outline only when it stands at the chosen point. Mark a note that is
 already `On canvas`, and go to its card when the DM chooses it. Only a unique best name is chosen before the DM
 presses Down. With no matches, Enter creates a plain note for a valid unfiltered name once the index is current.
@@ -2487,7 +2489,7 @@ Show the full name on hover when cut. After a drop on the title, wait for the po
 Leave the shortcuts in **Keys** (F1). One click selects the card.
 A double-click edits it at the words under the pointer. Enter on the title gives the keyboard to the editor,
 and **Done** or Escape returns to the title. The card owns its place and its arrows. World owns the words of each note.
-The wheel over a selected card scrolls its words, then the board. Tab reaches them for the reading keys.
+The wheel over the one selected card scrolls its words, then the board. With more cards selected it moves the board. Tab reaches them for the reading keys.
 A selected card has the first 4000 px of a note, and the editor has it all.
 **Open in World** opens that exact file,
 and Back returns to the card. Show **Insert link** only beside the session draft.

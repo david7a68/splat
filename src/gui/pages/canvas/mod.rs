@@ -88,6 +88,11 @@ impl Selection {
         self.id == id || matches!(&self.mode, Selected::Cards(ids) if ids.contains(id))
     }
 
+    /// The card is selected, and no other one is.
+    fn only(&self, id: &str) -> bool {
+        self.id == id && !matches!(&self.mode, Selected::Cards(ids) if !ids.is_empty())
+    }
+
     fn members(&self) -> HashSet<String> {
         let mut ids = match &self.mode {
             Selected::Cards(others) => others.clone(),
@@ -149,10 +154,12 @@ impl Tab {
         matches!(selection.mode, Selected::Arrow(_)).then_some(&selection.id)
     }
 
-    fn suggest(&mut self, shifted: gpui::Point<Pixels>) -> Site {
+    /// Free space for a card or a picker of this size.
+    fn suggest(&mut self, size: (i32, i32), shifted: gpui::Point<Pixels>) -> Site {
         self.view.suggest(
             &self.board,
             Self::cards(self.selection.as_ref()).map(|s| s.id.as_str()),
+            size,
             shifted,
         )
     }
@@ -266,11 +273,19 @@ struct Ends {
 
 impl Ends {
     fn edge<'a>(&self, board: &'a Board, id: &str) -> Option<&'a canvas::Edge> {
-        // Reverse, and its Undo, keep the arrow.
-        board.edge(id).filter(|edge| {
-            let ends = (&edge.from, &edge.to);
-            ends == (&self.from, &self.to) || ends == (&self.to, &self.from)
-        })
+        board.edge(id).filter(|edge| self.joins(&Self::of(edge)))
+    }
+
+    fn of(edge: &canvas::Edge) -> Self {
+        Self {
+            from: edge.from.clone(),
+            to: edge.to.clone(),
+        }
+    }
+
+    /// The same two cards, in either direction: Reverse, and its Undo, keep the arrow.
+    fn joins(&self, other: &Self) -> bool {
+        self == other || (&self.from, &self.to) == (&other.to, &other.from)
     }
 }
 
@@ -279,6 +294,17 @@ impl Field {
         match self {
             Self::Arrow { ends, edge } => Some((ends, edge.as_deref())),
             _ => None,
+        }
+    }
+
+    /// An arrow that is on the board has an id. A new one has only its ends.
+    fn same_arrow(&self, other: &Self) -> bool {
+        match (self.arrow(), other.arrow()) {
+            (Some((ends, Some(id))), Some((others, Some(other)))) => {
+                id == other && ends.joins(others)
+            }
+            (Some((ends, None)), Some((others, None))) => ends == others,
+            _ => false,
         }
     }
 
@@ -394,8 +420,7 @@ impl State {
         labels.retain(Form::unfinished);
         // Reopening an arrow makes its own entry the next one to resume.
         if let Some(form) = requested {
-            let key = form.field.arrow();
-            match labels.iter().position(|f| f.field.arrow() == key) {
+            match labels.iter().position(|f| f.field.same_arrow(&form.field)) {
                 Some(i) => labels[i..].rotate_left(1),
                 None => labels.push(form),
             }
@@ -404,6 +429,12 @@ impl State {
             return;
         };
         form.focus = true;
+        // The arrow can have the other direction since the DM typed the words.
+        if let Field::Arrow { ends, edge } = &mut form.field
+            && let Some(edge) = edge.as_ref().and_then(|id| ends.edge(&tab.board, id))
+        {
+            *ends = Ends::of(edge);
+        }
         let error = form.field.label(&tab.board).err();
         if let Some((ends, id)) = form.field.arrow() {
             tab.selection = match id {
@@ -1128,7 +1159,7 @@ pub(super) fn add_note(root: &mut SplatRoot) {
     if state.adding() {
         state.search().refocus();
     } else if let Some(tab) = state.tab_mut() {
-        let site = tab.suggest(Default::default());
+        let site = tab.suggest(viewport::PICKER, Default::default());
         search(root, Placement::Add { site, from: None });
     } else if !matches!(state.mode, Mode::Form(_)) {
         state.open_form(Field::Name(None), String::new());
@@ -1257,14 +1288,27 @@ fn place_note(root: &mut SplatRoot, item: &Item, placement: Option<Placement>, w
         root.pages.canvas.search().placed();
         return go_to(root, &id);
     }
+    let height = note::fitted(root, item, window);
     let Some(tab) = root.pages.canvas.tab_mut() else {
         return;
     };
-    let placement = placement.unwrap_or_else(|| Placement::Add {
-        site: tab.suggest(Default::default()),
-        from: None,
-    });
-    let height = note::fitted(root, item, window);
+    let suggest = |tab: &mut Tab| tab.suggest((viewport::CARD_WIDTH, height), Default::default());
+    let placement = match placement {
+        // A long note is higher than the picker, so it can need another place.
+        Some(Placement::Add { site, from })
+            if site.pan.is_some()
+                && height > viewport::CARD_HEIGHT
+                && covers(&tab.board, site.at, height) =>
+        {
+            let site = suggest(tab);
+            Placement::Add { site, from }
+        }
+        Some(placement) => placement,
+        None => Placement::Add {
+            site: suggest(tab),
+            from: None,
+        },
+    };
     match put(root, &entry.path, typed, placement, (&entry.name, height)) {
         Ok((id, _)) => {
             root.pages.canvas.search().placed();
@@ -1274,6 +1318,19 @@ fn place_note(root: &mut SplatRoot, item: &Item, placement: Option<Placement>, w
         }
         Err(why) => error(root, why),
     }
+}
+
+/// A new card of this height at `at` would lie on another card, or stand against it.
+fn covers(board: &Board, at: (i32, i32), height: i32) -> bool {
+    let apart = |start: i32, length: i32, other: i32, others: i32| {
+        let gap = f32::from(theme::S) as i32;
+        start.saturating_add(length).saturating_add(gap) <= other
+            || other.saturating_add(others).saturating_add(gap) <= start
+    };
+    board.cards().iter().any(|card| {
+        !apart(at.0, viewport::CARD_WIDTH, card.x, card.width)
+            && !apart(at.1, height, card.y, card.height)
+    })
 }
 
 fn put(

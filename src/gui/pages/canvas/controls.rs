@@ -133,23 +133,26 @@ fn tabs(
         }
     });
     if let Some(tabs) = tabs {
-        let on_tab = |act: fn(&mut SplatRoot, &str)| {
+        // Also gives the canvas that was open.
+        let on_tab = |act: fn(&mut SplatRoot, &str, Option<String>)| {
             kit::on_edit(cx, move |root: &mut SplatRoot, at: &usize| {
                 let state = &mut root.pages.canvas;
                 if state.name_choices.revision() == revision {
                     let name = state.names[*at].clone();
-                    if state.active.current.as_ref() != Some(&name) {
+                    let open = state.active.current.clone();
+                    if open.as_ref() != Some(&name) {
                         state.load(name.clone());
                     }
                     if board(root).is_some_and(|board| board.name() == name) {
-                        act(root, &name);
+                        act(root, &name, open);
                     }
                 }
             })
         };
-        let remove = std::rc::Rc::new(on_tab(|root, _| remove_canvas(root)));
-        let edit = std::rc::Rc::new(on_tab(rename));
-        let tabs = tabs.on_select(select).on_rename(on_tab(rename));
+        let remove = std::rc::Rc::new(on_tab(|root, _, open| remove_canvas(root, open)));
+        let edit = std::rc::Rc::new(on_tab(|root, name, _| rename(root, name)));
+        let ask = on_tab(|root, name, _| rename(root, name));
+        let tabs = tabs.on_select(select).on_rename(ask);
         return tabs
             .menus(move |at, _, _| {
                 let (edit, remove) = (edit.clone(), remove.clone());
@@ -183,8 +186,13 @@ fn rename(root: &mut SplatRoot, name: &str) {
     root.pages.canvas.open_form(Field::Rename, name.to_owned());
 }
 
-fn remove_canvas(root: &mut SplatRoot) {
-    root.pages.canvas.change(|board| board.remove());
+/// The DM stays on the canvas that was `open`, unless it is the one that goes.
+fn remove_canvas(root: &mut SplatRoot, open: Option<String>) {
+    let state = &mut root.pages.canvas;
+    let removed = state.change(|board| board.remove()).is_some();
+    if let Some(open) = open.filter(|name| removed && state.names.contains(name)) {
+        state.load(open);
+    }
 }
 
 fn removal_item() -> kit::MenuItem {
@@ -456,9 +464,11 @@ pub(super) fn duplicate(root: &mut SplatRoot, id: &str, revision: Revision) {
         return;
     }
     let state = &mut root.pages.canvas;
-    let Some(site) = state.tab_mut().map(|tab| tab.suggest(Default::default())) else {
+    let Some(tab) = state.tab_mut() else { return };
+    let Some(size) = tab.board.card(id).map(|card| (card.width, card.height)) else {
         return;
     };
+    let site = tab.suggest(size, Default::default());
     if let Some(copy) = state.change(|board| board.duplicate(id, site.at)) {
         super::choose_card(root, &copy);
         root.pages.canvas.viewport().resume(&copy);
@@ -779,7 +789,7 @@ pub(super) fn render(
     let rename = kit::clicked(cx, move |root: &mut SplatRoot| rename(root, &name));
     let remove = kit::clicked(cx, move |root: &mut SplatRoot| {
         if super::at_revision(root, revision) {
-            remove_canvas(root);
+            remove_canvas(root, None);
         }
     });
     let menu = menu

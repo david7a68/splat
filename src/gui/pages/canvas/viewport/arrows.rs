@@ -667,17 +667,7 @@ pub(super) fn act(
             state.change(|board| board.remove_edge(id));
         }
         Action::Reverse => {
-            let done = state.change(|board| board.reverse_edge(id));
-            if let Some(tab) = state.tab_mut().filter(|_| done.is_some()) {
-                // A label that waits for its arrow follows it.
-                for form in &mut tab.labels {
-                    if let page::Field::Arrow { ends, edge } = &mut form.field
-                        && edge.as_ref() == Some(id)
-                    {
-                        std::mem::swap(&mut ends.from, &mut ends.to);
-                    }
-                }
-            }
+            state.change(|board| board.reverse_edge(id));
             state.resume();
         }
         Action::Edit => {

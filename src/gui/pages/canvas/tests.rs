@@ -3745,6 +3745,16 @@ fn a_canvas_is_renamed_and_removed_with_undo() {
     assert_eq!(read(&mut shell, second), tide("Low water"));
     shell.click_starting("Undo remove");
     assert_eq!(read(&mut shell, BOARD), original);
+    // The DM stays on the open canvas, also when another one is the first in the row.
+    write(&mut shell, "Canvases/Aft.canvas", &tide("Neap"));
+    shell.choose_menu("More actions for Low water", "Reload canvases");
+    shell.click("Tide");
+    shell.right_click("Low water");
+    shell.click(Query::menu("Remove canvas"));
+    assert!(!shell.campaign().path.join(BOARD).exists());
+    shell.expect_unclipped("More actions for Tide");
+    shell.click_starting("Undo remove");
+    assert_eq!(read(&mut shell, BOARD), original);
     shell.click("Tide");
     shell.right_click("Low water");
     shell.capture("world-canvas__tab-menu__1920x1080");
@@ -4288,6 +4298,23 @@ fn a_card_takes_the_height_of_its_words_and_scrolls_when_selected() {
     );
     assert_eq!(tide(&mut shell, 6).unwrap().top(), start.top() - px(60.));
     shell.capture("world-canvas__scrolled-card__1200x800");
+    // With more cards selected the wheel moves the board.
+    let shift = gpui::Modifiers {
+        shift: true,
+        ..Default::default()
+    };
+    let setting = shell.expect_unclipped("Card Setting").center();
+    shell.click_at_with(setting, shift);
+    shell.expect_unclipped("Remove 2 cards");
+    let below_title = |shell: &mut Shell| {
+        let title = shell.expect_unclipped("Card Mara Venn").top();
+        tide(shell, 6).map(|words| words.top() - title)
+    };
+    let before = below_title(&mut shell);
+    assert!(before.is_some());
+    wheel(&mut shell, -20.);
+    assert_eq!(below_title(&mut shell), before, "the words stay");
+    shell.click("Card Mara Venn");
     // The keyboard reads the same words.
     shell.press("tab");
     for _ in 0..8 {
@@ -4362,6 +4389,28 @@ fn the_menus_of_an_arrow_and_a_text_card() {
         }
     }
     shell.press("ctrl-z");
+    // Unfinished words stay with the arrow in each direction, and after the Undo.
+    let label = |shell: &mut Shell, item: &str| {
+        shell.button_at(arrow.center(), gpui::MouseButton::Right, Default::default());
+        shell.click(Query::menu(item));
+    };
+    label(&mut shell, "Edit label");
+    shell.replace_in("Arrow label (optional)", "Seven hours");
+    shell.press("escape");
+    for turn in ["", "Reverse", "ctrl-z"] {
+        match turn {
+            "" => {}
+            "Reverse" => label(&mut shell, turn),
+            key => shell.press(key),
+        }
+        label(&mut shell, "Edit label");
+        shell.press("ctrl-a ctrl-c");
+        shell.expect_clipboard("Seven hours", turn);
+        shell.press("escape");
+    }
+    shell.click_through(&["Resume label", "Cancel"]);
+    shell.expect_no_target("Resume label", "the arrow has one draft");
+    assert_eq!(read(&mut shell, BOARD), original);
     for key in [false, true] {
         shell.right_click("Canvas item Low tide");
         if key {
@@ -4383,5 +4432,50 @@ fn the_menus_of_an_arrow_and_a_text_card() {
         assert_eq!(saved["nodes"][2], expected, "every field of the first card");
         shell.press("ctrl-z");
         assert_eq!(read(&mut shell, BOARD), original);
+    }
+}
+
+/// A long note and a copy of a large card are higher than the picker, and cover no other card.
+#[test]
+fn a_high_card_finds_a_place_of_its_own_height() {
+    let mut shell = world("world-canvas-high-card", 1200., 1080.);
+    let long = (1..=40).map(|n| format!("Tide {n} turned.\n\n"));
+    write(&mut shell, "Setting.md", &long.collect::<String>());
+    // Free space for the picker right of the first card, and not for a card of 400 px.
+    let text = |id: &str, x: i32, y: i32, width: i32, height: i32| json!({"id": id, "type": "text", "text": id, "x": x, "y": y, "width": width, "height": height});
+    let nodes = json!([text("High", 0, 0, 276, 390), text("Low", 312, 340, 276, 80),]);
+    let original = json!({"nodes": nodes, "edges": []}).to_string();
+    write(&mut shell, BOARD, &original);
+    shell.reload_index(None);
+    shell.choose_menu("More actions for Low water", "Reload canvases");
+    let apart = |shell: &mut Shell, why: &str| {
+        let board = board(shell);
+        let (new, others) = board.cards().split_last().unwrap();
+        assert_eq!(others.len(), 2);
+        assert!(new.height >= 360, "{why}: {}", new.height);
+        for card in others {
+            let clear = new.x >= card.x + card.width
+                || card.x >= new.x + new.width
+                || new.y >= card.y + card.height
+                || card.y >= new.y + new.height;
+            assert!(clear, "{why} covers {}", card.id);
+        }
+    };
+    shell.click("Canvas item High");
+    shell.click("Add note");
+    shell.insert_text("Setting");
+    shell.press("enter");
+    apart(&mut shell, "a long note");
+    for (key, why) in [("ctrl-d", "a copy"), ("ctrl-v", "a long paste")] {
+        shell.press("ctrl-z");
+        shell.click("Canvas item High");
+        if key == "ctrl-v" {
+            shell.update(|_, _, cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string("Tide\n".repeat(30)))
+            });
+        }
+        shell.press(key);
+        shell.press("escape");
+        apart(&mut shell, why);
     }
 }
