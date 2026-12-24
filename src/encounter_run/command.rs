@@ -318,9 +318,10 @@ impl Run {
                 };
                 let label = format!("add {times}{}", group.name);
                 let line = if by_hand && count == 1 {
-                    let at = display(next.participants[first].initiative);
+                    let row = &next.participants[first];
+                    let at = display(row.initiative);
                     // The words for a group name the row again.
-                    let own = initiative.strip_prefix(&format!("{added}: "));
+                    let own = initiative.strip_prefix(&format!("{}: ", row.shown_name()));
                     match (own, initiative.strip_prefix("Joins ")) {
                         (Some(roll), _) => format!("{added} joins at {at} ({}).", sum(roll)),
                         (_, Some(side)) => format!("{added} joins {side}."),

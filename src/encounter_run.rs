@@ -4612,7 +4612,12 @@ mod tests {
         late.initiative.grouping = Grouping::BySide;
         late.member_joins(id, None);
         let roll = |row: usize| late.row(row).shared_roll.clone();
-        assert!(roll(3) != roll(1) && late.last_log().ends_with(")."));
+        assert_ne!(roll(3), roll(1));
+        let line = late.last_log();
+        assert!(
+            line.starts_with("Hero joins at ") && line.contains(" + 3)."),
+            "{line}"
+        );
     }
 
     /// Fight A, then fight B, which ends by mistake. After a restart only B goes on, by what
