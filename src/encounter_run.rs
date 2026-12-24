@@ -217,6 +217,7 @@ pub enum RowFocus {
     SetupTotal,
     InlineTotal,
     CorrectTotal,
+    CurrentHp,
     Changes,
     Conditions,
     InlineEffect,

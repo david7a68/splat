@@ -1133,7 +1133,8 @@ the page to show the reply. A plan shows the steps of its own session.
 Other input cancels the choice. Holding the key acts once. A note editor, a document
 and a Find field keep their own keys. So does a text field once the DM edits it, also after its edits are
 stepped back. A text field of one line with no edits passes both keys on, for example the title that takes the keyboard after **Start Day**. On Run, a running fight
-has both keys to itself. In setup, after the fight and from the strip, its steps take their place
+has both keys to itself while the keyboard is in the roster, the dock or Amount. In the panel beside it
+(Lookup, Trackers, Notes), in setup, after the fight and from the strip, its steps take their place
 among all changes. The strip shows only the turn it can undo. A dialog takes neither key.
 
 When the shared history has no step in that direction, `kit::undo_key` shows `Nothing more to undo.`
@@ -4670,7 +4671,7 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   number back and closes the layer. A wrong number stays with its correction.
 - One function says who holds a value (`Party::hold`), and both the layer and the write ask it. The open fight
   holds the HP, temporary HP, death saves and conditions of its members: the layer has `Open in the fight` and no
-  number. When nobody can change a value now, the layer gives the reason and one step (`Turn on Combat sync`,
+  number. The press opens **Edit** there with the keyboard in `Current HP`, or the conditions. When nobody can change a value now, the layer gives the reason and one step (`Turn on Combat sync`,
   `Connect D&D Beyond`). Such a value keeps its underline, because its press gives the reason.
 - Splat keeps the HP and temporary HP that no sheet can have now: those of a linked character without a
   connection or with sync off, and those of a character made by hand (`Party::set_own`). The page shows them

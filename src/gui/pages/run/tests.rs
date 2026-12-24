@@ -7,6 +7,7 @@ use crate::fixtures::{RUN, Seed};
 use crate::gui::harness::{Exit, Query, Shell};
 use crate::gui::kit::probe::{names, unique_name};
 use crate::gui::pages::sessions::tests as sessions;
+use crate::gui::pages::trackers::tests::{race_in_play, value};
 use gpui::{Modifiers, Window, px};
 use splat_campaign::file_batch::outside;
 use splat_combat::encounter_run::{NOBODY_ACTS, NOBODY_ELSE, NOBODY_PRESENT};
@@ -1176,7 +1177,7 @@ fn the_strip_runs_the_fight_from_other_pages() {
     assert_eq!(shell.expect_unclipped("id:nav-Encounters"), rail);
     shell.expect_no_target("id:run-strip-undo", "it takes back only a Next turn");
     shell.press("ctrl-z");
-    shell.expect_contains("Press again to undo.");
+    shell.expect_contains(". Press again to undo.");
     assert_eq!(states(&mut shell, &bearer), both);
     let next = shell.expect_unclipped("id:run-strip-next-turn");
     shell.click("id:run-strip-next-turn");
@@ -2214,4 +2215,52 @@ fn keys_go_to_the_pane_that_has_them() {
     );
     let waits = shell.read_run(|run| run.unapplied_note());
     assert!(waits.is_some_and(|words| words.contains("9 damage for")));
+
+    // A press in Trackers takes the keyboard there. Undo takes the act that its result names.
+    race_in_play(&mut shell);
+    let clock = |shell: &mut Shell| value(shell, "race_clock", None);
+    shell.press("ctrl-t");
+    shell.click(CASTER);
+    shell.click("Enter room");
+    shell.expect_focus("Enter room");
+    shell.expect_unclipped("Undo: Enter room");
+    assert_eq!(clock(&mut shell), 10);
+    shell.press("ctrl-z");
+    assert_eq!(clock(&mut shell), 0, "the act on screen needs one press");
+    moves(&mut shell, false, "the fight stays");
+    shell.press("ctrl-shift-z");
+    assert_eq!(clock(&mut shell), 10);
+    // The latest act goes first, also when it is a turn.
+    shell.click("Next turn");
+    moves(&mut shell, true, "a turn after the tracker");
+    shell.click("Find a tracker");
+    shell.press("ctrl-z");
+    moves(&mut shell, true, "Undo of the turn from Trackers");
+    assert_eq!(clock(&mut shell), 10);
+    shell.press("ctrl-z");
+    moves(&mut shell, false, "then the tracker");
+    assert_eq!(clock(&mut shell), 0);
+    shell.press("ctrl-shift-z ctrl-shift-z");
+    moves(&mut shell, true, "Redo of both");
+    assert_eq!(clock(&mut shell), 10);
+    // From the roster the keys are the fight's, and in the note they are the note's.
+    shell.click("Enter room");
+    shell.click(CASTER);
+    shell.press("ctrl-z");
+    moves(&mut shell, true, "Undo from the roster");
+    assert_eq!(clock(&mut shell), 20);
+    // With Trackers hidden, the first press names the act.
+    shell.press("ctrl-k ctrl-z");
+    shell.expect_contains("Press again to undo.");
+    assert_eq!(clock(&mut shell), 20);
+    shell.press("ctrl-z");
+    assert_eq!(clock(&mut shell), 10);
+    moves(&mut shell, false, "Undo from Lookup");
+    shell.press("ctrl-j ctrl-end");
+    let words = sessions::note_words(&mut shell);
+    shell.type_text("x");
+    shell.press("ctrl-z");
+    assert_eq!(sessions::note_words(&mut shell), words);
+    moves(&mut shell, false, "Undo in the note");
+    assert_eq!(clock(&mut shell), 10);
 }

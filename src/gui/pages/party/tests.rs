@@ -2233,6 +2233,21 @@ fn the_fight_holds_the_values_until_it_ends() {
     shell.click("Open in the fight");
     assert_eq!(shell.page(), Page::Run);
     shell.expect_unclipped("Current HP");
+    // The keyboard is in the HP that the DM pressed. A number there leaves the initiative alone.
+    let held = |shell: &mut Shell| {
+        shell.read_run(|run| {
+            let mut all = run.state().participants.iter();
+            let iselle = all.find(|p| p.name == "Iselle Marrowind").unwrap();
+            (iselle.hp(), iselle.initiative)
+        })
+    };
+    let (hp, initiative) = held(&mut shell);
+    assert_eq!(hp, Some(19));
+    shell.type_text("7");
+    shell.press("enter");
+    assert_eq!(held(&mut shell), (Some(7), initiative));
+    shell.click("id:run-undo");
+    assert_eq!(held(&mut shell), (Some(19), initiative));
     let run = shell.read_app(|app| app.encounters.run().unwrap().id());
     let fight_ends = |shell: &mut Shell| {
         shell.update_app(|app| {

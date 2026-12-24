@@ -219,7 +219,13 @@ impl Command {
 
     fn fight(&mut self, run: &mut crate::encounter_run::Run) {
         match self {
-            Self::Find(redo, found) => *found = run.next_action(*redo),
+            // The words of a fight's step also stand after `Undo:`, so they have no full stop.
+            Self::Find(redo, found) => {
+                *found = run.next_action(*redo).map(|step| Choice {
+                    label: format!("{}.", step.label),
+                    ..step
+                })
+            }
             Self::Take(id, why) => *why = run.take_action(*id),
         }
     }
@@ -310,9 +316,12 @@ impl SplatRoot {
         }
         super::menu::close_open_popup(window, cx);
         let prior = self.undo.armed.take();
+        // In the panel beside a fight the DM steps through all changes, as on the other pages.
+        let beside = |k: &gpui::KeyContext| k.contains("Lookup") || k.contains("NotesPanel");
+        let fight = self.app.page == Run && !stack.iter().any(beside);
         // A form over the page hides what the step changes, so there the first press only names it.
         let covered = super::pane_step::in_page_form(window);
-        self.undo.notice = self.step(redo, covered, prior, cx);
+        self.undo.notice = self.step(redo, covered, fight, prior, cx);
         cx.notify();
     }
 
@@ -320,10 +329,11 @@ impl SplatRoot {
         &mut self,
         redo: bool,
         covered: bool,
+        fight: bool,
         prior: Option<(ResultOrder, bool)>,
         cx: &mut Context<Self>,
     ) -> Option<String> {
-        let fight = self.app.page == Run
+        let fight = fight
             && self
                 .app
                 .encounters

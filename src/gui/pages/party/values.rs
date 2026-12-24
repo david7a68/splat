@@ -239,7 +239,7 @@ fn fight_line(member: Uuid, conditions: bool, cx: &Context<SplatRoot>) -> gpui::
         let row = run.rows().iter().position(|p| p.definition.id == member);
         match row {
             Some(row) if conditions => run.conditions_for(row),
-            Some(row) => run.inspect_record(row, RowFocus::CorrectTotal),
+            Some(row) => run.inspect_record(row, RowFocus::CurrentHp),
             None => {}
         }
         root.show_page(crate::Page::Run, cx);

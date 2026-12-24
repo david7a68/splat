@@ -217,11 +217,13 @@ pub(super) fn render(
         signed: false,
         can_clear: false,
         locked: false,
+        wanted: false,
         well,
     };
     let can_clear = setup || !p.present;
     let hp = Number {
         can_clear,
+        wanted: run.page.wants_row(&p.key, RowFocus::CurrentHp),
         ..number("Current HP", p.hp(), 0..=p.max_hp.unwrap_or(1_000_000))
     };
     let max = Number {
@@ -516,6 +518,7 @@ struct Number {
     signed: bool,
     can_clear: bool,
     locked: bool,
+    wanted: bool,
     well: Pixels,
 }
 
@@ -552,6 +555,7 @@ impl Number {
         let stepper = kit::Stepper::new(id, label, number, self.range)
             .well(self.well)
             .blocked(locked)
+            .focus_selected(self.wanted)
             .on_enter_or_leave(on_value(cx, move |run, to: &i64| set(run, Some(*to))));
         let stepper = if self.signed {
             stepper.signed()
