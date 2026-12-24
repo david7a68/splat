@@ -39,7 +39,7 @@ pub(super) struct OpenPopup {
     scroll: ScrollHandle,
     reveal: bool,
     outside: Vec<(gpui::Bounds<Pixels>, Dismiss)>,
-    /// The menu triggers and the list rows. A press on one closes the layer and does its work.
+    /// The menu triggers, list rows and text fields. A press on one closes the layer and does its work.
     passes: Vec<gpui::HitboxId>,
     drawn: bool,
     first_stop: bool,

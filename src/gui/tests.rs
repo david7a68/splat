@@ -1667,6 +1667,12 @@ fn the_kit_parts_work() {
     assert!(!gallery(&mut shell, |g| g.remember));
     shell.click("Remember my sign-in");
     assert!(gallery(&mut shell, |g| g.remember));
+    // A press on a text field closes the menu and also puts the keyboard there.
+    shell.click_through(&["id:g-menu-button", "Name"]);
+    shell.expect_no_target("Rename", "the press closed the menu");
+    shell.type_text("?");
+    let typed = name(&mut shell);
+    assert!(typed.contains('?') && typed.starts_with("Reset"), "{typed}");
     for (opener, item, keys, acted) in [
         ("Row actions", "Skip the bite", "enter", "roll"),
         ("Row actions", "Skip the bite", "down enter", "skip"),
