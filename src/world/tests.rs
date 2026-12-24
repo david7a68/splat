@@ -1798,7 +1798,7 @@ fn file_rename_follows_links(outside: Option<&std::path::Path>) {
     let sessions = outside.map_or("Sessions".into(), |folder| folder.to_string_lossy());
     let in_sessions = |file: &str| format!("{sessions}/{file}");
     let (book, night) = (&*in_sessions("Timeline.md"), &*in_sessions("12.md"));
-    let map = "[map](Notes/Gate%28East%29.md#Wall) [key](Notes%2FG%61te%28East%29%2Emd%23Lock)\n";
+    let map = "[map](Notes/Gate%28East%29.md#Wall) [key](Notes%2FG%61te%28East%29%2Emd%23Lock) [ask](splat-note:Gate(East)#Wall)\n";
     // Only the reader of the link can tell that this names the file.
     let key = "The [key][e].\n\n[e]: Notes%2FG%61te(East).md\n";
     let ferry = "See [[../Notes/Gate(East)#^ford|crossing]] and ![[../Notes/Gate(East).md#Wall]]. Leave [[./Gate(East)#Door]].\n";
@@ -1868,7 +1868,7 @@ fn file_rename_follows_links(outside: Option<&std::path::Path>) {
     );
     assert_eq!(
         desk.read("Map.md"),
-        "[map](Notes/East%20Gate.md#Wall) [key](Notes%2FEast%20Gate%2Emd%23Lock)\n"
+        "[map](Notes/East%20Gate.md#Wall) [key](Notes%2FEast%20Gate%2Emd%23Lock) [ask](<splat-note:East Gate#Wall>)\n"
     );
     assert_eq!(
         desk.read("Ref.md"),
@@ -1937,6 +1937,18 @@ fn each_changed_link_leads_to_the_note_after_a_rename() {
     }
     let go = desk.index.relative_link("NPCs/Rook.md#Log", Some(&from));
     assert_eq!(go, Some(RelativeLink::Note(at, "#Log".into())));
+    // The space needs `<…>`, which the `>` of the folder would end.
+    let map = "[x](splat-note:a>b/Hob)\n";
+    let gate = typed(9, "Red Rook", "splat_type: location", "");
+    let mut desk = Desk::new(&[("a>b/Hob.md", &gate), ("Map.md", map)]);
+    desk.files.rename_file(&desk.note("a>b/Hob.md"));
+    assert!(desk.exists("a>b/Red Rook.md"));
+    assert_eq!(desk.read("Map.md"), map);
+    let kept = desk.kept_files();
+    assert!(
+        kept.len() == 1 && kept[0].starts_with("Kept Map.md: "),
+        "{kept:?}"
+    );
 }
 
 #[test]
@@ -2054,7 +2066,19 @@ fn an_undo_of_a_rename_keeps_what_came_since_in_the_same_files() {
             ("Same.md", "[[Hob]]\r\n"),
             (
                 "Words.md",
-                "[[Hob|Rook]] by [[Ash]], or [Rook](NPCs/Hob.md).\n\n[[Hob|Hob]] by [[Ash]].\n",
+                "[[Hob|Rook]] by [[Ash]], or [Rook](NPCs/Hob.md).\n\n[[Hob|Hob]] by [[Ash]], see [log](NPCs/Hob.md) and [Hob][h].\n\n[h]: NPCs/Hob.md\n",
+            ),
+            (
+                "Swapped.md",
+                "- [[Hob|Hob]], see [log](a.md)\n- [[Hob|Rook]], see [map](b.md)\n- [[Hob|Hob]], see [[Log]]\n- [[Hob|Rook]], see [[Map]]\n- [[Hob|Hob]], see [x](NPCs/Hob.md#1)\n- [[Hob|Rook]], see [x](NPCs/Hob.md#2)\n",
+            ),
+            (
+                "New.md",
+                "- [[Hob|Hob]], see [log](a.md)\n- [[Hob|Rook]], see [map](b.md)\n",
+            ),
+            (
+                "More.md",
+                "- [[Hob|Hob]], see [log](a.md)\n- [[Hob|Rook]], see [map](b.md)\n",
             ),
             ("Cut.md", "Old [[Hob]].\n"),
             ("Gone.md", "Old [[Hob]].\n"),
@@ -2072,7 +2096,20 @@ fn an_undo_of_a_rename_keeps_what_came_since_in_the_same_files() {
         // The paragraphs changed places, and one came between them.
         desk.put(
             "Words.md",
-            "[[Rook|Rook]] by [[Elm]].\n\n[[Rook|Rook]] stays.\n\n[[Rook|Rook]] by [[Elm]], or [Rook](NPCs/Rook.md).\n",
+            "[[Rook|Rook]] by [[Elm]], see [log](NPCs/Rook.md) and [Rook][h].\n\n[[Rook|Rook]] stays.\n\n[[Rook|Rook]] by [[Elm]], or [Rook](NPCs/Rook.md).\n\n[h]: NPCs/Rook.md\n",
+        );
+        // Lines that differ only in another link.
+        desk.put(
+            "Swapped.md",
+            "- [[Rook|Rook]], see [map](b.md)\n- [[Rook|Rook]], see [log](a.md)\n- [[Rook|Rook]], see [[Map]]\n- [[Rook|Rook]], see [[Log]]\n- [[Rook|Rook]], see [x](NPCs/Rook.md#2)\n- [[Rook|Rook]], see [x](NPCs/Rook.md#1)\n",
+        );
+        desk.put(
+            "New.md",
+            "- [[Rook|Rook]], see [map](b.md)\n- [[Rook|Rook]], see [ledger](c.md)\n",
+        );
+        desk.put(
+            "More.md",
+            "- [[Rook|Rook]], see [log](a.md)\n- [[Rook|Rook]], see [map](b.md)\n- [[Rook|Rook]], see [ledger](c.md)\n",
         );
         desk.put(map, &board("NPCs/Rook.md", 5));
         fs::remove_file(desk.dir.path().join("Gone.md")).unwrap();
@@ -2093,8 +2130,23 @@ fn an_undo_of_a_rename_keeps_what_came_since_in_the_same_files() {
         );
         assert_eq!(
             desk.read("Words.md"),
-            "[[Hob|Hob]] by [[Elm]].\n\n[[Hob|Rook]] stays.\n\n[[Hob|Rook]] by [[Elm]], or [Rook](NPCs/Hob.md).\n",
+            "[[Hob|Hob]] by [[Elm]], see [log](NPCs/Hob.md) and [Hob][h].\n\n[[Hob|Rook]] stays.\n\n[[Hob|Rook]] by [[Elm]], or [Rook](NPCs/Hob.md).\n\n[h]: NPCs/Hob.md\n",
             "only the words that the rename wrote go back"
+        );
+        assert_eq!(
+            desk.read("Swapped.md"),
+            "- [[Hob|Rook]], see [map](b.md)\n- [[Hob|Hob]], see [log](a.md)\n- [[Hob|Rook]], see [[Map]]\n- [[Hob|Hob]], see [[Log]]\n- [[Hob|Rook]], see [x](NPCs/Hob.md#2)\n- [[Hob|Hob]], see [x](NPCs/Hob.md#1)\n",
+            "each line keeps its words in another place"
+        );
+        assert_eq!(
+            desk.read("New.md"),
+            "- [[Hob|Rook]], see [map](b.md)\n- [[Hob|Rook]], see [ledger](c.md)\n",
+            "the DM wrote the new line"
+        );
+        assert_eq!(
+            desk.read("More.md"),
+            "- [[Hob|Hob]], see [log](a.md)\n- [[Hob|Rook]], see [map](b.md)\n- [[Hob|Rook]], see [ledger](c.md)\n",
+            "a new line does not change the others"
         );
         assert_eq!(desk.read(map), board(HOB, 5), "the card moved since");
         assert_eq!(desk.read("Same.md"), "[[Hob]]\r\n");

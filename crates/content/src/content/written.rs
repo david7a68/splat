@@ -6,7 +6,7 @@ use pulldown_cmark::{CodeBlockKind, Event, LinkType, Tag};
 use std::{collections::BTreeMap, iter::once, ops::Range};
 
 pub struct Written<'w> {
-    words: &'w str,
+    pub words: &'w str,
     code: Vec<Range<usize>>,
     /// The comments of Obsidian and of HTML, in order and apart.
     comments: Vec<Range<usize>>,
