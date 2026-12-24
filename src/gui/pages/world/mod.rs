@@ -2,7 +2,7 @@
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::lookup::ContentIndex;
 use crate::persistence::Campaign;
-use crate::world::page::{CardAct, Layout, Pane, View};
+use crate::world::page::{CardAct, Pane, View};
 use gpui::{
     AnyElement, App, Context, Div, InteractiveElement, IntoElement, ParentElement, Styled, Window,
     div, px,
@@ -172,15 +172,11 @@ pub(crate) fn render(
         .show(thread, &root.focus, window, cx);
     super::canvas::visit(root);
     let width = root.page_width(window, cx);
-    let directory = matches!(root.app.world_page.at.layout, Layout::Directory(_));
     // Beside an open Lookup the list gives its room to the note first.
-    let list_width = if directory {
-        width * 0.4
-    } else {
-        (width * 0.22).max(px(LIST_WIDTH))
-    }
-    .min(width - px(DETAIL_ROOM))
-    .clamp(px(LIST_RANGE.start), px(LIST_RANGE.end));
+    let list_width = (width * 0.22)
+        .max(px(LIST_WIDTH))
+        .min(width - px(DETAIL_ROOM))
+        .clamp(px(LIST_RANGE.start), px(LIST_RANGE.end));
     let size = kit::EdgeColumn::list(
         kit::edge::WORLD,
         list_width,
@@ -267,15 +263,7 @@ pub(crate) fn render(
     } else {
         pane
     };
-    let columns = kit::ListDetail::new(
-        if directory {
-            "world-directory-columns"
-        } else {
-            "world-columns"
-        },
-        size,
-        list,
-    );
+    let columns = kit::ListDetail::new("world-columns", size, list);
     let body = if note {
         columns.detail(pane)
     } else {
@@ -334,30 +322,11 @@ fn header(
         header = header.quiet(kit::Button::quiet("world-canvases", "Canvases").on_click(open));
     } else {
         header = header.tabs(
-            kit::Segmented::new(
-                "world-view",
-                ["Outline", "Directory", "Storylines", "Canvases"],
-                if canvases {
-                    3
-                } else {
-                    match root.app.world_page.at.layout {
-                        Layout::Storylines | Layout::Reminders => 2,
-                        Layout::Directory(_) => 1,
-                        _ => 0,
-                    }
-                },
-            )
-            .on_select(kit::on_edit(cx, |root, at: &usize| match *at {
-                0 => root.app.world_page.show_outline(),
-                1 => root.app.world_page.show_list(Layout::Directory(None)),
-                2 => {
-                    if let Some(index) = root.app.lookup.index() {
-                        root.app.world_page.show_journal(&index)
-                    }
-                }
-                3 => root.app.world_page.open_view(View::Canvases),
-                _ => {}
-            })),
+            kit::Segmented::new("world-view", ["Notes", "Canvases"], usize::from(canvases))
+                .on_select(kit::on_edit(cx, |root, at: &usize| match *at {
+                    0 => root.app.world_page.show_notes(),
+                    _ => root.app.world_page.open_view(View::Canvases),
+                })),
         );
     }
     if !empty {

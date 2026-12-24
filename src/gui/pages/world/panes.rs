@@ -80,7 +80,7 @@ fn empty(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let footer = page_acts(root, None, cx);
     let (title, help) = match root.app.world_page.at.layout {
         Layout::Storylines => (
-            "Storylines",
+            "No storyline open",
             "Choose New, then Storyline, or use Make storyline on a session task.",
         ),
         Layout::Reminders => (

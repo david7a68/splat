@@ -467,7 +467,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Editor handle | `EditorHandle::new(placeholder, window, cx)`, `.words(cx)`, `.show_words(words, window, cx)`, `.caret(cx)`, `.set_caret(byte, cx)`, `.selection(cx)`, `.select(range, cx)`, `.focus(window, cx)`, `.bounds_at(byte, cx)` | An editor state that the page keeps, to read and place the caret and to write at it. `show_words` keeps the field's Undo history. `bounds_at` places a layer at a character |
 | Number (`stepper`) | `Stepper::new(id, name, value, range)`, then `.on_enter_or_leave(f)` or `.review(rejected, f)`; `.of(note).well(px).step(n).change().signed().beside().blocked(Option<reason>).on_escape(f).focus_selected(bool).amounts(bool)`; `stepper::well_for(window, digits)`, `stepper::digits(n)` | A change from the page replaces a valid number. The DM has `Decrease <name>`, a well to type in, `Increase <name>`. See [Editable numbers](#editable-numbers) |
 | Checkbox (`checkbox`) | `Checkbox::new(id, label, checked).mixed(bool).name(words).hint(words).blocked(..).focus_handle(&FocusHandle).on_click(f)`, `Switch::new(id, label, on).blocked(..).on_click(f)` | Yes/no settings. `mixed` draws a dash and reports a mixed state. Words that wrap stay inside the press target. A line that cannot be chosen shows its words alone, muted, in `Small`, with no box |
-| Tabs (`tabs`) | `Segmented::new(id, options, chosen).small().width(px).on_select(\|&usize, window, cx\|)`, `.fit(room, window)` for tabs that share one line with another control in a narrow list: the row, or a drop-down when `room` is too small, `tabs::scope(element, row_id)`, `scope_with(element, "Context", row_id)` | Page tabs and small exclusive choices: words with an underline, no pill and no fill. Each segment is as wide as its words in their widest state (`Strong`), and its words start `S` from its left edge, so nothing moves when the choice changes. Tab stops once, on the chosen segment. With `on_rename`, F2 on the chosen tab, a double-click or a right-click on a tab asks to rename it. With `menus`, a right-click, Shift+F10 or the Menu key opens the menu of the tab instead. When the choice changes, the keyboard goes to the segment that is chosen now, also when a narrow header draws the row as a drop-down. There, Left and Right choose the segment before or after and wrap. Ctrl+Tab and Ctrl+Shift+Tab step the row of the innermost tabs scope on the keyboard's path: give the narrowest element that holds the row and its page the scope. With the keyboard in no scope, they step the first row of the page, also when a menu or a picker replaces it. If a picker replaces the tabs, use `Segmented::in_menu` or register `tabs::menu_row` by count for a long list. A small exclusive choice gets no scope, because it heads nothing |
+| Tabs (`tabs`) | `Segmented::new(id, options, chosen).small().width(px).on_select(\|&usize, window, cx\|)`, `.fit(room, window)` for tabs that share one line with another control in a narrow list: the row, or a drop-down when `room` is too small, and whether that form fits, `.toggle(IconButton)` for a view toggle after the row, which is the last choice of the drop-down, `tabs::scope(element, row_id)`, `scope_with(element, "Context", row_id)` | Page tabs and small exclusive choices: words with an underline, no pill and no fill. Each segment is as wide as its words in their widest state (`Strong`), and its words start `S` from its left edge, so nothing moves when the choice changes. Tab stops once, on the chosen segment. With `on_rename`, F2 on the chosen tab, a double-click or a right-click on a tab asks to rename it. With `menus`, a right-click, Shift+F10 or the Menu key opens the menu of the tab instead. When the choice changes, the keyboard goes to the segment that is chosen now, also when a narrow header draws the row as a drop-down. There, Left and Right choose the segment before or after and wrap. Ctrl+Tab and Ctrl+Shift+Tab step the row of the innermost tabs scope on the keyboard's path: give the narrowest element that holds the row and its page the scope. With the keyboard in no scope, they step the first row of the page, also when a menu or a picker replaces it. If a picker replaces the tabs, use `Segmented::in_menu` or register `tabs::menu_row` by count for a long list. A small exclusive choice gets no scope, because it heads nothing |
 | Menu (`menu`) | `MenuButton::new(id, Button)`, `::icon(id, IconButton)`, `::more(menu_id, trigger_id, subject)`, `::link(id, Link)`, `::status(id, StatusLink)`, then `.heading(words).item(MenuItem).items_when_open(f).match_width().in_field(TextField)`; `MenuItem::new(label)` or `::keyed(id, label)`, then `.icon(..).checked(bool).detail(words).key(words).rule_before().heading_before(words).blocked(Option<reason>).destructive().removal().on_click(f)` | `MenuItem::detail` is one muted `Small` line under the words that says what the choice is, read as part of its name; a blocked reason takes its place. `removal` puts the item last. `items_when_open` makes items from data only while the menu is open. When items need the app, build them when `is_open(window, cx)` is true. `match_width` makes the menu at least as wide as its button. See [Menus, drop-downs and choices](#menus-drop-downs-and-choices) |
 | Value (`value`) | `Value::new(id, name, shown)`, then `.on_click(f)` | A value that a press changes. It keeps its look, with a line under its words, and it is at least 24 px high. `name` says what the press does (`Change HP`) |
 | Popover (`menu`) | `MenuButton::popover(id, Button, content)`, `MenuButton::details(id, StatusLink, make)`, `MenuButton::value(id, Value, make)` | Content in a raised layer under a button, a status or a value. As it opens, its first Tab stop takes the keyboard. `menu::takes_keyboard(window, cx)` is true once while the layer opens, for a field that takes the keyboard with its text selected (`Stepper::focus_selected`). Down and Up move between its Tab stops and wrap; with no other stop, they scroll it by a line. Page Up, Page Down, Home and End scroll it. A text field and a key list keep their own keys. A press outside closes it, and a field that has the keyboard acts as when the DM leaves it. Escape closes it and gives the keyboard back to its button |
@@ -477,7 +477,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Picker (`picker`) | `Picker::new(id, name, source, cx).chosen(words, Option<key>).focus(bool).title().on_value(shown, button).search_name(..).initial_search(words).clear(words).removal(Option<words>).create(verb).create_alternate(label, action).density(..).width(px).choices_width(px).wide_rows(px).blocked(..).on_pick(\|root, Pick<key>, window, cx\| Answer)`; `on_search_pick` also gives the typed words; the source is a `PickerSource<V>` or a `picker::Indexed`; `picker::open(id, window, cx)` opens it from a menu item | Choose one object from a list that can grow with the campaign. `Detail::Suffix` keeps a folder or number beside a cut name. Cut a long suffix at its start. See [Pickers](#pickers) |
 | Choices beside a field (`picker`) | `Hosted::new(id, name, (source, view), create, on_pick, cx)`, then `.stacked()`, `.compact()`, `.wrap_arrows(cx)`, `.create_kind(label, action)`, `.create_alternate(..)`, `.set_words(words, cx)`, `.field(name, focus, cx)`, `.list(cx)` | The list of a picker without its frame |
 | World type and place (`world_type`) | `world_type::menu_for(id, Action::{Field, Choose, Change, Create}, window, cx, pick)`, `world_type::place(id, Place, index, source, cx, pick)` | The same descriptions in World, Lookup and canvas. `Another type` searches the campaign types and takes a new one. Creation shows the folder and any campaign template. Keep an unavailable parent visible by name until the DM clears or replaces it |
-| Entry filter (`creature_filter`) | `FilterBar::new(id, &Filter, \|\| choices, window, cx).entries("spells").facts(..).beside(element).below(element).keeps_room(bool).search_actions(element, count).counts_help(words).on_change(\|&Filter, window, cx\|)`, `FilterBar::menu_id(&id)` | The Filter menu (a submenu for each fact, one row of challenge ratings), a chip for each chosen value, and Clear filters. `FilterBar::with_shortcuts(id, &filter, choices, &[..], window, cx)` moves selected facts from Filter to their own menus with the same choices. `choices` runs only while the menu is open and gives an `Arc` the caller keeps. `search_actions` puts a page's search choices in the same menu, and the button counts them with the chosen facts. `beside` puts the page's controls in the line of the button and gives the chips the next line; `below` keeps that line without a chip. `keeps_room(true)` gives the button the room of its count, so that a filter does not move the controls: ask `FilterBar::room_beside(room, window)` if they still fit. The caller keeps the filter |
+| Entry filter (`creature_filter`) | `FilterBar::new(id, &Filter, \|\| choices, window, cx).entries("spells").facts(..).beside(element).below(element).keeps_room(bool).search_actions(element, count).counts_help(words).on_change(\|&Filter, window, cx\|)`, `FilterBar::menu_id(&id)` | The Filter menu (a submenu for each fact, one row of challenge ratings), a chip for each chosen value, and Clear filters. `FilterBar::with_shortcuts(id, &filter, choices, &[..], window, cx)` moves selected facts from Filter to their own menus with the same choices. `choices` runs only while the menu is open and gives an `Arc` the caller keeps. `search_actions` puts a page's search choices in the same menu, and the button counts them with the chosen facts. `beside` puts the page's controls in the line of the button and gives the chips the next line; `below` keeps that line without a chip. `keeps_room(true)` gives the button the room of a count up to 9, so that a filter does not move the controls: ask `FilterBar::room_beside(room, window)` if they still fit. The caller keeps the filter |
 | Section (`section`) | `Section::new(id, title, open).blocked(..).warning().focus(bool).on_toggle(\|&bool, window, cx\|).children_when_open(\|window, cx\| ..).child(..)` | A `Strong` title after a caret. With `on_toggle` the caller keeps whether it is open; without it the section keeps that under its id, starting at `open`. `children_when_open` makes a costly body only while it is open. See [Sections](#sections) |
 | Quiet section (`section`) | `QuietSection::new(id, title)`, a `Section` | A caret and muted `Small` words, closed at first, that open what most readers skip (Technical details), at a page's end |
 | Fold heading (`fold`) | `FoldHeading::new(id, name, open).small().blocked(..).on_toggle(\|&bool, window, cx\|).child(..)` | The heading of a part that a page folds itself. Every fold heading has one height. Left closes it and Right opens it |
@@ -1310,7 +1310,7 @@ buttons step through the places the DM visited in this window.
 - A step opens its place as a link does. Unsaved work stays, and its page says why it holds. A place whose
   item is gone is skipped with no message. In World, a session and Templates, the keyboard goes back to the
   field or the text that had it there, with the caret after the words of a field.
-- The hint names the destination, and the shortcut only where it acts: `Back to Storylines (Alt+Left)`. When a
+- The hint names the destination, and the shortcut only where it acts: `Back to Canvases (Alt+Left)`. When a
   World note stays open, it names the tab. An arrow with nowhere to go is dim and
   says why. Right-click, Shift+F10 or the Menu key opens the visits in that direction, nearest first, under
   their pages. When two titles are equal, the row says where each one is.
@@ -2282,9 +2282,9 @@ says why one is blocked. Splat reads the campaign list when the block first show
 
 ### Lists and searches
 
-World has a list on the left and one pane on the right. The view tabs are **Outline**, **Directory**,
-**Storylines** and **Canvases**. Each view remembers its search and filters. The open note stays when the DM
-changes the view. While the index loads, say `Loading notes…`. An empty World says `No world notes yet` and
+World has two view tabs, **Notes** and **Canvases**. Notes has one list on the left and one pane on the right.
+The list keeps its width, its search and its filters when the DM groups it in another way, and the open note
+stays in its place. While the index loads, say `Loading notes…`. An empty World says `No world notes yet` and
 `Choose a type or start with a plain note.` with **New** and a **Canvases** button.
 
 Show **New** once, in the empty state or in the header. Its menu lists `Note…`, `NPC…`, `Location…`,
@@ -2293,15 +2293,20 @@ Show **New** once, in the empty state or in the header. Its menu lists `Note…`
 notes, so the views keep their place when the count changes. After the count, `N notes need fixing` opens a
 menu of notes with a fault. `N notes cannot be read` opens the one file, or a menu of their paths.
 
-- **Outline** groups notes by **Places** or **Types**. Places nests each note under its current place. A press
-  on the arrow folds the branch and a press on the rest of the row opens the note. The arrow keeps its own 24 px
-  target. The tree is one Tab stop: Left folds a branch or goes to the parent, Right opens it or goes to the
-  first child, and Enter opens the note. Fold and open keep the list in place.
-- **Directory** shows each note's place, type and summary. **Only here** keeps the notes of the selected place,
-  **Include nested locations** adds the places in it, and **Show all places** ends that filter.
-- **Storylines** has **Journal**, grouped by the party's stage, and **Reminders**, which lists the notes that
-  reminders name. A stage of the DM's own stands with the live stages, before `Set aside` and `Resolved`. The
-  view opens the first live story. A row shows the next open task, else what the story is about.
+`Places | Types | Stories` says how the list groups the notes. **Show details** stands after it. It adds a
+second line to each row with the place, the type and the summary, and leaves out what the group already says.
+
+- **Places** nests each note under its current place. A press on the arrow folds the branch and a press on the
+  rest of the row opens the note. The arrow keeps its own 24 px target. The tree is one Tab stop: Left folds a
+  branch or goes to the parent, Right opens it or goes to the first child, and Enter opens the note. Fold and
+  open keep the list in place.
+  **Show only this place** in the menu of a place keeps the notes in it, and clears the search and the filters.
+  A line under the search then has **Include nested places**, which adds the places in it, and
+  **Show all places**, which goes back to the tree.
+- **Types** has one group for each type.
+- **Stories** has **Journal**, grouped by the party's stage, and **Reminders**, which lists the notes that
+  reminders name. A stage of the DM's own stands with the live stages, before `Set aside` and `Resolved`. With
+  no note open, the first live story opens. A row shows the next open task, else what the story is about.
 
 **Move a note.** Drag a row to a place, or choose **Move to…** in its menu. The drag writes the place in the
 file of the note, and the pane keeps the note that is open. **Undo change to Place** takes it back. A place does
@@ -2311,9 +2316,9 @@ file and write nothing. The menu of a place has **New NPC here…** and **New lo
 Under the notes, one line that does not scroll has **Questions** and **Things to check** with their counts. Each
 opens its list. The notes that Splat cannot read stand under `Cannot be read`, each with its cause. An unfinished
 repair of a readable file stands under `Repair drafts`. Use `kit::FoldHeading` for each group heading that folds.
-World keeps the open note, the view of the list and its folds for each campaign, also after a restart. The list
-then shows the row of the open note. World is the one owner of this place: the page history opens only the page.
-A filter comes back with its campaign until Splat closes.
+World keeps the open note, the group of the list, its details and its folds for each campaign, also after a
+restart. The list then shows the row of the open note. World is the one owner of this place: the page history
+opens only the page. A filter comes back with its campaign until Splat closes.
 
 **Search and filters.** `Find a note…` reads names, aliases, paths and lines of prose. Exact names come before
 prefixes, whole words, partial words and prose. Show the line that matched on the row's second line, with the
@@ -2322,8 +2327,9 @@ for the DM to choose, and show the type and path of each. For a search with no s
 **Create “name”…**. The filter menu uses `kit::FilterBar`, and the search also reads terms such as `in:` and
 `type:`. Every way into a note shows its row: open its group, scroll to it, and widen a filter that hides it
 with `Filter widened to show <name>.` When a search leaves out the open note, say `Outside these results` with
-**Show in list**. `Places | Types` and `Journal | Reminders` stand beside **Filter**, as a drop-down when the
-list has no room for the row. An empty list says why: `No notes match “<words>”.` or
+**Show in list**. The groups stand beside **Filter**. When the list has no room for the row they are a
+drop-down, with **Show details** as its last choice. A filter moves neither form. `Journal | Reminders` has
+its own line. An empty list says why: `No notes match “<words>”.` or
 `No notes match. Clear the filters to see all notes.`
 
 **Rows.** A row starts with the picture of the note, else with the icon of its type (`world::type_icon`). The
@@ -2727,7 +2733,7 @@ with a draft changed or went, show the answer above the list with **Move to anot
 The creation form asks for a name, a place and, for a plain note, an optional type. Each label is above its field.
 It shows the folder, then the file, and the campaign's own template before the DM creates the note. A missing name
 is a fault only after the DM typed or tried to create the note. Say a fault of the name once, above the buttons.
-Suggest the Directory's place first, then the place of the note that is open. A storyline and an organization
+Suggest the place that the list keeps to first, then the place of the note that is open. A storyline and an organization
 start with no place. A new place for the value Place stands in the place that holds the old one. The result says
 where a note was made: `Made “<name>” in <place>.` A note without a type has no place.
 For a path that is taken, offer **Open existing note**. The button names the type (`Create NPC`). Escape hides the

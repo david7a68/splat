@@ -494,6 +494,10 @@ fn controls<V: Host>(
                     ["Packages", "Rules and runs", "Link and folder"],
                     gallery.tab,
                 )
+                .toggle(
+                    kit::IconButton::new("g-tabs-details", icons::DETAILS, "Show details")
+                        .on_click(press(cx, "Show details")),
+                )
                 .on_select(kit::on_edit(cx, |root, index: &usize| {
                     root.gallery_mut().tab = *index;
                 }))

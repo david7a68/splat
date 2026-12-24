@@ -3340,12 +3340,16 @@ fn a_note_joins_a_canvas_from_world_and_by_filter() {
     shell.click_through(&["Canvases", "New canvas"]);
     shell.type_text("The ferry");
     shell.press("enter");
-    shell.click("Outline");
+    shell.click("id:world-view-Notes");
     let search = shell.read_app(|app| app.world_page.at.search.to_owned());
     assert_eq!(search, "Mara Venn", "World keeps its search");
     shell.click_starting("Mara Venn · ");
     for _ in 0..2 {
-        shell.click_through(&["More actions for Mara Venn", "Add to canvas", "Outline"]);
+        shell.click_through(&[
+            "More actions for Mara Venn",
+            "Add to canvas",
+            "id:world-view-Notes",
+        ]);
     }
     let dir = shell.campaign().path;
     let cards = |name: &str| Board::open(&dir, name).unwrap().cards().len();
