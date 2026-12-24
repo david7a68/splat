@@ -854,8 +854,21 @@ fn correct_makes_one_step_of_one_typed_value() {
     assert!(last_log(&mut shell).contains("Ember Cultist · Blue"));
     shell.capture("encounter-run__09c-tag-on-the-row__1200x800");
 
+    // Escape puts a typed number back, and then it closes Edit.
+    let was = hp(&mut shell, CASTER);
+    shell.replace_in("Current HP", "3");
+    shell.press("escape");
+    assert_eq!(
+        (panel(&mut shell), hp(&mut shell, CASTER)),
+        (Panel::Record, was)
+    );
+    shell.press("escape");
+    assert_eq!(
+        (panel(&mut shell), hp(&mut shell, CASTER)),
+        (Panel::Reference, was)
+    );
+
     // Death saves act on their row on any turn.
-    shell.click("Close Edit");
     enter(&mut shell, PLAYER, "=0");
     let saves = |shell: &mut Shell| {
         let p = row(shell, PLAYER);

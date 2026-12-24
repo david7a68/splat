@@ -85,11 +85,11 @@ pub(super) fn render(
         column = column.pr(theme::XS);
         let key = p.key.clone();
         let change = super::on_value(cx, move |run, press: &entry::combat::Change| {
-            use crate::encounter_run::{Command, effect::Move};
-            let step = if press.restore {
-                Move::Refill
-            } else {
-                Move::Spend
+            use crate::encounter_run::{Command, effect::Move, effect::Time};
+            let step = match press.condition.time() {
+                _ if press.restore => Move::Refill,
+                Some(Time::Recharge { .. }) => Move::Recharge,
+                _ => Move::Spend,
             };
             if let Some(row) = run.row_of(&key) {
                 run.on_condition(row, &press.condition, |row, at| {

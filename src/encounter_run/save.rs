@@ -398,7 +398,7 @@ impl Run {
         let keyboard = self.keyboard_in(&state);
         let was = self.install(state);
         let started = was != Phase::Running && self.state.phase == Phase::Running;
-        self.notice = None;
+        (self.notice, self.kept_temp) = (None, None);
         self.waiting = None;
         self.travel_numbers(&step, forward);
         self.count_change();

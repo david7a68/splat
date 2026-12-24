@@ -16,6 +16,7 @@ use theme::{Density, Type, TypeFace as _, colors};
 const ROLL: Pixels = px(64.0);
 const HERE: Pixels = px(88.0);
 const PLACE: Pixels = px(40.0);
+const NO_TOTAL: &str = "Enter a whole number.";
 
 pub(super) const ROW_KEY: &str = "RunSetupRow";
 
@@ -276,6 +277,17 @@ fn row(
         .cursor_pointer()
         .on_click(select(cx));
     let detail = kit::target(detail, format!("Detail of {name}"));
+    let wrong = Run::invalid_total(&run.total_text(index)).then(|| {
+        let words = kit::text(Type::Small, colors().result.warning, NO_TOTAL);
+        // It starts under the start of its field.
+        div()
+            .flex_none()
+            .w(roster::INITIATIVE_FIELD + kit::IconButton::SIZE * 3.0 + PLACE + HERE)
+            .child(kit::target(words, format!("{name}: {NO_TOTAL}")))
+    });
+    let detail = kit::flex_row()
+        .child(detail.flex_1().min_w_0())
+        .children(wrong);
     let roll = p.npc.then(|| {
         let missing = p.initiative_bonus.is_none();
         kit::Button::quiet(id("roll"), "Roll")
@@ -429,6 +441,7 @@ fn initiative(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> kit::Text
     let id = named(format!("run-setup-initiative-{}", p.key));
     kit::TextField::new(id, run.total_text(index))
         .name(format!("Initiative for {}", p.name))
+        .warning(Run::invalid_total(&run.total_text(index)).then_some(NO_TOTAL.into()))
         .tight()
         .focus(run.page.wants_row(&p.key, RowFocus::SetupTotal))
         .on_change(on_value(cx, move |run, words: &str| {

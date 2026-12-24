@@ -228,6 +228,62 @@ fn a_save_hits_each_target_by_its_own_result() {
     );
     shell.click("Stop");
 
+    // Four players answer by key, on the row, and with one button for the rest.
+    let players = ["Sable Harrowgate", HERO, PLAYER, "Oren Thistlewick"];
+    let life = |shell: &mut Shell| {
+        players.map(|name| {
+            let p = row(shell, name);
+            p.hp().unwrap() + p.temporary_hp
+        })
+    };
+    let before = life(&mut shell);
+    shell.click(CASTER);
+    shell.press("ctrl-2");
+    shell.click_through(&players);
+    // Two for the damage. The others are for the saves of the wolf below.
+    dice(&mut shell, &[6, 4, 10, 10, 10]);
+    let actor = shell.target_starting("Ember Cultist · AC");
+    let card = shell.expect_unclipped(&*actor);
+    shell.click("Roll damage");
+    shell.expect_unclipped("All failed");
+    shell.press("enter");
+    // The first name is the player that F and H act on, also below the others in the list.
+    let asks = |shell: &mut Shell, who: &str| {
+        let asks = shell.texts().into_iter();
+        let mut asks: Vec<_> = asks.map(|(words, _)| words).collect();
+        asks.retain(|words| words.contains("Save needed"));
+        let ask = format!("Save needed: {who} and 1 more.");
+        assert_eq!(asks, [ask.clone()], "one refusal names them");
+        shell.expect_unclipped(&*ask);
+    };
+    asks(
+        &mut shell,
+        "Sable Harrowgate, Brannoch Vale, Iselle Marrowind",
+    );
+    assert_eq!(shell.expect_unclipped(&*actor), card, "the card stays");
+    shell.capture("run-rolls__07e-four-saves__1200x800");
+    shell.press("ctrl-down");
+    asks(
+        &mut shell,
+        "Brannoch Vale, Iselle Marrowind, Oren Thistlewick",
+    );
+    shell.press("ctrl-up f");
+    shell.expect_contains("Brannoch Vale: F failed, H saved.");
+    shell.press("h");
+    shell.expect_contains("Iselle Marrowind: F failed, H saved.");
+    whole(&mut shell, &["Failed: the save of Iselle Marrowind"]);
+    shell.click("Saved: the save of Iselle Marrowind");
+    shell.expect_contains("Oren Thistlewick: F failed, H saved.");
+    assert_eq!(shell.expect_unclipped(&*actor), card, "the card stays");
+    shell.click("Others failed");
+    assert!(shell.read_run(|run| run.open_saves().is_empty()));
+    shell.capture("run-rolls__07f-saves-recorded__1200x800");
+    shell.press("enter");
+    let after = [(0, 10), (1, 5), (2, 5), (3, 10)].map(|(at, hit)| before[at] - hit);
+    assert_eq!(life(&mut shell), after);
+    shell.click("id:run-undo");
+    shell.click("Stop");
+
     // The action's save and a concentration save are two choices.
     play(
         &mut shell,
@@ -369,7 +425,12 @@ fn a_spellbook_spends_rolls_and_targets_from_the_card() {
     let add = |run: &mut Run, file: &str| {
         let path = format!("definitions/creatures/{file}.md");
         let source = splat::content::definitions::source_file(&path).unwrap();
-        let entry = splat::content::Entry::parse(&path, source).unwrap();
+        // The dragon casts Ice Knife two times a day here.
+        let knife = "Ice Knife (level 2 version)";
+        let will = "At Will: Detect Magic, Hold Monster, ";
+        let daily = format!("2/Day Each: {knife}\n\n{will}");
+        let source = source.replace(&format!("{will}{knife}, "), &daily);
+        let entry = splat::content::Entry::parse(&path, &source).unwrap();
         run.add_entry_to_fight(Arc::new(entry), None).unwrap();
         run.rows().len() - 1
     };
@@ -449,7 +510,7 @@ fn a_spellbook_spends_rolls_and_targets_from_the_card() {
     shell.click("Spend Legendary actions · 3 of 3 left");
     assert_eq!(left(&mut shell, lich, "Legendary actions"), 2);
     shell.capture("run-spells__09-legendary__1200x800");
-    // An attack and a save of one spell are one cast.
+    // An attack and a save of one spell are one cast, and spend one use.
     let silver = on_run(&mut shell, |run| add(run, "ancient_silver_dragon"));
     on_run(&mut shell, |run| run.select(silver));
     shell.click("Spells");
@@ -465,7 +526,27 @@ fn a_spellbook_spends_rolls_and_targets_from_the_card() {
         shell.read_run(|run| run.armed_view().unwrap().occurrence.unwrap())
     });
     assert_eq!(casts[0], casts[1]);
+    shell.click("Roll damage");
+    assert_eq!(left(&mut shell, silver, "Ice Knife"), 1);
     shell.press("escape");
+    // The first roll of an action that recharges spends it, on the row and in the card.
+    shell.click("Actions");
+    shell.scroll_into_view(Query::under("run-reader", "Mark Cold Breath spent"));
+    on_run(&mut shell, |run| {
+        let mut chips = run.chips(silver).into_iter();
+        let breath = chips.position(|chip| chip.label.starts_with("Cold Breath"));
+        run.arm_by_number(breath.unwrap() + 1);
+    });
+    shell.click_through(&[OTHER, "Roll damage"]);
+    shell.expect_unclipped("Cold Breath is spent");
+    let name = shell.read_run(|run| run.rows()[silver].shown_name());
+    let menu = format!("Cold Breath of {name} rolls by itself: open its menu");
+    shell.scroll_into_view(&*menu);
+    shell.capture("run-spells__10-recharge-spent__1200x800");
+    shell.click(&menu);
+    shell.expect_unclipped(Query::menu("Mark Cold Breath ready"));
+    assert!(!shell.shows_text("Roll the recharge of Cold Breath"));
+    shell.press("escape escape");
     open_saved(&mut shell, RUN);
     assert_eq!(left(&mut shell, mage, "Lightning Bolt"), 0);
     assert_eq!(left(&mut shell, lich, "Legendary actions"), 2);
@@ -658,7 +739,17 @@ fn fight_layouts() {
             ],
         );
         shell.click(&format!("Initiative for {PLAYER}"));
+        shell.type_text("x");
+        let field = shell.expect_unclipped(&format!("Initiative for {PLAYER}"));
+        let wrong = shell.expect_unclipped(&format!("{PLAYER}: Enter a whole number."));
+        let beside = (wrong.left() - field.left()).abs();
+        assert!(
+            wrong.top() >= field.bottom() && beside <= px(2.0),
+            "{wrong:?} is not under {field:?}"
+        );
+        assert!(!shell.shows_text("No initiative"));
         shell.capture_step("fight-phases__01-setup");
+        shell.press("backspace");
         open_saved(shell, RUN);
         shell.click("Add to fight");
         shell.press("escape");
@@ -735,12 +826,12 @@ fn fight_layouts() {
             shell,
             &["Selected: 2 targets", "Ember Burst by Ember Cultist"],
         );
-        let controls = ["Stop", "Apply", "Heal", "Replace temporary HP"];
+        let controls = ["Stop", "Apply", "Heal", "Give temporary HP"];
         let before = controls.map(|name| shell.expect_unclipped(name));
         // The next act stays in the line of Amount while the Log hides the action's controls.
         on_run(shell, |run| run.page.show(Panel::Log));
         enter_is_on(shell, "Roll damage");
-        let line = ["Amount", "Heal", "Replace temporary HP"];
+        let line = ["Amount", "Heal", "Give temporary HP"];
         let line = line.map(|name| shell.expect_unclipped(name).center().y);
         assert!(line[0] == line[1] && line[1] == line[2], "{line:?}");
         on_run(shell, |run| run.page.show(Panel::Reference));

@@ -2,7 +2,7 @@
 use super::{in_row, in_run, measure, named, on_row, on_run_plain, on_value};
 use crate::design::{hp_state, hp_word};
 use crate::encounter_run::effect::{Move, Time};
-use crate::encounter_run::rolling::RowChoice;
+use crate::encounter_run::rolling::{RowChoice, SAVES};
 use crate::encounter_run::view;
 use crate::encounter_run::{
     Command, Condition, FocusTarget, Panel, Participant, Phase, RowFocus, Run,
@@ -451,7 +451,7 @@ impl States {
                     ..part(word, color).icon(icon)
                 }
             }));
-            if p.initiative.is_none() {
+            if p.initiative.is_none() && run.state().phase != Phase::Setup {
                 let name = format!("No initiative for {who}");
                 first.push(part("No initiative", c.accent).act(name, Run::open_initiative));
             }
@@ -516,6 +516,14 @@ impl States {
                     None => part.menu(format!("Record the concentration save of {who}"), p),
                 },
             );
+        }
+        if run.save_open(index) {
+            for (words, made) in SAVES {
+                let name = format!("{words}: the save of {who}");
+                first.push(part(words, c.accent).act(name, move |run, index| {
+                    run.row_choice(index, RowChoice::Save(made));
+                }));
+            }
         }
         if let Some(words) = run.unapplied(index) {
             let part = Part {
@@ -824,6 +832,9 @@ fn condition_parts(p: &Participant, condition: &Condition) -> Vec<Part> {
             format!("Spend one use of {name} of {who}"),
             command(|row, at| Command::Counter(row, at, Move::Spend)),
         ),
+        Some(Time::Recharge { spent: true, .. }) if condition.clock().is_some() => {
+            count.menu(format!("{name} of {who} rolls by itself: open its menu"), p)
+        }
         Some(Time::Recharge { spent: true, .. }) => count
             .icon(icons::DICE)
             .act(format!("Roll the recharge of {name}"), command(recharge)),
@@ -1119,7 +1130,8 @@ fn row_result(run: &Run, index: usize) -> Option<String> {
     if run.page.inline_total(index) && Run::invalid_total(&run.total_text(index)) {
         return Some("Enter a whole number.".into());
     }
-    if run.row_chance(index).is_some() {
+    // An open save has its two answers there.
+    if run.row_chance(index).is_some() || run.save_open(index) {
         return None;
     }
     run.row_badge(index).or_else(|| run.save_outcome(index))
