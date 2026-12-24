@@ -421,7 +421,8 @@ that the tokens do not have (`MARK_WIDTH`, `LINE_GAP`) is a number in the theme:
   | A message comes at the foot of the window | It comes 8 px up and goes from 25% to its full strength. A newer one in its place stands at once, and it closes at once | `Panel`, 130 ms |
   | Splat rolls a natural 20 or a natural 1, where it matters | The outline of the die turns a sixth of a circle to its place. Its number does not turn. Only a new roll turns it, not a ruling or an Undo | `Loss`, 250 ms |
 
-  A soft colour (`Tint`, 650 ms) marks the new row, the HP and the new round. It starts to go at
+  A soft colour (`Tint`, 650 ms) marks the new row, the HP and the new round. It also marks the row
+  of the encounter editor that an add made or counted up. It starts to go at
   once. The turn and the selection keep their own colour.
   - Only the drawing moves. The state changes first, so a key or a click during a motion acts at once.
   - A layout with words gets its last width in the first frame. Move the panel, not the lines.

@@ -39,6 +39,8 @@ pub(super) struct State {
     /// The search of the groups or the party. The model keeps that of the creatures.
     words: String,
     pub(super) keys: kit::KeyList,
+    /// The search or its list has the keyboard, so Enter adds the marked creature.
+    listens: bool,
     index: kit::KeptIndex,
     /// Only a deliberate press replaces results in a narrow column.
     reading: Option<(Reading, gpui::FocusHandle)>,
@@ -191,7 +193,7 @@ fn search(
     roster: Roster,
     (found, filter): (&Arc<Found>, &Filter),
     focus: bool,
-    window: &Window,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     let (words, sort) = (root.app.encounters.search.clone(), root.app.encounters.sort);
@@ -209,9 +211,14 @@ fn search(
         words.clone_into(&mut root.app.encounters.search);
         root.pages.encounters.finder.restart();
     };
-    let field = kit::TextField::search_for(SEARCH, words, name, hint, cx, typed)
+    let mut field = kit::TextField::search_for(SEARCH, words, name, hint, cx, typed)
         .focus_selected(focus)
         .clearable("encounter-search-clear", "Clear creature search");
+    // Each frame asks, or the field gets another state and loses its edits.
+    let edit = field.search_edit(window, cx);
+    let typing = focus || edit.focused(window, cx);
+    let state = &mut root.pages.encounters.finder;
+    state.listens = typing || state.keys.focused(window);
     let field = result_keys(roster, found.rows.len()).field(field, cx);
     let sorts = [ResultSort::Name, ResultSort::Cr, ResultSort::Recent];
     let at = sorts.iter().position(|other| *other == sort).unwrap_or(0);
@@ -309,13 +316,20 @@ fn result_keys(roster: Roster, count: usize) -> kit::Keys<SplatRoot> {
         PAGE,
         |root: &mut SplatRoot| &mut root.pages.encounters.finder.keys,
         move |root: &mut SplatRoot| index(root, roster),
-        move |root: &mut SplatRoot, at, _, cx| {
+        move |root: &mut SplatRoot, at, window, cx| {
+            use kit::RowIds as _;
             let found = found(root, roster);
             let row = found.rows.get(at);
             if let Some(row) = row.filter(|row| !row.in_roster && row.unavailable.is_none()) {
-                let count = found.adds(row);
+                let (count, key) = (found.adds(row), result_id(row));
                 let page = &mut root.app.encounters;
                 page.add_creatures(roster, row.id, count, false);
+                // `Recent` moves the row up, and the list follows the keyboard.
+                if window.last_input_was_keyboard()
+                    && let Some(at) = index(root, roster).row_of(&key)
+                {
+                    result_keys(roster, self::found(root, roster).rows.len()).set_active(root, at);
+                }
                 cx.notify();
             }
             true
@@ -439,6 +453,7 @@ fn result(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
+    let listens = root.pages.encounters.finder.listens;
     let id = row.id;
     let detail = match &row.unavailable {
         Some(why) => kit::flex_row()
@@ -518,7 +533,7 @@ fn result(
         let focus = kit::focus::own_handle(&button, window, cx);
         let add = kit::Button::row_add(button)
             .name(format!("Add {named}"))
-            .key_when("Enter", active && row.unavailable.is_none())
+            .key_when("Enter", active && listens && row.unavailable.is_none())
             .focus_handle(&focus)
             .blocked(row.unavailable.clone())
             .on_click(cx.listener(move |root, _: &gpui::ClickEvent, window, cx| {

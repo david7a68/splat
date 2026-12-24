@@ -4,11 +4,14 @@ use super::*;
 use splat::content::list_formats;
 
 /// The words of each entry that a reader has shown.
-pub(super) type RosterWords = HashMap<Uuid, Memo<(Revision, Revision), Option<Arc<str>>>>;
+pub(super) type RosterWords = HashMap<Uuid, Memo<Read, Option<Revised<Arc<str>>>>>;
+
+/// The entry, the creatures and the HP that Party gives.
+type Read = (Revision, Revision, Revision);
 
 impl Encounters {
     /// The enemies first, each with the count, AC and HP that the fight starts with, then the
-    /// party by name, the difficulty and the notes. The second revision is that of the creatures.
+    /// party by name, the difficulty and the notes. The revision is that of the words.
     /// `None` before the campaign is read, and for a roster that Splat cannot read.
     pub fn roster_words(
         &mut self,
@@ -20,9 +23,13 @@ impl Encounters {
         }
         let snapshot = self.snapshot.as_ref()?;
         let kept = self.roster_words.entry(entry.id).or_default();
-        let key = (revision, snapshot.revision);
-        let words = kept.get_or(key, || words(snapshot, entry, &self.carry).map(Arc::from));
-        Some((words.clone()?, snapshot.revision))
+        let key = (revision, snapshot.revision, self.carry.revision());
+        let words = kept.get_or(key, || {
+            let words = words(snapshot, entry, &self.carry)?;
+            Some(Revised::new(Arc::from(words)))
+        });
+        let words = words.as_ref()?;
+        Some(((**words).clone(), words.revision()))
     }
 }
 

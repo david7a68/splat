@@ -272,7 +272,7 @@ impl Story {
 }
 
 /// What a setup gives the party: the HP that Party shows.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Carry {
     from: String,
     party: BTreeMap<Uuid, (Sheet, Start, [Option<Own>; 2])>,

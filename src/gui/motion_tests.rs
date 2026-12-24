@@ -5,6 +5,7 @@ use crate::encounter_run::Panel;
 use crate::fixtures::{RUN, RUN_20, Seed};
 use crate::gui::harness::Shell;
 use crate::gui::kit::motion::Length;
+use crate::gui::pages::encounters::tests::open_encounter;
 use crate::gui::pages::run::tests as run;
 use crate::gui::pages::run::tests_open::open_saved;
 use crate::gui::theme::colors;
@@ -162,6 +163,20 @@ const NATURAL_1: Scene = Scene {
     ..NATURAL_20
 };
 
+/// A creature goes into the open encounter.
+const ADD: Scene = Scene {
+    name: "7-add",
+    seed: Seed::Campaign,
+    size: (1920.0, 1080.0),
+    zoom: 1.0,
+    prepare: |shell| {
+        shell.show_page(Page::Encounters);
+        open_encounter(shell, "Shrine of Cinders");
+        shell.type_in("Find a creature or party member", "wolf");
+    },
+    acts: &[("enter", 800)],
+};
+
 /// A wolf that is ready to bite, and the faces of its dice.
 fn attack(shell: &mut Shell, faces: &[u32]) {
     open_saved(shell, RUN);
@@ -306,11 +321,31 @@ fn undo_acts_while_its_message_comes() {
 
 /// The die as it shows now.
 fn die(shell: &mut Shell, face: i64) -> RgbaImage {
-    let at = shell.expect_unclipped(&*format!("Natural {face} die"));
+    picture(shell, &format!("Natural {face} die"))
+}
+
+fn picture(shell: &mut Shell, name: &str) -> RgbaImage {
+    let at = shell.expect_unclipped(name);
     let picture = shell.shown_pixels();
     let part = |part: gpui::Pixels| f32::from(part) as u32;
-    let (left, top, across) = (part(at.left()), part(at.top()), part(at.size.width));
-    image::imageops::crop_imm(&picture, left, top, across, across).to_image()
+    let (left, top) = (part(at.left()), part(at.top()));
+    let (width, height) = (part(at.size.width), part(at.size.height));
+    image::imageops::crop_imm(&picture, left, top, width, height).to_image()
+}
+
+#[test]
+fn an_added_creature_marks_its_row() {
+    let mut shell = ADD.check();
+    shell.screenshot();
+    let last = shell.read_app(|app| app.encounters.roster_names().unwrap().len());
+    let row = format!("Facts of row {last}");
+    let marked = picture(&mut shell, &row);
+    shell.end_motion();
+    assert_ne!(
+        marked,
+        picture(&mut shell, &row),
+        "a tint shows the new row"
+    );
 }
 
 #[test]
@@ -545,7 +580,7 @@ fn quick_turns_leave_no_band_behind() {
 fn film() {
     let mut list = crate::gui::harness::capture::create_output("film.tsv");
     for scene in [
-        LOOKUP, JOINS, HIT, HIT_OF_20, TURN, TURNS, MESSAGE, NATURAL_20, NATURAL_1,
+        LOOKUP, JOINS, HIT, HIT_OF_20, TURN, TURNS, MESSAGE, NATURAL_20, NATURAL_1, ADD,
     ] {
         for (part, slower) in [("still", 1), ("normal", 1), ("slow", 4)] {
             let mut shell = scene.open(part != "still");

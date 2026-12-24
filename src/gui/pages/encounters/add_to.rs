@@ -309,7 +309,8 @@ pub(crate) fn dialog(
             _ => button,
         });
     }
-    let other = kit::Picker::new("add-to-other", "Another encounter", editor::GroupOwners, cx)
+    let all = editor::GroupOwners { unsaved: true };
+    let other = kit::Picker::new("add-to-other", "Another encounter", all, cx)
         .placeholder("Find another encounter")
         .search_name("Find an encounter")
         .density(Density::Read)

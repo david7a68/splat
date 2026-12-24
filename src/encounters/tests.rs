@@ -2497,7 +2497,8 @@ fn a_reader_shows_the_roster_that_a_fight_starts_with() {
         let roster = [
             slot("a", by_key, "party", ", count: 2"),
             slot("b", &by_id, "enemies", ", count: 3"),
-            slot("c", &by_id, "enemies", ""),
+            // A zero that the DM left there makes no second line.
+            slot("c", &by_id, "enemies", ", initial: {temporary_hp: 0}"),
             slot("d", &by_id, "enemies", ", initial: {hp: 3}"),
             slot(
                 "e",
@@ -3370,7 +3371,11 @@ fn the_words_of_a_dm_find_what_the_dm_means() {
     // One more of a creature that can join again changes no row of the search.
     let (all, scout) = (Filter::default(), desk.scout);
     let before = desk.page.results(Roster::Encounter, &all);
+    let table = desk.page.add_table(Roster::Encounter).unwrap();
+    let last = |desk: &Desk| desk.page.rows(table).last().unwrap().number();
+    let number = last(&desk);
     desk.page.add_creatures(Roster::Encounter, scout, 1, false);
+    assert_eq!(last(&desk), number + 1);
     assert!(Arc::ptr_eq(
         &before,
         &desk.page.results(Roster::Encounter, &all)

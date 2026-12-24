@@ -1107,10 +1107,16 @@ impl Snapshot {
             if in_ready(template, runs) {
                 let going = runs.unfinished_of(template.id).is_some();
                 let open = open.is_some_and(|run| run.source == template.id) && going;
-                let plans =
+                let mut plans =
                     story
                         .planned
                         .links_of(template.id, &template.name, &template.path, names);
+                let same = self.templates.named_count(&template.name);
+                if same > 1 && plans.0.is_none() && story.planned.says(&template.name) {
+                    plans.0 = Some(format!(
+                        "Planned by name. {same} encounters have this name."
+                    ));
+                }
                 let kept = runs.any_of(template.id);
                 let in_near = |next: &&NextSession| plans.1.iter().any(|(_, id)| *id == next.id);
                 let place = near.filter(in_near).and_then(|next| {

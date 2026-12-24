@@ -154,6 +154,7 @@ pub(super) fn render(
     let group = which == Roster::Group;
     let leave = kit::on_act(cx, |root| root.app.encounters.back());
     let editor = kit::pane_step::form(Default::default(), leave).size_full();
+    row::follow_mark(root, window, cx);
     root.app.encounters.read_owned_groups();
     let conflict = root.app.encounters.disk_views().into_iter().next();
     let (id, acts) = if group {
@@ -193,20 +194,17 @@ pub(super) fn render(
         loot::picker(root, window, cx)
     };
     // Keep the roster. Give up the notes column first, then the separate reader.
-    let split = !form
-        && !beside_lookup(root)
-        && root.pages.encounters.finder.creatures()
-        && content >= NARROW + PANEL_MIN_WIDTH;
+    let room = !form && !beside_lookup(root) && content >= NARROW + PANEL_MIN_WIDTH;
     let share = (content * 0.235)
         .round()
         .clamp(PANEL_MIN_WIDTH, COLUMN_MOST);
-    let natural = if split { share } else { natural };
+    let natural = if room { share } else { natural };
     let range = PANEL_MIN_WIDTH..=COLUMN_MOST;
     let add = kit::EdgeColumn::new(kit::edge::ADD, kit::edge::Side::Right, natural, range)
         .page_keeps(PANEL_MIN_WIDTH);
     let add_width = add.width(content, cx);
     let available = content - add_width - (NARROW - PANEL_MIN_WIDTH);
-    let block = (split && available >= PANEL_MIN_WIDTH).then_some(share.min(available));
+    let block = (room && available >= PANEL_MIN_WIDTH).then_some(share.min(available));
     let remaining = content - block.unwrap_or_default();
     let layout = Layout::new(remaining, add_width, window);
     let target = if group {
@@ -215,9 +213,11 @@ pub(super) fn render(
         SaveTarget::Encounter
     };
     let scope = super::super::save::scope(target);
-    // A list of loot has nothing to do with the creature, which comes back with the results.
-    let (reader, add) = match (&picker, block) {
-        (Some(_), Some(width)) => (None, add.spans(width)),
+    // Loot, the party and the groups have no stat block. Their list takes its room, so no other
+    // column moves.
+    let other = picker.is_some() || !root.pages.encounters.finder.creatures();
+    let (reader, add) = match block {
+        Some(width) if other => (None, add.spans(width)),
         _ => (block, add),
     };
     let head = head(root, which, layout, fault.as_ref(), cx).key_context(scope);
@@ -825,22 +825,30 @@ fn notes(
 
 // Groups.
 
-/// The encounters of the campaign, for a picker.
-pub(super) struct GroupOwners;
+/// The encounters of the campaign, for a picker. `unsaved`: also the drafts without a file, which
+/// a group cannot belong to.
+pub(super) struct GroupOwners {
+    pub unsaved: bool,
+}
 
 impl kit::PickerSource<SplatRoot> for GroupOwners {
     type Key = Uuid;
     type Matches = Vec<(Uuid, String)>;
-    type Revision = (Option<crate::design::memo::Revision>, Option<String>);
+    type Revision = (
+        Option<crate::design::memo::Revision>,
+        Option<String>,
+        Vec<(Uuid, String)>,
+    );
 
     fn revision(&self, root: &SplatRoot) -> Self::Revision {
         let page = &root.app.encounters;
         let open = page.open.draft.as_ref().map(|draft| draft.name.clone());
-        (page.plan_revision(), open)
+        let unsaved = self.unsaved.then(|| page.unsaved_drafts());
+        (page.plan_revision(), open, unsaved.unwrap_or_default())
     }
 
     fn find(&self, root: &SplatRoot, words: &str) -> Self::Matches {
-        root.app.encounters.owner_choices(words)
+        root.app.encounters.owner_choices(words, self.unsaved)
     }
 
     fn count(&self, found: &Self::Matches) -> usize {
@@ -989,20 +997,25 @@ fn members(
             None => ANY.to_owned(),
             Some(name) => name.unwrap_or_else(|| "Deleted encounter".into()),
         };
-        let picker = kit::Picker::new(owner_picker(id), "Belongs to", GroupOwners, cx)
-            .chosen(shown, owner)
-            .search_name("Find an encounter")
-            .clear(ANY)
-            .density(Density::Read)
-            .on_pick(move |root: &mut SplatRoot, pick, _, cx| {
-                let to = match pick {
-                    kit::Pick::Row(id) => Some(id),
-                    kit::Pick::Clear | kit::Pick::Create(_) => None,
-                };
-                root.app.encounters.set_owner(id, to);
-                cx.notify();
-                kit::Answer::Took
-            });
+        let picker = kit::Picker::new(
+            owner_picker(id),
+            "Belongs to",
+            GroupOwners { unsaved: false },
+            cx,
+        )
+        .chosen(shown, owner)
+        .search_name("Find an encounter")
+        .clear(ANY)
+        .density(Density::Read)
+        .on_pick(move |root: &mut SplatRoot, pick, _, cx| {
+            let to = match pick {
+                kit::Pick::Row(id) => Some(id),
+                kit::Pick::Clear | kit::Pick::Create(_) => None,
+            };
+            root.app.encounters.set_owner(id, to);
+            cx.notify();
+            kit::Answer::Took
+        });
         let picker = div().flex_1().child(picker);
         column = column.child(row::labelled("Belongs to", picker));
         column = column.child(match (gone, owner) {

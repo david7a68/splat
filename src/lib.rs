@@ -565,7 +565,7 @@ impl Splat {
             Some((saved.played, &saved.hp))
         };
         let story = book.play_story(session, plays, stable_id, saved);
-        self.encounters.carry = self.party.set_story(story);
+        self.encounters.carry.set(self.party.set_story(story));
     }
 
     /// The setup in the window has the HP that Party shows. While a file is not read, Party can

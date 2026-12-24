@@ -748,6 +748,11 @@ fn ledger_body(
     if !state.keys.suggested() {
         state.chosen[section as usize] = row.map(|row| row.id.clone());
     }
+    let listed = &mut root.app.encounters.listed;
+    let shown = row.map(|row| (&row.id, &row.name));
+    if listed.as_ref().map(|(id, name)| (id, name)) != shown {
+        *listed = shown.map(|(id, name)| (id.clone(), name.clone()));
+    }
     let details = details::pane(root, row, window, cx);
     let details = kit::target(div().size_full().child(details), "Selected encounter pane");
     let paused = paused.map(|(count, first)| {

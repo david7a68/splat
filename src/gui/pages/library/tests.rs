@@ -2985,14 +2985,16 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
 
     // A long tool goes into the menu of the reader with all the tools after it.
     shell.show_page(Page::Encounters);
-    shell.type_in("New encounter", LONG);
+    shell.type_in("New encounter", "Ford");
     library(&mut shell);
     search(&mut shell, "Captain Varra");
     let varra = row(&mut shell, "Captain Varra");
     shell.click(&varra);
+    shell.click_through(&["Increase How many to fight"; 2]);
+    shell.update_and_notify(|root| root.app.encounters.rename(LONG));
     let acts = [
         "Edit",
-        &format!("Add to {LONG}"),
+        &format!("Add to {LONG} · 3 creatures"),
         "Start fight",
         "Add to encounter…",
         "Pin…",

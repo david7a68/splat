@@ -19,6 +19,8 @@ pub(crate) struct State {
     mode: Mode,
     search: Search,
     items: kit::KeyList,
+    /// The field for a new line has the keyboard.
+    listens: bool,
     index: kit::KeptIndex,
     results: Option<std::sync::Weak<Vec<usize>>>,
     filter: Filter,
@@ -275,7 +277,7 @@ pub(super) fn list(
         body = body.child(row(root, &list, at, line, catalogue.as_deref(), window, cx));
     }
     body = body
-        .child(items(root, &list, catalogue.as_ref(), cx))
+        .child(items(root, &list, catalogue.as_ref(), window, cx))
         .child(actions);
     if beside || mode == Mode::Quick {
         return body;
@@ -495,7 +497,9 @@ fn row(
                     leaving.remove(root, at, "Removed an empty line.".to_owned());
                 }
             };
-            let mut field = kit::TextField::new(id("line"), words)
+            // When a line comes or goes, the keyboard does not go to another line.
+            let field = id(&format!("line:{}", lines.len()));
+            let mut field = kit::TextField::new(field, words)
                 .name(name.clone())
                 .placeholder("What the party finds")
                 .focus_selected(list.state(root).focus_line.take())
@@ -572,7 +576,7 @@ impl Suggestion {
         &self,
         list: &List,
         catalogue: Option<&Catalogue>,
-        selected: bool,
+        (selected, listens): (bool, bool),
         blocked: Option<&'static str>,
         cx: &mut Context<SplatRoot>,
     ) -> Div {
@@ -590,7 +594,7 @@ impl Suggestion {
         let line = self.line.clone();
         let add = kit::Button::row_add(name_id(format!("loot-suggest-{}", self.id)))
             .name(format!("Add {} to loot", self.title))
-            .key_when("Enter", selected)
+            .key_when("Enter", selected && listens)
             .blocked(blocked)
             .selected(selected)
             .on_click(list.press(cx, move |root, list| submit(root, list, Some(line.clone()))));
@@ -670,7 +674,8 @@ pub(super) fn submit(root: &mut SplatRoot, list: &List, picked: Option<String>) 
     }
 }
 
-fn quantity(root: &mut SplatRoot, list: &List, marked: bool, cx: &mut Context<SplatRoot>) -> Div {
+/// `enter`: the field has the keyboard, and Enter adds its words.
+fn quantity(root: &mut SplatRoot, list: &List, enter: bool, cx: &mut Context<SplatRoot>) -> Div {
     let quantity = list.quantity(root);
     let (quantity, wrong) = (*quantity.as_ref().unwrap_or(&1), quantity.err());
     let blocked = wrong.as_ref().map(|_| "Correct the count first.");
@@ -686,7 +691,7 @@ fn quantity(root: &mut SplatRoot, list: &List, marked: bool, cx: &mut Context<Sp
         .review(wrong.as_deref(), review);
     let empty = list.typed(root).trim().is_empty();
     let manual = kit::Button::quiet(list.id("manual"), "Add as text")
-        .key_when("Enter", !marked && !empty)
+        .key_when("Enter", enter && !empty)
         .blocked(blocked.or(empty.then_some("Type a description first.")))
         .on_click(list.press(cx, |root, list| submit(root, list, None)));
     let line = kit::wrapping_row()
@@ -699,10 +704,11 @@ fn items(
     root: &mut SplatRoot,
     list: &List,
     catalogue: Option<&Arc<Catalogue>>,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     let typed = list.typed(root);
-    let field = kit::TextField::new(list.id("add"), typed.clone())
+    let mut field = kit::TextField::new(list.id("add"), typed.clone())
         .search()
         .keeps_on_escape()
         .name(format!("Add loot to {}", list.name))
@@ -718,6 +724,8 @@ fn items(
                 state.turn(0);
             }
         }));
+    let listens = field.search_edit(window, cx).focused(window, cx);
+    list.state(root).listens = listens;
     let mode = list.state(root).mode;
     let mut below = kit::v_flex().gap(XS);
     let field = if mode == Mode::Items {
@@ -740,7 +748,7 @@ fn items(
             let count = list.quantity(root);
             let blocked = count.is_err().then_some("Correct the count first.");
             if count != Ok(1) || !typed.trim().is_empty() {
-                below = below.child(quantity(root, list, active.is_some(), cx));
+                below = below.child(quantity(root, list, listens && active.is_none(), cx));
             }
             below = below.children(list.state(root).reason.clone().map(kit::secondary_text));
             let mut heading = "";
@@ -755,7 +763,13 @@ fn items(
                     heading = group;
                 }
                 let selected = active == Some(at);
-                let row = suggestion.row(list, catalogue.map(AsRef::as_ref), selected, blocked, cx);
+                let row = suggestion.row(
+                    list,
+                    catalogue.map(AsRef::as_ref),
+                    (selected, listens),
+                    blocked,
+                    cx,
+                );
                 below = below.child(row.children(choice_mark(root, selected)));
             }
         }
@@ -852,7 +866,7 @@ fn all_items(
     let mut head = kit::v_flex()
         .gap(XS)
         .child(title)
-        .child(quantity(root, list, true, cx))
+        .child(quantity(root, list, false, cx))
         .pb(S);
     if rows.is_empty() {
         head = head.child(kit::help(crate::design::no_matches!(
@@ -873,12 +887,20 @@ fn all_items(
     let selected = keys.active(root);
     let source = catalogue.clone();
     let target = list.clone();
-    let draw = kit::virtual_list::visible_rows(cx, move |_, at, _, cx| {
+    let draw = kit::virtual_list::visible_rows(cx, move |root, at, window, cx| {
+        let state = target.state(root);
+        let listens = state.listens || state.items.focused(window);
         let item = &source.sources.items[*rows.get(at)?];
         let suggestion = Suggestion::item(&target, item);
         Some(
             suggestion
-                .row(&target, Some(&source), selected == Some(at), blocked, cx)
+                .row(
+                    &target,
+                    Some(&source),
+                    (selected == Some(at), listens),
+                    blocked,
+                    cx,
+                )
                 .h(item_height()),
         )
     });

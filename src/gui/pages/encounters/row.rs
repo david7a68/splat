@@ -335,9 +335,26 @@ pub(super) fn row(
     let page = &mut root.app.encounters;
     let added = page.row_added.take_if(|added| added == key).is_some();
     let state = &mut root.pages.encounters;
+    if added {
+        let adds = state.marked.as_ref().map_or(0, |(_, adds)| *adds);
+        state.marked = Some((key.clone(), adds + 1));
+        kit::refresh_next_frame(window);
+    }
+    let marked = state.marked.as_ref().is_some_and(|(row, _)| row == key);
+    let tint = if marked { 0.11 * state.tint } else { 0.0 };
+    let block = block.when(tint > 0.0, |row| {
+        row.bg(colors().result.success.opacity(tint))
+    });
     let shown = added || state.reveal.take_if(|reveal| reveal == key).is_some();
     let block = place(block.id(id("drop")), drag, cx);
     kit::reveal::revealed(block, shown.then_some(Align::Least))
+}
+
+/// Once in each frame: a tint shows which row the last add made or counted up.
+pub(super) fn follow_mark(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
+    let state = &mut root.pages.encounters;
+    let id = name_id(format!("roster-added:{:?}", state.editor));
+    state.tint = kit::motion::tint(id, &state.marked, |_| 1.0, window, cx);
 }
 
 /// The row as a drop target, with the keys that move it.
