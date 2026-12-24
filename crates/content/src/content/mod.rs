@@ -989,7 +989,7 @@ pub fn validate_contents<'a>(
         "actions attack_bindings attack_options budgets character contracts conversion
          dndbeyond_campaign_id dndbeyond_campaign_name dndbeyond_ids effects external forms
          health hit_dice import import_form import_moves import_routes in_play initial
-         inventory_details languages limits members optional packages parameters party
+         inventory_details languages limits members old_names optional packages parameters party
          placement proficiencies reading relationships requires requires_mechanics resources
          rule_choices run_settings senses stat_policy stats traits"
             .split_ascii_whitespace()

@@ -1,8 +1,8 @@
 //! The state of the Sessions page: notes, templates and recordings, one campaign at a time.
 //! The recorder and the processing job keep going while the DM uses other pages.
 use super::{
-    ActFault, Clip, DEFAULT_FOLDER, Draft, DraftState, NewNote, Note, Recording, Template, body_of,
-    clip::new_recording_path, create_note, folder_setting, insert_in_note, insert_in_plan,
+    ActFault, Clip, DEFAULT_FOLDER, Draft, DraftState, Names, NewNote, Note, Recording, Template,
+    body_of, clip::new_recording_path, create_note, folder_setting, insert_in_note, insert_in_plan,
     list_templates, parts_of, plain_links, recording_title, said_of_plan, without_own_heading,
 };
 use crate::design::{self, SaveWord, Status, memo::Changed};
@@ -333,6 +333,10 @@ impl Sessions {
 
     fn campaign_name(&self) -> &str {
         self.campaign.as_ref().map_or("", |campaign| &campaign.name)
+    }
+
+    fn campaign_names(&self) -> Names<'_> {
+        Names::of(self.campaign.as_ref())
     }
 
     pub fn poll(&mut self, ctx: &StateContext, active: Option<&Campaign>, book: &mut Book) {
@@ -2021,7 +2025,7 @@ mod tests {
         let mut drafts = splat_content::recovery::Drafts::new(Some(a.id));
         sessions.recover(&mut drafts);
         let mut outside = Draft::open(&second.path, second.id).unwrap();
-        let act = outside.change_details(&second, "Elsewhere", &second.date, 2, &a.name);
+        let act = outside.change_details(&second, "Elsewhere", &second.date, 2, (&*a.name).into());
         act.unwrap();
         let outside = fs::read(&second.path).unwrap();
         let mut sessions = restart(&mut drafts, &b);

@@ -5,7 +5,7 @@ use crate::{
     file_act::{Wrote, save_entry, writable},
     file_batch::{Change, FileAct, held},
     library::{OwnerKey, note_path, note_path_rule, note_text},
-    persistence::{Campaign, Module},
+    persistence::{Campaign, Module, old_names_after},
 };
 use petgraph::graphmap::DiGraphMap;
 use serde::{Deserialize, Serialize};
@@ -408,6 +408,8 @@ impl PackageCopy {
             if kind == "campaign" {
                 fields.push(("splat_dndbeyond_campaign_id", Some(Value::Null)));
                 fields.push(("splat_dndbeyond_campaign_name", Some(Value::Null)));
+                let old = old_names_after(old_names(entry), &entry.name, name);
+                fields.push((OLD_NAMES, names_value(old)));
             }
             let after = patch_fields(seen, &fields)?;
             Ok(rename_first_heading(after, &entry.name, name))
@@ -1963,8 +1965,23 @@ fn has_loose_note(folder: &content::Folder) -> bool {
     })
 }
 
+const OLD_NAMES: &str = "splat_old_names";
+
+/// A value with another type gives no names, and stays in the file.
+fn old_names(entry: &Entry) -> Vec<String> {
+    let names = entry.fields.get(OLD_NAMES).cloned();
+    let names = names.and_then(|names| serde_yaml_ng::from_value(names).ok());
+    names.unwrap_or_default()
+}
+
+fn names_value(names: Vec<String>) -> Option<Value> {
+    let names: Vec<_> = names.into_iter().map(Value::String).collect();
+    (!names.is_empty()).then_some(Value::Sequence(names))
+}
+
 pub(crate) fn campaign_metadata(entry: &Entry, root: &Path) -> Result<Campaign, String> {
     let mut campaign = Campaign::local(entry.id, entry.name.clone(), root);
+    campaign.old_names = old_names(entry);
     let read = |field: &str| match entry.fields.get(field) {
         Some(value) => {
             serde_yaml_ng::from_value(value.clone()).map_err(|_| format!("Invalid {field}."))
@@ -2130,7 +2147,7 @@ impl CampaignDocument {
                     "Campaign settings changed on disk. {reload}, then save."
                 ));
             }
-            Self::with_metadata(&document.text, campaign)?
+            Self::with_metadata(&document.text, campaign, &document.campaign.old_names)?
         };
         Ok(crate::file_batch::Change::text(
             note_path(&campaign.path, &document.path)?,
@@ -2139,23 +2156,25 @@ impl CampaignDocument {
         ))
     }
 
-    fn with_metadata(text: &str, campaign: &Campaign) -> Result<String, String> {
+    /// `had` is the old names that `text` has.
+    fn with_metadata(text: &str, campaign: &Campaign, had: &[String]) -> Result<String, String> {
         let optional =
             |value: &Option<String>| Some(value.clone().map_or(Value::Null, Value::String));
-        content::formats::patch_model(
-            text,
-            &[
-                ("splat_name", Some(campaign.name.clone().into())),
-                (
-                    "splat_dndbeyond_campaign_id",
-                    optional(&campaign.dndbeyond_campaign_id),
-                ),
-                (
-                    "splat_dndbeyond_campaign_name",
-                    optional(&campaign.dndbeyond_campaign_name),
-                ),
-            ],
-        )
+        let mut fields = vec![
+            ("splat_name", Some(campaign.name.clone().into())),
+            (
+                "splat_dndbeyond_campaign_id",
+                optional(&campaign.dndbeyond_campaign_id),
+            ),
+            (
+                "splat_dndbeyond_campaign_name",
+                optional(&campaign.dndbeyond_campaign_name),
+            ),
+        ];
+        if campaign.old_names != had {
+            fields.push((OLD_NAMES, names_value(campaign.old_names.clone())));
+        }
+        content::formats::patch_model(text, &fields)
     }
 
     pub fn new(campaign: &Campaign) -> Result<Self, String> {
@@ -2176,7 +2195,7 @@ impl CampaignDocument {
             &Default::default(),
         )?
         .text;
-        let text = Self::with_metadata(&text, campaign)?;
+        let text = Self::with_metadata(&text, campaign, &[])?;
         let entry = Entry::parse("Campaign.md", &text)?;
         Self::from_entry(campaign.clone(), &entry, text, None)
     }

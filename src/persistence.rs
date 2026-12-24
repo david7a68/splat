@@ -10,7 +10,7 @@ pub struct Module {
     pub path: PathBuf,
 }
 
-pub use splat_campaign::campaign::Campaign;
+pub use splat_campaign::campaign::{Campaign, old_names_after};
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -307,6 +307,7 @@ mod tests {
         Campaign {
             id,
             name: "Campaign".into(),
+            old_names: Vec::new(),
             path,
             dndbeyond_campaign_id: remote.map(str::to_owned),
             dndbeyond_campaign_name: None,

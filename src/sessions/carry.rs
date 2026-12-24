@@ -443,7 +443,7 @@ impl Sessions {
         let found = draft.headings();
         let body = found.body();
         let start = open.map_or(0, |note| {
-            crate::sessions::editor_body_start(body, note, self.campaign_name())
+            crate::sessions::editor_body_start(body, note, self.campaign_names())
         });
         let mut items = Vec::new();
         let mut show = |range, content| items.push(NotePreview { range, content });

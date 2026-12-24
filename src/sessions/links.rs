@@ -428,7 +428,7 @@ impl Sessions {
     fn written_session(&self, note: &Note) -> Option<Written> {
         let body = self.open_draft(note.id).map(|draft| draft.body.as_str());
         let body = body.or_else(|| self.folder_read.body_of(note.id))?;
-        let body = without_own_heading(body, note, self.campaign_name());
+        let body = without_own_heading(body, note, self.campaign_names());
         Some(Written {
             title: note.label(),
             detail: format!("Session note · {}", note.date),
