@@ -276,7 +276,10 @@ fn world_list_and_new_npc() {
     shell.expect_no_target(undo, "Save ended the creation result");
     // The first result is the active row and shows its menu. The button covers the end of the row,
     // so the words have the same room when another row is active.
+    shell.world_entry("Setting guide.md", "lore", "");
+    shell.reload_index(None);
     shell.type_in("Search the world", "Setting");
+    let next = shell.target_starting("Setting guide · ");
     let row = shell.target_starting("Setting · ");
     let row = shell.expect_unclipped(&row);
     let menu = || {
@@ -294,6 +297,14 @@ fn world_list_and_new_npc() {
     assert!(!active.is_empty() && inside, "{active:?}");
     shell.press("down");
     assert!(menu().is_none(), "the next result is active");
+    let below = shell.expect_unclipped(&next);
+    assert!(
+        below.contains(
+            &shell
+                .expect_bounds("Keyboard row", "the active row")
+                .center()
+        )
+    );
     assert_eq!(words(&mut shell), active);
     list_tools(world("world-list", size(px(960.), px(1080.))));
     let mut shell = world_over("world-first", Seed::Campaign, default_size());
@@ -748,7 +759,7 @@ fn world_places_change_and_undo() {
     shell.expect_words("Leads");
     shell.click(Query::link("City Watch"));
     assert_eq!(shell.selected_world_note(), Some(watch));
-    shell.click("Undo change to Leader");
+    shell.click_through(&["Recent actions", "Undo change to Leader"]);
     assert_eq!(std::fs::read(&watch_path).unwrap(), watch_before);
     shell.show_note(rook);
     shell.expect_no_target("City Watch", "undoing Leader removed the reverse link");
@@ -2958,6 +2969,9 @@ fn world_rows_go_to_another_place() {
         whole,
         "nor by the menu into a place that it holds"
     );
+    // The refused choice stays open with its reason. The first press outside only closes it.
+    shell.right_click(&row(hall));
+    shell.expect_no_target("New NPC here…", "the press closed the list of places");
     shell.right_click(&row(hall));
     shell.click("New NPC here…");
     let named = shell.read_app(|app| {
@@ -3009,7 +3023,7 @@ fn world_note_duplicated_offers_each_repair() {
         index.items[at].entry.id
     });
     shell.show_note(copied);
-    shell.click(undo);
+    shell.click_through(&["Recent actions", undo]);
     expect_disk(&copy, &before, "Undo gives the copy its identity back");
     assert!(
         read_note(&original).ends_with(" Typed before the copy."),
@@ -3470,7 +3484,7 @@ fn world_table_rolls_with_no_marker() {
         "a second table takes a key of its own: {guild_marked}"
     );
     shell.show_note(keepers);
-    shell.click("Undo add roll table");
+    shell.click_through(&["Recent actions", "Undo add roll table"]);
     expect_disk(
         &keepers_path,
         &unlogged,
