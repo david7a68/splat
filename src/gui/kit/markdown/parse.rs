@@ -5,6 +5,7 @@ mod literal;
 use super::draw::hash;
 use super::page::{self, Quote};
 use super::rows::{self, Row};
+use super::select;
 use super::source::{BlockSource, Lines, Map};
 use super::tile::ProseSize;
 use crate::gui::icons;
@@ -50,8 +51,8 @@ pub(crate) struct Look {
     pub fill: Option<Hsla>,
     pub slant: bool,
     pub icon: bool,
-    /// A link to a note that is not there.
-    pub missing: bool,
+    /// The dots below a roll, or below a link to a note that is not there.
+    pub dots: Option<Hsla>,
     /// Code among words. Its look can be that of the words around it, as in a table.
     code: bool,
 }
@@ -66,7 +67,7 @@ impl Look {
             fill: None,
             slant: false,
             icon: false,
-            missing: false,
+            dots: None,
             code: false,
         }
     }
@@ -81,10 +82,11 @@ pub(crate) struct Words {
 }
 
 impl Words {
-    /// The words of links to notes that are not there.
-    pub(super) fn missing(&self) -> Vec<Range<usize>> {
-        let missing = self.looks.iter().filter(|(_, look)| look.missing);
-        missing.map(|(range, _)| range.clone()).collect()
+    pub(super) fn dots(&self) -> select::Dots {
+        let looks = self.looks.iter();
+        looks
+            .filter_map(|(range, look)| Some((range.clone(), look.dots?)))
+            .collect()
     }
 
     /// Everything that can change their height.
@@ -640,10 +642,12 @@ impl Reader<'_> {
         let line = if self.quiet { colors().faint } else { color };
         let marked = Look {
             underline: lined.then_some(line),
-            fill: roll.then_some(colors().raised_hover),
             struck: self.strike > 0,
             slant: emphasis,
-            missing,
+            dots: match roll {
+                true => Some(colors().rule),
+                false => missing.then_some(colors().result.warning),
+            },
             ..Look::plain(Type::Stat, color)
         };
         if let Some(table) = &self.table {

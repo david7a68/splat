@@ -2,7 +2,7 @@
 //! not fit scrolls sideways beside its fixed first column. In the editor its cells are open.
 use super::parse::{Cell as Words, Table};
 use super::source::{BlockSource, Editable, Look, Recorder, control};
-use super::{draw::missing_marks, draw::runs, select, words};
+use super::{draw::dotted, draw::runs, select, words};
 use crate::gui::icons;
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::kit::{self, flex_row, menu, v_flex};
@@ -355,10 +355,10 @@ pub(super) fn draw(
                     })
             } else {
                 let layout = styled.layout().clone();
-                let missing = content.map_or_else(Vec::new, |cell| cell.words.missing());
-                let dotted = layout.clone();
+                let marks = content.map_or_else(Vec::new, |cell| cell.words.dots());
+                let text = layout.clone();
                 let dots = move |_, window: &mut Window, _: &mut App| {
-                    missing_marks(&dotted, &missing, window);
+                    dotted(&text, &marks, window);
                 };
                 let shown = body.child(styled).child(kit::on_paint(dots));
                 #[cfg(test)]
@@ -391,7 +391,7 @@ pub(super) fn draw(
         }
         let index = row * table.columns + position;
         let mut label = select::Label::new(words.clone(), styled, Some((at, index)));
-        label.missing = content.map_or_else(Vec::new, |cell| cell.words.missing());
+        label.dots = content.map_or_else(Vec::new, |cell| cell.words.dots());
         label.fills = draw.fills(content.map_or(&[], |cell| &cell.words.looks));
         let shown = match content.filter(|cell| !cell.links.is_empty()) {
             Some(cell) => {

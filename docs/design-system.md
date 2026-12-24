@@ -20,7 +20,8 @@ It is not a dashboard, and it is not parchment.
   or a side panel the name of an object is plain text, and its line shows on hover and on focus. This also
   holds in a table of a note. Words that
   say a move (`Open Settings`, `Show file`) are plain text with a quiet line. A number or dice that roll
-  stand on a small fill (`roll_link::roll_label`, `Look::fill` in a note).
+  have a dotted line in `rule` below them (`Look::dots`). Where each number of a column rolls, they have no
+  mark at rest. The fill comes under the pointer and with the keyboard.
 - **Hierarchy from type, spacing and hairlines.** Surfaces carry meaning only: the rail is recessed
   (navigation), a well is an input, a raised layer floats above the page. No cards around everything, and no
   pill badges. A status is an icon, a word, and a colour.
@@ -276,8 +277,9 @@ pane shows no line before its first roll, and an action that rolls nothing has n
 tile and the rail repeat no answer. An attack with a natural 20 or a natural 1 has its die before the total.
 Only the participant’s Run controls write to the fight’s Log.
 
-**A roll does not look like a link.** Words that roll have the colour of the text on a small fill, in rules
-text, in a stat block and on a sheet. Words that open something are blue and underlined. Say `Roll`.
+**A roll does not look like a link.** Words that roll have the colour of the text over a dotted line, in rules
+text and in a stat block. The columns of a sheet and of a stat block have no mark at rest, because each number
+there rolls. Words that open something are blue and underlined. Say `Roll`.
 
 No rail target moves when a fight opens, pauses or ends. `DM screen` comes first and `Encounters` second.
 Encounters stays selected in the list, builder, initiative setup, live fight and results. From a fight,
@@ -495,8 +497,8 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | HP (`hp`) | `hp::readout(hp, max)`, `hp::readout_in_slot(hp, max, slot)`, `hp::bar(hp, max, temp, width)`, `hp::word(hp, max)`, `hp::temp(temp, whole)`, `hp::hp_color(HpState)`, `hp::current_color(HpState)`, `hp::current_type(hp, max)`, `hp::emphasize(HpState)` | `readout_in_slot` takes the measured width of the maximum. The run uses the same `emphasize` rule at its own scale. Colour is never the only sign |
 | Fact (`fact`) | `fact::fact_line(label, values)`, `fact::secondary_line(label, values)`, `fact::secondary_summary(words)`, `fact::words(label, values)` | `Label: a · b` with a muted label, on its own line. A line can end at a dot, and none starts with one. In a compact summary, keep the first word of each value with its label, each quantity with its unit, and a measure such as `30-ft` in one piece |
 | Portrait (`portrait`) | `portrait(Option<&Path>, name, size)` | A round picture, or the name's initial on a quiet disc. It keeps a small copy in memory, so a list can show many |
-| Action tile (`action_tile`) | `action_tile::tile(id, Roll)` for an attack on a character’s sheet, `action_tile::spell(id, view, SpellHost::{Sheet(open), Reader}, toggle, rolls, track)`, `spell_heading(name, level)`, `spell_reader(heading, words)`, `Tile::take_keyboard(bool)` | A spell shows its name on up to two lines, then compact facts, with no icon, and its card until the description opens. A press on the name or facts reads it. Each effect has its own `Roll` row. Both targets take Tab, Enter and Space. The open tile has the selected fill and the mark at its left. On a sheet, put `spell_reader` directly below the tiles that opened it. `take_keyboard` gives a tile the keyboard when its text closes. Reserve the accent edge and stronger name for an armed action. Each part of a roll stands on the fill of a roll. The hint stands above the tile (`tooltip::above`), so its numbers stay in view. The answer stands at the foot of the pane |
-| Roll number (`roll_link`) | `RollNumber::new(id, words, Type, RollLink, RollSource).row(label, detail, column).roller(Option<row>)`, `roll_link::button(button, ask, inspired)` | A number that rolls. It stands on a small fill. It keeps the reader’s Tab stop. Enter, Space or a click rolls it through the same request as a Markdown dice link. Right-click or Shift+F10 chooses the d20 mode on a tile, a number, an inline dice link or a compact attack. That menu shows the keys (`Shift+click`, `Ctrl+click`). The hint says only `Right-click for advantage.` With `roller` it rolls for that run row, else the foot of its `Pane` says the answer |
+| Action tile (`action_tile`) | `action_tile::tile(id, Roll)` for an attack on a character’s sheet, `action_tile::spell(id, view, SpellHost::{Sheet(open), Reader}, toggle, rolls, track)`, `spell_heading(name, level)`, `spell_reader(heading, words)`, `Tile::take_keyboard(bool)` | A spell shows its name on up to two lines, then compact facts, with no icon, and its card until the description opens. A press on the name or facts reads it. Each effect has its own `Roll` row. Both targets take Tab, Enter and Space. The open tile has the selected fill and the mark at its left. On a sheet, put `spell_reader` directly below the tiles that opened it. `take_keyboard` gives a tile the keyboard when its text closes. Reserve the accent edge and stronger name for an armed action. A roll’s row says `Roll`, so it has no mark at rest. The hint stands above the tile (`tooltip::above`), so its numbers stay in view. The answer stands at the foot of the pane |
+| Roll number (`roll_link`) | `RollNumber::new(id, words, Type, RollLink, RollSource).row(label, detail, column).in_column().roller(Option<row>)`, `roll_link::button(button, ask, inspired)` | A number that rolls, over a dotted line. `.in_column()` and no line where each number of the column rolls. It keeps the reader’s Tab stop. Enter, Space or a click rolls it through the same request as a Markdown dice link. Right-click or Shift+F10 chooses the d20 mode on a tile, a number, an inline dice link or a compact attack. That menu shows the keys (`Shift+click`, `Ctrl+click`). The hint says only `Right-click for advantage.` With `roller` it rolls for that run row, else the foot of its `Pane` says the answer |
 | Spell (`spell`) | `spell::compact(id, spell, above, fight)` for a card, combat panel or character sheet, `spell::facts(spell)` for the facts in one run | The labelled facts go above the description, and the classes below them on a muted line. `Concentration` shows only when it is `Yes`. In a fight, school and classes come after the rules. `fight` puts the links in the rules. Label the printed level of an upcast spell just above its description. Apply creature exceptions to the cast and keep the printed spell intact. Keep the imported description and casting facts for a character’s own spell. When only the sheet attack gives its range, use it on the card and in both open sheet views |
 | Rows (`list`) | `Row::new(id, name).height(px).grows().steady().only_words(bool).selected(bool).unsaved(bool).bind(&keys, at, view).object(..).drags(..).on_click(f).child(..)`, `two_line_row(id, title, detail, selected)`, `list::two_lines(title, detail)`, `list::title(words, selected, terms)`, `list::detail(words, line)`; `selected_look(element)`, `selected_mark()`, `unsaved_mark(id)` | List rows with hover, selection and focus. `grows` makes `height` a minimum, for words that wrap. `steady` draws the focus ring inside the edge. `list::detail` draws the sign of a fault before its words |
 | Tree lists (`list`) | `TreeRow::Plain`, `TreeRow::Fold(Option<FoldHeading>)`, then `.show(width, depth, row)`, `.compact(row, depth)` or `.inset(depth)`; `tree_heading(title, count, first, fold)` | Use it with `Keys::tree(node, set_open)`. The arrow folds the branch and the name selects the row. Left and Right move between parent and child or fold and expand a branch. Pass the width clear of the scroll bar; the row receives the width left after the indent, arrow and gap. Siblings share one column, leaves included |
@@ -1619,7 +1621,8 @@ the editor cannot disagree about a block. The Reader never changes the words to 
 - Every link target is at least 24 × 24 px, stays on its own line, and overlaps no other. A shorter link
   reserves the room in the layout, and its punctuation stays close to its words. Every line of a paragraph with
   a link has the 24 px pitch, so the baselines stay even. Links wider than that change no layout. The
-  line, or the fill of a roll, covers only the words. In a stat block's Skills row, the target of a bonus covers its skill's name.
+  line, or the dots of a roll, covers only the words. In a stat block's Skills row, the target of a bonus covers
+  its skill's name, and so does its fill under the pointer.
 
 **Pressing and selecting.** A control in a reader acts at the release, or on Enter or Space. A press that moves
 more than 3 px is a drag, and opens or rolls nothing. A sync between the press and the release does not end
@@ -3546,7 +3549,7 @@ Rolls in a fight are one state (`Dock` in `src/encounter_run/rolling.rs`): the a
 share and badge, and Amount.
 
 **Arm and aim.** Press an action's name, or Ctrl+1 to Ctrl+9, to arm it for one attack. A press on a
-number with a fill rolls only that number. Each row then shows the chance to hit it, and the pointer over it is a
+number rolls only that number. Each row then shows the chance to hit it, and the pointer over it is a
 cross. Click a target to attack it, with Shift for advantage and Ctrl for disadvantage. `Stop attack` stands
 under the hint or the verdict, beside the ruling (`Stop action` for an action that asks for saves, only `Stop` in a
 narrow panel). Escape, that button or

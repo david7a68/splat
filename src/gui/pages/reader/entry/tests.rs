@@ -363,14 +363,17 @@ fn printed_rules_roll_and_link() {
     shell.expect_unclipped("Roll result");
     shell.expect_words("Fireball · 8d6");
     shell.capture("reader-rules__01-fireball__1200x800");
-    // Dice in a table have the mark of a roll too.
+    // Dice in a table have the dots of a roll too, and a ground only under the pointer.
     let ring = vec![builtin("items/ring_of_shooting_stars")];
     let (scroll, _) = show(&mut shell, READER, ring);
     let die = scroll_to(&mut shell, &scroll, "4d12");
+    rest_pointer(&mut shell, point(px(1.0), px(1.0)));
     let picture = shell.capture_pixels("reader-rules__01b-table__1200x800");
+    rest_pointer(&mut shell, die.center());
+    let under = shell.capture_pixels("reader-rules__01c-pointer__1200x800");
     let scale = picture.width() as f32 / f32::from(shell.size().width);
     // The ground of a box: the colour that most of its points have.
-    let ground = |bounds: gpui::Bounds<gpui::Pixels>| {
+    let ground = |picture: &image::RgbaImage, bounds: gpui::Bounds<gpui::Pixels>| {
         let at = |v: gpui::Pixels| (f32::from(v) * scale) as u32;
         let mut points = std::collections::BTreeMap::<_, usize>::new();
         for x in at(bounds.left())..at(bounds.right()) {
@@ -385,7 +388,24 @@ fn printed_rules_roll_and_link() {
             .0
     };
     let beside = die + point(die.size.width + px(8.0), px(0.0));
-    assert_ne!(ground(die), ground(beside), "4d12 looks like plain text");
+    let page = ground(&picture, beside);
+    assert_eq!(ground(&picture, die), page, "a box behind 4d12 at rest");
+    assert_ne!(ground(&under, die), page, "no box under the pointer");
+    let under_at = die;
+    let mut foot = die;
+    foot.origin.y = die.bottom() - px(7.0);
+    foot.size.height = px(7.0);
+    let dots = shell.paints(&picture, foot, colors().rule);
+    assert!(dots, "4d12 looks like plain text");
+    rest_pointer(&mut shell, point(px(1.0), px(1.0)));
+    tab_to(&mut shell, &scroll, "4d12");
+    let die = shell.expect_bounds("4d12", "the keyboard is on it");
+    let on_it = shell.capture_pixels("reader-rules__01d-keyboard__1200x800");
+    assert_eq!(
+        ground(&on_it, die),
+        ground(&under, under_at),
+        "the box of the pointer"
+    );
     let rules = ["glossary/unconscious_condition", "glossary/hazard"].map(builtin);
     show(&mut shell, READER, rules.to_vec());
     // The text can name one rule more than once, each time as a link.

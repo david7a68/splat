@@ -20,7 +20,7 @@ mod viewer;
 mod words;
 
 pub(crate) use card::{CardHits, card};
-pub(super) use draw::missing_mark;
+pub(super) use draw::dots;
 pub(crate) use found::Match;
 pub(crate) use jump::Excerpt;
 pub use jump::{Landing, PaneJump};
