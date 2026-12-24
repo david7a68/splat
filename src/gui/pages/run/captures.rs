@@ -1217,10 +1217,10 @@ fn fight_layouts() {
         shell.capture_step("fight-phases__19-note-alone");
         // Beside a condition only the note gives room.
         give(shell, "Cinder Wolf 8", "Restrained");
-        let row = shell.expect_unclipped("Cinder Wolf 8");
+        let place = shell.expect_unclipped("Cinder Wolf 8");
         let mut shown = shell.texts().into_iter();
         let shown =
-            shown.find(|(words, at)| words.trim() == "Restrained" && row.contains(&at.center()));
+            shown.find(|(words, at)| words.trim() == "Restrained" && place.contains(&at.center()));
         let (_, at) = shown.expect("the condition beside the note");
         let whole =
             shell.update(|_, window, _| measure::width_at(window, Type::Body, small, "Restrained"));
