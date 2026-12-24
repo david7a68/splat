@@ -139,7 +139,7 @@ pub(crate) fn result(
 
 pub fn armed_line(
     view: &ArmedView,
-    id: impl Fn(usize) -> ElementId,
+    id: impl Fn(&str) -> ElementId,
     bind: impl FnMut(super::Button, ArmedAction) -> super::Button,
 ) -> gpui::Div {
     super::v_flex()
@@ -163,24 +163,21 @@ pub(crate) fn armed_hint(view: &ArmedView) -> gpui::Div {
         )
 }
 
+/// The words give the id: a double click on `Roll damage` does not press `Reroll damage`, which
+/// comes to its place.
 pub(crate) fn armed_actions(
     view: &ArmedView,
-    id: impl Fn(usize) -> ElementId,
+    id: impl Fn(&str) -> ElementId,
     mut bind: impl FnMut(super::Button, ArmedAction) -> super::Button,
 ) -> gpui::Div {
-    super::button::line(
-        view.actions
-            .iter()
-            .enumerate()
-            .map(|(at, &(words, action))| {
-                let button = if action.continues() {
-                    super::Button::secondary(id(at), words).reserve_label("Reroll damage")
-                } else {
-                    super::Button::quiet(id(at), words)
-                };
-                bind(button.density(Density::Read), action)
-            }),
-    )
+    super::button::line(view.actions.iter().map(|&(words, action)| {
+        let button = if action.continues() {
+            super::Button::secondary(id(words), words).reserve_label("Reroll damage")
+        } else {
+            super::Button::quiet(id(words), words)
+        };
+        bind(button.density(Density::Read), action)
+    }))
 }
 
 #[derive(IntoElement)]

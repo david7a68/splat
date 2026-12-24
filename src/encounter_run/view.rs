@@ -223,6 +223,9 @@ impl Run {
         if self.amount().trim_start().starts_with(['=', '+']) {
             return Some("Half is for damage only.");
         }
+        if self.targets().is_empty() {
+            return Some("Choose a target first.");
+        }
         if !self.is_target(row) {
             return Some("Half is for a target. Choose this creature first.");
         }
@@ -434,11 +437,15 @@ impl Run {
         self.run_command(Command::Remove(row));
     }
 
-    /// From the menu of a row. The keyboard goes where the panel is, not to the next row.
+    /// From the menu of a row. The ring of the keyboard stays on its row. When that row goes, the
+    /// keyboard goes where the panel is, not to the next row.
     pub fn remove_by_menu(&mut self, row: usize) {
+        let leaves = &self.rows()[row].key;
+        let ring = self.page.keyboard_row.clone();
+        let ring = ring.filter(|ring| ring != leaves);
         self.remove_row(row);
         if self.error.is_none() {
-            self.page.keyboard_row = None;
+            self.page.keyboard_row = ring;
         }
     }
 

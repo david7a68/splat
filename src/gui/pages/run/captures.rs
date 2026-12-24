@@ -132,12 +132,34 @@ fn an_attack_goes_from_its_tile_to_the_log() {
     // A question about the target is asked under its row.
     shell.click(CASTER);
     shell.click_starting("Scorching Sickle");
+    dice(&mut shell, &[19]);
     shell.click(OTHER);
     assert!(shell.read_run(|run| run.asking().is_some()));
     shell.capture("run-rolls__06-damage-question__1200x800");
     shell.press("escape");
     assert!(shell.read_run(|run| run.asking().is_none()));
-    shell.click("Stop attack");
+    enter_is_on(&mut shell, "Roll damage");
+    // The keys answer after a hit and after a ruling. Then Enter deals the damage.
+    let answer = |shell: &mut Shell, keys: &str| {
+        let left = hp(shell, OTHER);
+        dice(shell, &[1; 12]);
+        shell.press(keys);
+        assert!(shell.read_run(|run| run.asking().is_none()));
+        assert_ne!(amount(shell), "", "{keys}");
+        shell.press("enter");
+        assert!(hp(shell, OTHER) < left, "{keys}");
+    };
+    answer(&mut shell, "enter enter");
+    shell.click(CASTER);
+    shell.click_starting("Scorching Sickle");
+    dice(&mut shell, &[2]);
+    shell.click(OTHER);
+    shell.click("Make it a hit");
+    assert!(shell.read_run(|run| run.asking().is_some()));
+    shell.press("escape");
+    enter_is_on(&mut shell, "Roll damage");
+    answer(&mut shell, "enter down up enter");
+    any_dice(&mut shell);
 
     // A player's own dice are asked for; inspiration rerolls one die, once.
     let rule = on_run(&mut shell, |run| {

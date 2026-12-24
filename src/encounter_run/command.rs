@@ -527,10 +527,15 @@ fn participant(state: &mut State, command: Command, ties: bool) -> Result<Did, S
             (StepWords::on("short note", format!(" on {}", p.name)), tag)
         }
         C::Health(_, hp, max) => {
+            let old = p.max_hp;
             p.set_health(hp, max).map_err(|reason| match max {
                 Some(limit) if limit > 0 => format!("{name} needs 0 to {limit} HP."),
                 _ => format!("{name} · {reason}"),
             })?;
+            if max != old {
+                // The dice gave the old maximum. This one is the DM's.
+                p.hp_by = start::HpBy::Average;
+            }
             let hp = crate::design::fraction(display(hp), display(max));
             let mut label = did(format!("HP set to {hp}"), "on");
             label.whole.push_str(focus(p));

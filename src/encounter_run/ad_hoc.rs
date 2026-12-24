@@ -348,8 +348,9 @@ impl Run {
         let mut changes = changes.map_or_else(Overrides::default, |it| it.overrides.clone());
         let base = Base::of(&row.definition, &row.side);
         let starts = changes.resolve(&base)?;
-        if row.max_hp != starts.max_hp && row.hp_by != super::start::HpBy::Rolled {
-            changes.max_hp = row.max_hp.map(Change::Set);
+        let own = row.max_hp.filter(|_| row.max_hp != starts.max_hp);
+        if let Some(own) = own.filter(|_| row.hp_by != super::start::HpBy::Rolled) {
+            changes.max_hp = Some(Change::Set(own));
         }
         let max_hp = row.max_hp.or(starts.max_hp);
         match values_missing(&starts.name, max_hp, starts.initiative_bonus) {

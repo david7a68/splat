@@ -161,7 +161,10 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
         && let Some(p) = run.state().participants.get(row)
     {
         let id = roster::row_menu_id(&p.key);
-        if run.take_ask_menu() {
+        if run.page.focus.is_some() {
+            // Amount takes the keyboard first, so it gets it back when the menu closes.
+            root.ctx.request_repaint();
+        } else if run.take_ask_menu() {
             kit::menu::open_popup(id, window, cx);
         } else if !kit::menu::is_open(&id, window, cx) {
             run.cancel_question();

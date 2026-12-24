@@ -3300,7 +3300,8 @@ turns, `Read <condition>` and `Remove from fight`.
   and comes with its creature. Only the row that left stops being a target, also when the turn leaves with it. A
   number in Amount stays with the targets that are left. An armed action ends with its actor or its last target. The
   Delete key goes on to the next row on screen, so the same key takes the next one out. After the menu in the fight,
-  the keyboard goes where the panel is. When the chosen row leaves and no target is left, the creature that has the
+  the keyboard goes where the panel is, and the ring stays on the row that it marked, or goes to the panel when that
+  row leaves. When the chosen row leaves and no target is left, the creature that has the
   turn is chosen, and in Setup the keyboard's row. A hero who comes back without HP (`Add to fight`) comes back
   absent, so that `Edit` has a row.
 
@@ -3592,8 +3593,8 @@ number in Amount, and a spell that has not started.
 numbers, `Use 10 in Amount: it holds` and `Use 20 in Amount: it does not`. Typing an amount clears the choice.
 
 **Questions.** When a part of the damage has a condition that Splat cannot answer, a menu at the target asks
-`Which applies?`, with the dice of each answer and `Cancel`. `None applies` is the first answer, because Enter
-takes the first one.
+`Which applies?`, with the dice of each answer and `Cancel`. An attack asks only after a hit. The menu
+has the keyboard, and Amount gets it back. `None applies` is the first answer, because Enter takes the first one.
 
 **Concentration.** Arming a spell changes nothing. The first roll, or a recorded hit, miss or save, starts
 concentration and ends the earlier spell. `Cast` does it for a spell that rolls nothing (Alt+S).

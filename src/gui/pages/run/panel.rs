@@ -612,7 +612,7 @@ fn armed_controls(
     let short = narrow && matches!(view.link, RollLink::SaveDc { .. });
     kit::roll_link::armed_actions(
         view,
-        |at| named(format!("run-armed-{at}")),
+        |words| named(format!("run-armed-{words}")),
         |button, action| {
             let rolls = action == rolls::ArmedAction::RollDamage;
             let button = match action {

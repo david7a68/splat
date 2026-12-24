@@ -97,10 +97,10 @@ if the target is Bloodied` replaces the damage, and `plus 2 (1d4) Slashing damag
 if the attack roll had Advantage` adds to it. The run settles what it can tell:
 the roll's advantage, and whether the target or the attacker is Bloodied. For
 anything else, such as `if the goat moved 20+ feet straight toward the target`,
-the click on the target opens a question under the row before anything rolls:
-`Which applies?`, `None applies · 2d6+2 bludgeoning`, the condition with
-`2d8+2 bludgeoning` and `Cancel`. In the built-in creatures, 16 attacks have such damage; 3 need the
-question.
+the attack rolls first. A miss asks nothing. A hit, or a miss that the DM makes a hit, opens a question
+under the row before its damage rolls: `Which applies?`, `None applies · 2d6+2 bludgeoning`, the condition
+with `2d8+2 bludgeoning` and `Cancel`. After `Cancel`, Enter asks again, or the DM types the damage. In the
+built-in creatures, 16 attacks have such damage; 3 need the question.
 
 ### A save's damage
 

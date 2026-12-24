@@ -122,10 +122,11 @@ impl Share {
 #[derive(Clone, Debug)]
 pub struct Asking {
     pub row: usize,
-    mode: Mode,
-    inspired: bool,
-    choices: Vec<(String, Vec<DamagePart>)>,
+    choices: Answers,
 }
+
+/// The words of each answer to `Which applies?`, and its damage.
+pub(super) type Answers = Vec<(String, Vec<DamagePart>)>;
 
 #[derive(Clone, Debug)]
 pub struct Reroll {
@@ -424,19 +425,9 @@ impl Run {
         self.dock.asking = None;
     }
 
-    fn ask(
-        &mut self,
-        row: usize,
-        (mode, inspired): (Mode, bool),
-        choices: Vec<(String, Vec<DamagePart>)>,
-    ) {
+    pub(super) fn ask(&mut self, row: usize, choices: Answers) {
         self.dock.asked = false;
-        self.dock.asking = Some(Asking {
-            row,
-            mode,
-            inspired,
-            choices,
-        });
+        self.dock.asking = Some(Asking { row, choices });
     }
 
     fn settle(&mut self, result: Result<(), String>) {
@@ -467,8 +458,9 @@ impl Run {
     }
 
     pub(super) fn keep_kinds(&mut self, outcome: &Outcome) {
-        if let (Some(armed), Some(damage)) = (&mut self.dock.armed, &outcome.damage) {
-            armed.kinds.clone_from(&damage.by_kind);
+        if let Some(armed) = &mut self.dock.armed {
+            let kinds = outcome.damage.as_ref().map(|damage| damage.by_kind.clone());
+            armed.kinds = kinds.unwrap_or_default();
         }
     }
 
@@ -859,9 +851,9 @@ impl Run {
                 self.show_save_damage(&outcome);
             } else {
                 // The DM's ruling is about the d20.
-                let ruled = self.strike().and_then(|strike| strike.hit);
-                let ruled = ruled.filter(|_| die.damage);
-                self.show_attack(targets[0], &outcome);
+                let strike = self.strike().cloned().unwrap_or_default();
+                let ruled = strike.hit.filter(|_| die.damage);
+                self.show_attack(targets[0], &outcome, strike.asks);
                 ruled.into_iter().for_each(|hit| self.make_it(hit));
             }
         } else if let Some(first) = outcome.first.as_ref().or(outcome.damage.as_ref()) {
@@ -1178,7 +1170,7 @@ impl Run {
         mode: Mode,
         actor: usize,
         rows: &[usize],
-    ) -> Result<Vec<DamagePart>, Vec<(String, Vec<DamagePart>)>> {
+    ) -> Result<Vec<DamagePart>, Answers> {
         let parts = damage_of(link);
         let holds = |when: &When| {
             let mut answers = rows
@@ -1218,8 +1210,24 @@ impl Run {
         if armed.saves() {
             return self.roll_save_damage(&armed, parts);
         }
-        let link = with_damage(&armed.link, parts.clone());
-        self.roll_attack(armed.actor, asking.row, &link, asking.mode, asking.inspired)
+        // The attack hit, so only its damage rolls now.
+        let mode = match self.strike().and_then(|strike| strike.natural) {
+            Some(20) => Mode::Critical,
+            _ => Mode::Normal,
+        };
+        let label = rolls::link_label(&armed.link).to_owned();
+        let (parts, answered) = (parts.clone(), parts.clone());
+        let damage = RollLink::Damage { label, parts };
+        let changes = self.changes(armed.actor);
+        let mut outcome = self.roll(armed.actor, None, &damage, mode, changes, false)?;
+        self.deal_strike(&outcome);
+        if let Some(kept) = &mut self.dock.reroll {
+            outcome.first = kept.outcome.first.take();
+            outcome.link = with_damage(&armed.link, answered);
+            kept.outcome = outcome;
+        }
+        self.page.focus = Some(FocusTarget::Amount);
+        Ok(())
     }
 
     /// The armed attack goes to `row`. A new roll on the same row takes the place of its number.
@@ -1244,30 +1252,18 @@ impl Run {
         inspired: bool,
     ) -> Result<(), String> {
         let mode = if inspired { Mode::Advantage } else { mode };
-        match self.damage_for(link, mode, actor, &[row]) {
-            Ok(parts) => self.roll_attack(actor, row, &with_damage(link, parts), mode, inspired),
-            Err(question) => {
-                self.ask(row, (mode, inspired), question);
-                Ok(())
-            }
-        }
-    }
-
-    fn roll_attack(
-        &mut self,
-        actor: usize,
-        row: usize,
-        link: &RollLink,
-        mode: Mode,
-        inspired: bool,
-    ) -> Result<(), String> {
-        let changes = self.changes(actor);
-        let outcome = self.roll(actor, Some(row), link, mode, changes, inspired)?;
+        // A miss needs no answer, so the damage waits for a hit.
+        let (parts, asks) = match self.damage_for(link, mode, actor, &[row]) {
+            Ok(parts) => (parts, Vec::new()),
+            Err(asks) => (Vec::new(), asks),
+        };
+        let (link, changes) = (with_damage(link, parts), self.changes(actor));
+        let outcome = self.roll(actor, Some(row), &link, mode, changes, inspired)?;
         if let Some(armed) = self.dock.armed.as_mut().filter(|_| inspired) {
             armed.inspired = false;
         }
         self.cast_armed_spell();
-        self.show_attack(row, &outcome);
+        self.show_attack(row, &outcome, asks);
         self.keep_for_reroll(actor, outcome, Some(vec![row]));
         Ok(())
     }
@@ -1620,7 +1616,8 @@ impl Run {
                 let mode = self.target_mode().unwrap_or(armed.mode);
                 self.attack(armed.actor, self.page.selected, &armed.link, mode, inspired)
             }
-            ArmedAction::RollDamage => self.save_damage(&armed),
+            ArmedAction::RollDamage if armed.saves() => self.save_damage(&armed),
+            ArmedAction::RollDamage => return self.ask_damage(),
         };
         self.settle(result);
     }
@@ -1633,7 +1630,7 @@ impl Run {
         match self.damage_for(&armed.link, Mode::Normal, armed.actor, &targets) {
             Ok(parts) => self.roll_save_damage(armed, &parts),
             Err(question) => {
-                self.ask(first, (Mode::Normal, false), question);
+                self.ask(first, question);
                 Ok(())
             }
         }
@@ -1830,7 +1827,13 @@ impl Run {
             return None;
         };
         Some(match self.dock.saves.get(&row)? {
-            Save::Pending => return None,
+            // The DM can choose the damage before the save has a result.
+            Save::Pending => match self.dock.shares.get(&row)? {
+                Share::Zero => "No damage".into(),
+                Share::Full => "Full damage".into(),
+                Share::Half => "Half damage".into(),
+                Share::Defended(_) => return None,
+            },
             Save::Manual(true) => "Save made".into(),
             Save::Manual(false) => "Save failed".into(),
             Save::Roll(total) if *total >= dc => format!("Saved ({total})"),
@@ -2764,10 +2767,18 @@ mod tests {
                 run.state().log
             );
         }
-        run.use_link(read("Melee Attack Roll: +4, reach 5 ft. Hit: 9 (2d6 + 2) Bludgeoning damage, or 11 (2d8 + 2) Bludgeoning damage if the goat moved 20+ feet straight toward the target immediately before the hit."));
-        let lines = run.log_len();
-        run.target(1, None);
-        assert_eq!(run.log_len(), lines, "nothing rolls before the answer");
+        let goat = read(
+            "Melee Attack Roll: +4, reach 5 ft. Hit: 9 (2d6 + 2) Bludgeoning damage, or 11 (2d8 + 2) Bludgeoning damage if the goat moved 20+ feet straight toward the target immediately before the hit.",
+        );
+        let attack = |run: &mut Run, faces: &[u32]| {
+            run.fixture_row(1).armor_class = Some(16);
+            run.use_link(goat.clone());
+            run.faces(faces.iter().copied());
+            run.target(1, None);
+        };
+        attack(&mut run, &[2, 3, 4]);
+        assert!(run.asking().is_none(), "a miss asks nothing");
+        run.make_it(true);
         let (question, choices) = run.row_menu(1).remove(0);
         assert_eq!(question, "Which applies?");
         let moved = "the goat moved 20+ feet straight toward the target immediately before the hit";
@@ -2776,8 +2787,14 @@ mod tests {
             choices[1].0.contains(moved) && choices[1].0.ends_with(" · 2d8+2 bludgeoning"),
             "{choices:?}"
         );
+        run.cancel_question();
+        run.enter();
         run.row_choice(1, RowChoice::Damage(1));
         assert!(run.logged("2d8") == 1 && run.asking().is_none());
+        assert_eq!(run.amount(), "9");
+        attack(&mut run, &[20, 1, 1, 1, 1]);
+        run.row_choice(1, RowChoice::Damage(0));
+        assert_eq!(run.amount(), "6", "twice the dice of a critical hit");
 
         // Death Glare: damage above 20 HP, none at 20, and one question for two targets that differ.
         run.fixture_row(1).set_hp(Some(30));
@@ -3021,6 +3038,20 @@ mod tests {
         run.target(1, None);
         run.enter();
         assert_eq!(run.hp_change(1), Some(-8), "not half of it");
+        run.use_link(breath());
+        run.half_by_key();
+        assert_eq!(run.error.as_deref(), Some("Choose a target first."));
+        // The DM can choose the damage before the save has a result.
+        (1..3).for_each(|row| run.add_save_target(row));
+        run.choose(1, "No damage");
+        run.toggle_half(2);
+        let shown = [1, 2].map(|row| run.save_outcome(row).unwrap());
+        assert_eq!(shown, ["No damage", "Half damage"]);
+        // The keys go on from the same row when another one goes.
+        run.play(Command::Join(guard_group("Late", 1), Some(5), Joins::Group));
+        run.set_key_row(2);
+        run.remove_by_menu(3);
+        assert_eq!(run.key_row(), 2);
     }
 
     #[test]
