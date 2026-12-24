@@ -20,7 +20,7 @@ pub(super) struct Kept {
     seen: Option<Seen>,
 }
 
-const HELD_WORDS: &str = "The selection had a closed section. It is open now. Press again.";
+const HELD_WORDS: &str = "The selection had closed words. They are open now. Press again.";
 
 #[cfg(test)]
 impl Kept {
@@ -122,18 +122,25 @@ impl Ed<'_, '_> {
         }
     }
 
-    /// For an act that takes the selected words away. `true`: a closed section hid some of them.
-    /// It opens, and the act waits for the next press.
+    /// For an act that takes the selected words away. `true`: a closed section or a closed callout
+    /// hid some of them. It opens, and the act waits for the next press.
     pub(super) fn shows_hidden(&mut self) -> bool {
         let range = self.model.selection().map(Selection::range);
-        let range = range.unwrap_or_default();
+        let Some(range) = range.filter(|range| !range.is_empty()) else {
+            return false;
+        };
+        let probe = self.probe.clone();
+        let callouts = probe.open_callouts(&range, self.cx);
         let hides = |body: &Range<usize>| body.start < range.end && range.start < body.end;
-        let hidden = self.folded.hidden.iter().any(|(_, body)| hides(body));
-        if hidden {
+        let sections = self.folded.hidden.iter().any(|(_, body)| hides(body));
+        if sections {
             self.change_folds(|folds, now, drawn| folds.open_at(range, now.words.len(), drawn));
-            self.say_at_caret(HELD_WORDS);
         }
-        hidden
+        if callouts || sections {
+            self.say_at_caret(HELD_WORDS);
+            self.window.refresh();
+        }
+        callouts || sections
     }
 
     fn change_folds(
