@@ -29,6 +29,8 @@ struct Number {
     rest: Option<String>,
     /// The time of the number that Party had then.
     party: Option<usize>,
+    /// What Party gave before the DM's numbers in this setup.
+    before: Option<i64>,
     /// Another number took its place, or the DM took it away.
     over: bool,
 }
@@ -140,24 +142,28 @@ impl Model {
         }
     }
 
-    /// What a setup or Party shows. A setup shows Party's number until it has its own, and again
-    /// after something newer.
+    /// What a setup or Party shows.
     fn hp(&self, page: usize, at: Where, hero: usize) -> Option<i64> {
-        let (party, on_sheet, number) = self.party(page, hero);
+        let own = self.own(page, at, hero);
+        own.map_or(self.party(page, hero).0, |own| own.to)
+    }
+
+    /// The DM's number there. A setup shows Party's number until it has its own, and again after
+    /// something newer.
+    fn own(&self, page: usize, at: Where, hero: usize) -> Option<Number> {
+        let (_, on_sheet, number) = self.party(page, hero);
         let view = self.view(page);
         // Nothing gave the hero HP after this act.
         let counts = |at: &usize| !view[*at..].iter().any(|did| did.gives(hero));
         let of = |did: &Did| did.sets(at, hero).is_some_and(|number| !number.over);
-        let Some(own) = view.iter().position(of).filter(counts) else {
-            return party;
-        };
+        let own = view.iter().position(of).filter(counts)?;
         let (own, time) = (view[own].sets(at, hero).unwrap(), view[own].time);
         let seen =
             |did: &Did| did.sets(Where::Party, hero).is_some() && Some(did.time) == own.party;
         let seen = view.iter().position(seen).filter(counts);
         let same = number == seen.map(|at| view[at].time);
         let old = on_sheet && self.sheets[hero].1 > time;
-        if same && !old { own.to } else { party }
+        (same && !old).then(|| own.clone())
     }
 
     fn play(&mut self, session: usize) {
@@ -171,10 +177,18 @@ impl Model {
     /// Makes a place for a number: after the last act that gave the hero HP. Its time is the key.
     fn place(&mut self, page: usize, own: Where, hero: usize) -> usize {
         let last = self.view(page).into_iter().rfind(|did| did.gives(hero));
-        self.place_after(last, own, hero)
+        let first = self.own(page, own, hero);
+        let before = first.map_or(self.party(page, hero).0, |first| first.before);
+        self.place_after(last, own, hero, before)
     }
 
-    fn place_after(&mut self, last: Option<Did>, own: Where, hero: usize) -> usize {
+    fn place_after(
+        &mut self,
+        last: Option<Did>,
+        own: Where,
+        hero: usize,
+        before: Option<i64>,
+    ) -> usize {
         let mut list = self.list.iter().filter(|did| !did.out);
         let party = list.find_map(|did| {
             let number = did.sets(Where::Party, hero)?;
@@ -189,6 +203,7 @@ impl Model {
             to: None,
             rest: last.filter(|last| last.what == Rest).map(|last| last.event),
             party,
+            before,
             over: true,
         };
         self.time += 1;
@@ -221,9 +236,12 @@ impl Model {
         }
     }
 
-    /// The setup has this number now. The number that Party shows is none of its own.
+    /// The setup has this number now. The number that Party shows, or gave before the DM's numbers,
+    /// is none of its own.
     fn in_setup(&mut self, page: usize, time: usize, setup: usize, hero: usize, to: Option<i64>) {
-        match self.party(page, hero).0 == to {
+        let mut sets = (self.list.iter()).filter(|did| did.time == time);
+        let before = sets.find_map(|did| did.sets(Where::Setup(setup), hero)?.before);
+        match self.party(page, hero).0 == to || before == to {
             true => self.clear(Where::Setup(setup), hero),
             false => self.set(time, Where::Setup(setup), hero, to),
         }
@@ -382,7 +400,7 @@ impl Desk {
             };
             *mark = carry.old_mark(id(hero), SHEET.max, order);
             let hp = now[0];
-            let time = (self.model).place_after(rest.clone(), Where::Setup(at), hero);
+            let time = (self.model).place_after(rest.clone(), Where::Setup(at), hero, None);
             self.model.in_setup(page, time, at, hero, hp);
         }
         true

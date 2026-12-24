@@ -2662,11 +2662,15 @@ fn a_typed_name_has_one_answer_in_each_picker() {
     const PLAIN: Says = Line("“Warehouse” has no type. Give it a type in World first.");
     const SELF: Says = Line("“Rook” is this note.");
     const TAKEN: Says = Line(
-        "Organizations/Gilded Hand.md has this name already. Choose that note, or change the name.",
+        "Organizations/Gilded Hand.md has this name already. Choose “Gilded Hand”, or change the name.",
     );
     // The note of this file has another name. A link finds it by the file.
-    const QUAY: Says =
-        Line("Locations/Quay.md has this name already. Choose that note, or change the name.");
+    const QUAY: Says = Line(
+        "Locations/Quay.md has this name already. Choose “The old landing”, or change the name.",
+    );
+    const BROKEN: Says = Line(
+        "Locations/Broken Ford.md has this name already, and Splat cannot read it. Repair that file, or change the name.",
+    );
     const PLACE: &[(&str, Says)] = &[
         (
             "Harbor Gate",
@@ -2684,9 +2688,18 @@ fn a_typed_name_has_one_answer_in_each_picker() {
         ("Palm #2", TAKEN),
         ("Quay", QUAY),
         ("quay", QUAY),
+        ("The old landing", Shows("The old landing")),
+        ("Broken Ford", BROKEN),
+        // The file of an item is no World note. The new note can stand beside it in another folder.
         (
-            "Broken Ford",
-            Blocks("Locations/Broken Ford.md already exists. Change the name, then try again."),
+            "Old Toll",
+            Blocks("Locations/Old Toll.md already exists. Change the name, then try again."),
+        ),
+        (
+            "old toll",
+            Blocks(
+                "A link cannot tell Locations/old toll.md from another file of that name. Change the name, then try again.",
+            ),
         ),
         (
             "Old Ford",
@@ -2724,6 +2737,15 @@ fn a_typed_name_has_one_answer_in_each_picker() {
     std::fs::write(base.join("Warehouse.md"), "# Warehouse\n").unwrap();
     let broken = "---\nsplat_kind: [\n---\n";
     std::fs::write(base.join("Locations/Broken Ford.md"), broken).unwrap();
+    let toll = splat::content::formats::fixture(
+        "Locations/Old Toll.md",
+        &format!(
+            "splat_id: {}\nsplat_kind: item\nsplat_name: Old Toll\nsplat_item:\n  category: gear\n",
+            Uuid::from_u128(901)
+        ),
+        "\n# Old Toll\n",
+    );
+    std::fs::write(base.join("Locations/Old Toll.md"), toll.unwrap()).unwrap();
     shell.world_entry("NPCs/Reed.md", "npc", "");
     let rook = shell.flat_note(
         "NPCs/Rook.md",
@@ -2763,6 +2785,7 @@ fn a_typed_name_has_one_answer_in_each_picker() {
         ("palm", Line("“Gilded Hand” is linked here already.")),
         ("Elsewhere/Palm", TAKEN),
         ("Quay", QUAY),
+        ("Broken Ford", BROKEN),
         ("emberfall", Shows("Emberfall")),
         ("Warehouse", PLAIN),
         ("Rook", SELF),
@@ -2836,12 +2859,12 @@ fn a_typed_name_has_one_answer_in_each_picker() {
     // The form for another type has the same rule as the list.
     shell.show_page(Page::World);
     shell.open_note(rook);
-    shell.type_in("Change Place", "Broken Ford");
+    shell.type_in("Change Place", "Old Toll");
     shell.choose_menu("Create by type…", "Organization");
     shell.expect_contains("A note of type Organization cannot be a place.");
     shell.click("Create and link");
     assert_eq!(read_note(&file), original);
-    assert!(!base.join("Organizations/Broken Ford.md").exists());
+    assert!(!base.join("Organizations/Old Toll.md").exists());
     shell.choose_menu("Choose linked type", "Another type…");
     shell.insert_text("city/town");
     shell.press("enter");
@@ -2851,9 +2874,9 @@ fn a_typed_name_has_one_answer_in_each_picker() {
     shell.insert_text("region");
     shell.press("enter");
     shell.click("Create and link");
-    assert!(read_note(&file).contains("splat_in: '[[Broken Ford]]'"));
-    let ford = read_note(base.join("Regions/Broken Ford.md"));
-    assert!(ford.contains("splat_type: region"), "{ford}");
+    assert!(read_note(&file).contains("splat_in: '[[Regions/Old Toll|Old Toll]]'"));
+    let toll = read_note(base.join("Regions/Old Toll.md"));
+    assert!(toll.contains("splat_type: region"), "{toll}");
     shell.click("Undo change to Place");
     assert_eq!(read_note(&file), original);
 

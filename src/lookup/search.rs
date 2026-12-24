@@ -366,6 +366,13 @@ impl ContentIndex {
         })
     }
 
+    /// The campaign's file with this name that Splat cannot read. What it holds is not known.
+    pub fn unread_with_file(&self, name: &str) -> Option<&str> {
+        let name = splat::content::links::fold(name);
+        let mut unread = self.broken_world.iter().map(|(path, _)| path.as_str());
+        unread.find(|path| super::file_keys(path)[0] == name)
+    }
+
     /// Whether a filter can take this value: a note, or for `type:` also a kind and a creature type.
     pub fn takes_filter(&self, op: Op, value: &str) -> bool {
         let typed =

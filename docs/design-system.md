@@ -655,8 +655,9 @@ layer. `Hosted` is the same list beside a field that the page owns.
   under the list, and it shows only while there is a value. Both show only while no words are typed.
 - With no match, say `No choices match. Try fewer words.` When a note has exactly the typed name and is no choice,
   say what it is: `“Emberfall” is not a location. Its type is Organization.` Offer no **Create** for a name that a
-  note or its file has. When the usual new note cannot have its file or its link, the reason takes the place of
-  **Create**. The other ways to create stay, because a note of another type has another path.
+  note or its file has, also when Splat cannot read that file. Name the file and the title of its note, because the
+  list finds a note by its title. When the usual new note cannot have its file or its link, the reason takes the
+  place of **Create**. The other ways to create stay, because a note of another type has another path.
 - Typing makes the first match active. When the rows are suggestions (`suggests`), the first one is active
   before a word is typed. `preselect` can make Create active, or wait for a choice when a typed name alone is
   not safe. Then Enter goes to the first match, and the next Enter picks it. Enter picks the active row, and
@@ -4904,9 +4905,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - One rule gives this HP: `Story::start` in `crates/campaign/src/party_hp.rs`. The story has the fights and the rests
   in the order of play, and a number of the DM keeps its place in it. The page shows the answer. Each setup and a
   member who comes late read the same answer from a `Carry`, which only the story can make. A setup keeps for each
-  player a `Mark`: how far it read the story, the sheet and the page, and the number that the DM set in the setup.
-  `Carry::follow` compares the mark with them while the setup is in the window (`Splat::update_setup`). Do not work
-  out this HP in another place.
+  player a `Mark`: how far it read the story, the sheet and the page, and the number that the DM set in the setup,
+  with what Party gave before it. `Carry::follow` compares the mark with them while the setup is in the window
+  (`Splat::update_setup`). Do not work out this HP in another place.
 - In a number that counts from 0, `−9` and `+5` change it by that much, up to its limits (`Stepper::amounts`).
 - After a fight or a long rest in Splat the page shows that HP, and the number starts from it. The sheet then
   speaks for the one value that the DM sets. The others stay as they are.

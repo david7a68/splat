@@ -932,14 +932,13 @@ fn create_has_one_plan_for_each_held_value_name_and_folder() {
         }
         // The name and the alias of a note are taken, also with a folder before them.
         for name in ["Gilded Hand", "palm", "Elsewhere/Palm"] {
-            let taken = desk.index.at_path(&hand).unwrap();
+            let why =
+                format!("{hand} has this name already. Choose “Gilded Hand”, or change the name.");
             assert_eq!(
                 create(&mut desk, name),
-                Creation::Taken(taken),
+                Creation::Taken(why.clone()),
                 "{key} {held:?}"
             );
-            let why =
-                format!("{hand} has this name already. Choose that note, or change the name.");
             assert_eq!(desk.reader.acts.refusal(), Some(why.as_str()));
             assert_eq!(desk.read(HOB), original);
         }
