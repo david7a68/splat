@@ -424,6 +424,15 @@ impl Told<'_> {
             Some((*session, line))
         })
     }
+
+    /// The numbers and the titles of the sessions that plan an encounter.
+    fn names_of(&self, plans: &[(String, Uuid)]) -> String {
+        let names = plans.iter().map(|(label, id)| match self.by_id.get(id) {
+            Some(&at) => &*self.sessions[at].label,
+            None => label,
+        });
+        names.collect::<Vec<_>>().join(", ")
+    }
 }
 
 /// What a row needs from outside: why a start or an edit cannot run now, and the clock.
@@ -1109,7 +1118,10 @@ impl Snapshot {
                         .place_in(next.id, template.id, name, path, names)
                 });
                 let later = place.is_none();
-                let row = self.ready_row(template, (going, open, kept), plans, story.next, page);
+                let row = ListRow {
+                    sessions: told.names_of(&plans.1),
+                    ..self.ready_row(template, (going, open, kept), plans, story.next, page)
+                };
                 let changed = std::cmp::Reverse(template.changed);
                 ready.push(((later, (place, changed)), row));
             }
@@ -1354,8 +1366,6 @@ impl Snapshot {
         page: &Encounters,
     ) -> ListRow {
         let path = &template.path;
-        let sessions: Vec<_> = plans.iter().map(|(label, _)| label.as_str()).collect();
-        let sessions = sessions.join(", ");
         let note = Shown {
             path: path.clone(),
             id: template.id,
@@ -1423,7 +1433,7 @@ impl Snapshot {
             name: label.unwrap_or_else(|| template.name.clone()),
             detail,
             creatures: self.creatures_of(template.id),
-            sessions,
+            sessions: String::new(),
             under: String::new(),
             enter: Some(ListAction::Edit(path.clone())),
             items,

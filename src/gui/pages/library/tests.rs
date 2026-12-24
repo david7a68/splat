@@ -5476,6 +5476,14 @@ fn a_creature_a_spell_and_an_item_have_a_form() {
     shell.expect_contains("Use a number first.");
     shell.capture("library-form__01-wrong-number__1200x800");
     shell.replace_in(field("Armor Class").as_str(), "17");
+    // The form has no line of properties to point at.
+    shell.replace_in(field("Name").as_str(), "");
+    shell.settle();
+    let faults = shell.texts().into_iter().map(|(text, _)| text);
+    let faults: Vec<_> = faults.filter(|text| text.contains("splat_name")).collect();
+    assert_eq!(faults, [""; 0], "the form names no property");
+    shell.expect_words("Type a name first.");
+    shell.replace_in(field("Name").as_str(), "Captain Varra");
     let words = "Traits, actions and other text";
     shell.click(words);
     shell.press("ctrl-end");
