@@ -441,6 +441,29 @@ fn a_new_place_replaces_the_one_that_the_dm_saw_and_makes_no_loop() {
         let before = desk.read(keep);
         assert!(act(&mut desk, keep, hall).is_some(), "{name}");
         assert_eq!(desk.read(keep), before, "{name}: Hall is in Keep");
+
+        // Hall leaves Keep, and Keep goes into Hall. The Undo for Hall would close the loop.
+        let gate = "Locations/Gate.md";
+        desk.put(gate, &place(4, "Gate", ""));
+        desk.load();
+        assert_eq!(act(&mut desk, hall, gate), None, "{name}");
+        desk.load();
+        assert_eq!(act(&mut desk, keep, hall), None, "{name}");
+        desk.load();
+        let moved = desk.read(hall);
+        let undos = desk.reader.acts.newest_first();
+        let undos: Vec<_> = undos.filter(|act| act.undo.is_some()).collect();
+        let id = undos[1].id;
+        let why = design::acts::undo(&mut desk.reader, |reader| &mut reader.acts, id);
+        assert_eq!(desk.read(hall), moved, "{name}: Hall stays in Gate");
+        let why = why.unwrap();
+        assert!(why.contains("Move “Keep” first."), "{name}: {why}");
+        // The Undo of the later move makes the room.
+        desk.undo().unwrap();
+        desk.load();
+        let why = design::acts::undo(&mut desk.reader, |reader| &mut reader.acts, id);
+        assert_eq!(why, None, "{name}");
+        assert!(desk.read(hall).contains("[[Keep]]"), "{name}");
     }
 }
 

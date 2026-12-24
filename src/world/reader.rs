@@ -731,6 +731,7 @@ impl Reader {
                     {
                         return Err(format!("{path} changed. Check the note first."));
                     }
+                    no_loop_back(index, note, &path, &undo)?;
                     reader.reload.add(Changed::note(campaign.id, &path));
                     undo = reader.texts.swap(campaign, &path, note, &undo)?;
                     Ok(())
@@ -754,8 +755,9 @@ impl Reader {
             change.label.clone(),
             move |reader| {
                 let campaign = reader.campaign.clone().ok_or(NOT_SHOWN)?;
+                let index = reader.index.as_ref().ok_or(NOT_SHOWN)?;
+                no_loop_back(index, note, &change.path, &change.undo)?;
                 if !change.created.is_empty() {
-                    let index = reader.index.as_ref().ok_or(NOT_SHOWN)?;
                     let fresh = files::fresh(&reader.texts, index)?;
                     for made in &change.created {
                         Target::made(made, &fresh)?.unused(
@@ -1118,6 +1120,30 @@ fn as_shown(entry: &Entry, now: &str, key: &str) -> Result<(), String> {
 /// Whether a place is the note, or is in it.
 fn holds(index: &ContentIndex, note: usize, place: usize) -> bool {
     place == note || index.places_above(place).contains(&note)
+}
+
+/// An Undo and a Redo put a note back in a place by the rule of a move: not in a place that it holds
+/// now.
+fn no_loop_back(
+    index: &ContentIndex,
+    note: Uuid,
+    path: &str,
+    undo: &WriteUndo,
+) -> Result<(), String> {
+    let place = |text: &str| {
+        let entry = Entry::parse(path, text).ok()?;
+        index.world_value_target(reader_field(&entry, "in")?)
+    };
+    let back = place(undo.replaced()).filter(|&back| place(undo.written()) != Some(back));
+    match index.position(note).zip(back) {
+        Some((note, back)) if holds(index, note, back) => {
+            let [note, back] = [note, back].map(|at| index.shown_name(at));
+            Err(format!(
+                "“{back}” is in “{note}” now, so “{note}” cannot go back into it. Move “{back}” first."
+            ))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Whether a note can go to a place: not to itself, to a place in it, or to where it is.

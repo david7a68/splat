@@ -14,22 +14,34 @@ use gpui::{
 };
 
 /// What a row takes from its list.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Listed {
     /// The level in a tree, and whether the branch is open.
     tree: Option<(usize, Option<bool>)>,
     menu: bool,
+    /// The row whose button stands with no pointer on it, and the place of this row.
+    open: OpenRow,
+    at: Option<usize>,
 }
 
+/// The list writes its row with the keyboard or an open menu here before the row is drawn.
+pub(super) type OpenRow = std::rc::Rc<std::cell::Cell<Option<usize>>>;
+
 impl Listed {
-    pub(super) fn in_list(tree: bool, menu: bool) -> Self {
+    pub(super) fn in_list(tree: bool, menu: bool, open: OpenRow) -> Self {
         let tree = tree.then_some((1, None));
-        Self { tree, menu }
+        let at = None;
+        Self {
+            tree,
+            menu,
+            open,
+            at,
+        }
     }
 
     /// A row of a list that does not use `Keys`.
     pub fn by_hand() -> Self {
-        Self::in_list(false, false)
+        Self::in_list(false, false, OpenRow::default())
     }
 }
 
@@ -97,7 +109,9 @@ impl Row {
         #[cfg(test)]
         super::key_list::keys_move::bind(keys.number(), at, self.press.name.clone());
         let keys = keys.clone();
-        self.listed(keys.listed()).on_click(move |_, window, cx| {
+        let mut listed = keys.listed();
+        listed.at = Some(at);
+        self.listed(listed).on_click(move |_, window, cx| {
             let _ = owner.update(cx, |view, cx| keys.act(view, at, window, cx));
         })
     }
@@ -138,10 +152,12 @@ impl RenderOnce for Row {
         };
         let id = self.press.id.clone();
         // The list draws the button of the row's menu over the end of the row, for the pointer and
-        // the keyboard. Words that `…` can cut use that room too, so they keep their width when the
-        // row opens. The unsaved mark stands before the button.
-        let menu = self.listed.is_some_and(|listed| listed.menu);
-        let menu = menu && (!self.only_words || self.unsaved);
+        // the keyboard. Words that `…` can cut use that room too, until the keyboard or the open menu
+        // keeps the button there. The unsaved mark stands before the button.
+        let menu = self.listed.as_ref().is_some_and(|listed| {
+            let stands = listed.at.is_some() && listed.open.get() == listed.at;
+            listed.menu && (!self.only_words || self.unsaved || stands)
+        });
         let mut row = super::h_flex()
             .id(id.clone())
             .w_full()
@@ -166,9 +182,9 @@ impl RenderOnce for Row {
             .when(self.unsaved, |row| {
                 row.child(unsaved_mark((id.clone(), "unsaved")))
             });
-        if let Some(Listed { tree, .. }) = self.listed {
+        if let Some(Listed { tree, .. }) = &self.listed {
             self.press.role = gpui::Role::ListBoxOption;
-            if let Some((level, open)) = tree {
+            if let Some((level, open)) = *tree {
                 self.press.role = gpui::Role::TreeItem;
                 row = row
                     .aria_level(level)

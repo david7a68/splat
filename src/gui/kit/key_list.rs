@@ -773,6 +773,7 @@ pub struct Keys<V> {
     follow: Follow<V>,
     tree: Option<Rc<Tree<V>>>,
     keeps_enter: Option<Keeps<V>>,
+    open_row: super::list::OpenRow,
 }
 
 impl<V> Clone for Keys<V> {
@@ -794,6 +795,7 @@ impl<V> Clone for Keys<V> {
             },
             tree: self.tree.clone(),
             keeps_enter: self.keeps_enter.clone(),
+            open_row: self.open_row.clone(),
         }
     }
 }
@@ -810,7 +812,8 @@ impl<V: 'static> Keys<V> {
     }
 
     pub fn listed(&self) -> super::list::Listed {
-        super::list::Listed::in_list(self.tree.is_some(), self.menus.is_some())
+        let open = self.open_row.clone();
+        super::list::Listed::in_list(self.tree.is_some(), self.menus.is_some(), open)
     }
 
     /// `act` answers whether the page took the pressed row. False: it refused, and the keyboard
@@ -837,6 +840,7 @@ impl<V: 'static> Keys<V> {
             follow: Follow::Press,
             tree: None,
             keeps_enter: None,
+            open_row: Default::default(),
         }
     }
 
@@ -1438,7 +1442,13 @@ impl<V: 'static> Keys<V> {
                     menu(window, cx);
                     cx.stop_propagation();
                 });
-                let slot = match ring || expanded {
+                let stands = ring || expanded;
+                if stands {
+                    keys.open_row.set(Some(at));
+                } else if keys.open_row.get() == Some(at) {
+                    keys.open_row.set(None);
+                }
+                let slot = match stands {
                     true => div().child(trigger.listed()),
                     false => trigger.on_row_hover(),
                 };

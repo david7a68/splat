@@ -6556,6 +6556,8 @@ fn a_person_and_a_place_show_their_picture() {
     shell.flat_note("NPCs/Odo.md", &npc.replace("alive", long), "Waits.\n");
     let abbey = "splat_type: location\nsplat_status: abandoned\nsplat_in: '[[Quay]]'";
     let abbey = shell.flat_note("Locations/Abbey.md", abbey, "Cold.\n");
+    let hale = "NPCs/Captain Dorrik Hale of the Lantern.md";
+    let hale = shell.flat_note(hale, npc, "On the pier.\n");
     shell.open_note(isaura);
     for note in [isaura, quay] {
         shell.show_note(note);
@@ -6612,6 +6614,22 @@ fn a_person_and_a_place_show_their_picture() {
     let (held, under) = listed("Held").expect("the long status");
     assert!(name == "Odo" && held.ends_with('…'), "{name} {held}");
     assert!(under.top() >= at.center().y && under.left() == at.left());
+
+    shell.show_note(hale);
+    shell.update(|root, window, cx| root.pages.world.list.keys.focus(window, cx));
+    shell.press("down up");
+    shell.settle();
+    let list = shell.expect_unclipped("Keyboard row");
+    let drawn = shell.drawn_words();
+    let mut found = drawn.iter();
+    let found = found.find(|(words, at)| words.starts_with("Captain") && at.left() < list.right());
+    let long = found.expect("the long name").1;
+    // The keyboard is on the long name. It ends before the button.
+    let button = format!("id:world-list-menu:{hale}-actions");
+    let button = shell.expect_bounds(&button, "the button of the long name");
+    assert!(button.contains(&gpui::point(button.center().x, long.center().y)));
+    assert!(long.right() <= button.left(), "{long:?} {button:?}");
+    shell.capture("world-faces__02-keyboard-row__1200x800");
 }
 
 /// A relationship and a picture need no file syntax. Undo takes each back.

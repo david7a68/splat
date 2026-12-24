@@ -597,7 +597,8 @@ A window's state never goes in a GPUI global: the design lint finds one (`window
 
 - A row menu is a quiet `⋯` over the right end of the row, named `More actions for <name>`. It shows under the
   pointer and on the keyboard's row, and not on a row that is only open. A row of words that `…` can cut
-  (`Row::only_words`) keeps no room for it, so the words keep their width when the row opens. The button covers
+  (`Row::only_words`) keeps no room for it, so the words keep their width when the row opens. On the keyboard's
+  row and beside an open menu, `…` cuts the words before the button. Under the pointer the button covers
   their end with the fill of the row. A row that is unsaved, or has columns, a count or a control at its end,
   keeps the room. Right-click, Shift+F10, the Menu key and the button open the same commands for the same object.
   The menu holds Remove and Delete. It opens under the row, or above it without room, so the row can be read. It
@@ -2418,7 +2419,8 @@ its own line. An empty list says why: `No notes match “<words>”.` or
 
 **Rows.** A row starts with the picture of the note, else with the icon of its type (`world::type_icon`). The
 selected note has the selected fill only while its reader is open. Its words stay regular, so the name keeps its
-width (`Row::only_words`). An NPC who is alive has no status. For each other status, dim the name and show the
+width (`Row::only_words`) until the keyboard is on the row or its menu is open. Then `…` cuts a long name before
+the button. An NPC who is alive has no status. For each other status, dim the name and show the
 status at the right end, clear of `⋯`. The name comes before both: a status that does not fit beside the whole
 name starts the second line, and a name that needs the room of the picture or icon gets it. The unsaved mark
 changes neither choice, so the rows stay in place while the DM writes. A short detail follows the name when both
