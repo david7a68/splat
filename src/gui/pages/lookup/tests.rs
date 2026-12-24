@@ -395,7 +395,7 @@ press alt-right              | [storm notes] Acid Arrow, no row, entry",
         shell.click("id:lookup-open");
         assert_eq!((shell.page(), shell.lookup_open()), (to, false));
         shell.press("ctrl-f");
-        shell.expect_unclipped("Find");
+        shell.expect_target("Find", name);
         shell.press("escape alt-left");
         assert_eq!((shell.page(), shell.lookup_open()), (page, true), "{name}");
         assert_eq!(shell.lookup_query(), name);

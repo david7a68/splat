@@ -27,6 +27,7 @@ pub struct Pane {
     /// At the sides, and at the top and the foot.
     padding: (Pixels, Pixels),
     find: Option<(super::FindHandle, Option<SharedString>)>,
+    reads: bool,
 }
 
 impl Pane {
@@ -43,6 +44,7 @@ impl Pane {
             fit: false,
             padding: (M, Pixels::ZERO),
             find: None,
+            reads: false,
         }
     }
 
@@ -61,7 +63,13 @@ impl Pane {
             .child(div().flex_1().min_h_0().child(body))
     }
 
-    properties! { fit, fixed, review(super::Section), }
+    properties! {
+        fit,
+        fixed,
+        review(super::Section),
+        /// The reader can hold the keyboard while its find bar is closed: `FindHandle::focus_reader`.
+        reads,
+    }
 
     pub fn scroll(mut self, handle: &ScrollHandle) -> Self {
         self.scroll = Some(handle.clone());
@@ -143,12 +151,12 @@ impl RenderOnce for Pane {
         };
         let (mut bar, mut reader) = (None, None);
         let find = self.find.map(|(find, words)| {
-            match words {
-                Some(words) => {
-                    let id = (self.id.clone(), "find");
-                    bar = Some(super::FindBar::new(id, &find).placeholder(words));
-                }
-                None => reader = Some(find.reader_focus(cx)),
+            if self.reads || words.is_none() {
+                reader = Some(find.reader_focus(cx));
+            }
+            if let Some(words) = words {
+                let id = (self.id.clone(), "find");
+                bar = Some(super::FindBar::new(id, &find).placeholder(words));
             }
             find
         });
