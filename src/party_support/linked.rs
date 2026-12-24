@@ -1,7 +1,6 @@
 //! The combat sync of each linked sheet. Selection decides which editor shows, never which
 //! sheet gets a reply.
-use super::own::newer;
-use super::{Health, HpEvent, Own, Party};
+use super::{Health, Own, Party};
 use crate::auth::Session;
 use crate::combat_sync::editor::{Field, SheetValue, Step};
 use crate::combat_sync::{CombatSync, KEPT_BY_THE_RUN, SheetEdits, SyncState, UNREAD, unfinished};
@@ -120,7 +119,7 @@ struct Change {
     was: At,
     now: At,
     /// What gave the member HP last, for a value that Splat has: a later event ends the act.
-    after: Option<HpEvent>,
+    after: Option<(Uuid, Own)>,
 }
 
 impl Place {
@@ -365,7 +364,7 @@ impl Party {
         let record = self.sheet(&owner.character.to_string());
         let stamped = record.filter(|record| {
             let member = record.definition.splat_id;
-            self.held(member) || self.splat_only(member)
+            self.story().holds(member) || self.splat_only(member)
         });
         if let Some(now) = stamped.map(|record| self.sheet_hp(&BTreeMap::new(), record)) {
             for step in &mut steps {
@@ -491,16 +490,17 @@ impl Party {
         }
     }
 
-    fn event_of(&self, place: &Place) -> Option<HpEvent> {
+    fn event_of(&self, place: &Place) -> Option<(Uuid, Own)> {
         match place {
             Place::Sheet(..) => None,
-            Place::Own(member, _) => self.last_event(*member),
+            Place::Own(member, _) => Some((*member, self.story().own(*member, None))),
         }
     }
 
     /// Nothing changed the value since the DM did.
     fn stands(&self, one: &Change) -> bool {
-        self.at(&one.place) == Some(one.now) && !newer(self.event_of(&one.place), one.after)
+        let last = |(member, own): &(Uuid, Own)| self.story().counts(*member, own);
+        self.at(&one.place) == Some(one.now) && one.after.as_ref().is_none_or(last)
     }
 
     /// The source is what the DM set, also when it does not count now: an Undo puts it back.

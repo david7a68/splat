@@ -1,6 +1,9 @@
 //! The open campaign's Timeline: `Timeline.md` read, edited and saved, each act with its Undo.
 #[path = "timeline/checks.rs"]
 pub mod checks;
+#[cfg(test)]
+#[path = "timeline/party_hp_tests.rs"]
+mod party_hp_tests;
 
 use crate::{
     design::{
@@ -15,8 +18,8 @@ use crate::{
     state_context::StateContext,
 };
 use formats::Story;
-use splat_campaign::file_batch;
 pub use splat_campaign::timeline::*;
+use splat_campaign::{file_batch, party_hp};
 use splat_content::{file_fault::FileFault, recovery};
 use splat_content_ui::note_draft::SaveDeadline;
 use splat_content_ui::requests::Ask;
@@ -969,34 +972,26 @@ impl Book {
         of_run.iter().map(|&at| (at, &self.events[at]))
     }
 
-    /// Where the party stands in `session`: its last long rest that counts, and the fights since.
-    pub fn party_state(&self, session: Option<Uuid>) -> PartyState {
-        let own = session.map_or(&[][..], |_| self.made_shape().of_session(session));
-        self.party_state_of(own.iter().copied(), session)
-    }
-
-    /// The same for all the sessions together, as it is when the DM plays `session`.
-    pub fn party_history(&self, session: Option<Uuid>) -> PartyState {
-        self.party_state_of(0..self.events.len(), session)
-    }
-
-    fn party_state_of(
+    /// What gave the party HP, as it is when the DM plays `session` now.
+    pub fn hp_story<'s>(
         &self,
-        events: impl Iterator<Item = usize>,
         session: Option<Uuid>,
-    ) -> PartyState {
+        rest_id: fn(&str) -> Uuid,
+        saved: impl Fn(Uuid) -> Option<party_hp::Saved<'s>>,
+    ) -> party_hp::Story {
         let days = &self.made_shape().days;
         let next = self.next_rests(&self.ordered_with(session));
         let next: HashMap<_, _> = next.into_iter().collect();
-        party_state(events.filter_map(|at| {
-            let event = &self.events[at];
+        let acts = self.events.iter().enumerate().filter_map(|(at, event)| {
             let order = match next.get(&at) {
                 Some(order) => *order,
                 None if self.waits(event) => return None,
                 None => event.starting_hp_order(),
             };
-            Some((event, days[at], order))
-        }))
+            let here = session.is_some() && event.is_in(session);
+            party_hp::Act::of(event, days[at], order, here)
+        });
+        party_hp::Story::new(acts, rest_id, saved)
     }
 
     /// A rest without an order takes one when the DM plays its session. In a session that has a
@@ -1008,7 +1003,7 @@ impl Book {
         }
     }
 
-    pub fn waiting_rests(&self) -> impl Iterator<Item = &Event> + Clone {
+    pub fn waiting_rests(&self) -> impl Iterator<Item = &Event> {
         self.events.iter().filter(|event| self.waits(event))
     }
 
@@ -1868,6 +1863,27 @@ mod tests {
     use super::*;
     use splat_content::recovery::Drafts;
 
+    /// The party's HP is the id of the fight that gave it, and 99 after a rest. Each fight has a
+    /// member of its own too.
+    fn story(book: &Book, session: Option<Uuid>) -> party_hp::Story {
+        let file = |run: Uuid| {
+            let hp = (run.as_u128() as i64, 0);
+            (run, BTreeMap::from([(Uuid::nil(), hp), (run, hp)]))
+        };
+        let runs = book.events.iter().filter_map(Event::played_run);
+        let files: BTreeMap<_, _> = runs.map(file).collect();
+        let saved = |run| Some((None, files.get(&run)?));
+        book.hp_story(session, |_| Uuid::max(), saved)
+    }
+
+    fn hp(book: &Book, session: Option<Uuid>) -> Option<i64> {
+        let sheet = party_hp::Sheet {
+            max: Some(99),
+            ..Default::default()
+        };
+        story(book, session).start(Uuid::nil(), sheet, [None; 2]).hp
+    }
+
     struct Campaign(tempfile::TempDir);
 
     impl Campaign {
@@ -2416,10 +2432,7 @@ mod tests {
             book.reload();
             let shape = book.shape();
             assert_eq!(sessions.map(|s| !shape.of_session(s).is_empty()), expected);
-            assert_eq!(
-                sessions.map(|s| !book.party_state(s).fights.is_empty()),
-                expected
-            );
+            assert_eq!(sessions.map(|s| hp(book, s).is_some()), expected);
         };
         book.record_run(&run, sessions[1], false);
         check(&mut book, [true, false, false]);
@@ -2435,26 +2448,20 @@ mod tests {
             ..fact(RunState::Running)
         };
         book.record_run(&shrine, sessions[2], true);
-        let order = |book: &Book| -> Vec<Uuid> {
-            let state = book.party_state(sessions[2]);
-            state.fights.iter().map(|fight| fight.0).collect()
-        };
-        assert_eq!(order(&book), [run.id, shrine.id]);
+        let last = |book: &Book| hp(book, sessions[2]);
+        assert_eq!(last(&book), Some(8));
         book.record_run(&run, sessions[2], true);
-        assert_eq!(order(&book), [shrine.id, run.id], "the last played is last");
+        assert_eq!(last(&book), Some(7), "the last played is last");
         let rest = book.add_long_rest(session);
-        assert_eq!(book.party_state(sessions[2]).rest.as_ref(), Some(&rest));
-        assert_eq!(book.party_history(None), book.party_state(sessions[2]));
-        assert_eq!(book.party_state(sessions[0]), PartyState::default());
-        assert!(order(&book).is_empty());
+        assert_eq!((last(&book), hp(&book, sessions[0])), (Some(99), None));
         book.set_restores(&rest, false, false);
-        assert_eq!(order(&book), [shrine.id, run.id]);
+        assert_eq!(last(&book), Some(7));
         assert_eq!(undo(&mut book, &rest), None);
-        assert!(order(&book).is_empty());
+        assert_eq!(last(&book), Some(99));
         book.remove(&rest, &[]);
         book.record_run(&run, sessions[2], true);
         assert_eq!(undo(&mut book, &rest), None);
-        assert_eq!(order(&book), [run.id], "it was played after the rest");
+        assert_eq!(last(&book), Some(7), "it was played after the rest");
         let unassigned = book.add(Kind::LongRest, None);
         book.set_restores(&unassigned, true, false);
         assert!(!get(&book, &unassigned).restores);
@@ -2478,8 +2485,11 @@ mod tests {
         };
         // The order of the last rest that counts, and how many fights came after it.
         let history = |book: &Book, session| {
-            let state = book.party_history(session);
-            (state.rest_order, state.fights.len())
+            let story = story(book, session);
+            let order = |member| story.own(member, None).order();
+            let rest = order(Uuid::max());
+            let runs = book.events.iter().filter_map(Event::played_run);
+            (rest, runs.filter(|run| order(*run) > rest).count())
         };
         // A fight that the DM records has no order.
         book.add(Kind::Encounter, next);
@@ -2489,7 +2499,7 @@ mod tests {
         book.edit_event(&by_hand, |event| event.restores = true);
         book.play(last.as_slice());
         assert_eq!(history(&book, last), (0, 1));
-        assert_eq!(book.party_state(last).rest, Some(by_hand));
+        assert!(story(&book, last).holds(Uuid::max()), "it counts");
         let rest = book.add(Kind::LongRest, next);
         book.set_restores(&rest, true, true);
         assert_eq!(history(&book, last), (0, 1), "the rest waits");
@@ -2524,18 +2534,18 @@ mod tests {
 
         // A rest of an older session counts in the next one, and comes before its first fight.
         let [talk, page] = [4, 5].map(|at| Some(Uuid::from_u128(at)));
-        for session in [page, talk] {
+        let [own, _] = [page, talk].map(|session| {
             let rest = book.add(Kind::LongRest, session);
             book.set_restores(&rest, true, true);
-        }
+            rest
+        });
         assert_eq!(history(&book, page), (11, 0), "only its own");
         book.plays_next = (page, [talk, page].into_iter().flatten().collect());
         assert_eq!(history(&book, page), (12, 0));
         assert_eq!(history(&book, later), (5, 1), "another session has neither");
         assert_eq!(fight(&mut book, 11, page), 13);
         assert_eq!(history(&book, later), (12, 1));
-        let last = book.party_history(page).rest;
-        assert_eq!(get(&book, &last.unwrap()).session, page);
+        assert_eq!(get(&book, &own).hp_order, 12, "the last rest is its own");
     }
 
     #[test]

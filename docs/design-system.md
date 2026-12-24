@@ -4696,12 +4696,16 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   connection or with sync off, and those of a character made by hand (`Party::set_own`). The page shows them
   as `From the Party page`, this computer keeps them, and the next fight starts with them. They count while
   nothing newer gave the member HP: a fight, a paused fight that goes on, or a long rest of the same campaign takes
-  their place, and its Undo gives them back (`own::newer`). They stay when the DM deletes the fight or takes back the
+  their place, and its Undo gives them back. They stay when the DM deletes the fight or takes back the
   rest that they came after. The next fight is still newer: `Book::next_order` starts above each order that a
   number remembers. A counted rest waits while its session is still to come (`Sessions::is_to_come`), and then takes
   its order (`Book::play`). Party and the setup of a fight count the rests that the play of the session on the page
   would order (`Sessions::ordered_with`), so both show the number that Play gives. When the sheet can change again, the
   layer shows both numbers with `Send Splat’s value` and `Use D&D Beyond’s value`.
+- One rule gives this HP: `Story::start` in `crates/campaign/src/party_hp.rs`. The story has the fights and the rests
+  in the order of play, and a number of the DM keeps its place in it. The page shows the answer. A new setup, a saved
+  setup after a rest, another session and a member who comes late read the same answer from a `Carry`, which only the
+  story can make. Do not work out this HP in another place.
 - In a number that counts from 0, `−9` and `+5` change it by that much, up to its limits (`Stepper::amounts`).
 - After a fight or a long rest in Splat the page shows that HP, and the number starts from it. The sheet then
   speaks for the one value that the DM sets. The others stay as they are.

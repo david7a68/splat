@@ -171,7 +171,7 @@ fn party_to_join(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
         let add = move |root: &mut SplatRoot| {
             let carry = root.app.encounters.carry.clone();
             if let Some(run) = root.app.encounters.run_mut() {
-                run.member_joins(id, carry.as_ref());
+                run.member_joins(id, &carry);
             }
         };
         let absent = join.absent.is_some();

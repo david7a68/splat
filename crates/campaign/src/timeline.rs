@@ -201,38 +201,6 @@ impl Event {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct PartyState {
-    pub rest_order: u64,
-    /// The event of the last long rest that counts for HP.
-    pub rest: Option<String>,
-    /// The fights since then, in play order: the run, its name and `starting_hp_order`.
-    pub fights: Vec<(Uuid, String, u64)>,
-}
-
-/// `events`: those of one session or of the campaign, each with its day and `starting_hp_order`.
-/// A rest without a session never counts.
-pub fn party_state<'a>(events: impl Iterator<Item = (&'a Event, u64, u64)>) -> PartyState {
-    let mut state = PartyState::default();
-    let rests =
-        |event: &Event| event.kind == Kind::LongRest && event.restores && event.session.is_some();
-    let played = events.filter(|(event, ..)| event.played_run().is_some() || rests(event));
-    let mut played: Vec<_> = played.collect();
-    played.sort_by_key(|(_, _, order)| *order);
-    for (event, day, order) in played {
-        if let Some(run) = event.played_run() {
-            state.fights.push((run, event.label(day), order));
-        } else {
-            state = PartyState {
-                rest_order: order,
-                rest: Some(event.id.clone()),
-                fights: Vec::new(),
-            };
-        }
-    }
-    state
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct RunFact {
     pub id: Uuid,

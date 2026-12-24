@@ -133,6 +133,7 @@ fn party_delivers_delayed_replies_to_their_own_sheets() {
     use crate::party_sync::Member;
     use crate::test_support::sheets::{HEROES, REMOTE_CAMPAIGN};
     use splat_campaign::campaign::Campaign;
+    use splat_campaign::party_hp::fixture::{Told, told};
 
     let folder = tempfile::tempdir().unwrap();
     let mut campaign = Campaign::local(uuid::Uuid::new_v4(), "Test", folder.path().to_owned());
@@ -224,15 +225,13 @@ fn party_delivers_delayed_replies_to_their_own_sheets() {
         assert!(!party.unconfirmed());
         // A confirmed long rest, even after changing selection, replaces only
         // its own character's carried HP. An uncertain reply changes neither.
-        let fight = uuid::Uuid::new_v4();
         let (mira, ash) = (
             party.sheet(a).unwrap().definition.splat_id,
             party.sheet(b).unwrap().definition.splat_id,
         );
-        let mut tonight = crate::party::Tonight::new(0, None);
-        let after = BTreeMap::from([(mira, (4, 0)), (ash, (8, 1))]);
-        tonight.after_fight(fight, 1, "Bridge", None, &after);
-        party.set_tonight(Some(tonight.clone()));
+        let after = [(mira, (4, 0)), (ash, (8, 1))];
+        let tonight = [Told::fight(1, 1, "Bridge", &after)];
+        party.set_story(told(&tonight, true));
         let owner = party.selected_owner().unwrap();
         let confirmed = first == a;
         let sync = party.editor_mut(owner).unwrap();
@@ -246,9 +245,10 @@ fn party_delivers_delayed_replies_to_their_own_sheets() {
         let sent = release(a);
         assert!(matches!(sent.writes.as_slice(), [write] if write.route == "/character/rest/long"));
         assert_eq!(tick(&mut party), confirmed);
-        let carry = party.set_tonight(Some(tonight)).unwrap();
-        assert_eq!(carry.values.contains_key(&mira), !confirmed);
-        assert_eq!(carry.values.get(&ash), Some(&(8, 1)));
+        let carry = party.set_story(told(&tonight, true));
+        let hp = |member| carry.hp(member, None).unwrap().0;
+        assert_eq!(hp(mira) == (4, 0), !confirmed);
+        assert_eq!(hp(ash), (8, 1));
         assert!(!tick(&mut party), "a reply changes starting HP only once");
         party.choose(a.to_owned());
         // Reopen the snapshot from before either reply. Both sheets still

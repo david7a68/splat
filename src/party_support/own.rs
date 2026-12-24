@@ -3,7 +3,9 @@
 use super::linked::{At, Place};
 use super::{CurrentHp, Party};
 use serde::{Deserialize, Serialize};
-use splat_combat::encounter_run::FightRow;
+pub use splat_campaign::party_hp::Own;
+use splat_campaign::party_hp::Sheet;
+use splat_combat::encounter_run::{Carry, FightRow};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
@@ -13,38 +15,6 @@ pub enum Health {
     Hp,
     Temp,
     Death,
-}
-
-/// A fight or a long rest that gave a member HP, as far as it was played.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct HpEvent {
-    pub(super) id: Uuid,
-    /// `starting_hp_order` of its event.
-    pub(super) order: u64,
-    /// `SavedParty::played` of a fight.
-    pub(super) played: Option<usize>,
-    /// The member's HP and temporary HP in the fight.
-    pub(super) hp: Option<(i64, i64)>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Own {
-    /// The newest event of the member when the DM set it. It counts until there is a newer one.
-    pub(super) after: Option<HpEvent>,
-    /// Splat's own number. None when the sheet has the value.
-    pub value: Option<i64>,
-}
-
-/// Something gave the member HP after `then`. An event that went, such as a deleted fight, is no
-/// newer event. An order can come again, so the same order of another event is newer.
-/// A rest is no newer than itself: its order can grow while it waits.
-pub(super) fn newer(last: Option<HpEvent>, then: Option<HpEvent>) -> bool {
-    let order = then.map(|then| then.order);
-    last != then
-        && last.is_some_and(|last| {
-            let same = then.is_some_and(|then| then.id == last.id);
-            !(same && last.hp.is_none()) && Some(last.order) >= order
-        })
 }
 
 /// By campaign and member.
@@ -62,11 +32,21 @@ impl Health {
     }
 }
 
+/// A member made by hand is whole until something gives other HP.
+fn note_numbers(member: &crate::members::Member) -> Sheet {
+    let max = member.facts.max_hp;
+    Sheet {
+        max,
+        hp: max,
+        temp: 0,
+    }
+}
+
 impl Party {
     /// What the DM set for this value, while no fight or rest came later.
     pub(super) fn own(&self, member: Uuid, value: Health) -> Option<Own> {
         let own = self.own_record(member, value)?;
-        (!newer(self.last_event(member), own.after)).then_some(own)
+        self.story().counts(member, &own).then_some(own)
     }
 
     /// The same, also after a later event. An Undo of that event brings it back.
@@ -75,38 +55,18 @@ impl Party {
         members.get(&member)?.get(&value).copied()
     }
 
-    /// The highest order that a number of this campaign remembers. A rest in `waiting` still takes
-    /// its order when its session is played.
-    pub fn remembered_order(&self, campaign: Uuid, waiting: &[Uuid]) -> u64 {
-        let members = self
-            .own
-            .get(&campaign)
-            .into_iter()
-            .flat_map(BTreeMap::values);
-        let after = members
-            .flat_map(BTreeMap::values)
-            .filter_map(|own| own.after);
-        let after = after.filter(|after| !waiting.contains(&after.id));
-        after.map(|after| after.order).max().unwrap_or(0)
-    }
-
-    /// What gave this member HP last in the whole campaign.
-    pub(super) fn last_event(&self, member: Uuid) -> Option<HpEvent> {
-        self.history.as_ref()?.event(member)
-    }
-
-    /// Tonight's fight or rest holds this member's HP in place of the sheet.
-    pub(super) fn held(&self, member: Uuid) -> bool {
-        let tonight = self.tonight();
-        tonight.is_some_and(|tonight| tonight.event(member).is_some())
+    /// The highest order that a number of this campaign remembers.
+    pub fn remembered_order(&self, campaign: Uuid) -> u64 {
+        let members = self.own.get(&campaign).into_iter();
+        let all = members.flat_map(BTreeMap::values);
+        let all = all.flat_map(BTreeMap::values);
+        all.map(Own::order).max().unwrap_or(0)
     }
 
     /// The sheet speaks for a value that tonight's fight or rest holds.
     pub(super) fn sheet_own(&self, member: Uuid) -> Option<Own> {
-        self.held(member).then(|| Own {
-            after: self.last_event(member),
-            value: None,
-        })
+        let story = self.story();
+        story.holds(member).then(|| story.own(member, None))
     }
 
     /// Splat has a number of its own beside the sheet's.
@@ -141,33 +101,23 @@ impl Party {
         run: &BTreeMap<Uuid, FightRow>,
         member: &crate::members::Member,
     ) -> CurrentHp {
-        let max = member.facts.max_hp;
-        self.current_hp(run, member.id, max, max, 0)
+        self.current_hp(run, member.id, note_numbers(member))
     }
 
-    /// The HP and temporary HP that this page gives the next fight.
-    pub(super) fn own_hp(&self) -> BTreeMap<Uuid, (i64, i64)> {
-        let set = |member: &Uuid| {
-            let own = [Health::Hp, Health::Temp].map(|value| self.own(*member, value));
-            let mut own = own.into_iter().flatten();
-            own.any(|own| own.value.is_some() || self.held(*member))
-        };
-        let mut all = self.hp_now();
-        all.retain(|member, _| set(member));
-        all
-    }
-
-    /// The HP and temporary HP that the page shows for each member.
-    pub(super) fn hp_now(&self) -> BTreeMap<Uuid, (i64, i64)> {
-        let none = BTreeMap::new();
+    /// What each setup gives the party: the numbers of this page.
+    pub(super) fn carry(&self) -> Carry {
         let sheets = self.reader.members.iter();
         let sheets = sheets.filter_map(|member| self.sheet(&member.id));
-        let sheets = sheets.map(|r| (r.definition.splat_id, self.sheet_hp(&none, r)));
+        let sheets = sheets.map(|r| (r.definition.splat_id, super::sheet_numbers(r)));
         let by_hand = self.by_hand.members().iter();
-        let by_hand = by_hand.map(|member| (member.id, self.by_hand_hp(&none, member)));
+        let by_hand = by_hand.map(|member| (member.id, note_numbers(member)));
         let all = sheets.chain(by_hand);
-        all.filter_map(|(member, now)| Some((member, (now.hp?, now.temp))))
-            .collect()
+        let party = all.map(|(member, sheet)| (member, sheet, self.own_records(member)));
+        self.story().carry(party)
+    }
+
+    pub(super) fn own_records(&self, member: Uuid) -> [Option<Own>; 2] {
+        [Health::Hp, Health::Temp].map(|value| self.own_record(member, value))
     }
 
     pub fn in_fight(&self, member: Uuid) -> bool {
@@ -177,10 +127,7 @@ impl Party {
     /// The DM sets a number that Splat holds itself. The next fight starts with it.
     pub fn set_own(&mut self, member: Uuid, value: Health, to: i64) {
         if !self.in_fight(member) {
-            let own = Own {
-                after: self.last_event(member),
-                value: Some(to),
-            };
+            let own = self.story().own(member, Some(to));
             self.change(Place::Own(member, value), At::own(Some(own)));
         }
     }

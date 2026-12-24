@@ -136,7 +136,7 @@ struct Splat {
 }
 
 /// The session, the play of the sessions while a rest waits, the Timeline, an open fight, the saved
-/// runs, and whether their folder is known.
+/// runs, whether their folder is known, and the numbers of the party.
 type CarryKey = (
     Option<Uuid>,
     Option<(design::memo::Revision, design::memo::Revision)>,
@@ -145,6 +145,7 @@ type CarryKey = (
     design::memo::Revision,
     bool,
     Option<Uuid>,
+    (design::memo::Revision, design::memo::Revision),
 );
 
 impl library::Desk for Splat {
@@ -529,6 +530,7 @@ impl Splat {
             self.encounters.saved_runs_revision(),
             directory.is_some(),
             self.campaigns.active_id(),
+            self.party.numbers(),
         );
         if self.carry_key.as_ref() == Some(&key) {
             return;
@@ -537,50 +539,33 @@ impl Splat {
         let switched = last.is_some_and(|last| last.0 != session)
             && (session.is_some() || self.sessions.live_place().is_none());
         let waiting = self.timeline.waiting_rests();
-        let waits_in: Vec<_> = waiting.clone().filter_map(|event| event.session).collect();
+        let waits_in: Vec<_> = waiting.filter_map(|event| event.session).collect();
         self.rest_waits = !waits_in.is_empty();
         let ordered = |plays| {
             let (sessions, book) = (&self.sessions, &self.timeline);
             sessions.ordered_with(&waits_in, plays, book)
         };
         let (played, with_page) = (ordered(None), ordered(session));
-        let waiting: Vec<_> = waiting.map(|event| stable_id(&event.id)).collect();
-        let remembered = active
-            .as_ref()
-            .map(|campaign| self.party.remembered_order(campaign.id, &waiting));
+        let active_id = self.campaigns.active_id();
+        let remembered = active_id.map(|campaign| self.party.remembered_order(campaign));
         self.timeline.remembered_order = remembered.unwrap_or(0);
         self.timeline.play(&played);
         self.timeline.plays_next = (session, with_page);
-        let read = |state: timeline::PartyState| {
-            let any = active.is_some() && (state.rest.is_some() || !state.fights.is_empty());
-            any.then(|| {
-                let rest = state.rest.map(|id| stable_id(&id));
-                let mut party = party::Tonight::new(state.rest_order, rest);
-                for (run, name, order) in state.fights {
-                    match self.encounters.saved_party(run) {
-                        Some(saved) => {
-                            let played = saved.played;
-                            party.after_fight(run, order, &name, played, &saved.hp);
-                        }
-                        None => party.missing.push(name),
-                    }
-                }
-                party
-            })
-        };
-        let history = read(self.timeline.party_history(session));
-        let tonight = read(self.timeline.party_state(session));
-        self.party.set_history(history);
-        let carry = self.party.set_tonight(tonight);
-        let now = self.party.now();
+        let story = active.as_ref().map(|_| {
+            let saved = |run| {
+                let saved = self.encounters.saved_party(run)?;
+                Some((saved.played, &saved.hp))
+            };
+            self.timeline.hp_story(session, stable_id, saved)
+        });
+        let carry = self.party.set_story(story.unwrap_or_default());
         if let Some(run) = self.encounters.run_mut() {
             if switched {
-                run.switch_setup_session(carry.as_ref());
+                run.switch_setup_session(&carry);
             }
-            run.remember_rest(now.rest_order);
+            run.remember_rest(&carry);
         }
         self.encounters.carry = carry;
-        self.encounters.party_now = now;
     }
 
     /// The page, unless it waits for a campaign.

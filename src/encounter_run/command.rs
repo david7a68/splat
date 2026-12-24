@@ -57,7 +57,7 @@ pub struct TableStep {
 pub enum Joins {
     Group,
     Creature,
-    Member(Option<Carry>),
+    Member(Carry),
 }
 
 impl Command {
@@ -940,7 +940,7 @@ fn join_group(
                 from.group.clear();
             }
         }
-        if let Joins::Member(Some(carry)) = how {
+        if let Joins::Member(carry) = how {
             p.carry_over(carry, CarryHp::Both);
         }
         p.follow_rule(rule);

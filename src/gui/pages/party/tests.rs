@@ -8,6 +8,7 @@ use crate::gui::pages::lookup::tests::read;
 use crate::gui::pages::reader::entry::quiet_frame;
 use crate::gui::theme::{Type, TypeFace as _};
 use gpui::{Bounds, Pixels, px};
+use splat_campaign::party_hp::fixture::{Told, told};
 use splat_character::character::EntitySnapshot;
 use splat_party::party::SHEETS_ASKED;
 
@@ -130,15 +131,11 @@ fn list_and_sheet() {
             .collect::<Vec<_>>()
     });
     shell.update_app(|app| {
-        use std::collections::BTreeMap;
         let party = &mut app.party;
         let [a, b] = [0, 1].map(|i| party.sheet(&members[i]).unwrap().definition.splat_id);
-        let mut tonight = splat_party::party::Tonight::new(0, None);
-        for (at, name, hp) in [(1, "Bridge", (a, (7, 1))), (2, "Cave", (b, (4, 0)))] {
-            let run = uuid::Uuid::from_u128(at);
-            tonight.after_fight(run, at as u64, name, None, &BTreeMap::from([hp]));
-        }
-        party.set_tonight(Some(tonight));
+        let bridge = Told::fight(1, 1, "Bridge", &[(a, (7, 1))]);
+        let cave = Told::fight(2, 2, "Cave", &[(b, (4, 0))]);
+        party.set_story(told(&[bridge, cave], true));
     });
     // Most HP is from the sheets. Two cards name another source, beside the class and level.
     for words in ["Fighter 6", "HP from Bridge", "Wizard 6", "HP from Cave"] {
@@ -154,7 +151,7 @@ fn list_and_sheet() {
     shell.expect_words("Sync on · Not connected · Last read 3 h ago · HP from Cave");
     shell.press("escape");
     shell.update_app(|app| {
-        app.party.set_tonight(None);
+        app.party.set_story(Default::default());
     });
     shell.click(&format!("id:party-member-{}", members[1]));
     shell.expect_member(&members[1], "selected member");
@@ -2283,7 +2280,9 @@ fn the_fight_holds_the_values_until_it_ends() {
             app.timeline.move_run_to_session(run, session, "tonight");
         });
         shell.wait_until("the last fight of the session", |root| {
-            root.app.party.tonight().is_some()
+            let party = &root.app.party;
+            let iselle = party.sheet("9100002").unwrap().definition.splat_id;
+            party.story().fight_of(iselle).is_some()
         });
         shell.click("Party");
     };
@@ -2365,10 +2364,10 @@ fn the_fight_holds_the_values_until_it_ends() {
     let next = |shell: &mut Shell| {
         shell.read_app(|app| {
             let member = app.party.sheet("9100002").unwrap().definition.splat_id;
-            let carry = app.encounters.carry.as_ref().unwrap();
+            let carry = &app.encounters.carry;
             let party = app.party.glances(&Default::default());
             let page = party.iter().find(|one| one.id == "9100002").unwrap().hp;
-            (page, carry.values.get(&member).map(|value| value.0))
+            (page, carry.hp(member, None).map(|((hp, _), _)| hp))
         })
     };
     assert_eq!(next(&mut shell), (Some(22), Some(22)));
@@ -2839,9 +2838,8 @@ fn splat_keeps_the_hp_that_no_sheet_can_have() {
         "a restart keeps them"
     );
     let carried = shell.read_app(|app| {
-        let carry = app.encounters.carry.as_ref();
-        let carry = carry.expect("the next fight has them");
-        next.map(|(member, _)| (member, carry.values.get(&member).map(|now| now.0)))
+        let carry = &app.encounters.carry;
+        next.map(|(member, _)| (member, carry.hp(member, None).map(|((hp, _), _)| hp)))
     });
     assert_eq!(carried, next, "each member has its own number");
 
@@ -3277,7 +3275,7 @@ fn the_party_shows_the_fights_values_until_it_ends() {
         app.encounters.run_reads(Default::default());
         let run = app.encounters.run_mut().unwrap();
         run.type_in(&guest.to_string(), crate::encounter_run::Field::Total, "12");
-        run.member_joins(guest, None);
+        run.member_joins(guest, &Default::default());
         let at = |run: &crate::encounter_run::Run, name| {
             let mut all = run.state().participants.iter();
             all.position(|p| p.name == name).expect(name)
