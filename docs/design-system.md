@@ -119,13 +119,16 @@ size, a column near the step would change size and bar on every frame. A DM scre
 `Markdown::compact()` is always `ProseCompact`.
 
 **The run has its own scale.** `RunScale` holds a row height and type sizes, and `RunScale::fit(height, width,
-rows)` takes the largest that fits with no scrolling.
+rows)` takes the largest that fits with no scrolling. The [Party tile](#party-tile) takes the same scale and has
+two smaller sizes for a small tile.
 
 | Scale | Row | Name | HP / max | AC, initiative | Conditions | Turn word | Roster width |
 |---|---|---|---|---|---|---|---|
 | `RUN_COMPACT` | 38 | 16 | 20 / 13 | 15 | 14 | 12 | 560 |
 | `RUN_REGULAR` | 52 | 18 | 24 / 15 | 16 | 15 | 13 | 640 |
 | `RUN_LARGE` | 68 | 22 | 30 / 18 | 19 | 16 | 14 | 760 |
+| `PARTY_SMALL` | 32 | 12 | 14 / 12 | 12 | 12 | 12 | |
+| `PARTY_TIGHT` | 26 | 12 | 14 / 12 | 12 | 12 | 12 | |
 
 ## Colour tokens
 
@@ -3746,8 +3749,7 @@ When a line changed since the row was drawn, the act changes nothing and says so
 During play the party bar stands below the Session page. It shows each member's portrait, first name, HP with
 its bar, temporary HP, HP state, and then passive Perception, AC, Insight and spell save DC. It has no title.
 
-All members show the same parts. When they do not fit, `party_bar::fullest` answers which parts go, for the bar
-and for the DM screen's tile: DC, Insight, the portraits, AC, the words of the HP state (its icon stays) and of
+All members show the same parts. When they do not fit, `party_bar::fullest` answers which parts go: DC, Insight, the portraits, AC, the words of the HP state (its icon stays) and of
 temporary HP (`+5`), the whole first names (`Bra.`), and passive Perception last. HP always stays, and so does
 temporary HP in the bar. No member is cut off: `N more` opens a menu of the others with their HP. Two members with
 one first name get as much of the surname as tells them apart.
@@ -4221,22 +4223,24 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 ### Party tile
 
 - One row for each player with the party bar's parts, then the player's conditions in the run's words and colour.
-  The function of the [party bar](#party-bar) answers what gives way. Show a count (`2 cond.`) when the names do
-  not fit; focus and hover name them all.
+- The type grows with the tile (`RunScale`, 26 to 68 px a row). The tile shows every player first, or as many
+  whole players as it can, then passive Perception, the most of each first name, and AC. Then it takes the largest type. A small tile has tight rows of 26 px.
 - When the first names fit, the rows are a table: each part starts at one x in every row. In a narrower tile a
-  player takes two or three lines, with the name above the HP. There each whole name that fits stays. The
-  form that shows passive Perception wins, then the one that shows every player, the one with more whole names and the
-  one with more values. The table wins an equal answer. When the line with the HP is too long, the words of
-  the state and of the temporary HP go, then the temporary HP, which the bar below it and the hover still show. That
-  line takes no value from another. So a wider tile never loses passive Perception, and it loses another value only to show every player or the
-  rests.
-- Enter or a press opens the sheet in Party. The end of the title gives the HP source and its age, with the
-  whole status in hover. In a narrow tile this line stands under the title and starts where the title starts.
-- **Rests.** A player's row has a short and a long rest while the pointer or keyboard is on it, and the row's
-  menu always has them with the party's. **Short rest** and **Long rest** for the party stand under the
-  last player, and the hint says who rests and where the rest goes: `D&D Beyond and Splat` or `Splat only`. In a
-  small tile the players come first: the source goes before a player does, and so do the two buttons. They go too
-  when they cost passive Perception.
+  player takes two lines, with the scores beside the name and the HP under it, or three.
+- The form follows the names, the maximum HP and the scores. It never follows the state of one player, so a hit
+  or a condition moves nothing in another row. Conditions show their names and times (`Bless 10 · Prone`).
+  With less room the times go, then this player's last scores, and then the last names (`Bless · Prone +1`).
+  Where no name has room, a mark in the conditions' colour stands beside the player's name. Hover names them all.
+- Enter or a press opens the sheet in Lookup and leaves the keyboard on the row. A player that Lookup cannot
+  read opens in Party. When Lookup is a tab of the same tile, Back returns to the row. The row's menu has **Open in Party**, **Pin…**, the player's rests when the
+  sheet can take one, and the party's rests. When no party rest can start, one **Rest party** says why.
+- The end of the title gives the HP source and its age, with the whole status in hover. In a narrow tile this
+  line stands under the title, with **Rest party** first in its room. A small tile leaves it out before a player.
+- **Rests.** A player's row has a short and a long rest while the pointer or keyboard is on it. **Short rest** and
+  **Long rest** for the party stand under the last player, and the hint says who rests and where the rest goes:
+  `D&D Beyond and Splat` or `Splat only`. In a small tile the players come first: both rests then go into one
+  **Rest party** menu in the title line. Where that line has room for one button beside its menu, this one
+  takes the place of **Add tab**, which Arrange has too.
 - Party's header and the session's plan offer the party's rests too. The words, the question, the reason and the
   result come from one place (`src/rests.rs`). A menu says where the rest goes, and each item that is off says
   why.

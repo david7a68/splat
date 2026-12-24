@@ -83,10 +83,11 @@ pub struct State {
     pinned: Option<Pinned>,
     drag: Option<placement::Drag>,
     grid_search: Option<grid_search::GridSearch>,
-    lookup_return: Option<(TabKey, (uuid::Uuid, u64))>,
     /// The tile with the keyboard gives it to this control in the next frame.
     returns: Option<(FocusHandle, kit::pane_step::Origin)>,
     lookup_trip: LookupTrip,
+    /// The tab and its row that opened an entry in the Lookup tab of their tile, and the visit.
+    lookup_return: Option<(TabKey, Option<String>, (uuid::Uuid, u64))>,
     pub(crate) loaded: Option<Loaded>,
     pub(crate) dots: Vec<FocusHandle>,
     pub(crate) hovered_dot: Option<usize>,
@@ -346,7 +347,7 @@ fn select_tab(
     };
     let old = current_tab(root, key);
     let state = &mut root.pages.screen;
-    state.lookup_return.take_if(|(from, _)| from.tile == *key);
+    state.lookup_return.take_if(|(from, ..)| from.tile == *key);
     if let Some(tile) = state.loaded().tiles.get_mut(key) {
         tile.tabs.search = None;
     }
@@ -529,7 +530,7 @@ pub(crate) fn leave_lookup(root: &mut SplatRoot, window: &mut Window, cx: &mut g
 }
 
 fn return_target(root: &SplatRoot) -> Option<&TabKey> {
-    let (key, at) = root.pages.screen.lookup_return.as_ref()?;
+    let (key, _, at) = root.pages.screen.lookup_return.as_ref()?;
     root.app.screen.tab(key)?;
     let active = root.app.screen.tab(&current_tab(root, &key.tile)?)?;
     let here = root.app.page == crate::Page::Screen
@@ -546,8 +547,12 @@ pub(crate) fn return_to_tab(root: &mut SplatRoot, window: &mut Window, cx: &mut 
     let Some(key) = return_target(root).cloned() else {
         return false;
     };
-    root.pages.screen.lookup_return = None;
-    tabs::choose(root, &key, window, cx)
+    let from = root.pages.screen.lookup_return.take();
+    let chosen = tabs::choose(root, &key, window, cx);
+    if let Some(row) = from.and_then(|(_, row, _)| row).filter(|_| chosen) {
+        tile::focus_row(root, &key, &row, window, cx);
+    }
+    chosen
 }
 
 fn lookup_for_link(
@@ -559,13 +564,15 @@ fn lookup_for_link(
 ) {
     // The tab first: else Lookup opens the side panel too.
     let lookup = shown(root).and_then(|shown| shown.lookup_tab());
+    let row = root.pages.screen.tab_if(from);
+    let row = row.and_then(|tab| tab.row_focus.held_id(window, cx));
     let switched =
         lookup.is_some_and(|key| key.tile == from.tile && tabs::choose(root, &key, window, cx));
     open(root);
     show_link(root);
     if switched {
         let visit = root.app.lookup.entry_visit();
-        root.pages.screen.lookup_return = visit.map(|visit| (from.clone(), visit));
+        root.pages.screen.lookup_return = visit.map(|visit| (from.clone(), row, visit));
         if let Some(focus) = super::lookup::shown_focus(root) {
             window.focus(&focus, cx);
         }
