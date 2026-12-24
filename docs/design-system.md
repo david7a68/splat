@@ -4514,13 +4514,14 @@ write names its target and changes the newest valid layout; a target that is gon
   both tiles, and a move to another grid to the tile in both grids. The keys still reach those older steps.
   When two results have the same words, add the grid, column and row. Undo puts back only its own objects and keeps the later
   changes of others. When all changes are undone, the file has its original bytes, or is removed if Splat made
-  it. When another tile holds the space or Lookup, Undo is refused and says why. Its button tries again, and
-  the keys pass over it. A change of the file from outside ends all layout results. No step from before it goes
-  back or forward, and the keys say why: `Nothing was put back. DM screen.json changed since.`
+  it. When another tile holds the space or Lookup, Undo is refused and says why. Its button tries again. The
+  keys pass over it until a step ends the reason: then Ctrl+Z takes that Undo first. A change of the file from
+  outside ends all layout results. No step from before it goes back or forward, and the keys say why: `Nothing
+  was put back. DM screen.json changed since.`
 - **Put the layout back** stands before `Done`. It makes every grid as it was when Arrange began, and is one
   step too, so Ctrl+Z brings the changes back. It waits while nothing changed (`The layout is as it was.`), and
-  when a pin from another page or a change of the file came between. The reason names no key: Ctrl+Z can refuse the
-  older steps too.
+  when a pin from another page or a change of the file came between, also when a later step changed the same
+  tile. The reason names no key: Ctrl+Z can refuse the older steps too.
 - **Done** closes the layout message. A tile and a pin use the same result line as their pages.
   The footer keeps questions and refusals. A dialog shows its own refusal and stays open.
 

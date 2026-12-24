@@ -50,10 +50,14 @@ impl Desk {
     }
 
     fn move_to(&mut self, tile: &str, col: u16, row: u32) -> Result<(), String> {
+        self.move_by(By::Pointer, tile, col, row)
+    }
+
+    fn move_by(&mut self, by: By, tile: &str, col: u16, row: u32) -> Result<(), String> {
         let key = self.key(tile);
         let span = self.screen.tile(&key).unwrap().place.span;
         let to = Place::new(col, row, span).unwrap();
-        self.screen.place_tile(&key, to, By::Pointer)
+        self.screen.place_tile(&key, to, by)
     }
 
     fn words(&self) -> Vec<&str> {
@@ -129,6 +133,90 @@ fn each_tile_keeps_its_last_undo() {
     assert_eq!(desk.undo("Moved “Party” in Table, column 5, row 1."), None);
     assert_eq!(desk.undo(all[2]), None);
     assert_eq!(desk.disk().as_deref(), Some(LAYOUT));
+    // The DM frees the space, and Ctrl+Z tries the refused step before the move that freed it.
+    desk.screen.remove_tile(&desk.key("fight")).unwrap();
+    desk.move_to("party", 4, 0).unwrap();
+    desk.undo(all[2]).expect("a refused Undo");
+    desk.move_to("party", 2, 0).unwrap();
+    desk.move_to("party", 0, 6).unwrap();
+    for (redo, words) in [(false, all[2]), (true, all[2]), (false, again)] {
+        assert_eq!(desk.step(redo).as_deref(), Some(words));
+    }
+    // Two refused steps go back in their order, the newest first.
+    let wide =
+        r#"{"id":"due","col":0,"row":6,"cols":8,"rows":3,"tabs":[{"id":"c","kind":"due"}]},"#;
+    let third = LAYOUT.replace(r#"{"id":"party""#, &format!(r#"{wide}{{"id":"party""#));
+    let mut desk = Desk::new(Some(&third));
+    desk.screen.remove_tile(&desk.key("party")).unwrap();
+    desk.screen.remove_tile(&desk.key("fight")).unwrap();
+    desk.move_to("due", 0, 0).unwrap();
+    let gone = ["Removed “Fight”.", "Removed “Party”."];
+    for words in gone {
+        desk.undo(words).expect("a refused Undo");
+    }
+    desk.move_to("due", 0, 9).unwrap();
+    for words in gone {
+        assert_eq!(desk.step(false).as_deref(), Some(words));
+    }
+
+    // A run of arrow keys frees the space with its first key and goes on.
+    let taken = || {
+        let mut desk = Desk::new(Some(LAYOUT));
+        desk.screen.remove_tile(&desk.key("fight")).unwrap();
+        desk.move_to("party", 4, 0).unwrap();
+        desk.undo(all[2]).expect("a refused Undo");
+        desk
+    };
+    let mut desk = taken();
+    for row in 3..6 {
+        desk.move_by(By::Arrow, "party", 4, row).unwrap();
+    }
+    let run = "Moved “Party” in Table, column 5, row 6.";
+    assert_eq!(desk.words()[0], run);
+    for (redo, words) in [(false, all[2]), (true, all[2]), (false, run)] {
+        assert_eq!(desk.step(redo).as_deref(), Some(words));
+    }
+    // The run comes back to the space: the refused step waits again.
+    let mut desk = taken();
+    for row in [1, 2, 3, 2, 1, 0] {
+        desk.move_by(By::Arrow, "party", 4, row).unwrap();
+    }
+    let into = "Moved “Party” in Table, column 5, row 1.";
+    for words in [into, all[2]] {
+        assert_eq!(desk.step(false).as_deref(), Some(words));
+    }
+    assert_eq!(desk.disk().as_deref(), Some(LAYOUT));
+    // So does a Redo that fills the space again.
+    let mut desk = taken();
+    for (redo, words) in [(false, into), (true, into), (false, into), (false, all[2])] {
+        assert_eq!(desk.step(redo).as_deref(), Some(words));
+    }
+    assert_eq!(desk.disk().as_deref(), Some(LAYOUT));
+    // Fight is back in the space, so both moves refuse. Without it they go back in their order.
+    let mut desk = taken();
+    desk.move_to("party", 0, 6).unwrap();
+    assert_eq!(desk.step(false).as_deref(), Some(all[2]));
+    for why in ["Another tile uses this space.", "Nothing was put back."] {
+        let said = desk.step(false).unwrap();
+        assert!(said.starts_with(why), "{said}");
+    }
+    for (redo, words) in [
+        (true, all[2]),
+        (false, again),
+        (false, into),
+        (false, all[2]),
+    ] {
+        assert_eq!(desk.step(redo).as_deref(), Some(words));
+    }
+    assert_eq!(desk.disk().as_deref(), Some(LAYOUT));
+    // The last grid stays until there is another one.
+    let mut desk = Desk::new(Some(LAYOUT));
+    desk.screen.add_grid("Grid 2").unwrap();
+    desk.screen.remove_grid("table").unwrap();
+    let why = desk.undo(all[0]).expect("a refused Undo");
+    assert!(why.starts_with("The DM screen needs one grid."), "{why}");
+    desk.screen.add_grid("Grid 3").unwrap();
+    assert_eq!(desk.step(false).as_deref(), Some(all[0]));
 
     let mut desk = Desk::new(None);
     desk.screen.remove_tile(&desk.key("party")).unwrap();
@@ -369,7 +457,18 @@ fn a_change_from_another_path_stops_the_way_back() {
     assert_eq!(desk.screen.layout_waits(), None);
     desk.step(true).expect("the pin again");
     assert!(desk.screen.layout_waits().is_some());
+    // A step on top of the pin does not bring the pin into the visit.
+    let tiles = &desk.screen.screen().unwrap().grids[0].tiles;
+    let pinned = tiles.last().unwrap().id.clone();
+    desk.move_to(&pinned, 0, 20).unwrap();
+    for redo in [None, Some(false), Some(true), Some(false)] {
+        if let Some(redo) = redo {
+            desk.step(redo).unwrap();
+        }
+        assert!(desk.screen.layout_waits().is_some(), "{redo:?}");
+    }
     desk.step(false).unwrap();
+    assert_eq!(desk.screen.layout_waits(), None);
     desk.step(false).unwrap();
     assert_eq!(desk.disk().as_deref(), Some(LAYOUT));
 
@@ -393,6 +492,109 @@ fn a_change_from_another_path_stops_the_way_back() {
         "the step after the change is still there"
     );
     assert_eq!(desk.screen.tile(&desk.key("fight")).unwrap().place.col, 8);
+
+    // An Undo in Arrange of a pin from another page is a step of the visit.
+    for before in [true, false] {
+        let mut desk = Desk::new(Some(LAYOUT));
+        front(&mut desk, true);
+        if !before {
+            desk.screen.arrange(true);
+        }
+        front(&mut desk, false);
+        let pin = New::tab("fight", Kind::Due);
+        desk.screen.add("table", pin, None).unwrap();
+        front(&mut desk, true);
+        if before {
+            desk.screen.arrange(true);
+        }
+        let start = desk.disk();
+        let pinned = desk.words()[0].to_owned();
+        desk.move_to("party", 0, 6).unwrap();
+        assert_eq!(desk.undo(&pinned), None);
+        assert_eq!(desk.screen.layout_waits(), None, "pinned before: {before}");
+        // Redo of the pin and a second Undo stay in the visit that had the pin.
+        if before {
+            assert_eq!(desk.step(true).as_ref(), Some(&pinned));
+            assert_eq!(desk.screen.layout_waits(), None, "Redo of the pin");
+            assert_eq!(desk.undo(&pinned), None);
+        }
+        desk.screen.put_layout_back().unwrap();
+        let start = if before {
+            start.as_deref()
+        } else {
+            Some(LAYOUT)
+        };
+        assert_eq!(desk.disk().as_deref(), start);
+    }
+
+    // The DM removes two pins of another page and takes that back. The pins stay outside the visit.
+    for tabs in [true, false] {
+        let mut desk = Desk::new(Some(LAYOUT));
+        front(&mut desk, true);
+        desk.screen.arrange(true);
+        front(&mut desk, false);
+        for (id, kind, row) in [("one", Kind::Due, 10), ("two", Kind::Rolls, 14)] {
+            let tab = Tab::new(id, kind);
+            let place = Place::new(0, row, Span { cols: 4, rows: 3 }).unwrap();
+            let new = match tabs {
+                true => New::Tab {
+                    tile: "fight".into(),
+                    tab,
+                },
+                false => New::Tile {
+                    tile: Tile::new(id, place, vec![tab]),
+                    beside: None,
+                },
+            };
+            desk.screen.add("table", new, None).unwrap();
+        }
+        front(&mut desk, true);
+        desk.move_to("party", 0, 6).unwrap();
+        let held = desk.disk();
+        let remove = |desk: &mut Desk, id| match tabs {
+            true => drop(desk.screen.remove_tab(&desk.key("fight").with(id)).unwrap()),
+            false => desk.screen.remove_tile(&desk.key(id)).unwrap(),
+        };
+        let outside = "The layout also changed outside Arrange. Put the tiles back yourself.";
+        for id in ["one", "two"] {
+            remove(&mut desk, id);
+            for redo in [false, true, false] {
+                desk.step(redo).unwrap();
+                let why = desk.screen.layout_waits();
+                assert_eq!(why, Some(outside), "{id}, tabs {tabs}, Redo {redo}");
+            }
+        }
+        remove(&mut desk, "one");
+        remove(&mut desk, "two");
+        assert_eq!(desk.screen.layout_waits(), None, "both pins are away");
+        for _ in 0..2 {
+            desk.step(false).unwrap();
+            assert_eq!(desk.screen.put_layout_back(), Err(outside.to_owned()));
+        }
+        assert_eq!(desk.disk(), held, "the pins stay");
+    }
+}
+
+/// The same tiles in another order are the same layout.
+#[test]
+fn the_order_of_tiles_stops_no_undo() {
+    let mut desk = Desk::new(Some(LAYOUT));
+    front(&mut desk, true);
+    let copy = desk.screen.copy_grid("table").unwrap();
+    desk.screen.arrange(true);
+    let tiles = &desk.screen.screen().unwrap().grid(&copy).unwrap().tiles;
+    let tiles: Vec<_> = tiles.iter().map(|tile| tile.id.clone()).collect();
+    let mut removed = Vec::new();
+    for tile in tiles {
+        let grid = copy.clone();
+        desk.screen.remove_tile(&TileKey { grid, tile }).unwrap();
+        removed.push(desk.words()[0].to_owned());
+    }
+    for words in &removed {
+        assert_eq!(desk.undo(words), None);
+    }
+    assert_eq!(desk.screen.layout_waits(), Some("The layout is as it was."));
+    assert_eq!(desk.step(false).as_deref(), Some("Added “Table copy”."));
 }
 
 #[test]
