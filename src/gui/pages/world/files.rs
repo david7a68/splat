@@ -218,12 +218,12 @@ pub(crate) fn dialog(
         (_, Err(reason)) => kit::body_text(reason.clone()).into_any_element(),
     };
     let unlinked = keeps_name.then(|| {
-        let use_it = match form.unlinked {
-            1 => "1 note uses".to_owned(),
-            count => format!("{count} notes use"),
+        let (use_it, them) = match form.unlinked {
+            1 => ("1 note uses".to_owned(), "it"),
+            count => (format!("{count} notes use"), "them"),
         };
         let old = &form.note.name;
-        let words = format!("{use_it} “{old}” without a link. An alias keeps them connected.");
+        let words = format!("{use_it} “{old}” without a link. An alias keeps {them} connected.");
         kit::body_text(words)
     });
     let blocked = status.err();

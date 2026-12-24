@@ -2681,6 +2681,7 @@ not offer.
 
 - When the file and the note have different names, offer `Rename the note to <file name>` and
   `Rename the file to <name>.md`. A rename never replaces a file, not even one that arrives during the move.
+  When notes use the old name of the note without a link, that name stays as an alias, and the result says so.
 - Two files with one ID are both readable and neither is editable. `Make <file> a separate note` gives one of
   them a new ID. Put the consequence for existing links under each choice.
 - Notes in a place loop name each step:
@@ -2804,12 +2805,13 @@ so does a link that also means another note. Each new link leads to the note aft
 to another file from there, write the path from the root of the campaign. The result names each file that keeps the
 old name and each file or folder that Splat could not read. **Rename and keep alias** also keeps the old name as an
 alias. When notes use the old name without a link, the dialog says how many, and Enter keeps the alias: without it
-these notes no longer show under **Connections**. A refusal shows beside the field and the dialog stays open. Rename and its Undo wait for unsaved words in
-each file that they write, and name that file. The Undo gives a file that holds the words of the rename its exact
-words back, if its links then lead to the note. In each other file it takes back only the links, and in them only
-the words that the rename wrote. A file that changed and had a link with the new name before the rename keeps its
-links. Show each file that keeps the new name on the note that came back. When a property or a Timeline event uses
-the name as plain text, name that file and move nothing.
+these notes no longer show under **Connections**. No alias is necessary when another World note has the old name
+too, or when only the capitals change. A refusal shows beside the field and the dialog stays open. Rename and its Undo
+wait for unsaved words in each file that they write, and name that file. The Undo gives a file that holds the words
+of the rename its exact words back, if its links then lead to the note. In each other file it takes back only the
+links, and in them only the words that the rename wrote. A file that changed and had a link with the new name
+before the rename keeps its links. Show each file that keeps the new name on the note that came back. When a
+property or a Timeline event uses the name as plain text, name that file and move nothing.
 
 **Delete** asks first when a file has a link to the note or its name as a value. Say how many files do, open the
 first three, and offer **Copy file list** for all of them. **Delete and keep the names as text** comes last. Each
