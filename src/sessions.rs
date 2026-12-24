@@ -695,16 +695,21 @@ pub fn without_own_heading<'a>(body: &'a str, note: &Note, campaign: &str) -> &'
     template_header(body, note, campaign).map_or(body, |header| &body[header.content..])
 }
 
+/// Where the editor starts below the title and the date, with one empty line between. The DM can
+/// write on the empty lines after it. A paragraph that goes on after the date stays in the editor.
 fn editor_body_start(body: &str, note: &Note, campaign: &str) -> usize {
     let Some(header) = template_header(body, note, campaign) else {
         return 0;
     };
-    if let Some(date) = header.date
-        && body[date..header.content].lines().count() == 1
-    {
-        return date;
+    let after = |at: usize| body[at..].find('\n').map_or(body.len(), |end| at + end + 1);
+    let last = after(header.date.unwrap_or(header.heading.start));
+    let next = after(last);
+    let blank = body[last..next].ends_with('\n') && body[last..next].trim().is_empty();
+    match header.date {
+        _ if blank => next,
+        Some(date) => date,
+        None => last,
     }
-    header.content
 }
 
 pub fn empty_sections(found: &Headings<'_>) -> Vec<Range<usize>> {
@@ -1946,15 +1951,23 @@ mod tests {
             let note = create_note(dir.path(), &new_note(number, "", body));
             note.unwrap().id
         });
-        let read = || {
+        let read = |book: &crate::timeline::Book| {
             let folder = scanned(dir.path());
-            ids.map(|id| folder.prior_xp(id, &book))
+            ids.map(|id| folder.prior_xp(id, book))
         };
-        assert_eq!(read(), [None, None, Some(true), Some(true)]);
+        assert_eq!(read(&book), [None; 4]);
+        book.edit_event(&fight, |event| {
+            event.record_play(None, 1);
+        });
+        assert_eq!(read(&book), [None, None, Some(true), Some(true)]);
         fs::create_dir(dir.path().join("Archive")).unwrap();
         let broken = dir.path().join("Archive/Session 2.md");
         fs::write(broken, "---\nsession_id: [\n---\n").unwrap();
-        assert_eq!(read(), [None; 4], "an unreadable note stops the search");
+        assert_eq!(
+            read(&book),
+            [None; 4],
+            "an unreadable note stops the search"
+        );
     }
 
     #[test]
@@ -2593,6 +2606,9 @@ mod tests {
         // A paragraph that goes on after the date stays in the editor.
         let joined = "# Session 2: Bridge\n\n2026-11-01\nMara found the key.\n";
         assert_eq!(editor(joined), "2026-11-01\nMara found the key.\n");
+        // The DM can write on the empty lines after the first one.
+        let blanks = "# Session 2: Bridge\n\n\n\nAsh";
+        assert_eq!((reader(blanks), editor(blanks)), ("Ash", "\n\nAsh"));
         // A heading the DM wrote stays, and so does a date line under it.
         let own = "# Our night\n\n2026-11-01\n";
         assert_eq!((reader(own), editor(own)), (own, own));

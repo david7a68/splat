@@ -493,7 +493,7 @@ a change with the [GUI tests](development.md#gui-tests).
 | T20.3 | A count of 10 says 10, then 9 when its turn ends, says `time is up` at 0, and removes nothing. Undo of `Next turn` gives it back, also after a restart |
 | T20.4 | A conflict on a long name and three reminders keep the notice line’s order. No row changes its height for its effects |
 | T20.5 | A use is spent in 1 and a spent recharge rolls in 1, on the row, each as one named Undo step. A counted condition's name opens its rule, and its count opens Conditions |
-| T20.6 | Damage to a `Conc` row adds its save DC at the end of its second line until the next step, with no action, notice or new line, and only in the room the effects leave |
+| T20.6 | Damage to a concentrating row adds its save DC at the end of its second line until the next step, with no action, notice or new line, and only in the room the effects leave |
 | G1 | Every disabled control states why, in text or a working tooltip |
 | G2 | Go through every top-level page and back: each page restores section 3 state |
 | G3 | No dead nav items |

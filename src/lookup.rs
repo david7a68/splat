@@ -137,7 +137,7 @@ pub struct Item {
     /// A plain note's role, and its session's front matter.
     note: Option<(Role, Option<u64>)>,
     /// The lower-case properties of a session note that hold a link.
-    session_links: Option<String>,
+    pub(crate) session_links: Option<String>,
     duplicate_identity: bool,
     lower_body: String,
     mention_end: usize,
@@ -806,7 +806,7 @@ fn link_texts(item: &Item, add: &mut dyn FnMut(&str)) {
     }
 }
 
-fn world_details(entry: &Entry) -> impl Iterator<Item = (&'static str, &str)> {
+pub(crate) fn world_details(entry: &Entry) -> impl Iterator<Item = (&'static str, &str)> {
     let fields = entry.fields.get("splat_world");
     let words = splat::content::formats::WORLD_FIELDS
         .iter()

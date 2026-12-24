@@ -206,7 +206,7 @@ impl Rests {
 }
 
 impl crate::Splat {
-    fn campaign_id(&self) -> Option<Uuid> {
+    pub(crate) fn campaign_id(&self) -> Option<Uuid> {
         Some(self.campaigns.active_campaign()?.id)
     }
 
@@ -337,8 +337,8 @@ impl crate::Splat {
         let party = *who == Who::Party;
         let hold = if !self.party.has_members() {
             Some("No players in this campaign’s party yet.")
-        } else if self.encounters.has_run() {
-            Some(crate::encounters::REST_BLOCKED_BY_RUN)
+        } else if let Some(why) = crate::timeline::rest_blocked_by_run(self.encounters.has_run()) {
+            Some(why)
         } else if self.rests.waiting() {
             Some("Wait for D&D Beyond to answer the last rest.")
         } else if party && self.timeline.unreadable().is_some() {
@@ -509,7 +509,7 @@ impl crate::Splat {
         };
         book.edit_event(&id, |event| event.title = event.kind.word().to_owned());
         let to = self.sessions.added_to_name(Some(played));
-        let act = book.record_added(&id, to.as_deref(), &self.encounters.saved_runs())?;
+        let act = book.record_party_rest(&id, to.as_deref(), &self.encounters.saved_runs())?;
         self.sessions.complete_rest(played, rest.title());
         Some(act)
     }

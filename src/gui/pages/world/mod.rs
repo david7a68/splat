@@ -12,7 +12,7 @@ use std::sync::Arc;
 mod checks;
 mod files;
 mod footer;
-pub(crate) use footer::{note_acts, protect};
+pub(crate) use footer::{guard, note_acts, protect};
 mod list;
 mod mention;
 pub(crate) use mention::link_mention;

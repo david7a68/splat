@@ -665,7 +665,17 @@ impl Snapshot {
             sessions: &sessions,
             by_id: by_id.collect(),
         };
-        let open = runs.open();
+        // The open fight replaces its file. Its state is already on the button.
+        let mut live = runs.open().cloned();
+        if let Some(run) = &mut live {
+            if run.standing == Standing::Unfinished {
+                run.label.clear();
+            }
+            if let Some(file) = run.id.and_then(|id| runs.duplicate_prefix(id, &run.path)) {
+                run.label.insert_str(0, &file);
+            }
+        }
+        let open = live.as_ref();
         let is_open = |run: &SavedRunInfo| open.is_some_and(|open| open.covers(run));
         let on_disk = runs
             .rows()
@@ -783,7 +793,7 @@ impl Snapshot {
             .clone()
             .map(|path| another_fight(page, run.source, path));
         let target = run.target();
-        let blocked = page.resume_blocked(&target);
+        let blocked = page.resume_blocked(&target, true);
         let delete = (!open).then(|| {
             item(
                 DELETE_FIGHT,
@@ -1018,11 +1028,7 @@ fn run_detail(
     told: &Told<'_>,
     now: u64,
 ) -> (String, Option<u64>) {
-    let label = if open {
-        ""
-    } else {
-        run.label.trim_end_matches('.')
-    };
+    let label = run.label.trim_end_matches('.');
     let mut parts: Vec<_> = label
         .split(" · ")
         .filter(|part| !part.is_empty())
