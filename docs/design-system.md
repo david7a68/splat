@@ -3709,7 +3709,8 @@ the next steps, and none of them runs by itself:
 
 Every session shows that result until the DM took its steps, closes it or plays again. The result of
 **Add 2 events and 1 new note** takes its place, with the steps that are left. Its Undo gives the first result its
-steps back, and Redo takes them again. When the open note waits for a choice, that note stays.
+steps back, and Redo takes them again. When play begins, both make way, so the next **End play** leaves one message.
+When the open note waits for a choice, that note stays.
 
 **Play session** asks first in two cases: the session was **Played** and its date is past (**New session** or
 **Play again**; a session without a readable date asks nothing), or the play of another session waits
@@ -3720,7 +3721,8 @@ on the Session page, the DM screen and in the Notes panel. It comes before a for
 the form stays a draft, and a line at the foot of the page leads back to it. When no play waits, the three
 show the session whose form was left open, else the session of today or the newest. After **End play** of
 today's session, the newest one comes first when it was not played yet. The notes stay with the evening: Ctrl+J
-writes in the open session after its play ended, else in the session of today, as new events do. **Resume session** and
+writes in the open session after its play ended, also after midnight, else in the session of today. When a session of
+today was not played yet, Ctrl+J leaves the evening of an earlier day for it. **Resume session** and
 **End play** stand in the header, in the play bar and in the Notes panel, which
 shows no other session while the offer waits. No new work goes to the session in play until the DM accepts.
 When the note is missing, unreadable, or in two files, the offer stands in its place and says why it must

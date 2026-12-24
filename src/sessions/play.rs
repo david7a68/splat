@@ -105,6 +105,7 @@ impl Sessions {
         let last = match choice {
             Some(resume) => {
                 self.acts.changed(PLAY);
+                self.acts.settle_all();
                 self.deleted_play = None;
                 if self.explicit_play() != next {
                     self.before_play = None;
@@ -216,11 +217,15 @@ impl Sessions {
         })
     }
 
-    /// The session that takes the words of Ctrl+J, as it takes the new events. The open session
-    /// whose play ended keeps them, also after midnight.
+    /// The session that takes the words of Ctrl+J. The open session whose play ended keeps them, also
+    /// after midnight, but not from a session of today that waits for its play.
     pub(super) fn takes_notes(&self) -> Option<Uuid> {
-        let ended = || self.selected.filter(|id| self.play_ended(*id));
-        let last = self.left_open().or_else(ended);
+        let today = self.days.get(&crate::hermetic::today());
+        let next = today.is_some_and(|id| !self.was_played(*id));
+        let past = |id| self.place_of(id).and_then(|at| self.past_date(at)) == Some(true);
+        let ended = self.selected.filter(|id| self.play_ended(*id));
+        let ended = ended.filter(|id| !(next && past(*id)));
+        let last = self.left_open().or(ended);
         last.or_else(|| self.latest_destination())
     }
 

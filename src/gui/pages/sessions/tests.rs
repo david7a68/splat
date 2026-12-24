@@ -542,6 +542,9 @@ fn combat_starts_play_but_setup_and_reading_history_do_not() {
     );
     let people = "- [[Hobb|the scout]]\n- [[Venn Grey]]";
     assert_eq!(section(&mut shell, "People and places"), people);
+    // Play again settles that result too, so the next End play leaves one message.
+    shell.click_through(&["Play session", "End play"]);
+    shell.expect_no_target("Undo add 1 new note", "it went when play began");
     set_note(&mut shell, &words);
     shell.click("Write what happened");
     shell.type_text("Rain all night.");
