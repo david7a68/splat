@@ -236,7 +236,9 @@ pub fn rule_kind(listed: &str, spell: Option<(String, String)>, builtin: bool) -
     format!("{} · {BUILTIN_NAME}", kind.unwrap_or(&line))
 }
 
-#[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
+#[derive(
+    Clone, Copy, Debug, Default, Hash, PartialEq, Eq, serde::Serialize, serde::Deserialize,
+)]
 pub enum Scope {
     #[default]
     Uses,
@@ -381,6 +383,13 @@ impl Note {
             .as_ref()
             .map_or(Section::Unreadable, Section::for_entry)
     }
+
+    /// World and Encounters show this note, so the Library lists it only for a search.
+    pub fn has_own_page(&self) -> bool {
+        let kinds = ["world", "encounter", "encounter_group"];
+        let own = |entry: &Entry| kinds.contains(&&*entry.kind);
+        matches!(self.owner, Owner::Campaign(_)) && self.entry.as_ref().is_some_and(own)
+    }
 }
 
 /// How a note is found: by what it is, and by what it leads to.
@@ -415,6 +424,14 @@ fn own_names(entry: &Entry) -> impl Iterator<Item = String> {
     std::iter::once(entry.id.to_string()).chain(entry.key.clone())
 }
 
+/// The links of a note. YAML gives the names in its properties.
+fn links_as_read(text: &str) -> impl Iterator<Item = String> {
+    let (_, front, body) = crate::link_rename::parts(text);
+    let front = crate::link_rename::names_as_read(front);
+    let links = [&*front, body].map(crate::world::links_in);
+    links.into_iter().flatten()
+}
+
 fn keys_of(note: &Note) -> HashSet<(What, String)> {
     use content::uses::UseTarget;
     let stem = Path::new(&note.path)
@@ -426,7 +443,7 @@ fn keys_of(note: &Note) -> HashSet<(What, String)> {
         .collect();
     keys.insert((What::Path, note.path.clone()));
     if note.owner.editable() {
-        for link in crate::world::links_in(&note.text) {
+        for link in links_as_read(&note.text) {
             keys.extend(
                 content::links::LinkText::of(&link)
                     .lower()
@@ -814,6 +831,10 @@ impl Loaded {
         let note = &self.notes[at];
         let same = self.same_name(note.name());
         let source = match &note.owner {
+            _ if note.has_own_page() => Some(match note.section() {
+                Section::World => "In World",
+                _ => "In Encounters",
+            }),
             Owner::Builtin => same.editable.then_some(BUILTIN_SHORT),
             Owner::Package(module) if scope == Some(Scope::Package(module.id)) => None,
             Owner::Campaign(_) if scope == Some(Scope::Campaign) => None,
@@ -920,8 +941,7 @@ impl Loaded {
         };
         let mut links = find(What::Link, &words);
         links.retain(|&user| {
-            let targets = crate::world::links_in(&self.notes[user].text);
-            targets.iter().any(|target| words.contains(target))
+            links_as_read(&self.notes[user].text).any(|target| words.contains(&target))
         });
         links.extend(find(What::Points, &own));
         links.extend(find(What::Points, &words));

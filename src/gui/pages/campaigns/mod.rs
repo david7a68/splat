@@ -13,7 +13,7 @@ pub(crate) use run_settings::render as render_run_settings;
 
 pub(crate) fn save_key(root: &mut SplatRoot) {
     let form = match root.app.campaign_tab() {
-        CampaignTab::Packages => return packages::save_key(root),
+        CampaignTab::Packages => return,
         CampaignTab::RunSettings => Some(SettingsForm::RunSettings),
         CampaignTab::Link => campaign_list::campaign_save(root),
     };

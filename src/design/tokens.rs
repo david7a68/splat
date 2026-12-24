@@ -220,8 +220,8 @@ impl Density {
 
 const _: () = assert!(Density::Read.control() >= MIN_TARGET && Density::Read.row() >= MIN_TARGET);
 
-/// The live run’s type sizes. They grow with the room of a row: the DM reads this page from a
-/// distance.
+/// The type sizes of the live run and of the DM screen's Party tile. They grow with the room of a
+/// row: the DM reads both from a distance.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct RunScale {
     pub row: f32,
@@ -235,6 +235,22 @@ pub struct RunScale {
     pub max_width: f32,
 }
 
+/// The party bar, and a Party tile with little room.
+pub const PARTY_SMALL: RunScale = RunScale {
+    row: 32.0,
+    name: 12.0,
+    hp: 14.0,
+    hp_max: 12.0,
+    stat: 12.0,
+    condition: 12.0,
+    mark: 12.0,
+    max_width: 480.0,
+};
+/// The rows close up before a player leaves the tile.
+pub const PARTY_TIGHT: RunScale = RunScale {
+    row: 26.0,
+    ..PARTY_SMALL
+};
 pub const RUN_COMPACT: RunScale = RunScale {
     row: 38.0,
     name: 16.0,

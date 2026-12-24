@@ -58,7 +58,6 @@ impl Keyring {
 
 #[cfg(any(test, feature = "test-support"))]
 impl Keyring {
-    #[cfg(test)]
     pub(crate) fn lock(&mut self, service: Option<&KeyService>) {
         self.locked = service.map(account);
     }

@@ -160,9 +160,6 @@ pub(super) fn plan(
             }
             parts.push(Part::Facts(facts));
         }
-        let (facts, completion) = reader::preparation_parts(entry);
-        parts.push(Part::Facts(facts));
-        parts.extend(completion.map(|mode| Part::Facts(vec![("Completion".into(), mode)])));
     }
     let mut description = entry.and_then(Entry::spell).map(|spell| {
         let words = reader::SpellDisplay::new(&spell, builtin).description;
@@ -235,6 +232,7 @@ pub(super) fn draw(
                 out.push(kit::v_flex().pb(S).children(rows));
             }
             Part::Heading(title) => {
+                out.break_here(true);
                 super::combat::section(out, title);
                 out.section_heading(title.clone(), at_top && out.items.len() == start);
             }

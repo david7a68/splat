@@ -24,6 +24,8 @@ pub struct Look {
     pub link: bool,
     pub destination: bool,
     pub struck: bool,
+    /// Between two `==`, with the signs.
+    pub highlight: bool,
     /// A `<!-- splat:… -->` mark that Splat wrote.
     pub folded: bool,
 }
@@ -103,6 +105,18 @@ pub fn source_looks(text: &str) -> Runs {
             _ => {}
         }
     }
+    let word = |at: usize| {
+        let Look { role, markup, .. } = bytes[at];
+        !markup && !matches!(role, Role::InlineCode | Role::CodeBlock)
+    };
+    for part in highlights(text, word) {
+        let looks = &mut bytes[part.clone()];
+        let (last, count) = (part.len() - 2, looks.len());
+        for (at, look) in looks.iter_mut().enumerate().take(count) {
+            look.highlight = true;
+            look.markup |= at < 2 || at >= last;
+        }
+    }
     for prompt in between(text, "{{", "}}") {
         bytes[prompt].iter_mut().for_each(|look| look.markup = true);
     }
@@ -120,6 +134,28 @@ pub fn source_looks(text: &str) -> Runs {
         runs.push((0..0, Look::default()));
     }
     Arc::new(runs)
+}
+
+/// The words between two `==` in one paragraph, with the signs. `word`: a sign can stand at this byte.
+pub fn highlights(text: &str, word: impl Fn(usize) -> bool) -> Vec<Range<usize>> {
+    let (mut found, mut open) = (Vec::new(), None);
+    for (at, _) in text.match_indices("==").filter(|(at, _)| word(*at)) {
+        let before = text[..at].chars().next_back().unwrap_or(' ');
+        let after = text[at + 2..].chars().next().unwrap_or(' ');
+        if before == '=' || after == '=' {
+            continue;
+        }
+        let own = open.filter(|start: &usize| !text[*start..at].contains("\n\n"));
+        match own {
+            Some(start) if !before.is_whitespace() && !after.is_alphanumeric() => {
+                found.push(start..at + 2);
+                open = None;
+            }
+            _ if !after.is_whitespace() && !before.is_alphanumeric() => open = Some(at),
+            _ => {}
+        }
+    }
+    found
 }
 
 /// Each part from `open` to the first `close` after it.
@@ -250,6 +286,28 @@ mod tests {
         }
         // The caret on the line after a heading has its usual height.
         assert_eq!(source_looks("## Head\n").last().unwrap().1, Look::default());
+    }
+
+    #[test]
+    fn two_signs_highlight_the_words_between_them() {
+        for (text, marked) in [
+            (
+                "Take ==the *left* door== now.",
+                &["==the *left* door=="][..],
+            ),
+            ("==a== and ==b==", &["==a==", "==b=="]),
+            ("if x==5 and y==6", &[]),
+            ("a == b == c", &[]),
+            ("`==a==` and ==b", &[]),
+            ("==a\n\nb==", &[]),
+            ("Title\n===\n\n==a==", &["==a=="]),
+        ] {
+            let runs = source_looks(text);
+            let parts = runs.chunk_by(|(_, a), (_, b)| a.highlight == b.highlight);
+            let parts = parts.filter(|part| part[0].1.highlight);
+            let parts = parts.map(|part| &text[part[0].0.start..part[part.len() - 1].0.end]);
+            assert_eq!(parts.collect::<Vec<_>>(), marked, "{text:?}");
+        }
     }
 
     #[test]

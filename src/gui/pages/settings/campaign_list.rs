@@ -178,17 +178,11 @@ fn row(
         .gap(S)
         .child(linked);
     let more = kit::IconButton::more(id("campaign-more", campaign_id), label);
-    let menu_id = id("campaign-menu", campaign_id);
+    let popup = id("campaign-menu", campaign_id);
     let named = campaign.clone();
     let rename = MenuItem::new("Rename…").blocked(rename_lock(root, campaign));
     let rename = rename.on_click(kit::clicked(cx, move |r| start_rename(r, &named)));
-    let mut menu = MenuButton::icon(menu_id.clone(), more)
-        .item(rename)
-        .item(kit::OpenFile::Folder(campaign.path.clone()).menu_item());
-    let path = campaign.path.display().to_string();
-    menu = menu.item(MenuItem::new("Copy path").on_click(move |_, _, cx| {
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(path.clone()));
-    }));
+    let mut menu = MenuButton::icon(popup.clone(), more).item(rename);
     let notice = super::archives::notice(root, campaign_id);
     let age = notice.as_ref().map(|(_, age)| *age);
     let clean = kit::clicked(cx, move |r| super::archives::open(r, campaign_id, age));
@@ -202,20 +196,22 @@ fn row(
         let item = MenuItem::new("Clean up archives…").blocked(lock);
         menu = menu.item(item.on_click(clean));
     }
+    menu = menu.item(kit::OpenFile::Folder(campaign.path.clone()).menu_item());
+    let path = campaign.path.display().to_string();
+    menu = menu.item(MenuItem::new("Copy path").on_click(move |_, _, cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(path.clone()));
+    }));
     let remove = MenuItem::new("Remove from Splat").removal().blocked(lock);
     let menu = menu.item(remove.on_click(kit::clicked(cx, move |r| {
-        if list_lock(r).is_none() && r.can_leave_campaign() {
+        if r.leave_for_list().is_ok() {
             r.app.campaigns.remove_from_splat(campaign_id);
         }
     })));
     let actions = kit::h_flex().gap(XS).flex_none().children(open).child(menu);
-    kit::v_flex()
-        .on_mouse_down(gpui::MouseButton::Right, move |_, window, cx| {
-            kit::menu::open_popup(menu_id.clone(), window, cx);
-        })
+    let row = kit::v_flex()
         .child(kit::h_flex().gap(L).pt(XS).child(block).child(actions))
-        .child(status)
-        .into_any_element()
+        .child(status);
+    kit::menu::row_shortcuts(row, popup).into_any_element()
 }
 
 fn add_section(
@@ -374,9 +370,10 @@ pub(crate) fn folder_button(root: &SplatRoot, owner: Uuid, cx: &Context<SplatRoo
 pub(crate) fn find_folder(root: &mut SplatRoot, owner: Uuid) {
     if list_lock(root).is_none()
         && let Some(folder) = crate::hermetic::pick_folder(None)
-        && root.can_leave_campaign()
     {
-        let why = root.app.campaigns.follow_folder(owner, &folder).err();
+        let left = root.leave_for_list().map_err(str::to_owned);
+        let follow = |()| root.app.campaigns.follow_folder(owner, &folder);
+        let why = left.and_then(follow).err();
         root.pages.settings.refused_folder = why.map(|why| (owner, why));
     }
 }
@@ -539,8 +536,7 @@ pub(crate) fn open_folder(root: &mut SplatRoot) {
 
 pub(crate) fn commit(root: &mut SplatRoot) {
     if root.app.campaigns.form_reason_words().is_none()
-        && list_lock(root).is_none()
-        && root.can_leave_campaign()
+        && root.leave_for_list().is_ok()
         && let Some(before) = root.app.campaigns.commit_form()
     {
         let app = &mut root.app;
@@ -560,7 +556,7 @@ pub(crate) fn form_error_inline(
         let add = Button::secondary("campaign-register-new", "Add as a new campaign")
             .blocked(list_lock(root).or(unnamed.then_some("Type a name first.")));
         message = message.action(add.on_click(kit::clicked(cx, |root| {
-            if list_lock(root).is_none() && root.can_leave_campaign() {
+            if root.leave_for_list().is_ok() {
                 root.app.campaigns.register_copy();
             }
         })));
@@ -569,10 +565,7 @@ pub(crate) fn form_error_inline(
 }
 
 pub(crate) fn open_campaign(root: &mut SplatRoot, id: Uuid) -> bool {
-    if root.app.campaigns.active_id() != Some(id)
-        && list_lock(root).is_none()
-        && root.can_leave_campaign()
-    {
+    if root.app.campaigns.active_id() != Some(id) && root.leave_for_list().is_ok() {
         root.app.campaigns.choose(Some(id));
     }
     root.app.campaigns.active_id() == Some(id)

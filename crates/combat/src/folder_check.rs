@@ -1,10 +1,8 @@
 //! `splat check`: every file of a campaign folder that Splat cannot read, or reads in part.
-use crate::{
-    content::{self, Entry},
-    encounter_run::{check_saved_text, read_saved_bytes},
-    timeline,
-};
+use crate::encounter_run::{check_saved_text, read_saved_bytes};
 use serde_json::Value;
+use splat_campaign::timeline;
+use splat_content::content::{self, Entry};
 use splat_content::file_fault::{cause, on_read};
 use std::{
     fs,

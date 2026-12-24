@@ -1,9 +1,8 @@
-use super::{Lock, Work, key};
+use super::{Lock, Save, Work, key};
 use crate::{CampaignTab, CombatFolder, PageTab, SettingsTab, Splat};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SettingsForm {
-    Packages,
     RunSettings,
     SessionFolder,
     CombatFolder(CombatFolder),
@@ -11,8 +10,7 @@ pub(crate) enum SettingsForm {
 }
 
 impl SettingsForm {
-    const ALL: [Self; 7] = [
-        Self::Packages,
+    const ALL: [Self; 6] = [
         Self::RunSettings,
         Self::SessionFolder,
         Self::CombatFolder(CombatFolder::Runs),
@@ -25,11 +23,9 @@ impl SettingsForm {
     /// `{id}-cancel`.
     fn facts(self) -> (&'static str, &'static str, PageTab) {
         let link = PageTab::Campaign(CampaignTab::Link);
-        let packages = PageTab::Campaign(CampaignTab::Packages);
         let rules = PageTab::Campaign(CampaignTab::RunSettings);
         let recording = PageTab::Settings(SettingsTab::Recording);
         match self {
-            Self::Packages => ("content", "Package selections", packages),
             Self::RunSettings => ("run-settings", "Run settings", rules),
             Self::SessionFolder => ("session-folder", "Session folder", link),
             Self::CombatFolder(CombatFolder::Runs) => ("run-folder", "Run folder", link),
@@ -47,7 +43,6 @@ impl SettingsForm {
 
     pub(crate) fn unsaved(self, app: &Splat) -> bool {
         match self {
-            Self::Packages => app.campaign_content.dirty(),
             Self::RunSettings => app.encounters.settings_unsaved(),
             Self::SessionFolder => app.sessions.folder_unsaved(),
             Self::CombatFolder(kind) => app.encounters.folder_unsaved(kind),
@@ -55,6 +50,9 @@ impl SettingsForm {
         }
     }
 }
+
+/// The row of all keys that are not saved.
+pub(crate) const API_KEY: &str = "api-key";
 
 pub(super) fn work(app: &Splat, rows: &mut Vec<Work>) {
     if let Some(line) = app.processing.key_close_warning() {
@@ -66,7 +64,8 @@ pub(super) fn work(app: &Splat, rows: &mut Vec<Work>) {
         // No local draft holds a credential.
         rows.push(Work {
             line,
-            ..Work::new("api-key", "API key", "Settings", open)
+            save: Some(Save::Recording),
+            ..Work::new(API_KEY, "API key", "Settings", open)
         });
     }
     let forms = SettingsForm::ALL
@@ -76,7 +75,6 @@ pub(super) fn work(app: &Splat, rows: &mut Vec<Work>) {
         let (id, name, tab) = form.facts();
         // A folder keeps no local draft: it is short.
         let (draft, lock) = match form {
-            SettingsForm::Packages => (key::PACKAGE_CHOICES, Lock::Always),
             SettingsForm::RunSettings => (key::RUN_SETTINGS, Lock::Switch),
             SettingsForm::Recording => (key::RECORDING, Lock::Never),
             SettingsForm::SessionFolder | SettingsForm::CombatFolder(_) => ("", Lock::Switch),
@@ -88,10 +86,11 @@ pub(super) fn work(app: &Splat, rows: &mut Vec<Work>) {
         let open = move |root: &mut crate::gui::SplatRoot| {
             root.app.open_tab(tab);
         };
-        let work = Work::new(id, format!("{name} draft"), tab.page().name(), open);
+        let work = Work::new(id, name, tab.page().name(), open);
         Work {
             line,
             draft,
+            save: (form == SettingsForm::Recording).then_some(Save::Recording),
             lock,
             ..work
         }

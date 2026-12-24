@@ -28,7 +28,7 @@ pub use passage::Passage;
 pub mod properties;
 #[path = "world/reader.rs"]
 pub mod reader;
-pub use crate::link_rename::rename_links_with;
+pub use crate::link_rename::{relink, rename_links_with};
 pub use reader::*;
 #[path = "world/related.rs"]
 pub mod related;
@@ -326,7 +326,7 @@ pub(crate) fn plain_note(
             .map(crate::lookup::text_hash),
         session_links: front
             .filter(|front| role == Role::Session && front.contains("[["))
-            .map(str::to_lowercase),
+            .map(|front| crate::link_rename::names_as_read(front).to_lowercase()),
         properties,
     })
 }
@@ -748,6 +748,11 @@ fn fact_word(words: &str) -> Option<String> {
     (!normal.is_none()).then(|| type_label(&normal))
 }
 
+/// The status as Splat shows it: `alive` in the file is `Alive` on every page.
+pub fn status_words(entry: &Entry) -> String {
+    crate::design::reader::human_label(status(entry).trim())
+}
+
 pub fn status(entry: &Entry) -> &str {
     world_field(entry, "status")
         .and_then(Value::as_str)
@@ -819,6 +824,11 @@ impl StartFight {
             stat_block: self.creature?,
             npc: self.npc,
         })
+    }
+
+    /// Why no fight can take the creature: several files have its id.
+    pub fn refused(&self, index: &ContentIndex) -> Option<String> {
+        index.one_file(self.creature?).err()
     }
 }
 
@@ -1037,20 +1047,24 @@ fn campaign_template<'a>(index: &'a ContentIndex, kind: &WorldType) -> Option<&'
     if kind.is_none() {
         return None;
     }
-    index
-        .world_lists
-        .templates
-        .get(&type_label(kind).to_ascii_lowercase())
-        .map(String::as_str)
+    let templates = &index.world_lists.templates;
+    templates.get(&template_name(kind)).map(String::as_str)
 }
 
+/// The name of the template for this type, in lower case.
+pub(crate) fn template_name(kind: &WorldType) -> String {
+    type_label(kind).to_ascii_lowercase()
+}
+
+/// The new notes of a type that this campaign has of its own start from the template `name`.
+pub fn is_own_template(index: &ContentIndex, name: &str) -> bool {
+    let names = &index.world_lists.own_templates;
+    names.contains(&name.to_ascii_lowercase())
+}
+
+/// The campaign's own template for the type.
 pub fn template_hint(index: &ContentIndex, kind: &WorldType) -> Option<String> {
-    if let Some(name) = campaign_template(index, kind) {
-        Some(format!("Template · {name}"))
-    } else {
-        kind.definition()
-            .map(|_| format!("Built-in {} headings", type_label(kind)))
-    }
+    campaign_template(index, kind).map(|name| format!("Template · {name}"))
 }
 
 fn entry_fields(
@@ -1183,7 +1197,7 @@ pub struct NoteFaults {
 
 impl NoteFaults {
     pub fn of(index: &ContentIndex) -> Self {
-        let groups = index.world_groups_filtered("", &Default::default());
+        let groups = index.world_groups(index.world_pages().iter().copied());
         let notes = groups.values().flatten().enumerate();
         let rows: HashMap<_, _> = notes.map(|(row, &(at, _))| (at, row)).collect();
         let faults = rows.iter();
@@ -1387,6 +1401,14 @@ pub fn new_body(name: &str) -> String {
     format!("# {name}\n")
 }
 
+/// A note with headings only, or with nothing.
+pub fn has_no_words(body: &str) -> bool {
+    body.lines().all(|line| {
+        let words = line.trim_start_matches('#');
+        line.trim().is_empty() || words.len() < line.len() && !words.starts_with(|c| c != ' ')
+    })
+}
+
 fn plain_body(name: &str, details: &str) -> String {
     let mut text = new_body(name);
     if !details.is_empty() {
@@ -1488,7 +1510,7 @@ pub fn unmake(
     )
 }
 
-const EMPTY_ENTRY_NAME: &str = "Type a name first.";
+pub const EMPTY_ENTRY_NAME: &str = "Type a name first.";
 const TAKEN_ENTRY_NAME: &str = " already exists. Change the name, then try again.";
 const INVALID_ENTRY_PATH: &str =
     "Use a visible file name in the campaign. Check each folder and the name before .md.";
@@ -1569,7 +1591,7 @@ impl SuggestedPlace {
         Self::at(index, index.position(id)?, true)
     }
 
-    pub(crate) fn eligible(index: &ContentIndex, at: usize) -> bool {
+    pub fn eligible(index: &ContentIndex, at: usize) -> bool {
         let entry = &index.items[at].entry;
         world_type(entry) == WorldType::LOCATION && Self::at(index, at, true).is_some()
     }

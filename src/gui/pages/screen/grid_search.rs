@@ -37,9 +37,9 @@ fn choose(root: &mut SplatRoot, id: uuid::Uuid, window: &mut Window, cx: &mut Co
     {
         close(root, window, cx);
         match dest {
-            Destination::NewTile(grid) => {
+            Destination::NewTile(grid, at) => {
                 let entry = Kind::Entry(Pin::of(&index, found));
-                super::arrange::add(root, &grid, Some(entry), window, cx);
+                super::arrange::add(root, &grid, Some(entry), at, window, cx);
             }
             Destination::Tile(key, _) => entries::pin(root, &key, &index, found, window, cx),
         }
@@ -53,13 +53,14 @@ pub(super) fn dialog(
 ) -> Option<AnyElement> {
     let grid = match &root.pages.screen.grid_search.as_ref()?.dest {
         Destination::Tile(key, _) => root.app.screen.tile(key).map(|_| key.grid.clone()),
-        Destination::NewTile(grid) => Some(grid.clone()),
+        Destination::NewTile(grid, _) => Some(grid.clone()),
     };
     if !grid.is_some_and(|grid| acts_on(root, &grid, true)) {
         root.pages.screen.grid_search = None;
         return None;
     }
-    let (field, step) = entries::field(root, "arrange-entry-search", None, choose, cx)?;
+    const SEARCH: &str = "arrange-entry-search";
+    let (field, step) = entries::field(root, SEARCH, None, choose, cx)?;
     let field = div().capture_key_down(step).child(field);
     let search = &mut root.pages.screen.grid_search.as_mut()?.search;
     let mut dialog = kit::Dialog::new("arrange-entry", "Pin a note or entry").child(field);
@@ -82,7 +83,7 @@ pub(super) fn dialog(
             dialog = dialog.child(kit::help(MORE_MATCH));
         }
         if chosen.is_none() && !search.words.is_empty() {
-            dialog = dialog.child(kit::secondary_text(crate::design::no_matches("entries")));
+            dialog = dialog.child(kit::NoMatches::new(SEARCH, "entries", &search.words));
         }
     }
     let cancel = kit::Button::secondary("arrange-entry-cancel", "Cancel")

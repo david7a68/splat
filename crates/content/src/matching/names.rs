@@ -38,7 +38,12 @@ impl NameList {
     }
 
     pub fn holding(&self, words: &str) -> Shown {
-        let kept = self.words.containing([words], usize::MAX);
+        self.holding_each([words])
+    }
+
+    /// The places whose words hold each of these parts, in any order.
+    pub fn holding_each<'a>(&self, parts: impl IntoIterator<Item = &'a str>) -> Shown {
+        let kept = self.words.containing(parts, usize::MAX);
         Shown {
             every: self.len(),
             kept: kept.map(Into::into),
@@ -197,8 +202,31 @@ impl<K: std::hash::Hash + Eq + Clone> KeyedNames<K> {
         any
     }
 
+    /// Whether the words of `key` hold this part, in lower case.
+    pub fn holds<Q>(&self, key: &Q, part: &str) -> bool
+    where
+        K: std::borrow::Borrow<Q>,
+        Q: std::hash::Hash + Eq + ?Sized,
+    {
+        let at = self.entries.get(key);
+        tested(1);
+        at.is_some_and(|&at| self.index.words.text(at).contains(part))
+    }
+
+    /// How many names can hold this part, without a look at them.
+    pub fn at_most(&self, part: &str) -> u64 {
+        self.index.words.at_most(part)
+    }
+
     pub fn holding(&self, words: &str) -> impl Iterator<Item = &K> {
-        let found = self.index.holding(words);
+        self.holding_each([words])
+    }
+
+    pub fn holding_each<'a>(
+        &self,
+        parts: impl IntoIterator<Item = &'a str>,
+    ) -> impl Iterator<Item = &K> {
+        let found = self.index.holding_each(parts);
         (0..found.len())
             .filter_map(move |row| found.at(row))
             .map(|at| &self.keys[at])

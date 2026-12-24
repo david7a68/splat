@@ -13,6 +13,23 @@ use splat_content::content::creature_filter::{Choices, FactIndex, Filter, choice
 use splat_content::dice::Random;
 use std::collections::HashMap;
 
+/// A table on its way to results that the DM can take.
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct Roll {
+    pub table: String,
+    pub times: u32,
+    /// The rejected words of the count.
+    pub wrong: Option<String>,
+    pub results: Vec<(i64, String)>,
+    /// The saved roll that the results replace, and its place.
+    pub replace: Option<(usize, String)>,
+}
+
+/// The number in a draft, or the exact words that the stepper rejected.
+pub fn quantity(typed: &str) -> Option<Result<i64, String>> {
+    serde_json::from_str(typed).ok()
+}
+
 pub const MOST_TABLES: usize = 4;
 
 pub const NO_SEPARATOR: &str =
@@ -31,16 +48,23 @@ pub struct Catalogue {
 }
 
 pub fn catalogue(ctx: &StateContext) -> Option<Arc<Catalogue>> {
-    const INDEX: Slot<Arc<Catalogue>> = Slot::new("loot_catalogue");
+    const INDEX: Slot<(u64, Arc<Catalogue>)> = Slot::new("loot_catalogue");
     let content = ctx.get(crate::requests::LINK_INDEX)?;
     let generation = content.generation();
-    if let Some(index) = ctx.get(INDEX)
-        && index.generation == generation
+    let cached = ctx.get(INDEX);
+    if let Some((seen, index)) = &cached
+        && *seen == generation
     {
-        return Some(index);
+        return Some(index.clone());
     }
-    let index = Arc::new(Catalogue::new(content.loot_sources(), generation));
-    ctx.set(INDEX, index.clone());
+    // Saving an encounter refreshes the campaign. Keep the search and the marked
+    // item when the files that supply loot still give the same choices.
+    let sources = content.loot_sources();
+    let index = cached
+        .map(|(_, index)| index)
+        .filter(|index| index.sources == sources)
+        .unwrap_or_else(|| Arc::new(Catalogue::new(sources, generation)));
+    ctx.set(INDEX, (generation, index.clone()));
     Some(index)
 }
 
