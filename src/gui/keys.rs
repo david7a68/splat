@@ -3,7 +3,7 @@
 use super::{Dismiss, Save, ToggleLookup, live_rolls};
 use crate::gui::kit::key_table::{self, Bound, Section, bindings};
 use crate::gui::kit::{self, Chord, KeyRow, RowAction};
-use crate::gui::theme::{Density, L, M, S, Type, XS, colors};
+use crate::gui::theme::{Density, L, M, Type, XS, colors};
 use crate::gui::{SplatRoot, Surface, pages, places};
 use crate::text_size::TextSize;
 use crate::{CloseState, Page};
@@ -385,7 +385,8 @@ pub(crate) fn layer(
     let panel = panel(root, new, window.viewport_size().width - left, cx);
     let id = PANEL.into();
     let layer = kit::menu::layer_for(&id, panel, window, cx);
-    let origin = div().absolute().left(left).top(S).w(px(0.0));
+    // The layer adds its own gap, and then covers the buttons of the page's header.
+    let origin = div().absolute().left(left).top(XS).w(px(0.0));
     Some(origin.child(layer).into_any_element())
 }
 

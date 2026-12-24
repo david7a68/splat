@@ -348,7 +348,7 @@ fn input_section(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElemen
     });
     let mut column = kit::v_flex().child(
         kit::wrapping_row()
-            .items_center()
+            .items_baseline()
             .pt(L)
             .gap(S)
             .child(kit::group_heading("Recording", 0, true))

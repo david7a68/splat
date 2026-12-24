@@ -262,7 +262,6 @@ fn this_computer(root: &SplatRoot, window: &Window, cx: &Context<SplatRoot>) -> 
         .child(root.text_size_control(window, cx))
         .child(root.touchpad_control(cx))
         .child(kit::group_heading("Files", 0, false))
-        .child(kit::gap(S))
         .child(kit::button::line([reload]))
         .child(kit::named_target(status, gpui::Role::Status, words))
 }
