@@ -3395,6 +3395,15 @@ fn world_note_renamed_takes_the_file_name() {
     assert!(text.contains("splat_name: Rook Vale"), "{text}");
     // Tower uses the old name without a link.
     shell.expect_words("Name changed to Rook Vale. “Rook Ambry” stays as an alias.");
+    let file = root_path.join("NPCs/Rook Vale.md");
+    std::fs::write(
+        &file,
+        text.replace("splat_name: Rook Vale", "splat_name: Rooke"),
+    )
+    .unwrap();
+    shell.click("Undo change to Name");
+    shell.expect_contains("The property “Name” changed.");
+    std::fs::write(&file, &text).unwrap();
     shell.reload_index(None);
     let tower = note_id(&mut shell, "Tower");
     let leads = shell.read_app(|app| {

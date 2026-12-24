@@ -134,7 +134,9 @@ fn world_fault(key: &'static str, line: usize, text: &str) -> Flag {
 
 /// The name of a property on the page of a note of this type, from its key in the file.
 pub fn property_label(key: &str, kind: &str) -> String {
-    let mut fields = WORLD_FIELDS.iter().chain(&[("tags", "tags")]);
+    let mut fields = WORLD_FIELDS
+        .iter()
+        .chain(&[("name", "splat_name"), ("tags", "tags")]);
     let Some((field, _)) = fields.find(|(_, file)| *file == key) else {
         return key.to_owned();
     };

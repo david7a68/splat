@@ -216,7 +216,8 @@ fn destination(
     let target = match crate::gui::kit::markdown_source::written_target(source, at)? {
         LinkTarget::Note(target) => target,
         LinkTarget::Relative(path) => {
-            let path = splat::content::links::RelativePath::of(&path)?;
+            use splat::content::links::RelativePath;
+            let path = RelativePath::of(&path).or_else(|| RelativePath::canvas(&path))?;
             format!("{}{}", path.path, path.section)
         }
         _ => return None,

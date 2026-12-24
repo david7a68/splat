@@ -690,14 +690,16 @@ pub fn reader_field<'a>(entry: &'a Entry, key: &str) -> Option<&'a Value> {
 }
 
 /// Whether the field is text that names no note, as `Delete and keep the names as text` leaves it. A
-/// link, an id or a key is no text, and neither is the name, the path or an alias of a note.
+/// link, an id or a key is no text, and neither is the name, the path or an alias of a note, or a path
+/// that starts with `./` or `../`.
 fn only_text(entry: &Entry, key: &str, index: &ContentIndex) -> bool {
     let text = reader_field(entry, key).and_then(Value::as_str);
     text.map(str::trim).is_some_and(|text| {
         let exact = Uuid::try_parse(text).is_ok() || resource_key(text);
         let name = splat::content::links::fold(text.trim_end_matches(".md"));
+        let path = splat::content::links::RelativePath::wiki(text).is_some();
         let note = |at: usize| index.items[at].is_private() || index.items[at].in_world();
-        !exact && !text.contains('[') && !index.named_items(&name).any(note)
+        !exact && !path && !text.contains('[') && !index.named_items(&name).any(note)
     })
 }
 

@@ -124,10 +124,17 @@ impl Owner {
     }
 }
 
+/// The names that a list says before it gives a count.
+pub const LISTED_NAMES: usize = 3;
+
 pub fn name_list(names: &[String]) -> String {
-    let shown = &names[..names.len().min(3)];
-    if names.len() > 3 {
-        return format!("{} and {} more", shown.join(", "), names.len() - 3);
+    let shown = &names[..names.len().min(LISTED_NAMES)];
+    if names.len() > LISTED_NAMES {
+        return format!(
+            "{} and {} more",
+            shown.join(", "),
+            names.len() - LISTED_NAMES
+        );
     }
     splat_campaign::and_list(shown)
 }

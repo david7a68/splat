@@ -1,10 +1,11 @@
 //! Where a link goes, and what its card says (`kit::link_card`).
 //! A link's host finds its [`Destination`] once, by the rule that its press follows.
-use super::{ContentIndex, Item};
+use super::{ContentIndex, Item, RelativeLink};
 use crate::library::presentation;
 use crate::world::Go;
 use crate::world::lines::{Kind, Line, lines, visible};
 use serde_yaml_ng::Value;
+use splat::content::links::LinkText;
 use uuid::Uuid;
 
 pub const LINK_MANY: &str = "This link matches more than one note.";
@@ -46,10 +47,19 @@ impl PendingLink {
         if !self.relative {
             return index.note_link(&words, from);
         }
-        let link = index.relative_link(&words, from);
-        match link.map_or(Err(words), |link| link.target(index)) {
-            Ok(note) => index.note_link(&note, from),
-            Err(words) => Destination::Nothing { words },
+        match index.relative_link(&words, from) {
+            Some(RelativeLink::Note(at, section)) => {
+                let heading = LinkText::of(&section).heading;
+                index.object_at(at, heading.map(super::last_heading))
+            }
+            Some(RelativeLink::Canvas(name)) => Destination::Canvas(name),
+            Some(RelativeLink::Name(name, section)) => {
+                index.note_link(&format!("{name}{section}"), from)
+            }
+            Some(RelativeLink::Missing(path, section)) => Destination::Nothing {
+                words: format!("{path}{section}"),
+            },
+            None => Destination::Nothing { words },
         }
     }
 }

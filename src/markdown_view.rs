@@ -32,7 +32,8 @@ impl LinkTarget {
     }
 
     pub fn relative(path: &str) -> Option<Self> {
-        splat::content::links::RelativePath::of(path)?;
+        use splat::content::links::RelativePath;
+        RelativePath::of(path).or_else(|| RelativePath::canvas(path))?;
         Some(Self::Relative(path.to_owned()))
     }
 

@@ -1016,6 +1016,9 @@ fn a_row_is_deleted_renamed_and_planned() {
         first.join(", ")
     ));
     shell.capture("encounter-row-acts__03b-link-words__1200x800");
+    shell.click("Copy file list");
+    let list = [11, 10, 9, 8].map(|number| format!("Sessions/Session {number}.md"));
+    assert_eq!(shell.clipboard_text(), Some(list.join("\n")));
     more.iter()
         .for_each(|(number, _)| std::fs::remove_file(of(*number)).unwrap());
     shell.refresh_sessions();

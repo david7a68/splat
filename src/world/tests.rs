@@ -1287,6 +1287,14 @@ fn log_lines_keep_their_session_their_order_and_their_words() {
     assert!(book.key(false).unwrap().contains("Log"));
     assert_eq!(book.read(HOB), debt);
 
+    // A line that is only the id of a note says its name.
+    let only = format!("{}\n- [[{}]]\n", hob(), Uuid::from_u128(1));
+    let mut by_id = Desk::new(&[(HOB, &only)]);
+    by_id.show(HOB);
+    by_id.reader.add_to_log();
+    let view = by_id.reader.log_view(by_id.item(HOB), &by_id.index);
+    assert_eq!(view.unwrap().last, ["Hob"]);
+
     // A press on the stamp takes the session and day of now, and one more press removes both.
     desk.reader.played = Some("[[Session 2]]".into());
     desk.reader.day = Some(3);
@@ -1511,11 +1519,13 @@ fn a_place_that_is_only_text_is_no_fault() {
     desk.load();
     assert_eq!(desk.read(HOB), hob.replace("[[Keep]]", "Keep"));
     assert_eq!(shown(&desk), (ValueShown::Words("Keep".into()), None));
-    // A link or a key that leads to no place is one.
+    // A link, a key or a path that leads to no place is one.
     let fault = Some("Place not found".to_owned());
-    desk.put(HOB, &hob.replace("'[[Keep]]'", "test:places/keep"));
-    desk.load();
-    assert_eq!(shown(&desk).1, fault);
+    for lost in ["test:places/keep", "../Locations/Keep"] {
+        desk.put(HOB, &hob.replace("'[[Keep]]'", lost));
+        desk.load();
+        assert_eq!(shown(&desk).1, fault);
+    }
     desk.put(HOB, &hob);
     desk.load();
     assert_eq!(
@@ -1933,7 +1943,7 @@ fn file_rename_follows_links(outside: Option<&std::path::Path>) {
     let forms = "```\n[c]: Notes/Gate\\(East\\).md\n```\n\n[a][c], [b][big  key], [d][q] and [e][n].[^1]\n\n[c]: Notes/Gate\\(East\\).md#One\n[big key]:\n  Notes/Gate\\(East\\).md#Two\n\n> [q]: Notes/Gate\\(East\\).md#Three\n\n[n]: Gate\\(East\\)\n[Owner]: Gate(East)\n[^1]: Gate(East)\n";
     let wall = "The [wall](Notes/Gate\\(East\\).md#Wall).\n";
     let ferry = "See [[../Notes/Gate(East)#^ford|crossing]] and ![[../Notes/Gate(East).md#Wall]]. Leave [[./Gate(East)#Door]].\n";
-    let timeline = "---\ntimeline_version: 3\n---\nAt [[Gate(East)#Wall]].\n\n[g]: Notes/Gate(East).md\n\n- Travel: **Road** ^road\n  - Session: [[Gate(East)]]\n  - Check at 12h: 3 · See [the gate][g]\n  - Check at 24h: \"16 · [[Gate(East)#Wall|the door]]\" # Keep this secret\n  - Notes: Shut [[Gate(East)#Wall]]. Copy \\[[Gate(East)]].\n";
+    let timeline = "---\ntimeline_version: 3\n---\nAt [[Gate(East)#Wall]].\n\n[g]: Notes/Gate(East).md\n[k]: Notes/Gate%28East%29\n\n- Travel: **Road** ^road\n  - Session: [[Gate(East)]]\n  - Check at 12h: 3 · See [the gate][g] and [its key][k]\n  - Check at 24h: \"16 · [[Gate(East)#Wall|the door]]\" # Keep this secret\n  - Notes: Shut [[Gate(East)#Wall]]. Copy \\[[Gate(East)]].\n";
     let played = format!(
         "---\nsession_id: {}\n---\nMet at [[Gate(East)]].\n",
         Uuid::from_u128(12)
@@ -2022,7 +2032,8 @@ fn file_rename_follows_links(outside: Option<&std::path::Path>) {
         desk.read(book),
         timeline
             .replace("[[Gate(East)#", "[[East Gate#")
-            .replace("Notes/Gate(East)", "Notes/East%20Gate"),
+            .replace("Notes/Gate(East)", "Notes/East%20Gate")
+            .replace("Notes/Gate%28East%29", "Notes/East%20Gate"),
         "the session link stays"
     );
     for (path, before) in [(night, played), (fourteen, met)] {

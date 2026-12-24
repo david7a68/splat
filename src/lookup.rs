@@ -1061,27 +1061,35 @@ impl WikiLink {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RelativeLink {
     Note(usize, String),
+    Canvas(String),
     Missing(String, String),
+    /// No path leads to a note, so these words are a name.
     Name(String, String),
 }
 
 impl RelativeLink {
+    /// The words that lead to the same place in a `[[link]]`.
     pub fn target(self, index: &ContentIndex) -> Result<String, String> {
         match self {
             Self::Note(at, section) => {
-                let (entry, own) = (&index.items[at].entry, index.items[at].is_private());
-                let path = entry.path.strip_suffix(".md").unwrap_or(&entry.path);
-                // At the top of the campaign a path is a name, which other notes can have too. The
-                // campaign can have the path of an entry of a package.
-                match own && path.contains('/') {
-                    true => Ok(format!("{path}{section}")),
-                    false => Ok(format!("{}{section}", entry.id)),
+                let entry = &index.items[at].entry;
+                // A path is a name too, which another folder or a package can have. Only two copies
+                // of one note have one id, and then the path tells them apart.
+                match index.files_with_id(entry.id) {
+                    [_] => Ok(format!("{}{section}", entry.id)),
+                    _ => Ok(format!("{}{section}", entry.path.trim_end_matches(".md"))),
                 }
             }
+            Self::Canvas(name) => Ok(format!("{name}.canvas")),
             Self::Missing(path, section) => Err(format!("{path}{section}")),
             Self::Name(path, section) => Ok(format!("{path}{section}")),
         }
     }
+}
+
+/// The heading that `#Log#Day 2` leads to.
+fn last_heading(headings: &str) -> String {
+    headings.rsplit('#').next().unwrap_or(headings).to_owned()
 }
 
 fn from_folder(from: Option<&NoteFile>) -> &str {
@@ -1144,23 +1152,37 @@ impl ContentIndex {
         inside.or_else(|| link.placed(folder))
     }
 
-    /// The note at a path that a link in `from` counts to. An entry of a package leads to its package.
-    fn at_placed(&self, path: &str, from: Option<&NoteFile>) -> Option<usize> {
+    /// The folder whose files a link in `from` leads to first: an entry of a package leads to its
+    /// package.
+    fn folder_of(&self, from: Option<&NoteFile>) -> Folder {
         let from = from.and_then(|file| self.at_file(file.id(), file.path()));
-        match from.map(|at| self.items[at].folder) {
-            Some(folder) if folder != Folder::Campaign => {
-                self.at_location(folder, &format!("{}.md", path.trim_end_matches(".md")))
-            }
-            _ => self.at_path(path),
-        }
+        from.map_or(Folder::Campaign, |at| self.items[at].folder)
     }
 
+    /// The note at a path that a link in `from` counts to.
+    fn at_placed(&self, path: &str, from: Option<&NoteFile>) -> Option<usize> {
+        self.at_path_in(self.folder_of(from), path)
+    }
+
+    /// Where the destination of a Markdown link leads: the file at that path from the folder of the
+    /// note, then the file at that path from the top of the package or the campaign, then a name.
     pub fn relative_link(
         &self,
         destination: &str,
         from: Option<&NoteFile>,
     ) -> Option<RelativeLink> {
-        let link = splat::content::links::RelativePath::of(destination)?;
+        use splat::content::links::RelativePath;
+        if let Some(link) = RelativePath::canvas(destination) {
+            let placed = self.placed(&link, from);
+            let top = (!link.only_placed()).then_some(&link.path);
+            let mut paths = placed.iter().chain(top);
+            let canvas = paths.find_map(|path| world::canvas::linked(&self.canvases, path));
+            return Some(match canvas {
+                Some(name) => RelativeLink::Canvas(name.clone()),
+                None => RelativeLink::Missing(link.path, link.section),
+            });
+        }
+        let link = RelativePath::of(destination)?;
         let placed = self.placed(&link, from);
         if let Some(at) = placed
             .as_deref()
@@ -1174,7 +1196,8 @@ impl ContentIndex {
             let shown = shown.unwrap_or_else(|| link.path.clone());
             return Some(RelativeLink::Missing(shown, link.section));
         }
-        Some(match self.at_path(&link.path) {
+        let top = self.at_placed(&link.path, from);
+        Some(match top.or_else(|| self.at_path(&link.path)) {
             Some(at) => RelativeLink::Note(at, link.section),
             None => RelativeLink::Name(link.path, link.section),
         })
@@ -1473,7 +1496,6 @@ impl ContentIndex {
 
     pub fn resolve_link(&self, target: &str, from: Option<&NoteFile>) -> Go {
         use splat::content::links::{Leads, LinkText, RelativePath, leads_to};
-        let last = |heading: &str| heading.rsplit('#').next().unwrap_or(heading).to_owned();
         let target = Inside::of(target).target;
         let link = LinkText::of(target);
         if let Some(id) = link.event() {
@@ -1485,12 +1507,12 @@ impl ContentIndex {
                 .as_deref()
                 .and_then(|path| self.at_placed(path, from))
             {
-                Some(at) => Go::Item(at, link.heading.map(last)),
+                Some(at) => Go::Item(at, link.heading.map(last_heading)),
                 None => self.canvas_or_missing(placed.as_deref(), link.name),
             };
         }
         let (leads, link) = leads_to(self, target);
-        let heading = link.heading.map(last);
+        let heading = link.heading.map(last_heading);
         match leads {
             Leads::Own if from.is_some() => Go::Own(heading),
             Leads::Own => Go::Missing(target.into()),
@@ -2061,14 +2083,18 @@ impl ContentIndex {
     }
 
     pub fn at_path(&self, path: &str) -> Option<usize> {
-        let bare = |path: &'_ str| path.trim_end_matches(".md").to_owned();
-        let wanted = bare(path.trim());
-        let path_at = |at: usize| bare(&self.items[at].entry.path);
-        let mut found = self.named_items(&splat::content::links::fold(&wanted));
-        let found: Vec<usize> = found
-            .by_ref()
-            .filter(|&at| self.items[at].is_private())
-            .filter(|&at| path_at(at).eq_ignore_ascii_case(&wanted))
+        self.at_path_in(Folder::Campaign, path)
+    }
+
+    /// The note at this path of the campaign or of one package. The case of letters decides only
+    /// between two files.
+    fn at_path_in(&self, folder: Folder, path: &str) -> Option<usize> {
+        let wanted = path.trim().trim_end_matches(".md");
+        let path_at = |at: usize| self.items[at].entry.path.trim_end_matches(".md");
+        let found: Vec<usize> = self
+            .named_items(&splat::content::links::fold(wanted))
+            .filter(|&at| self.items[at].folder == folder)
+            .filter(|&at| splat::content::links::same_name(path_at(at), wanted))
             .collect();
         let exact = found.iter().copied().find(|&at| path_at(at) == wanted);
         exact.or(<[usize; 1]>::try_from(found).ok().map(|[at]| at))

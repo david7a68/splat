@@ -125,6 +125,8 @@ pub struct Encounters {
     rolls: open::Rolls,
     /// Results of files and drafts.
     pub acts: Acts<Encounters>,
+    /// Words for the clipboard.
+    pub copy: Option<String>,
     /// The unsaved settings of the other campaigns.
     parked: HashMap<Uuid, settings::Settings>,
     pub row_focus: Option<String>,

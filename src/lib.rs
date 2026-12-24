@@ -1206,7 +1206,11 @@ impl Splat {
                 }
                 let index = self.lookup.index();
                 let shown = index.map(|index| self.sessions.links_that_show(&index, &file, &old));
-                link_rename::kept_links(acts, format!("note:{id}"), shown.unwrap_or_default());
+                let (words, list) = shown.unwrap_or_default();
+                link_rename::kept_links(acts, format!("note:{id}"), words);
+                if let Some(list) = list {
+                    acts.offer("Copy file list", move |page| page.copy = Some(list.clone()));
+                }
             }
             Ask::NpcMade(campaign, made) => {
                 let id = self.world_page.files.record(&campaign, made, None);

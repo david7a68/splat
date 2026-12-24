@@ -115,7 +115,7 @@ pub(super) fn by_path(
     match index.relative_link(path, from)? {
         RelativeLink::Note(at, _) => Some(at),
         RelativeLink::Name(name, _) => by_name(index, &name, from),
-        RelativeLink::Missing(..) => None,
+        RelativeLink::Missing(..) | RelativeLink::Canvas(_) => None,
     }
 }
 
@@ -234,6 +234,24 @@ impl Line {
             Some(label) => format!("{label}: {}", self.text),
             None => self.text.clone(),
         }
+    }
+
+    /// The words that a list shows for the line. A link can be an id, which says nothing: a line of
+    /// only such links has the names of their notes.
+    pub(crate) fn words_in(
+        &self,
+        index: &crate::lookup::ContentIndex,
+        from: &crate::lookup::NoteFile,
+    ) -> String {
+        let words = self.words();
+        if !words.is_empty() {
+            return words;
+        }
+        let names = self.targets.iter().map(|target| {
+            let note = by_name(index, target, Some(from));
+            note.map_or_else(|| target.clone(), |at| index.shown_name(at))
+        });
+        names.collect::<Vec<_>>().join(", ")
     }
 
     pub fn search_excerpt(&self, terms: &[String]) -> Option<(String, super::Passage)> {
@@ -501,7 +519,7 @@ fn line(
         }
     }
     // A link can be an id, which has no words to show.
-    if text.is_empty() && label.is_none() && (targets.is_empty() || task.is_some()) {
+    if text.is_empty() && label.is_none() && targets.is_empty() {
         return None;
     }
     let lower = match &label {
@@ -868,8 +886,10 @@ mod tests {
             "only visible links connect notes"
         );
         let id = "00000000-0000-0000-0000-000000000007";
-        let only = lines(&format!("[[{id}]]\n\nA smith.\n"), "");
-        assert_eq!(only[0].link_targets(), [id], "a link with no words");
+        let only = lines(&format!("[[{id}]]\n\nA smith.\n\n- [ ] [[{id}]]"), "");
+        for line in [&only[0], &only[2]] {
+            assert_eq!(line.link_targets(), [id], "a link with no words");
+        }
         assert_eq!(summary(&only), "A smith.");
         assert_eq!(plain_lines("| 3 | x ^2 |\nRain. ^r-1"), "3 · x ^2\nRain.");
         assert_eq!(plain_lines("## Song in C#\n## Rain ##"), "Song in C#\nRain");

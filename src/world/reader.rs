@@ -2105,7 +2105,9 @@ impl Reader {
         });
         let log = item.lines.iter().rev().filter(|line| line.in_log());
         let log = log.filter(|line| line.kind != lines::Kind::Heading);
-        let log = log.map(|line| plain_named_links(&line.words(), &index.session_names));
+        let from = crate::lookup::NoteFile::of(&item.entry);
+        let words = |line: &lines::Line| line.words_in(index, &from);
+        let log = log.map(|line| plain_named_links(&words(line), &index.session_names));
         let mut last: Vec<_> = log.take(2).collect();
         last.reverse();
         Some(LogView {

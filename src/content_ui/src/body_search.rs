@@ -20,7 +20,7 @@ use std::{
 pub(crate) const INLINE_LIMIT: usize = 4096;
 
 /// Goes up when a kept row holds other words for the same note, so that Splat makes it again.
-const PROSE: u8 = 6;
+const PROSE: u8 = 7;
 
 /// The words of an entry that a reader shows: no comment, and no HP that Splat wrote in a sheet.
 pub(crate) fn visible_body(entry: &Entry) -> String {

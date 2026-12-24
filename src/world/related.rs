@@ -476,7 +476,7 @@ pub fn recent_play(item: &Item, index: &ContentIndex) -> Vec<PlayedLine> {
                 origin: from.lines[line].source,
                 line,
                 name: source_name(index, item, source),
-                words: from.lines[line].words(),
+                words: from.lines[line].words_in(index, &NoteFile::of(&from.entry)),
             }
         })
         .collect()

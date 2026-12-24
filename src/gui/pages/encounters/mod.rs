@@ -223,7 +223,11 @@ fn narrow(root: &SplatRoot) -> bool {
     room.is_some_and(|room| room < editor::NARROW)
 }
 
-fn results(id: &'static str, root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
+fn results(id: &'static str, root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
+    if let Some(words) = root.app.encounters.copy.take() {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(words));
+    }
+    let root = &*root;
     let page = &root.app.encounters;
     let world: fn(&mut SplatRoot) -> &mut Encounters = |root| &mut root.app.encounters;
     let files = page
