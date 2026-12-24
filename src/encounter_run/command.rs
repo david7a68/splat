@@ -1,7 +1,7 @@
 //! What the DM and Splat do in a fight. Each command makes a new state, its Undo label and its
 //! Log line.
 use super::*;
-use splat_campaign::encounter_run::roll_initiative;
+use splat_combat::encounter_run::roll_initiative;
 use std::collections::HashSet;
 
 #[derive(Clone)]
@@ -83,6 +83,7 @@ impl Command {
             | C::Concentrate(row, ..)
             | C::DeathSaves(row, ..)
             | C::Note(row, ..)
+            | C::Counter(row, ..)
             | C::Tag(row, ..) => Some(*row),
             _ => None,
         }
@@ -233,6 +234,7 @@ impl Run {
         );
         self.dock.reroll = None;
         self.error = None;
+        self.kept_temp = None;
         self.notice = (rolled || !(turns.is_empty() || arrival)).then_some(line);
         if replaced {
             self.end_cast(false);
@@ -253,10 +255,6 @@ impl Run {
         let name = |index: usize| {
             let row = self.rows().get(index);
             row.map_or_else(|| "a participant".to_owned(), Participant::shown_name)
-        };
-        let effect = |index: usize, at: usize| {
-            let conditions = &self.rows().get(index)?.conditions;
-            conditions.get(at).map(Condition::name)
         };
         Ok(match command {
             C::RollNpcs(grouping) => {
@@ -350,22 +348,7 @@ impl Run {
                 let label = StepWords::on(format!("concentration save {word}"), who);
                 (label, next.record_conc_save(index, made)?)
             }
-            C::Counter(index, at, press) => {
-                use effect::Move;
-                let what = effect(index, at).unwrap_or("an effect");
-                let who = name(index);
-                let (line, rolled) = effect::press(next, index, at, press)?;
-                let on = |act: &str| StepWords::on(format!("{act} {what}"), format!(" on {who}"));
-                match press {
-                    Move::Spend => (on("spend"), format!("{who}: {line}")),
-                    Move::Refill => (on("refill"), line),
-                    _ if rolled => {
-                        let label = StepWords::on(RECHARGE_STEP, format!(" for {who}"));
-                        (label, line)
-                    }
-                    _ => (format!("{what} spent").into(), line),
-                }
-            }
+            C::Counter(index, at, press) => counter(next, index, at, press)?,
             C::Loot(rolls) => {
                 let label = loot::describe(&rolls);
                 let mut lines = loot::roll(next, rolls)?;
@@ -405,11 +388,35 @@ fn turn_words(before: &State, next: &State, ties: bool) -> String {
             .collect();
         let names: Vec<_> = names.iter().map(String::as_str).collect();
         let act = if names.len() == 1 { "acts" } else { "act" };
-        let who = splat_campaign::encounter_run::some_names(&names);
+        let who = splat_combat::encounter_run::some_names(&names);
         (!names.is_empty()).then(|| format!(" {who} {act} {when}."))
     };
     let turns = [words(true, "again this round"), words(false, "next round")];
     turns.into_iter().flatten().collect()
+}
+
+fn counter(
+    next: &mut State,
+    index: usize,
+    at: usize,
+    press: effect::Move<'_>,
+) -> Result<Did, String> {
+    use effect::Move;
+    let p = next.participants.get(index);
+    let p = p.ok_or("Participant is missing.")?;
+    let what = p.conditions.get(at).map_or("an effect", Condition::name);
+    let (who, what) = (p.shown_name(), what.to_owned());
+    let (line, rolled) = effect::press(next, index, at, press)?;
+    let on = |act: &str| StepWords::on(format!("{act} {what}"), format!(" on {who}"));
+    Ok(match press {
+        Move::Spend => (on("spend"), format!("{who}: {line}")),
+        Move::Refill => (on("refill"), line),
+        _ if rolled => {
+            let label = StepWords::on(RECHARGE_STEP, format!(" for {who}"));
+            (label, line)
+        }
+        _ => (format!("{what} spent").into(), line),
+    })
 }
 
 fn several(next: &mut State, commands: Vec<Command>, ties: bool) -> Result<Did, String> {
@@ -425,7 +432,10 @@ fn several(next: &mut State, commands: Vec<Command>, ties: bool) -> Result<Did, 
         if let Command::Damage(_, amount) | Command::Hit(_, amount, _) = command {
             most = most.max((amount, at));
         }
-        let (label, line) = participant(next, command, ties)?;
+        let (label, line) = match command {
+            Command::Counter(index, at, press) => counter(next, index, at, press)?,
+            command => participant(next, command, ties)?,
+        };
         labels.push(label);
         next.log.push(line);
     }
@@ -455,22 +465,26 @@ fn several(next: &mut State, commands: Vec<Command>, ties: bool) -> Result<Did, 
     Ok((label, last))
 }
 
+/// Reads the words of a condition. They can name a creature of this fight: `end of Mara's turn`.
+pub(super) fn read_condition(state: &State, typed: &str) -> Result<Condition, String> {
+    Condition::read_for(typed, |name| {
+        let mut rows = state.here().map(|(_, p)| p);
+        let row = rows.find(|p| p.name.eq_ignore_ascii_case(name))?;
+        Some(row.key.clone())
+    })
+}
+
 fn participant(state: &mut State, command: Command, ties: bool) -> Result<Did, String> {
     use Command as C;
     let setup = state.phase == Phase::Setup;
     let waiting = state.moves_after_turn();
     let index = command.row().ok_or("Invalid participant command.")?;
-    let find = |name: &str| {
-        let mut rows = state.here().map(|(_, p)| p);
-        let row = rows.find(|p| p.name.eq_ignore_ascii_case(name))?;
-        Some(row.key.clone())
-    };
     let from = match &command {
         C::Hit(.., from) => format!(" ({from})"),
         _ => String::new(),
     };
     let typed = match &command {
-        C::Condition(_, typed) => Some(Condition::read_for(typed, find)?),
+        C::Condition(_, typed) => Some(read_condition(state, typed)?),
         _ => None,
     };
     if !setup

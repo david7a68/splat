@@ -40,6 +40,11 @@ pub fn press(window: &mut Window, cx: &mut App) {
     }
 }
 
+/// The hint of a button that does what the key does on its page.
+pub fn hint(words: &str) -> String {
+    format!("{words} ({})", CHORD.words())
+}
+
 impl Button {
     /// Ctrl+N presses this button, and its hint says so. When the button is blocked, the key moves
     /// the keyboard to it, which shows the reason.
@@ -70,7 +75,7 @@ impl Button {
         };
         if claim(self.press.name.clone(), act, window, cx) {
             let words = self.press.hint.as_ref().unwrap_or(&self.press.name);
-            self.press.hint = Some(format!("{words} ({})", CHORD.words()).into());
+            self.press.hint = Some(hint(words).into());
         }
         self
     }

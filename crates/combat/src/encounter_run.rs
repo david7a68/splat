@@ -1,15 +1,15 @@
 //! Saved encounter runs and the rules that change their combat state.
 pub mod effect;
 
-use crate::content::{
+use effect::Condition;
+use serde::{Deserialize, Serialize};
+use serde_yaml_ng::{Mapping, Value};
+use splat_content::content::{
     Entry,
     inspiration::Inspiration,
     overrides::{Base, Overrides, condition_names, same_condition},
     sides::Sides,
 };
-use effect::Condition;
-use serde::{Deserialize, Serialize};
-use serde_yaml_ng::{Mapping, Value};
 use splat_content::dice::Random;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -496,7 +496,7 @@ pub fn some_names(names: &[&str]) -> String {
             names.len() - SHOWN
         )
     } else {
-        crate::and_list(names)
+        splat_campaign::and_list(names)
     }
 }
 
@@ -515,6 +515,10 @@ pub enum Phase {
     Ended {
         outcome: String,
     },
+}
+
+fn log_adds_period(outcome: &str) -> bool {
+    !outcome.is_empty() && !outcome.ends_with(['.', '?', '!'])
 }
 
 impl Phase {
@@ -547,6 +551,9 @@ pub struct State {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub said: Vec<String>,
     pub phase: Phase,
+    /// Exact outcomes the Timeline can still hold, even after Undo removed the log entry.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub past_outcomes: Arc<BTreeSet<String>>,
     pub log: Vec<String>,
     pub last_change: Option<String>,
     pub random: Random,
@@ -622,6 +629,29 @@ impl State {
     /// Whether the row is in the fight. `participants` also holds the removed ones.
     pub fn has(&self, row: usize) -> bool {
         self.order.contains(&row)
+    }
+
+    /// The row whose turn it is.
+    pub fn current(&self) -> Option<usize> {
+        (self.phase == Phase::Running)
+            .then(|| self.order[self.cursor])
+            .filter(|&row| self.participants[row].present)
+    }
+
+    pub fn summary(&self, id: Uuid) -> FightSummary {
+        let listed = self.listed();
+        let current = self.current();
+        FightSummary {
+            id,
+            ended: matches!(self.phase, Phase::Ended { .. }),
+            end_reason: self.phase.outcome_words(),
+            turn: listed.iter().position(|row| Some(*row) == current),
+            rows: listed
+                .into_iter()
+                .map(|row| FightRow::from(&self.participants[row]))
+                .collect(),
+            log: self.log.iter().rev().cloned().collect(),
+        }
     }
 
     /// The creatures in the fight, as the file lists them.
@@ -744,7 +774,16 @@ impl State {
         };
         // What the new turn starts stands in its line, not in the turn before.
         let started = effect::turn(self, Start, starting)?;
-        Ok(self.turn_line(started.into_iter().map(|(line, _)| line).collect()))
+        // The header says the rolls with the reminders of this turn.
+        let own = format!("{}: ", self.participants[starting].shown_name());
+        let rolls = started.iter().filter(|(_, rolled)| *rolled);
+        let rolls = Vec::from_iter(rolls.map(|(line, _)| {
+            let roll = line.strip_prefix(&own).unwrap_or(line);
+            roll.trim_end_matches('.').to_owned()
+        }));
+        let line = self.turn_line(started.into_iter().map(|(line, _)| line).collect());
+        self.said.extend(rolls);
+        Ok(line)
     }
 
     /// A creature that is not here never has the turn while another one can act.
@@ -793,8 +832,9 @@ impl State {
         };
         let mut entry = format!("Ended in round {}.", self.round);
         if !outcome.is_empty() {
+            Arc::make_mut(&mut self.past_outcomes).insert(outcome.clone());
             entry.push_str(&format!(" Outcome: {outcome}"));
-            if !outcome.ends_with(['.', '?', '!']) {
+            if log_adds_period(&outcome) {
                 entry.push('.');
             }
         }
@@ -963,6 +1003,40 @@ impl SavedRun {
             return Err("Saved run state is invalid; its file has not been changed.".into());
         }
         let state = &mut saved.state;
+        // Before runs kept outcomes, only the log held the earlier endings.
+        if state.past_outcomes.is_empty() {
+            let outcomes = Arc::make_mut(&mut state.past_outcomes);
+            let mut current = if let Phase::Ended { outcome } = &state.phase
+                && !outcome.is_empty()
+            {
+                outcomes.insert(outcome.clone());
+                Some(outcome.as_str())
+            } else {
+                None
+            };
+            for line in state.log.iter().rev() {
+                let Some((round, words)) = line
+                    .strip_prefix("Ended in round ")
+                    .and_then(|rest| rest.split_once(". Outcome: "))
+                else {
+                    continue;
+                };
+                if round.parse::<u64>().is_err() || words.is_empty() {
+                    continue;
+                }
+                let bare = words.strip_suffix('.').filter(|s| log_adds_period(s));
+                // The phase gives the exact spelling of the last ending.
+                if let Some(exact) = current.take()
+                    && (words == exact || bare == Some(exact))
+                {
+                    continue;
+                }
+                outcomes.insert(words.to_owned());
+                if let Some(bare) = bare {
+                    outcomes.insert(bare.to_owned());
+                }
+            }
+        }
         if state.phase != Phase::Setup && state.count.is_none() {
             state.count = Some(state.total(state.order[state.cursor]));
         }
@@ -1012,6 +1086,8 @@ pub struct FightSummary {
     pub ended: bool,
     pub end_reason: String,
     pub rows: Vec<FightRow>,
+    /// The place in `rows` of the creature whose turn it is.
+    pub turn: Option<usize>,
     pub log: Vec<String>,
 }
 
@@ -1114,18 +1190,7 @@ pub fn fight_summary(path: &Path, campaign: Uuid) -> Result<FightSummary, String
 }
 
 pub fn saved_summary(run: &SavedRun) -> FightSummary {
-    let state = &run.state;
-    FightSummary {
-        id: run.id,
-        ended: matches!(state.phase, Phase::Ended { .. }),
-        end_reason: state.phase.outcome_words(),
-        rows: state
-            .listed()
-            .into_iter()
-            .map(|row| FightRow::from(&state.participants[row]))
-            .collect(),
-        log: state.log.iter().rev().cloned().collect(),
-    }
+    run.state.summary(run.id)
 }
 
 impl Participant {
@@ -1136,7 +1201,7 @@ impl Participant {
         self.changes
             .as_ref()
             .and_then(|changes| changes.overrides.loot.as_deref())
-            .map(crate::content::loot::parts)
+            .map(splat_content::content::loot::parts)
             .unwrap_or_default()
     }
 

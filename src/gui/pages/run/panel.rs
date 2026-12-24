@@ -22,7 +22,9 @@ pub(super) fn body_id(run: &Run, panel: Panel, index: usize) -> String {
         Panel::Log | Panel::Encounter | Panel::Groups => run.id().to_string(),
         _ => run.rows()[index].key.clone(),
     };
-    format!("run-panel-body-{panel:?}-{owner}")
+    // The card has another place in the fight than before it.
+    let live = if super::is_running(run) { "live-" } else { "" };
+    format!("run-panel-body-{live}{panel:?}-{owner}")
 }
 
 pub(super) fn frame(row: &'static str, width: Pixels) -> gpui::Div {
@@ -55,36 +57,55 @@ pub(super) fn render(
     };
     let inner = width - theme::L - theme::HAIRLINE_WIDTH;
     let id = body_id(run, panel, index);
+    let new = root.pages.run.new_panel(&id);
     let scroll = root.pages.run.panel_scroll(&id);
     let sync = run.syncs().get(&index);
     let sheet = run.sheet_for == Some(index) && run.sheet.is_some();
+    // In the fight the head has them, while it is about this creature alone.
+    let saves = p.shows_death_saves() && !(live && super::dock::head_has_saves(run));
 
     let mut top = kit::v_flex().flex_none();
     if live {
         if panel != Panel::Groups {
-            top = top
-                .child(super::dock::render(run, panel, inner, cx))
-                .child(kit::rule());
+            top = top.child(super::dock::render(run, panel, inner, cx));
         }
         if panel == Panel::Reference {
             let chips = || !run.chips(index).is_empty();
-            let actions;
+            let (actions, links);
             if sheet {
-                actions = run.page.sheet_page == 1 && chips();
+                (actions, links) = (run.page.sheet_page == 1 && chips(), None);
             } else {
                 let mut reading = root.pages.run.card.borrow_mut();
                 reading.select(run.id(), &p.key, run.revision().revision());
-                let links = run.content.as_deref();
-                let links = links.map(crate::library::view::Links::revision);
-                actions = reading.has_actions(links, chips);
-                top = top.children(reading.shortcuts(&scroll, |name| {
+                let content = run.content.as_deref();
+                let content = content.map(crate::library::view::Links::revision);
+                actions = reading.has_actions(content, chips);
+                // What needs the DM first stands over the stat block.
+                let first = sync.is_some_and(|sync| sync.state() == SyncState::Conflict)
+                    || saves
+                    || super::stat_block::adds_by_hand(p);
+                if new && !first {
+                    reading.open_at_actions();
+                }
+                links = reading.shortcuts(&scroll, |name| {
                     kit::Button::quiet(named(format!("run-jump-{name}")), name)
-                }));
+                });
             }
-            top = top.child(action_status(run, actions, cx));
+            // The rule parts the act and its target from the creature that acts.
+            top = top
+                .child(action_status(run, actions, cx))
+                .child(kit::rule())
+                .child(super::stat_block::facts(run, index))
+                .children(links);
+        } else if panel != Panel::Groups {
+            top = top.child(kit::rule());
         }
         top = match panel {
             Panel::Reference | Panel::Conditions => top,
+            // The targets can be several. Edit is about one, by name.
+            Panel::Record if run.several().is_some() => {
+                top.child(heading(panel, format!("Edit {}", p.shown_name()), cx))
+            }
             _ => top.child(heading(panel, fight_title(panel).to_owned(), cx)),
         };
     } else {
@@ -102,8 +123,7 @@ pub(super) fn render(
     if setup && !matches!(panel, Panel::Groups | Panel::Log) {
         body = body.children(sync_block(run, cx));
     }
-    // In the fight they stand in the head.
-    if !live && !fight && panel != Panel::Record && p.shows_death_saves() {
+    if saves && !fight && panel != Panel::Record {
         body = body.child(correct::death_saves(run, index, cx));
     }
     if live
@@ -508,11 +528,17 @@ fn action_status(run: &Run, actions: bool, cx: &mut Context<SplatRoot>) -> impl 
     let feedback = super::dock::amount_feedback(run, Panel::Reference, cx);
     let armed = run.armed_view();
     let slot = kit::v_flex().when(armed.is_some() || actions, |column| {
-        column.min_h(Type::Small.line_px() * 3.0 + theme::XS + Density::Read.control())
+        column
+            .min_h(Type::Small.line_px() * 2.0 + theme::XS * 2.0 + Density::Read.control())
+            .pb(theme::XS)
     });
     if let Some(armed) = armed {
         let hint = || kit::roll_link::armed_hint(&armed).into_any_element();
-        let hint = super::dock::verdict(run).unwrap_or_else(hint);
+        // It takes the two lines that are there, so the card stays in its place.
+        let asks = super::dock::many_open_saves(run).then(|| super::dock::refusal(run));
+        let hint = super::dock::verdict(run)
+            .or(asks.flatten())
+            .unwrap_or_else(hint);
         return slot
             .child(div().pl(theme::S).pb(theme::XS).child(hint))
             .child(
@@ -549,10 +575,9 @@ fn action_status(run: &Run, actions: bool, cx: &mut Context<SplatRoot>) -> impl 
         }
         return slot.children(feedback).child(line);
     }
-    let help =
-        "Choose an action, then click its target. Click an underlined number to roll only that.";
+    let help = "Choose an action, then click its target. Click a shaded number to roll only that.";
     slot.gap(theme::XS)
-        .when(actions, |slot| {
+        .when(actions && !run.page.acted, |slot| {
             slot.child(kit::secondary_text(help).min_h(Type::Small.line_px() * 2.0))
         })
         .children(feedback)
@@ -617,6 +642,21 @@ pub(super) fn compact_actions(
         .gap(theme::XS)
         .h(px(rolls::BAR_BUTTONS + 4.0))
         .flex_none();
+    if run.rows()[run.page.selected].shows_death_saves() && !super::dock::head_has_saves(run) {
+        let saves = kit::Button::quiet("run-compact-death-saves", "Death saves")
+            .density(Density::Read)
+            .on_click(on_run(cx, |run| run.page.wants_side_closed = true));
+        room -= saves.width(window) + theme::XS;
+        line = line.child(kit::button::toolbar(saves));
+    }
+    if run.card_apart().is_some() {
+        let name = actor.shown_name();
+        let shown = super::measure::fit_name(window, Type::Strong, &name, room / 3.0);
+        let shown = format!("{shown}:");
+        room -= super::measure::width(window, Type::Strong, &shown) + theme::XS;
+        let words = kit::text(Type::Strong, colors().text, shown).flex_none();
+        line = line.child(super::cut("run-compact-actor", words, name));
+    }
     let more = |count| {
         let words = format!("+{}", crate::design::count(count, "action", "actions"));
         kit::Button::secondary("run-compact-more", words)
@@ -712,9 +752,8 @@ pub(super) fn prep(
             root.app.edit_run_encounter(source);
         }));
     let edit = kit::v_flex()
-        .when(!prep.is_empty(), |column| column.pl(theme::S))
         .items_start()
-        .child(kit::button::line([edit]));
+        .child(kit::button::flush_line([edit]));
     let words = |id: &'static str, words: &str| {
         kit::markdown::Markdown::new(id, words.to_owned())
             .entry("Prep")

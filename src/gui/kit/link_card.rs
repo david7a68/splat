@@ -382,7 +382,7 @@ fn card_box(shown: Shown, widest: Pixels, tallest: Pixels, editable: bool) -> gp
                 "spell-card-text",
                 spell,
                 Some(above.into_any_element()),
-                false,
+                None,
             ));
         let content = super::scroll_column("spell-card-scroll", content).fit();
         let card = short

@@ -25,6 +25,15 @@ pub fn file_link(path: &str, name: &str) -> Result<String, String> {
     Ok(format!("[[{target}|{}]]", label.join(" ")))
 }
 
+/// A session in play or to come, that a plan can go to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NextSession {
+    pub id: Uuid,
+    /// `Session 8`.
+    pub words: String,
+    pub playing: bool,
+}
+
 /// The draft supplies the words on a linked row. Its file still owns the link.
 pub struct DraftFight {
     pub name: String,
@@ -280,6 +289,11 @@ impl PlannedIn {
         true
     }
 
+    /// Whether a plan has a link that says this name.
+    pub fn says(&self, name: &str) -> bool {
+        self.by_name.contains_key(&bare_path(name))
+    }
+
     pub fn keep_only(&mut self, keep: impl Fn(&Uuid) -> bool) -> bool {
         let gone: Vec<Uuid> = self.notes.keys().filter(|id| !keep(id)).copied().collect();
         gone.iter().for_each(|note| self.take_out(*note));
@@ -361,6 +375,8 @@ pub struct Template {
     pub difficulty: Difficulty,
     pub repeatable: bool,
     pub seen: Option<splat_campaign::file_batch::Print>,
+    /// The day of the last change of its file, in days since 1970.
+    pub changed: u64,
 }
 
 impl Template {
@@ -526,6 +542,7 @@ mod tests {
             difficulty: Default::default(),
             repeatable: false,
             seen: None,
+            changed: 0,
         };
         let mut templates = Templates::new(vec![
             template("Encounters/Mill.md", "Mill Fight"),

@@ -90,7 +90,7 @@ impl Act<'_> {
         today: &Today,
         session: Option<Uuid>,
         new_id: fn() -> Uuid,
-    ) -> Result<Op, String> {
+    ) -> Result<(Op, Option<NoticePress>), String> {
         let mut record = Record {
             rules,
             state: replay(rules, ledger, today),
@@ -105,7 +105,9 @@ impl Act<'_> {
             entry.press.clone_from(&press);
             entry.session = session;
         }
-        Ok(Op::Append(entries))
+        // Keep the actual turn read from disk, which can differ from the row on screen.
+        let notice = record.state.notice_press(rules, &entries)?;
+        Ok((Op::Append(entries), notice))
     }
 }
 
@@ -164,24 +166,14 @@ impl<'a> Record<'a> {
                 typed,
             } => {
                 let open = self.open(drawn)?;
-                let mark = when(mark_of(rules, &open), RULES_CHANGED)?;
-                let marked = mark.tables.iter().find(|marked| marked.key() == table);
-                let names = when(marked, RULES_CHANGED)?.names();
-                let rolls = |notice: &Notice| {
-                    let rolls = notice.rolls.iter();
-                    rolls.filter(|roll| roll.table == table).count()
-                };
-                let rolled = rolls(&open);
-                if !names.is_empty() && rolled >= names.len() {
-                    return Err("Each name has its roll.".into());
-                }
-                if typed.is_some() && rolled != rolls(drawn) {
+                let name = open.next_name(rules, table)?;
+                if typed.is_some() && open.turn(table) != drawn.turn(table) {
                     return Err(LEDGER_CHANGED.into());
                 }
                 let (_, value, row) = self.table(table, typed)?;
                 let roll = TableRoll {
                     table: table.to_owned(),
-                    name: names.get(rolled).cloned(),
+                    name,
                     value,
                     row,
                 };
@@ -313,5 +305,73 @@ impl<'a> Record<'a> {
             roll,
             row: None,
         })
+    }
+}
+
+impl Notice {
+    fn turn(&self, table: &str) -> usize {
+        self.rolls.iter().filter(|roll| roll.table == table).count()
+    }
+
+    fn next_name(&self, rules: &Rules, table: &str) -> Result<Option<String>, String> {
+        let mark = when(mark_of(rules, self), RULES_CHANGED)?;
+        let marked = mark.tables.iter().find(|marked| marked.key() == table);
+        let names = when(marked, RULES_CHANGED)?.names();
+        if names.is_empty() {
+            return Ok(None);
+        }
+        when(
+            names.get(self.turn(table)).cloned(),
+            "Each name has its roll.",
+        )
+        .map(Some)
+    }
+}
+
+/// The notice's owner and the turn on its table. The entry holds the notice ID and the name.
+#[derive(Debug, PartialEq)]
+pub struct NoticePress {
+    key: String,
+    instance: Option<String>,
+    turn: Option<usize>,
+}
+
+impl State {
+    pub fn notice_press(
+        &self,
+        rules: &Rules,
+        entries: &[Entry],
+    ) -> Result<Option<NoticePress>, String> {
+        let mut notices = entries.iter().filter_map(Entry::notice);
+        let Some(id) = notices.next() else {
+            return Ok(None);
+        };
+        let open = when(self.due.iter().find(|due| &due.id == id), LEDGER_CHANGED)?;
+        let turn = if let Action::Notice {
+            act: NoticeAct::Roll(roll),
+            ..
+        } = &entries[0].action
+        {
+            if open.next_name(rules, &roll.table)? != roll.name {
+                return Err(LEDGER_CHANGED.into());
+            }
+            Some(open.turn(&roll.table))
+        } else {
+            // Dismiss all can cover several days. A later new day is a separate notice.
+            for (at, notice) in notices.enumerate() {
+                let NoticeRef::Day { day, .. } = notice else {
+                    return Err(LEDGER_CHANGED.into());
+                };
+                if open.days.get(at + 1) != Some(day) {
+                    return Err(DAY_CHANGED.into());
+                }
+            }
+            None
+        };
+        Ok(Some(NoticePress {
+            key: open.key.clone(),
+            instance: open.instance.clone(),
+            turn,
+        }))
     }
 }

@@ -1,10 +1,11 @@
-//! Canvas file discovery and the cards and links that a World rename can update.
+//! Canvas file discovery, and the cards and links that change when a World note moves or goes.
 use super::file_fault::{FileFault, read_note};
-use crate::link_rename::{Asked, PlannedEdits, Renames, To};
+use crate::link_rename::{Asked, PlannedEdits, Renames, Shows, To};
 use serde::Deserialize;
-use serde_json::value::RawValue;
+use serde_json::value::{RawValue, to_raw_value};
 use splat::content::links::with_edits;
 use std::{
+    collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
 };
@@ -46,6 +47,7 @@ pub(crate) fn relative(name: &str) -> Result<String, String> {
     Ok(format!("{FOLDER}/{name}.canvas"))
 }
 
+/// `to`: the new file in the cards of the note, or the words of its cards when links become text.
 pub(super) fn plan(
     root: &Path,
     (from, to, id): (&str, &str, Uuid),
@@ -78,7 +80,12 @@ pub(super) fn plan(
                 let edits = renames.in_body(&path, held, &mut asked);
                 (!edits.is_empty()).then(|| with_edits(held, &edits))
             };
-            let after = relinked(&before, id, &mut new)?;
+            let linked = |words: &str| renames.changed(&path, words).is_some();
+            let after = match relinked(&before, id, matches!(renames.shows, Shows::Text), &mut new)
+            {
+                Err(_) if !crate::canvas::may_reference(&before, Some(from), id, linked) => None,
+                after => after?,
+            };
             Ok(after.map(|after| (before, after)))
         });
         edits.include(root, path, edit, asked);
@@ -88,7 +95,7 @@ pub(super) fn plan(
 #[derive(Deserialize)]
 struct Canvas<'a> {
     #[serde(default, borrow)]
-    nodes: Vec<Node<'a>>,
+    nodes: Vec<&'a RawValue>,
 }
 
 #[derive(Deserialize)]
@@ -108,39 +115,84 @@ struct Node<'a> {
 }
 
 /// The canvas with other files in the cards of the note and other links in the text cards. `new`
-/// gets the file of a card or the words of a text card, and whether it is a file.
+/// gets the file of a card or the words of a text card, and whether it is a file. With `as_text`
+/// a card of the note becomes a text card with the new words.
 fn relinked(
     text: &str,
     id: Uuid,
+    as_text: bool,
     new: &mut dyn FnMut(&str, bool) -> Option<String>,
 ) -> Result<Option<String>, String> {
-    let board: Canvas<'_> =
-        serde_json::from_str(text).map_err(|error| format!("Cannot read the canvas. {error}"))?;
+    let unread = |error| format!("Cannot read the canvas. {error}");
+    let board: Canvas<'_> = serde_json::from_str(text).map_err(unread)?;
     let mut out = String::new();
     let mut copied = 0;
-    for node in board.nodes {
+    for card in board.nodes {
+        let node: Node<'_> = serde_json::from_str(card.get()).map_err(unread)?;
         let is_file = node.kind == "file" && node.note_id.is_none_or(|note| note == id);
         let raw = match node.kind.as_str() {
             "file" if is_file => node.file,
             "text" => node.text,
             _ => continue,
         };
-        let Some(raw) = raw.map(RawValue::get) else {
+        let Some(raw) = raw else {
             continue;
         };
-        let held = serde_json::from_str::<String>(raw).ok();
+        let held = serde_json::from_str::<String>(raw.get()).ok();
         let new = held.and_then(|held| new(&held, is_file));
         let Some(new) = new else {
             continue;
         };
-        let start = raw.as_ptr() as usize - text.as_ptr() as usize;
+        let new = to_raw_value(&new).map_err(|error| error.to_string())?;
+        let (old, new) = match is_file && as_text {
+            true => (card.get(), text_card(card, new)?),
+            false => (raw.get(), new.get().to_owned()),
+        };
+        let start = old.as_ptr() as usize - text.as_ptr() as usize;
         out.push_str(&text[copied..start]);
-        out.push_str(&serde_json::to_string(&new).map_err(|error| error.to_string())?);
-        copied = start + raw.len();
+        out.push_str(&new);
+        copied = start + old.len();
     }
     if copied == 0 {
         return Ok(None);
     }
     out.push_str(&text[copied..]);
     Ok(Some(out))
+}
+
+/// The card of a file as a text card. Its ID, place, size and colour stay, and so do its arrows.
+fn text_card(card: &RawValue, words: Box<RawValue>) -> Result<String, String> {
+    let write = |error: serde_json::Error| error.to_string();
+    let mut card: BTreeMap<String, Box<RawValue>> =
+        serde_json::from_str(card.get()).map_err(write)?;
+    card.retain(|key, _| !["file", "subpath", "splatNoteId"].contains(&&**key));
+    card.insert("type".into(), to_raw_value("text").map_err(write)?);
+    card.insert("text".into(), words);
+    serde_json::to_string(&card).map_err(write)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_card_of_a_file_becomes_a_text_card_in_its_place() {
+        let id = Uuid::from_u128(1);
+        let other = r#"{ "id":"b", "type":"file", "file":"Ash.md", "x":1 }"#;
+        let words = r#"{ "id":"c", "type":"text", "text":"By Hob", "x":1 }"#;
+        let board = |card: &str| {
+            format!(r#"{{ "nodes":[{card}, {other}, {words}], "edges":[ {{"fromNode":"a"}} ] }}"#)
+        };
+        let card = format!(
+            r#"{{"type":"file","id":"a","x":1.50,"file":"Hob.md","subpath":"Log","splatNoteId":"{id}","color":"4"}}"#
+        );
+        let mut new = |held: &str, is_file: bool| {
+            (is_file && held == "Hob.md").then(|| "Hob, \"the smith\"".to_owned())
+        };
+        let after = relinked(&board(&card), id, true, &mut new)
+            .unwrap()
+            .unwrap();
+        let text = r#"{"color":"4","id":"a","text":"Hob, \"the smith\"","type":"text","x":1.50}"#;
+        assert_eq!(after, board(text));
+    }
 }

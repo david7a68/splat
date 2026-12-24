@@ -141,8 +141,10 @@ Moving the current participant takes effect after **Next turn**.
 - For a saving throw, click each target or use Ctrl+Up or Ctrl+Down and Space.
   You can include the caster. Click again to remove a target.
   Select **Roll damage** to see each target's share. A successful save can
-  halve the damage or prevent it. If Splat needs a ruling or a player rolls
-  at the table, use the row menu to record it. Click a mark or
+  halve the damage or prevent it. When a player rolls at the table, select
+  **Failed** or **Saved** on the row, or press F or H. The panel names the row
+  that the key answers for, and then goes to the next one. **Others
+  failed** records the rest. If Splat needs a ruling, use the row menu. Click a mark or
   press H to change it. For one target, type the exact amount. For a group,
   type the full amount before halving. Check each row, then select **Apply**
   or press Enter. Undo restores the targets, rolls and amounts.
@@ -174,7 +176,8 @@ Moving the current participant takes effect after **Next turn**.
 - A creature's stat block gives its counters when it joins the run: its
   legendary actions, which come back at the start of its turn; each
   `(Recharge 5–6)` action, which rolls at the start of its turn when spent and
-  says the result; and each `(2/Day)` action, which only goes down. A counter
+  says the result beside the turn; and each `(2/Day)` action, which only goes
+  down. The first roll of such an action spends it. A counter
   at 0 stays at 0 until its turn gives the uses back or you select **Refill**
   in the row's menu (Shift+F10), which also spends, marks and rolls them. You
   can change each one as any other effect.
@@ -212,7 +215,7 @@ Dice rolls again, even when Amount still contains a number.
 | --- | --- |
 | Ctrl+Enter | Next turn |
 | Enter or Shift+Enter | Damage or heal by the typed amount; a sign or `=` decides. With an action armed, Enter goes on: roll against the keyboard's row, roll a save's damage, apply it, or end a miss |
-| Alt+T | Replace temporary HP with the amount |
+| Alt+T | Give the amount as temporary HP. A higher value stays, and a message offers the lower one |
 | A | Focus the amount |
 | 0 to 9, +, −, - or = | Type an amount. A sign starts a new amount. A digit takes the place of a rolled amount. |
 | Ctrl+Z | Undo. After you type in Amount, it edits the field |
@@ -220,12 +223,13 @@ Dice rolls again, even when Amount still contains a number.
 | Up or Down | Select another row |
 | Ctrl+Up or Ctrl+Down | Move the keyboard's row and keep the targets |
 | Space or Ctrl+click | Add the row to the targets, or take it back; with an action armed, Ctrl+click rolls with disadvantage |
-| H | Switch that target between half and full damage |
+| H | Switch that target between half and full damage. While a save is open: it is made |
+| F | The open save fails |
 | Shift+F10 or Menu | The row's menu |
 | Shift+click | With an action armed, roll with advantage |
-| Escape | Leave the amount on its row, close Conditions, stop the armed action, or select the current turn |
+| Escape | Leave the amount on its row, close Edit or Conditions, stop the armed action, or select the current turn |
 | C | Conditions, with the keyboard there. Type the first letters, such as `pr`. Enter changes one and closes, Space keeps them open |
-| Alt+C | Mark or clear concentration on the keyboard's row |
+| Alt+C | Mark or clear concentration on the keyboard's row. With several targets, choose one creature first |
 | Alt+S | Cast the next concentration spell of the keyboard's row that needs no roll |
 | Alt+A | Mark the keyboard's row absent or present. For a monster at 0 HP: skip or keep its turns |
 | Delete | Remove the keyboard's row from the fight, when the keyboard is in the list |

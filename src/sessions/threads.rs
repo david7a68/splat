@@ -234,7 +234,7 @@ impl Sessions {
         });
         let mut undo = match result {
             Ok(undo) => undo,
-            Err(fault) => return refuse(self, fault.words()),
+            Err(fault) => return refuse(self, &fault.words_of(Some(&label))),
         };
         let (done, verb) = match change {
             Edit::Complete(_) => ("Completed", "tick"),
@@ -247,7 +247,7 @@ impl Sessions {
             .swap(entries.join(" "), words, act, move |sessions| {
                 undo = sessions
                     .with_thread_note(session, |draft| undo.undo(draft))
-                    .map_err(|fault| fault.words().to_owned())?;
+                    .map_err(|fault| fault.words_of(Some(&label)))?;
                 sessions.wants_index_refresh = true;
                 Ok(())
             });
