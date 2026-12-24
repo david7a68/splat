@@ -52,9 +52,7 @@ fn switcher_and_folder_locks_name_the_available_exit() {
     shell.expect_contains(&removed.name);
     shell.press("ctrl-z");
     shell.expect_contains(reason);
-    assert!(shell.read_app(|app| app.timeline.position(&day).is_some()));
-    shell.press("ctrl-z");
-    assert!(shell.read_app(|app| app.timeline.position(&day).is_none()));
+    shell.undo_day_after_refusal(&day);
     shell.click("Settings");
     shell.screen_reader();
     let undo = format!("Undo remove {}", removed.name);

@@ -9,6 +9,8 @@ pub(super) struct Acts {
     before: ResultOrder,
     /// The newest one that `new_act_is_in_reach` saw.
     seen: ResultOrder,
+    /// The Undo of an act that a press made comes with the reply to a write.
+    awaited: Option<ResultOrder>,
 }
 
 /// All acts until now are old. A test that changes the app from inside starts here again: it can do
@@ -19,6 +21,7 @@ impl Default for Acts {
         Self {
             before: now,
             seen: now,
+            awaited: None,
         }
     }
 }
@@ -27,16 +30,32 @@ impl Acts {
     pub(super) fn gesture(&mut self) {
         self.before = ResultOrder::latest_with_undo();
     }
+
+    /// The test did something inside the app, when `newest` was the newest act. One that it made
+    /// there, or in another window before, is old.
+    pub(super) fn inside_app(&mut self, newest: ResultOrder) {
+        let elsewhere = newest != self.seen && self.awaited != Some(newest);
+        if elsewhere || newest != ResultOrder::latest_with_undo() {
+            *self = Self::default();
+        }
+    }
 }
 
 impl Shell {
     #[track_caller]
     pub(super) fn new_act_is_in_reach(&mut self, by_input: bool) {
         let made = ResultOrder::latest_with_undo();
-        let seen = std::mem::replace(&mut self.acts.seen, made);
         // Another window of the test can make the newest act.
-        let mine = seen != made && made > self.acts.before;
-        if !mine || !by_input || ResultOrder::undo_comes_later() {
+        let mine = by_input && made > self.acts.before;
+        if ResultOrder::undo_comes_later() {
+            if mine && self.acts.seen != made {
+                self.acts.awaited = Some(made);
+            }
+            return;
+        }
+        // A reply can bring no Undo. Then the next act is another one.
+        let mine = self.acts.awaited.take() == Some(made) || mine;
+        if std::mem::replace(&mut self.acts.seen, made) == made || !mine {
             return;
         }
         let found = self.update_root(|root, _, _| {

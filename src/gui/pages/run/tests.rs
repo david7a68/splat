@@ -645,11 +645,7 @@ fn a_changed_run_file_stops_undo_and_keeps_both_versions() {
     shell.capture("encounter-run__07b-undo-refused-file-changed__1200x800");
     shell.show_page(Page::Timeline);
     shell.update(|root, window, cx| window.focus(&root.focus, cx));
-    shell.press("ctrl-z");
-    assert!(
-        shell.read_app(|app| app.timeline.position(&earlier).is_none()),
-        "skip the refused fight step"
-    );
+    shell.undo_day_after_refusal(&earlier);
     shell.show_page(Page::Run);
     shell.click("Replace the file with this fight");
     let note = folder.join("Notes/Emberfall Rumours.md");

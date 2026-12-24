@@ -8,6 +8,40 @@ type OfferFn<W> = Rc<dyn Fn(&mut W)>;
 /// The one line for an act that did nothing.
 const REFUSED: &str = "\0refused";
 
+thread_local! {
+    /// The last step that refused an Undo and the last that refused a Redo, each with the newest act
+    /// then. It stays when the step leaves its store.
+    static STUCK: std::cell::Cell<[Option<(ResultOrder, ResultOrder)>; 2]> =
+        const { std::cell::Cell::new([None; 2]) };
+}
+
+/// How a try of a step ended, by key or by button.
+pub fn tried(id: ResultOrder, redo: bool, refused: bool) {
+    let mut stuck = STUCK.get();
+    let last = &mut stuck[usize::from(redo)];
+    if refused {
+        *last = Some((id, ResultOrder::latest_with_undo()));
+    } else if last.is_some_and(|(stuck, _)| stuck == id) {
+        *last = None;
+    }
+    STUCK.set(stuck);
+}
+
+/// The DM pressed for a step that refused, and the keys come to another one. They name it and ask.
+/// A new act ends this. When an old act refused its button, Ctrl+Z still takes the newest act at once.
+pub fn past_refused(id: ResultOrder, redo: bool) -> bool {
+    let newest = ResultOrder::latest_with_undo();
+    let passes = |(stuck, then)| stuck != id && then == newest && (redo || id != newest);
+    STUCK.get()[usize::from(redo)].is_some_and(passes)
+}
+
+/// The DM went on past the step that refused.
+pub fn go_past_refused(redo: bool) {
+    let mut stuck = STUCK.get();
+    stuck[usize::from(redo)] = None;
+    STUCK.set(stuck);
+}
+
 #[derive(PartialEq)]
 enum Kind {
     // These one-way callbacks rely on changed() to protect newer words.
@@ -518,6 +552,7 @@ impl<W: ?Sized> Acts<W> {
             return;
         };
         let act = &mut self.here[at];
+        tried(id, !act.applied(), true);
         if act.applied() {
             act.waiting = None;
             act.refused = Some(why.into());
@@ -540,7 +575,10 @@ impl<W: ?Sized> Acts<W> {
         };
         if let Some(why) = why {
             self.blocked(id, why);
-        } else if act.kind == Kind::Swap {
+            return true;
+        }
+        tried(id, !act.applied(), false);
+        if act.kind == Kind::Swap {
             act.move_at(when);
         } else {
             self.here.retain(|a| a.id != id);
@@ -567,13 +605,15 @@ pub fn undo<W: ?Sized>(
 ) -> Option<String> {
     let act = acts(world).here.iter_mut().find(|a| a.id == id);
     let ready = act.filter(|a| a.waiting.is_none());
-    let Some((mut run, owner)) = ready.and_then(|a| Some((a.run.take()?, a.owner.clone()))) else {
+    let parts = ready.and_then(|a| Some((a.run.take()?, a.owner.clone(), !a.applied())));
+    let Some((mut run, owner, redo)) = parts else {
         return Some("That change is no longer available.".into());
     };
     acts(world).changed(REFUSED);
     let why = run(world).err();
     let acts = acts(world);
     let Some(at) = acts.here.iter().position(|a| a.id == id) else {
+        tried(id, redo, why.is_some());
         if let Some(why) = &why {
             acts.refuse(why);
             let refusal = acts.here.last_mut()?;
@@ -587,6 +627,7 @@ pub fn undo<W: ?Sized>(
     if let Some(why) = &why {
         acts.blocked(id, why);
     } else if act.waiting.is_none() {
+        tried(id, redo, false);
         if act.kind == Kind::Swap {
             act.moved();
         } else {
