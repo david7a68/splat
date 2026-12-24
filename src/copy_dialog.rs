@@ -228,7 +228,7 @@ fn load(source: &CopySource, campaigns: &Campaigns, ctx: &StateContext) -> Loadi
     Loading::Checking(ctx.background(move || {
         let catalogue = Catalogue::load(&modules, campaign.as_ref())?;
         let whole = active
-            .and_then(|active| CampaignDocument::load_with_modules(&active, &modules).ok())
+            .and_then(|active| CampaignDocument::load(&active).ok())
             .map(|document| document.whole_packages(&catalogue))
             .unwrap_or_default();
         Ok(Contents { catalogue, whole })
