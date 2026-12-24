@@ -308,6 +308,26 @@ fn remove_campaign_and_undo() {
     assert!(shell.read_app(|app| !app.campaigns.all().iter().any(|c| c.id == second.id)));
     assert!(!manifest.exists());
     shell.expect_bounds("Undo remove Renamed By Hand", "a refused Undo stays");
+    // With nothing older left the key tries it again, as its button does.
+    let back = |app: &crate::Splat| app.campaigns.all().iter().any(|c| c.id == second.id);
+    let refused = shell.read_root_window(|root, _, _| root.undo.answered);
+    shell.press("ctrl-z ctrl-z");
+    let again = shell.read_root_window(|root, _, _| root.undo.answered);
+    assert!(
+        refused.is_some() && again == refused,
+        "the refused act again"
+    );
+    assert!(shell.has_text(|message| message.starts_with(why)) && !shell.read_app(back));
+    std::fs::write(&manifest, &renamed).unwrap();
+    shell.press("ctrl-z");
+    if !shell.read_app(back) {
+        shell.press("ctrl-z");
+    }
+    assert!(shell.read_app(back), "the key puts it back");
+    shell.click(&format!("id:campaign-more-{}", second.id));
+    shell.click("Remove from Splat");
+    std::fs::remove_file(&manifest).unwrap();
+    shell.press("ctrl-z");
     let order = |shell: &mut Shell| {
         shell.read_app(|app| app.campaigns.all().iter().map(|c| c.id).collect::<Vec<_>>())
     };
@@ -324,6 +344,27 @@ fn remove_campaign_and_undo() {
     assert_eq!(order(&mut shell), before);
     assert_eq!(active(&mut shell), Some(first.id));
     assert!(!shell.has_target(&format!("Undo remove {}", first.name)));
+    // A running fight locks the list of campaigns. That is no refusal, and it ends with the fight.
+    let gone = next;
+    shell.click(&format!("id:campaign-more-{}", gone.id));
+    shell.click("Remove from Splat");
+    crate::gui::pages::run::tests_open::open_saved(&mut shell, crate::fixtures::RUN);
+    shell.show_page(Page::Library);
+    let lock = "Pause the fight to change campaigns.";
+    shell.press("ctrl-z ctrl-z");
+    assert!(shell.has_text(|words| words == lock), "the key says why");
+    shell.show_page(Page::Run);
+    shell.click_through(&["Fight menu", "Pause fight"]);
+    shell.show_page(Page::Settings);
+    shell.click("Recent actions");
+    shell.expect_target(
+        &format!("Undo remove {}", gone.name),
+        "it still has its Undo",
+    );
+    assert!(
+        !shell.has_text(|words| words.contains(lock)),
+        "the lock is gone"
+    );
 }
 #[test]
 fn add_the_first_campaign() {

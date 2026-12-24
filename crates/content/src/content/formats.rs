@@ -132,6 +132,28 @@ fn world_fault(key: &'static str, line: usize, text: &str) -> Flag {
     Flag::unread(world_field(key), line, &label, &shown, help)
 }
 
+/// The name of a property on the page of a note of this type, from its key in the file.
+pub fn property_label(key: &str, kind: &str) -> String {
+    let mut fields = WORLD_FIELDS.iter().chain(&[("tags", "tags")]);
+    let Some((field, _)) = fields.find(|(_, file)| *file == key) else {
+        return key.to_owned();
+    };
+    own_label(field, kind).map_or_else(|| layout_label(field), str::to_owned)
+}
+
+/// The name that a type of note gives to a property.
+pub fn own_label(field: &str, kind: &str) -> Option<&'static str> {
+    Some(match (kind, field) {
+        ("storyline", "status") => "Party status",
+        ("npc", "image") => "Portrait",
+        ("location", "image") => "Map",
+        ("organization", "image") => "Emblem",
+        ("npc", "part_of") => "Member of",
+        (_, "in") => "Place",
+        _ => return None,
+    })
+}
+
 fn layout_label(key: &str) -> String {
     match key {
         "creature" => "Stat block".into(),

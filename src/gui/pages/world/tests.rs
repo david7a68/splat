@@ -1676,6 +1676,11 @@ fn world_fields_are_written_in_place() {
         shell.choose_menu("Change Party status", "Clear value");
         let cleared = read_note(&story_file);
         assert!(!cleared.contains("Pursuing"), "{cleared}");
+        std::fs::write(&story_file, before.replace("Pursuing", "Lost")).unwrap();
+        shell.click("Undo change to Party status");
+        let why = "The property “Party status” changed.";
+        assert!(shell.has_text(|words| words.contains(why)));
+        std::fs::write(&story_file, cleared).unwrap();
         shell.click("Undo change to Party status");
         expect_disk(&story_file, &before, "Undo the clear");
         shell.reload_index(Some(story));
@@ -1689,7 +1694,15 @@ fn world_fields_are_written_in_place() {
             shell.choose_menu("Add field", "Status");
             shell.click(Query::menu(word));
             let status = format!("splat_status: {}", word.to_lowercase());
-            assert!(read_note(root.join(path)).contains(&status));
+            let changed = read_note(root.join(path));
+            assert!(changed.contains(&status));
+            // The reason has the name of the field on the page.
+            let by_hand = changed.replace(&status, "splat_status: by hand");
+            std::fs::write(root.join(path), &by_hand).unwrap();
+            shell.click("Undo change to Status");
+            assert!(shell.has_text(|words| words.contains("The property “Status” changed.")));
+            expect_disk(&root.join(path), &by_hand, "a refused Undo");
+            std::fs::write(root.join(path), changed).unwrap();
             shell.click("Undo change to Status");
             expect_disk(&root.join(path), &before, "Undo the status");
             shell.reload_index(None);
@@ -4496,7 +4509,8 @@ fn world_status_survives_a_crash_while_the_body_saves() {
     shell.press("ctrl-shift-z");
     assert_eq!(read_note(&file), outside);
     shell.expect_contains("Finch.md changed.");
-    shell.expect_contains("splat_status");
+    // The name that the page shows, and not the key in the file.
+    shell.expect_contains("The property “Status” changed.");
     shell.expect_contains("Nothing was put back.");
     shell.expect_contains("Gone");
     shell.expect_no_target("Undo change to Status", "a refused Redo has no button");

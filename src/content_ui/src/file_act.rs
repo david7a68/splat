@@ -146,7 +146,10 @@ fn properties([before, after, now]: [&str; 3]) -> Result<String, String> {
     {
         if old.get(key) != left.get(key) {
             if current.get(key) != left.get(key) {
-                return Err(format!("The property “{key}” changed."));
+                let kind = left.get("splat_type").map_or("", |lines| lines[0]);
+                let kind = kind.split_once(':').map_or("", |(_, kind)| kind.trim());
+                let name = splat_content::content::formats::property_label(key, kind);
+                return Err(format!("The property “{name}” changed."));
             }
             if !old.contains_key(key) {
                 current.shift_remove(key);

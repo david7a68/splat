@@ -1193,7 +1193,8 @@ keys. A note editor keeps them from its first edit on, also when all its edits a
 edits passes both keys on (`Snapshot::steps`), for example after the page gave it another name. From there the
 first press always names the action and asks the DM to press again, also when the page shows it. With no action
 left the note says nothing. Beside a running fight it keeps both keys always. A text field of one line shares them: the key takes what the DM did
-last, the last edit of the field or an act after it (`SplatRoot::edit_is_newer`). The words and the keyboard
+last, the last edit of the field or an act after it (`SplatRoot::edit_is_newer`). An act that Splat makes by itself
+while the DM types, such as the reply of a sync, has its place before the last letter (`ResultOrder::letter`). The words and the keyboard
 stay in the field when the key takes the act. Each edit has a place among the acts (`Edits` in `kit::field`).
 An arrow key that steps a date is an edit (`TextField::keys_edit`). After its edits are stepped back, the field still keeps the key from older acts. When Enter or leaving the field puts its value in the shared
 history, or the app writes other words in it, the edits of the field end (`FieldState::end_edits`). A field

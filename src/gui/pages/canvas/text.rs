@@ -332,6 +332,14 @@ impl State {
         }
     }
 
+    /// A text card is open, and the DM changed nothing in it.
+    pub(crate) fn text_unchanged(&self) -> bool {
+        let Mode::Text(v) = &self.mode else {
+            return false;
+        };
+        v.card.wrote.is_none() && matches!(v.save, Save::Clean)
+    }
+
     pub(crate) fn finish_text(&mut self) {
         if let Some(card) = self.take_text() {
             self.active.text.park(card);

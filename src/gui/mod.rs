@@ -369,13 +369,6 @@ impl SplatRoot {
         false
     }
 
-    fn cancel_undo(&mut self, cx: &mut Context<Self>) {
-        if self.undo.notice.is_some() {
-            self.undo = Default::default();
-            cx.notify();
-        }
-    }
-
     pub fn modal_open(&self, window: &Window, cx: &App) -> bool {
         self.app.window_dialog_open()
             || kit::menu::any_open(window, cx)
@@ -1358,7 +1351,7 @@ impl SplatRoot {
             .capture_key_up(
                 cx.listener(move |root, event: &gpui::KeyUpEvent, window, _| {
                     if event.keystroke.key == "z" {
-                        root.undo.held = false;
+                        root.undo_key_up();
                     }
                     on_release.tick_clock();
                     if matches!(&*event.keystroke.key, "space" | "enter")

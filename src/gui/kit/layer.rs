@@ -21,6 +21,7 @@ pub(super) struct Layers {
     pub(super) tabbed: bool,
     pub(super) tabs: Vec<super::tabs::Row>,
     pub(super) panes: super::pane_step::Drawn,
+    pub(super) typed: super::field::Typed,
     pub(super) focus: super::focus::Seen,
     pub(super) find: super::find::Drawn,
     pub(super) grid_columns: Option<(Bounds<Pixels>, Vec<gpui::ScrollHandle>)>,
