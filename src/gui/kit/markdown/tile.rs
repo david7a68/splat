@@ -126,6 +126,12 @@ impl TileProse {
         Self::show(words.jump_in(scroll).on_note(follow), size)
     }
 
+    /// One muted line in place of a part that stands on the page already.
+    pub(crate) fn leave_out(self, part: Range<usize>, why: &'static str) -> Self {
+        let why = kit::text(Type::Body, colors().muted, why);
+        Self(self.0.hole(part, why, false))
+    }
+
     /// The words as [`Self::section`] shows them, or as [`Self::editor`] does, with no control that
     /// takes the keyboard. The caller puts a layer over them for the pointer.
     pub(crate) fn still(self, body: Range<usize>, edits: bool) -> AnyElement {

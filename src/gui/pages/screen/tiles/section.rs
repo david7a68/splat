@@ -1106,6 +1106,11 @@ fn logs(root: &SplatRoot) -> Option<(bool, Vec<(TabKey, Section)>)> {
     Some((switch, if switch { hidden } else { visible }))
 }
 
+/// The log is in front of its tile on this grid.
+pub(super) fn log_in_sight(root: &SplatRoot) -> bool {
+    logs(root).is_some_and(|(hidden, logs)| !hidden && !logs.is_empty())
+}
+
 fn takes_words(root: &mut SplatRoot, key: &TabKey, section: &Section, cx: &mut gpui::App) -> bool {
     let found = draft_found(root, key, section, cx);
     matches!(found, Some((.., Found::Words(_) | Found::Empty { .. })))

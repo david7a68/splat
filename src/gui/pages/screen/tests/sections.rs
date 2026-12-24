@@ -454,6 +454,48 @@ fn a_composition_ends_in_the_words_it_began_in() {
 /// Before play each tile reads the note of the session on the screen. It opens no note and
 /// writes nothing, and Enter says why. A tile in play does the same while another note waits.
 #[test]
+fn the_whole_note_leaves_the_log_to_its_tile() {
+    let mut shell = plain_session_screen("screen-whole-note", (1200., 800.));
+    let live = r#"{"id":"live","col":0,"row":0,"cols":6,"rows":8,"tabs":[{"id":"view","kind":"current-scene"}]}"#;
+    let log = r#"{"id":"log","col":6,"row":0,"cols":6,"rows":4,"tabs":[{"id":"view","kind":"section","heading":"What happened"}]}"#;
+    let grid = |tiles: &str| {
+        format!(r#"{{"version":2,"grids":[{{"id":"table","name":"Table","tiles":[{tiles}]}}]}}"#)
+    };
+    write_screen(&mut shell, &grid(&format!("{live},{log}")));
+    let name = shell.update_app(|app| {
+        let session = app.sessions.on_screen().session().unwrap();
+        app.sessions.gv_name_of(session).unwrap()
+    });
+    let words = format!(
+        "# {name}\n\nFog.\n\n## What happened\n\nThe ropes were cut.\n\n## Open threads\n\nWho?\n"
+    );
+    load_session(&mut shell, &words);
+    if shell.has_target("Choose section") {
+        shell.choose_menu("Choose section", &name);
+    }
+    for part in [
+        "Whole note",
+        "Fog.",
+        "The What happened tile has these words.",
+        "Who?",
+    ] {
+        shell.expect_tile_text("live", part, "the rest of the note");
+    }
+    shell.expect_tile_text("log", "The ropes were cut.", "the log");
+    let texts = shell.texts().into_iter();
+    assert_eq!(
+        texts
+            .filter(|(text, _)| text == "The ropes were cut.")
+            .count(),
+        1
+    );
+    shell.capture("screen-whole-note__01-log-beside__1200x800");
+    // Without that tile, the note is whole.
+    write_screen(&mut shell, &grid(live));
+    shell.expect_tile_text("live", "The ropes were cut.", "no other tile has it");
+}
+
+#[test]
 fn a_tile_that_cannot_write_reads_and_says_why() {
     const TILES: &str = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
         { "id": "live", "col": 0, "row": 0, "cols": 4, "rows": 5, "tabs": [{ "id": "view", "kind": "current-scene" }] },
