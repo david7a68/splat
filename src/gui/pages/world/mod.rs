@@ -12,6 +12,7 @@ use std::sync::Arc;
 mod checks;
 mod files;
 mod footer;
+pub(crate) use files::rename;
 pub(crate) use footer::{guard, note_acts, protect};
 mod list;
 mod mention;
@@ -416,6 +417,7 @@ fn new_menu(
         kit::Button::primary_when(first, (id, 0u32), format!("New {}", icons::DOWN))
             .icon(icons::ADD)
             .name("New ▾")
+            .hint(kit::new_key::hint("New note"))
             .blocked(loading.then_some("Wait for the notes to load before creating a note.")),
     );
     let choice = |item: kit::MenuItem, kind| {

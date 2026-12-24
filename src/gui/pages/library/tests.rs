@@ -208,7 +208,7 @@ fn library_search_layout() {
             loaded(shell);
             search(shell, "Deep frost");
             shell.click_starting("Deep frost · ");
-            shell.click("Edit Markdown");
+            shell.click("Markdown");
             let ready = |shell: &mut Shell| {
                 shell.read_app(|app| app.library.new_entry_blocked(&app.campaigns).is_none())
             };
@@ -625,7 +625,7 @@ fn library_browse() {
     open_row(&mut shell, "Wizard · Class");
     shell.expect_library_entry("Wizard");
     shell.capture("library-browse__05-class-traits-and-features__1200x800");
-    shell.click("Source");
+    shell.click("Markdown");
     assert!(shell.library_source_open());
     shell.expect_contains("Copy to… makes one you can edit.");
     let words = |shell: &mut Shell| {
@@ -673,7 +673,7 @@ fn library_browse() {
     assert!(!empty.read_app(|app| app.library.package_draft()));
     empty.press("escape");
     scope(&mut empty, "Ashen Marches");
-    empty.click_through(&["Ash Exposure · Rule", "Edit Markdown", "Markdown editor"]);
+    empty.click_through(&["Ash Exposure · Rule", "Markdown", "Markdown editor"]);
     empty.type_text(DRAFT_WORDS);
     scope(&mut empty, "Made for this campaign");
     assert!(empty.shows_text("No entries of your own yet"));
@@ -693,7 +693,7 @@ fn library_conflict_layout() {
         |shell| {
             library(shell);
             scope(shell, "Ashen Marches");
-            shell.click_through(&["Ash Exposure · Rule", "Edit Markdown", "Markdown editor"]);
+            shell.click_through(&["Ash Exposure · Rule", "Markdown", "Markdown editor"]);
             shell.press("ctrl-end");
             shell.insert_text(SECOND_WORDS);
             assert!(shell.shows_text("Unsaved"));
@@ -750,7 +750,7 @@ fn library_author() {
     shell.click("Ash Exposure · Rule");
     shell.expect_library_entry("Ash Exposure");
     shell.capture("library-author__01-local-package__1200x800");
-    shell.click("Edit Markdown");
+    shell.click("Markdown");
     assert!(shell.library_source_open());
     shell.capture("library-author__02-edit-markdown__1200x800");
     shell.click("Markdown editor");
@@ -762,7 +762,7 @@ fn library_author() {
         shell.update(|root, _, cx| root.pages.library.editor.as_ref().unwrap().1.selected(cx))
     };
     let before_preview = caret(&mut shell);
-    shell.click_through(&["Read", "Edit Markdown"]);
+    shell.click_through(&["Read", "Markdown"]);
     assert_eq!(caret(&mut shell), before_preview);
     shell.press("ctrl-end");
     assert!(shell.shows_text("Unsaved") && shell.shows_text("Draft only"));
@@ -945,7 +945,7 @@ fn library_author_small() {
     scope(&mut shell, "Ashen Marches");
     shell.click("Ash Exposure · Rule");
     shell.capture("library-author__01-local-package__960x640");
-    shell.click("Edit Markdown");
+    shell.click("Markdown");
     shell.capture("library-author__02-edit-markdown__960x640");
     shell.press("ctrl-k");
     shell.type_in("id:library-new", "Ember cat");
@@ -966,7 +966,7 @@ fn library_author_small() {
     });
     shell.press("escape");
     scope(&mut shell, "Ashen Marches");
-    shell.click_through(&["Ash Exposure · Rule", "Edit Markdown", "Markdown editor"]);
+    shell.click_through(&["Ash Exposure · Rule", "Markdown", "Markdown editor"]);
     shell.press("ctrl-end");
     shell.type_text(DRAFT_WORDS);
     shell.click("Read");
@@ -1343,11 +1343,11 @@ fn library_file_fault() {
             .expect("the unreadable file's row, named by its path");
     shell.click(&row);
     shell.expect_bounds("Try again", "the fault offers Try again");
-    shell.expect_no_target("Edit Markdown", "a file that is not text has no Markdown");
+    shell.expect_no_target("Markdown", "a file that is not text has no Markdown");
     shell.capture("library-file-fault__01-package-file-not-text__1200x800");
     search(&mut shell, "Ash Exposure");
     open_row(&mut shell, "Ash Exposure · ");
-    shell.click("Edit Markdown");
+    shell.click("Markdown");
     shell.press("ctrl-end");
     shell.type_text(DRAFT_WORDS);
     let kept = shell.library_draft();
@@ -1771,7 +1771,7 @@ fn presses_while_a_search_runs(shell: &mut Shell) {
     // Beside a draft, a row opens in Lookup.
     search(shell, "ash exposure");
     shell.press("enter");
-    shell.click_through(&["Edit Markdown", "Markdown editor"]);
+    shell.click_through(&["Markdown", "Markdown editor"]);
     shell.press("ctrl-end");
     shell.type_text("Unsaved.");
     let wolves = ask(shell, "wolf", "fireball");
@@ -1969,7 +1969,7 @@ fn library_keys() {
         root.app.library.press(row.at);
     });
     shell.expect_library_entry(&third);
-    shell.click_through(&["Edit Markdown", "Markdown editor"]);
+    shell.click_through(&["Markdown", "Markdown editor"]);
     shell.press("ctrl-end");
     shell.type_text(DRAFT_WORDS);
     shell.click("Timeline");
@@ -2055,17 +2055,27 @@ fn menu_items(shell: &mut Shell, one: &str) -> Vec<String> {
     items.into_iter().map(|(_, name)| name).collect()
 }
 
-/// The `acts` that the reader has, in their order: its tools, then its menu.
+/// The `acts` that the reader has, in their order: its tools, then its menu. The names are those of
+/// the row's menu, where the reader's view `Markdown` is the act `Edit Markdown`.
 fn reader_acts(shell: &mut Shell, acts: &[&str]) -> Vec<String> {
+    const NAMES: (&str, &str) = ("Edit Markdown", "Markdown");
+    let here = |act: &str| match act == NAMES.0 {
+        true => NAMES.1.to_owned(),
+        false => act.to_owned(),
+    };
     let tools = acts
         .iter()
-        .filter_map(|act| Some((shell.bounds(act)?.left(), *act)));
+        .filter_map(|act| Some((shell.bounds(&here(act))?.left(), *act)));
     let mut tools: Vec<_> = tools.collect();
     tools.sort_by(|(a, _), (b, _)| a.partial_cmp(b).unwrap());
     let mut all: Vec<_> = tools.iter().map(|(_, act)| (*act).to_owned()).collect();
     if let Some(rest) = acts.iter().find(|act| !all.iter().any(|tool| tool == *act)) {
         shell.click("id:library-more");
-        all.extend(menu_items(shell, rest));
+        let items = menu_items(shell, &here(rest)).into_iter();
+        all.extend(items.map(|item| match item == NAMES.1 {
+            true => NAMES.0.to_owned(),
+            false => item,
+        }));
         shell.press("escape");
     }
     all
@@ -2275,7 +2285,7 @@ fn the_acts_of_an_entry_follow_its_owner_and_its_state() {
     assert!(!drags(&mut shell, "Cinder Wolf"), "Lookup has the old file");
     shell.reload_index(Some(id));
     assert!(drags(&mut shell, "Cinder Wolf"));
-    shell.click("Edit Markdown");
+    shell.click("Markdown");
     let draft = format!("{}\nIt guards the ford.", shell.library_draft());
     shell.update_and_notify(|root| root.app.library.edit_draft(&draft));
     shell.synced_change_of(packaged.to_str().unwrap(), wolf.as_bytes(), |root| {
@@ -3053,7 +3063,7 @@ fn the_active_row_shows_when_the_keyboard_comes() {
             shell.drag(from, gpui::point(left + px(320.), from.y));
         }),
         ("a save", "Ash Warden 04", &|shell| {
-            shell.click_through(&["Edit Markdown", "Markdown editor"]);
+            shell.click_through(&["Markdown", "Markdown editor"]);
             let text = shell.library_draft();
             let raised = text.replace("1 (XP 200; PB +2)", "30 (XP 155,000; PB +9)");
             assert_ne!(raised, text);
@@ -3391,7 +3401,7 @@ fn package_about() {
     loaded(&mut shell);
     assert!(!shell.has_target("Undo package choice"));
     let folder = package_folder(&mut shell);
-    shell.click("Edit Markdown");
+    shell.click("Markdown");
     let original = shell.library_draft();
     let renamed = crate::content_workspace::patch_fields(
         &original,
@@ -3501,7 +3511,7 @@ fn package_rename() {
     shell.click_starting("All kinds ");
     search(&mut shell, "Cinder Wolf");
     open_row(&mut shell, "Cinder Wolf · ");
-    shell.click("Edit Markdown");
+    shell.click("Markdown");
     let draft = shell.library_draft();
     let typed = format!("{draft}\nHit Points 24 (4d8 + 4)\n");
     let edited = typed.clone();
@@ -3672,7 +3682,7 @@ fn package_delete_entry() {
             app.library.edit_draft(&draft);
         });
     };
-    shell.click("Edit Markdown");
+    shell.click("Markdown");
     append(&mut shell, "The draft survives a deleted file.\n");
     std::fs::remove_file(&rules).unwrap();
     shell.focus_window_again();
@@ -3709,7 +3719,7 @@ fn duplicate_repair_layout() {
             library(shell);
             search(shell, "Cinder Wolf");
             open_row(shell, "Cinder Wolf · ");
-            shell.click("Edit Markdown");
+            shell.click("Markdown");
         },
         |shell| {
             let editor = shell.expect_unclipped("Markdown editor");
@@ -3775,7 +3785,7 @@ fn package_duplicate_id() {
     shell.expect_index();
     loaded(&mut shell);
     open_row(&mut shell, "Cinder Wolf · ");
-    shell.click("Edit Markdown");
+    shell.click("Markdown");
     assert!(shell.library_source_open());
     shell.capture("package-duplicate-id__02-duplicate-original-editor__1200x800");
     let original = package.join("Creatures/Cinder Wolf.md");
@@ -4155,7 +4165,7 @@ fn library_navigation() {
     shell.press("escape");
     assert!(!shell.has_target(north), "Escape closes the choices");
     ask(&mut shell);
-    shell.click_through(&["Edit Markdown", "Read"]);
+    shell.click_through(&["Markdown", "Read"]);
     assert!(!shell.has_target(north), "editing closes the choices");
     ask(&mut shell);
     open_row(&mut shell, "Ash Exposure · ");
@@ -4617,7 +4627,7 @@ fn two_paused_copies_keep_their_inputs_after_a_move() {
     library(&mut shell);
     shell.replace_in("id:library-search", "Ashfall");
     shell.click_starting("Ashfall · ");
-    shell.click("Edit Markdown");
+    shell.click("Markdown");
     let draft = format!("{}\nThe ash is warm.", shell.library_draft());
     shell.update_and_notify(|root| root.app.library.edit_draft(&draft));
     shell.click(menu);
@@ -4656,7 +4666,7 @@ fn a_waiting_source_can_be_copied_and_retired_while_another_is_open() {
     library(&mut shell);
     shell.replace_in("id:library-search", "Ash Exposure");
     shell.click_starting("Ash Exposure · ");
-    shell.click("Edit Markdown");
+    shell.click("Markdown");
     let draft = format!("{}\nThe road is closed.", shell.library_draft());
     shell.update_and_notify(|root| {
         root.app.library.edit_draft(&draft);
@@ -4679,7 +4689,7 @@ fn a_waiting_source_can_be_copied_and_retired_while_another_is_open() {
     library(&mut shell);
     shell.replace_in("id:library-search", "Captain Varra");
     shell.click_starting("Captain Varra · ");
-    shell.click("Edit Markdown");
+    shell.click("Markdown");
     shell.update_and_notify(|root| {
         root.app.library.edit_draft("A second edit");
         root.checkpoint();
@@ -5043,7 +5053,7 @@ fn package_to_table() {
     shell.capture("package-to-table__04-new-package-at-the-table__1200x800");
     library(&mut shell);
     if !shell.library_source_open() {
-        shell.click("Edit Markdown");
+        shell.click("Markdown");
     }
     let text = shell.library_draft();
     let edited = text
@@ -5211,7 +5221,7 @@ fn reader_more_follows_the_open_file() {
     ] {
         let mut shell = Shell::sized("library-more", Seed::Campaign, w as f32, h as f32);
         let editor_beside_lookup = |shell: &mut Shell, previous: &mut gpui::Pixels| {
-            reader_action(shell, "Edit Markdown");
+            reader_action(shell, "Markdown");
             assert!(shell.library_source_open());
             let editor = shell.expect_unclipped("Markdown editor");
             assert!(editor.size.width >= *previous);

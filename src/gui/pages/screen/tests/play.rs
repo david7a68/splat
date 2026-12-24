@@ -659,7 +659,10 @@ fn the_starter_grid_is_ready_to_write() {
     let height = tile_box(&mut shell, "party").size.height;
     let note = "## At the pier\n\n- [ ] Warn the clerk.\n\n## What happened\n\nThe ferry left.";
     shell.update_and_notify(|root| root.app.sessions.gv_note_set(note));
+    let place = shell.expect_unclipped("Open task: Warn the clerk.");
     shell.click("Open task: Warn the clerk.");
+    let ticked = shell.expect_unclipped("Done task: Warn the clerk.");
+    assert_eq!(ticked, place, "a tick moves no words");
     shell.expect_session_words(&note.replace("[ ]", "[x]"), "a task in the scene");
     shell.capture("undo__current-task__960x640");
     shell.press("ctrl-z");

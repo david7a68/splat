@@ -214,7 +214,7 @@ pub(crate) fn render_account(
         .into_any_element()
 }
 
-fn reload(root: &mut SplatRoot) {
+pub(crate) fn reload(root: &mut SplatRoot) {
     let list_held = root.leave_campaign().is_err();
     root.app.reload_from_disk(!list_held);
     archives::rescan(root);
@@ -238,12 +238,28 @@ fn reload_words(root: &SplatRoot) -> String {
     if let Some(fault) = &app.lookup.error {
         return fault.clone();
     }
-    const NOT_READ: &str = "Splat did not read the list of campaigns.";
-    match (asked.list_held, app.blocked_switch()) {
-        (false, _) => "Splat read the files again.".into(),
-        (true, Some(why)) => format!("{NOT_READ} {why} Then reload again."),
-        (true, None) => format!("{NOT_READ} Reload again."),
+    match asked.list_held {
+        false => "Splat read the files again.".into(),
+        true => list_not_read(app),
     }
+}
+
+fn list_not_read(app: &crate::Splat) -> String {
+    const NOT_READ: &str = "Splat did not read the list of campaigns.";
+    match app.blocked_switch() {
+        Some(why) => format!("{NOT_READ} {why} Then reload again."),
+        None => format!("{NOT_READ} Reload again."),
+    }
+}
+
+/// What F5 says. Settings has its own line for that.
+pub(crate) fn reload_notice(root: &SplatRoot) -> Option<String> {
+    let asked = root.pages.settings.reload.as_ref()?;
+    let elsewhere = root.app.page != crate::Page::Settings;
+    elsewhere.then(|| match asked.list_held {
+        false => "Splat reads the files again.".into(),
+        true => list_not_read(&root.app),
+    })
 }
 
 /// What holds on this computer, for every campaign.
@@ -251,6 +267,7 @@ fn this_computer(root: &SplatRoot, cx: &Context<SplatRoot>) -> Div {
     let reload = kit::Button::secondary("settings-reload", "Reload from disk")
         .density(Density::Read)
         .icon(crate::gui::icons::REFRESH)
+        .hint("Reload from disk (F5)")
         .on_click(kit::clicked(cx, reload));
     let words = reload_words(root);
     let status = kit::help(words.clone()).id("settings-reload-status");

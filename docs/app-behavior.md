@@ -27,7 +27,8 @@ This reference describes how Splat behaves across pages. The
 - Ctrl+Alt+1 through Ctrl+Alt+8 open the pages in sidebar order. F6 and Shift+F6 move the keyboard
   to the next and the previous pane (a column, a side panel, a tile, the run strip, the sidebar)
   and back to the control it had there. They wait while a menu, a list of results or a dialog is
-  open. Ctrl+Tab and Ctrl+Shift+Tab choose the next and the previous tab. Ctrl+, opens Settings,
+  open. Ctrl+Tab and Ctrl+Shift+Tab choose the next and the previous tab. Ctrl+P and Ctrl+O also
+  search in Lookup, Ctrl+W closes the open side panel, F5 reads the files again, and F2 renames the open World note or session. Ctrl+, opens Settings,
   F11 switches full screen, and Ctrl+Q keeps drafts and quits. Splat asks first if you could lose
   work.
 - **Lookup** (Ctrl+K) opens beside any page. In a note, Ctrl+K links the words selected on one
@@ -67,12 +68,12 @@ This reference describes how Splat behaves across pages. The
 ## Notes, readers and search
 
 - Edit formatted words directly in a note. Splat keeps the Markdown, including line breaks and
-  link destinations. Ctrl+E, or `Source` and `Formatted`, shows Markdown in the focused editor
+  link destinations. Ctrl+E, or `Markdown` and `Formatted`, shows Markdown in the focused editor
   only. The [design system](design-system.md#notes-and-templates) lists the keys of the editor.
 - Drop an image or a link at the insertion caret. A drop keeps all selected
   words, including words out of view. Paste replaces the selection.
 - A session note shows every heading and the whole plan, before and during play. Only the title
-  and date lines of its template hide, and `Source` shows them.
+  and date lines of its template hide, and `Markdown` shows them.
 - Ctrl+F finds where the keyboard is: in the note, the entry or the Lookup reader that you use or
   pressed last. Elsewhere it goes to the page's search field and selects its words. In a dialog or
   a menu it finds only there. It ignores case by default and shows the position, such as

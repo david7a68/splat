@@ -304,7 +304,7 @@ fn a_reader_beside_the_fight_changes_nothing_in_it() {
     // A Library draft keeps Lookup from replacing it.
     shell.press("escape");
     library_entry(&mut shell, "Ash Exposure");
-    shell.click_through(&["Edit Markdown", "Markdown editor"]);
+    shell.click_through(&["Markdown", "Markdown editor"]);
     shell.press("ctrl-end");
     shell.type_text("Unfinished ruling. ");
     shell.press("ctrl-k");

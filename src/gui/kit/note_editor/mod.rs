@@ -884,7 +884,11 @@ pub const KEYS: &[KeyRow<NoteKeyAct>] = &[
     ),
     KeyRow::new(Act::Other, &[Ctrl("k")], "Link words or change a link"),
     KeyRow::new(Act::Other, &[Ctrl("enter")], "Open the link at the caret"),
-    KeyRow::new(Act::Source, &[Ctrl("e")], "Switch Source and Formatted"),
+    KeyRow::new(
+        Act::Source,
+        &[Ctrl("e")],
+        "Switch between Markdown and Formatted",
+    ),
     KeyRow::new(Act::Insert, &[CtrlAltArrows], "Add a table row or column"),
     KeyRow::new(Act::TableMenu, &[Shift("f10")], "Open the menu here"),
     KeyRow::new(Act::Fold, FOLD_KEYS, "Fold the section at the caret"),

@@ -634,6 +634,24 @@ impl SplatRoot {
         cx.notify();
     }
 
+    /// Ctrl+W, from any place. The words in the panel stay as its close button keeps them.
+    fn close_panel_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.modal_open(window, cx) {
+            return;
+        }
+        // The same order as `side_column`: close the panel that shows.
+        if self.lookup_beside() {
+            self.app.lookup.close();
+            window.focus(&self.focus, cx);
+        } else if self.notes_beside() {
+            self.app.sessions.notes_open = false;
+            self.return_from_notes(window, cx);
+        } else {
+            return cx.propagate();
+        }
+        cx.notify();
+    }
+
     fn return_from_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         pages::screen::end_refusal(self);
         if let Some(origin) = self.pages.sessions.planner.notes_origin.take() {
@@ -1258,6 +1276,7 @@ impl SplatRoot {
         places::listeners(keys::listeners(surface, cx), cx)
             .on_key_down(cx.listener(pages::canvas::zoom_key))
             .on_key_down(cx.listener(pages::screen::key_down))
+            .on_key_down(cx.listener(pages::rename_key))
             .when(self.app.page == Page::Screen, |root| {
                 root.on_modifiers_changed(move |event, window, _| {
                     if event.modifiers.alt != alt {

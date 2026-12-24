@@ -820,7 +820,7 @@ fn notebook_layout() {
             let events = shell.expect_unclipped("Events").center().y;
             let last = shell.expect_unclipped("id:last-time-link").center().y;
             assert_eq!(last, events, "Last time shares the line of Events");
-            let toggle = shell.expect_unclipped("Source");
+            let toggle = shell.expect_unclipped("Markdown");
             shell.click("id:session-source");
             assert_eq!(shell.expect_unclipped("Formatted"), toggle);
             shell.click("id:session-source");
@@ -940,7 +940,7 @@ fn notebook_layout() {
             } else {
                 assert_eq!(left.bottom(), main.bottom(), "one bottom edge");
             }
-            shell.expect_unclipped("Source in left editor");
+            shell.expect_unclipped("Markdown in left editor");
             shell.click("Left note text");
             shell.press("ctrl-h");
             shell.type_text("Mara");
@@ -2123,6 +2123,10 @@ fn the_list_finds_and_opens_sessions() {
     shell.click(&format!("id:session-row-{copy}"));
     shell.press("f2");
     assert_eq!(shell.session_form().owner(), Some(copy));
+    shell.click("Cancel");
+    shell.focus_note();
+    shell.press("f2");
+    assert_eq!(shell.session_form().owner(), Some(copy), "F2 from its note");
     shell.click("Cancel");
     shell.press("ctrl-\\");
     shell.expect_no_target(field, "the list folds");

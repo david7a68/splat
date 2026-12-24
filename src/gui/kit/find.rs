@@ -103,7 +103,7 @@ impl Told {
         let skipped = match self.asked - self.done {
             _ if self.changed => return done + " The note changed.",
             0 => String::new(),
-            count => format!(" Skipped {count}. Edit in Source."),
+            count => format!(" Skipped {count}. Edit in Markdown."),
         };
         match self.read_only {
             0 => done + &skipped,

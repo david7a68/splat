@@ -242,7 +242,7 @@ fn left_editor(
         let label = source_word(&left, cx);
         kit::button::line([kit::Button::quiet("session-left-source", label)
             .name(format!("{label} in left editor"))
-            .hint("Switch between Source and Formatted (Ctrl+E)")
+            .hint("Switch between Markdown and Formatted (Ctrl+E)")
             .density(Density::Read)
             .on_click(move |_, window, cx| {
                 left.focus(window, cx);
@@ -257,7 +257,7 @@ fn left_editor(
 fn source_word(editor: &kit::NoteHandle, cx: &gpui::App) -> &'static str {
     match editor.is_source(cx) {
         true => "Formatted",
-        false => "Source",
+        false => "Markdown",
     }
 }
 
@@ -335,7 +335,7 @@ pub(super) fn note_tools(
         let width = button("Formatted").width(window);
         let button = button(source_word(&editor, cx))
             .full_width()
-            .hint("Switch between Source and Formatted (Ctrl+E)")
+            .hint("Switch between Markdown and Formatted (Ctrl+E)")
             .on_click(cx.listener(move |root, _, window, cx| {
                 super::note::toggle_note_source(root, view, window, cx);
                 cx.notify();

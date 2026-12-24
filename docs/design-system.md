@@ -222,10 +222,15 @@ Ctrl+N presses the main act of the page. In a page header, that is the framed bu
 on Packages, `Add campaign…` in Settings. One act of a page has the key (`kit::new_key`). Its hint shows
 the key and F1 names the act. When the act is blocked, the key moves the keyboard to its button, which
 shows the reason. A page without a main act has no Ctrl+N. On Session, World, Library, Party and
-Encounters the key opens the New form. In Templates it starts a template. In Groups it starts a group.
+Encounters, and on the DM screen before play, the key opens the New form. In Templates it starts a template. In Groups it starts a group.
 In World it starts a note, as `Note…` in the `New` menu does, and on a canvas it adds one. On Timeline it
-opens the menu of event kinds. Ctrl+E switches between `Read` and `Source` in the open Library entry. Keep a
+opens the menu of event kinds. Ctrl+E switches between `Read` and `Markdown` in the open Library entry. Keep a
 built-in entry read-only. These page shortcuts leave side panels and open menus or dialogs alone.
+
+Keys that a DM knows from a browser or from Obsidian do the nearest act: Ctrl+P and Ctrl+O search in Lookup,
+Ctrl+W closes the side panel that shows, F5 reads the files again and says so, and Ctrl+/ shows the keys. F2
+renames the row with the ring in a list, else the open World note or session. Ctrl+digit stays with the DM
+screen and the fight. A status starts with a capital on every page, whatever the file holds.
 
 `Keys` (F1) sits beside Settings. The panel opens at the top with the keyboard on its scroll
 area. Show the focused editor’s keys first, then the page’s own keys, `On every page`,
@@ -1529,9 +1534,9 @@ with one name apart (`Creature · CR 1 · ashen-marches/`), because its owner li
 Obsidian` where the folder is a vault, and `Show file`. A long path shortens, with the whole path on hover, and
 the links wrap in a narrow pane.
 
-**The tools** in Library fit one row: `Read` and `Source`, the fight action, `Pin…`, then the other actions.
+**The tools** in Library fit one row: `Read` and `Markdown`, the fight action, `Pin…`, then the other actions.
 What does not fit goes into the menu at the right, and at the narrowest widths the two modes too. `Delete
-entry` is always last in that menu, in red. Back, Forward and another entry close the menu. `Source` is
+entry` is always last in that menu, in red. Back, Forward and another entry close the menu. `Markdown` is
 read only for a book, and says how to make a copy to edit.
 
 **The menu of a row** in Library has the same acts as the tools of that entry, with the same words, order and
@@ -1730,7 +1735,7 @@ was deleted.`). Its repair opens the note's source at the line of the link, and 
 words while the entry is open. A package that is not there is named as a package, without a claim that a
 file was deleted.
 
-**The reader.** `Read` and `Edit Markdown` change the mode, and a built-in entry says `Source`. The tools
+**The reader.** `Read` and `Markdown` change the mode. The tools
 that do not fit go to More. The state line names the owner and what the campaign does with the entry
 (`Chosen for this campaign`, `Required by this campaign`, `Not chosen`), then the path, `Edit in Obsidian`
 and `Show file`. A file that is gone shows its path with no link. `Choose for this campaign` saves the
@@ -3319,7 +3324,7 @@ there is room.
   reference its scroll position. **Open** opens the reference for editing, at the current Find match. A change
   of the reference moves neither the draft nor the session in play.
 - **Editor** is a second editor of the same draft, with its own caret, scroll position, folds, find and
-  **Source**. Where two columns do not fit, the editors stack.
+  **Markdown**. Where two columns do not fit, the editors stack.
 - **Outline** shows the headings with the links under each one. See below.
 - **Canvas** places World notes beside the draft ([Canvases](#canvases)). It has its own splitter width, half of
   the page at first. Without a canvas it has the width of the other views. **Insert link** on a card puts the link
@@ -3403,7 +3408,7 @@ The destination of new events is the session in play, else the highest-numbered 
 newest. When it is not the open note, a line says where events go, with a button that opens that session.
 
 **Messages and tools.** The draft's save state, the **Sections** menu (headed by the word count) and
-**Source** stand below the editor. The note, **Templates** and the form of a new session share
+**Markdown** stand below the editor. The note, **Templates** and the form of a new session share
 the window's result line. A file conflict, a missing file and a
 failed save show a banner above the draft ([Keeping a draft](#keeping-a-draft)); **Compare changes** then puts
 the disk version above the local draft. When two files claim one session, the banner offers to make one a
@@ -3808,7 +3813,7 @@ there keeps that choice. Ctrl+S then saves the note. Pressing a control or selec
 or moving the keyboard away ends the choice. On the Session page, Ctrl+J goes to that section in the draft,
 and Alt+Left goes back.
 
-Its title line has the note's name, date and **Close**. The save state, **Sections** and **Source** stand at its
+Its title line has the note's name, date and **Close**. The save state, **Sections** and **Markdown** stand at its
 foot. When no session is current, the panel offers **Resume session**
 after a restart during play, else it says how to choose one.
 While a form on the Session page has unsaved fields, the panel waits and says why.

@@ -449,7 +449,11 @@ pub(crate) fn render(
     if reviewing || !empty {
         actions.push(read_sheets(root, connected, linked, cx).into());
         if !reviewing && root.app.party.has_members() {
-            actions.push(new_character("party-add", false, &add, cx).into());
+            actions.push(
+                new_character("party-add", false, &add, cx)
+                    .new_key(window, cx)
+                    .into(),
+            );
         }
     }
     actions.push(context.into());
