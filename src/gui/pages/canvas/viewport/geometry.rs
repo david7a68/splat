@@ -388,13 +388,17 @@ impl Layout {
         front: Option<&str>,
         slide: Option<super::Slide>,
     ) -> Vec<Card> {
-        // Groups never move with a note. Keep only the visible ones, in file order.
+        // Keep only the visible groups, in file order. A group that moves can come into view.
         let mut order: Vec<_> = self
             .grid
             .groups
             .iter()
             .copied()
-            .filter(|&at| self.rect(&board.cards()[at]).intersects(&view))
+            .filter(|&at| {
+                let card = &board.cards()[at];
+                let moves = slide.is_some_and(|slide| slide.position(card).is_some());
+                moves || self.rect(card).intersects(&view)
+            })
             .collect();
         let groups = order.len();
         self.candidates(view, &mut order);

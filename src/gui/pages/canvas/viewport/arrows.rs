@@ -892,12 +892,17 @@ pub(super) fn bar(
                 })
             })
     };
-    let covers_title = |r: &Rect| {
-        cards.iter().any(|card| {
-            let mut title = layout.rect(card);
-            title.size.height = title.size.height.min(Density::Read.control() + XS * 2.);
-            r.intersects(&title)
-        })
+    let covers = |r: &Rect, card: &Card| {
+        let mut title = layout.rect(card);
+        title.size.height = title.size.height.min(Density::Read.control() + XS * 2.);
+        r.intersects(&title)
+    };
+    let covers_title = |r: &Rect| cards.iter().any(|card| covers(r, card));
+    let covers_group = |r: &Rect| {
+        let mut groups = cards
+            .iter()
+            .filter(|card| matches!(card.content, Content::Group { .. }));
+        groups.any(|card| covers(r, card))
     };
     // Leave room for an edge dot only if the bar still clears the next card.
     let spaced = options(theme::MIN_TARGET);
@@ -917,6 +922,11 @@ pub(super) fn bar(
         .chain(&flush)
         .find(|r| !r.intersects(&at) && clear(r) && !covers_title(r))
         .or_else(|| options.iter().find(|r| !covers_title(r) && clear(r)))
+        // In a small view each side can cover a title. The name of a group goes before one of a card.
+        .or_else(|| {
+            let mut free = options.iter().filter(|r| !r.intersects(&at) && clear(r));
+            free.find(|r| !covers_group(r))
+        })
         .or_else(|| options.iter().find(|r| !r.intersects(&at) && clear(r)))
         .or_else(|| options.iter().find(|r| clear(r)))
         .copied()

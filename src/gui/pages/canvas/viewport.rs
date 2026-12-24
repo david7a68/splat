@@ -9,6 +9,7 @@ use crate::gui::kit::WithTooltip as _;
 use crate::gui::kit::{Chord, key_table};
 use crate::gui::theme::{self, Density, S, Type, TypeFace, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Bounds, Context, Div, ElementId, InteractiveElement, IntoElement, MouseButton,
     ParentElement, Pixels, Point, ScrollHandle, Stateful, StatefulInteractiveElement, Styled,
@@ -298,6 +299,11 @@ impl State {
 
     pub(super) fn return_to(&mut self, id: &str) {
         self.resume(id);
+        self.show(id);
+    }
+
+    /// Move the board as little as needed. The keyboard stays where it is.
+    pub(super) fn show(&mut self, id: &str) {
         self.reveal = Some(Reveal::Jump(id.to_owned()));
     }
 
@@ -409,7 +415,7 @@ fn neighbour(board: &Board, id: &str, direction: &str) -> Option<String> {
 
 #[derive(Clone, Copy)]
 struct Slide<'a> {
-    lead: &'a str,
+    lead: &'a Card,
     group: Option<&'a super::Selection>,
     dx: i32,
     dy: i32,
@@ -419,7 +425,7 @@ impl<'a> Slide<'a> {
     fn new(root: &'a SplatRoot, drag: &'a Drag, (x, y): (i32, i32)) -> Option<Self> {
         let start = super::board(root)?.card(&drag.id)?;
         Some(Self {
-            lead: &drag.id,
+            lead: start,
             group: super::selection(root).filter(|s| s.contains(&drag.id)),
             dx: x.saturating_sub(start.x),
             dy: y.saturating_sub(start.y),
@@ -427,7 +433,10 @@ impl<'a> Slide<'a> {
     }
 
     fn position(&self, card: &Card) -> Option<(i32, i32)> {
-        (card.id == self.lead || self.group.is_some_and(|s| s.contains(&card.id))).then(|| {
+        let moves = card.id == self.lead.id
+            || self.group.is_some_and(|s| s.contains(&card.id))
+            || self.lead.holds(card);
+        moves.then(|| {
             (
                 card.x.saturating_add(self.dx),
                 card.y.saturating_add(self.dy),
@@ -443,7 +452,9 @@ fn place(root: &mut SplatRoot, drag: &Drag, to: (i32, i32)) {
             "The canvas changed on disk. The cards stay where they were.".into(),
         );
     }
-    if !super::chosen(root, &drag.id) {
+    let group = super::board(root).and_then(|board| board.card(&drag.id));
+    let group = group.is_some_and(|card| matches!(card.content, Content::Group { .. }));
+    if !group && !super::chosen(root, &drag.id) {
         super::choose_card(root, &drag.id);
     } else if matches!(root.pages.canvas.mode, Mode::Search(..)) {
         root.pages.canvas.reset();
@@ -604,7 +615,7 @@ key_table::actions! {
 pub(crate) fn key_section() -> key_table::Section {
     let place = "the card title has the keyboard";
     key_table::Section::in_mode("On a canvas card", place, CARD_KEYS).note(
-        "Enter edits the note, opens a short card in World or reconnects a missing note. Tab into long text to scroll it. On an arrow, Space selects, Enter edits the label and Delete removes the selected arrow. Escape returns to the title or cancels a move. Shift+click or Shift+drag on empty space selects several cards. Ctrl+A selects note and text cards. On the board, typed words start a text card. Ctrl+V pastes a text card. Shift+F10 on the board opens Add text and Add note here. Drag empty space to pan. Ctrl+wheel or pinch to zoom. Ctrl++ and Ctrl+− zoom the board. Ctrl+0 restores 100%. Shift+1 fits the board.",
+        "Enter edits the note, opens a short card in World or reconnects a missing note. Tab into long text to scroll it. On an arrow, Space selects, Enter edits the label and Delete removes the selected arrow. Enter on a group edits its name. Escape returns to the title or cancels a move. Shift+click or Shift+drag on empty space selects several cards. Ctrl+A selects note and text cards. On the board, typed words start a text card. Ctrl+V pastes a text card. Shift+F10 on the board opens Add text and Add note here. Drag empty space to pan. Ctrl+wheel or pinch to zoom. Ctrl++ and Ctrl+− zoom the board. Ctrl+0 restores 100%. Shift+1 fits the board.",
     )
 }
 
@@ -671,6 +682,15 @@ fn card_key_down(
     let (id, key) = (drag.id.as_str(), event.keystroke.key.as_str());
     if key == "escape" && root.pages.canvas.viewport().cancel_nudge() {
         return true;
+    }
+    if key == "enter" && !event.keystroke.modifiers.modified() && !event.is_held {
+        let state = &mut root.pages.canvas;
+        let group = (state.tab().and_then(|tab| tab.board.card(id)))
+            .is_some_and(|card| matches!(card.content, Content::Group { .. }));
+        if group && matches!(state.mode, Mode::Browse) {
+            state.open_group(id);
+            return true;
+        }
     }
     let action = card_key(event, cx).filter(|action| !matches!(action, CardKey::Menu));
     let Some(action) = action else { return false };
@@ -1053,6 +1073,15 @@ fn begin(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
+    let card = super::board(root).and_then(|board| board.card(&drag.id));
+    let group = card.is_some_and(|card| matches!(card.content, Content::Group { .. }));
+    if group && window.modifiers().shift {
+        // The name of a group is a part of the board, and Shift draws a box there. The drag starts
+        // after this call.
+        return window.defer(cx, |window, cx| {
+            kit::drag::escape(window, cx);
+        });
+    }
     let revision = drag.revision;
     let timer = cx.spawn_in(window, async move |this, cx| {
         loop {
@@ -1114,6 +1143,62 @@ fn card_hit(r: Bounds<Pixels>, group: bool, at: Point<Pixels>) -> bool {
             || !r.inset(S).contains(&at))
 }
 
+fn group_menu(
+    menu: ElementId,
+    palette: ElementId,
+    id: &str,
+    revision: Revision,
+    cx: &Context<SplatRoot>,
+) -> kit::LayerMenu {
+    let (named, gone) = (id.to_owned(), id.to_owned());
+    let rename = kit::MenuItem::new("Rename group…").key("Enter");
+    let rename = rename.on_click(seen(cx, revision, move |root| {
+        root.pages.canvas.open_group(&named);
+    }));
+    let color = kit::MenuItem::new("Group colour…").on_click(move |_, window, cx| {
+        kit::menu::open_popup(palette.clone(), window, cx);
+    });
+    let remove = kit::MenuItem::new("Remove group").detail("Keep its cards");
+    let remove = remove.removal().rule_before();
+    let remove = remove.on_click(seen(cx, revision, move |root| {
+        let state = &mut root.pages.canvas;
+        if state.change(|board| board.remove_group(&gone)).is_some() {
+            state.resume();
+        }
+    }));
+    let layer = kit::LayerMenu::new(menu);
+    layer.item(rename).item(color).item(remove)
+}
+
+/// The type of a group's name, and its room at the sides.
+fn group_caption(scale: f32) -> (Type, Pixels) {
+    match scale < 1. {
+        true => (Type::Small, XS),
+        false => (Type::Strong, S),
+    }
+}
+
+/// The group whose name is at this point of the board.
+fn group_named_at(
+    board: &Board,
+    layout: &geometry::Layout,
+    at: Point<Pixels>,
+    window: &Window,
+) -> Option<String> {
+    let (ty, inset) = group_caption(layout.scale);
+    let mut cards = board.cards().iter().rev();
+    let found = cards.find(|card| {
+        let Content::Group { label, .. } = &card.content else {
+            return false;
+        };
+        let rect = layout.rect(card);
+        let width = kit::measure::width(window, ty, label) + inset * 2.;
+        let name = gpui::size(width.min(rect.size.width), ty.line_px() + XS * 2.);
+        !label.is_empty() && Bounds::new(rect.origin, name).contains(&at)
+    });
+    found.map(|card| card.id.clone())
+}
+
 fn colors_menu(
     menu: ElementId,
     card: &Card,
@@ -1147,14 +1232,14 @@ fn with_menu(
     let id = &drawn.card.id;
     let menu = named(&format!("menu-{:?}", layout.revision), id);
     let palette = named(&format!("colour-{:?}", layout.revision), id);
-    let pointer = if drawn.card.editable() {
+    let rect = drawn.rect;
+    let group = matches!(drawn.card.content, Content::Group { .. });
+    let pointer = if group || drawn.card.editable() {
         menu.clone()
     } else {
         palette.clone()
     };
     let keys = pointer.clone();
-    let rect = drawn.rect;
-    let group = matches!(drawn.card.content, Content::Group { .. });
     let target = id.clone();
     let editable = drawn.card.editable();
     let handle = if editable { "header" } else { "import" };
@@ -1194,6 +1279,9 @@ fn with_menu(
     }
     let open = kit::menu::is_open(&menu, window, cx).then(|| {
         let at = root.pages.canvas.viewport().menu_at;
+        if group {
+            return group_menu(menu, palette, id, revision, cx).at(at);
+        }
         let mut actions: Vec<kit::MenuItem> = if drawn.card.note() {
             note_actions(root, drawn, revision, cx)
                 .into_iter()
@@ -1344,12 +1432,14 @@ fn imported(
             if let Some(preview) = background.as_deref().and_then(image) {
                 group = group.child(div().absolute().inset_0().child(preview));
             }
-            let caption = if choosing || layout.scale < 1. {
-                kit::text::one_line(Type::Small, colors().text, label.clone()).px(XS)
-            } else {
-                kit::text::one_line(Type::Strong, colors().text, label.clone())
-                    .px(S)
-                    .py(XS)
+            let (ty, inset) = group_caption(if choosing { 0. } else { layout.scale });
+            let caption = kit::text::one_line(ty, colors().text, label.clone()).px(inset);
+            let caption = caption.when(ty == Type::Strong, |name| name.py(XS));
+            // The name is the handle of the group.
+            let caption = caption.self_start().max_w_full().id(named("name", id));
+            let caption = match choosing || label.is_empty() {
+                true => caption,
+                false => draggable(caption, card, layout, cx),
             };
             group.child(caption)
         }
@@ -1710,6 +1800,16 @@ fn background(
                 cx,
             );
         }
+        // The name of a group takes the press for a drag of the group.
+        let canvas = &root.pages.canvas;
+        if matches!(canvas.mode, Mode::Browse)
+            && !event.modifiers.shift
+            && let Some(tab) = canvas.tab()
+            && let Some(layout) = &tab.view.layout
+            && group_named_at(&tab.board, layout, tab.view.point(event.position), window).is_some()
+        {
+            return;
+        }
         start.set(Some(
             if event.modifiers.shift && matches!(root.pages.canvas.mode, Mode::Browse) {
                 Hand::Box(event.position)
@@ -1744,7 +1844,15 @@ fn background(
         let state = &mut root.pages.canvas;
         let free = matches!(state.mode, Mode::Browse) || state.adding();
         let point = state.viewport().point(window.mouse_position());
-        if event.click_count() == 2 && free && current {
+        if event.click_count() == 2
+            && current
+            && matches!(state.mode, Mode::Browse)
+            && let Some(tab) = state.tab()
+            && let Some(group) = group_named_at(&tab.board, &layout, point, window)
+        {
+            state.open_group(&group);
+            cx.notify();
+        } else if event.click_count() == 2 && free && current {
             let from = match &state.mode {
                 Mode::Search(placement) => placement.pull().cloned(),
                 _ => None,
