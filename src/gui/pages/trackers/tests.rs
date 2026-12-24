@@ -5,7 +5,7 @@
 )]
 use crate::fixtures::Seed;
 use crate::gui::harness::{Query, Shell};
-use crate::trackers::ledger::{self, Delta, Entry, NoticeAct, NoticeRef, Op};
+use crate::trackers::ledger::{self, Action, Delta, Entry, NoticeAct, NoticeRef, Op};
 use gpui::px;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -468,6 +468,9 @@ fn change_a_tracker() {
             acts.any(|act| !act.offers.is_empty())
         };
         assert!(!shell.read_app(offers), "the note went away outside");
+        shell.expect_contains("A house rule note in play is not found");
+        shell.expect_no_target("Open note", "there is no note to open");
+        shell.expect_unclipped(crate::trackers::view::RULES_ROUTE);
         fs::write(&note, &original).unwrap();
         shell.reload_index(None);
         shell.click("Draft · Patrols");
@@ -604,6 +607,19 @@ fn change_a_tracker() {
         copy,
         "the second rule owns its Undo"
     );
+    // The new note is read after the DM went on to another number.
+    let wards = crate::trackers::view::TrackerLine {
+        tracker: shell.read_app(|app| app.trackers.rules.trackers[0].key.clone()),
+        line: None,
+    };
+    shell.click("New tracker");
+    shell.type_text("Tide");
+    shell.update_then_press(|_, _, _| {}, "enter");
+    shell.update_and_notify(|root| root.app.trackers.ask_value(wards, 0, &super::HERE));
+    shell.expect_bounds("More actions for Tide", "the note is read");
+    shell.expect_focus("Set value: Wards");
+    shell.press("escape");
+    shell.click("Undo new tracker");
     // A flow mapping is readable. When it cannot take a new row, use the next rule.
     let (head, body) = original.split_once(">   tracker_").unwrap();
     let end = &body[body.find("> ```").unwrap()..];
@@ -807,6 +823,17 @@ fn quick_actions_amounts_and_values() {
     assert!(!shell.shows_text(reason));
     shell.press("escape");
     shell.click("Undo: Crowd loves it");
+    // An open field that the DM did not edit follows an Undo, and the next number takes its place.
+    shell.click("Crowd loves it");
+    shell.click("Crowd loves it");
+    press_in_view(&mut shell, field);
+    shell.click("Undo: Crowd loves it");
+    assert_eq!(typed(&mut shell).as_deref(), Some("1"));
+    shell.type_text("5");
+    shell.press("enter");
+    assert_eq!(value(&mut shell, "favor", None), 5);
+    shell.press("ctrl-z ctrl-z");
+    assert_eq!(value(&mut shell, "favor", None), 0);
 
     // An action that asks: a typo keeps the field, Escape closes it, Enter applies it.
     let ledger = ledger_file(&mut shell);
@@ -1142,6 +1169,12 @@ fn a_notice_from_its_mark_to_done() {
     shell.capture("trackers__redo-roll__960x640");
     shell.click_through(&["Recent actions", "Undo: Rival Track roll"]);
     shell.click("Roll Rival Track");
+    // The list stands still after a wrong die, also with the last result out of view.
+    shell.replace_in(field, "7");
+    let at = shell.expect_bounds(field, "the die is typed there");
+    shell.press("enter");
+    assert_eq!(shell.expect_bounds(field, "nothing was rolled"), at);
+    shell.press("escape");
     shell.capture("trackers__04-rolled__960x640");
     // The press that raised the notice waits for the roll made on it.
     shell.click("1 older result");
@@ -1301,6 +1334,35 @@ fn a_notice_from_its_mark_to_done() {
     let view = shell.read(|root| root.pages.trackers.hold.scroll.bounds());
     assert_eq!(view.intersect(&answer), answer);
     shell.capture("trackers__second-table__960x640");
+    // A sync adds results while the DM is about to roll. The new one is the last.
+    let file = ledger_file(&mut shell);
+    let before = fs::read(&file).unwrap();
+    press_in_view(&mut shell, "Roll Encounters (2, 1d8)");
+    let last = shell.read_app(|app| app.trackers.ledger.changes.last().cloned());
+    let mut other = last.unwrap();
+    let Action::Notice {
+        act: NoticeAct::Roll(roll),
+        ..
+    } = &mut other.action
+    else {
+        panic!("the last act is the roll");
+    };
+    roll.value = 0;
+    let synced = (10..50).map(|n| Entry {
+        id: format!("c-0b51de{n}"),
+        ..other.clone()
+    });
+    let sync = || ledger::commit(&file, |_| Ok(Op::Append(synced.collect()))).unwrap();
+    shell.update_then_press(|_, _, _| _ = sync(), "enter");
+    shell.settle();
+    let mut results = shell.drawn_words();
+    results.retain(|(words, _)| words.starts_with("Encounters: "));
+    let last = results
+        .last()
+        .map(|(words, _)| !words.starts_with("Encounters: 0 "));
+    assert_eq!(last, Some(true), "the new result is in view: {results:?}");
+    fs::write(&file, before).unwrap();
+    shell.update_and_notify(|root| root.app.trackers.read_disk());
 
     // Three notices take more room than the panel has. The heading names the first one out of view.
     for due in [2, 3] {
@@ -1555,6 +1617,9 @@ fn tracker_panel_layout() {
                 !root.app.trackers.rules.empty_notes.is_empty()
             });
             shell.press("ctrl-t");
+            shell.expect_words("No trackers yet");
+            shell.expect_unclipped("New tracker");
+            shell.capture_step("tracker-panel__none-yet");
             shell.expect_unclipped("Open note");
             shell.expect_words("Tournament has no trackers or day marks.");
             let rules = change(
@@ -1661,6 +1726,14 @@ fn tracker_panel_layout() {
             shell.click("Save tracker");
             shell.expect_no_target("Clear tracker search", "Save clears the filter");
             shell.expect_focus(menu);
+            let long =
+                "The supplies that the caravan of the northern guild still owes to the party";
+            shell.choose_menu(menu, "Edit tracker…");
+            shell.type_text(long);
+            shell.press("enter");
+            let menu = format!("More actions for {long}");
+            shell.expect_focus(&*menu);
+            shell.expect_unclipped(&*menu);
             (panel, rows)
         },
     );

@@ -833,9 +833,15 @@ pub fn mark_of<'a>(rules: &'a Rules, notice: &Notice) -> Option<Says<'a>> {
     }
 }
 
-/// The words of a mark that the DM gave none.
+/// The words that the file has for a mark that the DM gave none.
 pub fn reminder(name: &str, at: i64) -> String {
     format!("{name} reached {at}.")
+}
+
+/// The same words on screen: a true minus sign, and no period.
+pub fn reached(name: &str, at: i64) -> String {
+    let sign = if at < 0 { "\u{2212}" } else { "" };
+    format!("{name} reached {sign}{}", at.unsigned_abs())
 }
 
 /// The notice of a mark without words of its own, as one sentence without its period.
@@ -848,9 +854,11 @@ pub fn plain_reminder(
     let def = rules.def(tracker)?;
     let plain = reminder(&def.name, at);
     let mut marks = def.marks.iter();
-    marks.find(|mark| mark.at == at && mark.say == plain)?;
+    marks
+        .find(|mark| mark.at == at)
+        .filter(|mark| mark.say == plain)?;
     let line = instance.map_or(String::new(), |line| format!(" for {line}"));
-    Some(format!("{}{line} reached {at}", def.name))
+    Some(reached(&format!("{}{line}", def.name), at))
 }
 
 pub fn short_name(rules: &Rules, tracker: &str, instance: Option<&str>, at: i64) -> String {

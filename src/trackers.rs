@@ -294,6 +294,16 @@ impl Trackers {
         self.rules.in_play()
     }
 
+    /// The house rule notes in play are read, and hold no tracker and no day mark.
+    pub fn holds_none(&self) -> bool {
+        let rules = &self.rules;
+        self.in_play()
+            && self.fault().is_none()
+            && !self.due_incomplete()
+            && rules.trackers.is_empty()
+            && rules.day_marks.is_empty()
+    }
+
     pub fn due_incomplete(&self) -> bool {
         !self.rules.problems.is_empty()
             || !self.state.missing_lines.is_empty()
@@ -348,6 +358,24 @@ impl Trackers {
             Changed::Yes
         });
         self.state = replay(&self.rules, &self.ledger, &self.today);
+        // A field that the DM did not edit follows the value.
+        if let Some(Asking {
+            asked: Asked::Value(line),
+            original: Some(old),
+            typed,
+            ..
+        }) = &mut self.asking
+            && *typed == old.to_string()
+        {
+            let (key, line) = (&line.tracker, line.line.as_deref());
+            let now = self.state.value(&self.rules, key, line);
+            if *old != now {
+                *old = now;
+                *typed = now.to_string();
+                // The next number that the DM types takes the place of this one.
+                self.focus_asking = true;
+            }
+        }
         self.ended = self
             .ledger
             .changes

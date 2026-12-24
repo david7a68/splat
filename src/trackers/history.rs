@@ -27,7 +27,7 @@ impl ChangeLookup for Changes<'_> {
 
 fn amount(delta: Delta) -> String {
     match delta {
-        Delta::Set { set, .. } => format!("set to {set}"),
+        Delta::Set { set, .. } => format!("set to {}", whole(set.into())),
         Delta::Add { add } => signed(i64::from(add)),
     }
 }
@@ -44,7 +44,7 @@ pub(super) fn rows(rules: &Rules, ledger: &Ledger, state: &State) -> HashMap<Str
                     && let Delta::Set { set, .. } = change.amount
                 {
                     let line = line.map_or(String::new(), |name| format!("{name}: "));
-                    format!("{line}Set to {set}")
+                    format!("{line}Set to {}", whole(set.into()))
                 } else {
                     let line = line.map_or(String::new(), |name| format!("{name} "));
                     let label = label(rules, &changes, one);

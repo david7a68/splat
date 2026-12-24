@@ -15,7 +15,7 @@ use crate::trackers::ledger::NoticeRef;
 use crate::trackers::view::{
     Asked, AskedIn, Asking, DueRow, RULES_ROUTE, RollKey, TrackerLine, line_actions, notice_id,
 };
-use crate::trackers::{Act, Dated, Definition, Notice, Trackers, clock_now};
+use crate::trackers::{Act, Dated, Definition, Notice, RuleSource as _, Trackers, clock_now};
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
     ScrollHandle, StatefulInteractiveElement, Styled, Window, div, point, prelude::*, px,
@@ -27,6 +27,8 @@ use std::rc::Rc;
 const HERE: AskedIn = AskedIn::Trackers;
 /// The field that finds a tracker.
 const SEARCH: &str = "trackers-find";
+/// The least width of the search with its button, and of the notice beside it.
+const SEARCH_LEAST: Pixels = px(220.0);
 
 enum Jump {
     Notice(NoticeRef),
@@ -45,7 +47,7 @@ pub struct State {
     hold: Rc<Hold>,
     history: history::State,
     focus_name: bool,
-    saved: Option<String>,
+    saved: Option<form::Saved>,
 }
 
 impl State {
@@ -332,8 +334,13 @@ pub(crate) fn render_view(
     let search = kit::h_flex()
         .gap(XS)
         .child(div().min_w_0().flex_1().child(search))
-        .children(sign.map(|line| div().min_w_0().flex_1().child(line)))
         .child(lookup);
+    // The notice goes under the search where the two have no room beside each other.
+    let part = |line| div().min_w(SEARCH_LEAST).flex_1().child(line);
+    let search = kit::wrapping_row()
+        .gap(XS)
+        .child(part(search.into_any_element()))
+        .children(sign.map(|line| part(line.into_any_element())));
     kit::v_flex()
         .size_full()
         .when(panel, |view| view.pt(M))
@@ -356,18 +363,13 @@ fn render_body(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    // Lookup publishes the written note on its next index refresh.
-    if let Some(key) = &root.pages.trackers.saved
-        && root.app.trackers.rules.def(key).is_some()
-    {
-        form::focus(root, form::trigger(key));
-        root.pages.trackers.saved = None;
-    }
+    form::follow_saved(root, window, cx);
     let footer = footer(root, cx);
     let make = root.app.campaigns.active_id().is_some()
+        && !root.app.trackers.holds_none()
         && (root.app.trackers.in_play() || root.app.encounters.house_rule_notes() != Some(0));
     let add = make.then(|| {
-        let handle = root.pages.trackers.stop(&"tracker-new".into(), window, cx);
+        let handle = root.pages.trackers.stop(&form::NEW.into(), window, cx);
         kit::button::line([form::new(cx).focus_handle(&handle)])
             .px(sides)
             .py(S)
@@ -376,7 +378,8 @@ fn render_body(
     let mut pending = root.app.encounters.pending_house_rules();
     let body = if let Some((title, words, button)) = setup(root, cx) {
         let words = pending.take().unwrap_or_else(|| words.to_owned());
-        let (state, id) = (&root.pages.trackers, ElementId::from("trackers-setup"));
+        let id = if make { "trackers-setup" } else { form::NEW };
+        let (state, id) = (&root.pages.trackers, ElementId::from(id));
         if state.resume.get() {
             state.last.replace(Some(id.clone()));
         }
@@ -391,7 +394,7 @@ fn render_body(
     let pending = pending.map(|words| {
         kit::Message::new(Tone::Info, words)
             .small()
-            .action(rules_button(cx))
+            .action(rules_button("trackers-rules", cx))
     });
     let hold = &root.pages.trackers.hold;
     let (spare, view) = (hold.spare(), hold.scroll.bounds().size);
@@ -450,6 +453,11 @@ fn due_sign(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<gpui::Stateful<
     })))
 }
 
+const NONE_YET: (&str, &str) = (
+    "No trackers yet",
+    "Keep a count and get a reminder when it reaches a number.",
+);
+
 fn setup(
     root: &SplatRoot,
     cx: &mut Context<SplatRoot>,
@@ -467,18 +475,18 @@ fn setup(
         return None;
     }
     if app.encounters.house_rule_notes() == Some(0) {
-        return Some((
-            "No trackers yet",
-            "Keep a count and get a reminder when it reaches a number.",
-            form::new(cx),
-        ));
+        return Some((NONE_YET.0, NONE_YET.1, form::new(cx)));
     }
     let words = "Turn one on to see its trackers here.";
-    Some(("No house rules in play", words, rules_button(cx)))
+    Some((
+        "No house rules in play",
+        words,
+        rules_button("trackers-rules", cx),
+    ))
 }
 
-fn rules_button(cx: &Context<SplatRoot>) -> kit::Button {
-    kit::Button::secondary("trackers-rules", RULES_ROUTE).on_click(kit::clicked(cx, |root| {
+fn rules_button(id: impl Into<ElementId>, cx: &Context<SplatRoot>) -> kit::Button {
+    kit::Button::secondary(id, RULES_ROUTE).on_click(kit::clicked(cx, |root| {
         root.app.open_campaign(crate::CampaignTab::RunSettings)
     }))
 }
@@ -636,6 +644,12 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     if empty && !query.is_empty() {
         let none = kit::NoMatches::new(SEARCH, "trackers", &root.pages.trackers.find);
         column = column.child(div().pt(S).child(none));
+    } else if trackers.holds_none() {
+        let focus = view.state.stop(&form::NEW.into(), window, cx);
+        let (title, words) = NONE_YET;
+        let new = Some(form::new(cx).focus_handle(&focus));
+        let none = kit::empty_state(icons::BELL, title, words, new);
+        column = column.child(div().pt(S).pb(M).child(none));
     } else if empty && first && !trackers.due_incomplete() {
         column = column.child(kit::body_text("Nothing is due"));
     }
@@ -688,9 +702,18 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
                 .child(kit::button::line([open_note("empty", *note, cx)])),
         );
     }
+    let index = root.app.lookup.index();
     for (at, (note, problem)) in trackers.problems.iter().enumerate() {
         let id = format!("problem-{at}");
-        let open = note.map(|note| open_note(&id, note, cx));
+        let found = |note| {
+            index
+                .as_ref()
+                .is_some_and(|index| index.note(note).is_some())
+        };
+        let open = note.map(|note| match found(note) {
+            true => open_note(&id, note, cx),
+            false => rules_button(name_id(format!("trackers-rules-{id}")), cx),
+        });
         let message = open
             .into_iter()
             .fold(warning(problem.clone()), kit::Message::action);
@@ -802,12 +825,12 @@ fn due_row(
             let controls = kit::button::flush_toolbar(button).flex_wrap();
             controls.child(field)
         };
-        // A submitted die belongs to one notice, table and result number.
-        let reveal = view
-            .rolled
-            .as_ref()
-            .filter(|key| key.0 == roll.key.0 && key.1 == roll.key.1)
-            .map(|key| key.2);
+        // The roll that was made is the last one of its notice and table, also after a sync. A
+        // wrong die adds none.
+        let made = |key: &&RollKey| (&key.0, &key.1) == (&roll.key.0, &roll.key.1);
+        let rolled = view.rolled.as_ref().filter(made);
+        let rolled = rolled.filter(|key| roll.key.2 > key.2);
+        let reveal = rolled.and_then(|_| roll.results.len().checked_sub(1));
         block = block
             .child(controls)
             .children(warned)
@@ -1030,12 +1053,12 @@ impl View<'_> {
                 .unwrap_or_default()
                 .unsigned_abs()
                 .max(number.unsigned_abs());
-            let digits = largest.to_string().len().max(4);
+            let digits = largest.to_string().len().max(3);
             let suffix = goal.as_ref().map_or(px(0.), |goal| {
                 XS + kit::measure::width(window, Type::Small, goal)
             });
-            kit::measure::digit_width(window, Type::Numeral) * digits as f32
-                + kit::measure::width(window, Type::Numeral, "\u{2212}")
+            kit::measure::digit_width(window, Type::NumeralLarge) * digits as f32
+                + kit::measure::width(window, Type::NumeralLarge, "\u{2212}")
                 + suffix
                 + kit::measure::icon_width(window, Type::Body, icons::EDIT)
                 + XS
@@ -1069,7 +1092,7 @@ impl View<'_> {
             .hover(|button| button.bg(c.hover))
             .aria_description(description.clone())
             .tooltip(kit::tooltip::tip(format!("{name} · {description}").into()))
-            .child(kit::text(Type::Numeral, c.text, shown))
+            .child(kit::text(Type::NumeralLarge, c.text, shown))
             .children(goal.map(|goal| kit::secondary_text(goal).pl(XS)))
             .child(kit::icon(icons::EDIT, Type::Body, c.muted).ml(XS))
             .on_click(kit::clicked(cx, move |root| {

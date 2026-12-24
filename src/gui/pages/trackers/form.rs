@@ -1,11 +1,35 @@
 //! Make a tracker, or edit one in its house rule note.
 use super::{State, name_id, warning};
+use crate::design::memo::Revision;
 use crate::gui::{SplatRoot, icons, kit, theme::S};
 use crate::trackers::form::{AT, BUTTONS, Field, Form, GOAL, MESSAGE, NAME, START};
 use gpui::{AnyElement, Context, ElementId, IntoElement, ParentElement, Styled, Window, div};
 use uuid::Uuid;
 
-const NEW: &str = "tracker-new";
+pub(super) const NEW: &str = "tracker-new";
+
+/// A saved tracker, until Lookup reads its note: the control that got the keyboard, and the notes
+/// before the read.
+pub(super) struct Saved {
+    key: String,
+    from: ElementId,
+    read: Revision,
+}
+
+/// The new note can move the menu or make it. It takes the keyboard only from its own Save.
+pub(super) fn follow_saved(root: &mut SplatRoot, window: &mut Window, cx: &mut gpui::App) {
+    let trackers = &root.app.trackers;
+    let read = |saved: &mut Saved| {
+        saved.read != trackers.revision() && trackers.rules.def(&saved.key).is_some()
+    };
+    let Some(saved) = root.pages.trackers.saved.take_if(read) else {
+        return;
+    };
+    let waits = root.pages.trackers.resume.get();
+    if waits || kit::focus::own_stop(&saved.from, window, cx).is_focused(window) {
+        focus(root, trigger(&saved.key));
+    }
+}
 
 pub(super) fn focus(root: &SplatRoot, id: ElementId) {
     let state = &root.pages.trackers;
@@ -133,6 +157,11 @@ fn save(root: &mut SplatRoot) {
     if root.app.tracker_forms.blocked().is_some() {
         return;
     }
+    let forms = &root.app.tracker_forms;
+    let form = forms.open.map(|at| &forms.drafts[at]);
+    let edited = form.filter(|form| form.original.is_some());
+    let from = edited.map_or_else(|| NEW.into(), |form| trigger(&form.key));
+    let read = root.app.trackers.revision();
     match root.app.save_tracker() {
         Err(error) => {
             root.app.tracker_forms.error = root.app.tracker_comment().or(Some((error, None)))
@@ -140,8 +169,8 @@ fn save(root: &mut SplatRoot) {
         Ok(key) => {
             root.pages.trackers.find.clear();
             root.pages.trackers.more_folded = false;
-            root.pages.trackers.saved = Some(key);
-            focus(root, NEW.into());
+            focus(root, from.clone());
+            root.pages.trackers.saved = Some(Saved { key, from, read });
         }
     }
 }

@@ -2075,7 +2075,8 @@ tracker is in play.
 action shows all its lines, else only the lines that match. The order is `Now due`, `Pinned`, `More trackers`,
 `Coming up`, `Finished`, `Day marks`, then the problems, each with `Open note`. Use `Pinned` and the fold of
 `More trackers` only when both groups have a tracker and the filter is empty. A tracker that cannot be read
-is one of the problems, with its reason; the others go on.
+is one of the problems, with its reason; the others go on. For a note in play that is not found, offer `Campaign → Rules and runs` in place
+of `Open note`.
 
 With no campaign, say `No campaign open` and offer the way to one. Offer `New tracker` at the foot of
 Trackers or in its empty state. Ask for a name, start, optional goal, up to two buttons and an optional
@@ -2094,8 +2095,8 @@ When `Campaign.md` or `Trackers.md` cannot be read, name the file, show no track
 
 **Due notices.** A notice is due when its value reaches its mark. Keep the count with the notices.
 Name the first notice whose first line is out of view, including one hidden by a search.
-Use the title row or the search row so the list keeps its height. `Show` clears the search and
-goes to the start of the named notice.
+Use the title row or the search row so the list keeps its height; in a narrow tile it has its own line.
+`Show` clears the search and goes to the start of the named notice.
 When the value falls back and no roll, `Done` or `Dismiss` names the notice, it ends
 (`<name> is no longer due.`), and Undo brings it back. Start
 with the tracker, line and mark it reached, then the notice’s words. Each table has its own `Roll <heading>` button and a field for a roll at the table,
@@ -2112,10 +2113,10 @@ the rail, the Due tile and Trackers say so. A jump from the rail, `Show notice` 
 Lookup tile, else the panel, which takes the place of Notes. It gives the keyboard to the first control of
 the notice that can act.
 
-**Values and actions.** The value button has `Numeral`, `/ goal` and the edit icon. Enter, Space or a press
-opens its field with the number selected, at the same width and height. A tracker with `per` has a line for
-each name, `XS` under its heading. Fit its actions between the name and the value, wrapping when necessary.
-Reserve a sign and four digits, or more for a longer goal or value, so the actions stay in place.
+**Values and actions.** The value button has `NumeralLarge`, `/ goal` and the edit icon. Enter, Space or a
+press opens its field with the number selected, at the same width and height. A tracker with `per` has a line
+for each name, `XS` under its heading. Fit its actions between the name and the value, wrapping when necessary.
+Reserve a sign and three digits, or more for a longer goal or value, so the actions stay in place.
 Omit the Enter hint in this shorter field.
 A tracker with one value has its name, actions and value on one line in the same way, with History and its menu at the end.
 An action that asks for an amount ends with

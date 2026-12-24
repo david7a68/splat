@@ -27,7 +27,7 @@ impl Line {
     fn value_width(&self, window: &Window) -> Pixels {
         let goal = self.goal.as_ref();
         let goal = goal.map(|goal| XS + kit::measure::width(window, Type::Small, goal));
-        kit::measure::width(window, Type::Numeral, &self.value) + goal.unwrap_or_default()
+        kit::measure::width(window, Type::NumeralLarge, &self.value) + goal.unwrap_or_default()
     }
 }
 
@@ -114,7 +114,7 @@ fn draw(room: &Room, line: &Line, width: Pixels, beside: bool, focus: bool) -> g
         show("tracker", &line.name, None).into_any_element()
     };
     let name = div().flex_1().min_w_0().overflow_hidden().child(name);
-    let number = kit::text(Type::Numeral, c.text, line.value.clone());
+    let number = kit::text(Type::NumeralLarge, c.text, line.value.clone());
     let goal = line.goal.clone().map(kit::secondary_text);
     let value = kit::h_flex()
         .flex_none()
