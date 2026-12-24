@@ -51,6 +51,17 @@ struct Line<'a> {
     value: Range<usize>,
 }
 
+/// Where a `#` can start a comment: first on the line, or after a space or a tab.
+fn comments(line: &str) -> impl Iterator<Item = usize> {
+    let hashes = line.match_indices('#').map(|(at, _)| at);
+    hashes.filter(|at| {
+        line[..*at]
+            .chars()
+            .next_back()
+            .is_none_or(char::is_whitespace)
+    })
+}
+
 fn lines(text: &str, span: Range<usize>) -> Vec<Line<'_>> {
     let mut start = span.start;
     let read = |whole: &'_ str| {
@@ -63,7 +74,7 @@ fn lines(text: &str, span: Range<usize>) -> Vec<Line<'_>> {
         let bare = text[start..start + len].trim_end_matches('\n');
         let prefix = ["> ", ">", ""].into_iter().find(|p| bare.starts_with(p))?;
         let words = bare[prefix.len()..].trim_start_matches(' ');
-        if words.trim().is_empty() || words.starts_with('#') {
+        if words.trim().is_empty() || words.trim_start().starts_with('#') {
             return None;
         }
         let inside = words
@@ -73,8 +84,8 @@ fn lines(text: &str, span: Range<usize>) -> Vec<Line<'_>> {
         let after = |at: &usize| matches!(rest[at + 1..].chars().next(), None | Some(' '));
         let colon = rest.find(':').filter(after);
         let raw = &rest[colon.map_or(rest.len(), |at| at + 1)..];
-        // The comment starts at the first ` #` that is not inside a quoted value.
-        let mut cuts = raw.match_indices(" #").map(|(at, _)| &raw[..at]);
+        // The comment starts at the first `#` that is not inside a quoted value.
+        let mut cuts = comments(raw).map(|at| raw[..at].trim());
         let whole = |value: &&str| serde_yaml_ng::from_str::<Value>(value).is_ok();
         let value = cuts.find(whole).unwrap_or(raw).trim();
         let at = start + bare.len() - raw.trim_start().len();
@@ -97,12 +108,14 @@ fn data<'a>(text: &'a str, root: &str) -> Option<(Range<usize>, Vec<Line<'a>>, b
         return Some((span.clone(), lines(text, span), true));
     }
     let properties = text.strip_prefix("---\n").and_then(|t| t.find("\n---\n"));
-    let spans = [properties.map(|end| 4..end + 5), fence("splat_payload")];
-    let mut spans = spans.into_iter().flatten();
-    spans.find_map(|span| {
-        let lines = lines(text, span.clone());
-        let holds = lines.iter().any(|line| line.col == 0 && line.key == root);
-        holds.then_some((span, lines, false))
+    let spans = [properties.map(|end| 4..end + 1), fence("splat_payload")];
+    // A new root goes where the party mark is.
+    [root, "splat_party"].into_iter().find_map(|root| {
+        spans.iter().flatten().find_map(|span| {
+            let lines = lines(text, span.clone());
+            let holds = lines.iter().any(|line| line.col == 0 && line.key == root);
+            holds.then_some((span.clone(), lines, false))
+        })
     })
 }
 
@@ -162,13 +175,21 @@ fn change(
     }
     let key = above?;
     let old = &text[key.value.clone()];
-    if let Some(value) = value.filter(|_| !old.is_empty() && !old.starts_with(['|', '>'])) {
+    let rows = |value: &Value| value.as_sequence().is_some_and(|rows| !rows.is_empty());
+    let on_line = !old.is_empty() && !old.starts_with(['|', '>']);
+    if let Some(value) = value.filter(|value| on_line && !rows(value)) {
         let scalar = serde_yaml_ng::to_string(value).ok()?;
         if !scalar.trim_end().contains('\n') {
             return Some((key.value.clone(), scalar.trim_end().to_owned()));
         }
     }
+    let noted = |line: &str| {
+        let line = line.strip_prefix('>').unwrap_or(line);
+        comments(line).next().is_some()
+    };
     let words = match value {
+        // The rows that go have a comment of the DM.
+        Some(_) if text[key.span.start..end].lines().any(noted) => return None,
         Some(value) => write(&[key.key], value, key.col, key.prefix)?,
         None => String::new(),
     };

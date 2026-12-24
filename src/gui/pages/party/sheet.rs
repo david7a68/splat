@@ -501,7 +501,11 @@ pub(crate) fn page_body(
             death_saves: live
                 .death_saves
                 .and_then(|saves| overview_death_saves(live.hp, saves)),
-            conditions: super::condition_lines(Some(&live.conditions), Some(record)),
+            conditions: super::condition_lines(
+                Some(&live.conditions),
+                "Sheet",
+                splat_party::party::sheet_conditions(record),
+            ),
             rest_note: None,
             values: None,
             other_pools: Vec::new(),

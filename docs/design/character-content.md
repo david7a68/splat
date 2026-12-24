@@ -92,7 +92,8 @@ Its note is a creature in the campaign's `Characters` folder, beside the linked 
 `splat_character` (`level`, and the class as one `classes` row; the sheet's other parts empty),
 `splat_stats` (`armor_class`, `max_hp`, `initiative`, `passive_perception`, `passive_insight`,
 `passive_investigation`, each `{value: N}`), an empty `splat_creature`, and
-`splat_party: {guest: bool}`. It has no `splat_external`. Its data block says `Splat data (edit in
+`splat_party: {guest: bool}`. When the DM sets conditions, their names are in `splat_initial: {conditions: [...]}`,
+as for any creature. It has no `splat_external`. Its data block says `Splat data (edit in
 Splat)`. Its id follows the rules of any note, so a sync conflict's second copy is two notes with
 one id: the Party page names both files, and neither is a member until the DM keeps one. A note
 there that does not read is named and stops only itself.

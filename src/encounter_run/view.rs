@@ -877,19 +877,7 @@ impl Run {
     }
 }
 
-/// The level of exhaustion that a condition's name says. The bare word is level 1.
-pub fn exhaustion(condition: &str) -> Option<u8> {
-    let (word, rest) = condition.trim().split_at_checked("Exhaustion".len())?;
-    let level = rest
-        .trim()
-        .strip_prefix('(')
-        .and_then(|it| it.strip_suffix(')'));
-    word.eq_ignore_ascii_case("Exhaustion").then(|| {
-        level
-            .and_then(|level| level.trim().parse().ok())
-            .unwrap_or(1)
-    })
-}
+pub use splat_content::combat::exhaustion;
 
 fn set_exhaustion(index: usize, level: u8) -> Command {
     Command::Condition(index, format!("Exhaustion ({level})"))
@@ -1009,6 +997,7 @@ mod tests {
         assert_eq!(level(&run), Some(6));
         (0..6).for_each(|_| run.step_exhaustion(0, false));
         assert_eq!(level(&run), None);
+        assert_eq!(exhaustion("Exhaustion 3"), Some(3), "a level typed by hand");
     }
 
     #[test]

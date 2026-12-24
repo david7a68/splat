@@ -321,7 +321,7 @@ impl RenderOnce for Stepper {
         let on_change = edit.clone();
         let entered = typing.clone();
         let (up, down) = (edit.clone(), edit.clone());
-        let (enter, leave, cancel) = (edit.clone(), edit.clone(), edit);
+        let (enter, leave, save, cancel) = (edit.clone(), edit.clone(), edit.clone(), edit);
         let well = TextField::new(child("well"), words)
             .number()
             .name(field.name.clone())
@@ -343,6 +343,10 @@ impl RenderOnce for Stepper {
                 well.on_escape(move |w, c| cancel(Edit::Cancel, w, c))
             });
         let controls = super::h_flex()
+            // The page saves after this, with the typed number.
+            .capture_action(move |_: &crate::gui::Save, window, cx| {
+                save(Edit::Accept, window, cx);
+            })
             .capture_action(move |_: &gpui_component::input::MoveUp, window, cx| {
                 cx.stop_propagation();
                 up(Edit::Step(1), window, cx);

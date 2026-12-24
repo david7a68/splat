@@ -808,7 +808,7 @@ layer. `Hosted` is the same list beside a field that the page owns.
   opening a number from a menu.
 - The well keeps the DM's words while they type. When the page supplies a different value, it replaces
   a valid number even in a focused well. So does another meaning of the number: `of 4 left`, then
-  `spent, limit unknown` (`Stepper::of`). A typed number acts on Enter or when the well loses the
+  `spent, limit unknown` (`Stepper::of`). A typed number acts on Enter, on Ctrl+S or when the well loses the
   keyboard (`on_enter_or_leave`), so it is one command, one Log line and one Undo step. A press on − or +
   starts from the typed number, and both are one change.
 - A wrong number keeps its words in the well and says why: `Enter a whole number.`,
@@ -4978,8 +4978,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 
 ### Characters made by hand
 
-- The form has Name, Level, Class, Armor class, Maximum HP, Initiative modifier, the three passive scores and
-  **Guest**. It uses [the save row](#the-save-row) and Ctrl+S. The first wrong value shows under the row, on a
+- The form has Name, Level, Class, Armor class, Maximum HP, Initiative modifier, the three passive scores,
+  **Guest** and the conditions of a linked character, in the same boxes (`condition_boxes`). A fight starts with
+  the conditions of the note. What happens to them in the fight stays there. It uses [the save row](#the-save-row) and Ctrl+S. The first wrong value shows under the row, on a
   line that is there from the start (`SaveBar::steady`), so no field moves. A value that is still missing shows
   only after a Save (`ByHand::bar_state`). Enter in a field saves, as Ctrl+S does. The first save keeps the form and
   the field with the keyboard (`ByHand::opened_new`). Escape leaves a new form with no words in it, as `Cancel` does, and

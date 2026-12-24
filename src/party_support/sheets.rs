@@ -448,7 +448,10 @@ impl Party {
                 perception: facts.perception,
                 insight: facts.insight,
                 investigation: facts.investigation,
-                conditions: in_run(&member.id).unwrap_or_default(),
+                conditions: in_run(&member.id).unwrap_or_else(|| {
+                    let names = facts.conditions.iter().cloned();
+                    names.map(Condition::Label).collect()
+                }),
                 ..Glance::default()
             };
             hp(glance, self.by_hand_hp(run, member))
