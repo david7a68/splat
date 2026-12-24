@@ -62,7 +62,7 @@ fn an_attack_goes_from_its_tile_to_the_log() {
     shell.capture("run-rolls__01-tiles-in-the-stat-block__1200x800");
     shell.click(&bite);
     assert_eq!(armed(&mut shell), Some(Mode::Normal));
-    let stop = shell.expect_unclipped("Stop");
+    let stop = shell.expect_unclipped("Stop attack");
     shell.press("escape");
     assert_eq!(armed(&mut shell), None);
     shell.press("enter");
@@ -78,7 +78,7 @@ fn an_attack_goes_from_its_tile_to_the_log() {
     let (lines, left) = (shell.read_run(Run::log_len), hp(&mut shell, OTHER));
     shell.click(OTHER);
     assert!(shell.read_run(Run::log_len) > lines && armed(&mut shell).is_some());
-    assert_eq!(shell.expect_unclipped("Stop"), stop);
+    assert_eq!(shell.expect_unclipped("Stop attack"), stop);
     shell.expect_unclipped("Hit · 19 vs AC 13 · 14 damage");
     shell.capture("run-rolls__03-attack-rolled__1200x800");
     // The DM overrules the roll by key and by mouse, and Enter goes on in each case.
@@ -136,7 +136,7 @@ fn an_attack_goes_from_its_tile_to_the_log() {
     shell.capture("run-rolls__06-damage-question__1200x800");
     shell.press("escape");
     assert!(shell.read_run(|run| run.asking().is_none()));
-    shell.click("Stop");
+    shell.click("Stop attack");
 
     // A player's own dice are asked for; inspiration rerolls one die, once.
     let rule = on_run(&mut shell, |run| {
@@ -150,7 +150,7 @@ fn an_attack_goes_from_its_tile_to_the_log() {
     shell.right_click(&sword);
     shell.click("Roll with inspiration (advantage)");
     assert!(shell.read_run(|run| run.armed().unwrap().inspired));
-    shell.click("Stop");
+    shell.click("Stop attack");
     on_run(&mut shell, |run| run.inspiration = rule);
     shell.click_starting("Longsword");
     shell.click(WOLF);
@@ -214,7 +214,7 @@ fn a_save_hits_each_target_by_its_own_result() {
     shell.click("id:run-undo");
     assert_eq!([WOLF, OTHER].map(|name| hp(&mut shell, name)), before);
     assert_eq!(aim(&mut shell), held, "Undo gives the cast back");
-    shell.click("Stop");
+    shell.click("Stop action");
 
     // By keyboard, with a target that has no roll yet: its half is the DM's word.
     any_dice(&mut shell);
@@ -231,7 +231,7 @@ fn a_save_hits_each_target_by_its_own_result() {
             .unwrap()
             .ends_with("damage (half)")
     );
-    shell.click("Stop");
+    shell.click("Stop action");
 
     // Four players answer by key, on the row, and with one button for the rest.
     let players = ["Sable Harrowgate", HERO, PLAYER, "Oren Thistlewick"];
@@ -292,7 +292,7 @@ fn a_save_hits_each_target_by_its_own_result() {
     let after = [(0, 10), (1, 5), (2, 5), (3, 10)].map(|(at, hit)| before[at] - hit);
     assert_eq!(life(&mut shell), after);
     shell.click("id:run-undo");
-    shell.click("Stop");
+    shell.click("Stop action");
 
     // The action's save and a concentration save are two choices.
     play(
@@ -904,12 +904,21 @@ fn fight_layouts() {
         whole(
             shell,
             &[
-                "Log",
-                "Prep",
-                "Close fight",
+                "Fight menu",
                 "Add to fight",
-                "View encounters",
+                "Roll NPC initiative",
+                "Start round 1",
             ],
+        );
+        let tools = |shell: &mut Shell| {
+            ["Add to fight", "Fight menu"].map(|name| shell.expect_unclipped(name).top())
+        };
+        let at_rest = tools(shell);
+        let drawn = shell.drawn_words();
+        let title = ["Shrine of Cinders", "Setup: Shrine of Cinders"];
+        assert!(
+            drawn.iter().any(|(words, _)| title.contains(&&**words)),
+            "{drawn:?}"
         );
         // A name never runs under the controls of its row.
         for name in [1, 2].map(|n| format!("Ember Cultist {n}")) {
@@ -930,6 +939,14 @@ fn fight_layouts() {
         shell.capture_step("fight-phases__01-setup");
         shell.press("backspace");
         open_saved(shell, RUN);
+        // The tools keep their height in each phase. In a small list the phase has one more line.
+        let list = roster(shell).size.width - theme::XS;
+        let more = match list < px(theme::RUN_REGULAR.max_width) {
+            true => px(Type::Small.line()),
+            false => px(0.0),
+        };
+        let down = at_rest[0] - tools(shell)[0];
+        assert!(px(0.0) <= down && down <= more, "{down:?} over {more:?}");
         shell.click("Add to fight");
         shell.press("escape");
         shell.type_in("Find a creature or a group", "Goblin Wave");
@@ -953,13 +970,13 @@ fn fight_layouts() {
             let name = shell.target_starting(start);
             shell.expect_unclipped(&*name)
         };
-        let still = ["Stop", OTHER].map(|name| shell.expect_unclipped(name));
+        let still = ["Stop attack", OTHER].map(|name| shell.expect_unclipped(name));
         let own = card(shell, "AC 13");
         dice(shell, &[20, 4, 4, 4, 4, 6, 6]);
         shell.click(OTHER);
         assert_eq!(
             still,
-            ["Stop", OTHER].map(|name| shell.expect_unclipped(name))
+            ["Stop attack", OTHER].map(|name| shell.expect_unclipped(name))
         );
         let verdict = "Hit · Natural 20 · 30 damage";
         whole(shell, &[verdict, "Make it a miss"]);
@@ -968,6 +985,10 @@ fn fight_layouts() {
         let actor = card(shell, "Cinder Wolf 1 · AC 13");
         assert_eq!(actor.top(), own.top(), "a target moves no card");
         assert!(still[0].bottom() <= actor.top());
+        // The verdict has the whole line, and the acts on it stand in one row under it.
+        let words = shell.expect_unclipped(verdict);
+        let miss = shell.expect_unclipped("Make it a miss");
+        assert!(still[0].top() >= words.bottom() && still[0].center().y == miss.center().y);
         enter_is_on(shell, "Damage");
         shell.capture_step("fight-phases__09-attack");
         shell.press("m");
@@ -1012,7 +1033,7 @@ fn fight_layouts() {
             shell,
             &["Selected: 2 targets", "Ember Burst by Ember Cultist"],
         );
-        let controls = ["Stop", "Apply", "Heal", "Give temporary HP"];
+        let controls = ["Stop action", "Apply", "Heal", "Give temporary HP"];
         let before = controls.map(|name| shell.expect_unclipped(name));
         // The next act stays in the line of Amount while the Log hides the action's controls.
         on_run(shell, |run| run.page.show(Panel::Log));
@@ -1038,19 +1059,19 @@ fn fight_layouts() {
         );
         shell.capture_step("fight-phases__04-save");
         let log = shell.shows_text("Recent log");
-        shell.click("Stop");
+        shell.click("Stop action");
         // Two more numbers wait: one with no target and one with an open save.
         shell.press("ctrl-2 9");
-        shell.click("Stop");
+        shell.click("Stop action");
         shell.press("ctrl-2");
         shell.click("Sable Harrowgate");
         shell.expect_words("1 target. Click more. Sable Harrowgate: F failed, H saved.");
         shell.capture_step("fight-phases__04a-save-keys");
-        shell.click("Stop");
+        shell.click("Stop action");
         shell.press("ctrl-2");
         shell.click(HERO);
         shell.press("6");
-        shell.click("Stop");
+        shell.click("Stop action");
         let decide = format!("Decide 6 damage to {HERO}");
         shell.click(HERO);
         whole(shell, &["Put 9 damage in Amount", &decide]);
@@ -1086,7 +1107,7 @@ fn fight_layouts() {
             &[
                 "Selected: Cinder Wolf 2",
                 "Amount",
-                "Stop",
+                "Stop attack",
                 "Hit · 18 vs AC 15 · 5 damage",
                 "Make it a miss",
                 OTHER,
@@ -1123,7 +1144,7 @@ fn fight_layouts() {
         });
         enter_is_on(shell, "Roll damage");
         let lookup = roster(shell).size;
-        shell.click("Stop");
+        shell.click("Stop action");
         shell.press("ctrl-shift-d");
         shell.expect_unclipped("Roll dice");
         shell.press("escape");
@@ -1361,7 +1382,7 @@ fn fight_layouts() {
             assert!(shown, "{name} hides {last} and does not say so");
         }
         shell.capture_step("fight-phases__18-two-conditions");
-        shell.click("Stop");
+        shell.click("Stop action");
         // The note keeps its icon beside a long effect and beside what waits. A press opens its
         // field. A narrow row can have no room for the icon beside a count or two states that always
         // show, and the menu of the row has the note.
@@ -1451,14 +1472,20 @@ fn fight_layouts() {
         assert!(matches!(phase(shell), Phase::Ended { .. }));
         whole(
             shell,
-            &[
-                "Prep",
-                "Close fight",
-                "Copy log",
-                "Name of Sable Harrowgate",
-            ],
+            &["Close fight", "Copy log", "Name of Sable Harrowgate"],
         );
+        assert_eq!(tools(shell), at_rest);
         shell.capture_step("fight-phases__08-ended");
+        // A small list has the views in the menu.
+        if shell.has_target("Prep") {
+            whole(shell, &["Log", "Prep"]);
+        } else {
+            shell.click("Fight menu");
+            for view in ["Log", "Prep"] {
+                shell.expect_unclipped(Query::menu(view));
+            }
+            shell.press("escape");
+        }
         (panel, lookup, log, beside, (few.size.height, many, moved))
     });
     let height = views.map(|view| view.0.height);

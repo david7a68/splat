@@ -1149,8 +1149,8 @@ fn an_ending_can_be_left_taken_back_and_closed() {
     shell.press("escape");
     assert!(shell.read_run(|run| !run.ending() && run.outcome == "Fled" && !run.ended()));
     shell.click_through(&["Fight menu", "End fight…", "id:run-end-confirm"]);
-    shell.expect_words("Outcome: Fled");
-    whole(&mut shell, &["Add rewards", "View encounters", "Copy log"]);
+    shell.expect_contains("Outcome: Fled");
+    whole(&mut shell, &["Add rewards", "Close fight", "Copy log"]);
     shell.capture("run-continue__02-ended-undo-is-the-way-on__1200x800");
     let xp = shell.read_run(|run| run.rewards().xp_words());
     shell.click("Copy rewards");
@@ -1171,6 +1171,7 @@ fn an_ending_can_be_left_taken_back_and_closed() {
         "Fight menu",
         "End fight…",
         "id:run-end-confirm",
+        "Fight menu",
         "View encounters",
     ]);
     shell.click_starting("History ");
@@ -2065,7 +2066,7 @@ fn effects_and_counters_act_on_their_own_row() {
     shell.press("escape");
     assert_eq!(now(&mut shell), held);
     // A control outside it works at the first press.
-    shell.click_through(&["Rule: Blinded", "Stop"]);
+    shell.click_through(&["Rule: Blinded", "Stop attack"]);
     shell.expect_no_target("Link card", "a press outside ends the card");
     assert!(!now(&mut shell).0.0);
     // A long rule scrolls to its end in the smallest window.

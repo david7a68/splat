@@ -3159,11 +3159,9 @@ column has its full width. The page is never wider than
 two large rosters and the widest panel (2,080 px), so AC, PP and HP stay near the name on a 4K screen.
 
 The way out has the name of the page where the fight began (`View encounters`, `View session`,
-`View DM screen`) and keeps the fight open. The fight's name has its session beside it
-(`Bridge Ambush · Session 12`, `header::fight_name`). Setup and the results show both on a line above the title,
-with the save word and the `Log` and `Prep` tabs. A run with a copy number says it after the save word
-(`Saved · Copy 2`), and the hover gives the file's path or the save problem. In a running fight all of these are
-in the second row of the header and in its `Fight` menu, and ordinary saving is silent.
+`View DM screen`) and keeps the fight open. It is in the `Fight` menu in each phase. The fight's name has its
+session beside it (`Bridge Ambush · Session 12`, `header::fight_name`), in the second row of the header.
+Ordinary saving is silent.
 
 ### Roster and setup
 
@@ -3283,16 +3281,22 @@ when several present rows have one roll. Keep every slot when it is empty, so no
 
 ### Header and selected participant
 
-The fight's header is two rows, and nothing in the fight changes their height or their places (`header::live`).
+The three phases have one header of two rows (`header::live`, `header::at_rest`), so that Undo, `Add to fight`,
+the `Fight` menu and the tabs have one place from Setup to the results. Nothing in the fight changes the height of
+the rows or their places. In a list below 640 px the phase has one more line, over the tools.
 
-1. Whose turn it is and who is next, in the two largest sizes of the page, then the round and `Next turn`. Below
+1. In Setup and in the results: the phase in the size of a title (`Setup: Bridge Ambush`, below 560 px only the name;
+   `Ended · Round 3`), the acts
+   of the phase at the right, and one line under the title. In Setup these are `Roll NPCs`, `Start round 1` and the
+   ready line. In the results they are `Continue fight`, `Close fight`, and the outcome with the XP. In the fight:
+   whose turn it is and who is next, in the two largest sizes of the page, then the round and `Next turn`. Below
    560 px who is next stands under the turn in Body. `Next turn` drops its `Ctrl+Enter` first, then the turn takes
    its smaller size, then both names are cut.
 2. Undo and Redo, one place for what the DM must hear now (the turn's reminders and the last D&D Beyond roll, else
    the fight's name when it has room), `Add to fight`, the `Fight` menu and the `Log` and `Prep` tabs. Reminders that do not fit show the start of the first one and how many
    more there are, `Lair action at 20 +2`, and only the number in the narrowest place; a press opens the list. The menu has the acts on the whole fight: the way
-   out, the party sync with `Connect D&D Beyond`, `Pause fight` and `End fight…`. Below 560 px it has `Log` and
-   `Prep` too.
+   out, the party sync with `Connect D&D Beyond`, `Pause fight` (`Close fight` in Setup) and `End fight…`. Below 560 px it has `Log` and
+   `Prep` too. After the end `Add to fight` is blocked.
 
 What waits for the DM stands in the messages below the roster (`header::alerts`): why no turn comes
 (`State::no_turns`), `All enemies are at 0 HP.` with `End fight…` (`Run::enemies_are_down`), `Recording silence`, and the first sync conflict or error with a link that opens it. When no
@@ -3362,7 +3366,7 @@ for its saves is put aside then, with `Resume <action>`.
 
 **A number is never lost.** A number is one object (`dock::Number`) from its first digit or its roll until the
 DM applies or drops it. It belongs to the targets beside it. When the DM goes on (another row, the next turn,
-another action or roll, Undo, Escape, `Stop`, `Pause fight`, `End fight…`), it stays on its rows
+another action or roll, Undo, Escape, `Stop attack`, `Pause fight`, `End fight…`), it stays on its rows
 (`Run::leave_amount`). The row shows `Apply 8 damage`, and the footer says
 `Not applied: 8 damage for Ember Cultist.` with `Apply` and `Drop`. The row's menu has both.
 
@@ -3382,7 +3386,7 @@ another action or roll, Undo, Escape, `Stop`, `Pause fight`, `End fight…`), it
 - A number that has no target goes to no row. The footer names it first,
   `Not applied: 9 damage with no target.`, and `Put 9 damage in Amount` gives it to the creature that the panel
   names.
-- A number whose target still needs a save waits for the ruling, also after `Stop`. The row says
+- A number whose target still needs a save waits for the ruling, also after `Stop action`. The row says
   `Save needed: 9 damage`, and `Apply` in the footer refuses until the DM decides in the row's menu.
 - It is a local draft, so it comes back after a pause or a crash. A roll with no target ends with its action,
   and the Log keeps it.
@@ -3487,7 +3491,9 @@ share and badge, and Amount.
 
 **Arm and aim.** Press an action's name, or Ctrl+1 to Ctrl+9, to arm it for one attack. A press on a
 number with a fill rolls only that number. Each row then shows the chance to hit it, and the pointer over it is a
-cross. Click a target to attack it, with Shift for advantage and Ctrl for disadvantage. Escape, `Stop` or
+cross. Click a target to attack it, with Shift for advantage and Ctrl for disadvantage. `Stop attack` stands
+under the hint or the verdict, beside the ruling (`Stop action` for an action that asks for saves, only `Stop` in a
+narrow panel). Escape, that button or
 another action ends it. So do a conflict review and an Undo that removes one of its rows, and the notice says so.
 A party member's own attack asks for the damage, with `Roll for them`.
 
@@ -3626,10 +3632,9 @@ go on is the selected row, so Enter resumes it. After the end no row is selected
 
 **End fight…** asks for an optional outcome and says which numbers are not applied. Enter ends the fight.
 
-**The results** have `Close fight` and the title with the outcome and the XP, then Undo, Redo and
-`Continue fight`. While the ending is the newest step, only `Undo: end fight` shows. `Continue fight` is offered
+**The results** have the title, the outcome with the XP, `Continue fight` and `Close fight`. While the ending is the newest step, only `Undo: end fight` shows. `Continue fight` is offered
 only when no later fight or rest was played ([Running an encounter as
-DM](encounters-and-runs.md#running-an-encounter-as-dm)). Else its reason stands in its place:
+DM](encounters-and-runs.md#running-an-encounter-as-dm)). Else its reason stands under the header:
 `This fight cannot go on: a later fight or rest was played.` The next End starts with the last outcome.
 
 The body shows `Final state` with the fight's own rows, then the loot. Beside it stand the open sync blocks and

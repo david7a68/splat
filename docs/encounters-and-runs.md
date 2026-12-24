@@ -280,9 +280,9 @@ Undo removes a group as one step.
 
 ### Leave, pause or end a fight
 
-- Choose **View encounters** to leave the fight open. The strip on other pages
+- In the **Fight** menu, choose **View encounters** to leave the fight open. The strip on other pages
   keeps the current turn in view. Choose **Back to fight** to return.
-- To put the fight aside, choose **Pause fight**.
+- To put the fight aside, choose **Pause fight** in the same menu.
   To resume it, open **Encounters** and choose **Resume fight** under **In progress**.
   If a save is pending or a change is unsent, review the choice in the dialog.
 - Choose **End fight…** to record the outcome.

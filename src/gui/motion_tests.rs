@@ -419,7 +419,9 @@ fn a_verdict_keeps_its_height() {
             attack(&mut shell, &[face, 4, 4, 4, 4, 6, 6]);
             shell.click(run::OTHER);
             shell.capture(&format!("natural-20__{name}__{width}x{height}"));
-            shell.expect_unclipped("Stop")
+            // The acts under the verdict, and the creature that acts under them.
+            let acts = ["Stop attack", "id:run-overrule"];
+            acts.map(|name| shell.expect_unclipped(name).top())
         });
         assert!(lines.iter().all(|line| *line == lines[0]), "{lines:?}");
     }

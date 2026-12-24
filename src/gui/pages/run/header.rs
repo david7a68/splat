@@ -118,8 +118,8 @@ pub(super) fn sync_alert(
         .account_status
         .map_or(c.connection.offline, |status| theme::color(status.color));
     let signed_out = run.sync_waits_for_account();
-    // In the fight the rail says it, and the fight's menu connects.
-    if signed_out && !stopped && super::is_running(run) {
+    // The rail says it, and the fight's menu connects.
+    if signed_out && !stopped {
         return None;
     }
     let state = if run.first_sync_in(SyncState::Conflict).is_some() {
@@ -173,27 +173,13 @@ fn view_origin(root: &SplatRoot, cx: &Context<SplatRoot>) -> kit::Button {
 
 /// The fight and its session: `Bridge Ambush · Session 12`.
 fn fight_name(root: &SplatRoot, run: &Run) -> String {
-    let session = root.app.timeline.run_session(run.id());
-    let session = session.and_then(|id| root.app.sessions.gv_name_of(id));
-    let parts = [Some(run.name.clone()), session];
+    let parts = [Some(run.name.clone()), session_name(root, run)];
     Vec::from_iter(parts.into_iter().flatten()).join(" · ")
 }
 
-pub(super) fn path(root: &SplatRoot, run: &Run, cx: &mut Context<SplatRoot>) -> gpui::Div {
-    let back = view_origin(root, cx).density(Density::Scan);
-    let whole = fight_name(root, run);
-    let name = kit::text::one_line(Type::Small, colors().muted, whole.clone());
-    kit::button::flush_toolbar(back)
-        .flex_none()
-        .flex_wrap()
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(super::cut("run-encounter", name, whole)),
-        )
-        .child(super::save_status(run))
-        .child(super::panel::fight_tabs(run, cx))
+fn session_name(root: &SplatRoot, run: &Run) -> Option<String> {
+    let session = root.app.timeline.run_session(run.id())?;
+    root.app.sessions.gv_name_of(session)
 }
 
 pub(super) fn add_to_fight(run: &Run, short: bool, cx: &mut Context<SplatRoot>) -> kit::Button {
@@ -204,6 +190,7 @@ pub(super) fn add_to_fight(run: &Run, short: bool, cx: &mut Context<SplatRoot>) 
         .icon(icons::ADD)
         .hint("Add an encounter group or a creature (Ctrl+G)")
         .density(Density::Read)
+        .blocked(run.ended().then_some("The fight has ended."))
         .selected(run.page.panel == Panel::Groups && !run.page.hide_panel)
         .on_click(cx.listener(|root: &mut SplatRoot, _, window, cx| {
             super::arrivals::open(root, window, cx);
@@ -211,7 +198,8 @@ pub(super) fn add_to_fight(run: &Run, short: bool, cx: &mut Context<SplatRoot>) 
 }
 
 /// Below this width who is next stands under the turn, and `Log` and `Prep` are in the menu.
-const NARROW: Pixels = px(560.0);
+pub(super) const NARROW: Pixels = px(560.0);
+const TURN_ROW: Pixels = px(44.0);
 
 /// Two rows, whatever the fight needs. What waits for the DM stands below the roster.
 pub(super) fn live(
@@ -222,9 +210,49 @@ pub(super) fn live(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
+    let turn = turn_row(run, width, rows, window, cx);
+    head(root, run, turn, width, window, cx)
+}
+
+/// The head while no turn runs: the phase and the next act, then one line about the fight.
+pub(super) fn at_rest(
+    root: &SplatRoot,
+    run: &Run,
+    (title, about, acts): (String, impl IntoElement, gpui::Div),
+    width: Pixels,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> gpui::Div {
+    let words = kit::text::one_line(Type::Title, colors().text, title.clone());
+    let title = super::cut("run-phase", words, title);
+    let about = kit::h_flex().h(Type::Small.line_px()).child(about);
+    // Beside the acts the line keeps the height of the fight's own row. A small list has no room there.
+    let (beside, under) = match width < px(theme::RUN_REGULAR.max_width) {
+        true => (None, Some(about)),
+        false => (Some(about), None),
+    };
+    let words = kit::v_flex().flex_1().min_w_0().child(title);
+    let first = kit::h_flex()
+        .gap(theme::L)
+        .min_h(TURN_ROW)
+        .child(words.children(beside))
+        .child(acts.flex_none());
+    let first = kit::v_flex().child(first).children(under);
+    head(root, run, first, width, window, cx)
+}
+
+/// One head for each phase: what the DM looks for first, then the tools of the whole fight.
+fn head(
+    root: &SplatRoot,
+    run: &Run,
+    first: gpui::Div,
+    width: Pixels,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> gpui::Div {
     kit::v_flex()
         .flex_none()
-        .child(turn_row(run, width, rows, window, cx))
+        .child(first)
         .child(kit::gap(px(2.0)))
         .child(tools(root, run, width, window, cx))
         .child(kit::gap(px(2.0)))
@@ -340,7 +368,7 @@ fn turn_row(
     };
     kit::h_flex()
         .gap(theme::L)
-        .min_h(px(44.0))
+        .min_h(TURN_ROW)
         .child(names.flex_1().min_w_0().child(heading).children(next))
         .child(
             div()
@@ -401,10 +429,17 @@ fn tools(
             .flex_none()
             .child(turn_reminder("run-turn-reminders", words, room, window))
     });
-    let whole = fight_name(root, run);
+    // In Setup the title has the name of the fight.
+    let (whole, least) = match super::is_running(run) || run.ended() {
+        true => (fight_name(root, run), run.name.clone()),
+        false => {
+            let session = session_name(root, run).unwrap_or_default();
+            (session.clone(), session)
+        }
+    };
     let named = match hears {
         true => wide,
-        false => measure::width(window, Type::Small, &run.name) <= slot,
+        false => measure::width(window, Type::Small, &least) <= slot,
     };
     let named = named.then(|| {
         let words = kit::text::one_line(Type::Small, colors().muted, whole.clone());
@@ -457,9 +492,17 @@ fn fight_menu(
     for act in [sync, connect].into_iter().flatten() {
         menu = menu.item(act.into());
     }
+    // After the end `Close fight` is the act beside the title.
+    if run.ended() {
+        return menu;
+    }
+    let close: kit::MenuItem = super::footer::close_button(run, cx).into();
+    menu = menu.item(close.rule_before());
     let end = kit::MenuItem::new("End fight…").on_click(on_run(cx, Run::ask_end));
-    let pause: kit::MenuItem = super::footer::close_button(run, cx).into();
-    menu.item(pause.rule_before()).item(end)
+    match super::is_running(run) {
+        true => menu.item(end),
+        false => menu,
+    }
 }
 
 /// The colour of `Run::next_words`: only a turn that comes has the turn's.

@@ -10,6 +10,9 @@ use theme::Density;
 pub(super) fn close_button(run: &Run, cx: &mut Context<SplatRoot>) -> kit::Button {
     let button = if super::is_running(run) {
         kit::Button::quiet("run-pause", "Pause fight")
+    } else if run.ended() {
+        // The act that is left, beside the title.
+        kit::Button::secondary("run-close", "Close fight").blocked(run.close_block())
     } else {
         kit::Button::quiet("run-close", "Close fight").blocked(run.close_block())
     };

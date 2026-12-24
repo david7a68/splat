@@ -62,8 +62,16 @@ pub(super) fn render(
         .child(kit::gap(theme::L))
         .child(loot_section(&root.pages.run, run, rewards, cx));
     let state = kit::scroll_column("run-final-state", state).tracked(&handle);
-    let left = kit::v_flex().w(width).flex_none().h_full().pr(theme::S);
-    let mut body = kit::flex_row().flex_1().min_h_0().child(left.child(state));
+    // The head has the width that it had in Setup and in the fight, beside the place of the panel.
+    let head = super::list_width(run, side, room, window, cx);
+    let left = kit::v_flex()
+        .w(width)
+        .flex_none()
+        .h_full()
+        .child(top(root, run, head, window, cx).w(head))
+        .child(kit::gap(theme::S))
+        .child(div().flex_1().min_h_0().pr(theme::S).child(state));
+    let mut body = kit::flex_row().flex_1().min_h_0().child(left);
     if show_panel {
         let id = format!("run-ended-{}-{:?}", run.id(), run.page.panel);
         let scroll = root.pages.run.panel_scroll(&id);
@@ -92,55 +100,38 @@ pub(super) fn render(
     let notes = super::footer::notes("run-messages", run.notes(), cx);
     kit::v_flex()
         .size_full()
-        .child(header::path(root, run, cx))
-        .child(top(run, room, cx))
-        .child(kit::rule())
-        .child(kit::gap(theme::S))
         .child(body)
         .children(kit::panes::message_footer("run-ended", notes))
         .into_any_element()
 }
 
-fn top(run: &Run, room: Pixels, cx: &mut Context<SplatRoot>) -> gpui::Div {
-    let title = kit::text::one_line(Type::Title, colors().text, run.state_words(false));
-    let title = kit::v_flex()
-        .flex_1()
-        .min_w_0()
-        .child(title)
-        .child(kit::secondary_text(run.state().phase.outcome_words()))
-        .child(kit::secondary_text(run.rewards().xp_words()));
-    let resume = (!run.undo_continues()).then(|| match run.continue_blocked {
-        Some(reason) => kit::secondary_text(reason)
-            .max_w(theme::L * 15.0)
-            .into_any_element(),
-        None => kit::Button::secondary("run-continue-fight", "Continue fight")
+fn top(
+    root: &SplatRoot,
+    run: &Run,
+    width: Pixels,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> gpui::Div {
+    let title = run.state_words(false);
+    let about = [run.state().phase.outcome_words(), run.rewards().xp_words()].join(" · ");
+    let line = kit::text::one_line(Type::Small, colors().muted, about.clone());
+    let line = super::cut("run-ended-about", line, about);
+    let go_on = !run.undo_continues() && run.continue_blocked.is_none();
+    let go_on = go_on.then(|| {
+        kit::Button::secondary("run-continue-fight", "Continue fight")
             .icon(icons::RUN)
             .density(Density::Glance)
             .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
                 root.app.continue_run()
             }))
-            .into_any_element(),
     });
-    let actions = kit::h_flex()
-        .gap(theme::S)
-        .justify_end()
-        .child(header::history(run, Density::Glance, None, cx).max_w(theme::L * 24.0))
-        .children(resume);
-    let summary = kit::button::toolbar(super::footer::close_button(run, cx))
-        .gap(theme::M)
-        .min_h(theme::L * 4.0)
-        .flex_1()
-        .min_w_0()
-        .child(title);
-    let line = if room < px(theme::RUN_REGULAR.max_width) {
-        kit::v_flex()
-    } else {
-        kit::h_flex().gap(theme::S)
-    };
-    kit::v_flex()
-        .flex_none()
-        .child(line.child(summary).child(actions))
-        .children(run.close_block().map(kit::secondary_text))
+    let close = super::footer::close_button(run, cx).density(Density::Glance);
+    let acts = kit::h_flex().gap(theme::S).children(go_on).child(close);
+    // Why an act is missing or waits.
+    let blocked = run.continue_blocked.filter(|_| !run.undo_continues());
+    let why = [blocked, run.close_block()].into_iter().flatten();
+    header::at_rest(root, run, (title, line, acts), width, window, cx)
+        .children(why.map(kit::secondary_text))
 }
 
 pub(crate) fn loot_line(

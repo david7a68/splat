@@ -1563,7 +1563,11 @@ impl Run {
             Some(Mode::Disadvantage) => status.insert_str(0, "With disadvantage. "),
             _ => {}
         }
-        actions.push(("Stop", ArmedAction::Stop));
+        let stop = match armed.saves() {
+            true => "Stop action",
+            false => "Stop attack",
+        };
+        actions.push((stop, ArmedAction::Stop));
         Some(ArmedView {
             link: armed.link.clone(),
             occurrence: armed.occurrence,
