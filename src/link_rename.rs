@@ -7,7 +7,7 @@ use splat::content::{
 };
 use std::{
     borrow::Cow,
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     ops::Range,
     path::{Path, PathBuf},
 };
@@ -16,6 +16,28 @@ pub struct Linking {
     pub root: PathBuf,
     pub path: String,
     pub text: String,
+}
+
+impl Linking {
+    /// The path of the file from `root`.
+    pub(crate) fn relative(&self) -> &str {
+        under(&self.root, &self.path)
+    }
+
+    /// The words of the file now, and those words with the links back that `after` has as text. A
+    /// canvas gets them only when nothing else in it changed.
+    pub(crate) fn back(&self, after: &str) -> Result<(String, String), String> {
+        let now = crate::world::file_fault::read_note(&self.root, self.relative())?;
+        let before = if now == after {
+            self.text.clone()
+        } else if self.path.ends_with(".canvas") {
+            let changed = splat_campaign::file_batch::Refusal::Changed;
+            return Err(changed.words(Path::new(&self.path)));
+        } else {
+            file_act::put_back(&self.text, after, &now)?
+        };
+        Ok((now, before))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,7 +88,8 @@ pub struct Place<'a> {
     pub key: Option<&'a str>,
 }
 
-/// The new name of a link, or why a link that must change stays.
+/// The new name of a link, or why a link that must change stays. When links become text, the name is
+/// the text of a link that has no other words.
 pub type Follows = Result<Option<String>, String>;
 
 type NewName<'a> = &'a dyn Fn(Place<'_>, &str) -> Follows;
@@ -74,10 +97,31 @@ type NewName<'a> = &'a dyn Fn(Place<'_>, &str) -> Follows;
 /// Asked with the file, the destination of a Markdown link, and whether it is in `<…>`.
 type NewDestination<'a> = &'a dyn Fn(&str, &str, bool) -> Follows;
 
+/// What a link that changes shows after it.
+#[derive(Clone, Copy)]
+pub enum Shows<'a> {
+    /// Its own words.
+    Same,
+    /// Its own words, or the new name when they are the old name.
+    Name { old: &'a str, new: &'a str },
+    /// The link becomes its words.
+    Text,
+}
+
+impl<'a> Shows<'a> {
+    fn label(self, label: &str) -> Option<&'a str> {
+        match self {
+            Self::Name { old, new } if label.trim() == old && old != new => Some(new),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct Renames<'a> {
     pub link: NewName<'a>,
     pub markdown: Option<NewDestination<'a>>,
+    pub shows: Shows<'a>,
 }
 
 /// Where a link leads, as it stands in a file.
@@ -133,6 +177,16 @@ impl Asked {
     }
 }
 
+impl<'a> Renames<'a> {
+    pub fn names(link: NewName<'a>) -> Self {
+        Self {
+            link,
+            markdown: None,
+            shows: Shows::Same,
+        }
+    }
+}
+
 impl Renames<'_> {
     /// The words of a note with other links, when it has one that changes.
     pub(crate) fn changed(self, path: &str, words: &str) -> Option<String> {
@@ -147,18 +201,43 @@ impl Renames<'_> {
         }
         let marks = Marks::of(words);
         let place = Place { path, key: None };
-        let mut edits = link_edits(words, &marks.without_links(), |_, name| {
-            asked.link(To::Name(None, name.to_owned()), (self.link)(place, name))
-        });
-        if let Some(markdown) = self.markdown {
-            edits.extend(marks.destinations.into_values().filter_map(|(at, angled)| {
-                let to = &words[at.clone()];
-                let follows = markdown(path, to, angled);
-                let new = asked.link(To::Markdown(to.to_owned(), angled), follows)?;
-                Some((at, new))
-            }));
-            edits.sort_by_key(|(at, _)| at.start);
+        let mut edits = link_edits(
+            words,
+            &marks.without_links(),
+            self.shows,
+            &|_| false,
+            |name| asked.link(To::Name(None, name.to_owned()), (self.link)(place, name)),
+        );
+        let Some(markdown) = self.markdown else {
+            return edits;
+        };
+        let mut new = BTreeMap::new();
+        for (key, (at, angled)) in marks.destinations {
+            let to = &words[at.clone()];
+            let follows = markdown(path, to, angled);
+            if let Some(words) = asked.link(To::Markdown(to.to_owned(), angled), follows) {
+                new.insert(key, (at, words));
+            }
         }
+        for link in marks.links {
+            let Some((_, name)) = new.get(&link.to) else {
+                continue;
+            };
+            let label = &words[link.label.clone()];
+            if matches!(self.shows, Shows::Text) {
+                let name = if label.is_empty() { name } else { "" };
+                edits.push((link.at.start..link.label.start, name.to_owned()));
+                edits.push((link.label.end..link.at.end, String::new()));
+            } else if let Some(name) = self.shows.label(label).filter(|_| !link.label_is_key) {
+                edits.push((link.label, name.to_owned()));
+            }
+        }
+        if !matches!(self.shows, Shows::Text) {
+            edits.extend(new.into_values());
+        }
+        edits.sort_by_key(|(at, _)| at.start);
+        // A link in the title of a link goes with the title.
+        edits.dedup_by(|(at, _), (before, _)| at.start < before.end);
         edits
     }
 
@@ -170,21 +249,14 @@ impl Renames<'_> {
             key = splat::content::line_key(line).or(key);
             if line.contains("[[") {
                 let key = Some(key.as_deref().unwrap_or_default());
+                let doubled = |at| values.iter().any(|value| value.contains(&(start + at)));
                 let mut marks = Marks::default();
                 marks.read(line, line.len() - line.trim_start().len()..line.len());
-                let found = link_edits(line, &marks.without_links(), |at, name| {
-                    let quoted = values.iter().any(|value| value.contains(&(start + at)));
-                    let name = match quoted {
-                        true => name.replace("''", "'"),
-                        false => name.to_owned(),
-                    };
-                    let follows = (self.link)(Place { path, key }, &name);
-                    let new = asked.link(To::Name(key.map(str::to_owned), name), follows)?;
-                    Some(match quoted {
-                        true => new.replace('\'', "''"),
-                        false => new,
-                    })
-                });
+                let found =
+                    link_edits(line, &marks.without_links(), self.shows, &doubled, |name| {
+                        let to = To::Name(key.map(str::to_owned), name.to_owned());
+                        asked.link(to, (self.link)(Place { path, key }, name))
+                    });
                 let moved = |(at, new): Edit| (start + at.start..start + at.end, new);
                 edits.extend(found.into_iter().map(moved));
             }
@@ -204,6 +276,16 @@ pub fn by_name<'a>(old: &'a str, new: &'a str) -> impl Fn(Place<'_>, &str) -> Fo
 struct Marks {
     code: Vec<Range<usize>>,
     destinations: BTreeMap<usize, (Range<usize>, bool)>,
+    links: Vec<MarkdownLink>,
+}
+
+struct MarkdownLink {
+    at: Range<usize>,
+    label: Range<usize>,
+    /// Another name in the label would lose the definition.
+    label_is_key: bool,
+    /// The key of its destination.
+    to: usize,
 }
 
 impl Marks {
@@ -248,11 +330,42 @@ impl Marks {
                         self.read(words, start..start + rest.find("-->").unwrap_or(rest.len()));
                     }
                 }
-                Event::Start(Tag::Link { dest_url, .. }) => {
+                Event::Start(Tag::Link {
+                    link_type,
+                    dest_url,
+                    ..
+                }) => {
                     let borrowed = splat_content::markdown_events::borrowed_range;
-                    if let Some(at) = borrowed(&dest_url, &words[part.clone()]).map(within) {
-                        let angled = words[..at.start].ends_with('<');
-                        self.destinations.insert(at.start, (at, angled));
+                    // The parser leaves the `[]` of `[label][]` out.
+                    let brackets = link_type == LinkType::Collapsed
+                        && !words[at.clone()].ends_with("[]")
+                        && words[at.end..].starts_with("[]");
+                    let at = at.start..at.end + if brackets { 2 } else { 0 };
+                    if let Some(to) = borrowed(&dest_url, &words[part.clone()]).map(within) {
+                        let written = match link_type {
+                            LinkType::Inline => &words[at.start..to.start],
+                            _ => &words[at.clone()],
+                        };
+                        let end = match link_type {
+                            LinkType::Inline => written.rfind("]("),
+                            LinkType::Reference => written.rfind("]["),
+                            LinkType::Collapsed => written.len().checked_sub(3),
+                            _ => written.len().checked_sub(1),
+                        };
+                        if let Some(end) = end {
+                            let label = at.start + 1..at.start + end;
+                            self.links.push(MarkdownLink {
+                                at,
+                                label,
+                                label_is_key: !matches!(
+                                    link_type,
+                                    LinkType::Inline | LinkType::Reference
+                                ),
+                                to: to.start,
+                            });
+                        }
+                        let angled = words[..to.start].ends_with('<');
+                        self.destinations.insert(to.start, (to, angled));
                     }
                 }
                 _ => {}
@@ -261,12 +374,15 @@ impl Marks {
     }
 }
 
-/// The edits that give each `[[link]]` outside `skip` another name. The rest of a link stays, and
-/// so does `\[[text]]`.
+/// The edits that give each `[[link]]` outside `skip` another name, or make it the text that it
+/// shows. The rest of a link stays with another name, and so does `\[[text]]`. `doubled`: whether the
+/// words at this place have two apostrophes for one, as in a `'…'` value of the properties.
 fn link_edits(
     words: &str,
     skip: &[Range<usize>],
-    mut new_name: impl FnMut(usize, &str) -> Option<String>,
+    shows: Shows<'_>,
+    doubled: &dyn Fn(usize) -> bool,
+    mut new_name: impl FnMut(&str) -> Option<String>,
 ) -> Vec<Edit> {
     let escaped = |at: usize| {
         let before = words[..at].bytes().rev();
@@ -279,17 +395,43 @@ fn link_edits(
         let mut start = from;
         for line in words[from..skipped.start.max(from)].split_inclusive('\n') {
             for (at, inside) in link_spans(line, "[[") {
-                let target = Inside::of(inside).target;
+                let Inside { target, label, .. } = Inside::of(inside);
                 if escaped(start + at.start)
                     || target.trim().is_empty()
                     || LinkText::of(target).event().is_some()
                 {
                     continue;
                 }
+                let link = start + at.start..start + at.end;
                 let name = target.split('#').next().unwrap_or_default();
-                let at = start + at.start + 2 + (name.len() - name.trim_start().len());
+                let at = link.start + 2 + (name.len() - name.trim_start().len());
                 let name = name.trim();
-                edits.extend(new_name(at, name).map(|new| (at..at + name.len(), new)));
+                let quoted = doubled(at);
+                let read = |words: &str| match quoted {
+                    true => words.replace("''", "'"),
+                    false => words.to_owned(),
+                };
+                let written = |words: &str| match quoted {
+                    true => words.replace('\'', "''"),
+                    false => words.to_owned(),
+                };
+                let Some(new) = new_name(&read(name)) else {
+                    continue;
+                };
+                if matches!(shows, Shows::Text) {
+                    let embed = words[..link.start].ends_with('!');
+                    let shown = label.map(str::trim).filter(|label| !label.is_empty());
+                    let shown = shown.map_or_else(|| written(&new), str::to_owned);
+                    edits.push((link.start - usize::from(embed)..link.end, shown));
+                    continue;
+                }
+                edits.push((at..at + name.len(), written(&new)));
+                if let Some(label) = label
+                    && let Some(new) = shows.label(&read(label))
+                {
+                    let end = link.end - 2;
+                    edits.push((end - label.len()..end, written(new)));
+                }
             }
             start += line.len();
         }
@@ -381,10 +523,10 @@ pub(crate) fn names_as_read(front: &str) -> Cow<'_, str> {
 /// The words with another name in each `[[link]]` that `new_name` changes, and how many it changed.
 pub fn rename_links_with(
     words: &str,
-    mut new_name: impl FnMut(&str) -> Option<String>,
+    new_name: impl FnMut(&str) -> Option<String>,
 ) -> (String, usize) {
     let skip = Marks::of(words).without_links();
-    let edits = link_edits(words, &skip, |_, name| new_name(name));
+    let edits = link_edits(words, &skip, Shows::Same, &|_| false, new_name);
     (with_edits(words, &edits), edits.len())
 }
 
@@ -406,9 +548,21 @@ pub struct PlannedEdits {
     seen: BTreeMap<String, Vec<Seen>>,
     /// Why each of these files stays, or a part of it. The result names a file one time.
     kept: BTreeMap<String, String>,
+    /// The files that have the name of a note that goes, and no link that must change.
+    pub named: BTreeSet<String>,
 }
 
 impl PlannedEdits {
+    /// The file and the reason, when one stays that must change.
+    pub(crate) fn stays(&self) -> Option<(&str, &str)> {
+        let (path, reason) = self.kept.first_key_value()?;
+        Some((path, reason))
+    }
+
+    pub(crate) fn into_changes(self) -> Vec<(Linking, String)> {
+        self.changes
+    }
+
     pub(crate) fn paths(&self) -> impl Iterator<Item = &str> {
         self.changes.iter().map(|(file, _)| file.path.as_str())
     }
@@ -537,7 +691,7 @@ pub(crate) fn escaped_paths(words: &str, add: &mut dyn FnMut(&str)) {
     }
 }
 
-pub(crate) const PROPERTIES_STAY: &str = "Its properties name the old name, and Splat could not change them so that they still read. Change them in Obsidian.";
+pub(crate) const PROPERTIES_STAY: &str = "Its properties have the name, and Splat could not change them so that they still read. Change them in Obsidian.";
 
 #[allow(
     clippy::disallowed_methods,
@@ -758,13 +912,6 @@ mod tests {
     use super::*;
     use std::fs;
 
-    fn names<'a>(rule: NewName<'a>) -> Renames<'a> {
-        Renames {
-            link: rule,
-            markdown: None,
-        }
-    }
-
     #[test]
     fn a_rename_and_its_undo_keep_words_that_changed_outside() {
         let dir = tempfile::tempdir().unwrap();
@@ -779,8 +926,9 @@ mod tests {
             };
             paths.iter().map(file).collect::<Vec<_>>()
         };
-        let rename =
-            |files, old: &str, new: &str| LinkEdits::plan(files, names(&by_name(old, new))).write();
+        let rename = |files, old: &str, new: &str| {
+            LinkEdits::plan(files, Renames::names(&by_name(old, new))).write()
+        };
         let kept = |report: &LinkReport| {
             report
                 .kept
@@ -825,10 +973,73 @@ mod tests {
     }
 
     #[test]
+    fn links_become_the_words_that_they_show() {
+        let shown = |_: &str, to: &str, _: bool| {
+            let leads = to.split('#').next() == Some("Old.md");
+            Ok(leads.then(|| "Old".to_owned()))
+        };
+        let renames = Renames {
+            link: &by_name("Old", "Old"),
+            markdown: Some(&shown),
+            shows: Shows::Text,
+        };
+        for (before, after) in [
+            (
+                "[[Old]], ![[old#Door]], [[ Old | the inn ]] and [[New]]",
+                "Old, Old, the inn and [[New]]",
+            ),
+            ("| a |\n|---|\n| [[Old\\|it]] |", "| a |\n|---|\n| it |"),
+            (
+                "[the *inn*](Old.md#Door), [](<Old.md>), [a][b], [b][] and [b]\n\n[b]: Old.md",
+                "the *inn*, Old, a, b and b\n\n[b]: Old.md",
+            ),
+            (
+                "[see [[Old]]](Old.md \"by [[Old]]\"), [c](New.md)",
+                "see Old, [c](New.md)",
+            ),
+            (
+                "`[[Old]]` \\[[Old]] <!-- [[Old]] -->",
+                "`[[Old]]` \\[[Old]] <!-- Old -->",
+            ),
+            (
+                "---\na: '[[Old|Ann''s]]'\nb: ['By [[Old]]']\n---\n[[Old]]",
+                "---\na: 'Ann''s'\nb: ['By Old']\n---\nOld",
+            ),
+        ] {
+            assert_eq!(renamed_in(before, "A.md", renames).text, after);
+        }
+    }
+
+    #[test]
+    fn the_words_of_a_link_follow_the_name_only_when_they_are_the_old_name() {
+        let markdown = |_: &str, to: &str, _: bool| Ok((to == "Old.md").then(|| "Lee's.md".into()));
+        let renames = Renames {
+            link: &by_name("Old", "Lee's"),
+            markdown: Some(&markdown),
+            shows: Shows::Name {
+                old: "Old",
+                new: "Lee's",
+            },
+        };
+        for (before, after) in [
+            (
+                "---\na: '[[Old|Old]]'\nb: '[[Old|Old Lee]]'\n---\n[[Old| Old ]] [[Old|old]] [[New|Old]]",
+                "---\na: '[[Lee''s|Lee''s]]'\nb: '[[Lee''s|Old Lee]]'\n---\n[[Lee's|Lee's]] [[Lee's|old]] [[New|Old]]",
+            ),
+            (
+                "[Old](Old.md), [Old Lee](Old.md), [Old](New.md), [Old][a] and [Old]\n\n[a]: Old.md\n[old]: Old.md",
+                "[Lee's](Lee's.md), [Old Lee](Lee's.md), [Old](New.md), [Lee's][a] and [Old]\n\n[a]: Lee's.md\n[old]: Lee's.md",
+            ),
+        ] {
+            assert_eq!(renamed_in(before, "A.md", renames).text, after);
+        }
+    }
+
+    #[test]
     fn properties_that_would_not_read_stay_and_markdown_links_follow_the_file() {
         let note = "---\nrelated: ['[[Old]]'\n---\nSee [[Old]].\n";
         let rule = by_name("Old", "New");
-        let renamed = renamed_in(note, "A.md", names(&rule));
+        let renamed = renamed_in(note, "A.md", Renames::names(&rule));
         assert_eq!(
             (&*renamed.asked.stays, renamed.count),
             (&[PROPERTIES_STAY.into()][..], 1)
@@ -836,7 +1047,11 @@ mod tests {
         assert_eq!(renamed.text, note.replace("See [[Old]]", "See [[New]]"));
         // The value reads before the rename and not after it.
         let note = "---\nrelated: See [[Old]]\n---\nSee [[Old]].\n";
-        let renamed = renamed_in(note, "A.md", names(&by_name("Old", "Lee: the Red")));
+        let renamed = renamed_in(
+            note,
+            "A.md",
+            Renames::names(&by_name("Old", "Lee: the Red")),
+        );
         assert_eq!(
             (&*renamed.asked.stays, renamed.text),
             (
@@ -861,8 +1076,11 @@ mod tests {
             last: '[[Rook''s]]'\n---\n";
         let read = |words: &str| words.replace("Rook''s", "Rook's");
         assert_eq!(names_as_read(quoted), read(quoted));
-        let edits =
-            names(&by_name("Rook's", "Lee's")).in_properties("A.md", quoted, &mut Asked::default());
+        let edits = Renames::names(&by_name("Rook's", "Lee's")).in_properties(
+            "A.md",
+            quoted,
+            &mut Asked::default(),
+        );
         assert_eq!(with_edits(quoted, &edits), quoted.replace("Rook", "Lee"));
         for (from, to, before, after) in [
             ("Rook's", "Lee's Inn", &old, &new),
@@ -870,7 +1088,7 @@ mod tests {
             ("Lee", "Rook's", &note("Lee", "Lee"), &old),
         ] {
             let rule = by_name(from, to);
-            let renamed = renamed_in(before, "A.md", names(&rule));
+            let renamed = renamed_in(before, "A.md", Renames::names(&rule));
             assert_eq!((&renamed.text, renamed.count), (after, 4));
         }
         let markdown = |_: &str, to: &str, angled: bool| {
@@ -880,6 +1098,7 @@ mod tests {
         let renames = Renames {
             link: &by_name("Old", "Gull"),
             markdown: Some(&markdown),
+            shows: Shows::Same,
         };
         for (old, new) in [
             (
