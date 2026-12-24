@@ -81,6 +81,8 @@ pub struct Found {
     typo_from: usize,
     /// How many matches the list leaves out. Other sources count only when its own have no match.
     pub hidden: Option<(HiddenBy, usize)>,
+    /// The matches of a search in each kind of these sources.
+    kinds: Option<HashMap<Section, usize>>,
     revision: Revision,
 }
 
@@ -97,6 +99,15 @@ impl Found {
 
     pub fn is_empty(&self) -> bool {
         self.notes.is_empty()
+    }
+
+    /// The matches of a search in one kind.
+    pub fn in_kind(&self, kind: Section) -> Option<usize> {
+        let kinds = self.kinds.as_ref()?;
+        Some(match kind {
+            Section::All => kinds.values().sum(),
+            kind => kinds.get(&kind).copied().unwrap_or(0),
+        })
     }
 
     pub fn note(&self, row: usize) -> Option<usize> {
@@ -605,18 +616,23 @@ impl LibraryIndex {
             });
         }
         found.sort_unstable();
-        let count = |list: &[u32], candidates: &[u32]| {
-            let others = candidates.iter().map(|&at| at as usize);
-            let others = others.filter(|&at| accepts(list, at).is_some());
-            others.count() - found.len()
+        let matches = |list: &[u32], candidates: &[u32]| -> HashMap<Section, usize> {
+            let mut kinds = HashMap::new();
+            let all = candidates.iter().map(|&at| at as usize);
+            for at in all.filter(|&at| accepts(list, at).is_some()) {
+                *kinds.entry(self.sections[at]).or_default() += 1;
+            }
+            kinds
         };
-        let hidden = (words || by_name).then(|| {
-            let kinds = count(&everything, &candidates);
-            if found.is_empty() && kinds == 0 && scope != Scope::All {
+        let kinds = (words || by_name).then(|| matches(&everything, &candidates));
+        let hidden = kinds.as_ref().map(|kinds| {
+            let others = kinds.values().sum::<usize>() - found.len();
+            if found.is_empty() && others == 0 && scope != Scope::All {
                 let all = self.place((Scope::All, Section::All));
-                (HiddenBy::Sources, count(&all, &candidates_in(Scope::All)))
+                let others = matches(&all, &candidates_in(Scope::All));
+                (HiddenBy::Sources, others.values().sum())
             } else {
-                (HiddenBy::Kind, kinds)
+                (HiddenBy::Kind, others)
             }
         });
         let typo_from = found.iter().position(|(rank, ..)| rank.typo);
@@ -628,6 +644,7 @@ impl LibraryIndex {
         Found {
             excerpts: excerpts.collect(),
             hidden: hidden.filter(|(_, count)| *count > 0),
+            kinds,
             typo_from: typo_from.unwrap_or(notes.len()),
             ..self.found(notes, answer, 0)
         }
@@ -642,6 +659,7 @@ impl LibraryIndex {
             excerpts: HashMap::new(),
             typo_from,
             hidden: None,
+            kinds: None,
             revision: self.revision,
         }
     }

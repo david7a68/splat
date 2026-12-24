@@ -820,6 +820,11 @@ impl StartFight {
             npc: self.npc,
         })
     }
+
+    /// Why no fight can take the creature: several files have its id.
+    pub fn refused(&self, index: &ContentIndex) -> Option<String> {
+        index.one_file(self.creature?).err()
+    }
 }
 
 pub fn is_world(item: &Item) -> bool {

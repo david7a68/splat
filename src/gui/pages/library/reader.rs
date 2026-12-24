@@ -51,8 +51,11 @@ pub(super) fn pane(
     } else {
         let library = &root.app.library;
         let campaigns = &root.app.campaigns;
-        let words = if library.found().is_some_and(|found| found.is_empty()) {
+        let asked = library.view.searching() || !library.view.filter().is_empty();
+        let words = if asked && library.found().is_some_and(|found| found.is_empty()) {
             "Change the search or filters to see entries."
+        } else if library.total() == 0 {
+            "Your first entry opens here."
         } else if campaigns.active_id().is_some() || !campaigns.modules().is_empty() {
             "Choose one from the list, or make a new one."
         } else {

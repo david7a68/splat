@@ -229,18 +229,27 @@ pub(super) fn pane(
     }
     if count == 0 {
         if inv.progress().is_none() && inv.error.is_none() {
-            pane = pane.child(kit::help(if !inv.query().is_empty() {
-                crate::design::no_matches("items")
-            } else if adding {
-                "D&D Beyond has no items available to add.".to_owned()
-            } else {
-                "The party inventory is empty.".to_owned()
-            }));
+            let words = match adding {
+                true => "D&D Beyond has no items available to add.",
+                false => "The party inventory is empty.",
+            };
+            let searched = !inv.query().is_empty();
+            let none = || kit::NoMatches::new(search_id(adding), "items", inv.query());
+            pane = pane
+                .children(searched.then(none))
+                .children((!searched).then(|| kit::help(words)));
         }
     } else {
         pane = pane.child(rows(root, keys, title, (adding, wide, lines), window, cx));
     }
     pane.into_any_element()
+}
+
+fn search_id(adding: bool) -> &'static str {
+    match adding {
+        true => "inventory-find",
+        false => "inventory-filter",
+    }
 }
 
 fn header(
@@ -265,10 +274,10 @@ fn header(
             .on_click(kit::clicked(cx, |root| add_item(root, None)))
     };
     let search = {
-        let (id, label) = if adding {
-            ("inventory-find", "Search D&D Beyond items")
-        } else {
-            ("inventory-filter", "Filter party inventory")
+        let id = search_id(adding);
+        let label = match adding {
+            true => "Search D&D Beyond items",
+            false => "Filter party inventory",
         };
         let words = inv.query().to_owned();
         let field =

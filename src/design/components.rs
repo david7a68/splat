@@ -19,9 +19,14 @@ macro_rules! no_matches {
 }
 pub use crate::no_matches;
 
-/// A search with no results, when the next step is to change the words.
+/// A picker with no results, when the next step is to change the words.
 pub fn no_matches(things: &str) -> String {
     format!(no_matches!("{}"), things)
+}
+
+/// A search on a page with no results. `kit::NoMatches` shows it with what the DM can do.
+pub fn none_match(things: &str, words: &str) -> String {
+    format!("No {things} match “{}”.", words.trim())
 }
 
 pub fn temp_hp_text(temp: impl std::fmt::Display) -> String {

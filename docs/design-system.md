@@ -484,6 +484,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Card preview | `markdown::card(words, width, height, hits, window)` | A clickable excerpt with the reader’s source positions. Give its `width` to the editor that opens there as `measure`, so the lines break at the same words. It keeps only complete lines, with an ellipsis when more follows |
 | Picture | `markdown::image_preview(id, path, name, size)`, `markdown::framed_image(id, path, name)`, `markdown::picture(path, fit)` | A standalone thumbnail, a picture fitted to its frame or a background without a control |
 | Comparison (`comparison`) | `DraftComparison::new(id, draft, disk).source().file_first().compare(f)` | Aligns the two texts with `design::aligned`. Marks changed lines and hatches missing ones. Shows the count, Previous and Next, and a copy button on each side of the selected change. It follows the draft as the DM types. See [Keeping a draft](#keeping-a-draft) |
+| Empty search (`empty`) | `NoMatches::new(field_id, things, words)`, then `.line(words)`, `.act(Option<Button>)` and `.link(Option<Link>)` | A search of a page that found nothing: the line with the DM’s words, then `Clear search`, which empties the field with that id and gives it the keyboard. `act` and `link` come after it: **Create “words”**, or a link to a wider search. `line` is for a line that names the place too |
 | Empty state (`empty`) | `empty_state(glyph, title, body, Option<action>)`, `empty::with_link(glyph, title, (before, link, after), action)`, `empty::beside_form(glyph, title)`, `empty::steps(buttons)` | An empty pane or page: icon, serif title with no full stop (`Nothing planned yet`), purpose and one next step, at the top with normal padding. Omit the invitation to create while the creation form is open. `steps` separates first steps by `L` across and `S` down. A page’s own empty state comes from `pages::page_empty(page, …)`: its body starts with the page’s purpose line (`Page::purpose`), and the no-campaign state uses the same line |
 | Pager (`pager`) | `Pager::new(section, previous, next).count(words).name(words).on_turn(f)` or `.icons(name, f)` | Previous and next for a part that shows one page of a list |
 | Rail item (`nav`) | `NavItem::new(id, glyph, words).selected(bool).key(words).waiting(bool).count(Option<Button>, room).hint(..).on_click(f)` | The rail only. A page is selected with the fill and an accent bar. A press hides the hint until the pointer leaves the item, so the hint never covers the page that the press opened. With a key, the item is a panel beside the page: its accessible name is its word alone, and open is its expanded state |
@@ -695,9 +696,14 @@ layer. `Hosted` is the same list beside a field that the page owns.
   ends the pending break.
 - A list filter says `Find <thing>…`. Library and Lookup say `Search <scope>…`. A search
   (`TextField::search_for`) reserves room for Clear even when empty. Clear and Escape empty it and keep
-  the keyboard in it. The next Escape closes the picker or panel. In Lookup, Escape belongs to the
+  the keyboard in it. The next Escape closes the picker or panel, or goes from the search of a page to its
+  list (`Keys::field`). In Lookup, Escape belongs to the
   panel and leaves the words (`keeps_on_escape`). An empty or disabled field has no Clear.
-- When fewer words can help, `design::no_matches` says `No <things> match. Try fewer words.`
+- In the search of a list, Ctrl+C with no selected words copies the link of the active row, where the row's
+  menu has `Copy link`.
+- When a search of a page finds nothing, use `kit::NoMatches`: `No <things> match “<words>”.`, then
+  `Clear search` and what else the DM can do, such as **Create “words”**. A picker says
+  `No choices match. Try fewer words.` (`design::no_matches`).
   When a scope or filter can hide a match, offer to search more widely or remove the filter.
 - Tab and Shift+Tab leave a `TextEditor` and type nothing. With `indent(true)` they indent and outdent,
   and Escape, then Tab, moves the keyboard on. The note editor does the same in a list item.
@@ -1580,8 +1586,9 @@ count, also `(0)`, and the closed menu has the same words. Another scope starts 
 search and the open entry. In the interface say package, never module. The scope menu stands in the page
 header, beside the count of the scope. At 900 px and more the sections have a column. In a narrower page they
 are a menu beside **Filter**, and the closed menu ends with the count of the list (`Creatures 344`). Hide the
-entry list when it would crowd the source editor. Counts are for the whole scope, also during a search. Hide
-an empty section and an empty heading. A group with one row has its count in the heading only. The total of
+entry list when it would crowd the source editor. Each section has its count, and a heading has none. During a
+search the count is of the matches (`Found::in_kind`), and a section with none stays in its place, dimmed.
+Hide a section that the scope has no entry of, and its heading. The total of
 `All kinds` is only in its accessible name.
 
 **All kinds comes in groups** while there is no search and no filter (`LibraryIndex::grouped`): `Recent`, the
@@ -1611,7 +1618,7 @@ and keeps its own changes. The menu's counts are for all the entries of the sele
 `LibraryIndex::choices` works them out once for each change.
 
 A search in one kind counts the matches of the other kinds beside the heading (`<N> more in other kinds`). With
-no match here, say `No matches in <kind>.` with `<N> matches in other kinds` below it. When no kind of these
+no match here, say `No entries in <kind> match “<words>”.` with `<N> matches in other kinds` below it. When no kind of these
 sources has one, count the other sources in the same way (`Found::hidden`). The count comes from the lists and
 the index, and ranks no hidden entry that has the words together. One press shows them and keeps the words and
 the filters. The sources change only when they hide the matches.
@@ -1764,14 +1771,19 @@ The first match opens as the DM types, and Up and Down open a result as they rea
 the history. A press or Enter closes the list and gives the keyboard to the reader. Enter also waits for a
 search that is not ready. A closed list has `Show <N> results`; a list of one has a down arrow beside
 Search, so that its row can still be dragged. An open note that an edit took out of the results stays, with
-`Outside these results`. The row menu has `Copy link` and `Add to <name>` for the open encounter or group. A
+`Outside these results`. The row menu has what the reader offers for the same entry: `Open in <page>`, `Pin…`,
+`Add to fight` during a fight, `Copy link`, and `Add to <name>` for the open encounter or group. `Add to fight`
+waits while several files have the id of the creature, and its reason names them. The menu leaves the mark on
+the open row, and Ctrl+C copies the marked row. A
 drop and the copy both check the file and the heading again.
 
 The words stay until the DM changes them. A link leaves them with `Show <N> results`, and Enter in the search
-then opens the best match. `Clear` empties the search and leaves the open entry.
+then opens the best match. `Clear` empties the search and leaves the open entry. A closed Lookup opens again
+with the entry that the DM chose and no list (`Seen::chosen`). The next Ctrl+K shows the list.
 
 With no words, list under `Recent` the last five entries and notes that Lookup showed. While an entry is
-open, fold them into `Recent (<N>)`. Another campaign starts Lookup again.
+open, fold them into `Recent (<N>)`. Another campaign starts Lookup again with its own `Recent`. The UI state
+keeps ten for each campaign, so `Recent` is there after a restart.
 
 **The keyboard** stays in Lookup while it is open. When the control with the keyboard goes away, what replaces it
 takes the keyboard (`pages::lookup::keeps_lost_focus`): the results after `Show all <N>`, the reader after a
@@ -1790,11 +1802,13 @@ note or an event lists up to three lines under `Found here`, and a press goes to
 cannot be read are one line with `Show`.
 
 **New notes.** With a campaign open and no note of the exact name, offer `New NPC`, `New location` and a
-menu of every type, with `Plain note`, under the name. When other notes match, fold these under `Create a
-new note`. Offer `Place for new note`; new words clear it. A search with a filter offers no new note. The
+menu of every type, with `Plain note`, under the name. When other notes match, the line under the list has
+`New note`, and a press shows these under it. The list keeps its room and that line its height, so the
+entry under them stays in its place while more words leave fewer rows. A choice gives the room to the entry. Offer `Place for new note`; new words clear it. A search with a filter offers no new note. The
 result is World's own ([Messages and results](#messages-and-results)).
 
-`Generate NPC` stands with an empty search while no NPC is held. The card keeps the NPC until the DM saves
+`Generate NPC` stands with an empty search while no NPC is held: a quiet button under the help, or after
+`Recent` beside an open entry. The card keeps the NPC until the DM saves
 or discards it, also through a restart ([Keeping a draft](#keeping-a-draft)). While something else is open,
 one row names it with `Show`. Name and places scroll above Save, reroll and Discard.
 
@@ -2112,7 +2126,7 @@ for the DM to choose, and show the type and path of each. For a search with no s
 `type:`. Every way into a note shows its row: open its group, scroll to it, and widen a filter that hides it
 with `Filter widened to show <name>.` When a search leaves out the open note, say `Outside these results` with
 **Show in list**. `Places | Types` and `Journal | Reminders` stand beside **Filter**, as a drop-down when the
-list has no room for the row. An empty list says why: `No notes match. Try fewer words.` or
+list has no room for the row. An empty list says why: `No notes match “<words>”.` or
 `No notes match. Clear the filters to see all notes.`
 
 **Rows.** The selected note has bold words and the selected fill only while its reader is open. A short detail

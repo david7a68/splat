@@ -2021,9 +2021,12 @@ impl Reader {
         let Some(form) = self.join_form(item.entry.id).cloned() else {
             return;
         };
-        let stat = form.stat_block.and_then(|id| index.position(id));
-        let (Some(stat), Ok(total)) = (stat, form.total()) else {
+        let (Some(stat), Ok(total)) = (form.stat_block, form.total()) else {
             return;
+        };
+        let stat = match index.one_file(stat) {
+            Ok(stat) => stat,
+            Err(why) => return self.acts.refuse(why),
         };
         let stat = &index.items[stat].entry;
         if form.save && self.join_saves(item) {
