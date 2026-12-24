@@ -279,7 +279,8 @@ impl Encounters {
         }
         let was = draft.baseline.is_some().then(|| draft.saved_form());
         let was = was.map(|form| form.name.clone());
-        draft.save(&campaign, snapshot)?;
+        let new = was.is_none();
+        let act = draft.save(&campaign, snapshot)?;
         if let Some(was) = was
             && let Some(links) = old_links(
                 &self.plans,
@@ -311,11 +312,15 @@ impl Encounters {
         {
             run.autosave();
         }
+        let made = new.then(|| (draft.id, draft.title().to_owned(), draft.path.clone()));
         if std::mem::take(&mut self.open.plan_on_save)
             && let Some(session) = self.open.from_session
         {
             self.asks
                 .push(Ask::PlanLink(session, file_link(&draft.path, &draft.name)));
+        }
+        if let Some((id, name, path)) = made {
+            self.created(id, name, path, act);
         }
         Ok(())
     }

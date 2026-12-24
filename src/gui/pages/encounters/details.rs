@@ -57,7 +57,10 @@ pub(super) fn pane(
         root.app.encounters.show_history(None);
     }
     let Some(row) = row else {
-        let words = "Select an encounter, group or fight to see its details.";
+        let words = match root.pages.encounters.list.search.trim() {
+            "" => "Select an encounter, group or fight to see its details.",
+            _ => "Change the search to see encounters, groups and fights.",
+        };
         let title = "Nothing selected";
         let empty = kit::empty_state(icons::ENCOUNTERS, title, words, None::<AnyElement>);
         return pane.child(empty);

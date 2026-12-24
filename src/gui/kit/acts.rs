@@ -197,6 +197,15 @@ impl SaveBar {
         (self, line)
     }
 
+    /// A new form as Splat made it: the DM can save it, and closing it loses nothing.
+    pub fn untouched(mut self, untouched: bool) -> Self {
+        if untouched {
+            self.word = Status::of(&SaveWord::NoChanges.status());
+            (self.unsaved, self.discard) = (false, None);
+        }
+        self
+    }
+
     /// The words of Discard where another save bar can be on screen too.
     pub fn discard_words(mut self, words: &'static str) -> Self {
         self.discard = self.discard.map(|_| words.into());

@@ -7,8 +7,6 @@ use uuid::Uuid;
 
 const NEEDS_COPY: &str =
     "Copy it to this campaign first. An NPC note links to a creature the campaign owns.";
-const NEEDS_FILE_NAME: &str =
-    "Its file has another name, and links use that one. Change the name in Edit.";
 const NEEDS_CAMPAIGN: &str = "Open a campaign first. An NPC note belongs to a campaign.";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -197,10 +195,7 @@ pub(super) fn offers(root: &SplatRoot, at: usize) -> Vec<Offer> {
         offers.sort_by_key(|offer| offer.blocked.is_some());
     }
     if campaign && content && kind != "world" && !note.has_own_page() {
-        let file = std::path::Path::new(&note.path).file_stem();
-        let other = file.is_none_or(|file| file != name.as_str());
-        let waits = one_file.or(held).or(other.then_some(NEEDS_FILE_NAME));
-        offers.push(Offer::new(Act::Rename, "Rename…", waits));
+        offers.push(Offer::new(Act::Rename, "Rename…", one_file.or(held)));
     }
     if note.owner.editable() && !note.is_manifest() {
         offers.push(Offer::new(Act::Delete, "Delete entry", held));
@@ -321,6 +316,16 @@ pub(super) fn run(
                 .loaded
                 .as_ref()
                 .map(|all| all.notes[at].path.clone());
+            // Links use the name of the file. When that is another one, only the entry gets a name.
+            let same = entry
+                .as_ref()
+                .zip(path.as_deref())
+                .is_some_and(|(entry, path)| {
+                    crate::world::files::path_and_stem(path).1 == entry.name
+                });
+            if !same {
+                return library.edit_name(at);
+            }
             let index = root.app.lookup.index();
             let note = index
                 .zip(entry)
