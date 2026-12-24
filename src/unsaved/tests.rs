@@ -404,15 +404,7 @@ fn each_row_opens_its_own_work() {
     shell.flat_note("Ford.md", "splat_type: npc", "- [ ] When?\n");
     shell.reload_index(None);
 
-    // Work that locks the campaign also locks these two forms. The name does not: it comes first.
-    shell.click("id:nav-settings");
-    let other = shell.read_app(|app| {
-        let mut campaigns = app.campaigns.all().iter();
-        campaigns.find(|other| other.id != campaign.id).unwrap().id
-    });
-    shell.click(&format!("id:campaign-edit-{other}"));
-    let details = format!("id:campaign_name-{other}");
-    shell.replace_in(&*details, "Harbor at war");
+    // Work that locks the campaign also locks the folder, so the folder comes first.
     shell.update_and_notify(|root| {
         root.app.open_campaign(crate::CampaignTab::Link);
     });
@@ -585,7 +577,6 @@ fn each_row_opens_its_own_work() {
             ("Weather · Trackers", "id:tracker-field-Name", "Weather"),
             ("Session folder · Campaign", "id:session_folder", ""),
             ("Run settings · Campaign", "id:run-settings-save", ""),
-            ("Campaign details · Settings", &details, "Harbor at war"),
             (
                 "Recording settings · Settings",
                 "id:recording-settings-save",

@@ -201,41 +201,46 @@ fn account_states() {
     shell.click("Keep the sign-in");
 }
 #[test]
-fn edit_details_discard_and_undo() {
+fn a_campaign_gets_its_name_in_its_row() {
     let mut shell = settings("settings", Seed::Campaign);
     after_the_account_steps(&mut shell);
-    shell.block_draft_writes(None);
     shell.capture("settings__08-campaign-list__1200x800");
-    let first = shell.campaign();
-    shell.click(&format!("id:campaign-edit-{}", first.id));
-    shell.click(&format!("id:campaign_name-{}", first.id));
-    shell.press("end");
-    shell.type_text(" Draft");
-    assert!(!shell.read_app(|app| app.campaigns.form_unchanged()));
-    assert!(shell.update(|root, _, _| root.unsaved_items().is_empty()));
+    let (first, other) = shell.read_app(|app| {
+        let all = app.campaigns.all();
+        (all[0].clone(), all[1].clone())
+    });
+    assert_eq!(shell.campaign(), first);
+    let [more, more_other] = [&first, &other].map(|c| format!("id:campaign-more-{}", c.id));
+    let name = |shell: &mut Shell| shell.read_app(|app| app.campaigns.all()[1].name.clone());
+    // Escape keeps the name, and nothing beside the field moves.
+    let open = format!("id:campaign-open-{}", other.id);
+    let left = shell.expect_unclipped(&open).left();
+    shell.choose_menu(&more_other, "Rename…");
+    shell.type_text(&first.name);
+    shell.expect_words(&format!("You already have a “{}”.", first.name));
+    assert_eq!(shell.expect_unclipped(&open).left(), left);
+    shell.capture("settings__11-rename__1200x800");
     shell.press("escape");
-    assert_eq!(shell.read_app(|app| app.campaigns.editing()), None);
-    shell.click(&format!("id:campaign-edit-{}", first.id));
-    assert_eq!(campaign_name(&mut shell), format!("{} Draft", first.name));
-    shell.click("Discard");
-    assert_eq!(campaign_name(&mut shell), first.name);
-    assert!(shell.has_target("Undo discard of Campaign details"));
-    shell.capture("settings__11-campaign-details-discarded__1200x800");
-    shell.click("Undo discard of Campaign details");
-    assert_eq!(campaign_name(&mut shell), format!("{} Draft", first.name));
-    assert!(!shell.has_target("Undo discard of Campaign details"));
-    shell.click_through(&["Discard", "id:campaign-details-cancel"]);
-    assert_eq!(shell.read_app(|app| app.campaigns.editing()), None);
-    let other = shell.read_app(|a| a.campaigns.all()[1].clone());
-    shell.click(&format!("id:campaign-edit-{}", other.id));
-    shell.click(&format!("id:campaign_name-{}", other.id));
-    shell.type_text(" Renamed");
-    shell.press("ctrl-s");
-    assert_eq!(
-        shell.read_app(|a| a.campaigns.all()[1].name.clone()),
-        format!("{} Renamed", other.name)
-    );
-    assert_eq!(shell.campaign().id, first.id);
+    assert_eq!(name(&mut shell), other.name);
+    // The keyboard is on the menu's button again. Enter saves, with Undo.
+    shell.expect_focus(&more_other);
+    shell.choose_menu(&more_other, "Rename…");
+    shell.type_text("Gull Road");
+    shell.press("enter");
+    assert_eq!(name(&mut shell), "Gull Road");
+    shell.click(&format!("Undo rename {}", other.name));
+    assert_eq!(name(&mut shell), other.name);
+    // So does a press outside. An empty field keeps the name.
+    for (typed, saved) in [("Gull Road", "Gull Road"), ("", "Gull Road")] {
+        shell.choose_menu(&more_other, "Rename…");
+        shell.press("backspace");
+        shell.type_text(typed);
+        shell.click(&more);
+        assert_eq!(name(&mut shell), saved);
+        shell.press("escape");
+    }
+    shell.choose_menu(&more, "Rename…");
+    shell.type_text("Mine");
     // Another program gives the open campaign a name. The rail and a new session use it.
     let file = first.path.join("Campaign.md");
     let words = std::fs::read_to_string(&file).unwrap();
@@ -243,6 +248,10 @@ fn edit_details_discard_and_undo() {
     shell.outside_change_of("Campaign.md", words.as_bytes(), |root| {
         root.app.campaigns.switcher_label() == "Ash Coast"
     });
+    shell.press("enter");
+    shell.expect_words("Another program gave this campaign the name “Ash Coast”.");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), words);
+    shell.press("escape");
     shell.expect_unclipped("Active campaign: Ash Coast");
     shell.capture("settings__14-renamed-outside__1200x800");
     shell.click_through(&["Session", "New session"]);
@@ -263,10 +272,8 @@ fn remove_campaign_and_undo() {
     add_from_switcher(&mut shell);
     let second = shell.read_app(|app| app.campaigns.all()[1].clone());
     let count = shell.read_app(|app| app.campaigns.all().len());
-    shell.right_click(&format!("id:campaign-edit-{}", second.id));
-    shell.expect_unclipped("Rename…");
-    shell.press("escape");
     shell.right_click(&format!("id:campaign-more-{}", second.id));
+    shell.expect_unclipped("Rename…");
     shell.expect_unclipped("Open folder");
     shell.click("Copy path");
     let path = second.path.display().to_string();
@@ -381,9 +388,6 @@ fn add_the_first_campaign() {
     shell.expect_no_target("1 older result", "the same campaign returned");
     shell.expect_no_target("Undo remove Salt Road", "the same campaign returned");
     assert_eq!(std::fs::read(manifest).unwrap(), before);
-    shell.click(&format!("id:campaign-edit-{}", added.id));
-    assert!(shell.read_app(|app| app.campaigns.form_words().0 == "Salt Road"));
-    shell.click("id:campaign-details-cancel");
     shell.click("New session");
     shell.type_text("Winter court");
     shell.click("Create session");
@@ -999,21 +1003,20 @@ fn campaign_copy_registered() {
     assert!(shell.read_app(|app| app.campaigns.all().iter().any(|c| c.name == NAME)));
     shell.expect_no_target("Campaign name", "registering a copy closes Add");
     let registered = shell.campaign();
-    let edit = format!("id:campaign-edit-{}", active.id);
-    shell.click(&edit);
-    shell.replace_in("Campaign name", "Emberfall revised");
-    shell.click("Save details");
-    assert!(shell.has_target("Undo add campaign"));
+    let more = format!("id:campaign-more-{}", active.id);
+    shell.choose_menu(&more, "Rename…");
+    shell.type_text("Emberfall revised");
+    shell.press("enter");
     shell.click("Build an encounter");
     assert_eq!(shell.page(), Page::Encounters);
     assert_eq!(shell.campaign().id, registered.id);
     assert!(shell.read_app(|app| app.encounters.draft_name().is_some()));
     shell.click("id:encounter-discard");
     assert!(shell.read_app(|app| app.encounters.draft_name().is_none()));
-    shell.click_through(&["Settings", &edit]);
-    shell.replace_in("Campaign name", "Discarded name");
-    shell.click("Discard");
-    assert!(shell.has_target("Undo discard of Campaign details"));
+    shell.click("Settings");
+    shell.choose_menu(&more, "Rename…");
+    shell.type_text("Escaped name");
+    shell.press("escape");
     if !shell.has_target("Undo add campaign") {
         shell.click("Recent actions");
     }

@@ -1,4 +1,4 @@
-use super::super::settings::campaign_list::id;
+use super::super::settings::campaign_list::{self, id};
 use crate::campaign_content::{APPLY_HINT, CampaignContent, Found, PackageRow};
 use crate::gui::SplatRoot;
 use crate::gui::kit::{
@@ -45,7 +45,7 @@ pub(crate) fn render(
     let (ready, loading) = (packages.ready(), packages.first_loading());
     let mut faults = kit::v_flex();
     if matches!(active.path.try_exists(), Ok(false)) {
-        faults = faults.child(missing_folder(&active, cx));
+        faults = faults.child(missing_folder(root, &active, cx));
     } else if let Some(words) = root.app.campaign_content.error() {
         let mut message = Message::new(Tone::Error, words.to_owned());
         if words.contains("Campaign.md is missing") {
@@ -128,14 +128,16 @@ pub(crate) fn add_package(root: &SplatRoot, cx: &Context<SplatRoot>) -> Button {
 }
 
 fn missing_folder(
+    root: &SplatRoot,
     active: &crate::persistence::Campaign,
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement + use<> {
     let (moved, folder) = (active.clone(), active.path.clone());
     let choose = kit::clicked(cx, move |root| {
-        root.app.campaigns.start_edit(&moved, true);
-        root.app.campaigns.browse_folder();
-        root.app.set_campaign_tab(crate::CampaignTab::Link);
+        campaign_list::find_folder(root, moved.id);
+        if campaign_list::folder_refusal(root, &moved).is_some() {
+            root.app.set_campaign_tab(crate::CampaignTab::Link);
+        }
     });
     let create = kit::clicked(cx, move |root| {
         let app = &mut root.app;
@@ -145,7 +147,9 @@ fn missing_folder(
     Message::new(Tone::Warning, "The campaign folder is missing.")
         .detail(kit::secondary_text(active.path.display().to_string()))
         .action(
-            Button::secondary("content-choose-folder", "Choose the new folder…").on_click(choose),
+            Button::secondary("content-choose-folder", "Choose the new folder…")
+                .blocked(campaign_list::list_lock(root))
+                .on_click(choose),
         )
         .action(Button::quiet("content-create-folder", "Create campaign folder").on_click(create))
 }

@@ -22,7 +22,6 @@ pub(crate) fn save_key(root: &mut SplatRoot) {
     };
     match form {
         Some(SettingsForm::RunSettings) => root.app.encounters.save_run_settings(&active),
-        Some(SettingsForm::CampaignDetails) => campaign_list::commit(root),
         Some(SettingsForm::CombatFolder(kind)) => {
             let encounters = &mut root.app.encounters;
             let save = encounters.folder_save(kind, &active);
