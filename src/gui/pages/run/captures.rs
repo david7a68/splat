@@ -239,7 +239,8 @@ fn a_save_hits_each_target_by_its_own_result() {
     shell.click(CASTER);
     shell.press("ctrl-2");
     shell.click_through(&players);
-    dice(&mut shell, &[6, 4]);
+    // Two for the damage. The others are for the saves of the wolf below.
+    dice(&mut shell, &[6, 4, 10, 10, 10]);
     let actor = shell.target_starting("Ember Cultist · AC");
     let card = shell.expect_unclipped(&*actor);
     shell.click("Roll damage");
@@ -715,7 +716,7 @@ fn fight_layouts() {
         shell.type_text("x");
         let field = shell.expect_unclipped(&format!("Initiative for {PLAYER}"));
         let wrong = shell.expect_unclipped(&format!("{PLAYER}: Enter a whole number."));
-        assert!(wrong.top() >= field.bottom() && wrong.right() <= field.right() + px(1.0));
+        assert!(wrong.top() >= field.bottom() && wrong.left() == field.left());
         assert!(!shell.shows_text("No initiative"));
         shell.capture_step("fight-phases__01-setup");
         shell.press("backspace");

@@ -259,10 +259,10 @@ fn row(
     let detail = kit::target(detail, format!("Detail of {name}"));
     let wrong = Run::invalid_total(&run.total_text(index)).then(|| {
         let words = kit::text(Type::Small, colors().result.warning, NO_TOTAL);
-        // It ends under the end of its field.
+        // It starts under the start of its field.
         div()
             .flex_none()
-            .pr(kit::IconButton::SIZE * 3.0 + PLACE + HERE)
+            .w(roster::INITIATIVE_FIELD + kit::IconButton::SIZE * 3.0 + PLACE + HERE)
             .child(kit::target(words, format!("{name}: {NO_TOTAL}")))
     });
     let detail = kit::flex_row()
