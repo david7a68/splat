@@ -677,6 +677,11 @@ fn notebook_layout() {
             shell.expect_unclipped("Session title");
             capture(shell, "new");
             shell.fixture_text("The drowned bell");
+            shell.press("escape");
+            shell.expect_unclipped("Unsaved session: The drowned bell");
+            shell.expect_unclipped("Show the session");
+            capture(shell, "held");
+            shell.click("Show the session");
             shell.click("Create session");
             set_note(
                 shell,

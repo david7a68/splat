@@ -733,6 +733,10 @@ fn signed_in_remote_list_and_link() {
     add_from_switcher(&mut shell);
     assert!(shell.read_app(|app| app.campaigns.form_words() == ("", "")));
     shell.type_text("Local draft");
+    shell.press("escape");
+    assert!(!shell.read_app(|app| app.campaigns.form_open));
+    add_from_switcher(&mut shell);
+    expect_local_draft(&mut shell);
     shell.click("Add Salt Road from D&D Beyond");
     assert!(shell.read_app(|app| app.campaigns.form_words().0 == "Partial import"));
     add_from_switcher(&mut shell);

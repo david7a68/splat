@@ -79,7 +79,7 @@ fn two_drafts_survive_a_third_fight_and_quit() {
     ready(&mut shell);
     assert_eq!(shell.read_app(|app| app.encounters.saved_names()), saved);
     for (name, words) in drafts {
-        shell.click(&format!("Resume {name}"));
+        shell.click(&format!("Show {name}"));
         assert_eq!(shell.draft_name().as_deref(), Some(name));
         shell.click("Add loot to the encounter");
         shell.press("ctrl-a ctrl-c");
@@ -202,7 +202,7 @@ fn a_draft_resumes_its_fight_and_waits_for_another() {
         "a blocked resume opened the editor"
     );
     assert_eq!(std::fs::read(&bridge).unwrap(), saved);
-    shell.click("Resume Untitled");
+    shell.click("Show Untitled");
     shell.replace_in("Encounter name", "Bridge Ambush");
     shell.replace_in("Read-aloud and notes", "Raise the drawbridge.");
     shell.click("Back to encounters");
@@ -243,7 +243,7 @@ fn a_draft_resumes_its_fight_and_waits_for_another() {
     shell.click("Save and start");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
     assert_eq!(shell.read_run(|run| run.id()), paused);
-    shell.click("Resume Shrine of Cinders");
+    shell.click("Show Shrine of Cinders");
     assert!(shell.encounter_dirty());
 }
 
@@ -269,7 +269,8 @@ fn encounter_drafts_layout() {
         });
         shell.settle();
         shell.capture_layout("encounter-drafts");
-        shell.expect_unclipped("Resume The bridge");
+        shell.expect_unclipped("Unsaved encounter: The bridge");
+        shell.expect_unclipped("Show The bridge");
         shell.expect_unclipped("Save and start");
         let list = shell.expect_unclipped("Search encounters, groups and fights by name");
         let pane = shell.expect_unclipped("Selected encounter pane");
@@ -1384,7 +1385,17 @@ fn a_group_is_edited_and_saved() {
 fn a_new_group_needs_a_creature() {
     let mut shell = Shell::new("encounter-groups", Seed::Groups);
     ready(&mut shell);
+    shell.click("New group");
+    shell.press("escape");
+    assert!(!shell.encounter_editor_open() && !lists(&mut shell, "New group"));
     shell.type_in("New group", "Ash Pack");
+    shell.press("escape");
+    shell.expect_unclipped("Unsaved group: Ash Pack");
+    shell.click("Show Ash Pack");
+    shell.click("Discard");
+    shell.expect_words("Discarded the draft of “Ash Pack”.");
+    shell.press("ctrl-z");
+    assert_eq!(shell.group_members(), Some(Vec::new()));
     shell.click("Save group");
     assert_eq!(shell.group_members(), Some(Vec::new()),);
     shell.type_in("Find a creature", "wolf");
@@ -3107,7 +3118,7 @@ fn a_changed_file_shows_the_draft_beside_it() {
     let outside = original.replacen("| 1 |", "| 4 |", 1);
     assert_ne!(outside, original);
     splat_campaign::file_batch::outside::write(&path, outside.as_bytes()).unwrap();
-    shell.click("Resume Rival Team");
+    shell.click("Show Rival Team");
     shell.click_through(&["Overwrite with my draft", "Replace file"]);
     assert_eq!(
         shell
