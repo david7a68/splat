@@ -674,8 +674,9 @@ layer. `Hosted` is the same list beside a field that the page owns.
   page finishes the choice. `Refused(reason)` keeps the search and shows the reason.
 - Two objects with one name show what tells them apart: their folder or a number from `place_label`.
   Use `picker::Detail::Suffix` for a folder or number that belongs to the name. Keep it after the name even
-  when the name is cut. When the row also has facts, `Detail::PathThen` puts the folder before them and keeps the end
-  of a long folder in view. Use `PickerRow::title` for the full words in search and the accessible name.
+  when the name is cut. A long name gives way first, and then the suffix loses its start. When the row also has
+  facts, `Detail::PathThen` puts the folder before them and keeps the end of a long folder in view. Use
+  `PickerRow::title` for the full words in search and the accessible name.
 - `choices_width(width)` gives a wider list with the detail below the name. The list is never wider than its pane.
   `wide_rows(width)` gives each object one line and the list the free height. There `PickerSource::sides` puts short facts at the right edge and
   names a group of rows in a column at the left, beside its first row. Use no heading line between rows: it
@@ -4460,9 +4461,11 @@ there. While the first read runs, the page is empty. `Pin to DM screen…` shows
   are. The play bar, warnings and grid controls stay outside the scroll.
 - Each grid keeps its own position, and `Done` gives back the one from before Arrange. That position moves only
   when it shows no part of the tile that had the keyboard last, or not the title of one that Arrange added.
-  Bring a tile into view when it gets the keyboard, when the DM adds it, and after a move or resize by key. An
-  open side panel keeps the active tile in view. When the panel closes, the earlier position returns unless the
-  DM moved the grid.
+  Bring a tile into view when it gets the keyboard, when the DM adds it, and after a move or resize by key.
+- **A new width.** The window or a side panel can change the width of the grid, and the tiles get new places. The
+  tile that had the keyboard last stays in view when the DM saw at least half of it, or half a view of it. When
+  the DM moved the grid away from it to read another tile, the grid does not go back. When a side panel closes at
+  the width that it opened at, the earlier position returns unless the DM moved the grid.
 - In Play the wheel moves the innermost column with room in that direction, then the grid. Alt+wheel pans over
   any tile, and Alt+Up and Alt+Down pan too. In Arrange a plain wheel moves the grid, and Alt+Shift+wheel,
   Alt+PageUp and Alt+PageDown pan a narrow one sideways.

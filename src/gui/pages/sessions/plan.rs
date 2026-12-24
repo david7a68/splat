@@ -447,7 +447,7 @@ impl gpui::RenderOnce for AddMenu {
         let name = ["Find or name a fight", "Find or name a group"][usize::from(group)];
         let search = div().py(XS).w(NAMES_WIDTH);
         let search = search.child(picker.field(name, opens, cx));
-        let list = picker.list(cx);
+        let list = picker.list(window, cx);
         kit::v_flex()
             .w(NAMES_WIDTH)
             .child(new)

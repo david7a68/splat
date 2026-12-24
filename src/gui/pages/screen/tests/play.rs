@@ -900,9 +900,10 @@ fn starter_grid_layout() {
         small[0] < medium[0] && small[1] < medium[1],
         "the rows and the names of the party grow: {small:?} {medium:?}"
     );
-    assert!(
-        medium[0] <= large[0] && medium[1] <= large[1],
-        "a wider tile never has smaller words: {medium:?} {large:?}"
+    assert_eq!(
+        medium[..2],
+        large[..2],
+        "the largest size comes at 1920 × 1080"
     );
     assert_eq!(
         [small[2], medium[2], large[2]],
@@ -1045,6 +1046,29 @@ fn a_wrong_file_stops_only_the_page() {
             "{close}: {at:?}"
         );
     }
+    // The last tile is in use, and the window gets narrower while Notes is open.
+    shell.resize(1920., 1080.);
+    shell.press("alt-1 alt-4");
+    shell.update_and_notify(|root| root.app.sessions.notes_open = true);
+    assert!(side_panel(&mut shell));
+    shell.resize(960., 640.);
+    shell.click("Close Notes");
+    let at = tile_box(&mut shell, &tile);
+    assert!(at.top() >= px(0.) && at.bottom() <= px(640.), "{at:?}");
+    // The DM moves the grid to read another tile. A new width does not take that tile away.
+    let grid = shell.update(|root, _, _| root.pages.screen.grid("table").scroll.clone());
+    shell.update_and_notify(|root| root.app.sessions.notes_open = true);
+    for close in [false, true] {
+        grid.set_offset(gpui::Point::default());
+        shell.update_and_notify(|_| {});
+        if close {
+            shell.click("Close Notes");
+        } else {
+            shell.resize(1200., 640.);
+        }
+        assert_eq!(grid.offset(), gpui::Point::default(), "close: {close}");
+    }
+    shell.resize(960., 640.);
     write_screen(&mut shell, BROKEN);
     shell.expect_painted(
         "Splat cannot read line 3 of DM screen.json.",

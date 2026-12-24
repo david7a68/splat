@@ -1220,6 +1220,10 @@ fn grid(
     let panel_open = root.side_width(window, cx).is_some();
     let grid = root.pages.screen.grid(&shown.grid.id);
     let remember = grid.follow_panel(panel_open, width, focused);
+    let active = laid
+        .iter()
+        .find(|((_, tile), _)| Some(&tile.id) == grid.active.as_ref());
+    grid.drawn = active.map(|(_, rect)| *rect);
     let handle = grid.scroll.clone();
     let gesture = grid.gesture.clone();
     let reveal = grid.reveal.take();
