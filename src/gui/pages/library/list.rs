@@ -38,6 +38,12 @@ pub(super) fn scope_menu(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> kit::
         }))
 }
 
+/// The count of a section: its matches during a search, else all its entries.
+fn shown_count(library: &Library, section: Section) -> usize {
+    let matches = library.found().and_then(|found| found.in_kind(section));
+    matches.unwrap_or_else(|| library.count(section))
+}
+
 /// A row of the sections. `mark` goes before its words.
 fn section_row(
     id: impl Into<ElementId>,
@@ -47,6 +53,12 @@ fn section_row(
     mark: Option<(&'static str, gpui::Hsla)>,
 ) -> kit::Row {
     let c = colors();
+    // Only a search shows a section with none.
+    let strength = match count {
+        Some(0) if label != Section::All.label() => kit::button::DISABLED_OPACITY,
+        _ => 1.0,
+    };
+    let count = count.filter(|&count| count > 0);
     let count = count.map(|count| crate::design::count(count, "", ""));
     let ty = if selected { Type::Strong } else { Type::Body };
     let name = match (&count, mark) {
@@ -65,6 +77,7 @@ fn section_row(
                 .ty(ty)
                 .text_color(if selected { c.text } else { c.muted })
                 .truncate()
+                .opacity(strength)
                 .child(label.clone()),
         )
         .children(
@@ -72,7 +85,9 @@ fn section_row(
                 .filter(|_| label != Section::All.label())
                 .map(|count| {
                     kit::target(
-                        kit::secondary_text(count.clone()).flex_none(),
+                        kit::secondary_text(count.clone())
+                            .flex_none()
+                            .opacity(strength),
                         count.clone(),
                     )
                 }),
@@ -92,7 +107,17 @@ fn section_menu(
     });
     let sections = Section::GROUPS.iter().flat_map(|(_, sections)| *sections);
     let sections = sections.filter(|section| library.count(**section) > 0);
-    let sections = sections.map(|section| (Some(*section), section.label().to_owned()));
+    let sections = sections.map(|&section| {
+        let label = section.label();
+        let label = match library.view.searching() {
+            true => {
+                let count = crate::design::grouped_number(shown_count(library, section));
+                format!("{label} {count}")
+            }
+            false => label.to_owned(),
+        };
+        (Some(section), label)
+    });
     let choices: Vec<_> = about.into_iter().chain(sections).collect();
     if choices.is_empty() {
         return None;
@@ -160,24 +185,20 @@ fn sections_list(
         rows.push((Some(("about".into(), None)), about_open, row));
     }
     for (group_at, (title, sections)) in Section::GROUPS.iter().enumerate() {
-        let listed = sections
-            .iter()
-            .map(|&section| (section, library.count(section)));
-        let listed: Vec<_> = listed.filter(|(_, count)| *count > 0).collect();
+        let listed = sections.iter().copied();
+        let listed: Vec<_> = listed.filter(|&kind| library.count(kind) > 0).collect();
         if listed.is_empty() {
             continue;
         }
         if !title.is_empty() {
-            let count = listed.iter().map(|(_, count)| count).sum();
-            let heading = kit::group_heading(title, count, false).into_any_element();
+            let heading = kit::group_heading(title, 0, false).into_any_element();
             rows.push((None, false, AnyRow::Heading(heading)));
         }
-        let alone = listed.len() == 1 && !title.is_empty();
-        for (row_at, (section, count)) in listed.into_iter().enumerate() {
+        for (row_at, section) in listed.into_iter().enumerate() {
             let selected = !about_open && library.view.section == section;
             let id = ElementId::Name(format!("library-section-{group_at}-{row_at}").into());
-            let count = (!alone).then_some(count);
-            let row = section_row(id, section.label().into(), count, selected, None);
+            let count = shown_count(library, section);
+            let row = section_row(id, section.label().into(), Some(count), selected, None);
             let stop = (format!("{section:?}").into(), Some(section));
             rows.push((Some(stop), selected, AnyRow::Row(row.into())));
         }
@@ -372,6 +393,8 @@ impl Columns {
     }
 }
 
+const SEARCH: &str = "library-search";
+
 fn search_field(
     root: &SplatRoot,
     keys: &kit::Keys<SplatRoot>,
@@ -379,7 +402,7 @@ fn search_field(
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement + use<> {
     let field = kit::TextField::search_for(
-        "library-search",
+        SEARCH,
         root.app.library.view.search.clone(),
         "Search the Library",
         SEARCH_HINT,
@@ -427,10 +450,13 @@ fn empty_list(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         return kit::empty_state(icons::LIBRARY, title, help, Some(new)).into_any_element();
     }
     let words = library.empty_words(&root.app.campaigns);
-    kit::v_flex()
-        .items_start()
-        .pl(S)
-        .child(kit::text(Type::Body, colors().muted, words))
+    let line = kit::v_flex().items_start().pl(S);
+    if library.view.searching() {
+        let none = kit::NoMatches::new(SEARCH, "entries", &library.view.search);
+        let none = none.line(words).link(hidden(root, cx));
+        return line.child(none).into_any_element();
+    }
+    line.child(kit::text(Type::Body, colors().muted, words))
         .children(hidden(root, cx))
         .into_any_element()
 }
@@ -695,7 +721,7 @@ fn entry_commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRo
 }
 
 fn copy_link(root: &SplatRoot, id: &str, file: &EntryFile) -> Option<kit::RowCommand<SplatRoot>> {
-    use splat_content_ui::note_editor::LinkContext::Prose;
+    use splat_note_editor::LinkContext::Prose;
     let index = super::link_index(root)?;
     let at = index.at_entry_file(file).ok()?;
     let link = crate::gui::links::written_link(&index, at, None, Prose).ok()?;

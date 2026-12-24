@@ -1,13 +1,13 @@
 //! The files of a campaign's runs: find one, list them, delete one and put it back.
 use crate::design::Tone;
 use crate::saved_runs::{Observation, SavedRuns};
-use splat_campaign::encounter_run::{read_saved, read_saved_bytes};
 use splat_campaign::file_batch::{self, Print, Refusal};
+use splat_combat::encounter_run::{read_saved, read_saved_bytes};
 use std::fs;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
-pub use splat_campaign::encounter_run::{FightRow, FightSummary, fight_summary};
+pub use splat_combat::encounter_run::{FightRow, FightSummary, fight_summary};
 pub use splat_content_ui::roster::{RunGroup, grouped_number};
 
 pub const KEEP_ONE_SAVE: &str = "Keep one file for this fight.";
@@ -157,6 +157,8 @@ pub struct SavedRunInfo {
     pub id: Option<Uuid>,
     pub source: Uuid,
     pub encounter: String,
+    /// Who fought in it, also when the encounter has other creatures now.
+    pub creatures: String,
     pub label: String,
     pub standing: Standing,
     pub round: u64,
@@ -179,6 +181,7 @@ impl SavedRunInfo {
             standing,
             id: None,
             source: Uuid::new_v4(),
+            creatures: String::new(),
             label: String::new(),
             round: 1,
             outcome: String::new(),

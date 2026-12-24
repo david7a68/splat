@@ -135,7 +135,11 @@ struct FieldSettings {
     keeps_on_escape: bool,
     trailing: Option<AnyElement>,
     list_keys: Option<OnKey>,
+    list_copy: Option<OnCopy>,
 }
+
+/// Copies something else when no words are selected. False: there is nothing to copy.
+type OnCopy = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
 
 #[derive(Clone)]
 pub(crate) struct SearchEdit {
@@ -245,6 +249,19 @@ impl TextField {
         on_blur(fn()),
     }
 
+    pub(super) fn list_copy(
+        mut self,
+        copy: impl Fn(&mut Window, &mut App) -> bool + 'static,
+    ) -> Self {
+        self.set.list_copy = Some(Rc::new(copy));
+        self
+    }
+
+    /// The panel around the field has its own use for Escape.
+    pub(super) fn escape_is_taken(&self) -> bool {
+        self.set.keeps_on_escape
+    }
+
     pub fn focus(mut self, wanted: bool) -> Self {
         if wanted {
             self.set.focus = Some(FieldFocus::Caret);
@@ -287,6 +304,16 @@ impl TextField {
     }
 }
 
+/// Clear takes the words out of a field and leaves the keyboard in it.
+pub(super) fn empty(field: &Entity<InputState>, window: &mut Window, cx: &mut App) {
+    field.update(cx, |input, cx| {
+        if !input.is_composing() && input.is_editable() {
+            input.replace_all(SharedString::default(), window, cx);
+        }
+        input.focus(window, cx);
+    });
+}
+
 pub(crate) fn clears_on_escape(window: &Window) -> bool {
     in_context("FilledSearch", window)
 }
@@ -308,6 +335,7 @@ impl RenderOnce for TextField {
             .clone()
             .unwrap_or_else(|| self.state(window, cx));
         let (value, set) = (self.value, self.set);
+        let left = set.on_blur.clone();
         state.update(cx, |state, cx| {
             state.on_blur = set.on_blur;
             state.on_change = set.on_change;
@@ -328,6 +356,9 @@ impl RenderOnce for TextField {
         }
         let keyboard = keyboard(&self.id, &input, window, cx);
         let focused = keyboard.is_focused(window);
+        if let Some(left) = left.filter(|_| focused) {
+            super::menu::writes_in(&keyboard, left, window, cx);
+        }
         #[cfg(test)]
         if focused {
             FOCUSED_INPUT.with(|kept| *kept.borrow_mut() = Some(input.clone()));
@@ -375,14 +406,7 @@ impl RenderOnce for TextField {
                 return slot;
             }
             let field = input.clone();
-            let clear: super::OnAct = Rc::new(move |window, cx| {
-                field.update(cx, |input, cx| {
-                    if !input.is_composing() && input.is_editable() {
-                        input.replace_all(SharedString::default(), window, cx);
-                    }
-                    input.focus(window, cx);
-                });
-            });
+            let clear: super::OnAct = Rc::new(move |window, cx| empty(&field, window, cx));
             if !set.keeps_on_escape {
                 escape = Some(clear.clone());
             }
@@ -409,6 +433,7 @@ impl RenderOnce for TextField {
             .child(caret_mark(input.clone()));
         if set.search {
             frame = frame.child(super::find::register(super::find::Target::Search(
+                self.id.clone(),
                 input.clone(),
             )));
         }
@@ -424,10 +449,22 @@ impl RenderOnce for TextField {
                 }
             });
         }
+        if let Some(copy) = set.list_copy {
+            let input = input.clone();
+            frame = frame.capture_action(move |_: &gpui_component::input::Copy, window, cx| {
+                if input.read(cx).selected_range().is_empty() && copy(window, cx) {
+                    cx.stop_propagation();
+                }
+            });
+        }
         for (key, act) in [("enter", set.on_enter), ("escape", escape)] {
             if let Some(act) = act {
+                let input = input.clone();
                 frame = frame.on_key_down(move |event, window, cx| {
-                    if event.keystroke.key == key && !event.keystroke.modifiers.modified() {
+                    if event.keystroke.key == key
+                        && !event.keystroke.modifiers.modified()
+                        && (key != "enter" || !input.read(cx).is_composing())
+                    {
                         act(window, cx);
                         cx.stop_propagation();
                     }

@@ -338,7 +338,14 @@ impl Ledger {
     pub fn render(&self, old: &str) -> Result<String, String> {
         let body = crate::note::split_note(old).map_or("", |(_, body)| body);
         let yaml = serde_yaml_ng::to_string(self).map_err(|error| error.to_string())?;
-        Ok(format!("---\n{yaml}---\n{body}"))
+        let text = format!("---\n{yaml}---\n{body}");
+        if !splat_content::content::formats::keeps_comments(old, &text) {
+            return Err(
+                "Move the comments from the properties of Trackers.md to the note body first."
+                    .into(),
+            );
+        }
+        Ok(text)
     }
 
     pub fn apply(&self, op: &Op) -> Result<Self, String> {
@@ -435,6 +442,9 @@ pub fn commit(
     let before = read_bytes(path).map_err(not_read)?;
     let ledger = parse_bytes(before.as_deref()).map_err(not_read)?;
     let op = build(&ledger)?;
+    if before.is_none() && matches!(op, Op::Restore(_)) {
+        return Err(LEDGER_CHANGED.into());
+    }
     let next = ledger.apply(&op)?;
     let old = String::from_utf8_lossy(before.as_deref().unwrap_or_default());
     let text = next.render(&old).map_err(not_saved)?;

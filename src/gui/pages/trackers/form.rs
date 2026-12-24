@@ -18,6 +18,15 @@ fn opened(root: &mut SplatRoot) {
     root.pages.trackers.focus_name = true;
 }
 
+/// Open the form with these changes in the panel.
+pub(super) fn resume(root: &mut SplatRoot, owner: &str) {
+    let forms = &mut root.app.tracker_forms;
+    if let Some(at) = forms.drafts.iter().position(|form| form.owner() == owner) {
+        forms.resume(at);
+        opened(root);
+    }
+}
+
 pub(super) fn new(cx: &Context<SplatRoot>) -> kit::Button {
     kit::Button::secondary(NEW, "New tracker")
         .icon(icons::ADD)
@@ -39,11 +48,9 @@ pub(super) fn drafts(
         .enumerate()
         .filter(|(at, _)| Some(*at) != root.app.tracker_forms.open)
         .map(|(at, form)| {
-            let name = form.name();
-            let title = if name.is_empty() { "New tracker" } else { name };
             let id = name_id(format!("tracker-draft-{}", form.owner()));
             let handle = root.pages.trackers.stop(&id, window, cx);
-            let button = kit::Button::quiet(id, format!("Draft · {title}"))
+            let button = kit::Button::quiet(id, format!("Draft · {}", form.title()))
                 .focus_handle(&handle)
                 .on_click(kit::clicked(cx, move |root| {
                     root.app.tracker_forms.resume(at);

@@ -4,7 +4,8 @@ use crate::gui::kit::RowIds as _;
 use crate::gui::kit::list::{TreeRow, tree_heading};
 use crate::gui::pages::filters;
 use crate::gui::{icons, kit, theme};
-use crate::lookup::{ContentIndex, filters::Query};
+use crate::lookup::ContentIndex;
+use crate::matching::{Rank, shelf::Answer};
 use crate::world::Passage;
 use crate::world::page::{GroupKey, Layout, ListRow, Pane, Scope, View};
 use gpui::{
@@ -18,9 +19,13 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use uuid::Uuid;
 
+const SEARCH: &str = "world-search";
+
 #[derive(Clone, PartialEq)]
 enum Flat {
-    Nothing(String),
+    Nothing(&'static str),
+    /// The search found nothing. The part for it stands over the list, with what makes a note.
+    NoMatches,
     Check(View, &'static str, String),
     Heading {
         key: GroupKey,
@@ -63,7 +68,7 @@ impl Flat {
         match self {
             Self::Note { id, .. } => kit::RowKey::of(id),
             Self::Heading { key, .. } => kit::RowKey::of(&("heading", key)),
-            Self::Nothing(_) => kit::RowKey::of(&"nothing"),
+            Self::Nothing(_) | Self::NoMatches => kit::RowKey::of(&"nothing"),
             row => kit::RowKey::of(&row.id()),
         }
     }
@@ -89,21 +94,19 @@ type Excerpt = Option<(String, Option<Passage>)>;
 struct Rows {
     all: Vec<Flat>,
     ids: Rc<kit::RowIndex>,
-    terms: Vec<String>,
+    answer: Option<Rc<Answer>>,
     excerpts: RefCell<HashMap<Uuid, Excerpt>>,
 }
 
 impl Rows {
     fn excerpt(&self, at: usize, index: &ContentIndex, row: &ListRow) -> Excerpt {
-        if self.terms.is_empty() {
-            return None;
-        }
+        let answer = self.answer.as_deref()?;
         let item = &index.items[at];
         let make = || {
-            let found = index.world_excerpt(at, &self.terms, &row.kept);
-            let words = &self.terms[0];
+            let found = index.excerpt(answer, at, &row.kept);
             let path = &item.entry.path;
-            if index.shared_link_name(words) && matches!(item.name_match(words), Some((0, _))) {
+            // Another note has the same name, so the file tells them apart.
+            if index.rank(answer, at) == Rank::typed(0) && index.shared_link_name(answer.phrase()) {
                 let mut line = format!("{} · {path}", note_kind(item));
                 if !row.kept.is_empty() && row.kept != *path {
                     line += &format!(" · {}", row.kept);
@@ -217,21 +220,21 @@ pub(super) fn after_delete(root: &mut SplatRoot, index: &ContentIndex) {
 }
 
 /// The row that Enter opens: the note whose name matches best, unless two match exactly.
-fn search_row(index: &ContentIndex, rows: &[Flat], search: &str) -> Option<usize> {
-    let words = Query::parse(search).text.trim().to_lowercase();
-    let ranks = rows
-        .iter()
-        .enumerate()
-        .filter_map(|(row, item)| match item {
-            Flat::Note { at, .. } if !words.is_empty() => {
-                let found = index.items[*at].name_match(&words);
-                Some((found.map_or(u8::MAX, |(tier, _)| tier), row))
-            }
-            Flat::Note { .. } | Flat::File { .. } => Some((u8::MAX, row)),
-            _ => None,
-        });
-    let exact = ranks.clone().filter(|(rank, _)| *rank == 0).take(2).count();
-    ranks.min().filter(|_| exact < 2).map(|(_, row)| row)
+fn search_row(index: &ContentIndex, rows: &Rows) -> Option<usize> {
+    let ranks = rows.all.iter().enumerate();
+    let ranks = ranks.filter_map(|(row, item)| match item {
+        Flat::Note { at, .. } => {
+            let answer = rows.answer.as_deref();
+            let rank = answer.map(|answer| index.rank(answer, *at));
+            Some((rank.unwrap_or(Rank::LAST), row))
+        }
+        Flat::File { .. } => Some((Rank::LAST, row)),
+        _ => None,
+    });
+    let ranks: Vec<_> = ranks.collect();
+    let exact = ranks.iter().filter(|(rank, _)| *rank == Rank::typed(0));
+    let one = exact.take(2).count() < 2;
+    ranks.into_iter().min().filter(|_| one).map(|(_, row)| row)
 }
 
 /// The rows on the page. A folded group or place leaves out what it holds.
@@ -244,22 +247,26 @@ fn rows(root: &mut SplatRoot, index: &ContentIndex, key: &Key) -> Vec<Flat> {
         .collect();
     let searching = !key.search.trim().is_empty();
     let stories = matches!(key.layout, Layout::Storylines | Layout::Reminders);
+    // A file that cannot be read is an answer too.
+    let file = searching && page.broken_rows().next().is_some();
     if groups.is_empty()
+        && !file
         && (key.repairs.is_empty() || searching || !key.filter.is_empty() || stories)
     {
-        rows.push(Flat::Nothing(if searching {
-            filters::empty(&key.search, Some(index), "notes")
-        } else if !key.filter.is_empty() {
-            "No notes match. Clear the filters to see all notes.".into()
-        } else {
-            match key.layout {
+        let next = filters::next_step(&key.search, Some(index)).filter(|_| searching);
+        rows.push(match next {
+            Some(words) => Flat::Nothing(words),
+            None if searching => Flat::NoMatches,
+            None if !key.filter.is_empty() => {
+                Flat::Nothing("No notes match. Clear the filters to see all notes.")
+            }
+            None => Flat::Nothing(match key.layout {
                 Layout::Storylines => "No storylines yet.",
                 Layout::Reminders => "No reminders yet.",
                 Layout::Directory(Some(_)) => "No notes in this place.",
                 _ => "No world notes yet.",
-            }
-            .into()
-        }));
+            }),
+        });
     }
     for (at, (group, notes)) in groups.iter().enumerate() {
         let heading = page.has_heading(&groups, group);
@@ -320,7 +327,7 @@ fn follow(root: &mut SplatRoot, index: &ContentIndex, key: Key) {
     cache.rows = Rc::new(Rows {
         ids,
         all: made,
-        terms: crate::matching::search_terms(&Query::parse(&key.search).text, true),
+        answer: root.app.world_page.answer(),
         excerpts: Default::default(),
     });
     cache.key = Some(key);
@@ -379,7 +386,7 @@ pub(super) fn render(
                 offset_in_item: px(0.0),
             });
         }
-        let first = search_row(index, &rows.all, &search);
+        let first = search_row(index, &rows);
         let result = |row: &Flat| matches!(row, Flat::Note { .. } | Flat::File { .. });
         let reveal = first.is_some_and(|at| rows.all[..at].iter().any(result));
         keys(count).suggest(root, first, reveal);
@@ -449,7 +456,11 @@ pub(super) fn render(
     let beside = kit::FilterBar::room_beside(room, window);
     let (tools, fits) = tools(root, index, beside, window, cx);
     let filter_bar = filter_bar.beside(tools).keeps_room(fits);
-    let field = kit::TextField::new("world-search", search)
+    let above = |row: &&Flat| matches!(row, Flat::Check(..) | Flat::NoMatches);
+    let mut above = rows.all.iter().take_while(above);
+    let none = above.any(|row| matches!(row, Flat::NoMatches));
+    let none = none.then(|| kit::NoMatches::new(SEARCH, "notes", &search));
+    let field = kit::TextField::new(SEARCH, search)
         .search()
         .clearable("world-search-clear", "Clear world search")
         .placeholder("Find a note…")
@@ -461,17 +472,19 @@ pub(super) fn render(
     let create = root.app.world_page.search_name(index).map(|name| {
         let name = name.to_owned();
         let label = format!("Create “{name}”…");
-        let create =
-            kit::Button::quiet("world-search-new", label).on_click(kit::clicked(cx, move |root| {
-                let page = &mut root.app.world_page;
-                if let Some(index) = root.app.lookup.index()
-                    && page.search_name(&index) == Some(name.as_str())
-                {
-                    page.press_new("note", Some(&index));
-                }
-            }));
-        kit::button::flush_line([create])
+        kit::Button::quiet("world-search-new", label).on_click(kit::clicked(cx, move |root| {
+            let page = &mut root.app.world_page;
+            if let Some(index) = root.app.lookup.index()
+                && page.search_name(&index) == Some(name.as_str())
+            {
+                page.press_new("note", Some(&index));
+            }
+        }))
     });
+    let create = match none {
+        Some(none) => none.act(create).into_any_element(),
+        None => kit::button::flush_line(create).into_any_element(),
+    };
     let widened = root.app.world_page.widened.as_ref().map(|name| {
         let words = format!("Filter widened to show {name}.");
         kit::text::one_line(theme::Type::Small, theme::colors().muted, words).pb(theme::XS)
@@ -509,7 +522,7 @@ pub(super) fn render(
         }))
         .child(div().pb(theme::XS).child(search))
         .child(div().pb(theme::XS).child(filter_bar))
-        .children(create)
+        .child(create)
         .children(widened)
         .child(div().flex_1().min_h_0().child(list))
         .into_any_element()
@@ -736,11 +749,10 @@ fn draw(
 ) -> AnyElement {
     let page = &root.app.world_page;
     match &rows.all[at] {
-        Flat::Nothing(message) => {
-            kit::text(theme::Type::Body, theme::colors().muted, message.clone())
-                .py(theme::XS)
-                .into_any_element()
-        }
+        Flat::Nothing(message) => kit::text(theme::Type::Body, theme::colors().muted, *message)
+            .py(theme::XS)
+            .into_any_element(),
+        Flat::NoMatches => div().into_any_element(),
         Flat::Check(view, title, detail) => {
             let open = page.view() == *view;
             kit::two_line_row(("world-check", at), *title, detail.clone(), open)
@@ -867,7 +879,10 @@ fn note_row(
     words: ListRow,
     (window, room): (&Window, gpui::Pixels),
 ) -> kit::Row {
-    let (item, terms) = (&index.items[at], &rows.terms);
+    let item = &index.items[at];
+    let answer = rows.answer.as_deref();
+    let terms = &answer.map(|answer| answer.words(at as u32));
+    let terms = terms.as_deref().unwrap_or_default();
     let id = item.entry.id;
     let found = rows.excerpt(at, index, &words).map(|(line, _)| line);
     let second = found.unwrap_or(words.detail);

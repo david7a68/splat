@@ -188,9 +188,10 @@ fn a_tab_strip_scrolls_and_keeps_the_shown_tab_whole() {
             { "id": "log", "kind": "section", "heading": "What happened" },
             { "id": "rolls", "kind": "rolls" } ] } ] } ] }"#;
     write_screen(&mut shell, rolls);
-    shell.press("alt-1 ctrl-tab ctrl-j");
-    shell.expect_unclipped("Close Notes");
+    shell.press("alt-1 ctrl-tab");
     shell.click("Arrange");
+    shell.press("ctrl-j");
+    shell.expect_unclipped("Close Notes");
     let strip = shell.expect_bounds("tabs pins", "the strip");
     let tab = shell.expect_bounds("tab Rolls", "the shown tab");
     assert!(tab.left() >= strip.left() - px(0.5) && tab.right() <= strip.right() + px(0.5));
@@ -376,6 +377,51 @@ fn links_in_a_pin_open_in_lookup_and_ctrl_pins_them() {
     shell.click_at(link);
     shell.expect_unclipped("tile Lookup");
     shell.expect_tile_text("look", "Verori", "the distant reader shows the entry");
+}
+
+/// The tile says who a person is before the words of the note. Lookup changes the note.
+#[test]
+fn a_pinned_person_says_who_they_are() {
+    // At the smallest window the first words of the note, or the way to write them, still show.
+    for (size, name) in [((960., 640.), "960x640"), (SIZES[1], "1920x1080")] {
+        pinned_people(size, name);
+    }
+}
+
+fn pinned_people(size: (f32, f32), name: &str) {
+    let mut shell = world("screen-entries-people", size);
+    shell.flat_note("Locations/North Gate.md", "splat_type: location", "");
+    let facts = "splat_type: npc\nsplat_occupation: toll keeper\nsplat_status: alive\n\
+                 splat_in: '[[North Gate]]'";
+    shell.flat_note("NPCs/Ives.md", facts, "Counts every cart.\n");
+    shell.flat_note("NPCs/Mira.md", "splat_type: npc", "\n");
+    shell.reload_index(None);
+    let pins = pins_of(&mut shell, &["Ives", "Mira"]);
+    show(&mut shell, &pins, 6, 8);
+    let shown = words_in(&mut shell, "pins");
+    let at = |words: &str| {
+        let at = shown.find(words);
+        at.unwrap_or_else(|| panic!("missing {words:?} in {shown}"))
+    };
+    for words in ["NPC", "toll keeper", "alive", "North Gate"] {
+        assert!(at(words) < at("Counts every cart."), "{words}: {shown}");
+    }
+    assert!(!shown.contains("File and source"), "{shown}");
+    shell.expect_tile_text("pins", "Counts every cart.", "the first words show");
+    shell.capture(&format!("screen-entries-people__01-facts__{name}"));
+    shell.press("1 enter");
+    shell.expect_entry("Ives", "Enter opens the note where it can change");
+    shell.click("tab Mira");
+    shell.expect_tile_text("pins", "Nothing written yet.", "a blank note says so");
+    shell.expect_tile_text("pins", "NPC", "and what it is");
+    shell.expect_unclipped("Write here");
+    shell.capture(&format!("screen-entries-people__02-blank__{name}"));
+    shell.click("Write here");
+    shell.expect_entry("Mira", "the note opens");
+    shell.type_text("Sells rope.");
+    shell.press("ctrl-s");
+    let file = shell.campaign().path.join("NPCs/Mira.md");
+    assert!(fs::read_to_string(file).unwrap().contains("Sells rope."));
 }
 
 /// A package creature and a member with the same name and actions share no result.

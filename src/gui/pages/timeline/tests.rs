@@ -1235,7 +1235,7 @@ fn insert_after_the_same_event_by_mouse_menu_or_key() {
         }
         shell.type_text("X");
         shell.press("enter ctrl-z");
-        shell.expect_contains("This event changed since, so nothing was undone.");
+        shell.expect_contains("This event changed. Splat left it as it is.");
         shell.press("ctrl-s");
         let saved = on_disk(&file(&mut shell), &new);
         assert_eq!(
@@ -1471,7 +1471,9 @@ fn moving_and_adding_follow_the_event_on_disk() {
             }
             "picker" => {
                 shell.click_through(&[&name, "Place this event after"]);
+                shell.expect_unclipped("Find an event");
                 shell.press("enter");
+                shell.expect_no_target("Find an event", "Enter closes the picker");
             }
             "filtered-down" => {
                 shell.click("Major events");
@@ -1490,6 +1492,10 @@ fn moving_and_adding_follow_the_event_on_disk() {
         shell.expect_unclipped("Undo move Stop 01");
     }
     shell.click("Undo move Stop 01");
+    assert_eq!(ids(&mut shell), original);
+    shell.press("ctrl-shift-z");
+    assert_eq!(ids(&mut shell), moved, "Redo the move after a named Undo");
+    shell.press("ctrl-z");
     assert_eq!(ids(&mut shell), original);
 }
 
@@ -1688,12 +1694,12 @@ fn an_open_fight_links_to_its_run_and_a_crash_makes_no_second_event() {
     shell.click(&row(&fight));
     shell.press("tab enter");
     assert_eq!(shell.page(), crate::Page::Run);
-    shell.expect_words(&entry);
+    shell.expect_unclipped("Copy log");
     shell.show_page(crate::Page::Timeline);
     shell.press("ctrl-k");
     shell.click("Open the log");
     assert_eq!(shell.page(), crate::Page::Run);
-    shell.expect_words(&entry);
+    shell.expect_unclipped("Copy log");
 
     let path = file(&mut shell);
     shell.update(|root, _, _| {
@@ -1709,12 +1715,25 @@ fn an_open_fight_links_to_its_run_and_a_crash_makes_no_second_event() {
     let restored = of_run(&mut shell);
     assert_eq!((&restored.id, &*restored.notes), (&fight, "The ogre fled."));
     shell.show_page(crate::Page::Run);
-    shell.click("Pause fight");
+    shell.click_through(&["Fight menu", "Pause fight"]);
     shell.show_page(crate::Page::Timeline);
     open(&mut shell, &fight);
     shell.click("Open the log");
     shell.expect_words(&entry);
     assert!(!shell.read_app(|app| app.encounters.has_run()));
+
+    shell.show_page(crate::Page::Timeline);
+    shell.click(&row(&fight));
+    shell.press("delete");
+    assert!(!ids(&mut shell).contains(&fight));
+    shell.press("ctrl-z ctrl-s");
+    assert_eq!(of_run(&mut shell).notes, "The ogre fled.");
+    crate::gui::pages::run::tests_open::open_saved(&mut shell, crate::fixtures::RUN);
+    shell.show_page(crate::Page::Timeline);
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("This fight is open. Close it first.");
+    assert_eq!(of_run(&mut shell).notes, "The ogre fled.");
+    assert_eq!(on_disk(&path, &fight).notes, "The ogre fled.");
 }
 
 #[test]

@@ -285,7 +285,7 @@ These describe need, not layout. Screens can merge or split.
 | **Settings: account** | Am I connected? | `Connect`, `Disconnect` | State; error or keyring warning; steps | Trust text | Scanning | Busy; connected; not connected; refresh failed; keyring unavailable; removal failed |
 | **Campaign list** | Which campaigns exist, where? | `Open campaign` | Active campaign, folder state, link state | Details, remove | Scanning | None; invalid settings (read-only, blocked); folder unavailable; offline cached name; link conflict; blocked by draft or run |
 | **Copy review** | What exactly will this create? | `Create copy` | Destination, name, path; dependencies | Markdown preview | Scanning | Loading; no destination; plan stale; private dependency block; save error; complete with `Close` and `Copy another` |
-| **Unsaved on close** | What will I lose? | Return to the first item or press Escape to stay here | What is unsaved and where Keep editing will take me | Close and lose changes | Glanceable | Library draft; content draft; encounter draft; run failed to save; pending sync |
+| **Unsaved on close** | What will I lose? | Go back to the first item, or press Escape to stay here | What is unsaved and where Go back will take me | Save and close; close without saving | Glanceable | Library draft; content draft; encounter draft; run failed to save; pending sync |
 | **First launch / no campaign** | What do I do first? | Add campaign | One next step; the Library still works | Connect D&D Beyond | Glanceable | No campaigns; none active; settings invalid |
 
 ## 5. Design principles
@@ -393,7 +393,7 @@ a change with the [GUI tests](development.md#gui-tests).
 | T5.4 | Creature results stay smooth at about 340 rows |
 | T5.5 | `Edit run folder` works with an encounter draft open |
 | T5.6 | With sync on, the roster shows what the party has now. With it off, the roster says nothing reaches D&D Beyond |
-| T5.7 | The roster line, a Ready row, a planned fight’s row and a group in a fight give the difficulty in one form, `XP 400 · Low (up to 2,800)`. When the room is short, the rating is the last part to go. When XP or a level is not known, say so and name the creature |
+| T5.7 | The roster line, a Ready row, a planned fight’s row and a group in a fight give the difficulty in one form, `XP 400 · Low`. When the room is short, the rating is the last part to go. When XP or a level is not known, say so and name the creature |
 | T6.1 | Prose line length ≤ 75 characters at 1200x800 and 1920x1080; reader usable at 960x640 |
 | T6.2 | Back after a link returns to the prior entry and scroll in 1 |
 | T6.3 | A list of 100,000 notes scrolls as fast as a short one |

@@ -187,7 +187,7 @@ pub fn tile(id: ElementId, roll: Roll<'_>) -> Tile {
     let heading = kit::h_flex()
         .gap(XS)
         .h(Type::Body.line_px())
-        .child(kit::icon(view.icon, Type::Body, c.accent))
+        .child(kit::icon(view.icon, Type::Body, c.muted))
         .child(title(armed, view.name.clone()).flex_1().min_w_0())
         .children(keys.map(|keys| kit::text(Type::Small, c.faint, keys)));
     let element = kit::v_flex()
@@ -251,7 +251,7 @@ pub fn spell<'a>(
             Some((bonus, damage)) => (bonus, Some(damage.replace('\u{a0}', " "))),
             None => (roll.view.detail.as_str(), None),
         };
-        let words = |words: String| kit::text(Type::Small, c.accent, words);
+        let words = |words: String| kit::text(Type::Small, c.text, words);
         let part = |text: String| kit::roll_link::roll_label(words(text)).max_w_full();
         let line = kit::wrapping_row()
             .id(roll_id.clone())
