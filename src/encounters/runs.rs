@@ -104,9 +104,10 @@ impl Encounters {
             return;
         };
         let fault = run.remove_untouched_setup(pending_forms);
-        // A fight that can go on is the row that Enter resumes.
+        // Enter resumes the fight that closed. After its end, Enter resumes no other fight.
         let row = run.live_info().filter(|_| !run.ended());
-        self.reveal = row.map(|row| Reveal::Row(list::run_row_id(&row.target())));
+        let row = row.map(|row| Reveal::Row(list::run_row_id(&row.target())));
+        self.reveal = row.or(run.ended().then_some(Reveal::NoRow));
         drop(run);
         self.read_run_list(active, true);
         if let Some(error) = fault {
