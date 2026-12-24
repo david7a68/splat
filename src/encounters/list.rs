@@ -259,6 +259,11 @@ pub enum Reveal {
     NoRow,
 }
 
+/// The words of the act that puts an encounter in the plan of this session.
+pub(super) fn plan_in(next: &NextSession) -> String {
+    format!("Plan in {}", next.words)
+}
+
 #[derive(Clone)]
 pub enum Body {
     Reading,
@@ -1085,10 +1090,16 @@ impl Snapshot {
                         .planned
                         .links_of(template.id, &template.name, &template.path, names);
                 let kept = runs.any_of(template.id);
-                let is_near = |next: &NextSession| plans.1.iter().any(|(_, id)| *id == next.id);
-                let later = !near.is_some_and(is_near);
+                let place = near.and_then(|next| {
+                    let (name, path) = (&template.name, &template.path);
+                    story
+                        .planned
+                        .place_in(next.id, template.id, name, path, names)
+                });
+                let later = place.is_none();
                 let row = self.ready_row(template, (going, open, kept), plans, story.next, page);
-                ready.push(((later, std::cmp::Reverse(template.changed)), row));
+                let changed = std::cmp::Reverse(template.changed);
+                ready.push(((later, (place, changed)), row));
             }
         }
         ready.sort_by_key(|(place, _)| *place);
@@ -1387,7 +1398,7 @@ impl Snapshot {
                 name: template.name.clone(),
                 session: next.id,
             });
-            item(format!("Plan in {}", next.words), plan, None)
+            item(plan_in(next), plan, None)
         }));
         items.push(item(
             "Delete encounter",

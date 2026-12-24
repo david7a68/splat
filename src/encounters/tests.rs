@@ -3220,6 +3220,25 @@ fn the_words_of_a_dm_find_what_the_dm_means() {
         let found = desk.page.results(Roster::Encounter, &Filter::default());
         found.rows.iter().map(|row| row.name.clone()).collect()
     });
+    // A number before a name is a count, but a name can start with one.
+    creature(desk.dir.path(), "3 Blind Mice");
+    desk.read();
+    for (words, name, count) in [
+        ("6 scout", "Scout", 6),
+        ("2x guard", "Guard", 2),
+        ("3 blind", "3 Blind Mice", 1),
+        ("2 3 blind mice", "3 Blind Mice", 2),
+        ("scout", "Scout", 1),
+    ] {
+        desk.page.search = words.to_owned();
+        let found = desk.page.results(Roster::Encounter, &Filter::default());
+        let row = &found.rows[0];
+        assert_eq!(
+            (row.name.as_str(), found.adds(row)),
+            (name, count),
+            "{words}"
+        );
+    }
 }
 
 /// The first search after a read, an outside edit or a save finds the new words, and only the

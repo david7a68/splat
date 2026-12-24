@@ -463,6 +463,7 @@ fn controls<V: Host>(
         window,
         cx,
     )
+    .fits(Some(0.5))
     .on_change(kit::on_edit(cx, |root: &mut V, filter: &Filter| {
         root.gallery_mut().filter = filter.clone()
     }));

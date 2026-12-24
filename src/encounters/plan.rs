@@ -253,6 +253,22 @@ impl Encounters {
         self.plan_kept.get_or(revision, || built).clone()
     }
 
+    /// The plan that the open encounter can join: the nearest one, while its saved note is in none.
+    pub fn plan_offer(&mut self, story: &Story<'_>) -> Option<(String, ForPlan)> {
+        let (near, id) = (story.next.first()?, self.open.draft.as_ref()?.id);
+        let names = self.plan_kept().names;
+        let file = self.snapshot.as_ref()?.templates.first_with_id(id)?;
+        let (name, path) = (&file.name, &file.path);
+        let (planned, _) = story.planned.links_of(id, name, path, &names);
+        let plan = ForPlan {
+            encounter: id,
+            path: path.clone(),
+            name: name.clone(),
+            session: near.id,
+        };
+        planned.is_none().then(|| (plan_in(near), plan))
+    }
+
     /// Read the editor of just this row. A draft changes neither the index nor the plan links.
     pub fn draft_fight(&self, id: Uuid) -> Option<DraftFight> {
         let draft = self

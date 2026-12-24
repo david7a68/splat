@@ -65,6 +65,7 @@ impl FilterBar {
                 id,
                 filter: filter.clone(),
                 shortcuts,
+                fits: None,
                 on_change: None,
             },
             choices,
@@ -116,6 +117,12 @@ impl FilterBar {
     }
 
     properties! { in host: on_change(fn(&Filter)), }
+
+    /// The highest rating that fits the party. The ratings then start with one press for it.
+    pub fn fits(mut self, rating: Option<f64>) -> Self {
+        self.host.fits = rating;
+        self
+    }
 }
 
 fn trigger(id: impl Into<ElementId>, count: usize) -> Button {
@@ -137,6 +144,7 @@ struct Host {
     id: ElementId,
     filter: Filter,
     shortcuts: &'static [Facet],
+    fits: Option<f64>,
     on_change: Option<OnChange>,
 }
 
@@ -355,5 +363,18 @@ fn challenge(host: &Host, values: &[(String, usize)]) -> gpui::Div {
     });
     let help = super::secondary_text("Choose one, or two for a range.");
     let row = flex_row().flex_wrap().gap(XS).children(values);
-    v_flex().pl(ICON_SLOT).gap(XS).child(row).child(help)
+    let fits = host.fits.map(|most| {
+        let own = (None, Some(most));
+        let button = Button::quiet(child(&host.id, "cr:fits"), "Fits the party")
+            .density(Density::Scan)
+            .selected(range == own)
+            .on_click(host.press(move |filter| {
+                filter.challenge = if range == own { (None, None) } else { own };
+            }));
+        let words = format!("{}. Hides only what is too strong alone.", range_words(own));
+        let words = super::secondary_text(words);
+        v_flex().items_start().child(button).child(words)
+    });
+    let rows = v_flex().pl(ICON_SLOT).gap(XS).children(fits);
+    rows.child(row).child(help)
 }

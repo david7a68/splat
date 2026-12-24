@@ -9,7 +9,7 @@ use crate::gui::theme::{
 };
 use crate::state_context::Slot;
 use gpui::px;
-use splat_encounters_ui::encounters::{Fault, Rating, RowLine, Start, Table, Word};
+use splat_encounters_ui::encounters::{Fault, ListAction, Rating, RowLine, Start, Table, Word};
 
 pub(super) const NARROW: Pixels = px(760.0);
 const COLUMN_MOST: Pixels = px(640.0);
@@ -271,8 +271,9 @@ fn head(
     if focus {
         root.app.encounters.focus_search = false;
     }
-    let page = &root.app.encounters;
     let group = which == Roster::Group;
+    let plan = (!group).then(|| list::with_story(root, |page, story| page.plan_offer(story)));
+    let page = &root.app.encounters;
     let (id, title, target, label) = if group {
         ("group", "Group name", SaveTarget::Group, "Save group")
     } else {
@@ -303,6 +304,8 @@ fn head(
         .key(save_target(root) == Some(target))
         .on_save(kit::clicked(cx, move |root| save(root, target)))
         .on_discard(page_act(cx, move |page| page.discard()));
+    // A save comes first: the plan links the file.
+    let plan = plan.flatten().filter(|_| !state.changed);
     let review = fault.filter(|_| state.changed);
     let review = review.and_then(|fault| row::fault_button(fault, cx));
     let (bar, reason) = bar.reason_line(review);
@@ -322,6 +325,11 @@ fn head(
         .items_start()
         .gap(S)
         .child(div().flex_1().min_w_0().child(bar))
+        .children(plan.map(|(words, plan)| {
+            let plan = list::act(cx, ListAction::Plan(plan));
+            let plan = kit::Button::quiet("encounter-plan", words).on_click(plan);
+            div().flex_none().py(XS).child(plan)
+        }))
         .children(start.map(|start| start_buttons(&start, state.changed, cx)));
     let toolbar = kit::wrapping_row()
         .items_center()
