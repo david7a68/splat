@@ -4,7 +4,8 @@ use crate::gui::kit::RowIds as _;
 use crate::gui::kit::list::{TreeRow, tree_heading};
 use crate::gui::pages::filters;
 use crate::gui::{icons, kit, theme};
-use crate::lookup::{ContentIndex, filters::Query};
+use crate::lookup::ContentIndex;
+use crate::matching::{Rank, shelf::Answer};
 use crate::world::Passage;
 use crate::world::page::{GroupKey, Layout, ListRow, Pane, Scope, View};
 use gpui::{
@@ -89,21 +90,19 @@ type Excerpt = Option<(String, Option<Passage>)>;
 struct Rows {
     all: Vec<Flat>,
     ids: Rc<kit::RowIndex>,
-    terms: Vec<String>,
+    answer: Option<Rc<Answer>>,
     excerpts: RefCell<HashMap<Uuid, Excerpt>>,
 }
 
 impl Rows {
     fn excerpt(&self, at: usize, index: &ContentIndex, row: &ListRow) -> Excerpt {
-        if self.terms.is_empty() {
-            return None;
-        }
+        let answer = self.answer.as_deref()?;
         let item = &index.items[at];
         let make = || {
-            let found = index.world_excerpt(at, &self.terms, &row.kept);
-            let words = &self.terms[0];
+            let found = index.excerpt(answer, at, &row.kept);
             let path = &item.entry.path;
-            if index.shared_link_name(words) && matches!(item.name_match(words), Some((0, _))) {
+            // Another note has the same name, so the file tells them apart.
+            if index.rank(answer, at) == Rank::typed(0) && index.shared_link_name(answer.phrase()) {
                 let mut line = format!("{} · {path}", note_kind(item));
                 if !row.kept.is_empty() && row.kept != *path {
                     line += &format!(" · {}", row.kept);
@@ -217,21 +216,21 @@ pub(super) fn after_delete(root: &mut SplatRoot, index: &ContentIndex) {
 }
 
 /// The row that Enter opens: the note whose name matches best, unless two match exactly.
-fn search_row(index: &ContentIndex, rows: &[Flat], search: &str) -> Option<usize> {
-    let words = Query::parse(search).text.trim().to_lowercase();
-    let ranks = rows
-        .iter()
-        .enumerate()
-        .filter_map(|(row, item)| match item {
-            Flat::Note { at, .. } if !words.is_empty() => {
-                let found = index.items[*at].name_match(&words);
-                Some((found.map_or(u8::MAX, |(tier, _)| tier), row))
-            }
-            Flat::Note { .. } | Flat::File { .. } => Some((u8::MAX, row)),
-            _ => None,
-        });
-    let exact = ranks.clone().filter(|(rank, _)| *rank == 0).take(2).count();
-    ranks.min().filter(|_| exact < 2).map(|(_, row)| row)
+fn search_row(index: &ContentIndex, rows: &Rows) -> Option<usize> {
+    let ranks = rows.all.iter().enumerate();
+    let ranks = ranks.filter_map(|(row, item)| match item {
+        Flat::Note { at, .. } => {
+            let answer = rows.answer.as_deref();
+            let rank = answer.map(|answer| index.rank(answer, *at));
+            Some((rank.unwrap_or(Rank::LAST), row))
+        }
+        Flat::File { .. } => Some((Rank::LAST, row)),
+        _ => None,
+    });
+    let ranks: Vec<_> = ranks.collect();
+    let exact = ranks.iter().filter(|(rank, _)| *rank == Rank::typed(0));
+    let one = exact.take(2).count() < 2;
+    ranks.into_iter().min().filter(|_| one).map(|(_, row)| row)
 }
 
 /// The rows on the page. A folded group or place leaves out what it holds.
@@ -244,7 +243,10 @@ fn rows(root: &mut SplatRoot, index: &ContentIndex, key: &Key) -> Vec<Flat> {
         .collect();
     let searching = !key.search.trim().is_empty();
     let stories = matches!(key.layout, Layout::Storylines | Layout::Reminders);
+    // A file that cannot be read is an answer too.
+    let file = searching && page.broken_rows().next().is_some();
     if groups.is_empty()
+        && !file
         && (key.repairs.is_empty() || searching || !key.filter.is_empty() || stories)
     {
         rows.push(Flat::Nothing(if searching {
@@ -320,7 +322,7 @@ fn follow(root: &mut SplatRoot, index: &ContentIndex, key: Key) {
     cache.rows = Rc::new(Rows {
         ids,
         all: made,
-        terms: crate::matching::search_terms(&Query::parse(&key.search).text, true),
+        answer: root.app.world_page.answer(),
         excerpts: Default::default(),
     });
     cache.key = Some(key);
@@ -379,7 +381,7 @@ pub(super) fn render(
                 offset_in_item: px(0.0),
             });
         }
-        let first = search_row(index, &rows.all, &search);
+        let first = search_row(index, &rows);
         let result = |row: &Flat| matches!(row, Flat::Note { .. } | Flat::File { .. });
         let reveal = first.is_some_and(|at| rows.all[..at].iter().any(result));
         keys(count).suggest(root, first, reveal);
@@ -867,7 +869,10 @@ fn note_row(
     words: ListRow,
     (window, room): (&Window, gpui::Pixels),
 ) -> kit::Row {
-    let (item, terms) = (&index.items[at], &rows.terms);
+    let item = &index.items[at];
+    let answer = rows.answer.as_deref();
+    let terms = &answer.map(|answer| answer.words(at as u32));
+    let terms = terms.as_deref().unwrap_or_default();
     let id = item.entry.id;
     let found = rows.excerpt(at, index, &words).map(|(line, _)| line);
     let second = found.unwrap_or(words.detail);

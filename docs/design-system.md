@@ -1215,13 +1215,16 @@ position and the selection. Each canvas card keeps its own caret. The typing Und
 notes stays after their editors close, and all readers of one note share it. When the file holds other words
 on return, that history ends.
 
-**Searches.** Library, Lookup and encounter search rank equal names in this order: campaign entries, book and
-package entries, then character sheet copies. Every search for a creature uses one order
-(`matching::Typed::creature`): the exact name, names that start with the search, names that hold it anywhere
-(`wolf`: Wolf, then Werewolf before Winter Wolf), the typed words in any order, then a typo. A short list
-ranks every match before it takes its first ones. In the mixed results of Lookup and Library, other kinds put
-a whole word before a word that only holds the search. Matches in the text come after the names, and a
-spelling correction comes after every match as typed.
+**Searches.** The Library, Lookup, World, **Add note** on a canvas, encounter search and loot ask one
+function (`matching::shelf::Shelf`). `test_support/searches.rs` says what a DM types and what comes first; each
+page checks its own rows. An entry must have every word, each in its name, its facts or its text. `Shelf::rank`
+gives the order: the name as typed (exact, then its start, then a part of it), the words of the name in any
+order, a whole word of a fact, then the text. Fewer words from the text come first. A spelling correction counts
+only when nothing fits as typed, and there too a name comes before a text. Equal matches stand in this order:
+campaign entries, book and package entries, then character sheet copies. A search for creatures puts a name
+that holds the search anywhere (`wolf`: Werewolf) with the names that have it as a word. In Lookup, equal
+matches put an entry before a session or an event, the newest session first, and the text of a book last. A
+short list ranks every match before it takes its first ones.
 
 While a text search runs, Library and Lookup say `Searching…` and keep the name matches available. Wait for
 the text results before showing a count or offering to widen an empty search.
@@ -1588,6 +1591,7 @@ be read, and the warning icon for a deleted manifest or another problem. A choic
 open, the row says `Save or discard the open draft to read the package details.`
 
 **Search and filters.** `Search name or text…` searches the chosen section, and another section keeps the words.
+`type:` with a kind (`type:spells`) or a creature type leaves out the rest, as in Lookup.
 New words close an About and open their best match, also when only close names match. Here and in Lookup, a
 space at an end or a capital letter makes no new words. The open entry is the active row: Enter goes to it, and
 Down goes on from it. A draft keeps the reader, and the best match is then the active row
@@ -1728,21 +1732,24 @@ Lookup searches the built-in rules, every registered package, the campaign's ent
 Timeline. To read a creature in Lookup does not choose it for the campaign.
 
 **Search filters.** World, Lookup, its tile and the canvas's **Add note** share one query
-(`lookup::filters`). `in:`, `type:` and `mentions:` at the start of a word offer their choices, and **Filter
-World notes** offers the same three as `In place`, `Note type` and `Mentions`. A query with a filter finds
-World notes only, and must match every filter and the free words. Quote a value with spaces; the menu writes
+(`lookup::filters`). `in:`, `type:` and `mentions:` at the start of a word offer their choices, and the filter
+button offers the same three as `In place`, `Type` and `Mentions`. `type:` takes a note type, a creature type or
+a kind (`filters::Kind`: `type:spells`, `type:sessions`). `in:` and `mentions:` find World notes only. A result
+must match every filter and have every free word. Quote a value with spaces; the menu writes
 the first quote. While a value is unfinished, ask for it (`Choose a place.`) before an empty result. A chip
 takes out only its own filter. In the tile and the canvas's picker, the count is on the button and the menu
 takes filters out, so the first result has room. World puts the typed filters under `Edit search` in `Filter
 notes`.
 
 **Results.** List five results, or all six when exactly six match. `Show all <N>`, Down or Page Down past
-the end lists every match in place, eight rows tall. New words return to five. The rows are 40 px: the name
+the end lists every match in place, eight rows tall. New words return to five. Beside `Show all <N>` each kind
+has its count (`Creatures 12`, `Spells 3`). A press puts its `type:` in the search, and the chip takes it out.
+They have one line, and the kinds that do not fit are in its menu `More` (`Kinds` when none fits). The rows are 40 px: the name
 and muted details, then an excerpt with the found words marked (`kit::marked`). A row that matched by its name
 has its summary there: a note's own, the facts of a creature or an item, the first line of a rule or a session
 note, or the first words under a heading. The row's accessible name says both lines. Search what the reader
-shows, never hidden data, comments or source metadata. Exact titles and aliases come first, across entries,
-sessions and events, then headings and text. A heading has a row of its own with the file's path. Two World
+and the row show, never hidden data or comments. Exact titles and aliases come first, across entries,
+sessions and events, then headings, facts and text (see **Searches**). A heading has a row of its own with the file's path. Two World
 notes with the exact name show their types and paths, and none opens until the DM picks one.
 
 The first match opens as the DM types, and Up and Down open a result as they reach it: that is one step in

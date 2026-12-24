@@ -903,7 +903,7 @@ impl Splat {
         library::SeenAround {
             on_page: self.page == Page::Library,
             campaign: self.campaigns.active_id(),
-            in_lookup: self.lookup.current_id(),
+            in_lookup: self.lookup.current_id().filter(|_| self.lookup.open),
         }
     }
 

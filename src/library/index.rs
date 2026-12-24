@@ -3,6 +3,7 @@ use super::facts::{Fact, Sort};
 use super::{Loaded, Note, Owner, Scope, Section};
 use crate::design::memo::{Revised, Revision};
 use crate::lookup::Origin;
+use crate::lookup::filters::Kind;
 use crate::matching::asked::Asked;
 use crate::matching::shelf::{Answer, Shelf};
 use crate::matching::{Postings, Rank, SearchIndex};
@@ -15,7 +16,7 @@ use uuid::Uuid;
 /// A list: its scope and its section.
 pub type Place = (Scope, Section);
 
-pub(super) fn searched_path(path: &str) -> String {
+pub(crate) fn searched_path(path: &str) -> String {
     let lower = path.to_lowercase();
     lower.strip_suffix(".md").unwrap_or(&lower).to_owned()
 }
@@ -33,17 +34,8 @@ fn origin(note: &Note) -> Origin {
 fn texts(note: &Note, facets: Option<&Facets>, add: &mut dyn FnMut(&str)) {
     add(&note.name().to_lowercase());
     add(&searched_path(&note.path));
-    for value in facets.into_iter().flat_map(Facets::texts) {
-        add(&value.to_lowercase());
-    }
-    add(&note.section().label().to_lowercase());
-    add(&note.owner.source().to_lowercase());
-    if let Some(entry) = &note.entry {
-        add(&super::presentation::kind_words(entry).to_lowercase());
-        for (_, value) in crate::lookup::world_details(entry) {
-            add(&value.to_lowercase());
-        }
-    }
+    let label = [note.section().label(), note.owner.source()];
+    crate::lookup::fact_words(note.entry.as_ref(), facets, label, add);
 }
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
@@ -186,7 +178,7 @@ impl Found {
 
     /// The fact that the search found, when the name does not hold the words.
     pub fn matched_fact(&self, loaded: &Loaded, at: usize) -> Option<(&'static str, String)> {
-        let terms = self.answer.as_ref()?.words();
+        let terms = self.answer.as_ref()?.words(number(at));
         let found = |text: &str| crate::matching::first_found(text, &terms).is_some();
         if found(loaded.notes[at].name()) {
             return None;
@@ -554,8 +546,10 @@ impl LibraryIndex {
     }
 
     fn find_in(&self, (scope, section): Place, query: &str, filter: &Filter, text: bool) -> Found {
-        let asked = Asked::read(query);
-        let (words, by_name) = (asked.has_words(), asked.facts.names_facts());
+        let (query, kinds) = Kind::taken(query);
+        let asked = Asked::read(&query);
+        let words = asked.has_words();
+        let by_name = asked.facts.names_facts() || !kinds.is_empty();
         let list = self.place((scope, section));
         if !words && !by_name && filter.is_empty() {
             let len = list.len();
@@ -564,7 +558,10 @@ impl LibraryIndex {
         let facts = asked.facts.clone();
         let accepts = |list: &[u32], at: usize| {
             let row = self.row_in(list, at)?;
-            let passes = self.passes(at, filter) && facts.accepts_facts(self.facets[at].as_ref());
+            let kind = Kind::Entry(self.sections[at]);
+            let passes = kinds.iter().all(|asked| *asked == kind)
+                && self.passes(at, filter)
+                && facts.accepts_facts(self.facets[at].as_ref());
             passes.then_some(number(row))
         };
         let answer = words.then(|| match text {
@@ -573,20 +570,25 @@ impl LibraryIndex {
         });
         let everything = self.place((scope, Section::All));
         // Words find the notes of each source. Facts alone read the shortest list, which can be
-        // the notes of one source.
-        let candidates_in = |list: &[u32]| -> Vec<u32> {
+        // the notes of one source or of one kind.
+        let candidates_in = |scope: Scope| -> Vec<u32> {
             if let Some(answer) = &answer {
-                return answer.typed.iter().chain(&answer.close).collect();
+                return answer.found().collect();
             }
+            let section = match kinds.first() {
+                Some(Kind::Entry(section)) => *section,
+                _ => Section::All,
+            };
+            let list = self.place((scope, section));
             let lists = [
-                Some(Postings::one(list)),
+                Some(Postings::one(&list)),
                 self.shelf.facts.filter_candidates(filter),
                 self.shelf.facts.term_candidates(&facts),
             ];
             let shortest = Postings::narrowest(lists, |_| None);
             shortest.expect("the list is a source").into_owned()
         };
-        let candidates = candidates_in(&everything);
+        let candidates = candidates_in(scope);
         let mut found: Vec<(Rank, Origin, u32, u32)> = Vec::new();
         for &candidate in &candidates {
             let at = candidate as usize;
@@ -612,7 +614,7 @@ impl LibraryIndex {
             let kinds = count(&everything, &candidates);
             if found.is_empty() && kinds == 0 && scope != Scope::All {
                 let all = self.place((Scope::All, Section::All));
-                (HiddenBy::Sources, count(&all, &candidates_in(&all)))
+                (HiddenBy::Sources, count(&all, &candidates_in(Scope::All)))
             } else {
                 (HiddenBy::Kind, kinds)
             }
