@@ -382,12 +382,22 @@ fn one_history_leads_back_to_the_layout_at_the_start() {
         layouts.push(places(&mut shell));
         add_grid(&mut shell);
         shell.expect_grid("Grid 2", "the new grid shows");
+        shell.click("Add tile here");
+        shell.click(Query::menu("Party"));
+        shell.press("ctrl-1");
+        shell.expect_grid("Table", "the key");
+        let second = |shell: &mut Shell| {
+            shell.read_app(|app| app.screen.screen().unwrap().grids[1].tiles.len())
+        };
+        assert_eq!(second(&mut shell), 1);
+        shell.press("ctrl-z");
+        assert_eq!(second(&mut shell), 0);
+        shell.expect_grid("Grid 2", "the grid that changed");
 
         // The new grid goes, then each act on the tiles.
         for (at, layout) in layouts.iter().enumerate().rev() {
             shell.press("ctrl-z");
             assert_eq!(places(&mut shell), *layout, "back to {at}");
-            shell.expect_grid("Table", "the grid that changed");
         }
         file.expect_bytes(PLACES.as_bytes(), "the DM's own file");
         shell.expect_tile_focus("fight", "the tile that came back");

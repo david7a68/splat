@@ -305,7 +305,8 @@ enum Part {
     Tiles(Vec<(String, Option<(usize, Tile)>)>),
     Grid(Option<Arc<Grid>>),
     Order(Vec<String>),
-    All(Screen),
+    /// Every grid, and the places of the removed ones among them.
+    All(Screen, Vec<String>),
 }
 
 impl Part {
@@ -324,7 +325,7 @@ impl Part {
                 let was = order.iter().filter(|id| screen.grid(id).is_some());
                 now.filter(|id| order.contains(id)).eq(was)
             }
-            Self::All(all) => screen.same_as(all),
+            Self::All(all, _) => screen.same_as(all),
         }
     }
 }
@@ -602,13 +603,14 @@ impl DmScreen {
         Ok(Some(Made { next, verb, object }))
     }
 
-    fn tell(&self, from: &Screen, made: &Made) -> Told {
+    /// `order` has the places of the grids before the act.
+    fn tell(&self, from: &Screen, order: &[String], made: &Made) -> Told {
         let Made { next, verb, object } = made;
         let (verb, all) = (*verb, *verb == PUT_BACK);
         let (grid, before, after, place) = match all {
             true => {
-                let sides = [from, next].map(|screen| Part::All(screen.clone()));
-                let [before, after] = sides;
+                let before = Part::All(from.clone(), order.to_vec());
+                let after = Part::All(next.clone(), self.order.clone());
                 (String::new(), before, after, None)
             }
             false => between(from, next),
@@ -630,7 +632,7 @@ impl DmScreen {
         let parts = match &before {
             Part::Name(_) => "\nname".to_owned(),
             Part::Tiles(tiles) => tiles.iter().map(|(id, _)| format!("\n#{id}")).collect(),
-            Part::Grid(_) | Part::Order(_) | Part::All(_) => "\n*".to_owned(),
+            Part::Grid(_) | Part::Order(_) | Part::All(..) => "\n*".to_owned(),
         };
         let label = match verb {
             "change" => format!("Undo change to {object}"),
@@ -684,11 +686,12 @@ impl DmScreen {
                 self.order.push(grid.id.clone());
             }
         }
+        let order = self.order.clone();
         self.follow_order(&made.next);
         let elsewhere = !self.here;
         self.visited(&before, elsewhere);
 
-        let mut told = self.tell(&before, &made);
+        let mut told = self.tell(&before, &order, &made);
         let mut start = before;
         let last = self.key_run.take().filter(|last| {
             by == By::Arrow
@@ -700,7 +703,7 @@ impl DmScreen {
             if start == made.next {
                 return Ok(());
             }
-            told = self.tell(&start, &made);
+            told = self.tell(&start, &order, &made);
         }
         self.replaced(&told.object);
         let id = ResultOrder::step();
@@ -792,7 +795,7 @@ impl DmScreen {
                     now.insert((*at).min(now.len()), tile.clone());
                 }
             }
-            Part::All(all) => next.clone_from(all),
+            Part::All(all, _) => next.clone_from(all),
         }
         next.check(!step.undone)?;
         let shows = step.shows.as_ref().and_then(|(key, tab)| {
@@ -812,6 +815,9 @@ impl DmScreen {
                 return Err(why.replace(NOT_SAVED, "Splat could not put DM screen.json back."));
             }
             Ok(()) => {}
+        }
+        if let Part::Order(order) | Part::All(_, order) = &step.other {
+            self.order_back(order);
         }
         self.follow_order(&next);
         self.visited(&now, step.elsewhere);
@@ -874,6 +880,12 @@ impl DmScreen {
             *screen = start.ok_or_else(gone)?;
             Ok((PUT_BACK, "the layout".to_owned()))
         })
+    }
+
+    /// These grids are again in the order of a step, the removed ones too.
+    fn order_back(&mut self, step: &[String]) {
+        let places = self.order.iter_mut().filter(|id| step.contains(id));
+        places.zip(step).for_each(|(id, was)| id.clone_from(was));
     }
 
     /// The removed grids keep their places among the others, in the order that the DM made. An Undo
