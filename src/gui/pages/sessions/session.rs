@@ -135,7 +135,12 @@ pub(super) fn render(
         let words = kit::text::one_line(Type::Small, ink, words);
         kit::h_flex().absolute().inset_0().child(words)
     });
-    let last = last.map(|last| last_time(root, last, room, cx));
+    // The panel beside the draft can show that session, with its name.
+    let compares = shown && panel == Panel::Compare;
+    let last = last.map(|last| {
+        let named = !(compares && comparison::showing(root, last.id));
+        last_time(root, last, (room, named), cx)
+    });
     let last = last.map(|line| line.when(details.is_some(), |line| line.invisible()));
     let line = kit::h_flex().relative().min_h(Density::Read.control());
     let line = line.flex_1().min_w_0().children(last).children(details);
@@ -587,7 +592,7 @@ pub(crate) fn navigate(
 fn last_time(
     root: &mut SplatRoot,
     last: LastTimeView,
-    width: Pixels,
+    (width, named): (Pixels, bool),
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
     let id = last.id;
@@ -653,7 +658,12 @@ fn last_time(
         false => kit::h_flex().gap_x(if narrow { S } else { L }),
     };
     let line = line.flex_1().min_w_0();
-    line.child(words).children(carry)
+    // Two lines keep the room of the first, so the note does not move with the panel.
+    let words = match named {
+        true => Some(words),
+        false => two_lines.then(|| kit::h_flex().h(theme::MIN_TARGET)),
+    };
+    line.children(words).children(carry)
 }
 
 fn gone(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) -> AnyElement {

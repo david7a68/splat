@@ -1231,8 +1231,6 @@ impl Render for SplatRoot {
         }
         self.pages.save = pages::save::Focus::read(self, window, cx);
         let page = self.page_area(window, cx);
-        // On a very wide window the panel ends before the window does.
-        let ends = room < window.viewport_size().width - self.rail_width(window, cx);
         // The page has its new width in the first frame, so its lines break again once, not at
         // each frame. The panel's edge stands too. Only what is in it comes from the right.
         // A panel that was open when the DM left the page is at rest when the DM comes back.
@@ -1262,7 +1260,6 @@ impl Render for SplatRoot {
                 .size_full()
                 .when(away > 0.0, |side| side.overflow_hidden())
                 .border_l(theme::HAIRLINE_WIDTH)
-                .when(ends, |side| side.border_r(theme::HAIRLINE_WIDTH))
                 .border_color(c.hairline)
                 .child(inside);
             column.render(room, side, window, cx)

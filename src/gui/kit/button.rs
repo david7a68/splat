@@ -52,6 +52,8 @@ pub struct Button {
     /// The label is a value: it is read as text, and it wraps.
     value: bool,
     mark: Option<gpui::AnyElement>,
+    /// `undo_button` made it.
+    pub(super) undo: bool,
 }
 
 pub type IconButton = Button;
@@ -81,6 +83,7 @@ impl Button {
             fit: false,
             value: false,
             mark: None,
+            undo: false,
         }
     }
 

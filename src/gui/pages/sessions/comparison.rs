@@ -194,6 +194,15 @@ pub(super) fn showing(root: &mut SplatRoot, id: Uuid) -> bool {
     page(root).is_some_and(|page| root.app.sessions.gv_notes()[page.place].id == id)
 }
 
+/// Where the words start after a first heading that repeats the name in the picker.
+fn after_name(note: &Note, text: &str) -> usize {
+    let start = text.len() - text.trim_start().len();
+    let line = text[start..].lines().next().unwrap_or_default();
+    let heading = line.strip_prefix("# ").map(str::trim);
+    let named = heading.is_some_and(|name| name == note.title.trim() || name == note.label());
+    if named { start + line.len() } else { 0 }
+}
+
 pub(super) fn step(root: &mut SplatRoot, older: bool) {
     if let Some(page) = page(root)
         && let Some(id) = if older { page.older } else { page.newer }
@@ -291,8 +300,9 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
     let target = (owner.0, note.id);
     let scroll = state.scrolls.entry(target).or_default().clone();
     let find = state.search.entry(target).or_default();
+    let start = compared.as_ref().map_or(0, |text| after_name(note, text));
     let body = match compared {
-        Some(text) if text.is_empty() => {
+        Some(text) if text[start..].trim().is_empty() => {
             kit::secondary_text("Nothing written yet.").into_any_element()
         }
         Some(text) => {
@@ -303,6 +313,7 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
             )
             .read_note()
             .full_width()
+            .start(start)
             .document(file)
             .jump_in(&scroll)
             .find(find)

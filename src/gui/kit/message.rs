@@ -32,6 +32,10 @@ pub trait MessageAction: IntoElement + Sized {
     fn is_quiet(&self) -> bool {
         false
     }
+
+    fn is_undo(&self) -> bool {
+        false
+    }
 }
 
 impl MessageAction for Button {
@@ -49,6 +53,10 @@ impl MessageAction for Button {
 
     fn is_quiet(&self) -> bool {
         Button::is_quiet(self)
+    }
+
+    fn is_undo(&self) -> bool {
+        self.undo
     }
 }
 
@@ -74,8 +82,12 @@ impl MessageAction for CopyDraft {}
 pub(super) struct Choices<T> {
     pub(super) safe: Vec<T>,
     destructive: Vec<T>,
-    /// The first safe choice hangs left of the text edge, and no other one has a frame.
+    /// The first safe choice hangs left of the text edge.
+    hangs: bool,
+    /// The first one hung when it came, and no other one has a frame.
     at_edge: bool,
+    /// Where the Undo stands in `safe`. The callers can add it in any order.
+    undo: Option<usize>,
 }
 
 impl<T: IntoElement> Choices<T> {
@@ -83,7 +95,9 @@ impl<T: IntoElement> Choices<T> {
         Self {
             safe: Vec::new(),
             destructive: Vec::new(),
+            hangs: false,
             at_edge: false,
+            undo: None,
         }
     }
 
@@ -91,10 +105,14 @@ impl<T: IntoElement> Choices<T> {
         let group = match action.is_destructive() {
             true => &mut self.destructive,
             false => {
-                self.at_edge = match self.safe.is_empty() {
-                    true => action.hang() > px(0.),
-                    false => self.at_edge && action.is_quiet(),
-                };
+                if action.is_undo() {
+                    self.undo = Some(self.safe.len());
+                }
+                if self.safe.is_empty() {
+                    self.hangs = action.hang() > px(0.);
+                    self.at_edge = self.hangs;
+                }
+                self.at_edge &= action.is_quiet();
                 &mut self.safe
             }
         };
@@ -105,20 +123,27 @@ impl<T: IntoElement> Choices<T> {
         self.safe.is_empty() && self.destructive.is_empty()
     }
 
+    /// The Undo, for a place away from the others.
+    fn take_undo(&mut self) -> Option<T> {
+        let at = self.undo.take()?;
+        self.hangs &= at > 0;
+        Some(self.safe.remove(at))
+    }
+
     /// The gap is between the groups: a losing choice that wraps starts at the text edge.
     pub(super) fn row(self) -> Div {
+        let any = !self.safe.is_empty();
         let mut safe = self.safe.into_iter();
         let row = wrapping_row().gap(S);
         let row = match self.at_edge {
             // The words of each line that wraps start at the text edge too.
             true => {
-                let first = safe.next();
+                let first = self.hangs.then(|| safe.next()).flatten();
                 let first = first.map(|first| div().flex().min_w_0().ml(S).child(first));
                 row.ml(-S).children(first)
             }
             false => row,
         };
-        let any = self.at_edge || safe.len() > 0;
         let row = row.children(safe);
         if self.destructive.is_empty() {
             return row;
@@ -143,6 +168,7 @@ pub struct Message {
     dismiss: Option<AnyElement>,
     whole: Option<(ElementId, SharedString)>,
     hang: Pixels,
+    stacked: bool,
 }
 
 impl Message {
@@ -158,6 +184,7 @@ impl Message {
             dismiss: None,
             whole: None,
             hang: px(0.),
+            stacked: false,
         }
     }
 
@@ -272,15 +299,18 @@ impl Message {
         self.small()
     }
 
-    /// Earlier actions are already folded away. Only the newest needs a close button.
+    /// Earlier actions are already folded away. Only the newest needs a close button. In their
+    /// stack each Undo stands at the right edge, so the hand finds the next one below the last. The
+    /// other actions have a line below the words.
     pub(super) fn earlier(mut self) -> Self {
         self.dismiss = None;
+        self.stacked = true;
         self
     }
 }
 
 impl RenderOnce for Message {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(mut self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let (icon, color) = self.tone.parts_in(colors().result);
         let ty = if self.small { Type::Small } else { Type::Body };
         let words = div().ty(ty).text_color(colors().text).min_w_0();
@@ -298,17 +328,29 @@ impl RenderOnce for Message {
             }
             None => super::target(words, self.words).into_any_element(),
         };
+        // The controls are taller than the line of words, so they reach above it.
+        let overhang = (Density::Read.control() - ty.line_px()) / 2.0;
+        let undo = self.stacked.then(|| self.choices.take_undo()).flatten();
+        let under = self.actions_under || undo.is_some();
+        let text = match undo {
+            Some(undo) => flex_row()
+                .items_start()
+                .gap_x(L + self.hang)
+                .child(div().flex_1().min_w_0().child(text))
+                .child(div().flex_none().mt(-overhang).child(undo))
+                .into_any_element(),
+            None => text,
+        };
         let band = (!self.choices.is_empty()).then(|| self.choices.row());
         // With no actions, the Dismiss stays beside the words.
         let full_width = self.dismiss.is_some() && band.is_some();
         let body = v_flex()
             .min_w_0()
             .when(self.dismiss.is_none() || full_width, |body| body.flex_1());
-        let body = if self.details.is_empty() && !self.actions_under {
+        let body = if self.details.is_empty() && !under {
             // The actions start `L` after the last letter when they fit on the words' line. A
             // column gap lies only between parts on one line, so a wrapped band starts at the
-            // edge. The controls are taller than the line, so the band reaches above it.
-            let overhang = (Density::Read.control() - ty.line_px()) / 2.0;
+            // edge.
             body.child(
                 flex_row()
                     .flex_wrap()
@@ -334,12 +376,17 @@ impl RenderOnce for Message {
             .flex_none()
             .child(SharedString::new_static(icon));
         let message = flex_row().items_start().min_w_0();
+        // The icon says that it is done. A bar as well is for what needs the DM.
+        let bar = match self.tone {
+            Tone::Success => gpui::transparent_black(),
+            _ => color,
+        };
         match full_width {
             true => message.w_full(),
             false => message.max_w(LIST_MEASURE),
         }
         .border_l(MARK_WIDTH)
-        .border_color(color)
+        .border_color(bar)
         .pl(S - MARK_WIDTH + px(1.0))
         .gap(XS)
         .child(icon)
@@ -387,5 +434,31 @@ impl RenderOnce for CopyDraft {
                 let receipt = Copied::write(self.draft.clone(), self.draft.to_string(), window, cx);
                 state.update(cx, |state, _| *state = Some(receipt));
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A caller can add the Undo in any order. It leaves the others in theirs.
+    #[test]
+    fn the_undo_leaves_the_row_from_each_place() {
+        let labels = ["Open", "Show", "Add"];
+        for at in 0..labels.len() {
+            let mut choices = Choices::new();
+            for (place, label) in labels.into_iter().enumerate() {
+                let button = Button::quiet(label, label);
+                let button = match place == at {
+                    true => super::super::undo_button(button, |_, _| ()),
+                    false => button,
+                };
+                choices.push(button, |_| label);
+            }
+            assert_eq!(choices.take_undo(), Some(labels[at]));
+            let left = labels.iter().filter(|label| **label != labels[at]);
+            assert!(choices.safe.iter().eq(left), "{:?}", choices.safe);
+            assert_eq!(choices.take_undo(), None);
+        }
     }
 }

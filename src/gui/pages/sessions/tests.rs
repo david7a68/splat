@@ -876,9 +876,13 @@ fn notebook_layout() {
             assert!((source - drawn).abs() < px(2.), "Source starts at one line");
             shell.click("id:session-source");
             shell.resize(width, height);
+            let words = note_words(shell);
+            let title = words.lines().next().expect("the title").to_owned();
+            assert!(title.starts_with("# Session "));
+            let words = "Open threads\n\nWho?";
             set_note(
                 shell,
-                &format!("## What happened\n\n{CROSSING}\n\n## Open threads\n\nWho?"),
+                &format!("{title}\n\n## What happened\n\n{CROSSING}\n\n## {words}"),
             );
             shell.press("ctrl-n");
             shell.expect_unclipped("Session title");
@@ -887,6 +891,12 @@ fn notebook_layout() {
             shell.expect_unclipped("Open compared session");
             shell.expect_words("Thursday 8 January 2026");
             let split = shell.expect_unclipped("Resize sessions column");
+            // The picker has the title of that session, so its text does not say it again.
+            let picker = shell.expect_unclipped("Comparison session");
+            let name = title.strip_prefix("# ").unwrap();
+            let mut texts = shell.texts().into_iter();
+            let again = texts.find(|(line, at)| line == name && !picker.intersects(at));
+            assert_eq!(again, None);
             let last = shell.text_bounds(|line| line == CROSSING).unwrap();
             assert!(last.right() <= split.left());
             assert!(split.right() < shell.expect_unclipped("Session title").left());
@@ -926,7 +936,10 @@ fn notebook_layout() {
                 assert_eq!(shell.expect_unclipped(name).center().y, line, "{name}");
             }
             let events = shell.expect_unclipped("Events").center().y;
-            let last = shell.expect_unclipped("id:last-time-link").center().y;
+            // A wide window opens the panel with that session, and its picker has the name.
+            let named = shell.has_target("Comparison session");
+            assert_eq!(shell.has_target("id:last-time-link"), !named, "one name");
+            let last = shell.expect_unclipped("Carry over").center().y;
             assert_eq!(last, events, "Last time shares the line of Events");
             let toggle = shell.expect_unclipped("Markdown");
             shell.click("id:session-source");
@@ -951,18 +964,12 @@ fn notebook_layout() {
             for item in ["Editor", "Outline", "Canvas", "Recordings", "All sessions"] {
                 shell.expect_unclipped(Query::menu(item));
             }
+            // The panel that shows the last session has its name, so `Last time` waits.
             shell.click(Query::menu("Compare"));
-            capture(shell, "reference");
-            let previous = shell.expect_unclipped("Comparison session");
-            for arrow in ["Older session", "Newer session"] {
-                let nav = shell.expect_unclipped(arrow);
-                assert!(nav.left() >= previous.right() && nav.top() < previous.bottom());
-            }
-            let split = shell.expect_unclipped("Resize sessions column");
-            assert!(previous.size.width >= super::LIST_MIN - L);
-            let writing = shell.expect_unclipped("Note text");
-            assert!(previous.right() < split.left() && split.right() < writing.left());
-            assert!(writing.left() - split.right() <= L);
+            shell.expect_no_target("id:last-time-link", "the picker names that session");
+            shell.expect_unclipped("Carry over");
+            shell.choose_menu("Left panel view", "Outline");
+            shell.expect_unclipped("id:last-time-link");
             let last = shell.expect_unclipped("id:last-time-link");
             let number =
                 shell.read_window(|window, _| measure::width(window, Type::Body, "Session 1…"));
@@ -975,6 +982,18 @@ fn notebook_layout() {
                 // The ground of a quiet button starts S before its words.
                 assert_eq!(carry.left() + S, first, "the words start at one edge");
             }
+            shell.choose_menu("Left panel view", "Compare");
+            capture(shell, "reference");
+            let previous = shell.expect_unclipped("Comparison session");
+            for arrow in ["Older session", "Newer session"] {
+                let nav = shell.expect_unclipped(arrow);
+                assert!(nav.left() >= previous.right() && nav.top() < previous.bottom());
+            }
+            let split = shell.expect_unclipped("Resize sessions column");
+            assert!(previous.size.width >= super::LIST_MIN - L);
+            let writing = shell.expect_unclipped("Note text");
+            assert!(previous.right() < split.left() && split.right() < writing.left());
+            assert!(writing.left() - split.right() <= L);
             let divider = shell.expect_unclipped("Resize Lookup column");
             expect_draft_edge(shell, divider.center().x);
             // The panel folds and opens under one button. The header does not move.
