@@ -384,7 +384,7 @@ impl Encounters {
         });
     }
 
-    pub(super) fn close_lost_row(&mut self) {
+    fn close_lost_row(&mut self) {
         let open = self.open.expanded.take();
         self.open.expanded = open.filter(|key| self.row(key).is_some());
     }
