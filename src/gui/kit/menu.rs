@@ -158,9 +158,31 @@ pub fn any_open(window: &Window, cx: &App) -> bool {
 
 /// A row with its own controls can also open their menu from anywhere on the row.
 pub fn row_shortcuts<E: InteractiveElement>(row: E, menu: ElementId) -> E {
-    let keyed = menu.clone();
+    menu_asks(row, move |window, cx| open_popup(menu.clone(), window, cx))
+}
+
+/// The menu of a name that has no button for it. `make` builds the items as the menu opens.
+pub fn name_menu<E: InteractiveElement + ParentElement + Styled>(
+    name: E,
+    menu: ElementId,
+    make: impl Fn(&mut Window, &mut App) -> Vec<MenuItem> + 'static,
+    window: &Window,
+    cx: &App,
+) -> E {
+    let shown = row_menu(|| menu.clone(), window, cx);
+    let name = menu_asks(name, move |window, cx| {
+        let items = make(window, cx);
+        open_row(menu.clone(), items, window, cx);
+    });
+    name.relative().children(shown)
+}
+
+/// A right click, Shift+F10 and the Menu key ask for the menu.
+fn menu_asks<E: InteractiveElement>(row: E, open: impl Fn(&mut Window, &mut App) + 'static) -> E {
+    let open = Rc::new(open);
+    let keyed = open.clone();
     row.on_mouse_down(gpui::MouseButton::Right, move |_, window, cx| {
-        open_popup(menu.clone(), window, cx);
+        open(window, cx);
         cx.stop_propagation();
     })
     .on_key_down(move |event, window, cx| {
@@ -169,7 +191,7 @@ pub fn row_shortcuts<E: InteractiveElement>(row: E, menu: ElementId) -> E {
         if super::key_table::find(super::ROW_KEYS, &key.key, key.modifiers, ctrl)
             == Some(super::RowAction::Menu)
         {
-            open_popup(keyed.clone(), window, cx);
+            keyed(window, cx);
             cx.stop_propagation();
         }
     })

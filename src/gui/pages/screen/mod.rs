@@ -20,6 +20,7 @@ use uuid::Uuid;
 mod arrange;
 mod band;
 mod grid_search;
+mod grids;
 mod keys;
 pub(crate) mod placement;
 mod settings;

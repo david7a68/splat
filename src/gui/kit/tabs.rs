@@ -6,6 +6,7 @@ use gpui::{
 };
 
 type OnSelect = super::OnSelect<usize>;
+type MenuOf = std::rc::Rc<dyn Fn(usize, &mut Window, &mut App) -> Vec<super::MenuItem>>;
 
 use super::Chord::Plain;
 
@@ -24,6 +25,7 @@ pub struct Segmented {
     listed: bool,
     on_select: Option<OnSelect>,
     on_rename: Option<OnSelect>,
+    menu: Option<MenuOf>,
 }
 
 #[derive(Clone)]
@@ -151,6 +153,7 @@ impl Segmented {
             listed: false,
             on_select: None,
             on_rename: None,
+            menu: None,
         }
     }
 
@@ -249,6 +252,15 @@ impl Segmented {
 
     event_handler!(on_select(&usize));
     event_handler!(on_rename(&usize));
+
+    /// The menu of each tab, by its place in the row.
+    pub fn menus(
+        mut self,
+        make: impl Fn(usize, &mut Window, &mut App) -> Vec<super::MenuItem> + 'static,
+    ) -> Self {
+        self.menu = Some(std::rc::Rc::new(make));
+        self
+    }
 }
 
 pub(crate) fn segment(
@@ -349,22 +361,30 @@ impl RenderOnce for Segmented {
                     let right = rename.clone();
                     let opener = focus[index].clone();
                     let handle = focus[index].clone();
-                    segment = segment
-                        .on_mouse_down(gpui::MouseButton::Right, move |_, window, cx| {
-                            window.focus(&opener, cx);
-                            right(&index, window, cx);
-                            cx.stop_propagation();
-                        })
-                        .on_click(move |event, window, cx| {
-                            window.focus(&handle, cx);
-                            if event.click_count() == 2 {
-                                rename(&index, window, cx);
-                            } else if let Some(select) = &select {
-                                select(&index, window, cx);
-                            }
-                        });
+                    if self.menu.is_none() {
+                        let ask =
+                            move |_: &gpui::MouseDownEvent, window: &mut Window, cx: &mut App| {
+                                window.focus(&opener, cx);
+                                right(&index, window, cx);
+                                cx.stop_propagation();
+                            };
+                        segment = segment.on_mouse_down(gpui::MouseButton::Right, ask);
+                    }
+                    segment = segment.on_click(move |event, window, cx| {
+                        window.focus(&handle, cx);
+                        if event.click_count() == 2 {
+                            rename(&index, window, cx);
+                        } else if let Some(select) = &select {
+                            select(&index, window, cx);
+                        }
+                    });
                 } else if let Some(select) = select {
                     segment = segment.on_click(move |_, window, cx| select(&index, window, cx));
+                }
+                if let Some(make) = self.menu.clone() {
+                    let menu = ElementId::from((id.clone(), "menu"));
+                    let make = move |window: &mut Window, cx: &mut App| make(index, window, cx);
+                    segment = super::menu::name_menu(segment, menu, make, window, cx);
                 }
                 let segment = target(segment, words.clone());
                 target(segment, element_name(&id))
