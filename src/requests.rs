@@ -26,6 +26,8 @@ pub enum Ask {
     /// The session whose plan opened the editor, and the file that it showed.
     BackToSession(Uuid, Option<Uuid>),
     SessionsPage,
+    /// The form of a new session. The way out of it goes back to the page that asked.
+    SessionForm,
     Encounters,
     NewEncounter,
     Rule(Uuid),

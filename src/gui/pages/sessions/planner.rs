@@ -606,7 +606,7 @@ fn question(
         PlayQuestion::PlayedOn(date) => {
             let words = format!("This session was played. Its date is {date}.");
             let new = kit::Button::secondary("play-question-new", "New session").opens_form();
-            let new = new.on_click(close(|root, _, cx| start_new(root, cx)));
+            let new = new.on_click(close(|root, _, _| start_new_session(root)));
             (words, new, "Play again")
         }
     };
@@ -1263,15 +1263,10 @@ fn new_session(root: &SplatRoot, cx: &Context<SplatRoot>) -> kit::Button {
         .hint(kit::new_key::hint("New session"))
         .density(Density::Read)
         .blocked(locked.then_some(OTHERS_WAIT))
-        .on_click(cx.listener(|root, _, _, cx| start_new(root, cx)))
+        .on_click(kit::clicked(cx, start_new_session))
 }
 
-pub(crate) fn start_new(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
-    start_new_session(root);
-    root.show_page(crate::Page::Sessions, cx);
-}
-
-/// Ctrl+N on the DM screen.
+/// The form is on the Session page, and the way out of it comes back.
 pub(crate) fn start_new_session(root: &mut SplatRoot) {
     if !root.app.sessions.gv_locked() {
         root.app.sessions.gv_start_new_session();
@@ -1292,7 +1287,7 @@ fn more_menu(
         let locked = root.app.sessions.gv_locked().then_some(OTHERS_WAIT);
         let new = kit::MenuItem::new("New session…").blocked(locked);
         let new = new.icon(icons::ADD).key(kit::new_key::CHORD.words());
-        menu = menu.item(new.on_click(cx.listener(|root, _, _, cx| start_new(root, cx))));
+        menu = menu.item(new.on_click(kit::clicked(cx, start_new_session)));
     }
     let instead = root.app.sessions.gv_instead();
     if let Some((id, label)) = instead.and_then(|id| {

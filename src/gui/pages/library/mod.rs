@@ -332,7 +332,10 @@ fn dismiss(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot
         match library.form {
             Form::Closed => return cx.propagate(),
             Form::Packages if library.package.naming => library.package.naming = false,
-            Form::Packages => library.form = Form::Closed,
+            Form::Packages => {
+                library.form = Form::Closed;
+                root.back_from_form(window, cx);
+            }
             Form::Entry => library.hide_new_entry(),
         }
     }

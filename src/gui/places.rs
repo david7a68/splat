@@ -202,6 +202,7 @@ pub(crate) fn observe(root: &mut SplatRoot, window: &Window, cx: &mut Context<Sp
     if root.places.observe_from(&root.app, preview) {
         root.ctx.request_repaint();
     }
+    root.app.follow_form();
     pages::canvas::history(root, false);
 }
 

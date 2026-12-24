@@ -89,7 +89,7 @@ fn steps(root: &SplatRoot, cx: &Context<SplatRoot>) -> [Step; 3] {
             button: button(2, "screen-start-session", "New session")
                 .opens_form()
                 .hint(kit::new_key::hint("New session"))
-                .on_click(cx.listener(|root, _, _, cx| planner::start_new(root, cx))),
+                .on_click(kit::clicked(cx, planner::start_new_session)),
             help: "Write the plan. Then this page shows it while you play.",
         },
     ]

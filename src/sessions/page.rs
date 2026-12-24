@@ -775,7 +775,7 @@ impl Sessions {
     pub fn gv_start_new_session(&mut self) {
         self.view = View::Notes;
         self.gv_open_form();
-        self.asks.push(Ask::SessionsPage);
+        self.asks.push(Ask::SessionForm);
     }
 
     pub fn events_session(&mut self, group_open: bool) -> Option<Uuid> {

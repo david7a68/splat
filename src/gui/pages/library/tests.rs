@@ -853,6 +853,7 @@ fn library_author() {
     assert!(shell.read_app(|app| app.library.form == crate::library::Form::Packages));
     assert!(!shell.library_dirty(), "the draft waits for its entry");
     shell.press("escape");
+    assert_eq!(shell.page(), Page::Campaign, "back to the page that asked");
     shell.open_draft(ASH_DRAFT);
     shell.expect_unclipped("Markdown editor");
     shell.press("ctrl-s");

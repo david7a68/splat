@@ -98,6 +98,8 @@ struct Splat {
     text_size: text_size::TextSize,
     less_motion: bool,
     shown_page: Page,
+    /// The page of an open form, and the page where the DM asked for it.
+    form_from: Option<(Page, Page)>,
     rolled: Option<(Option<Uuid>, Arc<rolls::NumberPreview>)>,
     /// Notes closed for Lookup. They come back when it closes.
     notes_gave_way: bool,
@@ -172,6 +174,7 @@ impl Default for Splat {
             text_size: Default::default(),
             less_motion: false,
             shown_page: Default::default(),
+            form_from: None,
             rolled: None,
             notes_gave_way: false,
             close_state: CloseState::Open,
@@ -738,6 +741,23 @@ impl Splat {
         }
     }
 
+    fn show_form_on(&mut self, page: Page) {
+        let from = std::mem::replace(&mut self.page, page);
+        self.form_from = (from != page).then_some((page, from));
+    }
+
+    /// The way back ends with the form, or when the DM goes to another page.
+    fn follow_form(&mut self) {
+        let open = match self.page {
+            Page::Sessions => self.sessions.gv_form_open() && !self.sessions.gv_editing_details(),
+            Page::Library => self.library.form == library::Form::Packages,
+            _ => false,
+        };
+        self.form_from = self
+            .form_from
+            .filter(|(page, _)| open && *page == self.page);
+    }
+
     /// Reads every file again, as **Reload from disk** in Settings asks. Drafts stay. The list of
     /// campaigns can change the open one, so Splat reads it only with `list`: nothing holds that
     /// campaign.
@@ -1085,6 +1105,7 @@ impl Splat {
                 self.page = Page::Sessions;
             }
             Ask::SessionsPage => self.page = Page::Sessions,
+            Ask::SessionForm => self.show_form_on(Page::Sessions),
             Ask::Encounters => self.page = Page::Encounters,
             Ask::NewEncounter => {
                 self.page = Page::Encounters;
