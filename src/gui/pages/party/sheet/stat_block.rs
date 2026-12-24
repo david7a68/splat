@@ -276,7 +276,7 @@ impl<'a> Sheet<'a> {
             "Search",
         ];
         kit::wrapping_row().gap_x(M).children(names.map(|name| {
-            Link::new(id(self.key(name)), name)
+            Link::object(id(self.key(name)), name, None)
                 .name(format!("Look up {name}"))
                 .small()
                 .hint(format!("Find {name} in Lookup"))
@@ -393,7 +393,8 @@ impl<'a> Sheet<'a> {
             (index.items[at].entry.kind == "spell").then(|| to.clone())
         });
         let lookup = lookup.map(|to| {
-            let link = Link::object(part("lookup"), "Read in Lookup", Some(to.clone())).small();
+            let link = Link::object(part("lookup"), "Read in Lookup", Some(to.clone()));
+            let link = link.act().small();
             if let Host::Reader { open, .. } = self.host {
                 let open = open.clone();
                 return link.on_click(move |_, window, cx| open(&to, window, cx));
@@ -431,7 +432,7 @@ impl<'a> Sheet<'a> {
     fn fold_link(&self, key: String, name: &str, cx: &Context<SplatRoot>) -> Link {
         let open = self.open(&key);
         let show = toggle(key.clone(), self.host.held(&key), cx);
-        let link = Link::new(id(key), name.to_owned()).small();
+        let link = Link::object(id(key), name.to_owned(), None).small();
         link.on_click(move |_, window, cx| show(&!open, window, cx))
     }
 

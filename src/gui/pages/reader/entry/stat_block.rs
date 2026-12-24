@@ -200,7 +200,7 @@ fn action(out: &mut Out<'_>, paragraph: &str, action: &Action) {
         .min_h(Density::Read.control())
         .flex_wrap()
         .gap_x(S)
-        .child(kit::icon(view.icon, Type::Body, c.accent))
+        .child(kit::icon(view.icon, Type::Body, c.muted))
         .child(kit::text::one_line(
             Type::Strong,
             c.text,

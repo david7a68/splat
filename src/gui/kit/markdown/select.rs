@@ -4,7 +4,7 @@ use super::placed::Hidden;
 use super::words::Line as Drawn;
 use super::{Block, Row, draw, found, source};
 use crate::gui::kit::{self, find, layer};
-use crate::gui::theme::MIN_TARGET;
+use crate::gui::theme::{MIN_TARGET, RADIUS_CONTROL, XS};
 use crate::lookup::NoteFile;
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, ClipboardItem, Element, ElementId, EntityId,
@@ -424,10 +424,12 @@ pub(crate) struct Label {
     pub(super) links: Vec<(Range<usize>, PlaceLink)>,
     found: Option<find::InLine>,
     /// The words with their own ground, such as code in a line.
-    pub(super) fills: (Vec<(Range<usize>, gpui::Hsla)>, super::draw::Grounds),
+    pub(super) fills: Fills,
     /// The words of links to notes that are not there.
     pub(super) missing: Vec<Range<usize>>,
 }
+
+pub(super) type Fills = (Vec<(Range<usize>, gpui::Hsla)>, super::draw::Grounds);
 
 pub(super) type PlaceLink = Box<dyn Fn(Vec<Bounds<Pixels>>) -> Vec<AnyElement>>;
 
@@ -612,7 +614,13 @@ impl Element for Label {
         let lines = Drawn::of(layout);
         for (range, color) in fills {
             for part in lines.iter().filter_map(|line| line.part(range)) {
-                grounds.add(part, *color, Pixels::ZERO, window);
+                let side = XS / 2.0;
+                let part = part.extend(gpui::Edges {
+                    left: side,
+                    right: side,
+                    ..Default::default()
+                });
+                grounds.add(part, *color, RADIUS_CONTROL, window);
             }
         }
         if self.links.is_empty() {

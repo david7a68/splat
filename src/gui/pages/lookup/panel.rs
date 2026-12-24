@@ -947,7 +947,7 @@ fn written(root: &mut SplatRoot, at: usize, query: &str, cx: &Context<SplatRoot>
         for (number, (line, word, occurrence)) in view.lines.iter().enumerate() {
             let (find, word, occurrence) = (find.clone(), word.clone(), *occurrence);
             column = column.child(
-                Link::new(("lookup-found", number), line.clone())
+                Link::object(("lookup-found", number), line.clone(), None)
                     .wrap()
                     .on_click(move |_, window, cx| find.excerpt(&word, occurrence, window, cx)),
             );

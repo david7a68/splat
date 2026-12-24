@@ -468,11 +468,14 @@ fn expanded_spell(
             actions,
             true,
         ))
-        .child(out.link(
-            format!("{id}-lookup"),
-            format!("Open {name} in Lookup"),
-            spell.open,
-        ))
+        .child(
+            out.link(
+                format!("{id}-lookup"),
+                format!("Open {name} in Lookup"),
+                spell.open,
+            )
+            .act(),
+        )
 }
 
 fn spell_rolls(

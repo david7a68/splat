@@ -1858,7 +1858,7 @@ fn the_session_picker_fills_the_window_and_keeps_its_rows_in_place() {
 fn paints_match(shell: &mut Shell, row: &str) -> bool {
     let row = shell.expect_unclipped(row);
     let picture = shell.screenshot();
-    let columns = f32::from(row.left()) as u32 + 2..f32::from(row.right()) as u32;
+    let columns = f32::from(row.left()) as u32 + 5..f32::from(row.right()) as u32;
     let lines = f32::from(row.center().y) as u32..f32::from(row.bottom()) as u32;
     let [r, g, b, _] = picture.get_pixel(columns.start, lines.start).0;
     let ground = u32::from_be_bytes([0, r, g, b]);

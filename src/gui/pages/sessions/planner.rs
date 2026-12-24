@@ -739,7 +739,7 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
             }
         };
         let selected = heading.is_some() && heading == at;
-        let color = [colors().text, colors().accent][usize::from(to.is_some())];
+        let color = [colors().text, colors().muted][usize::from(to.is_some())];
         let ty = if selected { Type::Strong } else { Type::Body };
         let is_live = heading.is_some() && heading == live;
         let words = kit::h_flex()
