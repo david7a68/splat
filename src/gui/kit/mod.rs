@@ -426,8 +426,18 @@ pub(crate) mod probe {
         })
     }
 
+    /// True for painted words and for the label of a button in view, which is a target and not a painted
+    /// text. So a check that some words are gone cannot pass while a button still shows them.
     pub(crate) fn has_text(matches: impl Fn(&str) -> bool) -> bool {
         PAINTED.with_borrow(|parts| parts.iter().any(|part| matches(&part.name)))
+            || TARGETS.with_borrow(|parts| {
+                let shown = parts
+                    .iter()
+                    .filter(|part| part.bounds.intersects(&part.view));
+                shown
+                    .filter_map(|part| part.name.strip_prefix("label:"))
+                    .any(&matches)
+            })
     }
 
     pub(crate) fn unique_text(

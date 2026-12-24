@@ -258,6 +258,14 @@ fn separator_row(line: &str) -> bool {
             .all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'))
 }
 
+/// The words of a link in either form. An id with no name says nothing to the DM.
+fn said(words: &str) -> &str {
+    match uuid::Uuid::try_parse(words) {
+        Ok(_) => "",
+        Err(_) => words,
+    }
+}
+
 fn link_words(text: &str) -> String {
     let mut output = String::with_capacity(text.len());
     let mut rest = text;
@@ -268,7 +276,7 @@ fn link_words(text: &str) -> String {
             && let Some(end) = after[close + 2..].find(')')
         {
             output.push_str(&rest[..open]);
-            output.push_str(&after[..close]);
+            output.push_str(said(&after[..close]));
             rest = &after[close + 2 + end + 1..];
         } else {
             output.push_str(&rest[..=open]);
@@ -291,11 +299,9 @@ fn plain_named(raw: &str, names: &HashMap<String, String>) -> String {
         linked.push_str(&text[copied..range.start]);
         copied = range.end;
         if !embed {
-            let words = words.unwrap_or_else(|| super::link_words(&target, names));
-            // An id with no name says nothing to the DM.
-            if uuid::Uuid::try_parse(&words).is_err() {
-                linked.push_str(&words);
-            }
+            linked.push_str(said(
+                &words.unwrap_or_else(|| super::link_words(&target, names)),
+            ));
         }
     }
     linked.push_str(&text[copied..]);

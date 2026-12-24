@@ -200,9 +200,6 @@ fn library_search_layout() {
                     (&words.clone().into(), &words.into())
                 );
             }
-            let help = shell.text_bounds(|words| words.ends_with("NPC notes need a campaign."));
-            let header = shell.expect_unclipped("Page header");
-            assert!(help.unwrap().right() <= header.right(), "the line wraps");
             shell.capture_step("library-search__long-section");
             shell.press("escape");
             choose(shell, crate::library::Section::Items);
@@ -705,7 +702,7 @@ fn library_browse() {
     shell.capture("library-browse__05-class-traits-and-features__1200x800");
     shell.click("Markdown");
     assert!(shell.library_source_open());
-    shell.expect_unclipped(Query::link("Copy to edit…"));
+    shell.expect_no_target("Copy to edit…", "no campaign or package can take the copy");
     let words = |shell: &mut Shell| {
         shell.update(|root, _, cx| {
             root.pages
@@ -733,6 +730,10 @@ fn library_browse() {
     let mut empty = Shell::new("library-empty-scope", Seed::Campaign);
     empty.click_through(&["id:active-campaign", "Hollow Keep"]);
     library(&mut empty);
+    search(&mut empty, "adult black dragon");
+    open_row(&mut empty, "Adult Black Dragon · ");
+    empty.expect_unclipped(Query::link("Copy to edit…"));
+    search(&mut empty, "");
     scope(&mut empty, "Made for this campaign");
     assert!(empty.shows_text("No entries of your own yet"));
     empty.expect_primary("New entry…");

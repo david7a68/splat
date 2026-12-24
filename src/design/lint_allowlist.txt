@@ -100,9 +100,7 @@ src/gui/pages/timeline/detail.rs dropdown-from-data 1
 src/gui/pages/world/reader/values.rs dropdown-from-data 1
 src/gui/rail.rs dropdown-from-data 1
 
-# Rows whose arrows are not the page's: a dialog's draft, a tile's grid, and
-# World's checks, where each link and button of a row is its own control.
-src/gui/pages/screen/settings.rs list-row-by-hand 1
+# Rows whose arrows are not the page's: a tile's grid, and World's checks, where each link and button of a row is its own control.
 src/gui/pages/screen/tile.rs list-row-by-hand 1
 src/gui/pages/screen/tiles/entries.rs list-row-by-hand 1
 src/gui/pages/world/checks.rs list-row-by-hand 1

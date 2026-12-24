@@ -2339,7 +2339,8 @@ second line to each row with the place, the type and the summary, and leaves out
   **Show all places**, which goes back to the tree.
 - **Types** has one group for each type.
 - **Folders** has one group for each folder of the campaign that holds notes. A campaign whose notes have no place
-  and no type, such as a vault from before Splat, starts with it. After that the DM's choice stays.
+  and no type and stand in two or more folders below the campaign folder, such as a vault from before Splat, starts
+  with it. After that the DM's choice stays.
 - **Stories** has **Journal**, grouped by the party's stage, and **Reminders**, which lists the notes that
   reminders name. A stage of the DM's own stands with the live stages, before `Set aside` and `Resolved`. With
   no note open, the first live story opens. A row shows the next open task, else what the story is about.
