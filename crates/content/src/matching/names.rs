@@ -209,7 +209,13 @@ impl<K: std::hash::Hash + Eq + Clone> KeyedNames<K> {
         Q: std::hash::Hash + Eq + ?Sized,
     {
         let at = self.entries.get(key);
+        tested(1);
         at.is_some_and(|&at| self.index.words.text(at).contains(part))
+    }
+
+    /// How many names can hold this part, without a look at them.
+    pub fn at_most(&self, part: &str) -> u64 {
+        self.index.words.at_most(part)
     }
 
     pub fn holding(&self, words: &str) -> impl Iterator<Item = &K> {

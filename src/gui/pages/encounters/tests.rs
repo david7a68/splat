@@ -170,6 +170,7 @@ fn a_draft_resumes_its_fight_and_waits_for_another() {
     shell.press("enter");
     assert_eq!(active(&mut shell), fight, "the pressed row");
     shell.press("delete");
+    shell.click("Delete the fight");
     let left = shell.read_app(|app| app.encounters.saved_names());
     assert_eq!(left, encounters, "Delete takes no other row");
 
