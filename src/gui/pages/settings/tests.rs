@@ -379,6 +379,25 @@ fn remove_campaign_and_undo() {
         shell.press("ctrl-z");
         assert_eq!(*taken.borrow(), ["third", "second"][..count]);
     }
+    // In a field the last letters go first. A save of Splat would take their place with all of them.
+    let fields = "splat_type: npc\nsplat_occupation: Boat";
+    let reed = shell.flat_note("NPCs/Reed.md", fields, "");
+    shell.show_page(Page::World);
+    shell.open_note(reed);
+    shell.click("Change Occupation");
+    shell.press("end");
+    shell.type_text("s");
+    shell.press("left right");
+    shell.type_text("man");
+    shell.click("Occupation");
+    shell.press("ctrl-z");
+    let words = shell.read_app(|app| {
+        let field = crate::world::InlineField::Occupation;
+        let words = app.world_page.reader.field_words(field);
+        words.map(str::to_owned)
+    });
+    assert_eq!(words.as_deref(), Some("Boats"), "only the last letters go");
+    shell.press("ctrl-z escape");
     shell.show_page(Page::Run);
     shell.click_through(&["Fight menu", "Pause fight"]);
     shell.show_page(Page::Settings);
@@ -400,7 +419,14 @@ fn remove_campaign_and_undo() {
     shell.update_app(|app| app.campaigns.writable = false);
     shell.press("ctrl-z");
     shell.expect_contains("Reload valid campaign settings in Settings first.");
-    shell.press("ctrl-z ctrl-z");
+    // A newer step of the list still says why it stays, also with no key between.
+    shell.update_app(|app| {
+        let (words, label) = ("Removed the last.", "Undo remove the last");
+        app.campaigns.acts.done("last", words, label, |_| Ok(()));
+    });
+    shell.press("ctrl-z");
+    shell.expect_contains("Removed the last. Press again to undo.");
+    shell.press("ctrl-z ctrl-z ctrl-z");
     assert_eq!(*taken.borrow(), ["third", "second", "first"]);
 }
 #[test]

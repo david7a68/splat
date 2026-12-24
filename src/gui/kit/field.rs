@@ -38,8 +38,23 @@ pub(super) fn typed(window: &Window, cx: &App) -> Option<ResultOrder> {
     field.is_rendered(window).then_some(*at)
 }
 
-pub(super) fn set_typed(at: ResultOrder, field: &gpui::FocusHandle, window: &Window, cx: &mut App) {
-    super::layer::of(window, cx).typed = Some((at, field.downgrade()));
+/// `at`: the place of the last letters of this field, or `None` when it has none that a key can
+/// take. Newer letters in another field on the screen stay the newest.
+pub(super) fn set_typed(
+    at: Option<ResultOrder>,
+    field: &gpui::FocusHandle,
+    window: &Window,
+    cx: &mut App,
+) {
+    let shown = typed(window, cx);
+    let newest = &mut super::layer::of(window, cx).typed;
+    if let Some((other, of)) = newest
+        && *of != *field
+        && (at.is_none() || shown == Some(*other) && at < shown)
+    {
+        return;
+    }
+    *newest = at.map(|at| (at, field.downgrade()));
 }
 
 impl Edits {
@@ -135,9 +150,9 @@ impl<M: InputModeKind> FieldState<M> {
                         if this.one_line {
                             this.changed(&now, this.replay, window, cx);
                             cx.notify();
-                        } else {
+                        } else if this.replay.is_none() {
                             let field = input.read(cx).focus_handle(cx);
-                            set_typed(ResultOrder::letter(), &field, window, cx);
+                            set_typed(Some(ResultOrder::letter()), &field, window, cx);
                         }
                     }
                     _ => {}
@@ -168,9 +183,9 @@ impl<M: InputModeKind> FieldState<M> {
         cx: &mut App,
     ) {
         self.edits.changed(words, replay);
-        let field = self.input.read(cx).focus_handle(cx).downgrade();
-        let last = self.edits.done.last();
-        super::layer::of(window, cx).typed = last.map(|(_, at)| (*at, field));
+        let field = self.input.read(cx).focus_handle(cx);
+        let last = self.edits.done.last().map(|(_, at)| *at);
+        set_typed(last, &field, window, cx);
     }
 
     /// The app has the words now, or wrote others. The letters are no edit that a key can take, so
@@ -178,10 +193,7 @@ impl<M: InputModeKind> FieldState<M> {
     fn end(&mut self, window: &Window, cx: &mut App) {
         self.edits = Edits::default();
         let field = self.input.read(cx).focus_handle(cx);
-        let typed = &mut super::layer::of(window, cx).typed;
-        if typed.as_ref().is_some_and(|(_, typed)| *typed == field) {
-            *typed = None;
-        }
+        set_typed(None, &field, window, cx);
     }
 
     /// `own` words are an edit of the field, which its Undo steps through.
@@ -651,11 +663,7 @@ impl RenderOnce for TextField {
                     }
                 });
         }
-        frame = frame.key_context(context);
-        let (undo, redo) = (state.clone(), state.clone());
-        frame = frame
-            .capture_action(move |_: &Undo, _, cx| replays(&undo, false, cx))
-            .capture_action(move |_: &Redo, _, cx| replays(&redo, true, cx));
+        frame = replays(frame.key_context(context), &state);
         let words = div()
             .relative()
             .flex_1()
@@ -1013,7 +1021,7 @@ impl RenderOnce for TextEditor {
             let whole = field_link_at(&input, links.from.clone());
             frame = follow_links_in(frame, &input, links, whole, None);
         }
-        frame = tab_keys(frame, set.indent);
+        frame = replays(tab_keys(frame, set.indent), &state);
         let frame = frame.children(super::focus::field_ask(&keyboard, window, cx));
         let frame = super::control_as(frame, &self.id, name, gpui::Role::TextInput);
         target(frame, element_name(&self.id))
@@ -1341,11 +1349,22 @@ pub(super) fn edited(window: &Window) -> bool {
     EDITED.iter().any(|name| in_context(name, window))
 }
 
-/// The changes of this press come after it, in the same turn.
-fn replays(state: &Entity<FieldState<InputMode>>, redo: bool, cx: &mut App) {
-    state.update(cx, |state, _| state.replay = Some(redo));
-    let state = state.downgrade();
-    cx.defer(move |cx| cx.defer(move |cx| drop(state.update(cx, |state, _| state.replay = None))));
+/// The field knows which changes are an Undo or a Redo of its own. They come after the press, in the
+/// same turn.
+fn replays<M: InputModeKind>(frame: Div, state: &Entity<FieldState<M>>) -> Div {
+    let press = |redo| {
+        let state = state.clone();
+        move |cx: &mut App| {
+            state.update(cx, |state, _| state.replay = Some(redo));
+            let state = state.downgrade();
+            let end = move |cx: &mut App| drop(state.update(cx, |state, _| state.replay = None));
+            cx.defer(move |cx| cx.defer(end));
+        }
+    };
+    let (undo, redo) = (press(false), press(true));
+    frame
+        .capture_action(move |_: &Undo, _, cx| undo(cx))
+        .capture_action(move |_: &Redo, _, cx| redo(cx))
 }
 
 pub(crate) fn composing(window: &Window) -> bool {

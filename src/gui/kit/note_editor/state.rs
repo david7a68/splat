@@ -889,7 +889,7 @@ impl Ed<'_, '_> {
                 self.follow(&now);
             }
         }
-        let at = crate::design::ResultOrder::letter();
+        let at = Some(crate::design::ResultOrder::letter());
         field::set_typed(at, &self.s.focus, self.window, self.cx);
         self.links_typed(typed.as_deref());
         made

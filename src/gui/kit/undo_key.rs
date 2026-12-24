@@ -291,9 +291,9 @@ stores! { |r, q|
 pub(crate) struct Keys {
     held: Held,
     armed: Option<(ResultOrder, bool)>,
-    /// A step met the lock of the list of campaigns. The keys go past the steps of that list until
-    /// it is open again.
-    locked: bool,
+    /// The step that met the lock of the list of campaigns. The keys go past it and the older steps
+    /// of that list until the list is open again. A newer one still says why it stays.
+    locked: Option<ResultOrder>,
     pub notice: Option<String>,
     /// The act that the last press took or named.
     #[cfg(test)]
@@ -475,9 +475,16 @@ impl SplatRoot {
         }
         self.undo.held = Held::Act;
         super::menu::close_open_popup(window, cx);
-        // From a field: the words that the DM typed in another field are newer than the act.
+        // Splat saves the texts before it asks for the lock, and a save can be an act. So it asks
+        // only here, where no letter of the field with the keyboard comes first.
+        if self.undo.locked.is_some() && taker != Taker::Fight && self.leave_for_list().is_ok() {
+            self.undo.locked = None;
+        }
+        // From a field: the words that the DM typed in another field are newer than the act. The
+        // save of those words came after them, so its act has them, also when its place is earlier.
         if !redo && matches!(taker, Taker::Latest { .. }) && super::field::typing(window) {
-            let act = self.newest(redo, false).map(|(act, ..)| act.order);
+            let act = self.newest(redo, false);
+            let act = act.map(|(act, ..)| act.order.max(act.id));
             if act < super::field::typed(window, cx) {
                 taker = Taker::Latest { asks: true };
             }
@@ -505,9 +512,6 @@ impl SplatRoot {
         fight: bool,
         ask: impl Fn() -> Command,
     ) -> Option<(Choice, Site, Visit)> {
-        if !fight && self.undo.locked {
-            self.undo.locked = self.leave_for_list().is_err();
-        }
         let locked = self.undo.locked;
         let entries = STORES.iter().filter_map(|(site, visit)| {
             if fight && !matches!(site, Fight) {
@@ -520,8 +524,8 @@ impl SplatRoot {
             };
             Some((step?, *site, *visit))
         });
-        let passed = |site: &Site| locked && matches!(site, CampaignList);
-        entries.max_by_key(|(step, site, _)| (!passed(site), step.order, step.id))
+        let passed = |site: &Site, id| matches!(site, CampaignList) && Some(id) <= locked;
+        entries.max_by_key(|(step, site, _)| (!passed(site, step.id), step.order, step.id))
     }
 
     fn step(
@@ -574,7 +578,7 @@ impl SplatRoot {
                 // A lock ends by itself, so the step does not keep it as its refusal.
                 if let Err(reason) = self.leave_for_list() {
                     acts::tried(id, redo, true);
-                    self.undo.locked = true;
+                    self.undo.locked = Some(id);
                     return Some(reason.into());
                 }
             }

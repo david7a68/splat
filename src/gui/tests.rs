@@ -3115,6 +3115,155 @@ fn ctrl_z_in_a_field_takes_what_came_last() {
     }
 }
 
+/// What Ctrl+Z does after the last letters, by where the DM typed them, whether Splat saved them as an
+/// act, whether the field took them back, and where the keyboard is now. An older act is on the page.
+#[test]
+fn the_last_letters_say_what_ctrl_z_takes() {
+    use kit::{EditAnswer, NoteEditor, TextEditor, TextField};
+    use splat_content_ui::note_draft::NoteBody;
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Takes {
+        Letters,
+        /// The field took its letters back, and keeps the key from an older act.
+        Nothing,
+        /// The first press names the act.
+        Question,
+        Act,
+    }
+    use Takes::*;
+    const FIELDS: [&str; 4] = ["One line", "Several lines", "Note", "Search"];
+    let words: Rc<RefCell<[String; 4]>> = Rc::default();
+    let note: Rc<RefCell<NoteBody>> = Rc::default();
+    let mut shell = Shell::new("undo-last-letters", Seed::Campaign);
+    shell.expect_index();
+    shell.show_page(Page::Library);
+    let (shown, body) = (words.clone(), note.clone());
+    shell.show_preview(Rc::new(move |root, _, cx| {
+        let change = |at: usize| {
+            let words = shown.clone();
+            move |now: &str, _: &mut gpui::Window, _: &mut gpui::App| {
+                words.borrow_mut()[at] = now.to_owned();
+            }
+        };
+        let now = shown.borrow().clone();
+        let line = |at: usize| {
+            let field = TextField::new(FIELDS[at], now[at].clone());
+            field.name(FIELDS[at]).on_change(change(at))
+        };
+        let lines = TextEditor::new(FIELDS[1], now[1].clone());
+        let links = super::links::note_links(root, cx, super::links::Host::Session(None));
+        let (edits, steps, snapshot) = (body.clone(), body.clone(), body.borrow().snapshot());
+        let editor = NoteEditor::new(FIELDS[2], snapshot, links)
+            .name(FIELDS[2])
+            .rows(4)
+            .on_edit(move |edit, base, _, _| {
+                let mut draft = edits.borrow_mut();
+                let applied = Some(draft.edit(base, edit));
+                let now = draft.snapshot();
+                Some(EditAnswer { applied, now })
+            })
+            .on_step(move |back, _, _| {
+                let mut draft = steps.borrow_mut();
+                draft.step(back).then(|| draft.snapshot())
+            });
+        let column = kit::v_flex().gap(px(16.)).w(px(500.));
+        let column = column.child(line(0));
+        let column = column.child(lines.name(FIELDS[1]).on_change(change(1)));
+        column.child(editor).child(line(3)).into_any_element()
+    }));
+    let read = |at: usize| match at {
+        2 => note.borrow().as_str().to_owned(),
+        _ => words.borrow()[at].clone(),
+    };
+    let act = |shell: &mut Shell| {
+        let back = Rc::new(Cell::new(false));
+        shell.update_app(|app| swap(&mut app.library.acts, back.clone()));
+        back
+    };
+    let mut table = Vec::new();
+    for (at, name) in FIELDS.into_iter().take(3).enumerate() {
+        for (saved, undone) in [(false, false), (true, false), (false, true), (true, true)] {
+            let row = ["the same place", "another field", "no field"].map(|keyboard| {
+                shell.click(name);
+                // A key that can act, so the DM made this act before the letters.
+                shell.press("f15");
+                let mut acts = vec![act(&mut shell)];
+                let before = read(at);
+                shell.type_text("a");
+                assert_ne!(read(at), before, "{} takes the letter", name);
+                if saved {
+                    // Splat saves by itself, with no press or key.
+                    acts.push(act(&mut shell));
+                }
+                if undone {
+                    shell.press("ctrl-z");
+                    assert_eq!(read(at), before, "{} takes it back", name);
+                }
+                match keyboard {
+                    "another field" => shell.click(FIELDS[3]),
+                    "no field" => shell.update(|_, window, cx| window.blur(cx)),
+                    _ => {}
+                }
+                let left = read(at);
+                shell.press("ctrl-z");
+                let taken = acts.iter().any(|back| back.get());
+                let asks = shell.read_root_window(|root, _, _| root.undo.notice.is_some());
+                let takes = match (read(at) != left, taken, asks) {
+                    (true, false, false) => Letters,
+                    (false, true, false) => Act,
+                    (false, false, true) => Question,
+                    (false, false, false) => Nothing,
+                    other => panic!("{} {keyboard}: {other:?}", name),
+                };
+                // The next case starts with other words from the app, which end the letters.
+                let fresh = format!("{} {keyboard}.", table.len());
+                match at {
+                    2 => note.borrow_mut().act(&fresh),
+                    _ => words.borrow_mut()[at] = fresh,
+                }
+                shell.update_and_notify(|_| {});
+                takes
+            });
+            table.push((name, saved, undone, row));
+        }
+    }
+    // Where the field took its letters back, `One line` knows that none are left. The others keep
+    // the place of the first ones, and ask once more than they must.
+    assert_eq!(
+        table,
+        [
+            ("One line", false, false, [Letters, Question, Act]),
+            ("One line", true, false, [Letters, Act, Act]),
+            ("One line", false, true, [Nothing, Act, Act]),
+            ("One line", true, true, [Nothing, Act, Act]),
+            ("Several lines", false, false, [Letters, Question, Act]),
+            ("Several lines", true, false, [Letters, Act, Act]),
+            ("Several lines", false, true, [Nothing, Question, Act]),
+            ("Several lines", true, true, [Nothing, Act, Act]),
+            ("Note", false, false, [Letters, Question, Act]),
+            ("Note", true, false, [Letters, Act, Act]),
+            ("Note", false, true, [Nothing, Question, Act]),
+            ("Note", true, true, [Nothing, Act, Act]),
+        ],
+        "(where, saved, taken back, [the same place, another field, no field])"
+    );
+    // An Undo in one field leaves the letters of another one the newest.
+    shell.click(FIELDS[0]);
+    shell.press("f15");
+    let older = act(&mut shell);
+    shell.type_text("a");
+    shell.type_in(FIELDS[1], "b");
+    shell.click(FIELDS[0]);
+    shell.press("ctrl-z");
+    shell.click(FIELDS[3]);
+    shell.press("ctrl-z");
+    assert!(
+        !older.get(),
+        "the key asks after the letters in {}",
+        FIELDS[1]
+    );
+}
+
 /// Each place of the keyboard, with a change that the DM sees there and one that a page hides.
 #[test]
 fn each_place_has_one_owner_of_ctrl_z() {

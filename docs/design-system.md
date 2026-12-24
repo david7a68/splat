@@ -1193,7 +1193,8 @@ Use `file_act::put_back` to prepare the text. Check every file before writing th
 taken back, in its original place. Only a new action ends Redo. For a hidden change, press once
 to see the action and page, then again to act. After a refused step, the key goes on to another one. It
 names it and asks in the same way, also when the page shows it. When it met the lock of the list of campaigns
-(`leave_for_list`), it goes past the steps of that list until the list is open again. A refused step can be
+(`leave_for_list`), it goes past that step and the older ones of that list until the list is open again. A newer
+one says again why it stays. A refused step can be
 tried again when no other step is left, until an edit ends it. From a form that can take the
 place of the page (`pane_step::page_form`, or `saved_page_form` for a saved character), the first press
 always names the action and asks. For an inventory count or package Apply, the second press also opens
@@ -1206,7 +1207,8 @@ left the note says nothing. Beside a running fight it keeps both keys always. A 
 last, the last edit of the field or an act after it (`SplatRoot::edit_is_newer`). An act that Splat makes by itself
 while the DM types, such as the reply of a sync, has its place before the last letter (`ResultOrder::letter`), also
 after the wheel or a move of the caret (`ResultOrder::input`). A file that the DM drops is an act of the DM. After
-newer letters in another field or in a note, the first press names the act and asks. The words and the keyboard
+newer letters in another field or in a note, the first press names the act and asks. An act that came after those
+letters, such as their save, goes at once. An Undo in a field makes no new letters. The words and the keyboard
 stay in the field when the key takes the act. Each edit has a place among the acts (`Edits` in `kit::field`).
 An arrow key that steps a date is an edit (`TextField::keys_edit`). After its edits are stepped back, the field still keeps the key from older acts. When Enter or leaving the field puts its value in the shared
 history, or the app writes other words in it, the edits of the field end (`FieldState::end_edits`). A field
