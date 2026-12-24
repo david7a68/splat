@@ -2112,8 +2112,9 @@ changes the task of its own package and no other word: every label, link and lin
 that task changed in the file since the page read it, the act or its Undo stops and says `The choice for “X”
 changed in Campaign.md.` When Splat reads other words in the task of a package than it last read or wrote, the
 history of that package ends. Two tasks for one package stop every act on it, with `Campaign.md has two tasks for
-“X”. Keep one.` A task without an ID counts for a package only when no other registered package has that name.
-Else the task stays, and the act adds a task with the ID. Each act reads the package files again for this. While
+“X”. Keep one.` A task without an ID counts for a package only when no other registered package has that name,
+also one that is away. Packages, the Library, Lookup and Encounters read the list by this one rule. When the name is
+not clear, an act leaves the task and adds a task with the ID. Each act reads the package files again for this. While
 Splat cannot use a registered package (its folder is away, or it has no readable package file or two of them), a
 task without an ID has no known owner: an act, Undo or Redo for a package that the name can mean stops, changes
 nothing and names the package that Splat cannot read. While a campaign note cannot be read, no act and no Undo
