@@ -2,7 +2,7 @@
 //! compact, drawn by the same view as World's reader (`world::reader::render_reader` with
 use crate::gui::pages::reader::entry;
 use crate::gui::pages::world::reader::{Host, lookup_header, render_reader};
-use crate::gui::theme::S;
+use crate::gui::theme::{READER_MEASURE, S};
 use crate::gui::{SplatRoot, kit};
 use crate::lookup::{ContentIndex, NoteFile};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
@@ -68,6 +68,7 @@ fn without_campaign(
     let file = NoteFile::of(&item.entry);
     let top = kit::flex_row()
         .items_start()
+        .max_w(READER_MEASURE)
         .child(div().flex_1().child(entry::lookup_subtitle(&item, None)))
         .children(entry::art_beside(&item.entry, cx));
     let body = kit::v_flex()

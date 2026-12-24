@@ -572,8 +572,14 @@ pub(crate) fn render_reader(
     let top = kit::flex_row().items_start().gap(theme::M).child(top);
     let picture = values::picture(host, item, index);
     let art = || entry::art_beside(&item.entry, cx).filter(|_| host == Host::Lookup);
-    let top = top.children(picture.or_else(art));
-    column = column.child(top.max_w(theme::LIST_MEASURE));
+    let art = picture.is_none().then(art).flatten();
+    // The art of an entry stays beside its text in a wide panel.
+    let measure = match art {
+        Some(_) => theme::READER_MEASURE,
+        None => theme::LIST_MEASURE,
+    };
+    let top = top.children(picture).children(art);
+    column = column.child(top.max_w(measure));
 
     let log = host.reader(root).log_view(item, index);
     let reader = host.reader(root);
