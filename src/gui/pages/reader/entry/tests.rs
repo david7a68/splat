@@ -124,6 +124,28 @@ fn creature_stat_block_and_its_dice() {
         assert!(shell.unique_text(named).is_some(), "{name} in {line:?}");
         (name, rolled.totals)
     };
+    // A number between words shows that it rolls. In a column each number rolls: no marks.
+    let picture = shell.capture_pixels("library-browse__03b-stat-block-rolls__1200x800");
+    let numbers = [
+        "Initiative +12",
+        "Hit Points 195 (17d12 + 85)",
+        "Strength +6",
+        "Dexterity save +7",
+    ];
+    let dotted = numbers.map(|name| {
+        let target = shell.expect_unclipped(name);
+        let number = |words: &str, at: gpui::Bounds<_>| {
+            name.ends_with(words) && target.contains(&at.center())
+        };
+        let (_, mut foot) = shell.unique_text(number).expect(name);
+        // Only the place of the dots: in a low line the digits stand just above them.
+        let low = foot.size.height < MIN_TARGET;
+        let strip = px(if low { 2.0 } else { 4.0 });
+        foot.origin.y = foot.bottom() - strip;
+        foot.size.height = strip;
+        shell.paints(&picture, foot, colors().rule)
+    });
+    assert_eq!(dotted, [true, true, false, false], "dots of {numbers:?}");
     let action = crate::rolls::plain::actions_of(&dragon.body)[0]
         .1
         .link
