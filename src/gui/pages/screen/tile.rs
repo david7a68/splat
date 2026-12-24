@@ -250,6 +250,20 @@ pub(super) fn render(
             let size = (px(reading.width), left);
             left >= body_least(false) && tiles::party::fits(root, size, window)
         };
+    // With no room for a second line, the party's rest takes the place of `Add tab`, which is in
+    // Arrange too.
+    let rest_only = !arranging
+        && !searching
+        && !has_strip
+        && !second_line
+        && kind == Some(&Kind::Party)
+        && actions < kit::IconButton::SIZE
+        && line >= title_width + S + kit::IconButton::SIZE * 2.;
+    let actions = if rest_only {
+        kit::IconButton::SIZE
+    } else {
+        actions
+    };
     let above = above
         + if second_line {
             kit::IconButton::SIZE
@@ -315,7 +329,9 @@ pub(super) fn render(
             &mut quiet
         }
         .push(menu);
-        quiet.push(tabs::add_menu(key, tile, &slot.shown.grid, false, cx));
+        if !rest_only || view.actions.is_empty() {
+            quiet.push(tabs::add_menu(key, tile, &slot.shown.grid, false, cx));
+        }
     } else {
         let removed = key.clone();
         let remove = super::on_grid(cx, &key.grid, false, move |root, _, _| {

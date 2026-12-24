@@ -142,6 +142,17 @@ fn one_players_state_changes_one_row() {
         "the mark leaves the name whole"
     );
     assert_eq!(whole(&mut shell), 5);
+    let (title, rest) = (
+        shell.expect_unclipped("tab Party"),
+        shell.expect_unclipped("Rest party"),
+    );
+    let words = shell.update(|_, window, _| {
+        crate::gui::kit::measure::width(window, Type::Group, "Party") + title.left()
+    });
+    assert!(
+        words <= rest.left() && title.top() <= rest.center().y && rest.center().y <= title.bottom(),
+        "the rest stands beside the whole title: {title:?} {rest:?}"
+    );
     shell.capture("screen-party-tight__01-condition__960x640");
     shell.update_app(|app| {
         let reader = &mut app.party.reader;

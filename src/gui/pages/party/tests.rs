@@ -2986,6 +2986,13 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
     let pp = shell.expect_unclipped("Kestrel Dunmoor PP");
     let condition = shell.target_starting("conditions ");
     let condition = shell.expect_unclipped(&condition);
+    // The name can end in `…`. A mark or a hover alone is not enough.
+    let words = shell.text_bounds(|text| text.starts_with("Poiso"));
+    let words = words.expect("the name of the condition");
+    assert!(
+        condition.contains(&words.center()) && words.right() <= condition.right() + gpui::px(1.),
+        "{condition:?} {words:?}"
+    );
     let apart = (pp.center().y - condition.center().y).abs();
     assert!(
         !pp.intersects(&condition) && apart < gpui::px(40.),

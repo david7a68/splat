@@ -3861,7 +3861,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - **Rests.** A player's row has a short and a long rest while the pointer or keyboard is on it. **Short rest** and
   **Long rest** for the party stand under the last player, and the hint says who rests and where the rest goes:
   `D&D Beyond and Splat` or `Splat only`. In a small tile the players come first: both rests then go into one
-  **Rest party** menu in the title line.
+  **Rest party** menu in the title line. Where that line has room for one button beside its menu, this one
+  takes the place of **Add tab**, which Arrange has too.
 - Party's header and the session's plan offer the party's rests too. The words, the question, the reason and the
   result come from one place (`src/rests.rs`). A menu says where the rest goes, and each item that is off says
   why.
