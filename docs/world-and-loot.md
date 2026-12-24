@@ -259,7 +259,7 @@ A dated entry appears in **History** on the pages it links to.
 Creating a World event leaves the play Timeline unchanged.
 
 - In World, open **New** and choose a kind of note. Escape puts the form
-  away and a row above the pane brings it back with **Show**. Create or discard
+  away and the link **Unsaved note** at the top brings it back. Create or discard
   that note before you start another. In **Things to check**, **New note…**
   starts the named note. When Splat makes a note, you can type in its body
   immediately.

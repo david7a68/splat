@@ -1134,6 +1134,53 @@ fn library_author_small() {
     assert!(shell.library_draft().contains(DRAFT_WORDS));
 }
 
+/// In the narrowest header a long package name gives way, not the mark of the entry that waits.
+#[test]
+fn a_waiting_entry_keeps_its_mark_beside_lookup() {
+    let mut shell = Shell::small("library-waiting-entry", Seed::Campaign);
+    library(&mut shell);
+    let name = "The Drowned Coast of Emberfall";
+    let folder = package_folder(&mut shell).with_file_name("drowned-coast");
+    let module = crate::library::create_module(&folder, name, "drowned_coast").unwrap();
+    shell.update_app(move |app| app.campaigns.register_module(module).unwrap());
+    loaded(&mut shell);
+    scope(&mut shell, name);
+    shell.press("ctrl-k");
+    shell.type_in("id:library-new", "Ember cat");
+    shell.press("escape");
+    assert!(shell.lookup_open());
+    let clear = |shell: &mut Shell, step: &str, marks: &[&str]| {
+        shell.capture(&format!("library-waiting-entry__{step}__960x640"));
+        let mut left = shell.expect_unclipped("What the Library shows").right();
+        for mark in marks {
+            let at = shell.expect_unclipped(*mark);
+            let least = crate::gui::theme::MIN_TARGET;
+            assert!(
+                at.size.width >= least && at.size.height >= least,
+                "{mark}: {at:?}"
+            );
+            assert!(
+                at.left() >= left + px(8.0),
+                "{mark} touches the control before it"
+            );
+            left = at.right();
+        }
+        let main = shell.expect_unclipped("id:library-new");
+        assert!(main.left() >= left + px(8.0), "{marks:?} touch {main:?}");
+    };
+    let waits = "Unsaved entry Ember cat";
+    clear(&mut shell, "01-long-package", &[waits]);
+    std::fs::write(folder.join("Torn.md"), [0xff, 0xfe]).unwrap();
+    reload(&mut shell);
+    clear(
+        &mut shell,
+        "02-and-a-fault",
+        &["1 file needs fixing", waits],
+    );
+    shell.click_starting("Unsaved entry");
+    shell.expect_unclipped("Discard “Ember cat”");
+}
+
 fn same_name_package(shell: &mut Shell) -> (std::path::PathBuf, uuid::Uuid) {
     let second = package_folder(shell).with_file_name("other-ashes");
     let module = crate::library::create_module(&second, "Ashen Marches", "other_ashes").unwrap();

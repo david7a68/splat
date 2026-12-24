@@ -102,6 +102,8 @@ struct Shown {
     tab_row: bool,
     /// The link to an unsaved form, when there is one.
     held: Option<Held>,
+    /// The page's name goes last, and only for the link to an unsaved form.
+    name: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -290,7 +292,11 @@ impl Header {
                 false => Default::default(),
             };
             let line = kit::status(&Status { word, ..news }).id("page-news");
-            let line = line.flex_1().truncate().with_tooltip(words.clone());
+            let line = match shown.news_words {
+                true => line.flex_1().truncate(),
+                false => line.flex_none(),
+            };
+            let line = line.with_tooltip(words.clone());
             kit::named_target(line, gpui::Role::Status, words)
         });
         let (title, _) = self.title.unwrap_or_else(|| {
@@ -306,9 +312,10 @@ impl Header {
         let facts = flex_row()
             .relative()
             .top(baseline(beside) - baseline(Type::Small))
-            .map(|facts| match news.is_some() || !self.held.is_empty() {
-                true => facts.flex_1().min_w_0(),
-                false => facts.flex_none(),
+            // Marks alone keep their size, and the menu of the scope gives way.
+            .map(|facts| match (shown.held, shown.news_words) {
+                (Some(Held::Whole | Held::Cut), _) | (_, true) => facts.flex_1().min_w_0(),
+                _ => facts.flex_none(),
             })
             .items_center()
             .gap(S)
@@ -338,7 +345,7 @@ impl Header {
             .min_w_0()
             .items_center()
             .gap(M)
-            .child(title)
+            .children(shown.name.then_some(title))
             .children(scope)
             .children(tabs)
             .children(switch.map(|switch| div().flex_none().child(switch)))
@@ -447,12 +454,16 @@ impl Header {
             news_words: news.is_some(),
             tab_row: row.is_some(),
             held: (!held.is_empty()).then_some(Held::Whole),
+            name: true,
         };
         while needs(shown) > room
             && let Some(less) = shown.less()
         {
             shown = less;
         }
+        let spare = self.scope.as_ref();
+        let spare = spare.map_or(px(0.0), |scope| scope.whole - scope.least);
+        shown.name = shown.held.is_none() || needs(shown) - spare <= room;
         shown
     }
 }
@@ -539,6 +550,7 @@ mod tests {
                 news_words: true,
                 tab_row: true,
                 held,
+                name: true,
             };
             let steps = std::iter::successors(first.less(), |shown| shown.less());
             let words = |shown: &Shown| (shown.news_words, shown.held, shown.sign_words);

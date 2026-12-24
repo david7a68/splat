@@ -867,9 +867,10 @@ rule keep their place when the DM changes the page or opens a side panel.
   acts, the main act, then `⋯` with the rare acts.
 - What work in the background says (a read, a connection) is the header's news. It stands last at the left and has
   the room that the other parts leave. Long words are cut, and new words never move a control. The hint has all the words.
-- The link to a form that the DM left unsaved (`held`) stands after the count and the states. It changes no control
-  when it comes or goes. When the room ends beside it, the count goes first, then the words of the news, then the
-  end of the link's words, and then all of them: its mark stays. The hint has all the words.
+- The link to a form that the DM left unsaved (`held`) stands after the count and the states. When the room
+  ends beside it, the count goes first, then the words of the news, then the end of the link's words, and then all of
+  them. Only then does a control change. Its mark stays, at its full size, and the hint has all the words. When even the
+  narrowest scope menu leaves no room for the mark, the page's name goes: the rail says it too.
 - When the room ends, the header gives up one part at a time: the last quiet act first (it goes into
   `⋯`), then the count, the row of tabs (it becomes a drop-down with the same keys), and the words of the
   state and of a switch (its icon or mark stays, and the hint has the words). Then the words of the scope menu are cut, and the
