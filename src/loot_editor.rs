@@ -15,6 +15,10 @@ use std::collections::HashMap;
 
 pub const MOST_TABLES: usize = 4;
 
+pub fn quantity(kept: &str) -> Option<Result<i64, String>> {
+    serde_json::from_str(kept).ok()
+}
+
 pub const NO_SEPARATOR: &str =
     "Use one row for each item. A ; separates items in the roster table.";
 

@@ -2,7 +2,6 @@
 use super::Stamp;
 use crate::design::SaveWord;
 use crate::gui::kit::{self, Row, RowIds as _, WithTooltip as _};
-use crate::gui::pages::screen::placement;
 use crate::gui::theme::{
     HAIRLINE_WIDTH, ICON_SLOT, LIST_MEASURE, S, SCROLL_BAR_WIDTH, Type, TypeFace, XS, colors,
 };
@@ -203,6 +202,11 @@ fn inventory(
     kit::target(button, "id:party-shared").into_any_element()
 }
 
+const DELETE: &str = "Delete character";
+/// D&D Beyond says who is in a linked party.
+const LEAVES_THERE: &str =
+    "Remove this character from the D&D Beyond campaign, then refresh the party.";
+
 fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
     let Ok(id) = id.parse::<Uuid>() else {
         let member = id.to_owned();
@@ -210,11 +214,10 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
             copy_details(root, &member, window, cx);
         };
         let copy = kit::RowCommand::menu("Copy sheet details", copy);
-        let Some(sheet) = root.app.party.sheet(id) else {
-            return Vec::new();
-        };
-        let pin = placement::pin_command(root, sheet.definition.splat_id);
-        return pin.into_iter().chain([copy]).collect();
+        let read = root.app.party.sheet(id).is_some();
+        let delete = kit::RowCommand::keyed(kit::RowAction::Delete, DELETE, |_, _, _| {});
+        let delete = delete.blocked(Some(LEAVES_THERE));
+        return read.then_some(copy).into_iter().chain([delete]).collect();
     };
     let by_hand = &root.app.party.by_hand;
     let unsaved = by_hand
@@ -224,11 +227,32 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
         root.app.party.by_hand.delete(id);
         cx.notify();
     };
-    let member = by_hand.member(id).map(|_| {
-        kit::RowCommand::keyed(kit::RowAction::Delete, "Delete character", delete).blocked(unsaved)
+    let Some(member) = by_hand.member(id) else {
+        return Vec::new();
+    };
+    let rename = kit::RowCommand::rename(move |root: &mut SplatRoot, _, cx| {
+        if root.app.party.by_hand.member(id).is_some()
+            && super::open_member(root, id.to_string(), cx)
+        {
+            root.pages.party.focus_name = true;
+        }
     });
-    let pin = placement::pin_command(root, id);
-    pin.into_iter().chain(member).collect()
+    let mut commands = vec![rename];
+    if let Some(campaign) = root.app.campaigns.active_campaign() {
+        let path = campaign.path.join(&member.path);
+        if let Some(index) = root.app.lookup.index()
+            && let Some(at) = index.campaign_file(campaign.id, &member.path)
+        {
+            commands.push(kit::RowCommand::copy(
+                id.to_string().into(),
+                index.link_to(at),
+                |root: &mut SplatRoot| &mut root.pages.party.members.keys,
+            ));
+        }
+        commands.extend(kit::OpenFile::commands(path));
+    }
+    commands.push(kit::RowCommand::keyed(kit::RowAction::Delete, DELETE, delete).blocked(unsaved));
+    commands
 }
 
 /// What the import made of a sheet, for a report. The DM can change none of it here.

@@ -25,7 +25,8 @@ Make each action available by mouse and keyboard.
   present. Change **Place** explicitly through the same checks and Undo as
   World. Moving a card or drawing an arrow leaves every field alone.
 - Insert a [checked link](../design-system.md#links-in-a-note) into the
-  visible draft in one action. Keep selected words as the link text where
+  visible draft in one action. Before the DM places the cursor, add a line
+  to tonight’s plan for each link. Keep selected words as the link text where
   the editor permits it. If the destination changes mid-action, stop.
   Preparing another session leaves the session being played alone.
 
@@ -50,8 +51,8 @@ belongs to that placement. Draw the sizes, colours and positions from the file.
 A text card stores its own words. Keep its JSON until the DM edits it.
 **Make a World note…** changes that node to a file card in the same write
 as the new note. Keep its ID, placement, size, colour and arrows. Undo both together.
-Show groups, links, pictures and other file references as read-only items.
-Keep their original JSON on save, including unfamiliar fields. Name a missing
+The menu changes the colour of one item, including a group, link, picture
+or other file reference. Keep the rest of its JSON, including unfamiliar fields. Name a missing
 path and let the DM choose a replacement without losing the connections.
 Apply the [campaign file guarantees](../../AGENTS.md#data-integrity) to both
 files. Recovery never submits an action.

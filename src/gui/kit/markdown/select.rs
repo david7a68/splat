@@ -4,7 +4,7 @@ use super::placed::Hidden;
 use super::words::Line as Drawn;
 use super::{Block, Row, draw, found, source};
 use crate::gui::kit::{self, find, layer};
-use crate::gui::theme::MIN_TARGET;
+use crate::gui::theme::{MIN_TARGET, RADIUS_CONTROL, XS};
 use crate::lookup::NoteFile;
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, ClipboardItem, Element, ElementId, EntityId,
@@ -424,8 +424,12 @@ pub(crate) struct Label {
     pub(super) links: Vec<(Range<usize>, PlaceLink)>,
     found: Option<find::InLine>,
     /// The words with their own ground, such as code in a line.
-    pub(super) fills: (Vec<(Range<usize>, gpui::Hsla)>, super::draw::Grounds),
+    pub(super) fills: Fills,
+    /// The words of links to notes that are not there.
+    pub(super) missing: Vec<Range<usize>>,
 }
+
+pub(super) type Fills = (Vec<(Range<usize>, gpui::Hsla)>, super::draw::Grounds);
 
 pub(super) type PlaceLink = Box<dyn Fn(Vec<Bounds<Pixels>>) -> Vec<AnyElement>>;
 
@@ -456,6 +460,7 @@ impl Label {
             links: Vec::new(),
             found: None,
             fills: Default::default(),
+            missing: Vec::new(),
         }
     }
 
@@ -609,7 +614,13 @@ impl Element for Label {
         let lines = Drawn::of(layout);
         for (range, color) in fills {
             for part in lines.iter().filter_map(|line| line.part(range)) {
-                grounds.add(part, *color, Pixels::ZERO, window);
+                let side = XS / 2.0;
+                let part = part.extend(gpui::Edges {
+                    left: side,
+                    right: side,
+                    ..Default::default()
+                });
+                grounds.add(part, *color, RADIUS_CONTROL, window);
             }
         }
         if self.links.is_empty() {
@@ -652,6 +663,7 @@ impl Element for Label {
         }
         self.text
             .paint(id, inspector, bounds, layout, &mut (), window, cx);
+        draw::missing_marks(self.text.layout(), &self.missing, window);
         if let Some(targets) = targets {
             targets.paint(window, cx);
         }
@@ -662,11 +674,20 @@ pub(crate) fn cancel(window: &Window, cx: &mut App) {
     state(window, cx).step(Event::Cancel);
 }
 
+/// The words that are selected in a reader, unless a field has the keyboard.
+pub(crate) fn words(window: &mut Window, cx: &mut App) -> Option<String> {
+    if kit::field::typing(window) {
+        return None;
+    }
+    match &state(window, cx).gesture {
+        Gesture::Selected(press, head) => press.copy(*head),
+        _ => None,
+    }
+}
+
 pub(crate) fn copy(_: &gpui_base::input::Copy, window: &mut Window, cx: &mut App) {
     if !layer::open(window, cx)
-        && !kit::field::typing(window)
-        && let Gesture::Selected(press, head) = &state(window, cx).gesture
-        && let Some(text) = press.copy(*head)
+        && let Some(text) = words(window, cx)
     {
         cx.write_to_clipboard(ClipboardItem::new_string(text));
     } else {
@@ -696,8 +717,6 @@ fn paint(state: &State, window: &mut Window) {
             let part = part.map(|part| part.intersect(&hit.seen));
             if let Some(part) = part.filter(|part| !part.is_empty()) {
                 window.paint_quad(gpui::fill(part, crate::gui::theme::colors().selection));
-                #[cfg(test)]
-                kit::probe::note_selected(part, window);
             }
         }
     }

@@ -19,9 +19,14 @@ macro_rules! no_matches {
 }
 pub use crate::no_matches;
 
-/// A search with no results, when the next step is to change the words.
+/// A picker with no results, when the next step is to change the words.
 pub fn no_matches(things: &str) -> String {
     format!(no_matches!("{}"), things)
+}
+
+/// A search on a page with no results. `kit::NoMatches` shows it with what the DM can do.
+pub fn none_match(things: &str, words: &str) -> String {
+    format!("No {things} match “{}”.", words.trim())
 }
 
 pub fn temp_hp_text(temp: impl std::fmt::Display) -> String {
@@ -119,6 +124,18 @@ pub fn chosen_count(chosen: usize, total: usize, unit: &str) -> String {
     let (chosen, total) = (grouped_number(chosen), grouped_number(total));
     let space = if unit.is_empty() { "" } else { " " };
     format!("{chosen} of {total}{space}{unit} chosen")
+}
+
+/// The first words of a text that has no name of its own, to name it in a list.
+pub fn short_name(words: &str, unnamed: &str) -> String {
+    const LONGEST: usize = 40;
+    let mut lines = words.lines().map(str::trim);
+    let line = lines.find(|line| !line.is_empty()).unwrap_or(unnamed);
+    let line = line.replace("[[", "").replace("]]", "");
+    match line.char_indices().nth(LONGEST) {
+        Some((end, _)) => format!("{}…", line[..end].trim_end()),
+        None => line,
+    }
 }
 
 /// `1 entry`, `2 entries`, and nothing for none.

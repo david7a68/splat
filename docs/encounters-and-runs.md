@@ -225,7 +225,7 @@ Dice rolls again, even when Amount still contains a number.
 | Shift+click | With an action armed, roll with advantage |
 | Escape | Leave the amount on its row, close Conditions, stop the armed action, or select the current turn |
 | C | Conditions, with the keyboard there. Type the first letters, such as `pr`. Enter changes one and closes, Space keeps them open |
-| Alt+C | Mark or clear concentration on the keyboard's row |
+| Alt+C | Mark or clear concentration on the keyboard's row. With several targets, choose one creature first |
 | Alt+S | Cast the next concentration spell of the keyboard's row that needs no roll |
 | Alt+A | Mark the keyboard's row absent or present. For a monster at 0 HP: skip or keep its turns |
 | Delete | Remove the keyboard's row from the fight, when the keyboard is in the list |

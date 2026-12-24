@@ -32,6 +32,7 @@ pub mod key {
         PACKAGE_CHOICES = "package-choices";
         PACKAGE_REVIEW = "package-review";
         PARTY_CHARACTER = "party/character";
+        PARTY_HELD = "party/held";
         PARTY_SHEET_EDITS = "party/sheet-edits";
         RECORDING = "recording";
         RUN_SETTINGS = "run-settings";

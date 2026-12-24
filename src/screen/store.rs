@@ -527,9 +527,16 @@ impl DmScreen {
             "change" => format!("Undo change to {object}"),
             verb => format!("Undo {verb} {object}"),
         };
+        let short = format!("{} {object}.", past(verb));
+        let words =
+            if verb == "remove tile" && !self.acts.newest_first().any(|act| act.words == short) {
+                short
+            } else {
+                format!("{} {object}{place}.", past(verb))
+            };
         Ok(Some(Made {
             object: format!("{grid}{parts}"),
-            words: format!("{} {object}{place}.", past(verb)),
+            words,
             next,
             grid,
             was,
@@ -672,10 +679,10 @@ impl DmScreen {
 
     pub fn remove_tile(&mut self, key: &TileKey) -> Result<(), String> {
         self.act(None, |screen| {
-            let object = format!("tile {}", quoted(screen.tile_mut(key)?.title()));
+            let object = quoted(screen.tile_mut(key)?.title());
             let grid = screen.grid_mut(&key.grid)?;
             grid.tiles.retain(|tile| tile.id != key.tile);
-            Ok(("remove", object))
+            Ok(("remove tile", object))
         })
     }
 
@@ -770,7 +777,7 @@ fn past(verb: &str) -> &'static str {
         "add" => "Added",
         "move" => "Moved",
         "pin" => "Pinned",
-        "remove" => "Removed",
+        "remove" | "remove tile" => "Removed",
         "rename" => "Renamed",
         "replace" => "Replaced",
         "resize" => "Resized",

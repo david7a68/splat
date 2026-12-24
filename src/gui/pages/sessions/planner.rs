@@ -337,7 +337,7 @@ fn change(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    let note = drawn_note(root, base).filter(|_| !root.app.sessions.gv_conflict());
+    let note = drawn_note(root, base);
     let Some(((_, headings), id)) = note.zip(root.app.sessions.gv_selected()) else {
         return;
     };
@@ -411,7 +411,7 @@ fn go(root: &mut SplatRoot, id: Uuid, show: bool, cx: &mut Context<SplatRoot>) {
         return;
     }
     let starts = show || sessions.gv_explicit_play().is_none();
-    if starts && !sessions.gv_start_play(id) {
+    if starts && !plays(root, id, cx) {
         return;
     }
     if show {
@@ -420,6 +420,23 @@ fn go(root: &mut SplatRoot, id: Uuid, show: bool, cx: &mut Context<SplatRoot>) {
         (state.live, state.preview) = (None, None);
     }
     enter_screen(root, id, cx);
+}
+
+/// Play of the open session starts, or the page says why not.
+fn plays(root: &mut SplatRoot, id: Uuid, cx: &mut Context<SplatRoot>) -> bool {
+    let played = root.app.sessions.play_shown(id);
+    let plays = played.is_ok();
+    if !plays {
+        started(root, id, played, cx);
+    }
+    plays
+}
+
+/// Play goes from another session to the open one.
+pub(super) fn switch_play(root: &mut SplatRoot, id: Uuid, cx: &mut Context<SplatRoot>) {
+    if plays(root, id, cx) {
+        enter_screen(root, id, cx);
+    }
 }
 
 /// Play started where the DM is. A refusal shows with the session that it names: on its page, or
@@ -481,22 +498,19 @@ pub(super) fn play_controls(
             resume.into(),
         ];
     }
-    let locked = sessions.gv_locked();
-    let locked = locked.then_some("Choose what to keep before playing.");
     let press = cx.listener(move |root, _: &gpui::ClickEvent, _, cx| go(root, id, false, cx));
     if playing.is_some() {
         let back = match words_only {
             true => main("Return").name("Return to play").hint("Return to play"),
             false => main("Return to play"),
         };
-        let back = back.blocked(locked).on_click(press).into();
+        let back = back.on_click(press).into();
         let end = playing == Some(id);
         let end = end.then(|| end_button("session-end-play", root, cx).into());
         return end.into_iter().chain([back]).collect();
     }
-    let blocked = locked.or_else(|| sessions.play_blocked(Some(id)));
     let play = main("Play session").hint("Start play on the DM screen");
-    let play = play.blocked(blocked);
+    let play = play.blocked(sessions.resume_blocked(id));
     let asks = root.app.sessions.play_question(id, &root.app.timeline);
     let Some(asks) = asks else {
         return vec![play.on_click(press).into()];
@@ -696,9 +710,6 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
             }
             match &acted.rows[row] {
                 Line::Heading(at) => {
-                    if !root.pages.lookup.keep_open {
-                        root.app.lookup.close();
-                    }
                     jump_to_heading(root, super::NoteView::Page, base, *at, window, cx);
                 }
                 Line::Link(name) => {
@@ -745,7 +756,7 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
             }
         };
         let selected = heading.is_some() && heading == at;
-        let color = [colors().text, colors().accent][usize::from(to.is_some())];
+        let color = [colors().text, colors().muted][usize::from(to.is_some())];
         let ty = if selected { Type::Strong } else { Type::Body };
         let is_live = heading.is_some() && heading == live;
         let words = kit::h_flex()
@@ -886,7 +897,15 @@ fn end_button(id: &'static str, root: &SplatRoot, cx: &Context<SplatRoot>) -> ki
 }
 
 fn end_play(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
-    if root.app.sessions.gv_end_play() {
+    let app = &mut root.app;
+    let place = app.sessions.live_place().or(app.sessions.resume_offer());
+    let ended = place.map(|place| place.session);
+    if app.sessions.gv_end_play() {
+        if let Some(ended) = ended {
+            let index = app.lookup.index();
+            app.sessions
+                .offer_evening(ended, &app.timeline, index.as_deref());
+        }
         root.show_page(crate::Page::Sessions, cx);
     }
 }
@@ -899,7 +918,7 @@ pub(super) fn resume_message(
     let offer = root.app.sessions.resume_offer()?.clone();
     let blocked = root.app.sessions.resume_blocked(offer.session);
     let (words, _) = last_played(root, &offer);
-    let words = [Some(&*words), blocked].into_iter().flatten();
+    let words = [Some(&*words), blocked.as_deref()].into_iter().flatten();
     let words = words.collect::<Vec<_>>().join(" ");
     let resume = kit::Button::secondary("resume-session", RESUME).blocked(blocked);
     let resume = resume_button(resume, offer, false, cx).density(Density::Read);
@@ -943,18 +962,16 @@ impl LiveIssue {
     }
 }
 
-/// The section on the DM screen. The tile, its name, the keys and each act read this one answer. A
-/// conflicted draft must never stand in for the session on the screen.
+/// The section on the DM screen. The tile, its name, the keys and each act read this one answer.
 fn live_at(root: &mut SplatRoot) -> Result<(Rc<Outline>, usize), LiveIssue> {
     let sessions = &mut root.app.sessions;
     let on = sessions.on_screen();
     let id = on.session().ok_or(LiveIssue::NoSession)?;
     let open = sessions.gv_selected() == Some(id);
     let Some(note) = sessions.gv_shown_snapshot(id) else {
-        return Err(LiveIssue::Note(match open && sessions.gv_conflict() {
-            _ if sessions.gv_note_of(id).is_none() => NO_NOTE,
-            true => "The session note changed on disk",
-            false => "The session note could not be opened",
+        return Err(LiveIssue::Note(match sessions.gv_note_of(id) {
+            None => NO_NOTE,
+            Some(_) => "The session note could not be opened",
         }));
     };
     let state = &mut root.pages.sessions.planner;
@@ -1155,7 +1172,7 @@ fn at_end(actions: Vec<Action>) -> gpui::Div {
 }
 
 /// Under the bar: why play cannot start, with the way to the page that repairs it.
-fn play_line(bar: gpui::Div, blocked: Option<&'static str>, cx: &Context<SplatRoot>) -> AnyElement {
+fn play_line(bar: gpui::Div, blocked: Option<String>, cx: &Context<SplatRoot>) -> AnyElement {
     let blocked = blocked.map(|why| {
         let open = kit::Link::new("play-repair", "Open Session")
             .on_click(cx.listener(|root, _, _, cx| show_session(root, cx)));
