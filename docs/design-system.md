@@ -1585,10 +1585,14 @@ draft that was open opens again, and the others wait.
 
 **An entry that Splat cannot read.** Say one cause and what to type, and give the file line: `splat_name is
 empty. Type the name after it.` The lines between `---` at the top of a file are its properties. `Fix in
-editor` opens the editor at the line of the error. A flagged value and a broken link have the same way to
-their line. A file that is not text, or that the system refuses, has no text to repair: the message names the
-cause and offers `Try again`, and there is no Source and no `Edit in Obsidian`. Splat never changes that file.
-When it stops reading under a draft, the draft stays, and no choice writes over the file.
+editor` opens the editor at the line of the error. When only property lines are missing, `Add the missing
+lines` writes them. It keeps each line that is there and has an Undo. The kind can come from the folder, and
+the name from the first heading. A lost id becomes a new one, and the result says so. When another file has
+the same id, Splat writes nothing and names that file. A wrong line stays for the DM. A flagged value and a
+broken link have the same way to their line. A file that is not text, or that the system refuses, has no text
+to repair: the message names the cause and offers `Try again`, and there is no Source and no `Edit in
+Obsidian`. Splat never changes such a file. When it stops reading under a draft, the draft stays, and no
+choice writes over the file.
 
 **The body.**
 
@@ -1843,8 +1847,8 @@ adds no line to the page. When a changed file blocks the form, give that reason 
 Discard names the new entry and leaves an Undo. Show `Created “<name>”.` with `Undo create <name>` in the
 entry's reader. A new creature starts in its empty Armor Class. While a creature of the DM lacks its Armor
 Class, its Hit Points or its actions, its reader says so (`Not set yet: Armor Class, Hit Points, actions.`),
-and `Add` opens the form at the first of them (`Add in Markdown` for a DM who chose the Markdown). Every
-reader shows `—` for an Armor Class or Hit Points that are not set.
+and `Add Armor Class` opens the form at the first of them (`Add in Markdown` for a DM who chose the Markdown).
+Every reader shows `—` for an Armor Class or Hit Points that are not set.
 
 **Manage packages.** `Add folder` adds a package folder to Splat. A folder with the id of a package that Splat
 has is a copy: say so, ask for a new name, and offer `Add as a new package`. Its result offers `Use the copy
@@ -3352,6 +3356,8 @@ and an open spell keep these links. The dice of the spell are the buttons above 
 parentheses is a section of the chapter before it. When two rules stay possible, the name is plain text. Dice
 that no roll can have whole (`6d6 × 10`) are plain text too.
 
+- An action is a paragraph or an item of a list. The items of a list are actions when each starts with a bold
+  name and a full stop and one of them rolls: `- **Toll.** …`. Each then has its own roll and counter.
 - A spell list shows one tile for each spell under its label. The name opens the spell. `Roll` stands
   below it for each effect.
 - Resolve a spell from the creature's own references before its name. Two sources can hold spells of one name.
