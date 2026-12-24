@@ -58,7 +58,8 @@ fn item(words: &'static str, action: ListAction, blocked: Option<&str>) -> RowIt
     let key = match words {
         _ if matches!(action, ListAction::StartDraft(_)) => Some(ItemKey::Start),
         START_FIGHT => Some(ItemKey::Start),
-        "Resume" | "Edit group" | "Edit encounter" => Some(ItemKey::Enter),
+        _ if matches!(action, ListAction::Draft(_)) => Some(ItemKey::Enter),
+        "Edit group" | "Edit encounter" => Some(ItemKey::Enter),
         _ => None,
     };
     RowItem {
