@@ -79,7 +79,7 @@ pub(crate) fn render(
         instructions.into_any_element(),
     );
     let form = layout.with_instructions(services, instructions);
-    let keys = saved_services(root, cx);
+    let keys = saved_services(root, window, cx);
     let keys = super::revealed(root, super::Reveal::SavedKeys, keys.into_any_element());
     let pane = Pane::form("recording-settings")
         .header(header)
@@ -224,7 +224,11 @@ pub(super) fn save(root: &mut SplatRoot) {
     }
 }
 
-fn saved_services(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> kit::Section {
+fn saved_services(
+    root: &mut SplatRoot,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> kit::Section {
     let open = root.pages.settings.recording.services_open;
     let mut section = kit::QuietSection::new("saved-services", "Saved keys")
         .open(open)
@@ -289,6 +293,10 @@ fn saved_services(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> kit::Sec
             );
         }
         let reveal = row.temporary && std::mem::take(&mut root.pages.settings.recording.reveal_key);
+        if reveal {
+            let retry = format!("saved-service-retry-{at}");
+            kit::pane_step::request(SharedString::from(retry).into(), window, cx);
+        }
         actions.push(remove_button(
             format!("saved-service-remove-{at}"),
             "Saved keys",
@@ -529,10 +537,11 @@ fn key_row(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let focus = root.app.processing.take_focus_key(slot);
     let key = root.app.processing.key_view(slot);
     let empty = key.typing.trim().is_empty();
     let held = key.remove.as_ref().is_some_and(|row| row.temporary);
+    let resumed = (held || !empty) && std::mem::take(&mut root.pages.settings.recording.reveal_key);
+    let focus = root.app.processing.take_focus_key(slot) || resumed;
     let id = match slot {
         KeySlot::Speech => "speech_api_key",
         KeySlot::Llm => "llm_api_key",
@@ -596,8 +605,6 @@ fn key_row(
         }
         column = column.child(message);
     }
-    let reveal = focus
-        || root.pages.settings.recording.edited_key == Some(slot)
-        || (held || !empty) && std::mem::take(&mut root.pages.settings.recording.reveal_key);
+    let reveal = focus || root.pages.settings.recording.edited_key == Some(slot);
     kit::reveal::revealed(column, reveal.then_some(kit::reveal::Align::Least))
 }

@@ -696,6 +696,7 @@ impl States {
         let held = held.filter(|(at, group)| waits(*at, group));
         let mut held = held.fold(px(0.0), |held, (_, group)| held + sum(group));
         let (mut parts, mut free, mut hidden, mut waiting) = (Vec::new(), end, 0, false);
+        let mut cut_one = false;
         for (at, group) in groups.into_iter().enumerate() {
             let need = sum(&group);
             let waits = waits(at, &group);
@@ -711,10 +712,11 @@ impl States {
             // The name of the first condition can be cut, down to a few letters.
             let over = (group[0].width(scale, window) - px(64.0)).max(px(0.0));
             let cut = at == cuts && need - over + after <= free;
-            if (waits || hidden == 0) && (fits || cut) {
+            if (waits || (hidden == 0 && !cut_one)) && (fits || cut) {
                 whole &= fits;
-                // A cut name takes the room that the count leaves.
+                // A cut name takes the room that the count leaves, so no other name stands with it.
                 free = if fits { free - need } else { after };
+                cut_one |= !fits;
                 parts.extend(group);
             } else {
                 hidden += 1;

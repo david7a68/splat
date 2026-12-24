@@ -3,6 +3,7 @@
 use crate::{
     design::{self, Acts, icons},
     lookup::{Changed, ContentIndex, GeneratedCard, Lookup, WorldGroups},
+    matching::shelf::Answer,
     npc_generator::{OpenCard, Reroll},
     persistence::Campaign,
     world::{
@@ -18,8 +19,10 @@ use crate::{
 use splat::content::creature_filter::{Facet, Filter};
 use splat_content::recovery::{Drafts, Editor, Kind};
 use splat_content_ui::requests::Ask;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 pub use crate::world::UNSAVED_NPC;
@@ -51,7 +54,9 @@ pub enum View {
     Problems,
 }
 
-#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Hash)]
+#[derive(
+    Clone, Copy, Default, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum Layout {
     #[default]
     Places,
@@ -61,7 +66,7 @@ pub enum Layout {
     Reminders,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Scope {
     pub place: Uuid,
     pub nested: bool,
@@ -72,7 +77,8 @@ type PassageVisit = Option<Arc<Jump>>;
 #[derive(Debug, PartialEq)]
 struct Jump {
     id: u64,
-    target: Passage,
+    /// `None`: the note starts at its title.
+    target: Option<Passage>,
 }
 
 /// What the page shows. The history keeps copies of it.
@@ -90,12 +96,22 @@ pub struct Place {
 }
 
 impl Place {
+    /// The tab of the page, or the view that covers it.
+    pub fn tab(&self) -> &'static str {
+        match (self.view, self.layout) {
+            (View::Canvases, _) => "Canvases",
+            (View::Questions, _) => "Questions",
+            (View::Problems, _) => PROBLEMS_TITLE,
+            (View::Reader, Layout::Places | Layout::Types) => "Outline",
+            (View::Reader, Layout::Directory(_)) => "Directory",
+            (View::Reader, Layout::Storylines | Layout::Reminders) => "Storylines",
+        }
+    }
+
     pub fn title(&self, index: &ContentIndex) -> Option<String> {
-        match self.view {
-            View::Canvases => Some("Canvases".into()),
-            View::Questions => Some("Questions".into()),
-            View::Problems => Some(PROBLEMS_TITLE.into()),
-            View::Reader => Some(index.shown_name(index.position(self.note?)?)),
+        match self.note.filter(|_| self.view == View::Reader) {
+            Some(note) => Some(index.shown_name(index.position(note)?)),
+            None => Some(self.tab().to_owned()),
         }
     }
 
@@ -103,7 +119,7 @@ impl Place {
         if self.view != View::Reader {
             return None;
         }
-        Some(match &self.passage.as_ref()?.target {
+        Some(match self.passage.as_ref()?.target.as_ref()? {
             Passage::Heading(words) => words.clone(),
             Passage::Match { line, column, .. } => format!("Line {line} · character {column}"),
             Passage::Section { index, words } => format!("Section {} · {words}", index + 1),
@@ -120,24 +136,38 @@ impl Place {
         })
     }
 
+    /// One visit. The first note that opens in a tab replaces the visit of the empty tab.
     pub fn is(&self, other: &Self) -> bool {
-        self.note == other.note
-            && self.view == other.view
+        let empty = |place: &Self| place.view == View::Reader && place.note.is_none();
+        self.tab() == other.tab()
             && self.list_visit == other.list_visit
-            && self.passage == other.passage
+            && (empty(self)
+                || empty(other)
+                || self.note == other.note && self.passage == other.passage)
     }
+}
+
+/// Where the DM left one campaign: the open note, and the list around it. The UI state keeps it
+/// for the next start, and reads it each frame, so the sets are shared.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Left {
+    note: Option<Uuid>,
+    /// How far the note is scrolled, as its pane counts it.
+    scroll: f32,
+    layout: Layout,
+    folded: Arc<BTreeSet<GroupKey>>,
+    closed_places: Arc<BTreeSet<Uuid>>,
 }
 
 /// How the DM left the list of one campaign.
 #[derive(Default)]
 struct ListView {
-    layout: Layout,
+    left: Left,
     filter: Filter,
     searches: HashMap<Layout, (String, Filter)>,
     outline: Layout,
     stories: Option<Layout>,
-    folded: BTreeSet<GroupKey>,
-    closed_places: HashSet<Uuid>,
 }
 
 struct GroupsKept {
@@ -147,6 +177,7 @@ struct GroupsKept {
     generation: u64,
     can_name_note: bool,
     groups: Arc<WorldGroups>,
+    answer: Option<Rc<Answer>>,
 }
 
 /// A note that the DM starts: a type from the New menu, or `note` with a type to choose.
@@ -297,6 +328,12 @@ pub struct WorldPage {
     groups: Option<GroupsKept>,
     lists: HashMap<Uuid, ListView>,
     reveal: Option<Uuid>,
+    /// The place in the open note that the next start opens.
+    scroll: Option<(Uuid, f32)>,
+    /// A place that still moves, and since when it is there.
+    scrolling: Option<((Uuid, f32), Instant)>,
+    /// The place of an earlier start, until the reader goes there.
+    resume_scroll: Option<(Uuid, f32)>,
     visits: world::passage::Visits<PassageVisit>,
 }
 
@@ -365,16 +402,23 @@ impl WorldPage {
         if self.campaign == Some(id) {
             return;
         }
+        self.rest_scroll();
+        let scroll = self.scroll_of_note();
         if let Some(old) = self.campaign.replace(id) {
             let view = self.lists.entry(old).or_default();
-            (view.layout, view.filter) = (self.at.layout, std::mem::take(&mut self.at.filter));
+            (view.left.note, view.left.layout) = (self.at.note, self.at.layout);
+            view.left.scroll = scroll;
+            view.filter = std::mem::take(&mut self.at.filter);
         }
         let view = self.lists.entry(id).or_default();
         self.at = Place {
-            layout: view.layout,
+            note: view.left.note,
+            layout: view.left.layout,
             filter: view.filter.clone(),
             ..Place::default()
         };
+        self.scroll = view.left.note.map(|note| (note, view.left.scroll));
+        self.resume_scroll = self.scroll;
         self.acts.campaign(Some(id));
         self.widened = None;
         self.form = None;
@@ -382,8 +426,63 @@ impl WorldPage {
         self.card = None;
         self.open = Open::Note;
         self.answers.clear();
-        self.reveal = None;
+        self.reveal = self.at.note;
         self.reader.clear();
+    }
+
+    pub fn restore(&mut self, left: BTreeMap<Uuid, Left>) {
+        for (campaign, left) in left {
+            self.lists.entry(campaign).or_default().left = left;
+        }
+    }
+
+    pub fn left(&self) -> BTreeMap<Uuid, Left> {
+        let lists = self.lists.iter();
+        let mut left: BTreeMap<_, _> = lists.map(|(id, view)| (*id, view.left.clone())).collect();
+        if let Some(campaign) = self.campaign {
+            let now = left.entry(campaign).or_default();
+            (now.note, now.layout) = (self.at.note, self.at.layout);
+            now.scroll = self.scroll_of_note();
+        }
+        left.retain(|_, left| *left != Left::default());
+        left
+    }
+
+    fn scroll_of_note(&self) -> f32 {
+        let own = self.scroll.filter(|(note, _)| self.at.note == Some(*note));
+        own.map_or(0., |(_, scroll)| scroll)
+    }
+
+    /// Where an earlier start left the note, one time.
+    pub fn resume_scroll(&mut self, id: Uuid) -> Option<f32> {
+        let (note, scroll) = self.resume_scroll.take()?;
+        (note == id).then_some(scroll)
+    }
+
+    /// The reader says its place on each frame. The place is kept when it rests, so a scroll
+    /// writes one file. Returns the time until then.
+    pub fn follow_scroll(&mut self, id: Uuid, scroll: f32) -> Option<Duration> {
+        const REST: Duration = Duration::from_millis(500);
+        let place = (id, scroll);
+        if self.scroll == Some(place) {
+            self.scrolling = None;
+            return None;
+        }
+        let since = self.scrolling.filter(|(at, _)| *at == place);
+        let (_, since) = *self
+            .scrolling
+            .insert(since.unwrap_or((place, Instant::now())));
+        let left = REST.checked_sub(since.elapsed());
+        if left.is_none() {
+            self.rest_scroll();
+        }
+        left
+    }
+
+    pub fn rest_scroll(&mut self) {
+        if let Some((place, _)) = self.scrolling.take() {
+            self.scroll = Some(place);
+        }
     }
 
     /// Follows the index of this frame.
@@ -550,12 +649,23 @@ impl WorldPage {
     /// Pressing the result that a pause just showed keeps its place in Back.
     pub fn open_result(&mut self, id: Uuid, target: Option<Passage>) {
         if self.row_selected(id)
-            && self.at.passage.as_ref().map(|jump| &jump.target) == target.as_ref()
+            && self
+                .at
+                .passage
+                .as_ref()
+                .and_then(|jump| jump.target.as_ref())
+                == target.as_ref()
         {
             self.reader.show_passage(Some(id), target);
             self.press_note(id);
         } else {
+            let named = target.is_none() && !self.at.search.trim().is_empty();
             self.open_passage(id, target);
+            if named {
+                // The name matches, so the note opens without the mark of an earlier search.
+                self.visits.restore(self.campaign, id, None);
+                self.at.passage = None;
+            }
         }
     }
 
@@ -568,11 +678,18 @@ impl WorldPage {
         self.press_note(id);
         if let Some((_, target)) = &self.reader.passage {
             let jump = |id| {
-                let target = target.clone();
+                let target = Some(target.clone());
                 Some(Arc::new(Jump { id, target }))
             };
             self.at.passage = self.visits.jump(self.campaign, id, jump);
         }
+    }
+
+    /// Opens the note at its title. Back still finds the places of its earlier visits.
+    pub fn start_note(&mut self, id: Uuid) {
+        self.press_note(id);
+        let jump = |id| Some(Arc::new(Jump { id, target: None }));
+        self.at.passage = self.visits.jump(self.campaign, id, jump);
     }
 
     pub fn passage(&self) -> u64 {
@@ -587,8 +704,8 @@ impl WorldPage {
         }
     }
 
-    pub fn place(&self) -> Option<Place> {
-        (self.at.note.is_some() || self.at.view != View::Reader).then(|| self.at.clone())
+    pub fn place(&self) -> Place {
+        self.at.clone()
     }
 
     pub fn shows(&self, place: &Place) -> bool {
@@ -1004,7 +1121,10 @@ impl WorldPage {
     /// The unreadable notes that match the search: path, cause and the whole words.
     pub fn broken_rows(&self) -> impl Iterator<Item = &(String, String, String)> {
         let search = self.at.search.to_lowercase();
-        let found = move |path: &str| path.to_lowercase().contains(&search);
+        let found = move |path: &str| {
+            let path = path.to_lowercase();
+            search.split_whitespace().all(|word| path.contains(word))
+        };
         self.broken.iter().filter(move |(path, ..)| found(path))
     }
 
@@ -1300,11 +1420,16 @@ impl WorldPage {
                 return kept.groups.clone();
             }
         }
-        let groups = Arc::new(groups_of(layout, index, &search, filter));
+        let (groups, answer) = groups_of(layout, index, &search, filter);
+        let groups = Arc::new(groups);
         let named = |&(at, _): &(usize, usize)| index.items[at].name_match(&search).is_some();
         let can_name_note = world::files::valid_note_name(&search)
             && filter.is_empty()
             && !index.has_file_named(&search)
+            && !self
+                .broken
+                .iter()
+                .any(|(path, ..)| crate::lookup::file_keys(path)[0] == search)
             && !crate::lookup::filters::Query::parse(&search).filtered()
             && !groups.values().flatten().any(named);
         self.groups = Some(GroupsKept {
@@ -1313,9 +1438,15 @@ impl WorldPage {
             generation,
             can_name_note,
             groups: groups.clone(),
+            answer: answer.map(Rc::new),
             search,
         });
         groups
+    }
+
+    /// What the search of these groups found. None without words.
+    pub fn answer(&self) -> Option<Rc<Answer>> {
+        self.groups.as_ref()?.answer.clone()
     }
 
     /// The search words, when they can name a new note.
@@ -1414,7 +1545,7 @@ impl WorldPage {
             _ => index.world_group_key(position),
         };
         self.set_folded(&key, true);
-        if tree && !self.list_view().closed_places.is_empty() {
+        if tree && !self.list_view().left.closed_places.is_empty() {
             let mut child = id;
             while !index.in_place_loop(child)
                 && let Some(parent) = index.place_of(child)
@@ -1428,34 +1559,40 @@ impl WorldPage {
 
     pub fn folded(&self, key: &GroupKey) -> bool {
         let view = self.campaign.and_then(|id| self.lists.get(&id));
-        self.at.search.trim().is_empty() && view.is_some_and(|view| view.folded.contains(key))
+        self.at.search.trim().is_empty() && view.is_some_and(|view| view.left.folded.contains(key))
     }
 
     pub fn set_folded(&mut self, key: &GroupKey, open: bool) {
         if self.at.search.trim().is_empty() {
-            let folded = &mut self.list_view().folded;
-            let changed = if open {
-                folded.remove(key)
-            } else {
-                folded.insert(key.clone())
+            let folded = &mut self.list_view().left.folded;
+            if folded.contains(key) != open {
+                return;
+            }
+            let folded = Arc::make_mut(folded);
+            match open {
+                true => folded.remove(key),
+                false => folded.insert(key.clone()),
             };
-            self.folds += u64::from(changed);
+            self.folds += 1;
         }
     }
 
     pub fn place_open(&self, id: Uuid) -> bool {
         let view = self.campaign.and_then(|id| self.lists.get(&id));
-        view.is_none_or(|view| !view.closed_places.contains(&id))
+        view.is_none_or(|view| !view.left.closed_places.contains(&id))
     }
 
     pub fn set_place_open(&mut self, id: Uuid, open: bool) {
-        let closed = &mut self.list_view().closed_places;
-        let changed = if open {
-            closed.remove(&id)
-        } else {
-            closed.insert(id)
+        let closed = &mut self.list_view().left.closed_places;
+        if closed.contains(&id) != open {
+            return;
+        }
+        let closed = Arc::make_mut(closed);
+        match open {
+            true => closed.remove(&id),
+            false => closed.insert(id),
         };
-        self.folds += u64::from(changed);
+        self.folds += 1;
     }
 
     /// Whether the list shows the places as a tree.
@@ -1504,7 +1641,7 @@ fn list_row(index: &ContentIndex, position: usize) -> ListRow {
     let file = entry.path.rsplit('/').next().unwrap_or(&entry.path);
     let duplicate = index.duplicate_world.contains_key(&entry.path);
     let name = if duplicate { file } else { &entry.name }.to_owned();
-    let status = world::status(entry);
+    let status = &*world::status_words(entry);
     if let Some(fault) = index.note_faults().of_note(position) {
         let words = format!("{} {fault}", icons::WARN);
         return ListRow {
@@ -1552,18 +1689,28 @@ fn stable_groups(layout: Layout, index: &ContentIndex, generation: u64) -> bool 
         .is_some_and(|changed| !stories || !changed.iter().any(story))
 }
 
-fn groups_of(layout: Layout, index: &ContentIndex, search: &str, filter: &Filter) -> WorldGroups {
+fn groups_of(
+    layout: Layout,
+    index: &ContentIndex,
+    search: &str,
+    filter: &Filter,
+) -> (WorldGroups, Option<Answer>) {
     let plain = search.is_empty() && filter.is_empty();
-    let found = |filter: &Filter| {
-        let groups = index.world_groups_filtered(search, filter);
+    let mut stories = Filter::default();
+    stories.toggle(Facet::WorldType, "Storyline");
+    let own = match layout {
+        Layout::Storylines => &stories,
+        _ => filter,
+    };
+    let (notes, answer) = index.world_found(search, own);
+    let found = || {
+        let groups = index.world_groups(notes.iter().copied());
         groups.into_values().flatten().map(|(at, _)| at)
     };
     let mut groups = WorldGroups::new();
     match layout {
         Layout::Storylines => {
-            let mut stories = Filter::default();
-            stories.toggle(Facet::WorldType, "Storyline");
-            for at in found(&stories) {
+            for at in found() {
                 let item = &index.items[at];
                 let kept = |facets| filter.matches(facets);
                 if world::stories::is_story(item) && index.world_facets_of(at).is_some_and(kept) {
@@ -1583,7 +1730,7 @@ fn groups_of(layout: Layout, index: &ContentIndex, search: &str, filter: &Filter
             if plain {
                 index.stories.places().for_each(add);
             } else {
-                found(filter)
+                found()
                     .filter(|&at| index.stories.at(at).next().is_some())
                     .for_each(&mut add);
             }
@@ -1592,7 +1739,7 @@ fn groups_of(layout: Layout, index: &ContentIndex, search: &str, filter: &Filter
             let contents = scope.map(|scope| index.contents(scope.place, scope.nested));
             let mut rows: Vec<_> = match &contents {
                 Some(set) if plain => set.iter().map(|&at| (at, 0)).collect(),
-                _ => found(filter)
+                _ => found()
                     .filter(|at| contents.as_ref().is_none_or(|set| set.contains(at)))
                     .map(|at| (at, 0))
                     .collect(),
@@ -1604,7 +1751,7 @@ fn groups_of(layout: Layout, index: &ContentIndex, search: &str, filter: &Filter
         }
         Layout::Places if plain => {
             let (mut tree, mut unplaced): (Vec<_>, Vec<_>) =
-                found(filter).partition(|&at| on_tree(index, at));
+                found().partition(|&at| on_tree(index, at));
             if !unplaced.is_empty() {
                 index.sort_positions(&mut unplaced);
                 let rows = unplaced.into_iter().map(|at| (at, 0)).collect();
@@ -1615,9 +1762,9 @@ fn groups_of(layout: Layout, index: &ContentIndex, search: &str, filter: &Filter
                 groups.insert(heading(PLACES), index.location_tree(&tree));
             }
         }
-        Layout::Places | Layout::Types => return index.world_groups_filtered(search, filter),
+        Layout::Places | Layout::Types => groups = index.world_groups(notes.iter().copied()),
     }
-    groups
+    (groups, answer)
 }
 
 #[cfg(test)]

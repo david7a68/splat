@@ -1,6 +1,6 @@
 //! The app's keys and the Keys panel. GPUI binds each row's keys to its action, so a key without a
 //! row cannot exist.
-use super::{Dismiss, Save, ToggleLookup, live_rolls};
+use super::{Dismiss, LookUpSelection, Save, ToggleLookup, live_rolls};
 use crate::gui::kit::key_table::{self, Bound, Section, bindings};
 use crate::gui::kit::{self, Chord, KeyRow, RowAction};
 use crate::gui::theme::{Density, L, S, Type, XS, colors};
@@ -20,12 +20,14 @@ pub(super) struct Press(pub AppKey);
 
 kit::key_table::actions! {
     pub(crate) AppKey, APP_KEYS {
-        Keys [Chord::Plain("f1")] => "Show or hide these keys",
+        Keys [Chord::Plain("f1"), Chord::Ctrl("/")] => "Show or hide these keys",
         Lookup [Chord::Ctrl("k")] =>
             "Search in Lookup, from every place. Escape closes the panel. \
              In a note, link selected words or change a link",
+        QuickOpen [Chord::Ctrl("p"), Chord::Ctrl("o")] => "Search in Lookup, also from a note",
+        LookUpSelection [Chord::CtrlShift("k")] => "Look up the selected words",
         Notes [Chord::Ctrl("j")] =>
-            "Open or close Notes. On Session, go to What happened in the current session. Alt+Left goes back",
+            "Open or close Notes. On the DM screen, write in the What happened tile, and press again to go back. On Session, go to What happened. Alt+Left goes back",
         StopRecording [Chord::CtrlShift("r")] => "Stop recording without leaving this page",
         Rolls [Chord::Alt("r")] => "Show or hide recent D&D Beyond rolls",
         Trackers [Chord::Ctrl("t")] => "Open or close Trackers",
@@ -39,10 +41,12 @@ kit::key_table::actions! {
             "Move to the next pane and restore focus",
         PreviousPane [Chord::Shift("f6")] => "Move to the previous pane and restore focus",
         NextTab [Chord::Ctrl("tab")] =>
-            "Go to the next tab in this pane",
+            "Go to the next tab in this pane, or on the page",
         PreviousTab [Chord::CtrlShift("tab")] => "Go to the previous tab",
         Escape [Chord::Plain("escape")] =>
             "Close the menu or dialog. Leave the active edit before closing a side panel",
+        ClosePanel [Chord::Ctrl("w")] => "Close the open side panel",
+        Reload [Chord::Plain("f5")] => "Read the files from disk again",
         Undo [Chord::Ctrl("z")] => "Undo typing, a fight step or the last action",
         Redo [Chord::CtrlShift("z")] => "Redo the last step taken back",
         Settings [Chord::Ctrl(",")] => "Open Settings",
@@ -53,7 +57,8 @@ kit::key_table::actions! {
 }
 
 const NEW: KeyRow<()> = KeyRow::new((), &[kit::new_key::CHORD], "Press New");
-const SOURCE: KeyRow<()> = KeyRow::new((), &[Chord::Ctrl("e")], "Switch between Read and Source");
+const RENAME: KeyRow<()> = KeyRow::new((), &[Chord::Plain("f2")], "Rename the open item");
+const SOURCE: KeyRow<()> = KeyRow::new((), &[Chord::Ctrl("e")], "Switch between Read and Markdown");
 
 /// The pages in the rail's order. Ctrl+digit and Alt+digit are the DM screen's and the run's.
 pub(crate) const PAGE_KEYS: &[KeyRow<Page>] = &[
@@ -91,6 +96,13 @@ pub(crate) fn is(key: AppKey, event: &gpui::KeyDownEvent, cx: &App) -> bool {
     key_table::find(APP_KEYS, &keys.key, keys.modifiers, ctrl) == Some(key)
 }
 
+/// F2. A list takes it first, for the row with its ring.
+pub(super) fn renames(event: &gpui::KeyDownEvent, cx: &App) -> bool {
+    let keys = &event.keystroke;
+    let ctrl = keys.modifiers.secondary(cx);
+    key_table::find(&[RENAME], &keys.key, keys.modifiers, ctrl).is_some()
+}
+
 /// Lookup's deeper context wins for Back and Forward while the keyboard is inside it. A key
 /// listener (`SplatRoot::undo_key`) takes Undo, because a field's own Ctrl+Z comes first.
 fn bound(key: AppKey) -> Vec<Bound> {
@@ -108,6 +120,7 @@ fn bound(key: AppKey) -> Vec<Bound> {
         AppKey::Save => vec![(Box::new(Save), root)],
         AppKey::Escape => vec![(Box::new(Dismiss), root)],
         AppKey::Lookup => vec![(Box::new(ToggleLookup), None)],
+        AppKey::LookUpSelection => vec![(Box::new(LookUpSelection), None)],
         AppKey::Find => vec![(Box::new(kit::find::Find), None)],
         AppKey::Replace => vec![(Box::new(kit::find::FindReplace), None)],
         AppKey::Settings => vec![(Box::new(OpenPage(Page::Settings)), None)],
@@ -164,6 +177,11 @@ fn page_sections(page: Page, new: Option<SharedString>) -> Vec<Section> {
     };
     if let Some(words) = new {
         own.push_words(&NEW, words);
+    }
+    match page {
+        Page::World => own.push_words(&RENAME, "Rename the open note or the row"),
+        Page::Sessions => own.push_words(&RENAME, "Rename the open session or the row"),
+        _ => {}
     }
     if own.lines().next().is_some() {
         sections.insert(0, own);
@@ -257,6 +275,19 @@ pub(super) fn step_tab(forward: bool, window: &mut Window, cx: &mut App) {
     }
 }
 
+/// With the keyboard on the page and off its tabs, the key steps the first row of tabs of the page.
+fn step_page_tab(root: &SplatRoot, forward: bool, window: &mut Window, cx: &mut App) {
+    let on_page = root.app.page != Page::Screen && root.focus.contains_focused(window, cx);
+    if !on_page || kit::layer::raised_drawn(window, cx) {
+        return step_tab(forward, window, cx);
+    }
+    if !kit::tabs::step(forward, window, cx)
+        && !kit::tabs::step_first(&root.focus, forward, window, cx)
+    {
+        cx.propagate();
+    }
+}
+
 pub(super) fn step_pane(forward: bool, home: &FocusHandle, window: &mut Window, cx: &mut App) {
     kit::pane_step::step(forward, home, window, cx);
     window.refresh();
@@ -266,16 +297,36 @@ fn press(root: &mut SplatRoot, key: AppKey, window: &mut Window, cx: &mut Contex
     match key {
         AppKey::Keys => toggle(root, window, cx),
         AppKey::Notes => root.notes_key(window, cx),
+        AppKey::QuickOpen => root.lookup_key(window, cx),
+        AppKey::ClosePanel => root.close_panel_key(window, cx),
+        AppKey::Reload if !root.modal_open(window, cx) => {
+            pages::settings::reload(root);
+            root.undo.notice = pages::settings::reload_notice(root);
+            cx.notify();
+        }
         AppKey::Rolls => live_rolls::toggle(root, false, window, cx),
         AppKey::Trackers => root.trackers_key(window, cx),
         AppKey::StopRecording if root.app.sessions.recording() => {
             root.app.sessions.stop_recording(&root.ctx);
             cx.notify();
         }
+        AppKey::StopRecording => {
+            let app = &root.app;
+            let needs = match app.campaigns.active_campaign() {
+                None => Some("Open a campaign first.".into()),
+                Some(_) if app.sessions.gv_none_yet() && !app.sessions.folder_missing() => {
+                    Some("Make a session first. Then choose Record on the Session page.".into())
+                }
+                Some(_) => app.sessions.record_blocked(&app.processing),
+            };
+            let needs = needs.unwrap_or("To start, choose Record on the Session page.".into());
+            root.undo.notice = Some(format!("Nothing is recording. {needs}"));
+            cx.notify();
+        }
         AppKey::NextPane => step_pane(true, &root.focus, window, cx),
         AppKey::PreviousPane => step_pane(false, &root.focus, window, cx),
-        AppKey::NextTab => step_tab(true, window, cx),
-        AppKey::PreviousTab => step_tab(false, window, cx),
+        AppKey::NextTab => step_page_tab(root, true, window, cx),
+        AppKey::PreviousTab => step_page_tab(root, false, window, cx),
         AppKey::FullScreen => window.toggle_fullscreen(),
         AppKey::Quit
             if root.app.close_state == CloseState::Open && root.should_close(window, cx) =>

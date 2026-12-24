@@ -54,9 +54,17 @@ no editor claims waits for its owner, and no other save touches it. An entry tha
 gives a claim that writes nothing.
 
 `editors` gives one `Work` row for each piece of unsaved work: its name in the drafts menu, the line in the
-close dialog, the place it leads to, the key of its local draft, whether Save can run, and when it locks the
-campaign. The rail, the switcher and `Keep editing` read these rows. Work with no line closes without a
-question while its local copy is safe.
+close dialog, the place it leads to, the key of its local draft, whether Save can run, and what it does to a
+change of the campaign (`Lock`). `Writes` is text that Splat saves by itself: it has no row in the rail or the
+switcher. `Copy` waits in the local draft. The rail, the switcher and `Go back` in the close dialog read these rows. Work with
+no line closes without a question while its local copy is safe.
+
+`Work::new` takes the act that puts this one object on screen, with its key in the act: a run path, a session, a
+source. A page alone is not enough, because the page can show other work. `Recovery::file_of` gives the draft
+file that owns a kind of work. With no campaign open, that is the global file for the Library.
+
+Each act that can change the open campaign calls `leave_campaign` in [the window](../src/gui/recovery.rs)
+first. It writes the text, copies the forms, and says why the campaign must stay when one of them is not safe.
 
 ## How to check recovery
 

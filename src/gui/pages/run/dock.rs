@@ -2,7 +2,7 @@
 use super::{named, on_run, on_run_plain, on_value, run_field};
 use crate::encounter_run::attack::Enter;
 use crate::encounter_run::dock::{Act, Amount};
-use crate::encounter_run::{Field, FocusTarget, Panel, RowFocus, Run};
+use crate::encounter_run::{Field, FocusTarget, Panel, RowFocus, Run, view};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Pixels,
@@ -20,7 +20,16 @@ pub(super) fn render(
     let c = colors();
     let index = run.page.selected;
     let p = &run.rows()[index];
-    let title = p.shown_name();
+    // Of several targets the panel names none as the one. What acts on one creature waits then.
+    let several = run.several();
+    let count = several.map(|count| crate::design::count(count, "target", "targets"));
+    let title = count.clone().unwrap_or_else(|| p.shown_name());
+    let names = several.map(|_| {
+        let names = run.targets().into_iter();
+        let names: Vec<_> = names.map(|row| run.rows()[row].shown_name()).collect();
+        names.join(", ")
+    });
+    let one = several.map(|_| view::ONE_FIRST);
     let beside = run.page.hide_panel;
     let elsewhere = !beside && panel != Panel::Reference;
     let narrow = width < px(404.0);
@@ -126,19 +135,18 @@ pub(super) fn render(
         .flatten();
     let controls = kit::v_flex().w_full().flex_none().gap(theme::XS);
     let verdict = elsewhere.then(|| verdict(run)).flatten();
-    let side = crate::design::reader::human_label(&p.side);
-    let actor = run.panel_row();
-    let kind = crate::library::creature::stat_identity(&p.definition);
-    let identity = if actor != index {
-        format!("Action by {}", run.rows()[actor].shown_name())
-    } else if kind.is_empty() {
-        side
-    } else {
-        format!("{side} · {kind}")
-    };
+    let own = head_is_own(run);
+    let identity = run.acted_on().or(names).unwrap_or_else(|| {
+        let side = crate::design::reader::human_label(&p.side);
+        match crate::library::creature::stat_identity(&p.definition) {
+            kind if kind.is_empty() => side,
+            kind => format!("{side} · {kind}"),
+        }
+    });
     let correcting = !beside && run.page.panel == Panel::Record;
     let correct = kit::Button::quiet("run-edit", "Edit")
         .density(Density::Read)
+        .blocked(one.filter(|_| !correcting))
         .selected(correcting)
         .on_click(on_run(cx, move |run| {
             if correcting {
@@ -150,13 +158,14 @@ pub(super) fn render(
                 run.page.wants_side_closed = true;
             }
         }));
-    let life = super::roster::life(run, index, theme::RUN_REGULAR, None);
+    let life = several.is_none();
+    let life = life.then(|| super::roster::life(run, index, theme::RUN_REGULAR, None));
     let heading = kit::h_flex()
         .gap(theme::S)
         .child(name)
-        .child(life)
+        .children(life)
         .child(correct);
-    let under = head_line(run, index, actor == index, identity, cx);
+    let under = head_line(run, index, own, identity, cx);
     controls
         .child(
             kit::v_flex()
@@ -173,22 +182,32 @@ pub(super) fn render(
         .children(hint)
 }
 
-/// The line under the name keeps one height, so that the next creature moves nothing: the death saves,
-/// else who acts, else the DM's note, else what the creature is.
+/// The head is about one creature, and no other one acts on it.
+fn head_is_own(run: &Run) -> bool {
+    run.several().is_none() && run.acted_on().is_none()
+}
+
+/// The head has the death saves. While it names targets, they stand where the panel says whose they are.
+pub(super) fn head_has_saves(run: &Run) -> bool {
+    head_is_own(run) && run.rows()[run.page.selected].shows_death_saves()
+}
+
+/// The line under the name keeps one height, so that the next creature moves nothing: who acts on it
+/// or the names of the targets, else the death saves, else the DM's note, else what the creature is.
 fn head_line(
     run: &Run,
     index: usize,
-    acts: bool,
+    own: bool,
     identity: String,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
     let c = colors();
     let p = &run.rows()[index];
     let line = kit::h_flex().h(Density::Read.control()).min_w_0();
-    if p.shows_death_saves() {
+    if head_has_saves(run) {
         return line.child(super::correct::death_saves_line(run, index, cx));
     }
-    let note = p.note_line().filter(|_| acts);
+    let note = p.note_line().filter(|_| own);
     if let Some(note) = note {
         let words = format!("{} {note}", icons::NOTE);
         let words = kit::text::one_line(Type::Small, c.text, words);
@@ -199,7 +218,8 @@ fn head_line(
         return line.child(kit::named_target(words, gpui::Role::Button, name));
     }
     let words = kit::text::one_line(Type::Small, c.muted, identity.clone()).italic();
-    line.child(super::cut("run-identity", words, identity))
+    let words = super::cut("run-identity", words, identity.clone());
+    line.child(kit::target(words, identity))
 }
 
 /// The largest words of the panel: the DM reads them from a metre away.
@@ -355,11 +375,16 @@ fn selected_line(run: &Run, narrow: bool, cx: &mut Context<SplatRoot>) -> impl I
     let p = &run.rows()[index];
     let keys = !narrow && !run.page.lookup_open && run.key_row() == index;
     let open = run.page.panel == Panel::Conditions;
+    let several = run.several();
+    let who = several.map_or_else(
+        || "this participant".to_owned(),
+        |count| format!("{count} targets"),
+    );
     let conditions = kit::Button::quiet("run-dock-conditions", "Conditions")
         .icon(icons::OUTLINE)
         .density(Density::Read)
-        .name("Conditions for this participant")
-        .hint("Conditions for this participant (C)")
+        .name(format!("Conditions for {who}"))
+        .hint(format!("Conditions for {who} (C)"))
         .when(keys, |button| button.key("C"))
         .selected(open)
         .on_click(on_run(cx, move |run| {
@@ -378,7 +403,8 @@ fn selected_line(run: &Run, narrow: bool, cx: &mut Context<SplatRoot>) -> impl I
     .reserve_label("Concentrating")
     .icon(icons::CONCENTRATING)
     .density(Density::Read)
-    .selected(on)
+    .selected(on && several.is_none())
+    .blocked(several.map(|_| view::ONE_FIRST))
     .hint(format!(
         "{action} concentration (Alt+C). It records your ruling only."
     ))
@@ -394,7 +420,10 @@ fn selected_line(run: &Run, narrow: bool, cx: &mut Context<SplatRoot>) -> impl I
 }
 
 fn effect_line(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> impl IntoElement {
-    let name = run.rows()[index].shown_name();
+    let name = run.several().map_or_else(
+        || run.rows()[index].shown_name(),
+        |count| format!("{count} targets"),
+    );
     let hint = format!("Effect on {name}, such as Bless 10 rounds");
     kit::v_flex()
         .min_h(Density::Read.control())

@@ -36,12 +36,23 @@ pub(super) fn conditions(
             grid_keys(root, columns, event, window, cx);
         }));
     let name_of = |key: &str| run.name_even_if_gone(key);
+    let rows = run.subjects();
+    let some = |have: usize| format!("{have} of {} targets", rows.len());
     for (at, (_, name)) in CONDITIONS.iter().enumerate() {
-        let (condition, command) = view::condition_toggle(p, index, name);
-        let selected = condition.is_some();
+        // The others get what some targets have. What all have goes from all.
+        let toggles = rows
+            .iter()
+            .map(|row| view::condition_toggle(&run.rows()[*row], *row, name));
+        let (has, lacks): (Vec<_>, Vec<_>) = toggles.partition(|(has, _)| has.is_some());
+        let (have, selected) = (has.len(), lacks.is_empty());
+        let condition = has.first().and_then(|(condition, _)| *condition);
+        let condition = condition.filter(|_| rows.len() == 1);
+        let command = if selected { has } else { lacks };
+        let command = view::on_each(command.into_iter().map(|(_, command)| command).collect());
         let counted = condition.filter(|condition| condition.count().is_some());
         let shown = counted.map_or_else(|| (*name).to_owned(), |condition| condition.words());
         let clock = counted.and_then(|condition| condition.clock_words(name_of));
+        let clock = clock.or_else(|| (have > 0 && !selected).then(|| some(have)));
         let id = named(format!("run-condition-{name}"));
         let toggle = kit::Button::quiet(id, shown)
             .icon(if selected { icons::OK } else { icons::ADD })
@@ -70,7 +81,8 @@ pub(super) fn conditions(
         );
     }
     let mut names = p.conditions.iter().map(|c| c.name());
-    let exhaustion = names.find_map(view::exhaustion).map(|level| {
+    let exhaustion = names.find_map(view::exhaustion);
+    let exhaustion = exhaustion.filter(|_| rows.len() == 1).map(|level| {
         let step = |up: bool| on_run(cx, move |run| run.step_exhaustion(index, up));
         let down = kit::IconButton::new("run-exhaustion-down", icons::SUBTRACT, "Lower exhaustion");
         let up = kit::IconButton::new("run-exhaustion-up", icons::ADD, "Raise exhaustion")
@@ -82,13 +94,30 @@ pub(super) fn conditions(
             .child(kit::text(Type::Strong, colors().text, level.to_string()))
             .child(up.on_click(step(true)))
     });
-    let others = view::other_effects(p, name_of)
+    // One line for the same words on several targets. The same words two times on one row are two.
+    let mut others: Vec<(String, Vec<Command>)> = Vec::new();
+    for &row in &rows {
+        for (at, words) in view::other_effects(&run.rows()[row], name_of) {
+            let remove = Command::RemoveCondition(row, at);
+            let own = |it: &Command| matches!(it, Command::RemoveCondition(of, _) if *of == row);
+            let mut lines = others.iter_mut();
+            match lines.find(|(same, all)| *same == words && !all.iter().any(own)) {
+                Some((_, removes)) => removes.push(remove),
+                None => others.push((words, vec![remove])),
+            }
+        }
+    }
+    let others = others
         .into_iter()
-        .map(|(at, words)| {
+        .enumerate()
+        .map(|(at, (mut words, removes))| {
+            if removes.len() < rows.len() {
+                words = format!("{words} · {}", some(removes.len()));
+            }
             let id = named(format!("run-effect-remove-{at}"));
             let remove = kit::Button::quiet(id, "Remove")
                 .density(Density::Read)
-                .on_click(on_command(cx, Command::RemoveCondition(index, at)));
+                .on_click(on_command(cx, view::on_each(removes)));
             kit::h_flex()
                 .gap(theme::S)
                 .min_h(Density::Read.control())
@@ -266,8 +295,7 @@ pub(super) fn render(
     }
     if p.definition.fields.contains_key("splat_external") {
         let settings = if connected {
-            let host = sync_editor::Host::Run(index);
-            sync_editor::panel(host, sync, &p.shown_name(), None, window, cx)
+            sync_editor::panel(index, sync, &p.shown_name(), window, cx)
         } else {
             kit::Link::new("run-sync-connect", "Connect D&D Beyond")
                 .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
@@ -403,9 +431,14 @@ pub(super) fn death_saves_line(run: &Run, index: usize, cx: &mut Context<SplatRo
 pub(super) fn death_saves(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> gpui::Div {
     let (roll, counts) = death_parts(run, index, cx);
     let counts = counts.map(|(label, stepper)| labelled(label).child(run_field(stepper)));
+    // The panel names no creature of several targets.
+    let title = match run.several() {
+        Some(_) => format!("Death saves: {}", run.rows()[index].shown_name()),
+        None => "Death saves".to_owned(),
+    };
     kit::v_flex()
         .gap(theme::XS)
-        .child(kit::group_heading("Death saves", 0, true))
+        .child(kit::group_heading(&title, 0, true))
         .children(counts)
         .child(kit::button::line([roll]))
         .child(kit::help(DEATH_HELP))

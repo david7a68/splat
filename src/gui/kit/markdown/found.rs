@@ -5,7 +5,7 @@ use crate::gui::kit::{field::AreaLines, find::Needle};
 use gpui::{App, Bounds, Entity, Pixels};
 use gpui_component::input::TextareaState;
 use splat_content_ui::note_editor::projection::Projection;
-use splat_content_ui::note_editor::table::Cell;
+use splat_note_editor::table::Cell;
 use std::ops::Range;
 use std::sync::Arc;
 

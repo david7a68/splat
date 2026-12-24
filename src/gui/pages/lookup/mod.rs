@@ -19,7 +19,6 @@ actions!(lookup, [Back, Forward,]);
 #[derive(Default)]
 pub struct State {
     campaign: Option<uuid::Uuid>,
-    pub(crate) keep_open: bool,
     pub(crate) jump: crate::gui::pages::world::reader::Jump,
     pub(crate) panel_focus: Option<FocusHandle>,
     /// The keyboard was in Lookup when it drew.
@@ -28,6 +27,11 @@ pub struct State {
     result_index: Option<Results>,
     pub(super) recent_keys: kit::KeyList,
     pub(super) expanded_recent: Option<Showing>,
+    /// The form of a new note shows under the results.
+    pub(super) creating: bool,
+    /// The rows that the list has room for. The room stays while the DM types, so the entry under
+    /// the list keeps its place.
+    pub(super) listed: usize,
     pub(crate) written: Option<WrittenView>,
     written_read: Option<crate::sessions::page::WrittenRead>,
     written_scrolls: Vec<((WrittenIn, u64), gpui::ScrollHandle)>,
@@ -41,7 +45,7 @@ fn panel_scope() -> kit::PaneStop {
 
 /// The open session note or event: its scroll position, and the lines that the search finds.
 pub(crate) struct WrittenView {
-    key: (WrittenIn, u64, Revision, String),
+    key: (WrittenIn, u64, Revision, String, bool),
     pub(crate) scroll: gpui::ScrollHandle,
     excerpt: Option<kit::markdown::Excerpt>,
     lines: Vec<(gpui::SharedString, String, usize)>,
@@ -51,13 +55,14 @@ pub(crate) struct WrittenView {
 
 impl WrittenView {
     fn of<'a>(state: &'a mut State, lookup: &Lookup, note: &Written, query: &str) -> &'a mut Self {
-        use crate::matching::{MATCH_LINE_WIDTH, cut_around, find_ignoring_case, first_found};
+        use crate::matching::{MATCH_LINE_WIDTH, cut_around, find_ignoring_case};
         let visit = (note.place.clone(), lookup.here.seen.passage);
         let key = (
             visit.0.clone(),
             visit.1,
             lookup.written_revision(),
             query.to_owned(),
+            lookup.has_found_row(),
         );
         if state.written.as_ref().is_some_and(|view| view.key != key) {
             state.written = None;
@@ -65,25 +70,23 @@ impl WrittenView {
         let scrolls = &mut state.written_scrolls;
         state.written.get_or_insert_with(|| {
             let visible = note.visible_words();
-            let terms = crate::matching::search_terms(query, false);
-            let (mut offset, mut first) = (0, None);
-            let lines = visible.split_inclusive('\n').zip(note.text.lines());
-            let lines = lines.filter_map(|(line, source)| {
-                let start = offset;
-                offset += line.len();
-                let line = line.trim_end_matches('\n');
-                let hit = first_found(line, &terms)?;
+            let terms = lookup.found_words();
+            let mut first = None;
+            let lines = note.found_lines(&visible, &terms).take(3);
+            let lines = lines.map(|(number, start, line, hit)| {
                 let word = line[hit.clone()].to_owned();
-                first.get_or_insert_with(|| {
+                first = first.take().or_else(|| {
+                    let source = note.text.lines().nth(number)?;
                     let at = source.as_ptr() as usize - note.text.as_ptr() as usize;
-                    crate::world::Passage::match_bytes(&note.text, at..at + source.len(), &word)
+                    let line = at..at + source.len();
+                    Some(crate::world::Passage::match_bytes(&note.text, line, &word))
                 });
                 let earlier = find_ignoring_case(&visible, 0..start + hit.start, &word).len();
                 let shown = cut_around(line, hit.start, MATCH_LINE_WIDTH);
-                Some((shown.into(), word, earlier))
+                (shown.into(), word, earlier)
             });
             Self {
-                lines: lines.take(3).collect(),
+                lines: lines.collect(),
                 key,
                 scroll: super::world::reader::recent(scrolls, visit, 32, Default::default),
                 excerpt: None,
@@ -205,9 +208,6 @@ pub(crate) fn poll(root: &mut SplatRoot, _: &mut Window, _: &mut Context<SplatRo
             ..Default::default()
         };
         root.pages.trackers = Default::default();
-    }
-    if !app.lookup.open {
-        root.pages.lookup.keep_open = false;
     }
     app.sessions.follow_written(
         &app.timeline,

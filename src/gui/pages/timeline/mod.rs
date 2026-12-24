@@ -64,6 +64,8 @@ pub(crate) fn key_sections() -> Vec<kit::key_table::Section> {
     ]
 }
 
+const SEARCH: &str = "timeline-search";
+
 fn focus_list(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     let focus = root.pages.timeline.list.focus_handle(cx);
     window.focus(&focus, cx);
@@ -261,7 +263,16 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     if unreadable {
         page = page.children(unread_message(root, cx));
     } else if root.app.timeline.conflict() {
-        return page.child(conflict(root, cx)).into_any_element();
+        let refusal = root
+            .app
+            .timeline
+            .acts
+            .refusal()
+            .map(|why| kit::Message::new(kit::Tone::Error, why.to_owned()));
+        return page
+            .children(refusal)
+            .child(conflict(root, cx))
+            .into_any_element();
     }
     let empty = root.app.timeline.events().is_empty() && !unreadable;
     page = page.child(add_controls(root, empty, width, window, cx));
@@ -919,7 +930,7 @@ fn filters(
     let beside = width - tabs.width(window) - L - reserved;
     let inline = beside >= crate::gui::theme::READER_MEASURE / 2.;
     let search_width = if inline { beside } else { width - reserved };
-    let search = kit::TextField::new("timeline-search", filters.search.clone())
+    let search = kit::TextField::new(SEARCH, filters.search.clone())
         .search()
         .clearable("timeline-clear", "Clear timeline search")
         .placeholder("Find an event…")

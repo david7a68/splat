@@ -16,7 +16,7 @@ pub mod editor;
 #[path = "combat_sync/wire.rs"]
 mod wire;
 pub use crate::design::fraction;
-pub use splat_campaign::encounter_run::effect::CONDITIONS;
+pub use splat_content::combat::CONDITIONS;
 use wire::*;
 pub use wire::{HitDice, Sending, SentOnce, send_once};
 
@@ -25,13 +25,14 @@ pub const COMBAT_SYNC: &str = "Combat sync";
 pub const START_COMBAT_SYNC: &str = "Start combat sync";
 pub const UNSENT_SHEET_CHANGES: &str = "Unsent sheet changes";
 pub const READ_ONLY: &str = "This sign-in cannot edit this character on D&D Beyond.";
-const UNREAD: &str = "Splat cannot read this on D&D Beyond, so you cannot change it here.";
+pub(crate) const UNREAD: &str =
+    "Splat cannot read this on D&D Beyond, so you cannot change it here.";
 const WAIT_FOR_READ: &str = "Wait for the current sheet read.";
 const MAX_HP_BONUS: i64 = 999;
 const SESSION_LOST: &str = "The D&D Beyond sign-in ended, so this sync stopped. Changes since then are kept in Splat and have not been sent. Connect in Settings. Combat sync then starts again if it was on. Splat reads the sheet first, and asks before it replaces a value you changed.";
 const CHANGED_WHILE_OFF: &str =
     "Splat and D&D Beyond differ, and you changed this while sync was off. Choose which to keep.";
-const KEPT_BY_THE_RUN: [&str; 3] = ["hp", "death", "conditions"];
+pub(crate) const KEPT_BY_THE_RUN: [&str; 3] = ["hp", "death", "conditions"];
 
 /// A change that D&D Beyond applies itself, so sending it twice would apply it twice. Splat
 /// sends one only when the DM asks. As a form it is also the draft that survives a close.

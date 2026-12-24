@@ -156,10 +156,13 @@ default target directory. Test both checks with
 | `crates/content` | Content and search ranking |
 | `crates/character` | Character data and rules |
 | `crates/campaign` | Campaign data, tracker rules and ledger operations |
+| `crates/combat` | Fight rules, saved fights and campaign folder checks (`splat-combat`) |
 | `crates/cli` | Verification tools |
 | `src/design` | Design tokens, icons, the plain-data parts (messages, acts with their Undo, the save state) and the design lint (`splat-design`) |
 | `src/trackers` | Trackers state and history (`splat-trackers`) |
 | `src/content_ui` | Content catalogue, Lookup, Campaign registration, and shared readers (`splat-content-ui`) |
+| `src/note_editor` | Interactive Markdown editing, keyboard commands and tables (`splat-note-editor`) |
+| `src/canvas` | Board, card, arrow and text editing (`splat-canvas`) |
 | `src/library_page` | Library browsing and authoring state (`splat-library-page`) |
 | `src/world_page` | World page state (`splat-world-page`) |
 | `src/campaign_packages` | Campaign Packages state (`splat-campaign-packages`) |
@@ -171,14 +174,24 @@ default target directory. Test both checks with
 | `src/gui` | The GPUI app: root view, theme, kit, pages and test harness (in `splat`) |
 | `src` | Desktop app and public content, character and execution APIs |
 
-Execution and campaign can compile in parallel once content metadata is ready.
-Character needs both content and campaign. The desktop library depends on the logic
-crates directly. The verification tools use content and character.
+Character and Combat can compile in parallel once Content and Campaign metadata is ready.
+The desktop library depends on the logic crates directly. The verification tools use content
+and character.
 
 The feature crates keep their sources under `src/` so the design checks follow the same files.
 Each page's view is in `src/gui/pages/<area>/` in the `splat` crate. It uses its crate's public API.
 A World page, Campaign Packages, Library page, or Trackers edit rebuilds that feature and the desktop.
 An edit to the catalogue, Lookup, or a shared reader rebuilds Content UI and the crates that use it.
+The desktop uses the note editor directly. Only the editor and the desktop rebuild after
+an edit to a Markdown command. Sessions uses the editor in tests. Content UI keeps the
+shared Markdown parser, the mapping between displayed text and source, and draft history.
+Only the desktop depends on the Canvas editor. Edits to board actions rebuild Canvas and
+the desktop. Content UI owns the shared document format and the checks World needs to
+rename or remove a note. It supplies the note for a conversion so Canvas can write both
+files together and undo them in one step.
+Combat changes rebuild the shared Party code, the Party page, Session Records,
+Encounters, Sessions and the desktop.
+Lookup reads the shared condition names from Content. Content UI uses Combat only in tests.
 Encounters UI and Sessions UI share the saved fight records and the Timeline book.
 In an app build, edits to either crate rebuild that crate and the desktop.
 The Sessions tests use the Encounters crate to create saved-run fixtures.
@@ -191,7 +204,7 @@ page edit rebuilds less code. The other workspace crates use 16. Set
 `CARGO_INCREMENTAL=0` for a one-off build to save disk space.
 
 Development builds leave Splat's code unoptimized. Tests use optimization
-level 2 for the desktop, content, character and content UI crates, and
+level 2 for the desktop, content, character, content UI, note editor and Canvas crates, and
 level 1 for the other libraries. The asset bundle and command-line tools
 stay unoptimized. External dependencies use level 2 in both profiles.
 Tests set `lto = "off"`. With Cargo's default, an edit of one page optimizes most of

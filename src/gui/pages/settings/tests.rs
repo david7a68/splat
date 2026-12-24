@@ -133,6 +133,7 @@ fn account_states() {
     let mut shell = settings("settings", Seed::Campaign);
     shell.update_app(|app| app.settings.simulate(Account::NotConnected));
     shell.expect_no_target("Paste sign-in cookie", "local campaigns need no sign-in");
+    shell.expect_no_target("id:rail-account", "Splat works without an account");
     shell.capture("settings__00-account-idle__1200x800");
     shell.click("Connect…");
     shell.capture("settings__01-connect-form__1200x800");
@@ -156,6 +157,13 @@ fn account_states() {
     shell.click("How to get your sign-in cookie");
     shell.update_app(|app| app.settings.simulate(Account::Connected));
     assert!(!shell.has_target("Paste sign-in cookie"));
+    // The line in the rail names the account and leads to it.
+    shell.show_page(Page::Timeline);
+    let line = shell.expect_unclipped("id:rail-account");
+    let account = shell.expect_text("D&D Beyond".into());
+    assert!(account.bottom() <= line.top());
+    shell.capture("settings__02-account-in-the-rail__1200x800");
+    shell.click("id:rail-account");
     shell.click("Disconnect");
     shell.expect_unclipped("Keep the connection");
     shell.press("enter");
@@ -254,6 +262,9 @@ fn remove_campaign_and_undo() {
     add_from_switcher(&mut shell);
     let second = shell.read_app(|app| app.campaigns.all()[1].clone());
     let count = shell.read_app(|app| app.campaigns.all().len());
+    shell.right_click(&format!("id:campaign-edit-{}", second.id));
+    shell.expect_unclipped("Rename…");
+    shell.press("escape");
     shell.click(&format!("id:campaign-more-{}", second.id));
     shell.capture("settings__13-campaign-row-menu__1200x800");
     shell.click("Remove from Splat");
@@ -524,12 +535,12 @@ fn recording_tab() {
     assert!(!shell.has_target("Undo change to second pass instructions"));
     let in_use =
         |shell: &mut Shell| shell.read_app(|app| app.processing.in_use().clean_prompt.clone());
-    let rail = |shell: &mut Shell| shell.has_target("Unsaved changes");
+    let rail = |shell: &mut Shell| shell.has_target("1 draft");
     assert_eq!(in_use(&mut shell), defaults.0);
     assert!(rail(&mut shell));
     shell.click("Campaigns and account");
     assert!(!shell.update(|root, window, cx| root.should_close(window, cx)));
-    shell.click("Keep editing");
+    shell.click("id:close-stay");
     assert!(shell.read_app(|app| app.settings_tab == SettingsTab::Recording));
     show_second(&mut shell);
     shell.click("Second pass: check and summarize");
@@ -591,7 +602,7 @@ fn recording_keys_and_conflicts() {
     shell.press("ctrl-q");
     let left = shell.update(|root, _, _| root.unsaved_items());
     assert!(matches!(left.as_slice(), [work] if work.key == "api-key"));
-    shell.click("Keep editing");
+    shell.click("id:close-stay");
     shell.expect_unclipped("Transcript and summary API key");
     shell.click("Save settings");
     let remove = "Remove transcript and summary key (Anthropic): Transcript and summary API key";
@@ -638,6 +649,65 @@ fn recording_keys_and_conflicts() {
             && app.processing.comparison().is_none())
     );
 }
+/// Save and close takes a pasted key too. The window waits for the password manager, and stays open
+/// with the prompt when it refuses.
+#[test]
+fn a_pasted_key_is_saved_on_close() {
+    use crate::CloseState;
+    use crate::credentials::KeySlot::Llm;
+    for refused in [true, false] {
+        let mut shell = settings("settings-key-close", Seed::Campaign);
+        shell.click_through(&[
+            "Recording and processing",
+            "Transcript and summary service",
+            "Anthropic",
+        ]);
+        shell.type_in("Transcript and summary API key", "text-fixture");
+        shell.update_app(|app| app.processing.lock_keyring(refused.then_some(Llm)));
+        let keys = shell.read_app(|app| app.processing.key_count(Llm));
+        if refused {
+            // A question holds the save, so the prompt offers none.
+            shell.click("Discard");
+            assert!(!shell.close_window());
+            shell.expect_no_target("Save and close", "the DM has not answered");
+            shell.click("id:close-stay");
+            shell.click("Keep the changes");
+            // The way back leads to the field, from any page.
+            shell.type_in("Speech API key", "speech-fixture");
+            shell.show_page(Page::Timeline);
+            shell.press("ctrl-q");
+            shell.click("id:close-stay");
+            shell.expect_focus("Speech API key");
+        }
+        shell.press("ctrl-q");
+        if refused {
+            shell.capture("settings-key-close__01-prompt__1200x800");
+            shell.click("Save and close");
+            assert!(shell.poll_until(200, |shell| {
+                shell.read_app(|app| matches!(app.close_state, CloseState::Prompt(_)))
+            }));
+            // It says what the password manager took, and what it did not.
+            shell.expect_words("Transcript and summary key (Anthropic) will be lost on close.");
+            shell.expect_words("Saved “Speech key (OpenAI)”.");
+            shell.expect_no_target("Save and close", "the form has nothing more to save");
+            shell.show_page(Page::Timeline);
+            shell.click("id:close-stay");
+            shell.expect_focus("Transcript and summary API key");
+            assert_eq!(keys(), 0);
+            continue;
+        }
+        let mut closed = shell.click_to_close("Save and close");
+        for _ in 0..200 {
+            if closed {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            closed = shell.idle_until_closed(std::time::Duration::from_millis(50));
+        }
+        assert!(closed, "the window closes when the key is saved");
+        assert_eq!(keys(), 1);
+    }
+}
 #[test]
 fn saved_recording_services_remove_one_inactive_key() {
     use crate::credentials::KeySlot::{Llm, Speech};
@@ -682,7 +752,7 @@ fn saved_recording_services_remove_one_inactive_key() {
     assert!(!shell.update(|root, window, cx| root.should_close(window, cx)));
     shell.expect_contains("Speech key (Groq)");
     assert!(!shell.has_text(|words| words.contains("failed-key-fixture")));
-    shell.click("Keep editing");
+    shell.click("id:close-stay");
     let retry = "Try again: Speech key (Groq)";
     shell.expect_unclipped(retry);
     shell.expect_unclipped("Remove speech key (Groq): Saved keys");
@@ -733,6 +803,10 @@ fn signed_in_remote_list_and_link() {
     add_from_switcher(&mut shell);
     assert!(shell.read_app(|app| app.campaigns.form_words() == ("", "")));
     shell.type_text("Local draft");
+    shell.press("escape");
+    assert!(!shell.read_app(|app| app.campaigns.form_open));
+    add_from_switcher(&mut shell);
+    expect_local_draft(&mut shell);
     shell.click("Add Salt Road from D&D Beyond");
     assert!(shell.read_app(|app| app.campaigns.form_words().0 == "Partial import"));
     add_from_switcher(&mut shell);
@@ -871,7 +945,7 @@ fn campaign_copy_registered() {
     shell.click("Discard");
     assert!(shell.has_target("Undo discard of Campaign details"));
     if !shell.has_target("Undo add campaign") {
-        shell.click("id:campaigns-older");
+        shell.click("Recent actions");
     }
     shell.click("Undo add campaign");
     assert_eq!(shell.campaign().id, active.id);
