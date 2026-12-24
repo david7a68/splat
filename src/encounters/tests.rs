@@ -2927,3 +2927,54 @@ fn the_words_of_a_dm_find_what_the_dm_means() {
         found.rows.iter().map(|row| row.name.clone()).collect()
     });
 }
+
+/// The first search after a read, an outside edit or a save finds the new words, and only the
+/// changed note goes into the index.
+#[test]
+fn the_search_of_the_list_takes_in_only_the_changed_note() {
+    let indexed = || splat_content::matching::NAMES_INDEXED.with(|indexed| indexed.replace(0));
+    let finds = |desk: &mut Desk, words: &str| -> Vec<String> {
+        let ledger = desk.ledger();
+        let found = desk.page.find_rows(&ledger, words);
+        let names = found.keys().map(|at| ledger.rows[*at].name.clone());
+        let names: BTreeSet<_> = names.collect();
+        names.into_iter().collect()
+    };
+    let mut desk = Desk::arena();
+    let text = desk.text(ARENA);
+    let id = note_id(&text).unwrap().to_string();
+    for n in 0..40 {
+        let own = text.replace(&id, &Uuid::new_v4().to_string());
+        let own = own.replace("splat_name: Arena", &format!("splat_name: Post {n}"));
+        let own = format!("{}\n\nThe bell of tower {n}x rings.\n", own.trim_end());
+        desk.write(&format!("Encounters/Post {n}.md"), &own);
+    }
+    desk.read();
+    indexed();
+    desk.read();
+    let read = indexed();
+    assert_eq!(
+        finds(&mut desk, "scout tower bell 7x"),
+        ["Post 17", "Post 27", "Post 37", "Post 7"]
+    );
+    assert_eq!(indexed(), 0, "the first search reads no note");
+    let path = "Encounters/Post 7.md";
+    let edited = desk.text(path).replace("bell of tower 7x", "drawbridge");
+    desk.write(path, &edited);
+    desk.read();
+    assert_eq!(finds(&mut desk, "scout drawbridge"), ["Post 7"]);
+    assert_eq!(finds(&mut desk, "tower 7x").len(), 3);
+    assert_eq!(indexed(), read + 1, "one edited note");
+    desk.open("Encounters/Post 8.md");
+    let key = desk.draft().key;
+    desk.page.edit_notes(key, body("A portcullis falls."));
+    desk.saves();
+    assert_eq!(indexed(), read + 1, "one saved note");
+    desk.read();
+    desk.page.leave();
+    assert_eq!(finds(&mut desk, "portcullis"), ["Post 8"]);
+    assert_eq!(indexed(), read, "the read after the save has the same note");
+    desk.remove("Encounters/Post 8.md");
+    desk.read();
+    assert!(finds(&mut desk, "portcullis").is_empty());
+}

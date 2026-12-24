@@ -157,8 +157,15 @@ thread_local! {
 
 impl Snapshot {
     /// The saved encounter as a row, before the campaign is read again.
-    pub(super) fn put_saved(&mut self, saved: &Encounter) -> Result<(), String> {
+    pub(super) fn put_saved(
+        &mut self,
+        saved: &Encounter,
+        words: &mut NoteWords,
+    ) -> Result<(), String> {
         let row = self.template(saved.entry()?, Some(&saved.source));
+        let notes = self.previews.get(&row.path);
+        let notes = notes.map_or("", |preview| &*preview.notes);
+        words.put(&row.path, row.seen, notes);
         self.templates.put(row);
         self.revision = Revised::new(()).revision();
         Ok(())
@@ -239,7 +246,7 @@ impl Encounters {
         if draft.target().is_none() {
             draft.add_to = None;
         }
-        snapshot.put_saved(draft)?;
+        snapshot.put_saved(draft, &mut self.note_words)?;
         let entry = draft.entry()?;
         if let Some(run) = &mut self.run
             && run.follow_prep(entry.id, &splat::content::list_formats::prose(entry))
