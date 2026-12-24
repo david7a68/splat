@@ -1,7 +1,7 @@
 //! The acts on an entry. The tools of the reader and the menu of a row show one list of them.
 use crate::gui::pages::{encounters::add_to, screen::placement, world};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::library::{FileId, Note, OPEN_NEEDS_ONE_FILE, Owner, Scope};
+use crate::library::{FileId, Form, Note, OPEN_NEEDS_ONE_FILE, Owner, Scope};
 use gpui::{Context, SharedString, Window};
 use uuid::Uuid;
 
