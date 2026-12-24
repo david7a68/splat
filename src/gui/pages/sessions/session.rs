@@ -547,10 +547,12 @@ pub(crate) fn navigate(
     let Some(action) = kit::key_table::find(super::KEYS, &key.key, key.modifiers, ctrl) else {
         return;
     };
-    if root.modal_open(window, cx) || !root.app.sessions.panel_available() {
+    let new = matches!(super::content(&root.app.sessions), super::Content::New);
+    if root.modal_open(window, cx) || !(new || root.app.sessions.panel_available()) {
         return;
     }
     match action {
+        SessionKey::Draft | SessionKey::Events if new => return,
         SessionKey::Draft => kit::picker::open(super::header::PICKER, window, cx),
         SessionKey::Events => {
             toggle_events(root, root.page_width(window, cx));
@@ -568,7 +570,9 @@ pub(crate) fn navigate(
         SessionKey::Compare | SessionKey::Older | SessionKey::Newer
             if comparison::available(root) =>
         {
-            root.app.sessions.gv_choose_panel(Panel::Compare);
+            if !new {
+                root.app.sessions.gv_choose_panel(Panel::Compare);
+            }
             if action == SessionKey::Compare {
                 kit::picker::open("comparison-session", window, cx);
             } else {

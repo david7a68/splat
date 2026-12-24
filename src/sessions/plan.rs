@@ -145,6 +145,8 @@ pub struct Row {
     pub moves: bool,
     pub item: Item,
     link: PlanLink,
+    /// The first line of its encounter.
+    first: bool,
 }
 
 pub enum What {
@@ -351,7 +353,7 @@ impl Rows {
             Some(row)
         };
         let mut list = Vec::new();
-        let mut seen = HashMap::new();
+        let (mut seen, mut fights) = (HashMap::new(), HashSet::new());
         for entry in plan_entries_in(note.headings) {
             let item = Item::read(&lines, entry.at);
             let id = item.id(&mut seen);
@@ -370,6 +372,7 @@ impl Rows {
             }
             let moves = item_span(&lines, item.at).is_some();
             list.extend(rows.into_iter().enumerate().map(|(nth, row)| Row {
+                first: matches!(row.1, What::Fight(at, _) if fights.insert(at)),
                 name: row.0,
                 what: row.1,
                 id: id.clone(),
@@ -429,17 +432,14 @@ pub struct PlannedFight<'a> {
 /// The roster is the one that Start will use. Resume keeps its own state. The open run belongs to
 /// one line: the first of its encounter, or none when the run has its event.
 pub fn planned_fight<'a>(
-    rows: &Rows,
     row: &Row,
     (at, day): (usize, Option<&str>),
     plan: &'a Plan<'_>,
 ) -> PlannedFight<'a> {
     use std::borrow::Cow;
     let (fight, name) = (&plan.fights[at], row.name.clone());
-    let first = |line: &PlanLink| std::ptr::eq(line, &row.link);
-    let open = plan.open_fight.as_ref().filter(|open| {
-        open.planned == Some(at) && rows.fight_line(open.planned).is_some_and(first)
-    });
+    let open = plan.open_fight.as_ref();
+    let open = open.filter(|open| row.first && open.planned == Some(at));
     let elsewhere = plan.saved_runs.open().filter(|_| open.is_none());
     let saved = fight.saved.as_ref();
     let saved = saved.filter(|saved| elsewhere.is_none_or(|run| run.path != saved.path));

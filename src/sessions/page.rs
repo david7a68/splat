@@ -670,6 +670,8 @@ impl Sessions {
         if self.selected != session {
             self.scene_drafts.select(session);
             self.scenes = Default::default();
+            // A caret move that waits is for the note that it was asked in.
+            self.focus_notes = None;
         }
         self.deleting = None;
         self.reads.forget();
@@ -1165,6 +1167,24 @@ mod tests {
         fs::write(&file, bytes).unwrap();
         sessions.refresh();
         assert!(ended(&sessions, newest));
+        assert_eq!(undo(&mut sessions, "Resume play"), None);
+        assert_eq!(sessions.gv_explicit_play(), Some(newest));
+        // The caret goes to the note of the play that ended, or nowhere.
+        assert!(sessions.gv_end_play());
+        let (label, write) = sessions.acts.newest_first().next().unwrap().offers[0].clone();
+        assert_eq!(label, "Write what happened");
+        write(&mut sessions);
+        assert!(sessions.selected == Some(newest) && sessions.focus_notes.is_some());
+        sessions.select(Some(later));
+        assert!(sessions.focus_notes.is_none(), "another note opened first");
+        let bytes = fs::read(&file).unwrap();
+        fs::remove_file(&file).unwrap();
+        sessions.refresh();
+        write(&mut sessions);
+        assert!(says(&sessions, "Splat cannot find this note."));
+        assert!(sessions.selected == Some(later) && sessions.focus_notes.is_none());
+        fs::write(&file, bytes).unwrap();
+        sessions.refresh();
         assert_eq!(undo(&mut sessions, "Resume play"), None);
         assert_eq!(sessions.gv_explicit_play(), Some(newest));
         // Another session takes play. The first one was played.

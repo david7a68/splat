@@ -95,6 +95,26 @@ impl Date {
             .map(Self)
     }
 
+    /// The next likely day of play, from `today` on. It keeps the usual step between the last of
+    /// `days`: a group that plays on Thursdays gets a Thursday. With one day the step is a week.
+    pub fn next_likely(days: impl Iterator<Item = Self>, today: Self) -> Self {
+        let between = |from: civil::Date, to: civil::Date| to.duration_since(from).as_hours() / 24;
+        let mut days = Vec::from_iter(days.map(|day| day.0));
+        days.sort_unstable();
+        days.dedup();
+        let Some(last) = days.last() else {
+            return today;
+        };
+        let recent = days[days.len().saturating_sub(6)..].windows(2);
+        let mut steps = Vec::from_iter(recent.map(|two| between(two[0], two[1])));
+        steps.sort_unstable();
+        let usual = steps.get(steps.len().saturating_sub(1) / 2);
+        let usual = usual.copied().unwrap_or(7);
+        let late = between(*last, today.0).max(1);
+        let ahead = jiff::Span::new().days((late + usual - 1) / usual * usual);
+        Self(last.checked_add(ahead).unwrap_or(today.0))
+    }
+
     /// Such as `Sunday 3 January 2027`.
     pub fn words(self) -> String {
         self.0.strftime("%A %-d %B %Y").to_string()
@@ -308,6 +328,30 @@ mod tests {
         }
         let day = Date::typed("3 jan", today, true).unwrap();
         assert_eq!(day.words(), "Sunday 3 January 2027");
+    }
+
+    #[test]
+    fn a_new_session_gets_the_next_likely_day() {
+        let day = |words| Date::parse(words).unwrap();
+        // Today is a Wednesday.
+        for (days, next) in [
+            (&[][..], "2026-12-23"),
+            (&["2026-12-22"], "2026-12-29"),
+            (&["2026-12-16"], "2026-12-23"),
+            // Prepared on the day that was played, and ahead.
+            (&["2026-12-16", "2026-12-23"], "2026-12-30"),
+            (&["2026-12-24", "2026-12-31"], "2027-01-07"),
+            // Thursdays with one missed, in the order that the folder gives them.
+            (
+                &["2026-11-05", "2026-11-26", "2026-11-12", "2026-12-03"],
+                "2026-12-24",
+            ),
+            (&["2026-12-06", "2026-12-20", "2026-12-20"], "2027-01-03"),
+        ] {
+            let days = days.iter().map(|words| day(words));
+            let found = Date::next_likely(days, day("2026-12-23"));
+            assert_eq!(found, day(next));
+        }
     }
 
     #[test]

@@ -3154,12 +3154,16 @@ a recording opens there too. The date takes `YYYY-MM-DD`, `today` or a day and a
 the DM changes the date, the line of **Last time** gives the day in full. When the form cannot be saved, that line
 says why. It has its room also in the first session, so nothing moves. The file keeps `YYYY-MM-DD`, and a refused
 save keeps the words that the DM typed. Splat guesses nothing in a date that stands in the file. Up and Down step
-one day. **Save session**, Enter and Ctrl+S in a field save all three. Escape leaves the form and keeps
-its fields with the session. **Cancel** discards them, with Undo. The note saves on its own: while the form is
-open, its state says `Note saved`.
+one day. **Save session**, Enter and Ctrl+S in a field save all three. Escape and **Cancel** discard the
+changes, so that no later **Rename…** opens with old words. Their Undo stays until the DM changes a field again.
+Another page, another session and a restart keep the changes. The note saves on its own: while the form is open,
+its state says `Note saved`.
 
 **New session.** The form has **Title (optional)**, then **Number** and **Date** side by side where they fit,
-then **Template** with a preview of the headings. The template starts at the last one used in this campaign.
+then **Template** with a preview of the headings. The template starts at the last one used in this campaign. The
+date starts at the next likely day: the last session plus the usual number of days between sessions, and never a day
+that is past. Where two columns fit, the last session stands beside the form, read-only, with the controls and keys
+of **Compare**.
 Above the buttons stands the new file's path, or the reason that the form must wait. Enter or **Create session**
 creates the note from the template as it is on disk and puts the caret in it. Escape keeps the fields; after an
 edit, **Discard draft** takes the place of **Cancel** and has an Undo.
@@ -3219,7 +3223,9 @@ shows the session's name, **Notes**, a paused fight and **End play**.
 
 During play the button on the Session page is **Return to play**, with **End play** beside it when the open
 session is the one in play. **End play** waits while a fight is open or a recording runs. It opens the
-session, and the result `Play of “…” ended.` has an Undo that plays it again from the same section. Every
+session where the DM last was in its note, and the result `Play of “…” ended.` has an Undo that plays it again
+from the same section. **Write what happened** on the result puts the keyboard on a new line at the end of
+**What happened**. After the newest session, **Prepare the next session** opens the New session form. Every
 session shows that result until the DM closes it or plays again. When the open note waits for a choice, that
 note stays.
 
@@ -3262,9 +3268,9 @@ first written line. **Carry over** adds to the open note what is not there yet:
 
 Where there is room, the parts are named beside the button. When a line of the last plan can name a fight, the
 button waits until Splat has read the campaign's fights, and says why it waits. It is offered for the current
-session until a fight is played, a run is open or a recording is live. All parts go in, or none: a code block
-that is not closed in the last note stops the act, with the reason. The note's `carried_from` and
-`carried_parts` properties record it. The result has an Undo.
+session and for the newest until a fight is played, a run is open or a recording is live. All parts go in, or
+none: a code block that is not closed in the last note stops the act, with the reason. The note's `carried_from`
+and `carried_parts` properties record it. The result has an Undo.
 
 **Delete session.** The act is in the session's menu and in its row's menu. One file goes to the Trash at once,
 and the result says what stays (its fights and recordings) with an Undo. Splat asks first when several files
@@ -3396,9 +3402,9 @@ most 40% of its height. Earlier additions fold together.
 **Session** in the rail go back to the note. The keyboard goes back to the field or the text that had it there,
 else to the open details form, else to the note. A built-in template is read-only until **Customize** copies it into the campaign. A
 changed built-in offers **Go back to built-in** in place of **Delete**; both have an Undo. **New template** asks
-for a name, shows the file's path, and starts with the title line only. A template shows its placeholders as
-written: `{{title}}`, `{{date}}`, `{{date:YYYY-MM-DD}}` and `{{time}}`. Only sessions also fill `{{number}}` and
-`{{campaign}}`. A template that cannot be read names its file and offers **Try again**; it still takes the place
+for a name, shows the file's path, and starts with the title line only. A template shows its fields as
+written, and **Insert field** puts one at the caret: `{{title}}`, `{{date}}` and `{{time}}`. Only sessions also
+fill `{{number}}` and `{{campaign}}`. A template that cannot be read names its file and offers **Try again**; it still takes the place
 of its built-in.
 
 ### Links in a note
