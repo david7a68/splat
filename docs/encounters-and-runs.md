@@ -141,12 +141,14 @@ Moving the current participant takes effect after **Next turn**.
   A natural 20 hits and a natural 1 misses. For a target with no AC, the
   panel shows the total and you decide.
 - For a saving throw, click each target or use Ctrl+Up or Ctrl+Down and Space.
-  You can include the caster. Click again to remove a target.
+  You can include the caster. Click again to remove a target. After you record
+  a save yourself, use Ctrl+click or Space to remove that target.
   Select **Roll damage** to see each target's share. A successful save can
   halve the damage or prevent it. When a player rolls at the table, select
   **Failed** or **Saved** on the row, or press F or H. The panel names the row
   that the key answers for, and then goes to the next one. **Others
-  failed** records the rest. If Splat needs a ruling, use the row menu. Click a mark or
+  failed** records the rest. To change a result, click it on the row and
+  answer again. If Splat needs a ruling, use the row menu. Click a mark or
   press H to change it. For one target, type the exact amount. For a group,
   type the full amount before halving. Check each row, then select **Apply**
   or press Enter. Undo restores the targets, rolls and amounts.

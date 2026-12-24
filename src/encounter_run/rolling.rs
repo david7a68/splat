@@ -1401,6 +1401,30 @@ impl Run {
         self.save_question(row) == Some(SAVE_NEEDED)
     }
 
+    /// The save of this target has its result, from a roll or from the DM.
+    pub fn save_ruled(&self, row: usize) -> bool {
+        self.save_caster().is_some() && self.is_target(row) && !self.save_open(row)
+    }
+
+    /// The DM said how the save went, or how much the row takes. Splat cannot roll that again.
+    pub fn ruled_by_dm(&self, row: usize) -> bool {
+        let rolled = matches!(self.dock.saves.get(&row), Some(Save::Roll(_)));
+        let share = self.dock.shares.get(&row).copied();
+        self.save_ruled(row) && !(rolled && share == self.dock.share_of(row))
+    }
+
+    /// The row asks for its ruling again, and stays a target.
+    pub fn ask_again(&mut self, row: usize) {
+        if self.save_ruled(row) {
+            self.dock.saves.insert(row, Save::Pending);
+            self.dock.shares.remove(&row);
+            self.dock.badges.remove(&row);
+            self.dock.refused = None;
+            self.set_key_row(row);
+            self.follow_with_keyboard();
+        }
+    }
+
     /// The targets with an open save, from the keyboard's row on.
     pub fn open_saves(&self) -> Vec<usize> {
         let (mut rows, key) = (self.state.listed(), self.key_row());
@@ -2358,7 +2382,12 @@ mod tests {
             run.row_choice(2, RowChoice::Roll(Mode::Normal, false));
             assert_eq!(run.takes_half(2), half);
         }
-        run.target(1, None);
+        // A click keeps a target whose share the DM chose, and takes out one that Splat rolled.
+        run.toggle_half(1);
+        run.row_click(1, None);
+        assert!(run.is_target(1));
+        run.toggle_half(1);
+        run.row_click(1, None);
         assert_eq!((run.targets(), run.has_save(1)), (vec![2], false));
         run.toggle_key_row_target();
         assert_eq!((run.targets(), run.page.selected), (vec![], ACTOR));

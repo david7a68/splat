@@ -251,6 +251,61 @@ fn a_save_hits_each_target_by_its_own_result() {
     let card = shell.expect_unclipped(&*actor);
     // The keys answer before the damage too, and the panel says for whom.
     shell.expect_words("4 targets. Click more. Sable Harrowgate: F failed, H saved.");
+    // One more press on the same place, or beside the result, keeps the ruling and the target.
+    let ruling = |shell: &mut Shell, who: &str| {
+        let row = index(shell, who);
+        shell.read_run(|run| (run.is_target(row), run.save_outcome(row)))
+    };
+    let ruled = |words: &str| (true, Some(words.to_owned()));
+    let hero = players[2];
+    let failed = format!("Failed: the save of {hero}");
+    let saved = format!("Saved: the save of {hero}");
+    let spot = shell.bounds(&failed).unwrap().center();
+    shell.click_at(spot);
+    shell.click_at_count(spot, 2);
+    assert_eq!(ruling(&mut shell, hero), ruled("Save failed"));
+    let name = format!("Name of {hero}");
+    shell.click(&*name);
+    assert_eq!(ruling(&mut shell, hero), ruled("Save failed"));
+    let beside = shell.bounds(&name).unwrap().center();
+    shell.hint_at(beside, "Ctrl+click removes this target.");
+    // The result asks again, and F answers for its row.
+    shell.click(&format!("{hero} · Save failed"));
+    assert_eq!(ruling(&mut shell, hero), (true, None));
+    whole(&mut shell, &[&*failed, &*saved]);
+    shell.expect_contains(&format!("{hero}: F failed, H saved."));
+    shell.click(&*saved);
+    assert_eq!(ruling(&mut shell, hero), ruled("Save made"));
+    // `Save?` or an answer comes under the pointer. A double click asks again, and no more.
+    let twice = |shell: &mut Shell, words: &str| {
+        let result = shell.bounds(&format!("{hero} · {words}"));
+        let at = result.unwrap().center();
+        shell.click_at(at);
+        shell.click_at_count(at, 2);
+        assert_eq!(ruling(shell, hero), (true, None), "{words}");
+        shell.click(&*saved);
+        at
+    };
+    let at = twice(&mut shell, "Save made");
+    // A slow second press does the same, and one between the answers too.
+    shell.click_at(at);
+    shell.click_at(at);
+    assert_eq!(
+        ruling(&mut shell, hero),
+        (true, None),
+        "a slow second press"
+    );
+    let answers = [&failed, &saved].map(|name| shell.bounds(name).unwrap());
+    let between = (answers[0].right() + answers[1].left()) / 2.0;
+    shell.click_at(point(between, answers[0].center().y));
+    assert_eq!(
+        ruling(&mut shell, hero),
+        (true, None),
+        "between the answers"
+    );
+    // The keys answer for the first player again.
+    shell.click("Failed: the save of Sable Harrowgate");
+    shell.click("Sable Harrowgate · Save failed");
     shell.click("Roll damage");
     shell.expect_unclipped("All failed");
     shell.press("enter");
@@ -281,13 +336,39 @@ fn a_save_hits_each_target_by_its_own_result() {
     shell.expect_contains("Brannoch Vale: F failed, H saved.");
     shell.press("h");
     shell.expect_contains("Iselle Marrowind: F failed, H saved.");
-    whole(&mut shell, &["Failed: the save of Iselle Marrowind"]);
-    shell.click("Saved: the save of Iselle Marrowind");
+    whole(&mut shell, &[&*failed]);
+    shell.click(&*saved);
     shell.expect_contains("Oren Thistlewick: F failed, H saved.");
     assert_eq!(shell.expect_unclipped(&*actor), card, "the card stays");
     shell.click("Others failed");
     assert!(shell.read_run(|run| run.open_saves().is_empty()));
     shell.capture("run-rolls__07f-saves-recorded__1200x800");
+    // With the damage rolled, the mark changes the share. Ctrl+click takes the target out.
+    let mark = |shell: &mut Shell, who: &str| {
+        let row = index(shell, who);
+        let words = shell.read_run(|run| run.row_badge(row)).unwrap();
+        whole(shell, &[&*format!("{who} · {words}")]);
+        words
+    };
+    let was = mark(&mut shell, hero);
+    shell.click(&*name);
+    assert_eq!(mark(&mut shell, hero), was, "a press beside the mark");
+    assert!(was.ends_with("(half)"));
+    twice(&mut shell, &was);
+    assert_eq!(mark(&mut shell, hero), was);
+    shell.click(&format!("{hero} · {was}"));
+    shell.click(&*failed);
+    assert_eq!(ruling(&mut shell, hero), ruled("Save failed"));
+    assert_ne!(mark(&mut shell, hero), was, "the share follows the ruling");
+    let now = mark(&mut shell, hero);
+    shell.click(&format!("{hero} · {now}"));
+    shell.click(&*saved);
+    assert_eq!(mark(&mut shell, hero), was);
+    ctrl_click(&mut shell, &name);
+    assert_eq!(ruling(&mut shell, hero), (false, None));
+    ctrl_click(&mut shell, &name);
+    shell.click(&*saved);
+    assert_eq!(mark(&mut shell, hero), was);
     shell.press("enter");
     let after = [(0, 10), (1, 5), (2, 5), (3, 10)].map(|(at, hit)| before[at] - hit);
     assert_eq!(life(&mut shell), after);

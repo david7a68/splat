@@ -42,6 +42,38 @@ fn alone(act: super::OnClick) -> super::OnClick {
     })
 }
 
+/// A double click is one act. An answer, a result and the row itself come under one pointer in turn.
+fn once(act: super::OnClick) -> super::OnClick {
+    Box::new(move |event, window, cx| {
+        if event.click_count() < 2 {
+            act(event, window, cx);
+        }
+    })
+}
+
+/// Underlined words in a row with a press of their own, which does not reach the row.
+fn pressed_words(
+    words: gpui::Stateful<gpui::Div>,
+    name: String,
+    hint: String,
+    press: super::OnClick,
+) -> impl IntoElement {
+    let words = kit::row_control(words.underline())
+        .min_h(theme::MIN_TARGET)
+        .min_w(theme::MIN_TARGET)
+        .cursor_pointer()
+        .on_click(alone(press))
+        .with_tooltip(hint);
+    kit::named_target(words, gpui::Role::Button, name)
+}
+
+/// A press on it does nothing, also to the row.
+fn still<E: InteractiveElement + Styled>(element: E) -> E {
+    kit::row_control(element)
+        .min_h(theme::MIN_TARGET)
+        .cursor_default()
+}
+
 fn side_mark(side: &str, size: f32) -> gpui::Div {
     let c = colors().side;
     let mark = div().size(px(size)).flex_none();
@@ -503,6 +535,9 @@ struct Part {
     /// The press opens the rule's card here.
     card: Option<ElementId>,
     joined: bool,
+    /// It belongs to `Save? Failed · Saved`. A press between the answers does not reach the row, and
+    /// a double click is one act.
+    ruling: bool,
 }
 
 fn part(words: impl Into<String>, color: Hsla) -> Part {
@@ -669,6 +704,7 @@ impl States {
             // The question goes first where there is no room: the answers have presses.
             let asks = Part {
                 said: true,
+                ruling: true,
                 ..part("Save?", c.text)
             };
             first.push(asks);
@@ -676,6 +712,7 @@ impl States {
                 let name = format!("{words}: the save of {who}");
                 let answer = Part {
                     joined: at == 0,
+                    ruling: true,
                     ..part(words, c.accent)
                 };
                 first.push(answer.act(name, move |run, index| {
@@ -1075,7 +1112,8 @@ fn draw_states(
         if at > 0 {
             let dot = if part.joined { "\u{a0}" } else { " ·\u{a0}" };
             let dot = kit::text(Type::Body, colors().muted, dot);
-            line = line.child(dot.text_size(size).line_height(line_height).flex_none());
+            let dot = dot.text_size(size).line_height(line_height).flex_none();
+            line = line.child(if part.ruling { still(dot) } else { dot });
         }
         let words = part.shown();
         let element = kit::text(Type::Body, part.color, words.clone())
@@ -1088,16 +1126,13 @@ fn draw_states(
         let card = part.card.as_ref();
         let card = card.and_then(|id| kit::link_card::pinned(id, window, cx));
         let Some((name, press)) = part.press.filter(|_| live) else {
+            let element = if part.ruling { still(element) } else { element };
             line = line.child(kit::target(element, words));
             continue;
         };
-        let element = kit::row_control(element.underline())
-            .min_h(theme::MIN_TARGET)
-            .min_w(theme::MIN_TARGET)
-            .cursor_pointer()
-            .on_click(alone(on_row(cx, p, press)))
-            .with_tooltip(name.clone());
-        let element = kit::named_target(element, gpui::Role::Button, name);
+        let press = on_row(cx, p, press);
+        let press = if part.ruling { once(press) } else { press };
+        let element = pressed_words(element, name.clone(), name, press);
         // Beside the words, so that it has neither their line nor their cut.
         let place = div().relative().child(element).children(card);
         line = line.child(match gives {
@@ -1350,14 +1385,30 @@ fn row_result(run: &Run, index: usize) -> Option<String> {
     run.row_badge(index).or_else(|| run.save_outcome(index))
 }
 
-/// On the line of the states, so that both stand on one baseline.
-fn badge(run: &Run, index: usize, words: String, line: Pixels) -> impl IntoElement {
+/// On the line of the states, so that both stand on one baseline. The result of a save is a button
+/// as wide as its words, which asks for the ruling again.
+fn badge(
+    run: &Run,
+    index: usize,
+    words: String,
+    live: bool,
+    line: Pixels,
+    cx: &Context<SplatRoot>,
+) -> gpui::Div {
     let p = &run.rows()[index];
     let text = kit::text::one_line(Type::Small, colors().accent, words.clone());
     let line = text.line_height(line);
     let name = format!("{} · {words}", p.shown_name());
-    let badge = super::cut(named(format!("run-row-roll-{}", p.key)), line, words);
-    kit::named_target(badge, gpui::Role::Label, name)
+    let id = named(format!("run-row-roll-{}", p.key));
+    if !(live && run.save_ruled(index)) {
+        let badge = super::cut(id, line, words);
+        return div().child(kit::named_target(badge, gpui::Role::Label, name));
+    }
+    let ask = on_row(cx, p, in_row(Run::ask_again));
+    let hint = format!("{words}\nClick to rule again.");
+    let badge = div().id(id).min_w_0().child(line);
+    let badge = pressed_words(badge, name, hint, once(ask));
+    kit::flex_row().min_w_0().child(badge)
 }
 
 fn row(
@@ -1462,6 +1513,11 @@ fn row(
         cut.get_or_insert_default()
             .push_str(&format!("\n{}", state_words.join(" · ")));
     }
+    let ruled = live && run.ruled_by_dm(index);
+    if ruled {
+        cut.get_or_insert_default()
+            .push_str("\nCtrl+click removes this target.");
+    }
     let has_states = !parts.is_empty();
     let second_line = has_states || result.is_some();
     let line = if plan.beside {
@@ -1470,7 +1526,7 @@ fn row(
         UNDER
     };
     let states = has_states.then(|| draw_states(p, parts, scale, live, line, window, cx));
-    let result = result.map(|words| badge(run, index, words, line));
+    let result = result.map(|words| badge(run, index, words, live, line, cx));
     let states = if stacked {
         kit::v_flex().children(states).children(result)
     } else {
@@ -1528,13 +1584,18 @@ fn row(
     let menu_id = row_menu_id(&p.key);
     let opener = menu_id.clone();
     let pointer = match run.aims(index) {
+        _ if ruled => gpui::CursorStyle::Arrow,
         true => gpui::CursorStyle::Crosshair,
         false => gpui::CursorStyle::PointingHand,
+    };
+    let on_click: fn(super::OnClick) -> super::OnClick = match run.save_caster() {
+        Some(_) => once,
+        None => |act| act,
     };
     let row = row
         .cursor(pointer)
         .aria_selected(selected)
-        .on_click(on_row(cx, p, |root, index, window, cx| {
+        .on_click(on_click(on_row(cx, p, |root, index, window, cx| {
             let keys = window.modifiers();
             let click = match (keys.secondary(cx), keys.shift) {
                 (true, _) => Some(crate::rolls::Mode::Disadvantage),
@@ -1547,7 +1608,7 @@ fn row(
                     run.page.focus = Some(FocusTarget::Roster);
                 }
             })(root);
-        }))
+        })))
         .on_mouse_down(MouseButton::Right, move |_, window, cx| {
             kit::menu::open_popup(opener.clone(), window, cx);
         });
@@ -1658,6 +1719,6 @@ fn row_menu(
         });
         menu = menu.item(item.on_click(read));
     }
-    menu = menu.item(remove_item().on_click(on_row(Run::remove_row)));
+    menu = menu.item(remove_item().on_click(on_row(Run::remove_by_menu)));
     Some(menu.on_row().into_any_element())
 }

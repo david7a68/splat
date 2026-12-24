@@ -361,10 +361,15 @@ impl Run {
         if let Some(open) = self.page.live_initiative.filter(|open| *open != index) {
             self.leave_total(open);
         }
+        let ctrl = mode == Some(crate::rolls::Mode::Disadvantage);
+        // A press beside the mark throws no ruling away. Ctrl+click and Space take the target out.
+        if self.ruled_by_dm(index) && !ctrl {
+            return;
+        }
         if self.target(index, mode) {
             return;
         }
-        if mode == Some(crate::rolls::Mode::Disadvantage) {
+        if ctrl {
             self.toggle_target(index);
         } else {
             self.select(index);
@@ -418,6 +423,14 @@ impl Run {
 
     pub fn remove_row(&mut self, row: usize) {
         self.run_command(Command::Remove(row));
+    }
+
+    /// From the menu of a row. The keyboard goes where the panel is, not to the next row.
+    pub fn remove_by_menu(&mut self, row: usize) {
+        self.remove_row(row);
+        if self.error.is_none() {
+            self.page.keyboard_row = None;
+        }
     }
 
     pub fn toggle_concentration(&mut self, index: usize) {

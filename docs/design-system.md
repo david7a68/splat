@@ -3247,6 +3247,7 @@ sync state. The accessible name holds every word. Each part has its own press:
 | A count of uses | Spends one; at 0 opens the row's menu |
 | A recharge | Marks it spent. A spent one that rolls at a turn opens the row's menu, and another one rolls |
 | `Failed · Saved` after `Save?` | Records the open save of a target |
+| `Save failed`, `Saved · 3 damage (half)` | Asks for that ruling again: `Save? Failed · Saved` comes back |
 | `Save DC 12` | Rolls the concentration save, or opens the row's menu when there is no bonus |
 | `Apply 8 damage` | Applies the number that the DM left on the row |
 | `Save needed: 9 damage` | Opens the row's menu for the ruling: `Full`, `Half` or `Drop` |
@@ -3272,9 +3273,10 @@ turns, `Read <condition>` and `Remove from fight`.
   (`Run::row_of`), and its own timers stand still. In Setup a number stops nothing, because no row shows it: it goes
   and comes with its creature. Only the row that left stops being a target, also when the turn leaves with it. A
   number in Amount stays with the targets that are left. An armed action ends with its actor or its last target. The
-  keyboard always goes to the next row on screen, so the same keys take the next one out. When the chosen row leaves
-  and no target is left, the creature that has the turn is chosen, and in Setup the keyboard's row. A hero who comes
-  back without HP (`Add to fight`) comes back absent, so that `Edit` has a row.
+  Delete key goes on to the next row on screen, so the same key takes the next one out. After the menu in the fight,
+  the keyboard goes where the panel is. When the chosen row leaves and no target is left, the creature that has the
+  turn is chosen, and in Setup the keyboard's row. A hero who comes back without HP (`Add to fight`) comes back
+  absent, so that `Edit` has a row.
 
 **Setup.** Each row has the name, `+1` and `Roll` for an NPC, the initiative field, the two arrows for a tie, the
 place, `Here` and the menu on one line. **+1** adds one more creature of this kind to the same side.
@@ -3544,7 +3546,10 @@ without one shows `Save? Failed · Saved` on its row. `F` and `H` answer for the
 the keyboard goes to the next one. With Notes open a letter is a word for the note, so the hint names no key (`RunPage::letters_are_keys`). `Others failed` records the rest. A made save takes half or nothing by the
 spell's rule. `Roll damage` rolls once for all targets, and `Reroll damage` keeps the marks. Each row shows its
 own share, and Enter applies them all. Damage waits while a target still needs a save, and one line names them,
-first the one that `F` and `H` answer for.
+first the one that `F` and `H` answer for. The result on a row is a button that asks for the ruling again. A click
+on the rest of a row that the DM ruled on does nothing, and the row's hint says so: only Ctrl+click and Space take
+that target out. A click still takes out a target whose save Splat rolled. While a save action waits, a double click
+on a row, an answer or a result is one act. A press on `Save?` or between its answers does nothing.
 
 **Undo of the damage** gives an attack or a save back as it stood before the step: its rolls, its targets, the
 number in Amount, and a spell that has not started.
