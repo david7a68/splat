@@ -1075,12 +1075,17 @@ fn subtitle(root: &SplatRoot, item: &Item, index: &ContentIndex) -> Option<AnyEl
     if edit::editable_text(item, index) {
         return None;
     }
+    let find = &root.pages.lookup.jump.find;
     if item.is_world_note() || item.entry.kind == "world" {
         let facts = root.app.lookup.reader.title_facts(item, index);
-        return Some(kit::secondary_text(facts.kind_line).into_any_element());
+        let words = kit::secondary_text(facts.kind_line);
+        return Some(kit::find::searched(Some(find), words));
     }
     let member = party::member_line(root, item.entry.id);
-    Some(entry::lookup_subtitle(item, member))
+    // As in the header: another object opens in Library, where its title is not the same.
+    let find = member.as_ref().map(|_| find);
+    let words = entry::lookup_subtitle(item, member);
+    Some(kit::find::searched(find, words))
 }
 
 /// What a World note is, in one word or two.
