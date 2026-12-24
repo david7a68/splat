@@ -189,8 +189,8 @@ Open **Rest** in **Events**. Each part has a short and a long rest.
 - **Already taken** adds an event to the selected session. You can also record a rest
   on **Timeline**. To count a long rest, assign a session, open the event and
   choose **Count for starting HP**. In a session that you did not play yet, the
-  rest changes HP in that session only, and counts for the campaign from when you
-  play it. **Ignore for starting HP** keeps the event without that effect. This
+  rest changes no HP in older sessions. It counts for the campaign from when you
+  play that session or a newer one. **Ignore for starting HP** keeps the event without that effect. This
   never changes sheets.
 - **Now** applies the rest to the session in play and adds its event. The heading says whether
   it also goes to D&D Beyond. A long rest starts the next fight at full HP. A short rest spends no

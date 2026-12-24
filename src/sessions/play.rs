@@ -254,14 +254,33 @@ impl Sessions {
     /// come, also after its date, until a newer session has one. A note that Splat did not read yet
     /// is to come too.
     pub fn is_to_come(&self, session: Option<Uuid>, book: &Book) -> bool {
-        session.is_some_and(|id| match self.stage(id, book) {
+        session.is_some_and(|id| self.waits_beside(id, None, book))
+    }
+
+    /// Of the sessions in `waiting`, those that are not to come when the DM plays `plays`. The
+    /// oldest is first.
+    pub fn ordered_with(&self, waiting: &[Uuid], plays: Option<Uuid>, book: &Book) -> Vec<Uuid> {
+        let waiting = waiting.iter().copied();
+        let mut ordered: Vec<_> = waiting
+            .filter(|id| !self.waits_beside(*id, plays, book))
+            .collect();
+        ordered.sort_by_key(|id| std::cmp::Reverse(self.place_of(*id)));
+        ordered.dedup();
+        ordered
+    }
+
+    /// `is_to_come`, when the DM plays `plays`.
+    fn waits_beside(&self, id: Uuid, plays: Option<Uuid>, book: &Book) -> bool {
+        let played = |id| plays == Some(id) || self.has_play(id, book);
+        match self.stage(id, book) {
+            _ if plays == Some(id) => false,
             Some(stage) => stage == Stage::Planned,
             None if self.folder_read.was_played(id).is_none() => true,
             None => self.place_of(id).is_none_or(|at| {
                 let mut newer = self.notes[..at].iter();
-                !newer.any(|note| self.has_play(note.id, book))
+                !newer.any(|note| played(note.id))
             }),
-        })
+        }
     }
 
     /// The word of a row. Most rows of a long list were played: only the others say it.
