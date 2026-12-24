@@ -791,7 +791,7 @@ fn unsent_words_stay_with_their_row() {
     shell.show_page(Page::Timeline);
     shell.press("ctrl-q");
     shell.expect_unclipped("Close without saving");
-    shell.click(&*format!("Go back to DM note for {HERO} in Run"));
+    shell.click(&*format!("Go back to note for {HERO} in Run"));
     shell.press("end");
     shell.type_text(" please");
     shell.press("enter");
