@@ -161,10 +161,11 @@ pub(crate) fn poll_editor(
     })
 }
 
-/// What had the keyboard before Ctrl+J. A tab of the same tile has its editor or its search again.
+/// What had the keyboard before Ctrl+J. In another tab of the same tile, `focus` is the tile, and
+/// the control has the keyboard again when its tab draws it.
 struct Back {
     focus: gpui::FocusHandle,
-    tab: Option<(TabKey, bool)>,
+    tab: Option<(TabKey, Option<kit::pane_step::Origin>)>,
 }
 
 fn kept_editor<'a>(
@@ -653,10 +654,11 @@ pub(super) fn view(room: &mut Room, section: &Section) -> View {
     let populated = editing.is_some() || matches!(found, Found::Words(_));
     if room.arranging && populated {
         let words = match found {
-            Found::Words(range) => &text[range],
-            _ => "",
+            Found::Words(range) => range,
+            _ => 0..0,
         };
-        return View::body(Body::Content(room.preview(words)));
+        let prose = kit::TileProse::new(room.id("still"), text);
+        return View::body(Body::Content(prose.still(words, editing.is_some())));
     }
     if editing.is_none() {
         keyboard_to_tile(room);
@@ -1113,13 +1115,12 @@ pub(crate) fn notes_key(
         let back = root.pages.screen.tab(key, cx).kind.section.back.take();
         if let Some(Back { focus, tab }) = back.filter(|_| inside) {
             window.focus(&focus, cx);
-            if let Some((tab, wrote)) = tab
+            if let Some((tab, Some(control))) = tab
                 && tabs::choose(root, &tab, window, cx)
-                && wrote
             {
-                match kept_editor(root, &tab) {
+                match kept_editor(root, &tab).filter(|_| control.writing()) {
                     Some((_, editor)) => editor.clone().focus(window, cx),
-                    None => root.app.lookup.take_keyboard(),
+                    None => root.pages.screen.returns = Some((focus, control)),
                 }
             }
             return true;
@@ -1133,12 +1134,7 @@ pub(crate) fn notes_key(
         let goes = switch && tile.contains_focused(window, cx);
         let focus = if goes { Some(tile) } else { window.focused(cx) };
         let tab = super::super::current_tab(root, &key.tile).filter(|_| goes);
-        let tab = tab.map(|tab| {
-            let editor = kept_editor(root, &tab).map(|(_, editor)| editor.clone());
-            let searches = grid.lookup_tab().as_ref() == Some(&tab) && kit::field::typing(window);
-            let wrote = editor.map_or(searches, |editor| editor.focused(window, cx));
-            (tab, wrote)
-        });
+        let tab = tab.map(|tab| (tab, kit::pane_step::Origin::here(window, cx)));
         let back = focus.map(|focus| Back { focus, tab });
         if switch && !tabs::choose(root, key, window, cx) {
             return false;

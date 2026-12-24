@@ -786,7 +786,7 @@ fn the_results_do_not_cover_the_grid() {
                 place.row = row;
                 app.screen.place_tile(&key, place).unwrap();
             }
-            app.screen.add_grid().unwrap();
+            app.screen.add_grid("Grid 3").unwrap();
             app.screen.remove_grid("notes").unwrap();
         });
         let grid = shell.expect_bounds("screen-grid", "the grid");

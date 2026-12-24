@@ -189,7 +189,7 @@ impl Draw {
     ) -> FocusHandle {
         let same = hash(same);
         self.kept.update(cx, |kept, cx| {
-            let new = || (same, cx.focus_handle().tab_stop(true));
+            let new = || (same, cx.focus_handle().tab_stop(!self.doc.still));
             let slot = kept.focus.entry((control, kind)).or_insert_with(new);
             if slot.0 != same {
                 *slot = new();

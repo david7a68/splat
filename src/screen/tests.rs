@@ -76,7 +76,7 @@ fn each_tile_keeps_its_last_undo() {
     let mut desk = Desk::new(Some(LAYOUT));
     desk.screen.remove_tile(&desk.key("fight")).unwrap();
     desk.move_to("party", 2, 3).unwrap();
-    desk.screen.add_grid().unwrap();
+    desk.screen.add_grid("Grid 2").unwrap();
     let all = [
         "Added “Grid 2”.",
         "Moved “Party” in Table, column 3, row 4.",
@@ -154,7 +154,7 @@ fn removed_grids_go_back_to_their_places() {
 
     // Two of one name: each result keeps the number that its grid had at the act.
     let mut desk = Desk::new(Some(&LAYOUT.replace("Table", "Grid 2")));
-    let twin = desk.screen.add_grid().unwrap();
+    let twin = desk.screen.add_grid("Grid 3").unwrap();
     desk.screen.rename_grid(&twin, "Grid 2").unwrap();
     desk.screen.remove_grid("table").unwrap();
     let words = ["Removed grid “1 · Grid 2”.", "Renamed “2 · Grid 2”."];
@@ -207,7 +207,7 @@ fn a_write_keeps_a_change_from_outside() {
 
     // Another campaign with the same bytes: the result does not go along.
     let mut desk = Desk::new(None);
-    desk.screen.add_grid().unwrap();
+    desk.screen.add_grid("Grid 2").unwrap();
     let other = Desk::new(desk.disk().as_deref());
     look(&mut desk.screen, other.folder.path());
     assert!(desk.words().is_empty());
@@ -296,6 +296,40 @@ fn a_wrong_file_says_where() {
     assert!(read(br#"{ "version": 2, "grids": [] }"#).is_err());
     let screen = built_in();
     assert_eq!(read(&write(&screen)).unwrap(), screen);
+}
+
+/// A line moves each tile that touches it, and stops at the least size and at another tile.
+#[test]
+fn a_line_between_tiles_moves_them_together() {
+    let mut desk = Desk::new(Some(LAYOUT));
+    for (tile, col, row, cols, rows) in [("party", 0, 0, 4, 3), ("fight", 4, 0, 4, 6)] {
+        let place = Place::new(col, row, Span { cols, rows }).unwrap();
+        desk.screen.place_tile(&desk.key(tile), place).unwrap();
+    }
+    let low = Place::new(0, 3, Span { cols: 4, rows: 3 }).unwrap();
+    let low = Tile::new("low".to_owned(), low, vec![Tab::new("c", Kind::Due)]);
+    let new = New::Tile {
+        tile: low,
+        beside: None,
+    };
+    desk.screen.add("table", new, None).unwrap();
+    let grid = desk.screen.screen().unwrap().grids[0].clone();
+    let seams = grid.seams();
+    assert_eq!(seams.len(), 2, "{seams:?}");
+    let down = seams.iter().find(|seam| !seam.across).unwrap();
+    assert_eq!((down.at, down.along.clone()), (4, 0..6));
+    let cols = |to| {
+        let mut places = grid.slide(down, to);
+        places.sort_by_key(|(id, _)| id.clone());
+        let cols = places
+            .into_iter()
+            .map(|(_, place)| (place.col, place.span.cols));
+        cols.collect::<Vec<_>>()
+    };
+    assert_eq!(cols(5), [(5, 3), (0, 5), (0, 5)], "fight, low, party");
+    assert_eq!(cols(4), []);
+    let least = grid.tile("fight").unwrap().least().cols;
+    assert_eq!(cols(12)[0], (8 - least, least), "as far as it goes");
 }
 
 #[test]

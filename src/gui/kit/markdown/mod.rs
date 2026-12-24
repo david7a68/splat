@@ -138,6 +138,7 @@ pub struct Options {
     wide_tables: bool,
     in_row: bool,
     keeps_ctrl: bool,
+    still: bool,
     file: Option<NoteFile>,
     rolls: Option<Uuid>,
     on_link: Option<OnLink>,
@@ -472,6 +473,11 @@ impl Markdown {
     pub(crate) fn read_note(mut self) -> Self {
         self.view = View::Note;
         self.prose_width(NOTE_MEASURE)
+    }
+
+    pub(super) fn still(mut self) -> Self {
+        self.still = true;
+        self
     }
 
     pub fn written(self) -> Self {
