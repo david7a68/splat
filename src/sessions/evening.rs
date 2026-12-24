@@ -1,7 +1,7 @@
 //! What an evening of play left: the events of the session, and the World notes made meanwhile.
 //! The DM adds both to the session's note in one act.
 use super::*;
-use crate::lookup::{ContentIndex, NoteFile};
+use crate::lookup::{ContentIndex, Item, NoteFile};
 use crate::sessions::{
     Headings, NotShown, WHAT_HAPPENED, add_below, bare, inserted_in, section_text,
 };
@@ -93,6 +93,12 @@ fn button(evening: &Evening) -> Option<String> {
     Some(format!("Add {words}"))
 }
 
+/// The campaign's own World notes, with or without a type. Enter on a new link makes one without.
+fn world_notes(index: &ContentIndex) -> impl Iterator<Item = &Item> {
+    let items = index.items.iter().map(AsRef::as_ref);
+    items.filter(|item| crate::world::edit::editable_text(item, index))
+}
+
 /// Puts the lines in the section, or under a new heading, where the note shows them.
 fn put<Id>(
     body: &mut String,
@@ -115,9 +121,7 @@ impl Sessions {
             return;
         };
         if self.before_play.is_none() {
-            let notes = index.items.iter();
-            let notes = notes.filter(|item| crate::world::edit::editable(item, index));
-            let notes = notes.map(|item| item.entry.id).collect();
+            let notes = world_notes(index).map(|item| item.entry.id).collect();
             self.before_play = Some(Rc::new(Before { session, notes }));
         }
     }
@@ -128,10 +132,8 @@ impl Sessions {
         let Some(before) = before.filter(|before| before.session == session) else {
             return Vec::new();
         };
-        let items = index.items.iter();
-        let items = items.filter(|item| !before.notes.contains(&item.entry.id));
-        let made = items.filter(|item| crate::world::edit::editable(item, index));
-        made.map(|item| item.entry.id).collect()
+        let ids = world_notes(index).map(|item| item.entry.id);
+        ids.filter(|id| !before.notes.contains(id)).collect()
     }
 
     /// What the open note does not have of `evening`. An event that moved to another session and a
