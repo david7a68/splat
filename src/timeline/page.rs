@@ -333,6 +333,10 @@ impl TimelinePage {
         let mut words = design::count(total, "event", "events");
         if !self.filters.all() {
             words = format!("{} of {words}", self.view(book).len());
+            // In the header the count moves no field when a changed title starts or stops to match.
+            if !self.outside_filters.is_empty() {
+                words += &format!(" · {} outside filters", self.outside_filters.len());
+            }
         }
         if let Some(now) = book.shape().now {
             words.push_str(&format!(" · Now: {}", now.words()));
@@ -677,6 +681,17 @@ mod tests {
             page.follow_choices(listing, || two(label), &book);
             assert_eq!(*page.view(&book), rows, "{label}");
         }
+        // The row that the DM edits stays, also when its session gets another number.
+        search(&mut page, "bridge session 2");
+        assert_eq!(*page.view(&book), [2]);
+        let bridge = book.events()[2].id.clone();
+        book.edit_event(&bridge, |event| event.title = "Ford".into());
+        assert_eq!(*page.view(&book), [2], "the DM types");
+        for (listing, label) in [(4, "Session 7"), (5, "Session 2")] {
+            page.follow_choices(listing, || two(label), &book);
+            assert_eq!(*page.view(&book), [2], "the edited row in {label}");
+        }
+        book.edit_event(&bridge, |event| event.title = "Bridge".into());
         search(&mut page, "toll gate");
         assert_eq!(*page.view(&book), [5]);
         assert_eq!(page.header_context(&book), "1 of 6 events · Now: Day 2");

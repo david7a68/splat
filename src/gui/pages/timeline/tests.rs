@@ -6,6 +6,7 @@ use crate::fixtures::Seed;
 use crate::gui::harness::{MouseInput, Query, Shell, pointer};
 use crate::gui::pages::library::tests::second_campaign;
 use crate::gui::pages::sessions::tests::{new_session, new_session_on_page, session_file};
+use crate::gui::theme::{FOCUS_WIDTH, HAIRLINE_WIDTH};
 use crate::sessions::page::PlanAct;
 use crate::timeline::{Event, Kind, Moment};
 use gpui::{px, size};
@@ -794,7 +795,8 @@ fn a_search_reads_days_and_shows_the_line_that_it_found() {
     shell.expect_unclipped("Show one session");
     for (title, count) in [("Dock", true), ("Dockside chase", false), ("Chase", true)] {
         shell.replace_in("Title", title);
-        assert_eq!(shell.shows_text("1 outside filters"), count, "{title}");
+        let outside = shell.has_text(|text| text.contains("1 outside filters"));
+        assert_eq!(outside, count, "{title}");
         assert_eq!(fields(&mut shell), initial, "{title}");
         shell.expect_unclipped(&row(&new));
     }
@@ -803,7 +805,8 @@ fn a_search_reads_days_and_shows_the_line_that_it_found() {
 #[test]
 fn event_notes_link_to_events_and_make_notes() {
     let mut shell = Shell::small("timeline-small", Seed::Campaign);
-    shell.click_through(&["Timeline", "Start Day 1", "Add long rest to Timeline"]);
+    shell.click_through(&["Timeline", "Start Day 1", "Add event"]);
+    shell.click(Query::menu("Long rest"));
     let [day, rest] = ids(&mut shell).try_into().unwrap();
     shell.capture("session-notes__18-timeline-event__960x640");
     shell.click(NOTES);
@@ -1293,7 +1296,7 @@ fn insert_after_the_same_event_by_mouse_menu_or_key() {
         }
         shell.click("Days");
         assert_eq!(rows(&mut shell), [0, 4]);
-        assert!(!shell.shows_text("1 outside filters"));
+        assert!(!shell.has_text(|text| text.contains("outside filters")));
         if destination.is_none() {
             shell.click_through(&["All", "Show one session", "No session"]);
             assert_eq!(rows(&mut shell), [2]);
@@ -1860,6 +1863,62 @@ fn a_journey_crosses_a_day_mark_and_points_to_the_next_one() {
     assert!(views.compact.1 < views.desktop.1 && views.desktop.1 < views.tall.1);
 }
 
+/// Beside a panel the acts stand on one line, so the story starts high. The filters end with the
+/// list that they filter.
+#[test]
+fn the_head_of_the_timeline_leaves_room_for_the_story() {
+    let views = crate::gui::harness::layouts("timeline-head", Seed::Campaign, |shell| {
+        shell.update_app(crate::gui::pages::sessions::tests::play_new_session);
+        shell.update_and_notify(|root| {
+            let book = &mut root.app.timeline;
+            for day in 0..40 {
+                let kind = if day % 4 == 0 {
+                    Kind::Day
+                } else {
+                    Kind::Travel
+                };
+                book.add(kind, None);
+            }
+            book.save();
+        });
+        shell.show_page(crate::Page::Timeline);
+        // The list has the lane of its scroll bar.
+        let one_edge = |shell: &mut Shell| {
+            let parts = ["Events", "Show one session"];
+            let [list, filter] = parts.map(|part| shell.expect_unclipped(part).right());
+            // Each one is measured inside its own border.
+            let edges = [list + FOCUS_WIDTH, filter + HAIRLINE_WIDTH];
+            assert_eq!(edges[0], edges[1], "one right edge");
+        };
+        shell.capture_step("timeline-head__alone");
+        one_edge(shell);
+        shell.press("ctrl-k");
+        assert!(shell.lookup_open());
+        shell.capture_step("timeline-head__lookup");
+        one_edge(shell);
+        let day = format!("id:timeline-add-{}", Kind::Day.word());
+        let day = shell.expect_unclipped(&day);
+        let last = match shell.bounds("Add Major event") {
+            Some(last) => last,
+            None => shell.expect_unclipped("Add event"),
+        };
+        assert_eq!(last.top(), day.top(), "one line");
+        let to = shell.expect_unclipped(ADD_TO);
+        assert!(to.right() <= day.left(), "beside {ADD_TO}");
+        if shell.size().width == px(1200.) {
+            shell.click("Add event");
+            shell.capture_step("timeline-head__kinds");
+            let before = ids(shell).len();
+            shell.click(Query::menu("Major event"));
+            assert_eq!(ids(shell).len(), before + 1);
+            shell.press("ctrl-z");
+        }
+        shell.whole_rows("timeline-row-t-")
+    });
+    assert!(views.minimum < views.narrow && views.compact < views.desktop);
+    assert!(views.desktop < views.tall);
+}
+
 #[test]
 fn a_rest_after_a_fight_counts_for_its_session() {
     let mut shell = Shell::new("timeline-linked", Seed::Plain);
@@ -2138,10 +2197,11 @@ fn the_timeline_at_each_window_size() {
         )
     });
     assert!(views.compact.4 < views.desktop.4 && views.desktop.4 < views.tall.4);
-    assert!(views.narrow.5 < views.desktop.5 && views.tall.5 < views.full_4k.5);
+    // The search ends with the list. A narrow page gives it a line of its own.
+    assert!(views.tall.5 < views.full_4k.5);
     assert!(views.narrow.2 < views.desktop.2, "more room for the title");
     assert!(
-        views.narrow.3 < views.desktop.3 && views.tall.3 < views.full_4k.3,
+        views.tall.3 < views.full_4k.3,
         "search uses the space beside the filters"
     );
     assert!(views.minimum.1 < views.narrow.1);

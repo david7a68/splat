@@ -306,10 +306,11 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
             )
             .into_any_element();
     }
-    page = page
-        .child(filters(root, width, window, cx))
-        .child(kit::gap(XS));
     let measure = (width - S - detail_width(width)).clamp(LIST_MEASURE, LIST_MEASURE * 2.);
+    // The filters end where the list that they filter ends.
+    page = page
+        .child(filters(root, width.min(measure), window, cx))
+        .child(kit::gap(XS));
     let content = width.min(measure + S + detail_width(width));
     let column = kit::EdgeColumn::new(
         kit::edge::TIMELINE,
@@ -786,6 +787,8 @@ fn session_name(root: &SplatRoot, id: Option<uuid::Uuid>) -> String {
     })
 }
 
+const DESTINATION_WIDTH: Pixels = px(crate::design::tokens::READER_MEASURE / 4.0);
+
 /// The session of new events, with the way back to the one that plays.
 fn destination(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     if root.app.timeline_page.session_choices.is_empty() {
@@ -811,7 +814,7 @@ fn destination(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement 
         cx,
     )
     .clear("No session")
-    .width(px(crate::design::tokens::READER_MEASURE / 4.0))
+    .width(DESTINATION_WIDTH)
     .chosen(name(current), current.map(Session::Named));
     let back = (current != playing).then(|| {
         kit::link("timeline-return-to-play", format!("Use {}", name(playing))).on_click(
@@ -829,6 +832,27 @@ fn destination(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement 
         .child(picker)
         .children(back)
         .into_any_element()
+}
+
+/// The room of `destination` on its line.
+fn destination_width(root: &mut SplatRoot, window: &Window) -> Pixels {
+    use crate::gui::theme::Type;
+    use kit::measure::width;
+    if root.app.timeline_page.session_choices.is_empty() {
+        return width(window, Type::Body, "No sessions yet  New session…") + S * 2.;
+    }
+    let current = destination_id(root, None);
+    let to = width(window, Type::Small, "Add to") + S;
+    if root.app.timeline_page.filters.session.is_some() {
+        let name = session_name(root, current);
+        return to + width(window, Type::Small, &name);
+    }
+    let playing = root.app.sessions.gv_list_playing();
+    let back = (current != playing).then(|| {
+        let back = format!("Use {}", session_name(root, playing));
+        S + width(window, Type::Body, &back)
+    });
+    to + DESTINATION_WIDTH + back.unwrap_or_default()
 }
 
 fn add_controls(
@@ -851,6 +875,7 @@ fn add_controls(
     let unread = root.app.timeline.unreadable().is_some();
     let blocked = unread.then_some("The timeline file must be repaired first.");
     let session = destination_id(root, None);
+    let destination_room = destination_width(root, window) + M;
     let button = |kind: Kind| {
         let button = match kind {
             Kind::Day => {
@@ -881,14 +906,22 @@ fn add_controls(
                 cx.listener(move |root, _, window, cx| add_kind(root, kind, None, window, cx)),
             )
     };
-    // Day 1 is the first step, so the other events of an empty timeline wait in a menu.
-    let (shown, rest) = Kind::ALL.split_at(if empty { 1 } else { Kind::ALL.len() });
-    let more = empty.then(|| {
-        let other =
+    // Day 1 is the first step, so the other events of an empty timeline wait in a menu. They also
+    // wait there when their buttons do not fit on one line.
+    let line: Pixels = Kind::ALL
+        .map(|kind| button(kind).width(window))
+        .iter()
+        .sum();
+    let one_menu = empty || line + destination_room > width;
+    let (shown, rest) = Kind::ALL.split_at(if one_menu { 1 } else { Kind::ALL.len() });
+    let more = one_menu.then(|| {
+        let other = if empty {
             kit::Button::quiet("timeline-add-other", format!("Other event {}", icons::DOWN))
                 .name("Add another event")
-                .density(Density::Read)
-                .blocked(blocked);
+        } else {
+            kit::Button::quiet("timeline-add-other", "Add event").icon(icons::ADD)
+        };
+        let other = other.density(Density::Read).blocked(blocked);
         let menu = kit::MenuButton::new("timeline-other-events", other);
         kinds(rest, cx)
             .into_iter()
@@ -940,12 +973,6 @@ fn filters(
     } else {
         S + SESSION_WIDTH
     };
-    let outside = page.outside_filters.len();
-    let extra = (outside > 0).then(|| format!("{outside} outside filters"));
-    // A changed title can start or stop matching without moving either field.
-    let count = "88888 outside filters";
-    let reserved =
-        reserved + kit::measure::width(window, crate::gui::theme::Type::Small, count) + S;
     let beside = width - tabs.width(window) - L - reserved;
     let inline = beside >= crate::gui::theme::READER_MEASURE / 2.;
     let search_width = if inline { beside } else { width - reserved };
@@ -980,8 +1007,7 @@ fn filters(
     let controls = kit::h_flex()
         .gap(S)
         .child(keys.field(search, cx))
-        .children(session)
-        .children(extra.map(kit::secondary_text));
+        .children(session);
     let line = match inline {
         true => kit::h_flex().gap(L),
         false => kit::v_flex().gap(S),
