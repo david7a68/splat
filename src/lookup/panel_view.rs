@@ -430,6 +430,12 @@ impl Lookup {
         self.load.checked = false;
     }
 
+    /// The DM asks for it after a failed read.
+    pub fn read_again(&mut self) {
+        self.error = None;
+        self.refresh();
+    }
+
     pub fn refresh(&mut self) {
         self.files_written(Changed::Everything);
     }

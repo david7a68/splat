@@ -123,6 +123,12 @@ impl NoteState {
         }
     }
 
+    /// The letter of a closed table cell under a point.
+    fn pointed_cell(&self, position: Point<Pixels>) -> Option<Hit> {
+        let (_, at) = self.probe.cell(position)?;
+        Some(self.hit(self.now(at)?.get()))
+    }
+
     /// The byte of the note under a point: of the open block, else of the drawn block nearest.
     fn pointed(&self, position: Point<Pixels>, cx: &App) -> Option<Hit> {
         let (model, input, column) = (&self.model, self.input.read(cx), self.scroll.bounds());
@@ -246,10 +252,12 @@ impl Ed<'_, '_> {
         let again = again.and_then(|(_, at)| self.model.read(&at).copied());
         let clicks = again.map_or(1, |_| event.click_count);
         let at = self.in_cell(origin, self.cx);
-        let cell = || self.now(self.probe.cell(at)?.1);
-        let hit = match again.or_else(cell) {
+        let hit = match again {
             Some(at) => Some(self.hit(at.get())),
-            None => self.pointed(at, self.cx),
+            None => {
+                let cell = self.pointed_cell(at);
+                cell.or_else(|| self.pointed(at, self.cx))
+            }
         };
         let mut hit = hit.unwrap_or_else(|| self.hit(self.model.source().len()));
         if press != Press::Control {
@@ -350,7 +358,14 @@ impl Ed<'_, '_> {
 
     fn drag_to(&mut self, grip: Stamped<Grip>, at: Point<Pixels>, frame: Option<Instant>) {
         let before = (self.model.revision(), self.model.selection());
-        let hit = self.pointed(at, self.cx);
+        // A drag that starts in the open cell stays in it.
+        let open = self.model.active_cell().and(self.model.seat());
+        let anchor = self.model.read(&grip).map(|grip| grip.selection.anchor);
+        let own = open
+            .zip(anchor)
+            .is_some_and(|(cell, at)| cell.seat(at).is_some());
+        let cell = self.pointed_cell(at).filter(|_| !own);
+        let hit = cell.or_else(|| self.pointed(at, self.cx));
         let head = hit.and_then(|hit| self.model.carry(&hit.at));
         if hold_to(&mut self.model, &grip, head).is_none() {
             return self.cancel_pointer();

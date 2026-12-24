@@ -1,8 +1,9 @@
 //! What Find searches in a document: the words it shows, each match kept where it is drawn.
 use super::parse::{Block, Words};
+use super::select::word_ground;
 use super::source::{BlockSource, Map};
 use crate::gui::kit::{field::AreaLines, find::Needle};
-use gpui::{App, Bounds, Entity, Pixels};
+use gpui::{App, Bounds, Entity, Hsla, Pixels, Window};
 use gpui_component::input::TextareaState;
 use splat_content_ui::note_editor::projection::Projection;
 use splat_note_editor::table::Cell;
@@ -22,6 +23,8 @@ pub(crate) struct Input {
     pub cell: Option<Cell>,
     pub projection: Option<Arc<Projection>>,
     pub editor: Entity<TextareaState>,
+    /// The words in the text area with their own ground, such as code in a line.
+    pub grounds: Vec<(Range<usize>, Hsla)>,
 }
 
 impl Input {
@@ -32,6 +35,22 @@ impl Input {
 
     pub(super) fn has_in_cell(&self, bytes: &Range<usize>) -> bool {
         self.cell.is_some() && self.range.start <= bytes.start && bytes.end <= self.range.end
+    }
+
+    pub(super) fn ground(&self, window: &mut Window, cx: &App) {
+        let input = self.editor.read(cx);
+        let clip = window.content_mask().bounds;
+        let Some(lines) = AreaLines::visible(input, clip, self.len()) else {
+            return;
+        };
+        for (range, color) in &self.grounds {
+            let shown = range.start.max(lines.shown.start)..range.end.min(lines.shown.end);
+            if !shown.is_empty() {
+                lines.each(input, &shown, |part| {
+                    window.paint_quad(word_ground(part, *color));
+                });
+            }
+        }
     }
 
     /// The places of the bytes of a passage that are in the text area.

@@ -1342,9 +1342,17 @@ impl NoteModel {
         if let Some(open) = self.open.filter(|open| open.hold == Hold::Drag) {
             let anchor = open.selection.anchor.0;
             let head = head.unwrap_or(open.selection.head).0;
-            let selection = self.drawn_range(anchor, head, open.seat.map(Seat::range));
+            // Letters of one closed cell open it, as a press there does.
+            let table = self.table_at(anchor).filter(|_| !self.source_view);
+            let cell = table.as_ref().and_then(|table| table.holding(anchor, head));
+            let table = table.filter(|_| cell.is_some());
+            let seat = cell.or(open.seat.map(Seat::range));
+            let selection = self.drawn_range(anchor, head, seat);
             self.moved();
-            self.go(selection);
+            match table {
+                Some(table) => self.go_in(selection, Some(&table)),
+                None => self.go(selection),
+            }
         }
     }
 

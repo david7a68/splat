@@ -896,6 +896,24 @@ fn panel_note_handle(root: &crate::gui::SplatRoot) -> crate::gui::kit::NoteHandl
     super::note::handle(root, super::NoteView::Panel).expect("the panel's editor")
 }
 
+/// A page that fits the window after a resize shows its start again.
+#[test]
+fn a_resize_brings_a_short_note_back() {
+    let mut shell = Shell::sized("session-note-resize", Seed::Campaign, 1200., 500.);
+    new_session_on_page(&mut shell, "Watch at the ford");
+    set_note(&mut shell, &"The ferryman waits.\n\n".repeat(8));
+    shell.click("Note text");
+    shell.press("ctrl-end");
+    let note = note_handle(&mut shell);
+    let place = |shell: &mut Shell| shell.inspect(|cx| note.scroll(cx).offset().y);
+    assert!(
+        place(&mut shell) < px(0.),
+        "the caret at the end is in view"
+    );
+    shell.resize(1200., 1400.);
+    assert_eq!(place(&mut shell), px(0.));
+}
+
 /// The draft ends one page gutter before Lookup or the window edge.
 fn expect_draft_edge(shell: &mut Shell, edge: gpui::Pixels) {
     shell.expect_no_target("Resize note column", "the draft has no separate splitter");

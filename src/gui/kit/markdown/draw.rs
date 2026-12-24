@@ -56,8 +56,7 @@ pub(super) struct Grounds(Rc<RefCell<Vec<Ground>>>);
 type Ground = (ContentMask<Pixels>, PaintQuad, Option<Hitbox>);
 
 impl Grounds {
-    pub fn add(&self, bounds: Bounds<Pixels>, color: Hsla, radius: Pixels, window: &Window) {
-        let quad = fill(bounds, color).corner_radii(radius);
+    pub fn add(&self, quad: PaintQuad, window: &Window) {
         self.0
             .borrow_mut()
             .push((window.content_mask(), quad, None));
@@ -79,7 +78,9 @@ impl Grounds {
     /// The ground of the box that has this child.
     pub fn under(&self, color: Hsla, radius: Pixels) -> impl IntoElement + use<> {
         let grounds = self.clone();
-        kit::on_prepaint(move |bounds, window, _| grounds.add(bounds, color, radius, window))
+        kit::on_prepaint(move |bounds, window, _| {
+            grounds.add(fill(bounds, color).corner_radii(radius), window);
+        })
     }
 
     pub fn clear(&self) {
@@ -136,11 +137,13 @@ pub(in crate::gui::kit) fn dots(words: Bounds<Pixels>, color: Hsla, window: &mut
 
 /// The same under each of these `parts` of a drawn text.
 pub(super) fn dotted(text: &TextLayout, parts: &select::Dots, window: &mut Window) {
+    if parts.is_empty() {
+        return;
+    }
+    let lines = words::Line::of(text);
     for (range, color) in parts {
-        for line in words::Line::of(text) {
-            if let Some(part) = line.part(range) {
-                dots(part, *color, window);
-            }
+        for part in words::Line::parts(&lines, range) {
+            dots(part, *color, window);
         }
     }
 }
@@ -317,10 +320,10 @@ impl Draw {
         kit::on_prepaint(move |mut bounds, window, _| {
             bounds.origin.y -= over;
             bounds.size.height += over + under;
-            grounds.add(bounds, ground, Pixels::ZERO, window);
+            grounds.add(fill(bounds, ground), window);
             bounds.origin.x -= px(2.0);
             bounds.size.width = px(2.0);
-            grounds.add(bounds, bar, Pixels::ZERO, window);
+            grounds.add(fill(bounds, bar), window);
         })
     }
 

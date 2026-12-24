@@ -2,11 +2,12 @@
 use super::{NoteKey, event_row, note_key, note_row};
 use crate::gui::SplatRoot;
 use crate::gui::kit::{PickerRow, picker::Detail};
-use crate::lookup::card::{Destination, first_words};
+use crate::lookup::card::first_words;
 use crate::lookup::{ContentIndex, Item, NoteFile, own_end, panel_view::Shown};
 use crate::timeline::EventNames;
-use crate::world::{Role, visible_links};
+use crate::world::{Role, lines::lines};
 use std::cmp::Reverse;
+use std::collections::HashMap;
 
 pub(crate) const BEST: usize = 8;
 
@@ -234,21 +235,19 @@ pub(crate) fn near(
     let Some(index) = app.lookup.index() else {
         return Vec::new();
     };
-    let linked = |text: &str, from: Option<&NoteFile>| -> Vec<usize> {
-        let to = |(.., target): (usize, bool, String)| match index.note_link(&target, from) {
-            Destination::Object { id, path, .. } => index.at_file(id, &path),
-            _ => None,
-        };
-        visible_links(text).filter_map(to).collect()
+    let linked = |text: &str| -> Vec<usize> {
+        let lines = lines(text, "", &HashMap::new());
+        let targets = lines.iter().map(|line| line.resolved_targets(&index, from));
+        targets.flatten().collect()
     };
-    let mut found = linked(before, from);
+    let mut found = linked(before);
     found.reverse();
-    found.extend(linked(after, from));
+    found.extend(linked(after));
     let session = session_file(root, app.sessions.current());
     for file in from.into_iter().chain(&session) {
         let item = index.at_file(file.id(), file.path());
         let lines = item.into_iter().flat_map(|at| &index.items[at].lines);
-        found.extend(lines.flat_map(|line| line.resolved_targets(&index, file)));
+        found.extend(lines.flat_map(|line| line.resolved_targets(&index, Some(file))));
     }
     found.extend(app.lookup.current_id().and_then(|id| index.position(id)));
     let looked = app.lookup.recent().into_iter();
@@ -608,7 +607,10 @@ mod tests {
             near(
                 root,
                 None,
-                ("[[Keep]] [[Fireball]] [[Wayferry]] ", " [[Places/Bran]]"),
+                (
+                    "[[Keep]] [[Fireball]] [him](Wayferry.md) ",
+                    " [[Places/Bran]]",
+                ),
             )
         });
         let index = shell.read(|root| root.app.lookup.index().expect("the index"));

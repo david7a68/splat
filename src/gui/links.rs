@@ -3,7 +3,7 @@
 use super::{SplatRoot, kit};
 use crate::design::ResultOrder;
 use crate::library::presentation::kind_label;
-use crate::lookup::{Changed, ContentIndex, EntryFile, NoteFile, card::Destination};
+use crate::lookup::{Changed, ContentIndex, EntryFile, IndexRead, NoteFile, card::Destination};
 use crate::persistence::Campaign;
 use crate::sessions::StoryTask;
 use crate::timeline::EventNames;
@@ -32,6 +32,10 @@ use offers::Offers;
 const NO_CAMPAIGN: &str = "Open a campaign first.";
 const LOADING: &str = "The campaign’s notes are still loading.";
 const GONE: &str = "That note is gone from the campaign.";
+
+pub(crate) fn unread(why: &str) -> String {
+    format!("Splat could not read the campaign’s notes: {why}")
+}
 
 /// The note that an editor writes in. Its unfinished names and character stay with it in every
 /// view of the note.
@@ -110,6 +114,13 @@ impl EditorDrafts {
             name: Some((kind.clone(), task.clone())),
         });
         cards.chain(names).collect()
+    }
+
+    pub(crate) fn show_npc(&self, campaign: Uuid, host: &Host) {
+        let cards = self.0.get(&campaign).map(|local| local.cards.borrow());
+        if let Some(Card::Held(card)) = cards.as_ref().and_then(|cards| cards.get(host)) {
+            card.hidden.set(false);
+        }
     }
 
     pub(crate) fn request_name(&self, campaign: Uuid, key: NameKey, label: String) {
@@ -356,6 +367,10 @@ fn campaign_links(root: &mut SplatRoot, cx: &Context<SplatRoot>) -> CampaignLink
         on_world_page: false,
         revision: generation.rotate_left(32) ^ serial,
         index: index.as_ref().map_or_else(Weak::new, Arc::downgrade),
+        fault: match root.app.lookup.index_read() {
+            IndexRead::Failed(why) if index.is_none() => Some(why.to_owned()),
+            _ => None,
+        },
         events: events.as_ref().map_or_else(Weak::new, Arc::downgrade),
         root: cx.weak_entity(),
     }
@@ -368,6 +383,8 @@ pub struct CampaignLinks {
     /// On the World page a new note goes to the place that the list keeps to.
     on_world_page: bool,
     index: Weak<ContentIndex>,
+    /// Why there is no index.
+    fault: Option<String>,
     events: Weak<EventNames>,
     revision: u64,
     root: WeakEntity<SplatRoot>,
@@ -849,7 +866,10 @@ impl CampaignLinks {
     }
 
     fn loaded(&self) -> Result<Arc<ContentIndex>, String> {
-        self.index().ok_or_else(|| LOADING.to_owned())
+        self.index().ok_or_else(|| match self.names() {
+            IndexRead::Failed(why) => unread(why),
+            _ => LOADING.to_owned(),
+        })
     }
 
     fn in_root<T>(
@@ -890,6 +910,15 @@ impl CampaignLinks {
         let index = self.index()?;
         let at = index.at_file(*id, path)?;
         Some((index, at))
+    }
+
+    pub fn icon(&self, key: &NoteKey) -> Option<&'static str> {
+        let Some((index, at)) = self.at(key) else {
+            return matches!(key, NoteKey::Event { .. }).then_some(crate::design::icons::TIMELINE);
+        };
+        let item = &index.items[at];
+        let world = item.in_world().then(|| world_type(&item.entry));
+        world.as_ref().map(crate::world::type_icon)
     }
 
     pub fn has_section(&self, key: &NoteKey, heading: &str) -> bool {
@@ -955,8 +984,24 @@ impl CampaignLinks {
         self.revision
     }
 
-    pub fn loading(&self) -> bool {
-        self.index.strong_count() == 0
+    /// Whether the picker has the names of the campaign.
+    pub fn names(&self) -> IndexRead<'_> {
+        match &self.fault {
+            _ if self.index.strong_count() > 0 => IndexRead::Current,
+            Some(why) => IndexRead::Failed(why),
+            None => IndexRead::Reading,
+        }
+    }
+
+    pub fn ready(&self) -> bool {
+        matches!(self.names(), IndexRead::Current)
+    }
+
+    pub fn read_again(&self, cx: &mut App) {
+        let _ = self.in_root(cx, |root| {
+            root.app.lookup.read_again();
+            Ok(())
+        });
     }
 
     /// The rows for the typed words in the note `from`. `near`: the notes of tonight.

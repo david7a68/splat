@@ -40,7 +40,7 @@ pub trait PickerSource<V>: 'static {
 
     fn revision(&self, view: &V) -> Self::Revision;
 
-    fn row_icon(&self) -> Option<&'static str> {
+    fn row_icon(&self, _: &V, _: &Self::Key) -> Option<&'static str> {
         None
     }
 
@@ -214,7 +214,7 @@ where
         (self.read)(view).map(|(revision, _)| revision)
     }
 
-    fn row_icon(&self) -> Option<&'static str> {
+    fn row_icon(&self, _: &V, _: &K) -> Option<&'static str> {
         self.icon
     }
 
@@ -932,8 +932,8 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                 }
                 Slot::Row(_) => {
                     let PickerRow { key, words, detail } = found.next()?;
-                    let row = fixed(Active::Row(key), words, detail);
-                    (row, choices.source.row_icon())
+                    let icon = choices.source.row_icon(view, &key);
+                    (fixed(Active::Row(key), words, detail), icon)
                 }
             })
         };

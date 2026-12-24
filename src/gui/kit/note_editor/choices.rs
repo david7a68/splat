@@ -74,10 +74,11 @@ pub(crate) struct Rows;
 impl PickerSource<LinkView> for Rows {
     type Key = LinkKey;
     type Matches = Found;
-    type Revision = (Mode, u64, String);
+    type Revision = (Mode, u64, usize, String);
 
     fn revision(&self, view: &LinkView) -> Self::Revision {
-        (view.mode, view.links.revision(), view.subject.clone())
+        let (links, near) = (view.links.revision(), view.near.len());
+        (view.mode, links, near, view.subject.clone())
     }
 
     fn find(&self, view: &LinkView, words: &str) -> Found {
@@ -88,7 +89,7 @@ impl PickerSource<LinkView> for Rows {
         match view.mode {
             Mode::Notes => sections(view, words).unwrap_or_else(|| {
                 let query = view.links.link_text(words).name;
-                notes(view, query, creates(query) && !view.links.loading())
+                notes(view, query, creates(query) && view.links.ready())
             }),
             Mode::Types => {
                 let choices = view.links.custom_types();
@@ -129,6 +130,13 @@ impl PickerSource<LinkView> for Rows {
                     ..Found::of(found.into_iter().map(row).collect())
                 }
             }
+        }
+    }
+
+    fn row_icon(&self, view: &LinkView, key: &LinkKey) -> Option<&'static str> {
+        match key {
+            LinkKey::Note(key) => view.links.icon(key),
+            _ => None,
         }
     }
 

@@ -708,12 +708,12 @@ impl Presses {
         };
         let hits = self.hits.borrow();
         for hit in hits.iter().filter(|hit| hit.bounds.intersects(&clip)) {
+            let mut lines = None;
             for at in of_block(hit.block) {
                 match (&found[at].place, &hit.kind) {
                     (Place::Words(shown), Kind::Words(layout, ..)) => {
-                        let lines = Line::of(layout).into_iter();
-                        let parts = lines.filter_map(|line| line.part(shown));
-                        parts.for_each(|part| each(at, part));
+                        let lines = lines.get_or_insert_with(|| Line::of(layout));
+                        Line::parts(lines, shown).for_each(|part| each(at, part));
                     }
                     (Place::Whole, Kind::Row(..)) => each(at, hit.bounds),
                     _ => {}

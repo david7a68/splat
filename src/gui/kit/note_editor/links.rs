@@ -11,6 +11,7 @@ use super::link_source::{
 use super::state::{Ed, NoteState, edit, event};
 use crate::gui::kit::picker::{Answer, Hosted, Pick};
 use crate::gui::links::{anchors, with_section};
+use crate::lookup::IndexRead;
 use crate::sessions::StoryTask;
 use crate::world::attach::SHOWN_FORMATS;
 use crate::world::{BUILTINS, WorldDefinition};
@@ -136,7 +137,6 @@ pub(super) struct Links {
     pub open: Option<Open>,
     just_written: Option<Stamped<(NoteByte, bool)>>,
     pub added: Vec<super::results::Added>,
-    pub hidden_npc: Option<uuid::Uuid>,
     pub refused: Option<String>,
     /// Whether an NPC's link can go at the caret.
     pub fits: Cell<Option<Stamped<(NoteByte, bool)>>>,
@@ -277,13 +277,34 @@ impl NoteState {
 impl Ed<'_, '_> {
     pub(super) fn links_given(&mut self, links: NoteLinks) {
         if let Some(open) = &self.s.picker.open {
-            let (links, from) = (links.clone(), self.host.links.from.clone());
-            open.view.update(self.cx, |view, _| {
-                (view.links, view.from) = (links, from);
+            let (now, from) = (links.clone(), self.host.links.from.clone());
+            let ready = open.view.update(self.cx, |view, _| {
+                let read = !view.links.ready() && now.ready();
+                (view.links, view.from) = (now, from);
+                read
             });
+            if ready {
+                self.links_near();
+            }
         }
         self.picker.source = Some(links);
         self.links_check();
+    }
+
+    /// Gives the open list the notes of tonight.
+    fn links_near(&mut self) {
+        let (Some(range), Some(open)) = (self.links_range(), &self.s.picker.open) else {
+            return;
+        };
+        // The page can be in use now, for example while it draws.
+        let (words, view) = (self.model.source().to_owned(), open.view.clone());
+        self.cx.defer(move |cx| {
+            let around = (&words[..range.start], &words[range.end..]);
+            view.update(cx, |view, cx| {
+                view.near = view.links.near(view.from.as_ref(), around, cx);
+                cx.notify();
+            });
+        });
     }
 
     /// Opens the picker after a typed `[[` or `/`.
@@ -457,8 +478,10 @@ impl Ed<'_, '_> {
         let Some(links) = self.picker.source.clone() else {
             return;
         };
-        if matches!(stage, Stage::Command(_) | Stage::Npc(_)) {
-            self.picker.hidden_npc = None;
+        if matches!(stage, Stage::Command(_) | Stage::Npc(_))
+            && let Some(card) = links.held_npc()
+        {
+            card.hidden.set(false);
         }
         let mode = match &stage {
             Stage::Types(_) => Mode::Types,
@@ -477,18 +500,6 @@ impl Ed<'_, '_> {
             more: Cell::new(false),
         };
         let view = self.cx.new(|_| view);
-        if mode == Mode::Notes {
-            // The page can be in use now, for example while it draws.
-            let (words, view) = (self.model.source().to_owned(), view.clone());
-            let (links, around) = (links.clone(), range.clone());
-            self.cx.defer(move |cx| {
-                let around = (&words[..around.start], &words[around.end..]);
-                view.update(cx, |view, cx| {
-                    view.near = links.near(view.from.as_ref(), around, cx);
-                    cx.notify();
-                });
-            });
-        }
         let picker = Picker {
             editor: self.cx.weak_entity(),
             focus: self.cx.focus_handle(),
@@ -528,6 +539,9 @@ impl Ed<'_, '_> {
             focus_field,
             picker,
         });
+        if mode == Mode::Notes {
+            self.links_near();
+        }
         self.links_check();
         self.cx.notify();
     }
@@ -1178,6 +1192,13 @@ pub(super) fn key(state: &Entity<NoteState>, key: Key, window: &mut Window, cx: 
         return saves;
     };
     let stroke = gpui::Keystroke::parse(stroke).expect("a key");
+    if enter && matches!(open.stage, Stage::Link) {
+        let links = open.view.read(cx).links.clone();
+        if matches!(links.names(), IndexRead::Failed(_)) {
+            links.read_again(cx);
+            return true;
+        }
+    }
     // Enter writes no new line into the typed words, also while the notes are still loading.
     list.key(&stroke, window, cx) || (enter && !list.words(cx).trim().is_empty())
 }

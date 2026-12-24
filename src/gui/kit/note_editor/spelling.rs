@@ -169,7 +169,9 @@ impl Ed<'_, '_> {
         let format = on_selection.then(|| self.format());
         let at = match (drawn, point) {
             (Some((at, _)), _) => Some(at),
-            (None, Some(_)) => hit.and_then(|hit| self.source_byte(hit)),
+            (None, Some(_)) => hit
+                .and_then(|hit| self.source_byte(hit))
+                .or(under.map(|(at, _)| at.get())),
             (None, None) => caret,
         };
         let link = at.and_then(|at| {
