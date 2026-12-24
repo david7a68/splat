@@ -56,7 +56,8 @@ This reference describes how Splat behaves across pages. The
   Its menu opens each one. Splat saves the text of notes by itself.
 - Ctrl+Z takes back the latest change. If you cannot see its page or panel, press once to
   see the change and again to undo it. Ctrl+Shift+Z puts back changes that support Redo.
-  A text field that you edited and a running fight on Run each keep their own history. A text field
+  A text field that you edited and a running fight on Run each keep their own history. In the panel
+  beside the fight the keys take back the latest change of all. A text field
   that you did not edit passes both keys on. A dialog takes neither key.
   An **Undo** button takes back the change it names. Ctrl+Shift+Z restores it if it supports Redo.
   Undo of an inventory count or package Apply opens its page so you see the reply.

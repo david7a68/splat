@@ -221,7 +221,7 @@ Dice rolls again, even when Amount still contains a number.
 | Alt+T | Give the amount as temporary HP. A higher value stays, and a message offers the lower one |
 | A | Focus the amount |
 | 0 to 9, +, −, - or = | Type an amount. A sign starts a new amount. A digit takes the place of a rolled amount. |
-| Ctrl+Z | Undo. After you type in Amount, it edits the field |
+| Ctrl+Z | Undo in the fight. After you type in Amount, it edits the field. In Lookup or Trackers it takes back the latest change of all |
 | Ctrl+Shift+Z | Redo the step Undo took back |
 | Up or Down | Select another row |
 | Ctrl+Up or Ctrl+Down | Move the keyboard's row and keep the targets |
