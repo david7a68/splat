@@ -29,7 +29,11 @@ pub(super) fn render(
     } else {
         room
     };
-    let rewards = root.pages.run.copy_button(run, super::CopyOf::Rewards, cx);
+    let rewards = root
+        .pages
+        .run
+        .copy_button(run, super::CopyOf::Rewards, cx)
+        .flush();
     let add = reward_row(
         &mut root.app.sessions,
         &mut root.app.timeline,

@@ -23,7 +23,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-mod capture;
+pub(crate) mod capture;
 mod fixture;
 mod profile;
 mod renderer;
@@ -592,6 +592,32 @@ impl Shell {
         });
         self.cx.run_until_parked();
         drawn.is_err() || self.cx.update_window(self.window, |_, _, _| ()).is_err()
+    }
+
+    /// The other tests see each change whole in its first frame.
+    pub(crate) fn allow_motion(&mut self) {
+        self.cx.update(super::kit::motion::allow_in_test);
+    }
+
+    /// Display frames until nothing asks for one. The number of frames that came.
+    pub(crate) fn end_motion(&mut self) -> usize {
+        for frames in 0..200 {
+            let asked = self.with_window(|window, cx| window.simulate_next_frame(cx));
+            self.cx.run_until_parked();
+            if asked == 0 {
+                return frames;
+            }
+            self.cx.advance_clock(Duration::from_micros(16_667));
+            self.cx.run_until_parked();
+        }
+        panic!("a motion did not end");
+    }
+
+    /// Device pixels for each pixel, for a film of a part of the window.
+    pub(crate) fn zoom(&mut self, scale: f32) {
+        self.cx
+            .simulate_window_scale_factor_change(self.window, scale);
+        self.after_action();
     }
 
     /// One frame that an animation asked for, `time` after the last.
@@ -1218,6 +1244,18 @@ impl Shell {
             kit::probe::layout::overflow(bounds, room)
         );
         bounds
+    }
+
+    /// The icon of a button at the text edge starts where the button starts.
+    #[track_caller]
+    pub(crate) fn expect_flush(&mut self, button: &str, words: &str) {
+        let button = self.expect_unclipped(button).left();
+        let words = self.expect_unclipped(&format!("label:{words}")).left();
+        let icon = crate::gui::theme::ICON_SLOT;
+        assert!(
+            (words - button - icon).abs() <= px(1.),
+            "{button:?} {words:?}"
+        );
     }
 
     /// Tab from a field until a list has the keyboard: the ring of its active row, whole in view.

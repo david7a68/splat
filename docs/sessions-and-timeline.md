@@ -362,7 +362,8 @@ Below it, **Create NPC** and **Create location** make that note at once.
 Choose **Create by type…** for another type, or to set a place.
 Search the types without typing the name again. Set **Place** if needed. Check the destination
 and press Enter. Keep typing to finish the sentence, or press Ctrl+Enter
-before you move the caret to follow the new link.
+before you move the caret to follow the new link. Beside a running fight,
+it goes to the next turn.
 
 ### Insert a link with a slash command
 

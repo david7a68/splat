@@ -301,6 +301,8 @@ pub(crate) fn parts(
                 .with_highlights([(0..label.len(), muted)]);
             let stat = div().flex_none().whitespace_nowrap();
             let stat = stat.ty_at(Type::Small, scale.stat).text_color(c.text);
+            #[cfg(test)]
+            let stat = kit::drawn_text(stat, &words);
             let stat = stat.child(words);
             kit::target(stat, format!("{} {label}", glance.name)).into_any_element()
         });

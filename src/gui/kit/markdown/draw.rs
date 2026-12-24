@@ -1035,7 +1035,7 @@ impl Draw {
         let clamp = |row: usize| row.clamp(drawn.start, drawn.end);
         let covered = clamp(covered.start)..clamp(covered.end);
         let empty = |at: usize| match &self.blocks[at] {
-            Block::Blank(height) if covered.len() == 1 => {
+            Block::Blank(height) if covered.len() == 1 && !self.doc.fresh => {
                 let lines = self.source[at].as_ref().map_or(1, |line| line.lines.len());
                 Some((*height, self.doc.size.line(Type::Prose) * lines as f32))
             }

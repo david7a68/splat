@@ -509,7 +509,25 @@ fn the_keys_and_settings_layout() {
         shell.capture_layout("settings-text-size");
         shell.click("Recording and processing");
         shell.expect_unclipped("Speech API key");
+        let refresh = shell.expect_unclipped("id:recording-refresh").center().y;
+        let title = shell.text_bounds(|words| words == "Recording").unwrap();
+        assert!((title.center().y - refresh).abs() <= px(1.), "one line");
+        assert_eq!(title.left(), shell.expect_unclipped("Page header").left());
+        if shell.size().width >= px(1920.) {
+            shell.expect_unclipped("First pass: clean and mark");
+            let second = "Second pass: check and summarize";
+            let second = shell.expect_bounds(second, "the last text").bottom();
+            assert!(shell.expect_unclipped("Saved keys").top() < second);
+        }
         shell.capture_layout("settings-recording-services");
+        if shell.size().width >= px(1920.) {
+            shell.type_in("First pass: clean and mark", " Keep the rhymes.");
+            shell.resize(960., 640.);
+            shell.expect_bounds(
+                "First pass: clean and mark",
+                "the words of the DM stay open",
+            );
+        }
         scroll.max_offset().y
     });
     assert!(hidden.minimum >= hidden.compact && hidden.compact >= hidden.desktop);
@@ -601,6 +619,18 @@ fn the_global_keys_open_and_close_panels() {
         !root.app.sessions.gv_form_open() && root.app.sessions.gv_selected().is_some()
     });
     shell.click("Encounters");
+    // The keyboard goes back to the words that the DM left, also after Lookup took the place of Notes.
+    let search = "Search encounters, groups and fights by name";
+    for keys in [
+        "ctrl-j ctrl-j",
+        "ctrl-j ctrl-w",
+        "ctrl-j ctrl-k escape ctrl-j",
+    ] {
+        shell.click(search);
+        shell.press(keys);
+        assert!(!shell.notes_open(), "{keys}");
+        shell.expect_focus(search);
+    }
     shell.press("ctrl-j");
     shell.type_in("Note text", "Ash");
     shell.press("f1");
@@ -898,13 +928,13 @@ fn a_side_panel_moves_no_list() {
 fn the_pages_share_one_header() {
     let place = Cell::new(None);
     let starts = RefCell::new(HashMap::new());
-    // `first` are the first words of the content, or the `id:` of its first control.
+    // `first` is the first control of the content, or its first words.
     let header = |shell: &mut Shell, page: &str, first: &str| {
         let header = shell.expect_unclipped("Page header");
         let rule = shell.expect_unclipped("Page header rule");
         let here = (header.top(), rule.top(), rule.bottom(), header.bottom());
         assert_eq!(place.replace(Some(here)).unwrap_or(here), here, "{page}");
-        let start = match first.starts_with("id:") {
+        let start = match shell.has_target(first) {
             true => shell.expect_unclipped(first),
             false => shell.expect_text(first.into()),
         };
@@ -928,9 +958,14 @@ fn the_pages_share_one_header() {
                     Page::Campaign,
                     "Choose which packages this campaign can use. Search, fights and Lookup use this list.",
                 ),
+                (Page::Encounters, "id:encounters-list-search"),
+                (Page::Party, "Party members"),
             ] {
                 shell.show_page(page);
-                header(shell, page.name(), first);
+                // A narrow Party has a line above its list, with the picker.
+                let one_pane = page == Page::Party && shell.has_target("Find a party member");
+                let name = if one_pane { "Party in one pane" } else { page.name() };
+                header(shell, name, first);
                 if page == Page::Library {
                     let line = shell.expect_unclipped("Page header");
                     let scope = shell.expect_unclipped("id:library-scope");
@@ -941,6 +976,14 @@ fn the_pages_share_one_header() {
                     shell.capture_layout(&format!("gpui-header-{slug}"));
                 }
             }
+            if !lookup {
+                shell.show_page(Page::Sessions);
+                let rule = shell.expect_unclipped("Page header rule").top();
+                assert_eq!(place.get().map(|(_, top, ..)| top), Some(rule), "Session");
+                shell.click_through(&["id:session-actions-button", "Templates"]);
+                header(shell, "Templates", "id:templates-back");
+            }
+            shell.show_page(Page::Campaign);
             shell.expect_campaign_content();
             let menu = "id:page-more-button-Campaign";
             let add = shell.expect_unclipped("Add package…");
@@ -2512,6 +2555,9 @@ fn a_search_with_no_match_is_cleared_under_its_line() {
         for (width, height) in [(960., 640.), (1920., 1080.), (1200., 800.)] {
             shell.resize(width, height);
             shell.expect_unclipped("Clear the search");
+            if page == Page::Encounters {
+                shell.expect_words("Nothing selected");
+            }
             shell.capture(&format!("gpui-no-match__{things}__{width}x{height}"));
         }
         // The button, or the first Escape, empties the search. The next Escape goes to the list.
@@ -2533,4 +2579,98 @@ fn a_search_with_no_match_is_cleared_under_its_line() {
         );
         shell.expect_unclipped("Keyboard row");
     }
+}
+
+/// A form can hide what the page showed. Its first Ctrl+Z names the change, also when the act is one
+/// that the page would show.
+#[test]
+fn undo_from_a_page_form_asks_first() {
+    type Open = fn(&mut Shell);
+    type Act = fn(&mut crate::Splat, Rc<Cell<bool>>);
+    const NAMED: &str = "Made the change. Press again to undo.";
+    let new_form: Open = |shell| shell.press("ctrl-n");
+    let mut shell = Shell::new("undo-from-a-page-form", Seed::Campaign);
+    shell.expect_index();
+    let forms: [(&str, Page, Open, Act); 7] = [
+        ("new session", Page::Sessions, new_form, |app, back| {
+            let every_page = uuid::Uuid::nil();
+            change(&mut app.sessions.acts, every_page, back);
+        }),
+        ("new note", Page::World, new_form, |app, back| {
+            let page = format!("{}/test", app.campaigns.active_id().unwrap());
+            change(&mut app.world_page.acts, page, back);
+        }),
+        ("new entry", Page::Library, new_form, |app, back| {
+            change(&mut app.library.acts, "test", back);
+        }),
+        ("new character", Page::Party, new_form, |app, back| {
+            change(&mut app.party.acts, "test", back);
+        }),
+        (
+            "creature of an encounter",
+            Page::Encounters,
+            |shell| {
+                super::pages::encounters::tests::ready(shell);
+                super::pages::encounters::tests::open_encounter(shell, "Shrine of Cinders");
+                shell.type_in("New creature", "Ash Wight");
+            },
+            |app, back| change(&mut app.encounters.acts, "test", back),
+        ),
+        // Beside Lookup, open from here on, the form stands alone, with no card of a member.
+        (
+            "new character beside Lookup",
+            Page::Party,
+            |shell| {
+                shell.press("ctrl-n ctrl-k");
+                shell.click(Query::under("party-hand-scroll:new", "Name"));
+                shell.expect_target("Back to the party", "the form stands alone");
+                let form = shell.read_app(|app| app.party.by_hand.form.clone());
+                assert!(form.is_some_and(|form| form.of.is_none()), "not saved");
+            },
+            |app, back| change(&mut app.party.acts, "test", back),
+        ),
+        (
+            "saved character",
+            Page::Party,
+            |shell| {
+                shell.press("ctrl-n");
+                for (field, words) in [
+                    ("Name", "Ana Brightwater"),
+                    ("Armor class", "15"),
+                    ("Maximum HP", "22"),
+                ] {
+                    shell.replace_in(Query::under("party-hand-scroll:new", field), words);
+                }
+                shell.press("ctrl-s");
+                assert_eq!(shell.read_app(|app| app.party.by_hand.members().len()), 1);
+                shell.click(Query::under("party-hand-scroll:new", "Name"));
+            },
+            |app, back| change(&mut app.party.acts, "test", back),
+        ),
+    ];
+    for (form, page, open, act) in forms {
+        shell.show_page(page);
+        shell.settle();
+        open(&mut shell);
+        let back = Rc::new(Cell::new(false));
+        shell.update_app(|app| act(app, back.clone()));
+        shell.type_text("The gate");
+        shell.press("tab ctrl-z");
+        assert!(!back.get(), "{form}: the form hides the change");
+        shell.expect_contains(NAMED);
+        shell.press("ctrl-z");
+        assert!(back.get(), "{form}: the second press");
+        shell.press("escape");
+    }
+}
+
+fn change<W: ?Sized>(
+    acts: &mut crate::design::acts::Acts<W>,
+    owner: impl ToString,
+    back: Rc<Cell<bool>>,
+) {
+    acts.done(owner, "Made the change.", "Undo the change", move |_| {
+        back.set(true);
+        Ok(())
+    });
 }

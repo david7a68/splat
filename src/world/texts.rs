@@ -89,6 +89,8 @@ pub struct TextView {
     pub state: TextState,
     pub read_only: Option<&'static str>,
     pub saved: bool,
+    /// The text saves itself in a moment.
+    pub edited: bool,
 }
 
 /// Unsaved words outside the shared texts: the note that they belong to, and its file.
@@ -188,6 +190,7 @@ impl Text {
                 }
             }),
             saved: self.draft.state == DraftState::Saved,
+            edited: self.draft.autosaves(),
         }
     }
 
@@ -848,6 +851,16 @@ impl Texts {
         let store = self.store.borrow();
         let mut texts = store.texts.iter();
         texts.any(|text| text.draft.unsaved() && text.id == id && text.place == place)
+    }
+
+    /// Unsaved words that no autosave writes in a moment.
+    pub fn kept_at(&self, id: Uuid, place: Place) -> bool {
+        let store = self.store.borrow();
+        let mut texts = store.texts.iter();
+        texts.any(|text| {
+            let waits = text.draft.autosaves() && text.read_only.is_none();
+            text.draft.unsaved() && !waits && text.id == id && text.place == place
+        })
     }
 
     /// The file did not take the words: it changed, went away or cannot be written.

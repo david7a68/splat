@@ -11,10 +11,14 @@ pub enum EntryWork {
     Scope,
     /// How well a note answers the words of a search.
     Rank,
+    /// What a list of choices needs, from the start.
+    Closure,
+    /// The name of an entry that needs another one.
+    User,
 }
 
 thread_local! {
-    static DONE: Cell<[usize; 7]> = const { Cell::new([0; 7]) };
+    static DONE: Cell<[usize; 9]> = const { Cell::new([0; 9]) };
     static FOLDERS: Cell<usize> = const { Cell::new(0) };
 }
 
@@ -34,6 +38,6 @@ pub fn entry_work(work: EntryWork) {
     });
 }
 
-pub fn entry_work_done() -> [usize; 7] {
+pub fn entry_work_done() -> [usize; 9] {
     DONE.with(Cell::get)
 }

@@ -2,8 +2,10 @@
 //! the rule under it at one place.
 use crate::design;
 use crate::gui::kit::{
-    self, Button, Dropdown, MenuButton, MenuItem, Segmented, flex_row, message::MessageAction,
-    status::StatusLink, v_flex, wrapping_row,
+    self, Button, Dropdown, MenuButton, MenuItem, Segmented, Switch, WithTooltip as _, flex_row,
+    message::MessageAction,
+    status::{ICON_WIDTH, Status, StatusLink},
+    v_flex, wrapping_row,
 };
 use crate::gui::theme::{Density, L, LINE_GAP, M, S, Type, XS, colors};
 use gpui::{
@@ -110,6 +112,7 @@ impl Shown {
         } else if self.tab_row {
             less.tab_row = false;
         } else if self.sign_words {
+            // The words of a switch and of the news too.
             less.sign_words = false;
         } else {
             return None;
@@ -120,6 +123,8 @@ impl Shown {
 
 /// The most that the menu of the scope takes.
 const SCOPE_MAX: Pixels = px(280.0);
+/// The room that the words of the news have at least, else the icon stands alone.
+const NEWS_LEAST: Pixels = px(96.0);
 
 struct Scope {
     menu: AnyElement,
@@ -134,6 +139,8 @@ pub struct Header {
     tabs: Option<Segmented>,
     count: Option<SharedString>,
     status: Vec<Part>,
+    switch: Option<Switch>,
+    news: Option<Status>,
     quiet: Vec<Part>,
     main: Option<Part>,
     more: Vec<MenuItem>,
@@ -148,6 +155,8 @@ impl Header {
             tabs: None,
             count: None,
             status: Vec::new(),
+            switch: None,
+            news: None,
             quiet: Vec::new(),
             main: None,
             more: Vec::new(),
@@ -176,6 +185,16 @@ impl Header {
         self
     }
 
+    /// A picker of what the page shows, directly after the name. It keeps its width.
+    pub fn picker(mut self, picker: Option<impl IntoElement>, width: Pixels) -> Self {
+        self.scope = picker.map(|picker| Scope {
+            menu: picker.into_any_element(),
+            least: width,
+            whole: width,
+        });
+        self
+    }
+
     /// The views of the page.
     pub fn tabs(mut self, tabs: Segmented) -> Self {
         self.tabs = Some(tabs);
@@ -190,6 +209,19 @@ impl Header {
 
     pub fn status(mut self, sign: Option<impl Into<Part>>) -> Self {
         self.status.extend(sign.map(Into::into));
+        self
+    }
+
+    /// A setting of the whole page. The narrowest header shows its mark alone.
+    pub fn switch(mut self, switch: Option<Switch>) -> Self {
+        self.switch = switch;
+        self
+    }
+
+    /// What work in the background says now. It has the room that the other parts leave, so new
+    /// words never move a control. The hint always has all the words.
+    pub fn news(mut self, news: Status) -> Self {
+        self.news = Some(news);
         self
     }
 
@@ -218,27 +250,45 @@ impl Header {
     pub fn draw(mut self, room: Pixels, window: &mut Window, cx: &mut App) -> Div {
         self.main = self.main.map(|main| main.new_key(window, cx));
         let shown = self.fit(room, window);
+        let news = self.news.map(|news| {
+            let words = news.word.clone();
+            let word = match shown.sign_words {
+                true => words.clone(),
+                false => Default::default(),
+            };
+            let line = kit::status(&Status { word, ..news }).id("page-news");
+            let line = line.flex_1().truncate().with_tooltip(words.clone());
+            kit::named_target(line, gpui::Role::Status, words)
+        });
         let (title, _) = self.title.unwrap_or_else(|| {
             let words = kit::text(Type::Title, colors().text, self.name.clone());
             (words.truncate().into_any_element(), px(0.0))
         });
-        let beside = match self.tabs {
-            Some(_) => Type::Body,
-            None => Type::Title,
+        let beside = match self.tabs.is_some() || self.switch.is_some() {
+            true => Type::Body,
+            false => Type::Title,
         };
         let baseline = |ty| kit::measure::baseline(window, ty);
         let count = self.count.filter(|_| shown.count);
         let facts = flex_row()
             .relative()
             .top(baseline(beside) - baseline(Type::Small))
-            .flex_none()
+            .map(|facts| match news.is_some() {
+                true => facts.flex_1().min_w_0(),
+                false => facts.flex_none(),
+            })
             .items_center()
             .gap(S)
             .children(count.map(|words| kit::secondary_text(words).whitespace_nowrap()))
             .children(self.status.into_iter().map(|sign| match shown.sign_words {
                 true => sign.draw(),
                 false => sign.brief().draw(),
-            }));
+            }))
+            .children(news);
+        let switch = self.switch.map(|switch| match shown.sign_words {
+            true => switch,
+            false => switch.brief(),
+        });
         let tabs = self.tabs.map(|row| row.listed(!shown.tab_row));
         let title = div().min_w_0().child(title);
         let title = title.when(self.scope.is_some(), |title| title.flex_none());
@@ -254,6 +304,7 @@ impl Header {
             .child(title)
             .children(scope)
             .children(tabs)
+            .children(switch.map(|switch| div().flex_none().child(switch)))
             .child(facts);
 
         let mut buttons = shown.quiet;
@@ -307,6 +358,13 @@ impl Header {
             (width, width - sign.words_width(window))
         });
         let signs: Vec<_> = signs.collect();
+        let switch = self.switch.as_ref().map(|switch| {
+            let width = switch.width(window);
+            (width, width - switch.words_width(window))
+        });
+        // Its room does not come from its words, so new words never change the row.
+        let icon = ICON_WIDTH + XS;
+        let news = self.news.as_ref().map(|_| (icon + NEWS_LEAST, icon));
         let row = self.tabs.as_ref().map(|row| row.width(window));
         let list = self.tabs.as_ref().map(|row| row.list_width(window));
         let is_button = |act: &&Part| matches!(act, Part::Button(_));
@@ -323,17 +381,20 @@ impl Header {
             let tabs = if shown.tab_row { row } else { list };
             let sign = |&(words, icon)| if shown.sign_words { words } else { icon };
             let count = count.filter(|_| shown.count).into_iter();
-            let facts = line(count.chain(signs.iter().map(sign)).collect());
+            let signs = signs.iter().chain(&news).map(sign);
+            let facts = line(count.chain(signs).collect());
+            let switch = switch.as_ref().map_or(px(0.0), |switch| M + sign(switch));
             let more = !self.more.is_empty() || shown.quiet < quiet.len();
             let more = more.then_some(kit::IconButton::SIZE);
             let quiet = quiet[..shown.quiet].iter();
             let acts = line(quiet.chain(&fixed).copied().chain(more).collect());
-            title + scope + tabs.map_or(px(0.0), |width| M + width) + M + facts + L + acts
+            let tabs = tabs.map_or(px(0.0), |width| M + width);
+            title + scope + tabs + switch + M + facts + L + acts
         };
         let mut shown = Shown {
             quiet: quiet.len(),
             count: count.is_some(),
-            sign_words: !signs.is_empty(),
+            sign_words: !signs.is_empty() || switch.is_some() || news.is_some(),
             tab_row: row.is_some(),
         };
         while needs(shown) > room
@@ -362,19 +423,7 @@ impl<T: IntoElement> From<T> for Action {
     }
 }
 
-/// The page's last action: it reads the files again.
-pub fn reload(
-    id: &'static str,
-    hint: &'static str,
-    action: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-) -> Button {
-    Button::quiet(id, "Reload from disk")
-        .icon(crate::gui::icons::REFRESH)
-        .hint(hint)
-        .on_click(action)
-}
-
-/// The header of a page that does not use [`Header`] yet.
+/// The header of a session while it records or while its form is open. It can take more lines.
 pub fn header(heading: Div, actions: Vec<Action>) -> Div {
     framed(wrapping_row(), heading, actions)
 }
@@ -398,32 +447,6 @@ pub fn action_group(actions: Vec<Action>) -> Div {
         .max_w_full()
         .gap(px(design::ACTION_GAP))
         .children(actions.into_iter().map(|action| action.0))
-}
-
-pub fn page_header(
-    title: impl Into<SharedString>,
-    context: Option<SharedString>,
-    actions: Vec<Action>,
-) -> Div {
-    let context = context.map(|words| kit::secondary_text(words).into_any_element());
-    page_header_with(title, context, actions)
-}
-
-pub fn page_header_with(
-    title: impl Into<SharedString>,
-    context: Option<AnyElement>,
-    actions: Vec<Action>,
-) -> Div {
-    let heading = flex_row()
-        .flex_wrap()
-        .items_baseline()
-        .gap_x(S + XS)
-        .gap_y(XS)
-        .flex_none()
-        .max_w_full()
-        .child(kit::text(Type::Title, colors().text, title).max_w_full())
-        .children(context.map(|context| div().max_w_full().child(context)));
-    header(heading, actions)
 }
 
 #[cfg(test)]

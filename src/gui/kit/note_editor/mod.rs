@@ -95,6 +95,8 @@ struct Host {
     managed: Option<Managed>,
     /// The note's file, where its images go.
     file: Option<Rc<std::path::Path>>,
+    /// Ctrl+Enter with no link at the caret is a key of the page.
+    page_takes_ctrl_enter: bool,
 }
 
 #[derive(IntoElement)]
@@ -172,6 +174,13 @@ impl NoteEditor {
 
     pub fn fill(mut self) -> Self {
         self.height = Height::Fill;
+        self
+    }
+
+    /// Ctrl+Enter opens the link at the caret. With no link there, and after a link that the DM
+    /// just picked, it goes on to the page.
+    pub(crate) fn page_takes_ctrl_enter(mut self, takes: bool) -> Self {
+        self.host.page_takes_ctrl_enter = takes;
         self
     }
 
@@ -376,14 +385,12 @@ impl NoteEditor {
                 });
             })),
         );
-        let Some(fresh) = state.read(cx).model.fresh_line() else {
-            return area.into_any_element();
-        };
+        let (above, below) = state.read(cx).model.fresh_gaps();
         let blank = self.size.line(Type::Prose);
         div()
             .w_full()
-            .when(fresh.at > 0, |frame| frame.pt(blank))
-            .when(!fresh.then.is_empty(), |frame| frame.pb(blank))
+            .when(above, |frame| frame.pt(blank))
+            .when(below, |frame| frame.pb(blank))
             .child(area)
             .into_any_element()
     }
@@ -476,6 +483,9 @@ impl NoteEditor {
             .wide_tables();
         if let Some(line) = frame.writing {
             reader = reader.writing(line);
+        }
+        if model.fresh_line().is_some() {
+            reader = reader.fresh();
         }
         if let Some(landing) = &self.landing {
             reader = reader.lands(landing);

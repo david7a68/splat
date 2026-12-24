@@ -114,6 +114,8 @@ src/gui/theme.rs theme-size 8
 # Column widths for the app, a map by window, and the app's state.
 src/gui/kit/edge.rs window-state 1
 src/gui/kit/markdown/mod.rs window-state 1
+# Who asked for less motion: the person or the desktop, so it is the same in every window.
+src/gui/kit/motion.rs window-state 1
 
 # The start of a timer, and the update that ends it.
 src/gui/recovery.rs frame-clock 2

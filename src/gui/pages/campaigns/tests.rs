@@ -225,12 +225,26 @@ fn packages_save_each_choice_at_once() {
     assert_eq!(read(), original);
     shell.click_starting("Spells ");
     let spells = shell.update_app(|app| app.campaign_content.found().ids.len());
+    // Other entries need each spell, so the act changes nothing and says why.
     shell.click(&format!("Clear {spells}"));
+    let stay = format!("{spells} entries stay, because other entries need them.");
+    shell.expect_contains(&stay);
+    assert_eq!(read(), original);
+    let total = crate::design::grouped_number(rows(&mut shell)[0].total);
+    shell.expect_words(&format!("{spells} of {total} match"));
+    shell.capture("campaign-content__04-spells-stay__1200x800");
+    // The refusal ends when the page opens another package.
+    shell.click_starting("Included automatically");
+    assert!(!shell.has_text(|words| words.contains(&stay)));
+    shell.click(&format!("id:content-package-{first}"));
+    shell.click_starting("Items ");
+    let items = shell.update_app(|app| app.campaign_content.found().ids.len());
+    shell.click(&format!("Clear {items}"));
     shell.expect_contains(
         "now uses individual choices. Entries that you add later are not included.",
     );
     shell.expect_contains("because other entries need them.");
-    shell.capture("campaign-content__04-spells-cleared__1200x800");
+    shell.capture("campaign-content__04b-items-cleared__1200x800");
     let row = rows(&mut shell).remove(0);
     assert!(row.mixed() && row.required > 0);
     // What the campaign's own entries need has a lock. A press on it says why.
@@ -241,7 +255,7 @@ fn packages_save_each_choice_at_once() {
             let row = page.entry_row(**id).unwrap();
             row.needed.is_some()
         });
-        *locked.next().expect("a spell that an entry needs")
+        *locked.next().expect("an item that an entry needs")
     });
     let name = shell.read_app(|app| app.campaign_content.entry_row(locked).unwrap().name);
     shell.type_in("Find an entry in this package", &name);
@@ -252,6 +266,7 @@ fn packages_save_each_choice_at_once() {
     shell.click_starting("All kinds ");
     shell.press("ctrl-z");
     assert_eq!(read(), original);
+    assert!(!shell.has_text(|words| words.contains(&format!("{name} stays: "))));
 
     let marches = rows(&mut shell)
         .into_iter()
@@ -380,6 +395,7 @@ fn campaign_tab_layouts() {
             assert!(drawn[0] > 0 && drawn[0] == drawn[1], "{drawn:?}");
             shell.capture_layout("campaign-package-changes");
             shell.expect_unclipped("Apply 4,500 changes");
+            shell.expect_unclipped("4,500 to review");
             let changes = shell.expect_unclipped("Changes to review").size;
             shell.click("Rules and runs");
             run_settings_read(shell);
@@ -898,6 +914,20 @@ fn packages_review_and_apply() {
         })
         .collect::<Vec<_>>();
     assert_eq!(left, (1..16).collect::<Vec<_>>());
+    // What an Apply left undone stays on the page. The result with its Undo closes by itself.
+    let row = |at| format!("Spare Rod {at} (item): remove; no current entry uses it");
+    shell.click_through(&[&row("02"), &row("03")]);
+    let changed = active.path.join("Campaign Package/Items/Spare Rod 03.md");
+    let text = std::fs::read_to_string(&changed).unwrap();
+    std::fs::write(&changed, format!("{text}Keep it.\n")).unwrap();
+    shell.click("Apply 2 changes");
+    checked(&mut shell);
+    shell.expect_words("1 change applied.");
+    shell.wait(std::time::Duration::from_secs(9));
+    shell.expect_no_target("Undo apply", "the result is behind Recent actions");
+    shell.expect_words("Splat skipped 1 change because the review is out of date.");
+    shell.capture("campaign-content__20c-apply-left-one__1200x800");
+    shell.click("Dismiss this message");
     let held = shell.update(|root, _, _| root.app.campaign_content.hold_apply(active_id(root)));
     shell.show_page(Page::Settings);
     assert!(!shell.close_window());
@@ -1100,6 +1130,8 @@ fn list_formats_campaign() {
     fs::write(&path, "---\nsplat_schema: 2\nsplat_id: [\n---\n").unwrap();
     shell.focus_window_again();
     shell.expect_campaign_content();
+    shell.expect_contains("Campaign.md: Line 3 opens a list with [ that never closes.");
+    shell.expect_unclipped("Repair Campaign.md in Library");
     shell.capture("campaign-content__21-broken-manifest__1200x800");
     shell.click("Repair Campaign.md in Library");
     crate::gui::pages::library::tests::loaded(shell);

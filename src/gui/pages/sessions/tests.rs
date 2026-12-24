@@ -385,6 +385,13 @@ fn combat_starts_play_but_setup_and_reading_history_do_not() {
     shell.click_through(&["DM screen", "End play"]);
     // The result takes the fight and the new note into the record, and leads to the next session.
     shell.capture("play-combat__end-play__1200x800");
+    let [undo, next] = ["Undo", "Prepare the next session"].map(|button| {
+        let words = format!("label:{button}");
+        shell.expect_bounds(Query::under("window-results", &words), "an action")
+    });
+    assert!(next.top() > undo.bottom(), "the actions take two lines");
+    let edges = undo.left() - next.left();
+    assert!(edges.abs() < px(1.), "each line starts at the words");
     // The press reads the campaign again: the note has no such heading and Venn another name.
     shell.replace_in_note("## People and places\n\n", "");
     let empty = note_words(&mut shell);
@@ -401,6 +408,7 @@ fn combat_starts_play_but_setup_and_reading_history_do_not() {
     assert!(!shell.has_target("Session picker") && shell.session_form().title.is_empty());
     shell.press("ctrl-s");
     shell.expect_contains("Shrine of Cinders: Party won");
+    shell.expect_no_target("Prepare the next session", "the newer session is there");
     shell.capture("play-combat__next-session__1200x800");
     shell.click("Add 1 event and 1 new note");
     assert_eq!(shell.selected_session(), today);
@@ -436,6 +444,7 @@ fn combat_starts_play_but_setup_and_reading_history_do_not() {
     shell.expect_note(&words, "the same act again");
 
     // Play goes on, with the new notes of its first part. A link by any words is in the note.
+    let rain = "Rain.\n\n".repeat(40);
     shell.click_through(&["Recent actions", "Resume play"]);
     let hobb = shell.world_entry("NPCs/Hobb.md", "npc", "");
     shell.reload_index(Some(hobb));
@@ -445,13 +454,23 @@ fn combat_starts_play_but_setup_and_reading_history_do_not() {
     });
     set_note(
         &mut shell,
-        &format!("{words}\n## People and places\n\n- [[Hobb|the scout]]\n").replace(
+        &format!(
+            "{words}\n{rain}## People and places\n\n- [[Hobb|the scout]]\n\n## Later\n\n{rain}"
+        )
+        .replace(
             "## What happened\n",
             &format!("## What happened\n\n- [[Timeline#^{fight}|We fought.]]\n"),
         ),
     );
     shell.click_through(&["DM screen", "End play"]);
     shell.click("Add 1 new note");
+    let note = note_handle(&mut shell);
+    let caret = shell.inspect(|cx| note.caret_bounds(cx)).unwrap();
+    let result = shell.expect_bounds("Window results", "what the act did");
+    assert!(
+        caret.bottom() <= result.top() && result.top() < caret.bottom() + px(100.),
+        "the new words show above the result: {caret:?} {result:?}"
+    );
     let people = "- [[Hobb|the scout]]\n- [[Venn Grey]]";
     assert_eq!(section(&mut shell, "People and places"), people);
     set_note(&mut shell, &words);
@@ -762,6 +781,10 @@ fn notebook_layout() {
             let first_line = |shell: &mut Shell, words: &str| {
                 shell.text_bounds(|line| line == words).unwrap().top()
             };
+            // In a low window the source scrolls to the line of the caret, and its title leaves.
+            let size = shell.size();
+            let (width, height) = (size.width.into(), f32::from(size.height));
+            shell.resize(width, height.max(800.));
             let drawn = first_line(shell, "Recap of last time");
             shell.click("id:session-source");
             // Source has the title that the page shows in its head.
@@ -769,6 +792,7 @@ fn notebook_layout() {
             let source = title.expect("the title").top();
             assert!((source - drawn).abs() < px(2.), "Source starts at one line");
             shell.click("id:session-source");
+            shell.resize(width, height);
             set_note(
                 shell,
                 &format!("## What happened\n\n{CROSSING}\n\n## Open threads\n\nWho?"),
@@ -1032,6 +1056,9 @@ fn notebook_navigation() {
         let picker = crate::gui::kit::probe::layout::menu_bounds().expect("session choices");
         let split = shell.expect_unclipped("Resize sessions column");
         assert!(picker.right() <= split.center().x - S - SCROLL_BAR_WIDTH);
+        // The search and the ends of the rows stay inside the frame.
+        let search = shell.expect_unclipped("Find a session to compare");
+        assert!(search.right() < picker.right(), "{search:?} in {picker:?}");
     }
     for width in [960., 1440., 1920., 2560.] {
         let mut shell = Shell::sized("notebook-navigation", Seed::Campaign, width, 1080.);

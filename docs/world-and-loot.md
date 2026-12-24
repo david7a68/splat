@@ -69,7 +69,7 @@
   If the write fails, Splat keeps your words. Fix the problem and select **Retry save**.
 - A warning above the text tells you if the file or campaign folder is read only.
   Keep typing in your local draft. Make the file or folder writable and press
-  Ctrl+S. **Text saved to file** confirms the write.
+  Ctrl+S. **Saved** confirms the write.
 - The line under the title shows the type and the values of an entry. Press a
   value to change it there. **Status**, **Priority** and **Visibility** open a
   menu of the usual words. Choose **Other…** to type your own, or **Clear value**

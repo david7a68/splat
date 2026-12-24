@@ -328,9 +328,20 @@ fn a_search_by_keys_and_the_way_back() {
     assert_eq!(kept.map(|row| row.1).collect::<Vec<_>>(), recent);
     shell.expect_unclipped("Generate NPC");
     shell.capture("run-lookup__06-recent-after-a-restart__1200x800");
-    shell.click("id:lookup-recent-0");
+    // The search passes its arrows and Enter to Recent.
+    shell.press("ctrl-k down");
+    shell.capture("run-lookup__07-recent-from-the-search__1200x800");
+    shell.press("enter");
     assert_eq!(shell.lookup_entry_name().as_ref(), recent.first());
     assert_eq!(open_file(&mut shell), opened);
+    // Enter with no marked row opens nothing, also after Recent opened one.
+    shell.press("ctrl-k");
+    shell.click("id:lookup-recent-open");
+    let next = shell.read_app(|app| app.lookup.recent())[0].1.clone();
+    shell.press("ctrl-k enter");
+    assert_eq!(shell.lookup_entry_name().as_ref(), recent.first());
+    shell.click("id:lookup-recent-0");
+    assert_eq!(shell.lookup_entry_name(), Some(next));
 }
 
 /// Each way to an entry, and what the DM then sees: the words in the search, the open entry, its

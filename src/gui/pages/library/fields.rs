@@ -1,6 +1,6 @@
 //! A creature, a spell or an item in a form: its values, and the words below them.
 use super::reader::{editor_handle, follow_note};
-use crate::gui::theme::{Density, FORM_WIDTH, L, S, XL, XS};
+use crate::gui::theme::{FORM_WIDTH, L, S, XL, XS};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::library::{self, FileId, FormFocus, Library};
 use crate::lookup::{ContentIndex, NoteFile};
@@ -56,11 +56,9 @@ fn value(
         return input.field(label, warning, help);
     }
     let input = input.name(label).warning(warning.clone());
-    let button = kit::Button::quiet(named(format!("{id}-suggest")), "")
-        .icon(icons::DOWN)
-        .density(Density::Read)
-        .name(format!("Suggestions for {label}"));
-    let menu = kit::MenuButton::new(named(format!("{id}-menu")), button);
+    let words = format!("Suggestions for {label}");
+    let button = kit::IconButton::new(named(format!("{id}-suggest")), icons::DOWN, words);
+    let menu = kit::MenuButton::icon(named(format!("{id}-menu")), button);
     let menu = field.choices.iter().fold(menu, |menu, choice| {
         let set = kit::clicked(cx, |root: &mut SplatRoot| {
             root.app.library.set_field(label, choice);

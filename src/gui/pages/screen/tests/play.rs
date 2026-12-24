@@ -1091,7 +1091,19 @@ fn the_results_do_not_cover_the_grid() {
         shell.expect_target("3 older results", "the pointer holds the results open");
         shell.click("3 older results");
         shell.pointer_batch(vec![pointer::hover(grid.origin)]);
-        shell.expect_focus("3 older results");
+        let older = |shell: &mut Shell| {
+            let focused = crate::gui::kit::probe::focused().map(|(at, _)| at);
+            focused == shell.bounds("3 older results")
+        };
+        assert!(
+            !older(&mut shell),
+            "a press leaves the keyboard on the grid"
+        );
+        let reached = (0..80).any(|_| {
+            shell.press("tab");
+            older(&mut shell)
+        });
+        assert!(reached, "Tab reaches the results");
         shell.wait(wait);
         shell.expect_target("3 older results", "the keyboard holds the results open");
         shell.press("alt-1");

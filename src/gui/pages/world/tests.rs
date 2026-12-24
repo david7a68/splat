@@ -579,6 +579,13 @@ fn world_search_reads_place_and_type() {
             && !row_shown(shell, "Taper"),
         "clicking a place suggestion completes the filter and shows its notes"
     );
+    // One press on a row closes the values of a filter in Lookup and opens the note.
+    shell.press("ctrl-k");
+    shell.type_text("type:");
+    shell.expect_bounds("Type choices", "the values of the filter");
+    let serrin = note_id(shell, "Serrin");
+    shell.click(&format!("id:world-note-{}", serrin.as_u128() as u64));
+    assert_eq!(shell.selected_world_note(), Some(serrin));
 }
 
 fn list_tools(mut shell: Shell) {
@@ -994,8 +1001,17 @@ fn world_facts_questions_tick_and_undo() {
     );
     shell.reload_index(None);
     shell.expect_focus(Query::link("Who chooses the ring?"));
+    let ticked = read_note(&path);
+    shell.press("ctrl-n");
+    shell.expect_focus("Name");
+    shell.press("ctrl-z");
+    assert_eq!(read_note(&path), ticked, "the form covers the question");
+    shell.expect_contains("Press again to undo.");
+    shell.press("escape");
+    shell.click_starting("Questions ·");
     shell.click_starting("Resolved ");
     shell.expect_unclipped("Reopen: Can a horn ring be sold?");
+    shell.click("Recent actions");
     shell.click_starting("Undo tick “Can a horn ring be sold?”");
     expect_disk(&path, &open, "Undo tick");
 }
@@ -2113,9 +2129,16 @@ fn world_text_is_written_where_it_is_read() {
     assert!(!unsaved(&mut shell), "1: a walk leaves nothing to save");
     shell.click("Text");
     shell.press("ctrl-end");
+    let button = shell.expect_unclipped("Sections");
     shell.type_text(" Sails at dawn.");
     expect_disk(&path, &file, "3: no write per key");
     assert!(unsaved(&mut shell), "3: the words wait in the draft");
+    shell.expect_words("Edited");
+    let below = |shell: &mut Shell| shell.text_bounds(|words| words == "File and source");
+    let row = below(&mut shell).expect("the row below the text");
+    let title = "id:world-title-unsaved";
+    shell.expect_no_target(title, "the text saves itself in a moment");
+    assert_eq!(shell.expect_unclipped("Sections"), button, "it stays there");
     for _ in 0..3 {
         shell.update(|root, window, cx| {
             root.frame_logic(window, cx);
@@ -2131,7 +2154,9 @@ fn world_text_is_written_where_it_is_read() {
         "X3: the timer kept the typing history"
     );
     shell.press("ctrl-y ctrl-s");
-    shell.expect_words("Text saved to file");
+    shell.expect_words("Saved");
+    assert_eq!(below(&mut shell), Some(row), "a save moves nothing");
+    shell.capture("world-text__01-saved__1200x800");
     let saved = read_note(&path);
     assert_eq!(saved, format!("{file} Sails at dawn."), "2: the text only");
     shell.type_text(" Sails with [[wre");
@@ -2155,6 +2180,7 @@ fn world_text_is_written_where_it_is_read() {
     shell.settle();
     let message = "Splat could not save before opening Obsidian.\nNot saved. Disk is full. Free some space on the disk, then try again.";
     assert!(shell.shows_text(message));
+    shell.expect_unclipped(title);
     assert_eq!(read_note(&path), saved);
     texts.fail_writes(campaign, iselle, None);
     shell.click_through(&edit);
@@ -2188,7 +2214,8 @@ fn world_text_is_written_where_it_is_read() {
     shell.press("ctrl-s");
     shell.settle();
     assert!(writing(&mut shell), "a conflict keeps the caret");
-    assert!(!shell.shows_text("Text saved to file"));
+    shell.expect_unclipped(title);
+    assert!(!shell.shows_text("Saved"));
     shell.type_text(" Still here.");
     shell.type_in("Compare changes", " And here.");
     shell.press("ctrl-s");
@@ -5579,6 +5606,19 @@ fn world_file_commands() {
         "the deleted note returns"
     );
     assert_eq!(shell.selected_world_note(), Some(id));
+    // The question about the links stands where the result of the status still shows.
+    let odo = "splat_type: npc\nsplat_status: alive";
+    let odo = shell.flat_note("NPCs/Odo.md", odo, "Waits.\n");
+    std::fs::write(root.join("Guide.md"), "Ask [[Odo]].").unwrap();
+    shell.open_note(odo);
+    shell.choose_menu("Change Status", "Dead");
+    shell.expect_target("Window results", "the status has a result");
+    shell.click_through(&["More actions for Odo", "Delete note"]);
+    shell.expect_contains("Guide.md links to Odo.");
+    shell.expect_no_target("Window results", "the question takes the place of a result");
+    shell.expect_unclipped("Delete and keep the names as text");
+    shell.click("Dismiss this message");
+    shell.click_through(&["Recent actions", "Undo change to Status"]);
     shell.click_through(&["New ▾", "Note…"]);
     shell.type_text("Ash");
     shell.click("Create note");
@@ -6038,11 +6078,8 @@ fn a_person_and_a_place_show_their_picture() {
     assert_eq!(whole, "Abandoned", "a short name leaves the room");
     // A status that has no room beside the name goes under it.
     let (name, at) = listed("Odo").expect("the name");
-    let mut texts = shell.texts().into_iter();
-    let held = texts.find(|(words, at)| words.starts_with("Held") && at.right() <= row.right());
-    let (held, under) = held.expect("the long status");
-    let wide = shell.read_window(|window, _| kit::measure::width(window, Type::Small, &held));
-    assert!(name == "Odo" && under.size.width < wide, "{name} {held}");
+    let (held, under) = listed("Held").expect("the long status");
+    assert!(name == "Odo" && held.ends_with('…'), "{name} {held}");
     assert!(under.top() >= at.center().y && under.left() == at.left());
 }
 

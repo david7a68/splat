@@ -1546,6 +1546,54 @@ fn the_caret_stays_in_view() {
     bench.expect_words(&long);
 }
 
+/// The caret of a new line waits where its first word goes, and that word moves nothing below it.
+#[test]
+fn a_fresh_line_stands_as_its_words_will() {
+    let mut bench = Bench::new("note-fresh-line");
+    let mut moved = Vec::new();
+    for view in ["Formatted", "Markdown"] {
+        for words in [
+            "## What happened\n\n## Open threads\n",
+            "## What happened\n\nHobb.\n\n## Open threads\n",
+            "## What happened\n\nHobb.\n\n\n## Open threads\n",
+            "## What happened\n\n\n## Open threads\n",
+            "## What happened\n## Open threads\n",
+            "## What happened\nHobb.\n## Open threads\n",
+            "## Open threads\n\nHobb.\n",
+            "## Open threads\n",
+            // The empty line is in the note already.
+            "## Open threads\n\n",
+            "## Open threads\n\n\n",
+            "## Open threads\n\nHobb.\n\n",
+        ] {
+            bench.load(words);
+            let next = words.rfind("## Open").filter(|at| *at > 0);
+            let line = crate::sessions::fresh_line_at(words, next.unwrap_or(words.len()));
+            let note = bench.note.clone();
+            bench.update(move |_, window, cx| {
+                note.open_line(line, window, cx);
+                note.focus(window, cx);
+            });
+            let places = |bench: &mut Bench| {
+                let caret = bench.inspect(|cx| bench.note.drawn_caret(cx));
+                let next = bench.text_bounds(|words| words.ends_with("Open threads"));
+                [caret, next].map(|drawn| drawn.expect("it is drawn").top())
+            };
+            let waits = places(&mut bench);
+            if view == "Formatted" && words.contains("Hobb.\n\n\n") {
+                bench.capture("note-editor__04-fresh-line__1200x800");
+            }
+            bench.type_text("X");
+            let now = places(&mut bench);
+            if now != waits {
+                moved.push((view, words, waits, now));
+            }
+        }
+        bench.press("ctrl-e");
+    }
+    assert!(moved.is_empty(), "the first letter moves {moved:#?}");
+}
+
 /// Opening a block for writing keeps its look and moves nothing below it.
 #[test]
 fn a_block_opens_in_place() {
@@ -2518,6 +2566,22 @@ fn an_addition_has_its_own_undo() {
     let left = format!("{before}[[Ash Tower and [[Brook Mill]]");
     assert_eq!(note_words(&mut shell), left);
     assert!(!notes.join("Ash Tower.md").exists());
+    // A press there leaves the keyboard in the note, and a panel beside it gives it back.
+    // The caret is at the words that came back.
+    let writes_on = |shell: &mut Shell, after: &str| {
+        shell.type_text(" at");
+        let words = format!("{before}[[Ash Tower at and [[Brook Mill]]");
+        assert_eq!(note_words(shell), words, "after {after}");
+        shell.press("ctrl-z");
+        assert_eq!(note_words(shell), left);
+    };
+    writes_on(&mut shell, "Undo");
+    shell.press("ctrl-t ctrl-t");
+    writes_on(&mut shell, "Trackers");
+    shell.press("ctrl-t");
+    shell.click("Recent actions");
+    shell.press("ctrl-t");
+    writes_on(&mut shell, "Recent actions");
     // The file changed since: it stays, and the line says why.
     let mill = notes.join("Brook Mill.md");
     std::fs::write(&mill, "Words from the DM.\n").unwrap();
@@ -2542,6 +2606,22 @@ fn an_addition_has_its_own_undo() {
     let undo = shell.target_starting("Undo add “Pasted image");
     shell.click(&undo);
     assert_eq!(note_words(&mut shell), left);
+    // At the foot of a long note the DM sees the words: clear of the line, or after it closed.
+    let long = "A day on the road.\n\n".repeat(60);
+    shell.update_and_notify(|root| root.app.sessions.gv_note_set(&long));
+    let note = shell.focus_note_at(long.len());
+    shell.press("ctrl-end");
+    shell.type_text("[[Cold Pass");
+    shell.press("enter");
+    shell.expect_unclipped("Undo add “Cold Pass”");
+    shell.capture("note-results__02-at-the-foot__1200x800");
+    shell.type_text(" is");
+    let caret = shell.read_window(|_, cx| note.drawn_caret(cx));
+    let caret = caret.expect("the caret is drawn");
+    let line = shell.bounds("Window results");
+    let clear = line.is_none_or(|line| !line.intersects(&caret));
+    assert!(clear, "{line:?} over {caret:?}");
+    shell.expect_unclipped("Recent actions");
 }
 
 #[test]
@@ -2844,13 +2924,13 @@ fn tables_by_the_keys() {
     bench.press("ctrl-alt-up");
     assert!(bench.shows_text("The header must stay first."));
     bench.press("ctrl-alt-right");
-    assert!(bench.shows_text("Edit uneven rows as source."));
+    assert!(bench.shows_text("Edit uneven rows as Markdown."));
     // Two lines cannot go into one cell: the DM chooses.
     bench.set(table);
     bench.clip(ClipboardItem::new_string("North\nRoad".into()));
     bench.press("end ctrl-v");
     assert!(bench.shows_text("A cell holds one line."));
-    bench.expect_unclipped("Edit table as source");
+    bench.expect_unclipped("Edit table as Markdown");
     bench.click("Paste as one line");
     bench.expect_words(&table.replace("L‸ate", "LateNorth Road"));
     // A column grows with the words while there is room, and keeps its width until the caret
@@ -2882,6 +2962,22 @@ fn tables_by_the_keys() {
         }
         assert_eq!(bench.cell_at("After"), after, "at {width}");
     }
+    bench.load("The ==ice== is thin.\n\n| Post | Signal |\n| --- | --- |\n| ==North== gate | Two ==long bells== |\n\nAfter");
+    bench.select(0..0, false);
+    let picture = bench.capture_pixels("note-table__05-highlight__1200x800");
+    let scale = picture.width() as f32 / 1200.;
+    // Above the signs, where only the ground of the words can show.
+    let ground = |bench: &mut Bench, words: &str| {
+        let cell = bench.text_bounds(|drawn| drawn == words);
+        let at = cell.expect("the cell").origin + point(px(3.), px(3.));
+        *picture.get_pixel(
+            (f32::from(at.x) * scale) as u32,
+            (f32::from(at.y) * scale) as u32,
+        )
+    };
+    let marked = ground(&mut bench, "==North== gate");
+    let plain = ground(&mut bench, "Two ==long bells==");
+    assert_ne!(marked, plain, "a cell at rest has the mark colour");
 }
 
 #[test]
@@ -3054,7 +3150,7 @@ fn tables_by_the_mouse() {
     bench.click("Insert column to the right of column 1");
     assert_eq!(bench.cell(), Some((0, 1)));
     bench.press("shift-f10");
-    bench.click("Edit table as source");
+    bench.click("Edit table as Markdown");
     assert_eq!(bench.cell(), None);
     // A link's label in a cell: its bar is escaped.
     let table = "| Country |\n| --- |\n| [[Ver‸ori]] |";

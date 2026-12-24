@@ -104,11 +104,10 @@ pub(super) fn trigger(button: gpui::Stateful<Div>, open: bool) -> gpui::Stateful
 }
 
 /// A press here closes the layer that is open and does its own work too.
+/// The values under a filter are such a layer, and no menu is open then.
 pub(super) fn passes(bounds: gpui::Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-    if any_open(window, cx) {
-        let hit = window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal);
-        state(window, cx).passes.push(hit.id);
-    }
+    let hit = window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal);
+    state(window, cx).passes.push(hit.id);
 }
 
 pub fn press_outside(
@@ -123,9 +122,8 @@ pub fn press_outside(
     if popup.outside.is_empty() || inside.clone().any(|bounds| bounds.contains(&position)) {
         return false;
     }
-    let switch = button == gpui::MouseButton::Left
-        && popup.open.is_some()
-        && popup.passes.iter().any(|hit| hit.is_hovered(window));
+    let switch =
+        button == gpui::MouseButton::Left && popup.passes.iter().any(|hit| hit.is_hovered(window));
     let writing = state(window, cx).writing.take();
     let writing = writing.filter(|(field, _)| field.is_focused(window));
     for (_, dismiss) in std::mem::take(&mut state(window, cx).outside) {
@@ -458,15 +456,15 @@ pub(super) fn open_from(
     window: &mut Window,
     cx: &mut App,
 ) -> Div {
-    open_fitting(container, id, match_width, |_| content, window, cx)
+    open_fitting(container, id, match_width, |_, _| content, window, cx)
 }
 
-/// `content` gets the height that the layer can use.
+/// `content` gets the widest and the tallest that it can be inside the frame.
 pub(super) fn open_fitting<E: IntoElement>(
     container: Div,
     id: &ElementId,
     match_width: bool,
-    content: impl FnOnce(gpui::Pixels) -> E + 'static,
+    content: impl FnOnce(gpui::Pixels, gpui::Pixels) -> E + 'static,
     window: &mut Window,
     cx: &mut App,
 ) -> Div {
@@ -495,6 +493,7 @@ pub(super) fn open_fitting<E: IntoElement>(
         let body = div().p(XS).when(menu, |body| {
             body.pr(XS + crate::gui::theme::SCROLL_BAR_WIDTH)
         });
+        let edges = (XS + HAIRLINE_WIDTH) * 2.;
         let frame = raised()
             .id((layer.clone(), "layer"))
             .relative()
@@ -505,7 +504,7 @@ pub(super) fn open_fitting<E: IntoElement>(
             .occlude()
             .role(gpui::Role::Menu)
             .child(asks.0)
-            .child(body.child(content(tallest)))
+            .child(body.child(content(widest - edges, tallest - edges)))
             .child(asks.1)
             .when(bar, |frame| {
                 let bar = div()
@@ -1013,7 +1012,13 @@ impl RenderOnce for MenuButton {
             .heading
             .map(|words| super::secondary_text(words).px(S).py(XS));
         let menu = match self.field {
-            Some(field) => v_flex().w_full().child(field.trailing(trigger)),
+            Some(field) => {
+                // The glyph stands where a dropdown has it.
+                let glyph = super::measure::icon_width(window, Type::Heading, icons::DOWN);
+                let side = (super::IconButton::SIZE - glyph) / 2.;
+                let trigger = gpui::div().flex_none().mr(-side).child(trigger);
+                v_flex().w_full().child(field.trailing(trigger))
+            }
             None => v_flex().child(trigger),
         };
         if !open {
@@ -1218,8 +1223,8 @@ impl ChoiceFrame {
             .w_full()
             .gap(if title { S } else { XS })
             .min_h(self.density.control())
-            .when(!title, |trigger| trigger.px(S))
-            .py(DROPDOWN_PADDING)
+            // A title is no taller than the line of a page header.
+            .when(!title, |trigger| trigger.px(S).py(DROPDOWN_PADDING))
             .rounded(RADIUS_CONTROL)
             .border(HAIRLINE_WIDTH)
             .border_color(if title {

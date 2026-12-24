@@ -51,9 +51,14 @@ impl FormLayout {
             .child(column().child(second))
     }
 
+    /// The instructions have a column of their own beside the fields.
+    pub fn beside_pairs(self) -> bool {
+        self.room() >= FORM_WIDTH * 2.0 + XL * 2.0 + PANEL_MIN_WIDTH
+    }
+
     pub fn with_instructions(self, fields: Div, instructions: impl IntoElement) -> Div {
         let fields = fields.w_full().max_w(FORM_WIDTH * 2.0 + XL);
-        if self.room() >= FORM_WIDTH * 2.0 + XL * 2.0 + PANEL_MIN_WIDTH {
+        if self.beside_pairs() {
             flex_row().gap(XL).child(fields.flex_none()).child(
                 div()
                     .flex_1()

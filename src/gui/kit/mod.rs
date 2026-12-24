@@ -87,6 +87,7 @@ pub mod markdown_source;
 pub mod measure;
 pub mod menu;
 pub mod message;
+pub mod motion;
 pub mod nav;
 pub mod new_key;
 pub mod note_editor;
@@ -160,7 +161,7 @@ pub use text::{
     body_text, gap, group_heading, heading, icon, label, marked, rule, ruled_heading,
     secondary_text, text,
 };
-pub use title::{Header, page_header, page_header_with};
+pub use title::Header;
 pub use tooltip::WithTooltip;
 pub use undo_key::undo_button;
 pub use value::Value;
@@ -292,6 +293,15 @@ pub fn expanded<E: gpui::StatefulInteractiveElement + ParentElement>(
 #[cfg(test)]
 pub(crate) fn shown_text<E: ParentElement>(element: E, words: &str) -> E {
     element.child(probe::text(words.to_owned().into()))
+}
+
+/// Reports the words of `text` as drawn, as a `Label` does for its own.
+#[cfg(test)]
+pub(crate) fn drawn_text<E: ParentElement>(element: E, text: &gpui::StyledText) -> E {
+    let layout = text.layout().clone();
+    element.child(on_paint(move |_, window, _| {
+        probe::layout::label(&layout, window)
+    }))
 }
 
 #[cfg(test)]

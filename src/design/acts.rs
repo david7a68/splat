@@ -311,8 +311,8 @@ impl<W: ?Sized> Acts<W> {
         at.map(|at| self.here.remove(at)).is_some()
     }
 
-    /// An act that did nothing, and why. It ends at the next act or when the page opens another
-    /// object, and leaves every result and its Undo as they are.
+    /// An act that did nothing, and why. It ends at the next act or Undo, or when the page opens
+    /// another object, and leaves every result and its Undo as they are.
     pub fn refuse(&mut self, why: impl Into<String>) {
         self.say(REFUSED, why);
     }
@@ -366,6 +366,13 @@ impl<W: ?Sized> Acts<W> {
     /// Take the button off the result of `object`.
     pub fn withdraw(&mut self, object: &str, label: &str) {
         if let Some(act) = self.here.iter_mut().find(|act| act.object == object) {
+            act.offers.retain(|(other, _)| other != label);
+        }
+    }
+
+    /// Take the button off each result that has it.
+    pub fn withdraw_all(&mut self, label: &str) {
+        for act in &mut self.here {
             act.offers.retain(|(other, _)| other != label);
         }
     }
@@ -555,6 +562,7 @@ pub fn undo<W: ?Sized>(
     let Some((mut run, owner)) = ready.and_then(|a| Some((a.run.take()?, a.owner.clone()))) else {
         return Some("That change is no longer available.".into());
     };
+    acts(world).changed(REFUSED);
     let why = run(world).err();
     let acts = acts(world);
     let Some(at) = acts.here.iter().position(|a| a.id == id) else {
@@ -795,7 +803,9 @@ mod tests {
         }
         let offers = &world.acts.of("Bell").unwrap().offers;
         assert_eq!(offers.len(), 1, "the same button once");
+        world.acts.refuse("Bell needs a name.");
         undo(&mut world, |world| &mut world.acts, ash);
+        assert_eq!(world.acts.refusal(), None);
         assert_eq!(world.names, ["Ash"]);
         assert!(world.acts.of("Ash").is_none() && world.acts.of("Bell").is_some());
         world.acts.say("Bell", "Bell rang.");
