@@ -884,7 +884,7 @@ impl Library {
         });
         let files: Vec<_> = files.collect();
         let changing: Vec<_> = files.iter().map(|f| f.root.join(&f.path)).collect();
-        self.may_change(changing.iter().map(PathBuf::as_path))?;
+        self.may_change(&changing)?;
         let roots: Vec<_> = files.iter().map(|file| file.root.clone()).collect();
         let plan = |renames: Renames<'_>| LinkEdits::plan(files, renames);
         let edits = renaming(loaded, at, [old, new], plan).write();
@@ -1320,7 +1320,7 @@ impl Library {
         let changing: Vec<_> = changing
             .map(|copy| copy.key().root.join(copy.path()))
             .collect();
-        self.may_change(changing.iter().map(PathBuf::as_path))?;
+        self.may_change(&changing)?;
         let notes = NewIdentities::separate(&repair.copies)?;
         let key = first.key().clone();
         let kind = self.open_note().and_then(|note| note.entry.as_ref());

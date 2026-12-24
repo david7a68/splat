@@ -6917,7 +6917,6 @@ dependencies = [
 name = "splat-library-page"
 version = "0.1.0"
 dependencies = [
- "rfd",
  "serde",
  "serde_json",
  "serde_yaml_ng",

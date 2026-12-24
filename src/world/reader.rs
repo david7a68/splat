@@ -1733,9 +1733,18 @@ impl Reader {
         }
     }
 
-    /// In play, a change of these writes a Log line, so no timer sends half a word.
-    fn saves_by_timer(&self, field: InlineField) -> bool {
-        field.autosaves() && (self.played.is_none() || !logged_in_play(field.key()))
+    /// When the timer saves the words of this field. In play, a change of some fields writes a Log
+    /// line, so no timer sends half a word.
+    fn timer(&self, draft: &FieldDraft) -> Option<Instant> {
+        let field = draft.field;
+        match draft.state {
+            FieldState::Waiting(deadline)
+                if field.autosaves() && (self.played.is_none() || !logged_in_play(field.key())) =>
+            {
+                Some(deadline.due)
+            }
+            _ => None,
+        }
     }
 
     fn save_typed(&mut self, at: usize) {
@@ -1746,13 +1755,10 @@ impl Reader {
     }
 
     pub fn next_field_save(&self) -> Option<Instant> {
-        let fields = self.fields.iter();
-        let fields = fields.filter(|draft| self.saves_by_timer(draft.field));
-        let due = fields.filter_map(|draft| match draft.state {
-            FieldState::Waiting(deadline) => Some(deadline.due),
-            _ => None,
-        });
-        due.min()
+        self.fields
+            .iter()
+            .filter_map(|draft| self.timer(draft))
+            .min()
     }
 
     /// Save now what the timer would save.
@@ -1763,10 +1769,8 @@ impl Reader {
     /// Whether a field or a Log line of the note has words that no timer saves.
     pub fn field_waits(&self, note: Uuid) -> bool {
         let (mut fields, mut logs) = self.dirty();
-        let timer = |draft: &FieldDraft| {
-            matches!(draft.state, FieldState::Waiting(_)) && self.saves_by_timer(draft.field)
-        };
-        fields.any(|draft| draft.note == note && !timer(draft)) || logs.any(|log| log.note == note)
+        fields.any(|draft| draft.note == note && self.timer(draft).is_none())
+            || logs.any(|log| log.note == note)
     }
 
     /// The file did not take a field of the note, or holds another value.
@@ -1785,10 +1789,7 @@ impl Reader {
         let campaign = self.campaign.as_ref().map(|campaign| campaign.id);
         for at in (0..self.fields.len()).rev() {
             let draft = &self.fields[at];
-            if Some(draft.campaign) == campaign
-                && self.saves_by_timer(draft.field)
-                && matches!(draft.state, FieldState::Waiting(deadline) if is_due(deadline.due))
-            {
+            if Some(draft.campaign) == campaign && self.timer(draft).is_some_and(&is_due) {
                 self.save_typed(at);
             }
         }

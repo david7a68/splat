@@ -251,7 +251,7 @@ impl Library {
         self.acts
             .done(object, words, label, move |desk: &mut World| {
                 let (library, campaigns) = desk.library();
-                library.may_undo(files.iter().map(PathBuf::as_path))?;
+                library.may_undo(&files)?;
                 undo(library, campaigns)
             });
     }
@@ -262,7 +262,7 @@ impl Library {
     }
 
     /// An Undo that changes these files waits for the open draft and for the drafts of the files.
-    fn may_undo<'a>(&self, files: impl IntoIterator<Item = &'a Path>) -> Result<(), String> {
+    fn may_undo(&self, files: &[PathBuf]) -> Result<(), String> {
         match self.may_change(files) {
             _ if self.disk.is_some() => Err(CHANGED_FILE_FIRST.into()),
             _ if self.dirty() => Err(UNDO_WAITS.into()),
@@ -271,8 +271,8 @@ impl Library {
     }
 
     /// An act that writes these files waits for their drafts.
-    fn may_change<'a>(&self, files: impl IntoIterator<Item = &'a Path>) -> Result<(), String> {
-        let waiting = files.into_iter().find_map(|path| {
+    fn may_change(&self, files: &[PathBuf]) -> Result<(), String> {
+        let waiting = files.iter().find_map(|path| {
             let file = self.file_id(path)?;
             self.draft_of(&file).map(save_first)
         });
@@ -298,7 +298,7 @@ impl Library {
         self.leave(&object);
         self.acts.done(object.clone(), words, label, move |desk: &mut World| {
             let files = made.act().files();
-            let changing: Vec<_> = files.iter().map(|file| file.path.as_path()).collect();
+            let changing: Vec<_> = files.iter().map(|file| file.path.clone()).collect();
             let new = files.iter().filter(|file| file.before.is_none());
             let new: Vec<_> = new
                 .filter_map(|file| crate::content_workspace::note_id(&file.after))
@@ -307,7 +307,7 @@ impl Library {
                 return Err("The open roster uses this creature. Undo the addition or remove the creature from the roster first.".into());
             }
             let (library, campaigns) = desk.library();
-            library.may_undo(changing.iter().copied())?;
+            library.may_undo(&changing)?;
             let used = library
                 .loaded
                 .as_ref()

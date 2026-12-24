@@ -38,6 +38,7 @@ pub(crate) use member::{
     Member, line as member_line, preview as member_preview, shown as shown_member,
 };
 pub(crate) use rest::{lines as rest_lines, menu as rest_menu};
+pub(super) use splat_party::members::NEW_CHARACTER;
 
 #[derive(Default)]
 pub struct State {
@@ -161,8 +162,6 @@ pub(crate) fn show_sync(root: &mut SplatRoot) {
     show_selected(root);
     root.pages.party.open_state = root.app.party_sheet_open;
 }
-
-pub(super) const NEW_CHARACTER: &str = "New character";
 
 fn new_character(
     id: &'static str,

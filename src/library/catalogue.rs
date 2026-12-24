@@ -910,7 +910,7 @@ impl Loaded {
     }
 
     /// A saved roster of the campaign, outside the `changing` files, that needs the creature.
-    pub fn roster_using(&self, id: Uuid, changing: &[&Path]) -> Option<&str> {
+    pub fn roster_using(&self, id: Uuid, changing: &[PathBuf]) -> Option<&str> {
         let users = self
             .at(What::Needs, &id.to_string())
             .iter()
@@ -920,7 +920,7 @@ impl Loaded {
             let path = note.owner.root().map(|root| root.join(&note.path));
             matches!(note.owner, Owner::Campaign(_))
                 && ["encounter", "encounter_group"].contains(&entry)
-                && path.is_some_and(|path| !changing.contains(&path.as_path()))
+                && path.is_some_and(|path| !changing.contains(&path))
         });
         Some(rosters.next()?.path.as_str())
     }

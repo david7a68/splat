@@ -7,7 +7,7 @@ use crate::{
         self, Asked, Follows, Kept, LinkEdits, LinkReport, Linking, OwnWords, Place, PlannedEdits,
         Renames, Returns, Seen, Shows, To,
     },
-    lookup::{Changed, GeneratedCard, NoteFile, RelativeLink},
+    lookup::{Changed, GeneratedCard, NoteFile},
 };
 use splat::content::{
     Requirements,
@@ -1917,17 +1917,9 @@ impl<'a> NoteLinks<'a> {
 /// The note that the destination of a Markdown link leads to.
 pub fn note_by_path(index: &ContentIndex, path: &str, destination: &str) -> Option<usize> {
     let from = NoteFile::new(Uuid::nil(), path);
-    let name = match destination.strip_prefix(NOTE_LINK) {
-        Some(name) => name.to_owned(),
-        None => match index.relative_link(destination, Some(&from))? {
-            RelativeLink::Note(at, _) => return Some(at),
-            RelativeLink::Name(name, _) => name,
-            RelativeLink::Missing(..) => return None,
-        },
-    };
-    match index.resolve_link(&name, Some(&from)) {
-        Go::Item(at, _) => Some(at),
-        _ => None,
+    match destination.strip_prefix(NOTE_LINK) {
+        Some(name) => lines::by_name(index, name, Some(&from)),
+        None => lines::by_path(index, destination, Some(&from)),
     }
 }
 

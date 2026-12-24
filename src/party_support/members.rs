@@ -585,6 +585,22 @@ impl Draft {
         self.form != self.saved
     }
 
+    /// The name in the form, as typed.
+    fn typed_name(&self) -> &str {
+        match self.form.name.trim() {
+            "" => NEW_CHARACTER,
+            name => name,
+        }
+    }
+
+    /// The name of the saved member, or of the new character so far.
+    pub fn title(&self) -> &str {
+        match self.of {
+            Some(_) => &self.saved.name,
+            None => self.typed_name(),
+        }
+    }
+
     pub fn key(&self) -> String {
         self.id()
             .map_or_else(|| "new".to_owned(), |id| id.to_string())
@@ -600,7 +616,7 @@ pub enum OnDisk<'a> {
     Unreadable(&'a str),
 }
 
-pub(crate) const NEW_CHARACTER: &str = "New character";
+pub const NEW_CHARACTER: &str = "New character";
 
 #[derive(Default)]
 pub struct ByHand {
@@ -713,10 +729,7 @@ impl ByHand {
 
     /// The name in the open form, as typed.
     pub fn shown_name(&self) -> &str {
-        let typed = self.form.as_ref().map(|draft| draft.form.name.trim());
-        typed
-            .filter(|name| !name.is_empty())
-            .unwrap_or(NEW_CHARACTER)
+        self.form.as_ref().map_or(NEW_CHARACTER, Draft::typed_name)
     }
 
     pub fn dirty_for(&self, id: Uuid) -> bool {
@@ -855,19 +868,13 @@ impl ByHand {
             return;
         };
         self.reload();
-        let (name, undo) = if let Some(id) = draft.id() {
+        let name = draft.title();
+        let undo = if let Some(id) = draft.id() {
             self.open(id);
-            (
-                draft.saved.name.as_str(),
-                format!("Undo discard {}", draft.saved.name),
-            )
+            format!("Undo discard {name}")
         } else {
             self.return_to_member();
-            let name = match draft.form.name.trim() {
-                "" => "New character",
-                name => name,
-            };
-            (name, format!("Undo discard of {name}"))
+            format!("Undo discard of {name}")
         };
         if draft.dirty() {
             let words = crate::design::discarded_draft(name);

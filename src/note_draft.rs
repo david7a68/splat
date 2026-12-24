@@ -832,6 +832,14 @@ mod tests {
         assert_eq!(draft.body.as_str(), "Three");
         assert!(draft.undo_act(&second).is_ok() && draft.undo_act(&first).is_ok());
         assert_eq!(draft.body.as_str(), "One");
+        // The act left two sections of one name, and the DM kept one of them.
+        draft.act(None, "## Log\n- A\n\n## Log\n- C\n", false);
+        let act = draft.act(None, "## Log\n- A\n- B\n\n## Log\n- C\n", false);
+        draft.act(None, "## Log\n- A\n- B\n", false);
+        let refused = draft.undo_act(&act).err();
+        let why = "Cannot find a single section for “## Log”.";
+        assert_eq!(refused.as_deref(), Some(why));
+        assert_eq!(draft.body.as_str(), "## Log\n- A\n- B\n");
         for (before, left, now) in [
             ("Meet Bram", "Meet [[Bram]]", "Seek [[Bram]]\nToday."),
             ("A\n\nB", "A\n\n", "C\n\n"),

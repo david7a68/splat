@@ -10,8 +10,6 @@ pub(super) const NO_NAME: &str = "Type a name first.";
 const NEW_ENTRY: &str = "new entry";
 const NEW_PACKAGE: &str = "new package";
 const NOT_LOADED: &str = "Splat could not read the Library. Press Try again.";
-const REGISTRATION_CHANGED: &str =
-    "Your list of packages changed. Check the folder of this one again.";
 
 #[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct NewEntry {
@@ -145,10 +143,7 @@ impl Copied {
     fn check(&self, campaigns: &Campaigns) -> Result<(), String> {
         campaigns.still_open(&self.campaign)?;
         let module = &self.copy.module;
-        match campaigns.registered_module(module.id) == Some(module) {
-            true => Ok(()),
-            false => Err(REGISTRATION_CHANGED.into()),
-        }
+        campaigns.still_registered(module.id, Some(module))
     }
 }
 
@@ -646,7 +641,7 @@ impl Library {
         }
         let mut rosters = copied.rosters.borrow_mut();
         if let Some(rosters) = &*rosters {
-            self.may_undo(rosters.paths().iter().map(PathBuf::as_path))?;
+            self.may_undo(&rosters.paths())?;
             files.extend(rosters.inverse_files()?);
         }
         let edits = ContentEdits::write(files)?;
@@ -667,7 +662,7 @@ impl Library {
 
     /// Point the encounters and groups of the campaign at the copy.
     fn use_copy(&mut self, copied: &Rc<Copied>, campaigns: &Campaigns) -> Result<(), String> {
-        self.may_undo(None)?;
+        self.may_undo(&[])?;
         copied.check(campaigns)?;
         if copied.rosters.borrow().is_some() {
             return Err("The encounters and groups use the copy already.".into());
@@ -680,7 +675,7 @@ impl Library {
                 .copy
                 .notes
                 .use_in_rosters(&copied.copy.module.path, &campaign, |files| {
-                    self.may_change(files.iter().map(PathBuf::as_path))
+                    self.may_change(files)
                 })?;
         let words = match names.len() {
             0 => "No encounter or group uses the entries of the original package.".to_owned(),
