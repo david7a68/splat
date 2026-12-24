@@ -170,10 +170,10 @@ impl Desk {
     /// The files that the newest file act names because something in them stays.
     fn kept_files(&mut self) -> Vec<String> {
         let act = self.files.acts.newest_first().next().unwrap();
-        let first = act
-            .words
-            .split_once(" Kept ")
-            .map(|(_, line)| format!("Kept {line}"));
+        if act.words.starts_with("Kept ") {
+            assert!(matches!(act.attention, Some(design::Tone::Warning)));
+        }
+        let first = act.words.starts_with("Kept ").then(|| act.words.clone());
         let list = act
             .offers
             .iter()
@@ -1383,7 +1383,7 @@ fn a_rename_takes_its_links_along_and_undo_takes_them_back() {
     // that Splat cannot read at all.
     let result = &desk.files.acts.newest_first().next().unwrap().words;
     assert!(
-        result.contains(" Kept Broken.md: ") && result.ends_with(" 2 more."),
+        result.starts_with("Kept Broken.md: ") && result.ends_with(" 2 more."),
         "{result}"
     );
     let kept = desk.kept_files();
@@ -1540,10 +1540,16 @@ fn file_rename_follows_links(outside: Option<&std::path::Path>) {
     let result = &desk.files.acts.newest_first().next().unwrap().words;
     let all = "The file is now East Gate.md. Links in 7 files now name it.";
     let unread = outside.map(|_| format!("Kept {}: ", in_sessions("13.md")));
-    match &unread {
-        None => assert_eq!(result, all),
-        Some(file) => assert!(result.starts_with(&format!("{all} {file}")), "{result}"),
+    if let Some(file) = &unread {
+        assert!(result.starts_with(file), "{result}");
     }
+    let success = desk
+        .files
+        .acts
+        .newest_first()
+        .find(|act| act.undo.is_some())
+        .unwrap();
+    assert_eq!(success.words, all);
     let kept = desk.kept_files();
     assert_eq!(kept.len(), unread.iter().len(), "{kept:?}");
     assert!(

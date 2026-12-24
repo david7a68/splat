@@ -3207,7 +3207,11 @@ fn package_rename() {
         &[("splat_name", Some("Watch Ashfall".into()))],
     )
     .unwrap();
-    std::fs::write(package.join("Spells/Watch Ashfall.md"), renamed).unwrap();
+    std::fs::write(
+        package.join("Spells/Watch Ashfall.md"),
+        renamed + "\nSee [[Cinder Wolf]].\n",
+    )
+    .unwrap();
     std::fs::remove_file(old_path).unwrap();
     reload(&mut shell);
     shell.click("Read the watch spell");
@@ -3257,8 +3261,12 @@ fn package_rename() {
     assert!(reader_shows(&mut shell, offer) && shell.has_target("Update links"));
     assert_eq!(read(&path), ash_exposure);
     shell.capture("package-rename__05-renamed-creature-offers-link-update__1200x800");
+    // A sync changes the second note after Splat offered the update.
+    let synced = read(&spell) + "\nOutside words.\n";
+    std::fs::write(&spell, &synced).unwrap();
     shell.click("Update links");
     loaded(&mut shell);
+    assert_eq!(read(&spell), synced);
     assert!(read(&path).contains("[[Ash Wolf]]"));
     shell.expect_unclipped(Query::under(
         "window-results",
@@ -3272,6 +3280,19 @@ fn package_rename() {
         names_starting("U")
     );
     shell.capture("package-rename__06-renamed-creature-links-updated__1200x800");
+    shell.wait(std::time::Duration::from_secs(9));
+    shell.expect_no_target("Window results", "the success has gone");
+    let kept = "Kept Spells/Watch Ashfall.md";
+    assert!(
+        reader_shows(&mut shell, kept),
+        "the warning still names the file"
+    );
+    shell.click("Dismiss this message");
+    assert!(!shown(&mut shell, kept));
+    shell.click_through(&["Recent actions", "Undo link update to Ash Wolf"]);
+    loaded(&mut shell);
+    assert_eq!(read(&path), ash_exposure);
+    assert_eq!(read(&spell), synced);
     let moved = package.with_file_name("watch-package");
     std::fs::rename(&package, &moved).unwrap();
     shell.click_through(&["Campaign", "id:campaign-tabs-Packages"]);

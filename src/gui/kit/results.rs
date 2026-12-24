@@ -169,6 +169,7 @@ impl RenderOnce for Overlay {
         if results.available.is_some() != available.is_some() {
             super::refresh_next_frame(window);
         }
+        let hovered = results.shown.as_ref().is_some_and(|shown| shown.hovered);
         if results.available != available {
             results.shown = None;
             results.available = available;
@@ -179,7 +180,8 @@ impl RenderOnce for Overlay {
         let latest = !lines[&id].dismissed;
         if id > results.newest {
             results.newest = id;
-            let shown = start(window, cx, false);
+            let mut shown = start(window, cx, false);
+            shown.hovered = hovered;
             layer::of(window, cx).results.shown = Some(shown);
         }
         let results = &mut layer::of(window, cx).results;

@@ -801,5 +801,18 @@ fn the_results_do_not_cover_the_grid() {
             shell.read_app(notes),
             "the keyboard still undoes the grid removal"
         );
+        shell.update_app(|app| {
+            app.screen.add_grid().unwrap();
+        });
+        let bar = shell.expect_unclipped("Window results");
+        shell.pointer_batch(vec![pointer::hover(bar.center())]);
+        shell.update_app(|app| {
+            app.screen.add_grid().unwrap();
+        });
+        shell.wait(wait);
+        shell.expect_target(
+            "Window results",
+            "the stationary pointer holds the next result too",
+        );
     }
 }

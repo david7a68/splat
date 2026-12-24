@@ -996,6 +996,8 @@ model, keeps straight marks.
 Keep each step in its owner's `design::acts::Acts`. Pass the visible acts to `kit::acts`. It returns
 refusals, warnings and questions for the pane. Use `warn` for an uncertain result and `ask` for a
 decision. They stay with their object until the DM acts on them or dismisses them.
+When an action changes only some files, keep the warning about the others beside the object.
+Show the completed part and its Undo in the window as usual.
 
 The window shows the newest completed action above the footer and scroll bar, inside the page.
 It takes no space from a note, list or grid. Put Undo after the words, then **N older**, with the close

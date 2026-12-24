@@ -678,9 +678,10 @@ impl Files {
         } else {
             "Undo rename file".to_owned()
         };
+        let kept = moved.links.report.short().unwrap_or_default();
         let list = moved.links.report.list();
         let (words, now) = (moved.words(), object.clone());
-        self.acts.done(object, words, label, move |files| {
+        self.acts.done(object.clone(), words, label, move |files| {
             let campaign = files.campaign.clone().ok_or("Open the campaign first.")?;
             let index = files.index.as_ref().ok_or("Open the campaign first.")?;
             let index = index.checked()?;
@@ -689,12 +690,15 @@ impl Files {
             files.went.push(Went::Moved { from: id, to: from });
             // The file at the new name is gone, and that must not end the words about the Undo.
             files.watch.forget(&now);
-            if let Some(words) = report.short() {
-                files.acts.say(Self::object(&campaign, from), words);
-                files.offer_list(report.list());
+            let owner = Self::object(&campaign, from);
+            if now != owner {
+                link_rename::kept_links(&mut files.acts, now.clone(), String::new());
             }
+            link_rename::kept_links(&mut files.acts, owner, report.short().unwrap_or_default());
+            files.offer_list(report.list());
             Ok(())
         });
+        link_rename::kept_links(&mut self.acts, object, kept);
         self.offer_list(list);
     }
 
@@ -744,9 +748,6 @@ impl Moved {
         if boards > 0 {
             let boards = design::count(boards, "canvas", "canvases");
             words.push_str(&format!(" Updated {boards}."));
-        }
-        if let Some(kept) = self.links.report.short() {
-            words.push_str(&format!(" {kept}"));
         }
         words
     }
