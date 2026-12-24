@@ -73,8 +73,8 @@ impl kit::PickerSource<SplatRoot> for Arrivals {
         let rows = found.rows.get(range).unwrap_or_default().iter();
         rows.filter_map(|&key| {
             let (words, detail) = match key {
-                Arrival::Creature(at) => {
-                    let creature = run.creatures.rows().get(at)?;
+                Arrival::Creature(id) => {
+                    let creature = run.creatures.get(id)?;
                     let name = &creature.entry.name;
                     match found.again {
                         true => (format!("Another {name}"), creature.detail.clone()),
@@ -396,7 +396,7 @@ fn creature_form(
             if let Some(run) = root.app.encounters.run_mut() {
                 run.page.group_search.clear();
                 match pick {
-                    kit::picker::Pick::Row(Arrival::Creature(at)) => run.pick_creature(at),
+                    kit::picker::Pick::Row(Arrival::Creature(id)) => run.pick_creature(id),
                     kit::picker::Pick::Row(Arrival::Group(id)) => {
                         run.pick_group(id);
                     }

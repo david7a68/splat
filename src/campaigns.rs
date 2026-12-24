@@ -1331,8 +1331,10 @@ mod tests {
         let away = dir.path().join("away");
         std::fs::rename(&north.path, &away).unwrap();
         assert!(campaigns.rename(north.id, "Outside", "Mine").is_err());
+        let empty = dir.path().join("empty");
+        std::fs::create_dir(&empty).unwrap();
         for (folder, why) in [
-            (dir.path(), "This folder has no campaign."),
+            (&empty, "This folder has no campaign."),
             (&south.path, "This folder has another campaign: South."),
         ] {
             assert_eq!(campaigns.follow_folder(north.id, folder), Err(why.into()));

@@ -19,8 +19,8 @@ const SEARCHED: &str = "From the search";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Arrival {
     Group(Uuid),
-    /// Its place in `Run::creatures`.
-    Creature(usize),
+    /// By its id, as the list can change under the open search.
+    Creature(Uuid),
 }
 
 /// What the search found: the groups near this fight, the creatures, then the other groups. With no
@@ -184,28 +184,21 @@ impl Run {
         let near = first.len();
         let creatures = self.creatures.find(&words.trim().to_lowercase());
         let rows = first.into_iter().map(Arrival::Group);
-        let rows = rows.chain(creatures.into_iter().map(Arrival::Creature));
+        let rows = rows.chain(creatures.map(|creature| Arrival::Creature(creature.entry.id)));
         let rows = rows.chain(others.into_iter().map(Arrival::Group)).collect();
         FoundArrivals { rows, near, again }
     }
 
-    /// The places in `creatures` of the creatures that fight here, in the order of the rows.
-    fn fighting(&self) -> Vec<usize> {
+    /// The creatures of the campaign that fight here, in the order of the rows.
+    fn fighting(&self) -> Vec<Uuid> {
         let mut rows: Vec<Uuid> = Vec::new();
         for p in self.rows().iter().filter(|p| p.npc) {
-            if !rows.contains(&p.definition.id) {
-                rows.push(p.definition.id);
+            let id = p.definition.id;
+            if !rows.contains(&id) && self.creatures.get(id).is_some() {
+                rows.push(id);
             }
         }
-        let creatures = self.creatures.rows().iter().enumerate();
-        let mut places: Vec<_> = creatures
-            .filter_map(|(place, it)| {
-                let at = rows.iter().position(|id| *id == it.entry.id)?;
-                Some((at, place))
-            })
-            .collect();
-        places.sort_unstable();
-        places.into_iter().map(|(_, place)| place).collect()
+        rows
     }
 
     pub fn pick_group(&mut self, id: Uuid) -> bool {

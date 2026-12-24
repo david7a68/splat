@@ -3028,8 +3028,8 @@ is armed the column says `HIT` and gives the chance to hit.
 **States** (`roster::States`). First come the HP word and what waits for the DM: a missing initiative, a conflict,
 a due save and a number. Then death saves and concentration, the effects, and the plain conditions. When space is
 short, the HP word goes first, because the number says it, and so does `Concentrating` beside a due save. The DM's
-note comes after the conditions and their count, with its icon and its first words where they have room, else its
-icon alone. The first states, one condition and the count keep their room before that icon. Without it, the note is
+note comes after the conditions and their count, with its icon and as many of its first words as have room, else
+its icon alone. The first states, one condition and the count keep their room before that icon. Without it, the note is
 in the hint of the row and in its menu. The other words become short (`Conc.`, `DC 12`, `Apply 8`). The name of the
 first condition can be cut to a few letters, and the level of Exhaustion always stays. No other icon stands without
 its word or its number: what does not fit counts in `2 more` (`+2` in a narrow room). What waits for the DM has its
@@ -3410,7 +3410,8 @@ the list marks the other file `Changed on disk`. Never make a run folder again t
 would be lost and offers `Back to fight`, `Pause now` or `Pause and lose changes`, and `Save as a new file` for
 an unsaved run. Name the unfinished fields and each character whose changes were not sent. Add
 `Connect D&D Beyond` or `Review conflict` where it helps. While a sync change is not confirmed the close waits,
-with the reason. A close returns to the page that opened the fight.
+with the reason. A close returns to the page that opened the fight. In the list of encounters the fight that can
+go on is the selected row, so Enter resumes it.
 
 **End fight…** asks for an optional outcome and says which numbers are not applied. Enter ends the fight.
 
@@ -3671,7 +3672,7 @@ A key that adds, moves or takes away marks acts only when the note then shows th
 the DM did not select keeps its kind, level, parent, number and style. An item that begins a list keeps the number
 that it had. Shift+Tab also changes other items: the next ones become children of the item that moves out. Backspace
 at a quote changes all blocks in that quote.
-`splat_content_ui::note_editor::reader` owns this rule. When a key would break it, nothing changes, and the editor
+`splat_note_editor::reader` owns this rule. When a key would break it, nothing changes, and the editor
 says why.
 
 **Selection and clipboard.** A drag selects over blocks; a second press takes words and a third lines. A drag

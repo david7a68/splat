@@ -9,8 +9,8 @@ use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, Entity, Pixels, Window, div, prelude::*, px,
 };
 use gpui_component::FocusTrapElement as _;
-use splat_content_ui::note_editor::table::Size;
 use splat_content_ui::npc_generator::Reroll;
+use splat_note_editor::table::Size;
 
 const WIDTH: Pixels = px(320.0);
 

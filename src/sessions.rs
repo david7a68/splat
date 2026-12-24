@@ -2593,7 +2593,7 @@ mod tests {
 
     #[test]
     fn a_table_note_starts_on_a_fresh_line_under_what_happened() {
-        use splat_content_ui::note_editor::{NoteModel, Taken, ViewSelection};
+        use splat_note_editor::{NoteModel, Taken, ViewSelection};
         let write = |body: &str, words: &str| {
             let mut note = NoteModel::new(body);
             let revision = note.revision();

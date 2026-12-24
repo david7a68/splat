@@ -489,8 +489,8 @@ fn with_heading(words: &str, heading: &str) -> Option<(String, usize)> {
         .map(|_| (added, caret))
 }
 
-fn window_of(heading: String) -> splat_content_ui::note_editor::PartRule {
-    splat_content_ui::note_editor::PartRule::Bounded(Rc::new(move |words: &str| {
+fn window_of(heading: String) -> splat_note_editor::PartRule {
+    splat_note_editor::PartRule::Bounded(Rc::new(move |words: &str| {
         let found = unique_section(&crate::sessions::headings(words), &heading);
         found
             .ok()
