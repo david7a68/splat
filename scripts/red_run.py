@@ -84,10 +84,25 @@ def run_test(command, copy, env, log, timeout):
                           start_new_session=True) as process:
         try:
             return process.wait(timeout)
-        except subprocess.TimeoutExpired:
-            # Stop Cargo and its children before removing their worktree.
+        except BaseException:
+            # Stop Cargo and its children before removing their worktree, also at Ctrl+C.
             os.killpg(process.pid, signal.SIGKILL)
             raise
+
+
+def seed_dependencies(source, destination, checkout, head, copy, command, shell, env):
+    # Only the ordinary test profile can reuse the warm dependency cache.
+    # Patched GPUI crates live outside the workspace. A different Nix
+    # source can give them the same package name, version and mtime.
+    if any(arg.split("=")[0] in ("--profile", "--release", "-r", "--target") for arg in command):
+        return
+    if output("git", "diff", "--name-only", head, "--", "nix", "devenv.*",
+              "Cargo.lock", "Cargo.toml", "**/Cargo.toml", ".cargo", cwd=checkout):
+        return
+    output("cp", "-a", "--reflink=auto", source, destination, cwd=copy)
+    output(*shell, "cargo", "clean", "--locked", "--workspace", "--target-dir", destination,
+           cwd=copy, env=dict(env, CARGO_BUILD_BUILD_DIR=str(destination),
+                              CARGO_TARGET_DIR=str(destination)))
 
 
 def prove(root, copy, head, patch, args, command, log, launcher):
@@ -111,24 +126,11 @@ def prove(root, copy, head, patch, args, command, log, launcher):
             print(key, repr(env[key]), file=log)
     clean = copy / "target" / "base"
     mutant = copy / "target" / "mutant"
-    def seed_dependencies(source, destination, checkout):
-        # Only the ordinary test profile can reuse the warm dependency cache.
-        # Patched GPUI crates live outside the workspace. A different Nix
-        # source can give them the same package name, version and mtime.
-        if any(arg.split("=")[0] in ("--profile", "--release", "-r", "--target") for arg in command):
-            return
-        if output("git", "diff", "--name-only", head, "--", "nix", "devenv.*",
-                  "Cargo.lock", "Cargo.toml", "**/Cargo.toml", ".cargo", cwd=checkout):
-            return
-        output("cp", "-a", "--reflink=auto", source, destination, cwd=copy)
-        output(*shell, "cargo", "clean", "--locked", "--workspace", "--target-dir", destination,
-               cwd=copy, env=dict(env, CARGO_BUILD_BUILD_DIR=str(destination),
-                                  CARGO_TARGET_DIR=str(destination)))
-
+    seeding = (head, copy, command, shell, env)
     seed = root / "target"
     if seed.is_dir() and not seed.is_symlink():
         clean.parent.mkdir(exist_ok=True)
-        seed_dependencies(seed, clean, root)
+        seed_dependencies(seed, clean, root, *seeding)
 
     original = output("git", "rev-parse", "HEAD^{tree}", cwd=copy)
     name, baseline = args.test, None
@@ -140,7 +142,7 @@ def prove(root, copy, head, patch, args, command, log, launcher):
         if (tree == original) != (phase != "mutant"):
             raise Rejected(f"{phase}: unexpected source tree")
         if phase == "mutant":
-            seed_dependencies(clean, mutant, copy)
+            seed_dependencies(clean, mutant, copy, *seeding)
         env["CARGO_TARGET_DIR"] = env["CARGO_BUILD_BUILD_DIR"] = env["SPLAT_PROOF_TARGET"] = str(target)
         print("PROOF", phase, "tree", tree, "target", target, file=log, flush=True)
         offset = log.tell()
@@ -216,6 +218,7 @@ def main():
     if not re.fullmatch(r"[A-Za-z0-9_-]+", label):
         parser.error("labels may contain letters, digits, underscores and hyphens")
     log_path = None
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     try:
         root = Path(output("git", "rev-parse", "--show-toplevel", cwd="."))
         head = output("git", "rev-parse", "--verify", "--end-of-options", args.head + "^{commit}", cwd=root)

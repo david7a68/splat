@@ -186,7 +186,8 @@ Apply the rules below to the code and checks your trace reaches.
   acts differently. Use each capture name once, so no capture overwrites another.
   Use [the capture review tool](docs/development.md#review-captures-together) for labeled sheets,
   clipping reports and changed regions. Use `shell.expect_unclipped(name)` to check a whole control.
-- **A test must be able to fail.** For a bug fix, run the new and changed tests once on the old product code.
+- **A test must be able to fail.** For a bug fix, run the new and changed tests once on the old product code
+  ([`scripts/red_on_base.py`](docs/development.md#red-runs) does it and gives a result for each new check).
   At least one must fail, at an assertion about the bug; name it in the PR. Plant no other faults. Read each
   new check, and each one whose setup you edited, and ask which fault would leave it green. Watch for a
   filtered assertion that passes on an empty match, an assertion that reads state before `settle()` lets the

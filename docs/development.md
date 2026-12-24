@@ -110,7 +110,12 @@ devenv shell -- cargo run --locked -p splat-content-ui --bin dump-creatures -- a
 
 ### Red runs
 
-A PR needs no red runs. Use one when you want to know if a test catches one certain fault.
+To run the new and changed tests of a branch on the old product code, commit, then use
+`offload.sh slot -- devenv shell -- python3 scripts/red_on_base.py origin/main`. It says for each new check: fails,
+passes, no build, not reached or not known. It names each old check that is gone or changed. It leaves out a test
+when only a constant or a helper in another file changed.
+
+Use a mutation when you want to know if a test catches one certain fault. A PR needs none.
 Commit the working source. Make the fault on a scratch edit, save it with `git diff > mutant.diff`, then undo that
 edit. Run one Rust test under the usual build lease. With offload use
 `offload.sh slot -- scripts/red_run.py …` so the command can use this checkout's Git data.
@@ -145,7 +150,7 @@ outputs if a changed input has an old timestamp or the cache lacks a record, and
 with the time and the reason to `target/.splat-cleans.log`. Cargo finds a deleted file by its
 name, so a build script must name each file it reads, not only the folder. Use the checkout's
 default target directory. Test both checks with
-`devenv shell -- python3 scripts/test_red_run.py`.
+`devenv shell -- python3 scripts/test_red_run.py`, and the run on the old code with `scripts/test_red_on_base.py`.
 
 ## Build layout
 
