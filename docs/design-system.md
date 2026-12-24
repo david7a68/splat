@@ -2667,6 +2667,11 @@ A clean encounter or group follows changes to its file in place. Copy gives the 
 summary, name the parts that Overwrite takes from the draft. An unfinished field on a row counts as an edit
 to the roster or group members. Overwrite keeps those rows with their words and the other parts from the file.
 If Splat cannot separate Loot from notes safely, keep both versions and explain why.
+If an encounter, group or creature has unfinished fields or cannot be written as a note, explain why in
+place of the comparison. `Copy my draft` copies the labelled fields and the DM’s notes or Markdown.
+`Edit my draft` returns to the form. Saving after a correction checks the file again.
+Use the same checks for comparison and Save. Taking the disk version and undoing that choice affect only
+the named note. Keep the other forms and the files they started from.
 Check the file again on each attempt. Show a newer version for a fresh choice or name the file and the
 reason for a failure. After saving, show what the file holds.
 

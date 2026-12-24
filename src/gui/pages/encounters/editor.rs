@@ -147,29 +147,26 @@ pub(super) fn render(
     let editor = kit::pane_step::form(Default::default(), leave).size_full();
     root.app.encounters.read_owned_groups();
     let conflict = root.app.encounters.disk_views().into_iter().next();
-    if let Some((id, disk)) = conflict {
+    let (id, acts) = if group {
+        ("group-editor", "group-editor-footer")
+    } else {
+        ("encounter-editor", "encounter-editor-footer")
+    };
+    if let Some((note, disk)) = conflict {
         let name = if group {
             "group-disk"
         } else {
             "encounter-disk"
-        };
-        let choose = move |root: &mut SplatRoot, keep| {
-            root.app.encounters.disk_choice(id, keep);
         };
         let (word, label) = root.app.encounters.back_to();
         let back = kit::Button::quiet("disk-back", word)
             .icon(icons::HISTORY_BACK)
             .name(label)
             .on_click(page_act(cx, Encounters::back));
-        return editor
-            .child(kit::button::inset_toolbar(back))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .child(creature::disk(name, &disk, choose, cx)),
-            )
-            .into_any_element();
+        let body = creature::disk(name, &disk, Some(note), cx);
+        let pane = kit::Pane::editor(id, kit::button::inset_toolbar(back), body)
+            .messages(results(acts, root, cx));
+        return editor.child(pane).into_any_element();
     }
     let fault = root.app.encounters.fault();
     let (content, natural) = widths(root, window, cx);
@@ -223,11 +220,6 @@ pub(super) fn render(
                 "Reading this campaign…",
             ))
             .into_any_element()
-    };
-    let (id, acts) = if group {
-        ("group-editor", "group-editor-footer")
-    } else {
-        ("encounter-editor", "encounter-editor-footer")
     };
     let page = &root.app.encounters;
     let mut lines = Vec::new();
