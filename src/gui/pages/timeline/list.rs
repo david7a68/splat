@@ -233,7 +233,12 @@ pub(crate) fn render(
         .into_any_element();
     }
     let scroll = follow_place(root, &rows, target);
-    let gaps = gaps(root, &scroll, window, cx);
+    let wants = wants_gap(root, &scroll, window, cx);
+    let near = wants.and_then(|_| nearest(&scroll, window.mouse_position()));
+    let edges = std::mem::take(&mut root.pages.timeline.gaps.edges);
+    let gap = wants.zip(near);
+    let gap =
+        gap.and_then(|(why, near)| gap_at(root, why, near, &edges.borrow(), &scroll, window, cx));
     let first = first_whole(&scroll);
     let top = scroll.logical_scroll_top();
     let place = place_line(root, &rows, top);
@@ -252,6 +257,11 @@ pub(crate) fn render(
     };
     let list = keys.measured("timeline-list", "Events", root, &scroll, draw, cx);
     let follow = kit::on_prepaint(move |_, window, _| {
+        // The gap comes from the rows of the last frame. A row that was not measured then can stand
+        // at the pointer now.
+        if wants.is_some() && nearest(&scroll, window.mouse_position()) != near {
+            kit::refresh_next_frame(window);
+        }
         if let Some(row) = target {
             let viewport = scroll.viewport_bounds();
             match scroll.bounds_for_item(row) {
@@ -277,7 +287,7 @@ pub(crate) fn render(
         .min_h_0()
         .child(list)
         .child(follow)
-        .children(gaps)
+        .children(gap)
         .children(if root.pages.timeline.after().is_some() {
             super::choices(root, window, cx)
         } else {
@@ -399,30 +409,30 @@ fn drop_event(root: &mut SplatRoot, drag: &Drag, window: &mut Window, cx: &mut C
     cx.notify();
 }
 
-fn gaps(
-    root: &mut SplatRoot,
+/// Why the page shows the gap at the pointer.
+#[derive(Clone, Copy, PartialEq)]
+enum Wants {
+    Drop,
+    /// The pointer is on the spine.
+    Plus,
+}
+
+/// A drag at the edge of the list also scrolls it.
+fn wants_gap(
+    root: &SplatRoot,
     list: &ListState,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> Option<gpui::Div> {
-    let state = &mut root.pages.timeline.gaps;
-    let edges = std::mem::take(&mut state.edges);
-    let dragging = matches!(state.drag, Some(DragState::Moving(_)));
+) -> Option<Wants> {
     let mouse = window.mouse_position();
     let view = list.viewport_bounds();
-    // Saving can replace the list. Draw the gap once its rows have been measured.
-    if dragging && view.size.height == px(0.) {
-        kit::refresh_next_frame(window);
-        return None;
+    if !matches!(root.pages.timeline.gaps.drag, Some(DragState::Moving(_))) {
+        // Saving can replace the list, and it has no place before its first frame.
+        let spine = view.size.height == px(0.) || mouse.x <= view.left() + MIN_TARGET + S * 2.;
+        let mouse = !window.last_input_was_keyboard() && !kit::menu::any_open(window, cx);
+        return (spine && mouse).then_some(Wants::Plus);
     }
-    if !dragging
-        && (window.last_input_was_keyboard()
-            || mouse.x > view.left() + MIN_TARGET + S * 2.
-            || kit::menu::any_open(window, cx))
-    {
-        return None;
-    }
-    if dragging && view.contains(&mouse) {
+    if view.contains(&mouse) {
         let top = list.logical_scroll_top();
         let up =
             mouse.y < view.top() + MIN_TARGET && (top.item_ix > 0 || top.offset_in_item > px(0.));
@@ -435,26 +445,39 @@ fn gaps(
             kit::refresh_next_frame(window);
         }
     }
-    let (gap, y) = nearest(list, mouse)?;
+    Some(Wants::Drop)
+}
+
+fn gap_at(
+    root: &mut SplatRoot,
+    wants: Wants,
+    (gap, y): (usize, Pixels),
+    edges: &HashMap<usize, Pixels>,
+    list: &ListState,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> Option<gpui::Div> {
+    let view = list.viewport_bounds();
     let y = y - view.top();
-    let edges = edges.borrow();
-    let right = [gap.checked_sub(1), Some(gap)]
-        .into_iter()
-        .flatten()
-        .filter_map(|row| edges.get(&row))
-        .max()?;
+    let beside = [gap.checked_sub(1), Some(gap)].into_iter().flatten();
+    let right = beside.filter_map(|row| edges.get(&row)).max().copied();
+    // The rows at the pointer came with this frame. The next one knows where their words end.
+    let right = right.unwrap_or_else(|| {
+        kit::refresh_next_frame(window);
+        view.left() + MIN_TARGET
+    });
     let line = div()
         .absolute()
         .top(y)
         .left_0()
-        .w(*right - view.left())
+        .w(right - view.left())
         .h(HAIRLINE_WIDTH)
         .bg(colors().accent);
     let overlay = div()
         .absolute()
         .inset_0()
         .child(kit::target(line, "Insertion line"));
-    if dragging {
+    if wants == Wants::Drop {
         return Some(overlay);
     }
     if gap == list.item_count() || y < MIN_TARGET / 2. || y > view.size.height - MIN_TARGET / 2. {
@@ -474,11 +497,15 @@ fn gaps(
                 .left_0()
                 .top(y - MIN_TARGET / 2.)
                 .bg(colors().raised)
-                .occlude()
+                .block_mouse_except_scroll()
                 .child(add),
         ),
     )
 }
+
+/// The rows this near to the view are measured, so a turn of the wheel brings no row whose height
+/// is a guess. A row with notes is much higher than the guess, and the rows would jump.
+const MEASURED: Pixels = px(400.);
 
 fn first_whole(list: &ListState) -> usize {
     let top = list.logical_scroll_top();
@@ -518,7 +545,7 @@ fn follow_place(
             ListState::new_with_height_hint(
                 rows.len(),
                 gpui::ListAlignment::Top,
-                px(0.),
+                MEASURED,
                 Some(Density::Read.row()),
             ),
         )

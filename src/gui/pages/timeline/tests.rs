@@ -1560,6 +1560,104 @@ fn moving_and_adding_follow_the_event_on_disk() {
     assert_eq!(ids(&mut shell), original);
 }
 
+/// The rows above the view are new, and each third one is higher than the others. Each frame counts,
+/// so nothing settles between an input and its check.
+#[test]
+fn the_gap_stays_at_the_pointer_while_the_rows_move() {
+    use crate::gui::kit::probe;
+    let frame = Duration::from_millis(16);
+    let (mut shell, original) = long_timeline("timeline-spine", 90);
+    shell.update_and_notify(|root| {
+        let book = &mut root.app.timeline;
+        for event in book.events_mut().iter_mut().step_by(3) {
+            event.notes = "The keeper lights no lantern tonight.".into();
+        }
+        book.touch();
+    });
+    let list = shell.expect_unclipped("Events");
+    let shown = || -> Vec<_> {
+        let rows = original.iter().map(|id| probe::find(&row(id)));
+        rows.enumerate()
+            .filter_map(|(n, at)| Some((n, at?)))
+            .collect()
+    };
+    // The distance that one turn of the wheel moves the rows.
+    let turn = |shell: &mut Shell, position, by| {
+        let before = shown();
+        let delta = gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(by)));
+        shell.input_frame(gpui::PlatformInput::Scroll(gpui::ScrollEvent {
+            position,
+            delta,
+            ..Default::default()
+        }));
+        let after = shown();
+        before.iter().find_map(|(n, was)| {
+            let (_, now) = after.iter().find(|(m, _)| m == n)?;
+            Some(now.top() - was.top())
+        })
+    };
+    let at_pointer = |at: gpui::Point<gpui::Pixels>, when: &str| {
+        let line = probe::find("Insertion line").map(|line| line.top());
+        let line = line.unwrap_or_else(|| panic!("no line {when}"));
+        let (_, row) = shown()
+            .into_iter()
+            .find(|(_, row)| at.y <= row.bottom() + px(2.))
+            .unwrap();
+        let near = (line - row.top()).abs().min((line - row.bottom()).abs());
+        assert!(near <= px(3.), "{when}: {line:?} at {row:?}");
+        probe::find("id:timeline-insert").unwrap_or_else(|| panic!("no plus {when}"))
+    };
+    let beside = gpui::point(list.left() + px(300.), list.top() + px(200.));
+    let step = turn(&mut shell, beside, 12.).unwrap();
+    let spine = gpui::point(list.left() + px(10.), list.top() + px(200.));
+    shell.input_frame(pointer::hover(spine));
+    let mut on_plus = 0;
+    for turns in 0..12 {
+        let plus = at_pointer(spine, "before a turn");
+        on_plus += usize::from(plus.contains(&spine));
+        let moved = turn(&mut shell, spine, 12.);
+        assert_eq!(moved, Some(step), "turn {turns}, the plus at {plus:?}");
+        at_pointer(spine, "in the frame of the turn");
+    }
+    assert!(on_plus > 0, "the wheel turned on the plus");
+    assert!(turn(&mut shell, spine, 200.).is_none(), "no row of before");
+    shell.display_frame(frame);
+    let plus = at_pointer(spine, "one frame after a jump").center();
+    // The plus still keeps the rest of the mouse from the row under it.
+    shell.hint_at(plus, "Add event after…");
+    shell.hold_and_move(plus, beside);
+    shell.expect_no_target("Insertion line", "a pull on the plus moves no event");
+    shell.release(beside);
+    assert_eq!(ids(&mut shell), original);
+    shell.pointer_batch(vec![pointer::hover(plus)]);
+    shell.settle();
+    shell.click_at(plus);
+    shell.expect_unclipped(Query::menu("Major event"));
+    assert!(
+        selected(&mut shell).is_none(),
+        "the press stays on the plus"
+    );
+    shell.press("escape");
+    // A drag at the edge scrolls up to more new rows.
+    let edge = gpui::point(beside.x, list.top() + px(12.));
+    let from = shown()[4].1.center();
+    shell.hold_and_move(from, beside);
+    let part = MouseInput::Move.event(edge, Default::default(), gpui::MouseButton::Left);
+    shell.input_frame(part);
+    let top = shown()[0].0;
+    for nth in 0..90 {
+        shell.display_frame(frame);
+        assert!(
+            probe::find("Insertion line").is_some(),
+            "frame {nth} of the drag"
+        );
+    }
+    assert!(shown()[0].0 + 5 < top, "the drag scrolled");
+    shell.press("escape");
+    shell.release(edge);
+    assert_eq!(ids(&mut shell), original);
+}
+
 #[test]
 fn a_long_timeline_opens_at_its_end_and_keeps_its_place() {
     let (mut shell, ids) = long_timeline("timeline-long", 60);
