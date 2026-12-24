@@ -381,12 +381,19 @@ impl Sessions {
     /// Each link to `old` in the session notes goes to its new place.
     pub fn move_links(&mut self, old: &str, new: NewName<'_>) -> Result<(), String> {
         if let Some(draft) = &mut self.draft {
+            // An edit made outside Splat a moment ago can hold the link.
+            draft.follow_disk();
+            let typed = draft.unsaved();
             let rename = |body: &mut String| crate::sessions::rename_links(body, old, new);
             if draft.body.own(|body| body.edit(rename)) {
                 draft.edited();
+                if !typed {
+                    draft.save();
+                }
             }
         }
         self.reads.forget();
+        self.last_scan = None;
         let others = self
             .notes
             .iter()

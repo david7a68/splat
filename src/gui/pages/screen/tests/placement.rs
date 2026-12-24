@@ -146,18 +146,15 @@ fn an_entry_that_is_pinned_is_selected() {
         {"id":"other","col":6,"row":0,"cols":6,"rows":8,"tabs":[{"id":"due","kind":"due"}]}]}]}"#;
     write_screen(&mut shell, TILES);
     let file = shell.screen_file();
+    // The words of a World note are open for writing. Those of a creature are only read.
     shell.press("ctrl-k");
-    shell.type_text("Verori");
+    shell.type_text("Cinder Wolf");
     let to = tile(&mut shell, "Due").center();
     let selected = || !crate::gui::kit::probe::find_all("Selected words").is_empty();
-    // The row of the result has the same words above the note.
-    let texts = shell.texts().into_iter();
-    let lines = texts.filter(|(words, _)| words == "No ruler, only a law code.");
-    let lines = lines.map(|(_, at)| at);
-    let line = lines.max_by(|a, b| f32::from(a.top()).total_cmp(&f32::from(b.top())));
-    let line = line.expect("the words of the note");
-    let middle = |x| gpui::point(x, line.center().y);
-    shell.drag(middle(line.left() + px(2.)), middle(line.center().x));
+    let line = shell.text_bounds(|text| text.contains("Melee Attack Roll"));
+    let line = line.expect("the words of the creature");
+    let at = |x| gpui::point(x, line.top() + px(8.));
+    shell.drag(at(line.left() + px(2.)), at(line.center().x));
     assert!(selected(), "a drag over words selects them");
     let pin = shell.scroll_into_view("Pin to DM screen");
     shell.hold_and_move(pin, to);
@@ -165,7 +162,15 @@ fn an_entry_that_is_pinned_is_selected() {
     shell.release(to);
     shell.settle();
     assert!(!selected(), "and the drop selects none");
-    shell.expect_tab_of("other", "Verori", "a drop on a tile adds a tab");
+    shell.expect_tab_of("other", "Cinder Wolf", "a drop on a tile adds a tab");
+    shell.press("ctrl-z");
+    file.expect_bytes(TILES.as_bytes(), "Undo of the drop");
+    shell.press("ctrl-k ctrl-a");
+    shell.type_text("Verori");
+    let pin = shell.scroll_into_view("Pin to DM screen");
+    shell.drag(pin, to);
+    shell.settle();
+    shell.expect_tab_of("other", "Verori", "a second drop");
     let held = file.read().unwrap();
     let undo = undo_named(&mut shell, "Undo pin");
     shell.click("tab Due");
@@ -372,7 +377,7 @@ fn a_new_tile_is_seen_and_puts_nothing_out_of_view() {
         ("gap", gap, usual, &[(8, 0, 4, 5)], (5, 2, 3, 3)),
         ("watched", watched, SIZES[1], &[(0, 5, 4, 2)], (0, 7, 3, 2)),
         ("full", full, usual, &[(0, 7, 4, 2)], (4, 7, 3, 2)),
-        ("scrolled", tall, least, &[(0, 8, 6, 3)], (6, 8, 6, 3)),
+        ("scrolled", tall, least, &[(3, 8, 3, 7)], (9, 8, 3, 7)),
         ("chosen", tall, least, &[(3, 0, 3, 8)], (9, 0, 3, 8)),
         ("named", named, usual, short, (0, 7, 3, 2)),
         ("over", over, least, &[(4, 0, 4, 2)], (4, 2, 4, 8)),
@@ -388,10 +393,12 @@ fn a_new_tile_is_seen_and_puts_nothing_out_of_view() {
         }
         match name {
             "scrolled" => shell.press("alt-3"),
-            "chosen" | "over" => shell.update_app(|app| app.screen_kept.row_height = Some(112)),
+            "over" => shell.update_app(|app| app.screen_kept.row_height = Some(112)),
+            // Under four of these rows a title is out of view.
+            "chosen" => shell.update_app(|app| app.screen_kept.row_height = Some(120)),
             "middle" => shell.update_and_notify(|root| {
-                root.app.screen_kept.row_height = Some(112);
-                let to = gpui::point(px(0.), px(-512.));
+                root.app.screen_kept.row_height = Some(120);
+                let to = gpui::point(px(0.), px(-544.));
                 root.pages.screen.grid("table").scroll.set_offset(to);
             }),
             // The strip of a fight takes room too.
@@ -400,9 +407,7 @@ fn a_new_tile_is_seen_and_puts_nothing_out_of_view() {
         }
         let look = |shell: &mut Shell, how: &str| {
             let (tiles, scrolls) = in_view(shell);
-            // Arrange leaves the least window at a new row, with its title in view.
-            let row = name == "minimum" && how == "The ferryman";
-            let long = row || [tall, over, middle].contains(&file);
+            let long = [tall, over, middle].contains(&file);
             let scroll = shell.update(|root, _, _| root.pages.screen.grid("table").scroll.clone());
             let most = scroll.max_offset().y;
             if scrolls != long {
@@ -439,11 +444,7 @@ fn a_new_tile_is_seen_and_puts_nothing_out_of_view() {
         shell.click("Arrange");
         shell.click_through(&["Add tile", "Section", "What happened", "Done"]);
         // `Done` does not move the view, so the part of the tall tile can have it.
-        let added = match name {
-            "over" => due,
-            "minimum" => under[0],
-            _ => places[0],
-        };
+        let added = if name == "over" { due } else { places[0] };
         check(&mut shell, &start, added, "The ferryman");
         shell.expect_no_target("Window results", "Done closes the layout message");
         shell.click_through(&["Recent actions", "Undo pin “What happened”"]);

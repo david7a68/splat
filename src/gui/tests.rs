@@ -1277,7 +1277,8 @@ fn a_campaign_opens_where_the_dm_left_it() {
     let encounter = shell.read_app(|app| app.encounters.draft_name());
     assert_eq!(encounter.as_deref(), Some("Shrine of Cinders"));
 
-    // The page still opens when its note is gone.
+    // The page still opens when its note is gone. Another note is there, so the World is not empty.
+    shell.flat_note("Places/Mill.md", "splat_type: location", "A wheel.\n");
     shell.show_page(Page::World);
     shell.click("Directory");
     shell.update_and_notify(|root| root.app.world_page.press_note(tower));
@@ -1672,6 +1673,8 @@ fn the_kit_parts_work() {
     shell.type_text("?");
     let typed = name(&mut shell);
     assert!(typed.contains('?') && typed.starts_with("Reset"), "{typed}");
+    shell.press("backspace");
+    assert_eq!(name(&mut shell), "Reset!");
     for (opener, item, keys, acted) in [
         ("Row actions", "Skip the bite", "enter", "roll"),
         ("Row actions", "Skip the bite", "down enter", "skip"),
@@ -1971,7 +1974,8 @@ fn ctrl_s_saves_only_the_page_shown() {
             .contains("The ford.")
     };
     assert!(!saved());
-    let blank = page_blank(&mut shell, Corner::BottomLeft);
+    // The roster takes the keyboard for its own scroll. The edge of the page is under it.
+    let blank = page_blank(&mut shell, Corner::BottomLeft) + gpui::point(px(0.), px(12.));
     shell.click_at(blank);
     shell.press("ctrl-s");
     assert!(

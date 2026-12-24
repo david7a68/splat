@@ -197,6 +197,7 @@ fn play_goes_on_while_a_note_waits() {
             assert_eq!(shell.selected_session(), Some(played), "{of}");
             shell.click("Session");
             shell.update_and_notify(move |root| root.app.sessions.open(waited));
+            shell.click("Recent actions");
             shell.click_starting("Undo reload");
             assert_eq!(session_words(&mut shell), mine, "{of}: the reload in play");
             assert!(shell.read_app(|app| app.sessions.gv_conflict()), "{of}");

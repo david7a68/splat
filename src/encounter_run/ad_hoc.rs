@@ -91,7 +91,7 @@ impl RunCreatures {
     }
 
     /// The exact name first, then names that start with the words.
-    pub fn find(&self, words: &str) -> impl Iterator<Item = &Arc<RunCreature>> {
+    pub fn find(&self, words: &str) -> impl Iterator<Item = &Arc<RunCreature>> + use<'_> {
         let mut found = self.names.holding_phrase(words);
         found.sort_by_key(|&at| creature_tier(&self.rows[at].lower, words).unwrap_or(u8::MAX));
         found.into_iter().map(|at| &self.rows[at])

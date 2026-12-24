@@ -1849,6 +1849,8 @@ fn text_visits_finish_before_the_next_action() {
         if width == 1200. {
             shell.click("Note text");
             shell.insert_text("[[A ferry at dusk]]");
+            // Redo brought this action back, so it is not the newest one.
+            shell.click("Recent actions");
             shell.click_starting("Undo create ");
             shell.expect_contains("stays because you have unsaved changes");
             assert_eq!(read(&mut shell, file), "# A ferry at dusk\n");
@@ -2765,6 +2767,8 @@ fn the_pointer_moves_a_card_and_the_view() {
     assert_eq!(edge.to, connected.cards()[1].id);
     shell.insert_text("At the harbour.");
     shell.press("ctrl-s");
+    // The first words ended the result of the new note. Its card has the older Undo.
+    shell.click("Recent actions");
     shell.expect_contains(&file);
     shell.click("Undo add card and arrow");
     assert_eq!(read(&mut shell, BOARD), original);

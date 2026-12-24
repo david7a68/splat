@@ -510,8 +510,9 @@ impl Sessions {
         let form = self.form.as_ref();
         if let Some(form) = form.filter(|form| gone || form.owner() != Some(waits)) {
             let owner = form.owner();
+            // The words wait for the DM, so the line stays until the form opens.
             self.acts
-                .say(form_key(owner), form.close_line(&form.label()));
+                .ask(form_key(owner), form.close_line(&form.label()));
             self.leave_form();
             self.acts.owned_by(super::files::EACH_PAGE);
             self.acts.offer("Continue editing", move |sessions| {

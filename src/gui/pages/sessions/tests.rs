@@ -75,7 +75,7 @@ impl Shell {
         note
     }
 
-    fn focus_note_at(&mut self, at: usize) -> crate::gui::kit::NoteHandle {
+    pub(crate) fn focus_note_at(&mut self, at: usize) -> crate::gui::kit::NoteHandle {
         self.focus_note();
         self.set_note_caret(at)
     }
@@ -431,12 +431,12 @@ fn combat_starts_play_but_setup_and_reading_history_do_not() {
     assert!(note_words(&mut shell).starts_with("Wind at noon.\n\nFog at dawn.\n"));
     assert_eq!(section(&mut shell, "What happened"), fight);
     assert_eq!(section(&mut shell, "People and places"), "- [[Venn Grey]]");
-    shell.click("Undo add 1 event and 1 new note");
+    shell.click_through(&["Recent actions", "Undo add 1 event and 1 new note"]);
     let words = format!("Wind at noon.\n\nFog at dawn.\n\n{empty}");
     shell.expect_note(&words, "the same act again");
 
     // Play goes on, with the new notes of its first part. A link by any words is in the note.
-    shell.click("Resume play");
+    shell.click_through(&["Recent actions", "Resume play"]);
     let hobb = shell.world_entry("NPCs/Hobb.md", "npc", "");
     shell.reload_index(Some(hobb));
     let fight = shell.read_app(|app| {
@@ -4269,7 +4269,7 @@ fn resume_play_respects_the_fight_and_the_recording() {
     shell.open_session(ferry);
     shell.click_through(&switch[..2]);
     shell.expect_no_target("Resume fight", "an old fight is not of this play");
-    shell.click_through(&["Encounters", "Resume fight"]);
+    shell.click_through(&["Encounters", "Resume fight for Bridge Ambush"]);
     let mut shell = shell.reopen(name);
     let destination = shell.read_app(|app| app.sessions.run_destination());
     assert_eq!(destination, ferry, "the fight keeps its session");

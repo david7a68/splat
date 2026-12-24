@@ -1692,9 +1692,8 @@ end or a capital letter makes no new words. Down starts from the open entry. The
 after a pause. A row that opens on Enter only (below) waits for Enter. Enter from the list goes into the
 reader. From Search it opens the entry and keeps the keyboard in Search. A form stays open through a pause. An
 unsaved edit keeps its reader through a pause, and the best match is then the active row
-(`Library::leading_row`). A press opens the other entry. While the file of the draft changed, it opens a
-comparison in Lookup, and Enter from the list gives that comparison the keyboard. Space and Enter from Search
-keep the keyboard in place. An entry that the DM opened stays while the DM changes the section or the filters
+(`Library::leading_row`). A press opens the other entry. Space and Enter from Search keep the keyboard in
+place. An entry that the DM opened stays while the DM changes the section or the filters
 and the list holds it. A change outside Splat never moves the reader to a better match. The heading is
 `Results` with a search, `Matches` with filters alone. When only close names match, say so
 (`matching::CLOSE_NAMES`). Creatures, spells, items and All kinds each keep their own filter. A search starts
@@ -1807,7 +1806,8 @@ one has the keyboard. The search finds the rest. **New encounter** opens the edi
 creature, and the keyboard is in the name. The creature goes in the draft of the encounter as one row. Splat
 writes no file: the DM saves in the editor. The result has **Undo**, which takes out only that row and refuses
 if it changed. It has **Open encounter** too while the encounter is not on screen. The number beside **Start
-fight** is for all these acts. An NPC joins only once.
+fight** is for all these acts. In the reader of the Library with an open draft, it is beside **Add to <name>**,
+the first act that uses it. An NPC joins only once.
 
 **A draft and its file.** An action that uses the saved words of an entry waits for the draft of that entry
 alone: `Save or discard the changes to this entry first.` An Undo that takes away or changes a file, and `Copy
@@ -2085,6 +2085,7 @@ its own Undo. An Undo that is refused keeps the result and says why.
 ## Campaign
 
 The header counts the entries that the campaign can use, as the Library counts them: `2,148 entries`.
+World notes and encounters of the campaign have a page of their own, so neither count has them.
 
 On Packages, one line says what the page is for. The notices, the review and the content issues share one scroll
 area above the lists. The package list and its entries take the height below them, and each scrolls in its own
