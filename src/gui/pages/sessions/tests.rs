@@ -2161,6 +2161,13 @@ fn session_delete_and_undo() {
     let row = format!("id:session-row-{}", mill.id);
     shell.click(&row);
     shell.press("f12");
+    shell.press("shift-f10");
+    for action in ["Rename…", "Copy link", "Edit in Obsidian", "Show file"] {
+        shell.expect_unclipped(Query::menu(action));
+    }
+    shell.capture("session-delete__file-menu__1200x800");
+    shell.press("escape ctrl-c");
+    assert_eq!(shell.clipboard_text(), Some(format!("[[{}]]", mill.link())));
     for _ in 0..2 {
         assert_eq!(shell.selected_session(), Some(mill.id));
         let model = shell.update_app(|app| app.sessions.gv_list());
@@ -2310,6 +2317,28 @@ fn session_delete_and_undo() {
     shell.capture("session-delete__03-empty-undo__1200x800");
     shell.click(undo_ford);
     assert_eq!(read(&ford.path), ford_bytes);
+
+    // When two sessions have the same file name, the copied link must open the chosen file.
+    let folder = ford.path.parent().unwrap();
+    let twins = [("Arc1", mill.id, mill_bytes), ("Arc2", gate.id, gate_bytes)];
+    for (arc, _, bytes) in &twins {
+        std::fs::create_dir(folder.join(arc)).unwrap();
+        std::fs::write(folder.join(arc).join("Ford.md"), bytes).unwrap();
+    }
+    shell.refresh_sessions();
+    shell.reload_index(None);
+    let index = shell.read_app(|app| app.lookup.index().unwrap());
+    for (arc, id, _) in twins {
+        shell.right_click(&format!("id:session-row-{id}"));
+        shell.click(Query::menu("Copy link"));
+        let link = shell.clipboard_text().unwrap();
+        let (_, _, target) = crate::world::visible_links(&link).next().unwrap();
+        let crate::world::Go::Item(at, None) = index.resolve_link(&target, None) else {
+            panic!("expected a single destination for {link}");
+        };
+        let opened = shell.campaign().path.join(&index.items[at].entry.path);
+        assert_eq!(opened, folder.join(arc).join("Ford.md"), "{link}");
+    }
 }
 
 /// Templates: a built-in one customized, a new one, delete with Undo, and one Undo history each.

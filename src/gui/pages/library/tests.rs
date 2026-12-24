@@ -2039,7 +2039,13 @@ fn the_acts_of_an_entry_follow_its_owner_and_its_state() {
 
     let row = shell.target_starting("Captain Varra · ");
     shell.right_click(&row);
-    for act in ["Edit Markdown", "Copy link", "Delete entry"] {
+    for act in [
+        "Edit Markdown",
+        "Copy link",
+        "Edit in Obsidian",
+        "Show file",
+        "Delete entry",
+    ] {
         shell.expect_unclipped(Query::menu(act));
     }
     shell.capture("library-acts__02-row-menu__960x640");
@@ -2227,7 +2233,17 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
                 true => shell.press("shift-f10"),
             }
             let mut items = menu_items(&mut shell, "Copy link");
-            items.retain(|item| item != "Copy link");
+            let at = items.iter().position(|item| item == "Copy link").unwrap();
+            if name == "Aboleth" {
+                items.remove(at);
+            } else {
+                assert!(at + 3 <= items.len(), "{items:?}");
+                assert_eq!(
+                    &items[at..at + 3],
+                    ["Copy link", "Edit in Obsidian", "Show file"]
+                );
+                items.drain(at..at + 3);
+            }
             assert_eq!(items, acts, "{name}");
             shell.press("escape");
         }

@@ -584,8 +584,15 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
         |root: &mut SplatRoot, id| {
             let column = root.pages.encounters.list.column.as_ref();
             let row = column.and_then(|column| column.row(column.index.row_of(id)?));
-            row.map(|row| row.items.iter().map(command).collect())
-                .unwrap_or_default()
+            let Some(row) = row else { return Vec::new() };
+            let mut commands: Vec<_> = row.items.iter().map(command).collect();
+            let at = row
+                .items
+                .iter()
+                .position(|item| item.removes)
+                .unwrap_or(commands.len());
+            commands.splice(at..at, file_commands(root, row));
+            commands
         },
     )
     .no_menus()
@@ -614,8 +621,65 @@ pub(super) fn key_words(key: ItemKey) -> String {
     }
 }
 
+/// Both the row and the details use the chosen file, never the open editor.
+fn file_commands(root: &SplatRoot, row: &ListRow) -> Vec<kit::RowCommand<SplatRoot>> {
+    let (RowKind::Ready { note, .. } | RowKind::Group { note, .. }) = &row.kind else {
+        return Vec::new();
+    };
+    let Some(campaign) = root.app.campaigns.active_campaign() else {
+        return Vec::new();
+    };
+    let mut commands = Vec::new();
+    if let Some(edit) = row.enter.clone() {
+        commands.push(kit::RowCommand::rename(
+            move |root: &mut SplatRoot, _, cx| {
+                run(root, edit.clone());
+                root.app.encounters.focus_name = root.app.encounters.editor_open();
+                cx.notify();
+            },
+        ));
+    }
+    let link = root.app.lookup.index().and_then(|index| {
+        let at = index.campaign_file(campaign.id, &note.path)?;
+        if let Some(file) = index.entry_file(at) {
+            commands.push(kit::RowCommand::keyed(
+                kit::RowAction::Beside,
+                "Open in Lookup",
+                move |root: &mut SplatRoot, _, cx| {
+                    if let Err(why) = root.app.open_entry_file(&file) {
+                        root.app.encounters.acts.refuse(why);
+                    }
+                    cx.notify();
+                },
+            ));
+        }
+        let id = SharedString::from(row.id.clone());
+        Some(kit::RowCommand::keyed(
+            kit::RowAction::CopyLink,
+            "Copy link",
+            move |root: &mut SplatRoot, window, cx| {
+                root.pages.encounters.list.keys.copy_link(
+                    id.clone(),
+                    index.link_to(at),
+                    window,
+                    cx,
+                );
+            },
+        ))
+    });
+    commands.push(link.unwrap_or_else(kit::RowCommand::unavailable_link));
+    commands.extend(kit::OpenFile::commands(campaign.path.join(&note.path)));
+    commands
+}
+
 /// The menu of a row's commands, without those that `shown` buttons give.
-pub(super) fn menu(id: String, row: &ListRow, shown: &[&str], cx: &mut Context<SplatRoot>) -> Div {
+pub(super) fn menu(
+    root: &SplatRoot,
+    id: String,
+    row: &ListRow,
+    shown: &[&str],
+    cx: &mut Context<SplatRoot>,
+) -> Div {
     let items = row.items.iter().filter(|item| !shown.contains(&item.words));
     let items = items.enumerate().map(|(at, item)| {
         let menu = kit::MenuItem::new(item.words)
@@ -631,7 +695,17 @@ pub(super) fn menu(id: String, row: &ListRow, shown: &[&str], cx: &mut Context<S
             _ => menu,
         }
     });
-    let items = items.collect();
+    let mut items: Vec<_> = items.collect();
+    let at = row
+        .items
+        .iter()
+        .filter(|item| !shown.contains(&item.words))
+        .position(|item| item.removes)
+        .unwrap_or(items.len());
+    let extra = file_commands(root, row)
+        .into_iter()
+        .map(|item| item.into_item(&row.id, cx));
+    items.splice(at..at, extra);
     row_menu(name_id(id), &row.name, items)
 }
 
@@ -865,7 +939,7 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
         }
     }
     if !matches!(row.kind, RowKind::Draft { .. }) {
-        content.push(menu(format!("menu:{path}"), row, &[], cx).into_any_element());
+        content.push(menu(root, format!("menu:{path}"), row, &[], cx).into_any_element());
     }
     if let Some(below) = below {
         let line = kit::h_flex().gap(S).w_full().children(content);

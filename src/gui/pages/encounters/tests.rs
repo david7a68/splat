@@ -307,6 +307,21 @@ fn encounter_list() {
     shell.frame_cost(5);
     assert!(Arc::ptr_eq(&before, &ledger(&mut shell)));
     shell.capture("encounter-build__01-encounter-list__1200x800");
+    shell.expect_index();
+    shell.press("shift-f10");
+    for action in ["Rename…", "Copy link", "Edit in Obsidian", "Show file"] {
+        shell.expect_unclipped(Query::menu(action));
+    }
+    shell.capture("encounter-build__file-menu__1200x800");
+    shell.press("escape ctrl-c");
+    assert!(
+        shell
+            .clipboard_text()
+            .is_some_and(|link| link.contains("Shrine of Cinders"))
+    );
+    shell.press("f2");
+    shell.expect_focus("Encounter name");
+    shell.press("escape");
     shell.press("enter");
     assert_eq!(shell.draft_name().as_deref(), Some("Shrine of Cinders"));
     shell.click("Back to encounters");

@@ -72,6 +72,11 @@ pub(super) fn commands(
                 cx.notify();
             })
         }));
+        if let Some(campaign) = root.app.campaigns.active_campaign() {
+            rows.extend(kit::OpenFile::commands(
+                campaign.path.join(&commands[0].note.path),
+            ));
+        }
         rows.extend(commands.into_iter().map(|command| {
             let reason = command.reason;
             kit::RowCommand::keyed(command.action, command.label, move |root, _, cx| {

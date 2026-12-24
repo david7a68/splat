@@ -726,12 +726,9 @@ fn copy_link(root: &SplatRoot, id: &str, file: &EntryFile) -> Option<kit::RowCom
     let at = index.at_entry_file(file).ok()?;
     let link = crate::gui::links::written_link(&index, at, None, Prose).ok()?;
     let (owner, link) = (SharedString::from(id.to_owned()), link.text().to_owned());
-    Some(kit::RowCommand::keyed(
-        kit::RowAction::CopyLink,
-        "Copy link",
-        move |root: &mut SplatRoot, window, cx| {
-            let keys = &mut root.pages.library.keys;
-            keys.copy_link(owner.clone(), link.clone(), window, cx);
-        },
+    Some(kit::RowCommand::copy(
+        owner,
+        link,
+        |root: &mut SplatRoot| &mut root.pages.library.keys,
     ))
 }
