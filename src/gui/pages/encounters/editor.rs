@@ -74,9 +74,9 @@ fn widths(root: &SplatRoot, window: &Window, cx: &gpui::App) -> (Pixels, Pixels)
 #[derive(Clone, Copy)]
 enum Layout {
     /// One column at a time.
-    Tabs(Pixels),
+    Tabs(Writing),
     /// The notes under the rows.
-    Stacked(Pixels),
+    Stacked(Writing),
     /// The notes beside the rows.
     Beside(Writing),
 }
@@ -84,33 +84,36 @@ enum Layout {
 #[derive(Clone, Copy)]
 struct Writing {
     width: Pixels,
-    rows: usize,
+    least: usize,
+    most: usize,
 }
 
 impl Layout {
     fn new(content: Pixels, add: Pixels, window: &Window) -> Self {
+        let lines = (window.viewport_size().height / Type::Prose.line_px()) as usize;
+        let most = (lines / 4).max(10);
+        let least = 7 + most / 10;
+        let under = |width| Writing {
+            width,
+            // A low window keeps the start of the field in view under a short roster.
+            least: lines.saturating_sub(23).clamp(3, least),
+            most,
+        };
         if content < NARROW {
-            return Self::Tabs(content);
+            return Self::Tabs(under(content));
         }
         let room = content.min(editor_limit(add)) - add - S - SCROLL_BAR_WIDTH;
         let columns = room - XXL;
         if columns < READER_MEASURE + PANEL_MIN_WIDTH {
-            return Self::Stacked(room);
+            return Self::Stacked(under(room));
         }
-        let rows = window.viewport_size().height / Type::Prose.line_px() / 4.0;
         Self::Beside(Writing {
             width: (columns * 0.45)
                 .min(columns - READER_MEASURE)
                 .min(FORM_WIDTH),
-            rows: (rows as usize).max(10),
+            least,
+            most,
         })
-    }
-
-    fn writing(self) -> Option<Writing> {
-        match self {
-            Self::Beside(writing) => Some(writing),
-            _ => None,
-        }
     }
 }
 
@@ -126,14 +129,14 @@ impl Writing {
         kit::flex_row().w_full().child(writing).child(list)
     }
 
-    /// The rows a note of these words takes, inside this column's limits.
+    /// The rows a note of these words takes, with an empty one after them, inside its limits.
     fn rows_for(self, words: &str) -> usize {
         let columns = (self.width / (Type::Prose.line_px() / 2.0)) as usize;
-        let lines = words.lines().take(self.rows);
+        let lines = words.split('\n').take(self.most);
         let rows: usize = lines
             .map(|line| 1 + line.chars().count() / columns.max(1))
             .sum();
-        rows.clamp(7 + self.rows / 10, self.rows)
+        (rows + 1).clamp(self.least, self.most)
     }
 }
 
@@ -329,7 +332,7 @@ fn head(
             let toolbar = toolbar.child(name.w(READER_MEASURE)).child(actions);
             kit::v_flex().pb(S).child(toolbar).child(reason)
         }
-        Layout::Stacked(width) | Layout::Tabs(width) => {
+        Layout::Stacked(Writing { width, .. }) | Layout::Tabs(Writing { width, .. }) => {
             let width = if matches!(layout, Layout::Tabs(_)) {
                 width / 2.
             } else {
@@ -408,7 +411,7 @@ fn body(
         let column = match table {
             Table::Roster => roster(root, layout, window, cx),
             Table::Group(id) => {
-                let column = members(root, id, layout.writing(), true, window, cx);
+                let column = members(root, id, Some(layout), window, cx);
                 (column, None)
             }
         };
@@ -668,11 +671,11 @@ fn roster(
             let column = kit::target(column, "Roster column");
             writing.columns(kit::v_flex().child(notes).child(options), column)
         }
-        _ => column
+        Layout::Tabs(writing) | Layout::Stacked(writing) => column
             .child(groups)
             .child(loot.pt(L))
             .child(section_title("Read-aloud and notes"))
-            .child(notes.rows(3))
+            .child(notes.rows(writing.rows_for(&words)))
             .child(options),
     };
     (column, pinned)
@@ -896,7 +899,7 @@ fn owned_groups(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<Spla
         let reveal = (focus == Some(id)).then(|| kit::reveal::reveal(Align::Top));
         let card = row::card(adding)
             .child(top)
-            .child(members(root, id, None, false, window, cx))
+            .child(members(root, id, None, window, cx))
             .children(reveal);
         block = block.child(card).child(kit::gap(S));
     }
@@ -911,16 +914,15 @@ fn owned_groups(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<Spla
     block.child(div().flex().child(new))
 }
 
-/// A group's side, owner, members and notes. `alone`: it has the editor for itself.
+/// A group's side, owner, members and notes. `layout`: it has the editor for itself.
 fn members(
     root: &mut SplatRoot,
     id: Uuid,
-    writing: Option<Writing>,
-    alone: bool,
+    layout: Option<Layout>,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
-    let table = Table::Group(id);
+    let (table, alone) = (Table::Group(id), layout.is_some());
     let page = &root.app.encounters;
     let Some(group) = page.group(id) else {
         return div();
@@ -1011,17 +1013,17 @@ fn members(
     }
     let placeholder = "When they arrive and what they want.";
     let editor = notes(root, key, "Group notes", placeholder, window, cx);
-    match writing {
-        Some(writing) => {
+    match layout {
+        Some(Layout::Beside(writing)) => {
             let editor = editor.rows(writing.rows_for(&words));
             let notes = kit::v_flex()
                 .child(section_title("Group notes"))
                 .child(editor);
             writing.columns(notes, kit::target(column, "Roster column"))
         }
-        None if alone => column
+        Some(Layout::Tabs(writing) | Layout::Stacked(writing)) => column
             .child(section_title("Group notes").mt(S))
-            .child(editor.rows(4)),
+            .child(editor.rows(writing.rows_for(&words))),
         None => {
             let title = if words.is_empty() {
                 "Add notes"

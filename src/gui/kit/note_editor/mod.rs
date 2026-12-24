@@ -860,6 +860,15 @@ impl RenderOnce for NoteEditor {
             Height::Rows(rows) => frame.h(line * rows as f32 + S).flex_none(),
         };
         let frame = frame.items_start().w_full().child(column);
+        // The page shows the whole field while the DM types in it.
+        let rows = matches!(self.height, Height::Rows(_));
+        let shown = focused && rows && state.read(cx).reveal.is_some();
+        let shown = shown.then(|| {
+            super::on_prepaint(|inside, window, _| {
+                window.request_autoscroll(inside.dilate(HAIRLINE_WIDTH));
+            })
+        });
+        let frame = frame.children(shown);
         // The controls above the text are no part of the note, nor of its keys.
         let mut frame = match one_page {
             true => frame,
