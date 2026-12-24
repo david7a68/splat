@@ -841,9 +841,10 @@ fn a_side_panel_moves_no_list() {
                     .expect_bounds(&words, "the words of the filter")
                     .left();
                 let field = shell.expect_unclipped("id:world-search").left();
-                assert_eq!(
-                    words, field,
-                    "{state}: Filter starts under the search field"
+                // The words of the field start inside its border.
+                assert!(
+                    (words - field).abs() <= px(1.),
+                    "{state}: Filter starts at {words}, the search field at {field}"
                 );
             }
             if layout == Layout::Storylines {
@@ -917,7 +918,10 @@ fn the_pages_share_one_header() {
                 (Page::Settings, "Campaigns"),
                 (Page::World, "No world notes yet"),
                 (Page::Library, "id:library-search"),
-                (Page::Campaign, "No changes"),
+                (
+                    Page::Campaign,
+                    "Choose which packages this campaign can use. Search, fights and Lookup use this list.",
+                ),
             ] {
                 shell.show_page(page);
                 header(shell, page.name(), first);

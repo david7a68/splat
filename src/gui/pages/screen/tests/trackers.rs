@@ -1,6 +1,6 @@
 //! Quick actions and Due notices: the trackers' own acts from a tile, with their one result.
 use super::*;
-use crate::gui::pages::trackers::tests::value;
+use crate::gui::pages::trackers::tests::{press_in_view, value};
 use crate::trackers::view::AskedIn;
 
 const RACE_ACTIONS: &str = r#"[
@@ -520,9 +520,10 @@ fn the_due_tile_is_the_trackers_due_list() {
         shell.click(CISTERN);
         shell.press("ctrl-t");
         shell.click("Crowd loves it");
-        shell.press("ctrl-t");
         let before = favor(&mut shell);
-        click_in(&mut shell, "due", "Done: Bell");
+        // Rolls wait, so only Trackers has Done.
+        press_in_view(&mut shell, "Done: Bell");
+        shell.press("ctrl-t");
         assert_eq!(favor(&mut shell), before + 1);
         shell.click("Undo: Bell done");
         let saved = fs::read_to_string(&ledger).unwrap();
@@ -547,8 +548,8 @@ fn the_due_tile_is_the_trackers_due_list() {
     shell.click(CISTERN);
     shell.press("ctrl-t");
     shell.click("Roll Rival Track");
+    press_in_view(&mut shell, "Done: Bell");
     shell.press("ctrl-t");
-    click_in(&mut shell, "due", "Done: Bell");
     let recorded = shell.read_app(|app| app.trackers.ledger.clone());
     shell.update_and_notify(|root| {
         let t = &mut root.app.trackers;

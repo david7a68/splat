@@ -122,6 +122,21 @@ fn expect_mixed_package(shell: &mut Shell) {
     assert_eq!(choice["toggled"], "Mixed");
 }
 
+/// Each entry of the open package that no other entry needs, and its box. The list keeps its
+/// search and kind.
+fn free_boxes(shell: &mut Shell) -> std::collections::BTreeMap<uuid::Uuid, bool> {
+    shell.update_app(|app| {
+        let page = &mut app.campaign_content;
+        let (search, kind) = (std::mem::take(&mut page.search), page.kind);
+        page.kind = Default::default();
+        let ids = page.found().ids.clone();
+        (page.search, page.kind) = (search, kind);
+        let rows = ids.iter().map(|id| (*id, page.entry_row(*id).unwrap()));
+        let free = rows.filter(|(_, row)| row.needed.is_none());
+        free.map(|(id, row)| (id, row.checked)).collect()
+    })
+}
+
 #[test]
 fn returning_to_packages_shows_the_open_package() {
     let mut shell = Shell::sized("package-return", Seed::Campaign, 1200., 640.);
@@ -146,27 +161,38 @@ fn returning_to_packages_shows_the_open_package() {
 }
 
 #[test]
-fn packages_choose_and_discard() {
+fn packages_save_each_choice_at_once() {
     let mut shell = campaign("campaign-content");
-    shell.block_campaign_drafts();
-    assert!(shell.read_app(|app| app.campaign_tab() == CampaignTab::Packages));
     shell.expect_campaign_content();
-    let first = shell.read_app(|app| app.campaign_content.package_rows()[0].id);
-    shell.click(&format!("id:content-use-{first}"));
-    shell.update_and_notify(|root| root.checkpoint());
-    shell.expect_unclipped("1 draft");
-    shell.click("Add package…");
-    assert_eq!(shell.page(), Page::Library);
-    shell.click("Campaign");
-    assert!(shell.read_app(|app| app.campaign_tab() == CampaignTab::Packages));
-    assert!(shell.read_app(|app| app.campaign_content.dirty()));
-    shell.click("id:content-discard");
-    assert!(shell.read_app(|app| !app.campaign_content.dirty()));
-    shell.click("Undo discard of Package selections");
-    assert!(shell.read_app(|app| app.campaign_content.dirty()));
-    shell.click("id:content-discard");
-    shell.click_starting("D&D 2024 · SRD");
+    let file = shell.campaign().path.join("Campaign.md");
+    let read = || std::fs::read_to_string(&file).unwrap();
+    let rows = |shell: &mut Shell| shell.read_app(|app| app.campaign_content.package_rows());
+    let first = rows(&mut shell)[0].id;
+    let original = read();
+    // The page opens a package, and counts what the Library counts.
+    let open = shell.read_app(|app| app.campaign_content.module);
+    assert_eq!(open, Some(first));
+    shell.expect_contains("Choose which packages this campaign can use.");
     shell.capture("campaign-content__01-packages-tab__1200x800");
+    let total = shell
+        .read_app(|app| app.campaign_content.context())
+        .unwrap();
+    shell.click("Library");
+    crate::gui::pages::library::tests::loaded(&mut shell);
+    let library =
+        shell.read_app(|app| crate::design::count(app.library.total(), "entry", "entries"));
+    assert_eq!(total, library);
+    shell.click("Campaign");
+
+    shell.click(&format!("id:content-use-{first}"));
+    let cleared = read();
+    assert_ne!(cleared, original);
+    shell.expect_contains("Cleared “D&D 2024 · SRD");
+    shell.press("ctrl-z");
+    assert_eq!(read(), original);
+    shell.press("ctrl-shift-z");
+    assert_eq!(read(), cleared);
+    shell.press("ctrl-z");
     shell.type_in("Find an entry in this package", "zzzznotfound");
     assert!(shell.shows_text(&crate::design::none_match("entries", "zzzznotfound")));
     shell.click_starting("Included automatically");
@@ -175,7 +201,7 @@ fn packages_choose_and_discard() {
     shell.click("Find a needed entry");
     shell.press("ctrl-a backspace");
     shell.capture("campaign-content__02-required-dependencies__1200x800");
-    let last = shell.update_app(|app| *app.campaign_content.entry_ids().last().unwrap());
+    let last = shell.update_app(|app| *app.campaign_content.found().ids.last().unwrap());
     shell.click("Find a needed entry");
     shell.press("down tab end");
     shell.expect_index();
@@ -183,96 +209,126 @@ fn packages_choose_and_discard() {
     shell.expect_index();
     assert_eq!(shell.read_app(|app| app.lookup.current_id()), Some(last));
     shell.press("escape");
-    shell.click_starting("Ashen Marches · ");
+
+    // A kind or a search: the buttons act on the entries of the list.
+    shell.click(&format!("id:content-package-{first}"));
+    shell.click_starting("Creatures ");
+    let found = shell.update_app(|app| app.campaign_content.found().ids.clone());
+    shell.click(&format!("Clear {}", found.len()));
+    let boxes = free_boxes(&mut shell);
+    assert!(boxes.keys().any(|id| found.contains(id)));
+    assert!(boxes.values().any(|checked| *checked));
+    for (id, checked) in boxes {
+        assert_eq!(checked, !found.contains(&id), "{id}: only the creatures go");
+    }
+    shell.press("ctrl-z");
+    assert_eq!(read(), original);
+    shell.click_starting("Spells ");
+    let spells = shell.update_app(|app| app.campaign_content.found().ids.len());
+    shell.click(&format!("Clear {spells}"));
+    shell.expect_contains(
+        "now uses individual choices. Entries that you add later are not included.",
+    );
+    shell.expect_contains("because other entries need them.");
+    shell.capture("campaign-content__04-spells-cleared__1200x800");
+    let row = rows(&mut shell).remove(0);
+    assert!(row.mixed() && row.required > 0);
+    // What the campaign's own entries need has a lock. A press on it says why.
+    let locked = shell.update_app(|app| {
+        let page = &mut app.campaign_content;
+        let ids = page.found().ids.clone();
+        let mut locked = ids.iter().filter(|id| {
+            let row = page.entry_row(**id).unwrap();
+            row.needed.is_some()
+        });
+        *locked.next().expect("a spell that an entry needs")
+    });
+    let name = shell.read_app(|app| app.campaign_content.entry_row(locked).unwrap().name);
+    shell.type_in("Find an entry in this package", &name);
+    let before = read();
+    shell.click(&format!("{name} stays"));
+    shell.expect_contains(&format!("{name} stays: "));
+    assert!(read() == before && !shell.lookup_open());
+    shell.click_starting("All kinds ");
+    shell.press("ctrl-z");
+    assert_eq!(read(), original);
+
+    let marches = rows(&mut shell)
+        .into_iter()
+        .position(|r| r.name == "Ashen Marches");
+    let marches = marches.unwrap();
+    let id = rows(&mut shell)[marches].id;
+    shell.click(&format!("id:content-package-{id}"));
+    shell.click("Find an entry in this package");
+    shell.press("ctrl-a backspace");
     shell.expect_bounds("Use Ash Wraith", "Ashen Marches lists its entries");
     expect_mixed_package(&mut shell);
     shell.capture("campaign-content__03-packages-partial-selection__1200x800");
-    let live = shell.read_app(|app| app.campaign_content.context());
-    let rows = shell.read_app(|app| app.campaign_content.package_rows());
-    let builtin_row = rows.iter().position(|r| r.id == first).unwrap();
-    let marches = rows.iter().position(|r| r.name == "Ashen Marches").unwrap();
-    let checked = rows[builtin_row].checked;
-    shell.type_in("Find an entry in this package", "Wraith");
-    assert!(shell.has_text(|s| s.starts_with("1 of ") && s.ends_with(" match")));
-    shell.expect_words("4 of 6 chosen");
     shell.click("Choose whole package");
     shell.expect_words("Whole package");
-    let previous = shell.read_app(|a| a.campaign_content.acts.of(rows[marches].id).unwrap().id);
     shell.click("Use Ash Wraith");
-    shell.update_app(|a| {
-        crate::design::acts::undo(&mut a.campaign_content, |page| &mut page.acts, previous)
-    });
     shell.expect_words("5 of 6 chosen");
-    shell.click("Undo change to Ashen Marches");
+    shell.click("Undo clear Ash Wraith");
     shell.expect_words("Whole package");
-    shell.click_through(&["id:content-discard", "Choose whole package"]);
-    let other = format!("id:content-use-{}", rows[builtin_row].id);
-    shell.click(&other);
-    shell.click_through(&["1 older result", "Undo use Ashen Marches"]);
-    expect_mixed_package(&mut shell);
-    assert_ne!(
-        shell.read_app(|app| app.campaign_content.package_rows()[builtin_row].checked),
-        checked
-    );
-    shell.click_through(&["id:content-discard", "Clear whole package"]);
+    shell.click("Clear whole package");
     shell.expect_words("0 of 6 chosen");
-    assert!(!shell.shows_text("Not used"));
-    let required = shell.read_app(|app| app.campaign_content.package_rows());
-    assert_eq!(required[marches].detail(), "0 of 6 chosen · 3 required");
-    shell.click("Undo clear Ashen Marches");
+    let row = rows(&mut shell).remove(marches);
+    assert_eq!(row.detail(), "0 of 6 chosen · 3 required");
+    shell.press("ctrl-z ctrl-z");
+    assert_eq!(read(), original);
     expect_mixed_package(&mut shell);
-    shell.press("escape");
-    shell.click("Find an entry in this package");
+    // By key: Space changes the entry, Enter opens it.
+    shell.type_in("Find an entry in this package", "Wraith");
+    shell.expect_unclipped("Choose 1");
     shell.press("down tab tab space");
-    assert!(shell.read_app(|app| app.campaign_content.dirty()));
-    let ash = crate::fixtures::module_entry_id("ash_wraith");
+    shell.expect_contains("Using “Ash Wraith”.");
+    assert!(read().contains("Ash Wraith"));
     shell.click("Ash Wraith");
     shell.expect_index();
-    assert!(
-        shell.lookup_open()
-            && shell.read_app(
-                |app| app.campaign_content.dirty() && app.lookup.current_id() == Some(ash)
-            )
-    );
+    let ash = crate::fixtures::module_entry_id("ash_wraith");
+    assert_eq!(shell.read_app(|app| app.lookup.current_id()), Some(ash));
     shell.press("escape");
+    shell.click("Undo use Ash Wraith");
+    assert_eq!(read(), original);
+
+    shell.click(&format!("id:content-package-{id}"));
+    shell.press("shift-f10");
+    shell.click(Query::menu("Use Ashen Marches"));
+    assert!(rows(&mut shell)[marches].checked);
+
+    // The Undo of one package leaves the later choice of another.
+    let use_first = format!("id:content-use-{first}");
+    let label = rows(&mut shell)[0].name.clone();
+    shell.click(&use_first);
+    shell.click(&format!("id:content-use-{id}"));
+    let cleared = read();
+    shell.click(&use_first);
+    shell.click(&format!("id:content-use-{id}"));
+    assert!(rows(&mut shell)[0].checked && rows(&mut shell)[marches].checked);
+    shell.click_through(&["1 older result", &format!("Undo use {label}")]);
+    let now = rows(&mut shell);
+    assert!(!now[0].chosen && now[marches].checked);
+    assert_ne!(read(), cleared);
+    shell.click("Undo use Ashen Marches");
+    assert_eq!(read(), cleared);
+
     shell.click("Find an entry in this package");
     shell.press("ctrl-a backspace");
-    let now = shell.read_app(|app| app.campaign_content.package_rows());
-    assert_eq!(now[builtin_row].checked, checked);
-    assert!(now[marches].mixed() && !now[marches].checked);
-    assert!(shell.read_app(|app| app.campaign_content.dirty()));
-    assert_eq!(now[marches].detail(), "5 of 6 chosen · 1 required");
-    shell.expect_words("5 of 6 chosen");
-    shell.expect_contains("package entries after saving");
-    shell.capture("campaign-content__04-selection-changed__1200x800");
-    let (id, checked) = (rows[0].id, rows[0].checked);
-    shell.click("id:content-discard");
-    assert!(!shell.read_app(|app| app.campaign_content.dirty()));
-    let after = shell.read_app(|app| app.campaign_content.package_rows());
-    assert_eq!(after[0].checked, checked);
-    assert_eq!(shell.read_app(|app| app.campaign_content.context()), live);
-    shell.click(&format!("id:content-use-{id}"));
-    assert!(shell.read_app(|app| app.campaign_content.dirty()));
-    shell.press("ctrl-s");
-    assert!(!shell.read_app(|app| app.campaign_content.dirty()));
-    let saved = shell.read_app(|app| app.campaign_content.package_rows());
-    assert_eq!(saved[0].checked, !checked);
-    shell.click_starting("Ashen Marches · ");
-    shell.press("end enter");
-    assert!(shell.read(|root| root.app.campaign_content.module.is_none()));
-    shell.click_starting("Ashen Marches · ");
-    let used = |shell: &mut Shell| {
-        shell.read_app(|app| app.campaign_content.package_rows()[marches].checked)
-    };
-    let before = used(&mut shell);
-    shell.press("shift-f10");
-    shell.click(Query::menu(if before {
-        "Stop using Ashen Marches"
-    } else {
-        "Use Ashen Marches"
-    }));
-    assert_eq!(used(&mut shell), !before);
-    shell.click("id:content-discard");
+    shell.type_in("Find an entry in this package", "Wraith");
+    // The buttons leave the entries that do not match as they are.
+    let before = free_boxes(&mut shell);
+    assert!(before.iter().any(|(id, checked)| *id != ash && !checked));
+    for (button, on) in [("Choose 1", true), ("Clear 1", false)] {
+        shell.click(button);
+        let now = free_boxes(&mut shell);
+        assert_eq!(now[&ash], on, "{button}");
+        for (id, checked) in now.iter().filter(|(id, _)| **id != ash) {
+            assert!(
+                before.get(id).is_none_or(|was| was == checked),
+                "{button}: {id}"
+            );
+        }
+    }
 }
 
 fn run_settings_read(shell: &mut Shell) {
@@ -303,7 +359,6 @@ fn campaign_tab_layouts() {
         |shell| {
             shell.show_page(Page::Campaign);
             shell.expect_campaign_content();
-            shell.click_starting("D&D 2024 · SRD");
         },
         |shell| {
             let uses = "Whole package · 2,065";
@@ -313,7 +368,7 @@ fn campaign_tab_layouts() {
             });
             assert!(shown >= whole, "{shown} of {whole}");
             let list = shell.expect_unclipped("Entries in this package");
-            let first = shell.update_app(|app| app.campaign_content.entry_ids()[0]);
+            let first = shell.update_app(|app| app.campaign_content.found().ids[0]);
             let source = format!("id:content-entry-file-{first}");
             if list.size.width >= crate::gui::theme::LIST_MEASURE {
                 let path = shell.expect_unclipped(&source);
@@ -595,9 +650,9 @@ fn packages_repair_an_invalid_note() {
     std::fs::write(&file, "---\nsplat_schema: 2\nsplat_id: [\n---\n").unwrap();
     let marches = shell.read_app(|app| app.campaign_content.package_rows()[1].id);
     shell.click(&format!("id:content-use-{marches}"));
-    // Splat stays in front, as when a sync writes. The choices stay.
-    let held = "Splat did not read the list of campaigns.";
-    assert!(shell.reload_from_disk().contains(held));
+    shell.expect_contains("Using “");
+    // Splat stays in front, as when a sync writes.
+    assert_eq!(shell.reload_from_disk(), Shell::RELOADED);
     let away = active.path.with_extension("away");
     std::fs::rename(&active.path, &away).unwrap();
     let answer = shell.reload_from_disk();
@@ -607,13 +662,19 @@ fn packages_repair_an_invalid_note() {
     );
     assert!(shell.shows_text("Folder missing"));
     std::fs::rename(&away, &active.path).unwrap();
-    assert!(shell.reload_from_disk().contains(held));
+    assert_eq!(shell.reload_from_disk(), Shell::RELOADED);
     shell.click("Campaign");
     shell.expect_campaign_content();
-    assert!(shell.read_app(|app| app.campaign_content.dirty()));
     shell.expect_contains("Notes/Broken.md cannot be read. Line 3 opens a list");
     shell.capture("campaign-content__11-repair-needed__1200x800");
-    shell.click("id:content-discard");
+    // The note can need an entry, so nothing leaves the campaign until it reads.
+    let manifest = std::fs::read(active.path.join("Campaign.md")).unwrap();
+    shell.click(&format!("id:content-use-{marches}"));
+    shell.expect_contains("Fix Notes/Broken.md first.");
+    assert_eq!(
+        std::fs::read(active.path.join("Campaign.md")).unwrap(),
+        manifest
+    );
     shell.click("Repair Broken.md in Library");
     crate::gui::pages::library::tests::loaded(&mut shell);
     assert!(shell.library_source_open());
@@ -745,10 +806,6 @@ fn packages_review_and_apply() {
             .expect("a package")
     });
     let toggle = |shell: &mut Shell| shell.click(&format!("id:content-use-{}", package.0));
-    toggle(&mut shell);
-    shell.click("Apply 1 change");
-    assert!(active.path.join(OLD).exists());
-    shell.click("Discard");
     let manifest = active.path.join("Campaign Package/Package.md");
     let kept_manifest = std::fs::read_to_string(&manifest).unwrap();
     std::fs::write(&manifest, "---\nsplat_schema: 2\nsplat_id: [\n---\n").unwrap();
@@ -770,7 +827,6 @@ fn packages_review_and_apply() {
     let campaign_md = active.path.join("Campaign.md");
     let before_b = std::fs::read(&campaign_md).unwrap();
     toggle(&mut shell);
-    shell.press("ctrl-s");
     shell.expect_campaign_content();
     let saved_b = std::fs::read(&campaign_md).unwrap();
     assert_ne!(saved_b, before_b);
@@ -783,7 +839,6 @@ fn packages_review_and_apply() {
     assert!(!shell.has_target("Undo apply"));
     shell.capture("campaign-content__20b-package-apply-undone__1200x800");
     toggle(&mut shell);
-    shell.press("ctrl-s");
     shell.expect_campaign_content();
     recheck(&mut shell);
     let earlier = shell.add_day_to_undo();
@@ -1078,6 +1133,7 @@ fn list_formats_campaign() {
     shell.focus_window_again();
     shell.expect_campaign_content();
     shell.press("ctrl-k");
+    shell.click_starting("Included automatically");
     shell.replace_in("Find a needed entry", "Ember Cultist");
     shell.press("down shift-f10");
     let users = shell.read_app(|app| app.campaign_content.needed_users(cultist));

@@ -9,7 +9,7 @@ crates/campaign/src/file_batch/wav.rs ban-allow 1
 crates/character/src/character/cache.rs ban-allow 2
 crates/content/src/markdown_events.rs ban-allow 1
 src/content_ui/src/file_act.rs ban-allow 2
-src/content_workspace.rs ban-allow 2
+src/content_workspace.rs ban-allow 1
 src/encounters/creature.rs ban-allow 1
 src/encounters/list.rs ban-allow 1
 src/hermetic.rs ban-allow 1
