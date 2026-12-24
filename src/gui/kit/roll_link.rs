@@ -395,7 +395,7 @@ impl RollNumber {
             .ty(self.ty)
             .text_color(c.text)
             .when(row, |el| el.w_full())
-            .hover(|s| s.bg(c.raised_hover))
+            .hover(|s| s.bg(c.hover))
             .whitespace_nowrap()
             .child(body)
             .relative()
@@ -411,16 +411,14 @@ impl RollNumber {
     }
 }
 
-/// How far the ground of a roll goes past its words, at each side.
-pub(super) const GROUND: gpui::Pixels = gpui::px(2.0);
-
-/// The one look of what rolls: plain words on a soft ground. A link is blue with a line.
+/// The look of each number that rolls: text on a small fill, as `Look::roll` in a note.
 pub(super) fn roll_label(shown: impl IntoElement) -> gpui::Div {
+    let edge = XS / 2.0;
     div()
-        .mx(-GROUND)
-        .px(GROUND)
+        .px(edge)
+        .mx(-edge)
         .rounded(RADIUS_CONTROL)
-        .bg(colors().hairline)
+        .bg(colors().raised_hover)
         .child(shown)
 }
 

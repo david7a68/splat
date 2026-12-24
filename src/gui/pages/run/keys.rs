@@ -11,7 +11,7 @@ kit::key_table::actions! {
         Enter [Chord::Plain("enter")] =>
             "Go on with the armed action, as the button with this key says. With an amount: damage the targets. +5 heals, \u{2212}7 damages, =20 sets HP",
         Heal [Chord::Shift("enter")] => "Heal the targets by the amount",
-        TempHp [Chord::Alt("t")] => "Replace temporary HP with the amount",
+        TempHp [Chord::Alt("t")] => "Give the amount as temporary HP. A higher value stays",
         TypeAmount [Chord::Digit, Chord::Plain("+"), Chord::Plain("-"), Chord::Plain("\u{2212}"), Chord::Plain("=")] => "Type the amount",
         FocusAmount [Chord::Plain("a")] => "Focus the amount",
         Select [Chord::Plain("up"), Chord::Plain("down")] => "Select another row",
@@ -19,17 +19,19 @@ kit::key_table::actions! {
             "Move the keyboard\u{2019}s row and keep the targets",
         Target [Chord::Plain("space"), Chord::Click(Held::Ctrl)] =>
             "Add the row to the targets of one amount, or take it back. With an action armed, Ctrl+click rolls with disadvantage",
-        Half [Chord::Plain("h")] => "Half damage for the target, rounded down",
+        Half [Chord::Plain("h")] =>
+            "Half damage for the target, rounded down. While a save is open: it is made",
+        Failed [Chord::Plain("f")] => "The open save fails, and the keyboard goes to the next one",
         RowMenu [Chord::Shift("f10"), Chord::Plain("menu")] => "The row\u{2019}s menu, including rolls and saves",
         Escape [Chord::Plain("escape")] =>
-            "Leave the amount on its row, close Conditions, stop the armed action or return to the current turn",
+            "Leave the amount on its row, close Edit or Conditions, stop the armed action or return to the current turn",
         Conditions [Chord::Plain("c")] =>
-            "Conditions for the keyboard row. Move with arrows or type the first letters. Enter changes one and closes, Space keeps them open",
+            "Conditions for the keyboard row, or for all targets when it is one. Move with arrows or type the first letters. Enter changes one and closes, Space keeps them open",
         Concentration [Chord::Alt("c")] => "Mark or clear concentration",
         Cast [Chord::Alt("s")] =>
             "Cast the keyboard row\u{2019}s concentration spell that rolls nothing; again for the next",
         Absent [Chord::Alt("a")] => "Mark absent or present. At 0 HP: skip or keep the turns of a monster",
-        Effect [Chord::Plain("e")] => "Effect on the keyboard row",
+        Effect [Chord::Plain("e")] => "Effect on the keyboard row, or on all targets when it is one",
         Remove [Chord::Plain("delete")] =>
             "With the keyboard in the list: remove the row from the fight",
         Hit [Chord::Plain("i")] => "Make the attack a hit",
@@ -200,6 +202,13 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place, free: bool) -> b
         run.roll_npcs(run.initiative().grouping);
         return true;
     }
+    let beside = matches!(place, Place::Other { beside: true, .. });
+    let edits = run.page.panel == Panel::Record && !run.page.hide_panel;
+    // A field with a changed value takes the key first and puts the value back.
+    if action == RunKey::Escape && edits && !beside {
+        super::panel::leave(run);
+        return true;
+    }
     if let Place::Other { beside, digits } = place
         && !(action == RunKey::Next && !beside || action == RunKey::TypeAmount && digits)
     {
@@ -231,9 +240,7 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place, free: bool) -> b
     }
     match action {
         RunKey::Escape => {
-            if run.page.panel == Panel::Record {
-                super::panel::leave(run);
-            } else if place == Place::Amount && !run.amount().is_empty() {
+            if place == Place::Amount && !run.amount().is_empty() {
                 run.leave_amount();
             } else if run.page.panel == Panel::Conditions {
                 super::panel::leave(run);
@@ -265,13 +272,18 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place, free: bool) -> b
         RunKey::Enter if free => run.enter(),
         RunKey::Heal if free => run.use_amount(Some(Act::Heal)),
         RunKey::Target if free => run.toggle_key_row_target(),
-        RunKey::Half => run.toggle_half(run.key_row()),
+        RunKey::Half => {
+            if !run.record_next_save(true) {
+                run.toggle_half(run.key_row());
+            }
+        }
+        RunKey::Failed => return run.record_next_save(false),
         RunKey::FocusAmount => run.page.focus = Some(FocusTarget::Amount),
         RunKey::TypeAmount if place != Place::Amount => run.type_amount(key),
         RunKey::Conditions => run.conditions_for(run.key_row()),
         RunKey::Effect => run.effect_for(run.key_row()),
         RunKey::TempHp => run.use_amount(Some(Act::TempHp)),
-        RunKey::Concentration => run.toggle_concentration(run.key_row()),
+        RunKey::Concentration => run.concentrate_by_key(),
         RunKey::Cast => return run.cast_next(run.key_row()),
         RunKey::Absent => run.toggle_turns(run.key_row()),
         RunKey::Hit => run.make_it(true),

@@ -9,6 +9,8 @@ pub struct Colors {
     palette: crate::design::Colors<Hsla>,
     pub backdrop: Hsla,
     pub selection: Hsla,
+    /// The ground of `==words==` in a note.
+    pub highlight: Hsla,
     pub found: Hsla,
     pub found_current: Hsla,
 }
@@ -32,6 +34,7 @@ pub fn colors() -> &'static Colors {
             palette,
             backdrop: gpui::black().alpha(120.0 / 255.0),
             selection: palette.accent.alpha(0.28),
+            highlight: palette.result.warning.alpha(0.16),
             found: palette.result.warning.alpha(0.22),
             found_current: palette.result.warning.alpha(0.5),
         }
@@ -242,8 +245,8 @@ pub fn install(cx: &mut App) {
         t.popover = k.raised;
         t.popover_foreground = k.text;
         t.scrollbar = k.page;
-        t.scrollbar_thumb = k.field_border;
-        t.scrollbar_thumb_hover = k.faint;
+        t.scrollbar_thumb = k.rule;
+        t.scrollbar_thumb_hover = k.field_border;
         theme.font_family = SharedString::new_static(family::UI);
         theme.font_size = Type::Body.size_px();
         theme.mono_font_family = SharedString::new_static(family::MONO);
@@ -255,22 +258,24 @@ pub fn install(cx: &mut App) {
         theme.scrollbar_mode = gpui_component::scroll::ScrollbarMode::Always;
         theme.cursor_blink = gpui_base::input::CursorBlink::steady();
     });
-    // The bar keeps to its lane (`kit::scroll`) and does not grow. `Theme::update` rebuilds the
-    // base theme, so this comes last.
+    // The bar keeps to its lane (`kit::scroll`). It fills the lane only under the pointer.
+    // `Theme::update` rebuilds the base theme, so this comes last.
     let base = gpui_base::Theme::global_mut(cx);
     let track = |style: gpui_base::ScrollbarTrackStyle| style.width(SCROLL_BAR_WIDTH);
     let thumb =
         |style: gpui_base::ScrollbarThumbStyle| style.width(SCROLL_BAR_WIDTH).inset(px(0.0));
+    let rest = SCROLL_BAR_WIDTH / 2.0;
+    let quiet = |style: gpui_base::ScrollbarThumbStyle| style.width(rest).inset(rest / 2.0);
     let styles = base.scrollbar.styles().clone();
     base.scrollbar = gpui_base::ScrollbarTheme::new()
         .with_mode(base.scrollbar.mode())
-        .with_motion(base.scrollbar.motion())
+        .with_motion(base.scrollbar.motion().with_expand(Default::default()))
         .with_styles(
             styles
                 .track(track)
                 .track_hover(track)
                 .track_active(track)
-                .thumb(thumb)
+                .thumb(quiet)
                 .thumb_hover(thumb)
                 .thumb_active(thumb),
         );

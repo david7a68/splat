@@ -27,6 +27,7 @@ pub struct Pane {
     /// At the sides, and at the top and the foot.
     padding: (Pixels, Pixels),
     find: Option<(super::FindHandle, Option<SharedString>)>,
+    reads: bool,
     rolls_of: Option<ElementId>,
 }
 
@@ -44,6 +45,7 @@ impl Pane {
             fit: false,
             padding: (M, Pixels::ZERO),
             find: None,
+            reads: false,
             rolls_of: None,
         }
     }
@@ -67,6 +69,8 @@ impl Pane {
         fit,
         fixed,
         review(super::Section),
+        /// The reader can hold the keyboard while its find bar is closed: `FindHandle::focus_reader`.
+        reads,
         /// What the answer of a roll belongs to, in a pane that keeps its id when it shows another
         /// document.
         rolls_of(ElementId),
@@ -152,12 +156,12 @@ impl RenderOnce for Pane {
         };
         let (mut bar, mut reader) = (None, None);
         let find = self.find.map(|(find, words)| {
-            match words {
-                Some(words) => {
-                    let id = (self.id.clone(), "find");
-                    bar = Some(super::FindBar::new(id, &find).placeholder(words));
-                }
-                None => reader = Some(find.reader_focus(cx)),
+            if self.reads || words.is_none() {
+                reader = Some(find.reader_focus(cx));
+            }
+            if let Some(words) = words {
+                let id = (self.id.clone(), "find");
+                bar = Some(super::FindBar::new(id, &find).placeholder(words));
             }
             find
         });

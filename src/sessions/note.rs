@@ -217,15 +217,14 @@ impl Sessions {
         );
     }
 
-    /// The words of the session on the DM screen. Reading them opens no note.
+    /// The words of the session on the DM screen: its open draft, also while that waits for the
+    /// DM's choice, else its file. Reading them opens no note.
     pub fn gv_shown_snapshot(&mut self, shown: Uuid) -> Option<Snapshot> {
-        if self.on_screen().session() != Some(shown) {
-            return None;
-        }
         if self.session_draft(shown).is_some() {
-            return self.gv_note_snapshot().filter(|_| !self.gv_conflict());
+            return self.gv_note_snapshot();
         }
-        self.read_snapshot(shown)
+        let shows = self.on_screen().session() == Some(shown);
+        shows.then(|| self.read_snapshot(shown)).flatten()
     }
 
     pub fn gv_check_link(&self, base: BodyRevision) -> Result<(), crate::world::UnmakeError> {

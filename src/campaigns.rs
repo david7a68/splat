@@ -1154,7 +1154,7 @@ impl Campaigns {
                 .any(|known| namespace == Self::module_namespace(known).unwrap_or_default())
         {
             return Err(format!(
-                "The namespace {namespace} is already registered. Use a different namespace."
+                "Another package has the namespace {namespace}. Use a different one."
             ));
         }
         self.check_settings(&self.data)
@@ -1166,7 +1166,9 @@ impl Campaigns {
         expected: Option<&Module>,
     ) -> Result<(), String> {
         if self.registered_module(module.id) != expected {
-            return Err("The package registration changed. Check its folder again.".into());
+            return Err(
+                "Your list of packages changed. Check the folder of this one again.".into(),
+            );
         }
         let mut data = self.data.clone();
         data.unregistered_modules
@@ -1182,7 +1184,7 @@ impl Campaigns {
             .modules
             .iter_mut()
             .find(|m| m.id == id)
-            .ok_or("Package is no longer registered.")?;
+            .ok_or("This package is no longer in Splat.")?;
         module.name = name;
         self.persist(data)
     }
@@ -1190,7 +1192,9 @@ impl Campaigns {
     pub fn unregister_module(&mut self, module: &Module) -> Result<(), String> {
         let id = module.id;
         if self.registered_module(id) != Some(module) {
-            return Err("The package registration changed. Check its folder again.".into());
+            return Err(
+                "Your list of packages changed. Check the folder of this one again.".into(),
+            );
         }
         for campaign in &self.data.campaigns {
             let Ok(mut document) = CampaignDocument::load(campaign) else {

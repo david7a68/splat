@@ -220,6 +220,11 @@ fn copy_from_one_reader() {
         360.,
     );
     assert_eq!(copy(&mut shell), "unchanged", "the words changed");
+    // The selected words are a search of Lookup: their first line.
+    let last = line(&mut shell, "Replacement words.");
+    shell.drag(from, last.center());
+    shell.press("ctrl-shift-k");
+    assert_eq!(shell.lookup_query(), "North");
 
     // Rows that were never drawn are copied too, with their headings and the links' words.
     use super::entry::{EntryView, Source};

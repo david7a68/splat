@@ -2,9 +2,9 @@
 //! reader. Copy also takes the rows that are not drawn.
 use super::placed::Hidden;
 use super::words::Line as Drawn;
-use super::{Block, Row, draw, found, parse, source};
+use super::{Block, Row, draw, found, source};
 use crate::gui::kit::{self, find, layer};
-use crate::gui::theme::{MIN_TARGET, RADIUS_CONTROL, colors};
+use crate::gui::theme::{MIN_TARGET, RADIUS_CONTROL, XS};
 use crate::lookup::NoteFile;
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, ClipboardItem, Element, ElementId, EntityId,
@@ -425,9 +425,11 @@ pub(crate) struct Label {
     found: Option<find::InLine>,
     /// The words with their own ground, such as code in a line.
     pub(super) fills: Fills,
+    /// The words of links to notes that are not there.
+    pub(super) missing: Vec<Range<usize>>,
 }
 
-pub(super) type Fills = (Vec<(Range<usize>, parse::Ground)>, super::draw::Grounds);
+pub(super) type Fills = (Vec<(Range<usize>, gpui::Hsla)>, super::draw::Grounds);
 
 pub(super) type PlaceLink = Box<dyn Fn(Vec<Bounds<Pixels>>) -> Vec<AnyElement>>;
 
@@ -458,6 +460,7 @@ impl Label {
             links: Vec::new(),
             found: None,
             fills: Default::default(),
+            missing: Vec::new(),
         }
     }
 
@@ -609,21 +612,15 @@ impl Element for Label {
             return None;
         }
         let lines = Drawn::of(layout);
-        for (range, ground) in fills {
+        for (range, color) in fills {
             for part in lines.iter().filter_map(|line| line.part(range)) {
-                match ground {
-                    parse::Ground::Code => {
-                        grounds.add(part, colors().hover, Pixels::ZERO, window);
-                    }
-                    parse::Ground::Roll => {
-                        let by = kit::roll_link::GROUND;
-                        let part = Bounds::new(
-                            part.origin + point(-by, by),
-                            part.size + size(by * 2.0, by * -2.0),
-                        );
-                        grounds.add(part, colors().hairline, RADIUS_CONTROL, window);
-                    }
-                }
+                let side = XS / 2.0;
+                let part = part.extend(gpui::Edges {
+                    left: side,
+                    right: side,
+                    ..Default::default()
+                });
+                grounds.add(part, *color, RADIUS_CONTROL, window);
             }
         }
         if self.links.is_empty() {
@@ -666,6 +663,7 @@ impl Element for Label {
         }
         self.text
             .paint(id, inspector, bounds, layout, &mut (), window, cx);
+        draw::missing_marks(self.text.layout(), &self.missing, window);
         if let Some(targets) = targets {
             targets.paint(window, cx);
         }
@@ -676,11 +674,20 @@ pub(crate) fn cancel(window: &Window, cx: &mut App) {
     state(window, cx).step(Event::Cancel);
 }
 
+/// The words that are selected in a reader, unless a field has the keyboard.
+pub(crate) fn words(window: &mut Window, cx: &mut App) -> Option<String> {
+    if kit::field::typing(window) {
+        return None;
+    }
+    match &state(window, cx).gesture {
+        Gesture::Selected(press, head) => press.copy(*head),
+        _ => None,
+    }
+}
+
 pub(crate) fn copy(_: &gpui_base::input::Copy, window: &mut Window, cx: &mut App) {
     if !layer::open(window, cx)
-        && !kit::field::typing(window)
-        && let Gesture::Selected(press, head) = &state(window, cx).gesture
-        && let Some(text) = press.copy(*head)
+        && let Some(text) = words(window, cx)
     {
         cx.write_to_clipboard(ClipboardItem::new_string(text));
     } else {
@@ -710,6 +717,8 @@ fn paint(state: &State, window: &mut Window) {
             let part = part.map(|part| part.intersect(&hit.seen));
             if let Some(part) = part.filter(|part| !part.is_empty()) {
                 window.paint_quad(gpui::fill(part, crate::gui::theme::colors().selection));
+                #[cfg(test)]
+                kit::probe::note_selected(part, window);
             }
         }
     }
@@ -739,7 +748,13 @@ pub(crate) fn end_frame(focus: FocusHandle) -> impl IntoElement {
         });
         window.on_mouse_event(|event: &MouseMoveEvent, phase, window, cx| {
             let left = event.pressed_button == Some(MouseButton::Left);
-            if phase.capture() && left && !cx.has_active_drag() {
+            if phase.capture() && left && cx.has_active_drag() {
+                // The press moves an object, and selects no words on the way.
+                if state(window, cx).held() {
+                    cancel(window, cx);
+                    window.refresh();
+                }
+            } else if phase.capture() && left {
                 let current = state(window, cx);
                 current.step(Event::Move(event.position));
                 if matches!(current.gesture, Gesture::Dragging(..)) {
@@ -750,10 +765,18 @@ pub(crate) fn end_frame(focus: FocusHandle) -> impl IntoElement {
         // The controls keep the press until the next frame: stop every release after this one.
         let mut consumed = false;
         window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-            if !phase.capture() || cx.has_active_drag() {
+            if !phase.capture() {
                 return;
             }
+            let drags = cx.has_active_drag();
             let current = state(window, cx);
+            if drags {
+                if current.held() {
+                    current.step(Event::Cancel);
+                    window.refresh();
+                }
+                return;
+            }
             if !consumed {
                 consumed = if event.button == MouseButton::Left {
                     current.step(Event::Up(event.position))

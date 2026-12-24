@@ -16,6 +16,7 @@ use events::{commented, outside};
 use gpui::{Hsla, Pixels, SharedString};
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Tag, TagEnd};
 use splat::content::dice_text;
+use splat_content_ui::markdown_source::highlights;
 use splat_content_ui::note_draft::headings::block_id_start;
 use splat_content_ui::note_editor::{BlockKind, Managed, callout, excess_cells, segments_with};
 use std::collections::HashMap;
@@ -27,13 +28,6 @@ use std::rc::Rc;
 pub(super) const COMMENT_MARK: &str = "\u{22ef}";
 
 pub(crate) type Control = usize;
-
-/// What stands behind some words of a line.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Ground {
-    Code,
-    Roll,
-}
 
 /// The text of an entry is rules: its dice roll. A campaign note keeps its words as they are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,9 +46,11 @@ pub(crate) struct Look {
     pub color: Hsla,
     pub underline: Option<Hsla>,
     pub struck: bool,
-    pub ground: Option<Ground>,
+    pub fill: Option<Hsla>,
     pub slant: bool,
     pub icon: bool,
+    /// A link to a note that is not there.
+    pub missing: bool,
 }
 
 impl Look {
@@ -64,9 +60,10 @@ impl Look {
             color,
             underline: None,
             struck: false,
-            ground: None,
+            fill: None,
             slant: false,
             icon: false,
+            missing: false,
         }
     }
 }
@@ -80,6 +77,12 @@ pub(crate) struct Words {
 }
 
 impl Words {
+    /// The words of links to notes that are not there.
+    pub(super) fn missing(&self) -> Vec<Range<usize>> {
+        let missing = self.looks.iter().filter(|(_, look)| look.missing);
+        missing.map(|(range, _)| range.clone()).collect()
+    }
+
     /// Everything that can change their height.
     pub fn hash_height(&self, key: &mut impl Hasher) {
         (&self.text, self.line).hash(key);
@@ -112,6 +115,34 @@ impl Words {
     fn push(&mut self, text: &str, look: Look, line: Pixels, source: Range<usize>, exact: bool) {
         self.style(text, look, line);
         Rc::make_mut(&mut self.source).push(text.len(), source, exact);
+    }
+
+    /// Puts the mark colour behind the words between two `==`. The signs stay, and are faint.
+    fn highlight(&mut self) {
+        let c = colors();
+        let code = |at| {
+            let mut looks = self.looks.iter();
+            looks.any(|(range, look)| range.contains(&at) && look.role == Type::Mono)
+        };
+        for part in highlights(&self.text, |at| !code(at)) {
+            let (first, last) = (part.start + 2, part.end - 2);
+            for (range, look) in std::mem::take(&mut self.looks) {
+                let ends = [range.start, part.start, first, last, part.end, range.end];
+                let ends = ends.map(|at| at.clamp(range.start, range.end));
+                for own in ends.windows(2).map(|ends| ends[0]..ends[1]) {
+                    let mut look = look;
+                    if part.contains(&own.start) {
+                        look.fill = look.fill.or(Some(c.highlight));
+                        if own.start < first || own.start >= last {
+                            look.color = c.faint;
+                        }
+                    }
+                    if !own.is_empty() {
+                        self.looks.push((own, look));
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -193,6 +224,16 @@ pub(crate) struct FoldMark {
     pub key: FoldOf,
     pub open: bool,
     end: usize,
+}
+
+impl FoldMark {
+    /// A callout that hides its words, and where they end.
+    pub fn closed_callout(&self) -> Option<(FoldKey, usize)> {
+        match self.key {
+            FoldOf::Callout(key) if !self.open => Some((key, self.end)),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -584,17 +625,20 @@ impl Reader<'_> {
         let missing = matches!(self.link, Some((_, LinkTarget::Missing(_), _)));
         let roll = matches!(self.link, Some((_, LinkTarget::Roll(_), _)));
         let linked = self.link.is_some() && !missing && !roll;
-        let color = match linked {
+        // A name in a table is plain. Its line shows on hover and focus (`Draw::linked_words`).
+        let lined = linked && self.table.is_none();
+        let color = match lined && !self.quiet {
             _ if missing => colors().muted,
-            true if !self.quiet => colors().accent,
-            _ => self.plain(Type::Stat).color,
+            true => colors().accent,
+            false => self.plain(Type::Stat).color,
         };
         let line = if self.quiet { colors().faint } else { color };
         let marked = Look {
-            underline: linked.then_some(line),
-            ground: roll.then_some(Ground::Roll),
+            underline: lined.then_some(line),
+            fill: roll.then_some(colors().raised_hover),
             struck: self.strike > 0,
             slant: emphasis,
+            missing,
             ..Look::plain(Type::Stat, color)
         };
         if let Some(table) = &self.table {
@@ -605,7 +649,7 @@ impl Reader<'_> {
         let heading = self.next.heading;
         if code && !dense && heading.is_none() {
             let mut look = self.plain(Type::Mono);
-            look.ground = Some(Ground::Code);
+            look.fill = Some(colors().hover);
             return (look, Type::Mono.line_px());
         }
         let prose = !dense;
@@ -679,6 +723,9 @@ impl Reader<'_> {
             Some(_) if self.page() => page::BELOW - self.line_gap(),
             _ => S,
         };
+        if !to.code_block {
+            to.words.highlight();
+        }
         to.code_block &= !dense;
         self.push(Block::Paragraph(Box::new(to)), span);
         true
@@ -1146,16 +1193,9 @@ impl Reader<'_> {
                 self.in_figure = true;
                 return;
             }
-            if let Some(name) = url.strip_prefix(crate::lookup::MISSING_LINK) {
-                target = Some(LinkTarget::Missing(name.to_owned()));
-                let look = Look::plain(self.inputs.prose(), colors().result.warning);
-                let line = self.line();
-                let words = &mut self.next.to.words;
-                let at = range.start..range.start;
-                let icon = Look { icon: true, ..look };
-                words.push(icons::WARN, icon, line, at.clone(), false);
-                words.push(" ", look, line, at, false);
-            }
+        }
+        if let Some(name) = url.strip_prefix(crate::lookup::MISSING_LINK) {
+            target = Some(LinkTarget::Missing(name.to_owned()));
         }
         let start = self.sink().0.text.len();
         self.link = target.map(|target| (start, target, range.start));
@@ -1472,13 +1512,8 @@ fn fill_source_lines(prepared: Blocks, note: &str, lines: &Lines, inputs: &Input
                 if paragraph.lead.is_some() && segment.text.start == source.range.start {
                     paragraph.words_at = segment.mark.as_ref().map(|mark| mark.end);
                 }
-                if let Some(FoldMark {
-                    key: FoldOf::Callout(_),
-                    open: false,
-                    end,
-                    ..
-                }) = paragraph.fold
-                {
+                let closed = paragraph.fold.as_ref().and_then(FoldMark::closed_callout);
+                if let Some((_, end)) = closed {
                     covered = covered.max(lines.line(end.saturating_sub(1)) + 1);
                 }
             }

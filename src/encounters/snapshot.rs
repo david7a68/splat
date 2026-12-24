@@ -34,6 +34,22 @@ pub struct Creature {
 }
 
 impl Creature {
+    pub fn stat_id(&self) -> Uuid {
+        self.stat.unwrap_or(self.id)
+    }
+
+    pub fn kind(&self) -> String {
+        use splat_content::content::creature_filter::Facet;
+        let Some(facts) = &self.facets else {
+            return String::new();
+        };
+        let sizes = facts.values(Facet::Size).collect::<Vec<_>>().join(" or ");
+        let types = facts.values(Facet::Type).collect::<Vec<_>>().join(" or ");
+        format!("{sizes} {}", types.to_lowercase())
+            .trim()
+            .to_owned()
+    }
+
     pub fn can_repeat(&self) -> bool {
         !self.linked && self.stat.is_none() && self.unavailable.is_none()
     }
@@ -173,6 +189,8 @@ pub struct Preview {
     pub roster: Vec<(u64, Participant)>,
     pub notes: Arc<str>,
     pub loot: Vec<String>,
+    /// The sides of the encounter, as its file has them.
+    pub(super) sides: Mapping,
 }
 
 #[derive(Clone, Default, Hash, PartialEq, Eq, PartialOrd, Ord)]
@@ -232,6 +250,8 @@ pub(super) struct Snapshot {
     pub templates: Templates,
     pub encounter_names: NameIndex,
     pub previews: HashMap<String, Preview>,
+    /// The first read makes them beside the page. A later one follows those of the page.
+    pub note_words: Option<super::list::NoteWords>,
     pub issues: Vec<String>,
     pub options: crate::encounter_settings::Options,
     pub campaign_text: String,
@@ -262,10 +282,11 @@ fn creature_detail(entry: &Entry, member: Option<&Source>) -> String {
 }
 
 impl Snapshot {
-    pub fn load(campaign: &Campaign, modules: &[Module], runs: bool) -> Result<Self, String> {
+    pub fn load(campaign: &Campaign, modules: &[Module], first: bool) -> Result<Self, String> {
         let (document, catalogue) = Catalogue::load_with_document(modules, campaign)?;
         let mut snapshot = Self::of(campaign, document, catalogue)?;
-        if runs {
+        if first {
+            snapshot.note_words = Some(super::list::NoteWords::new(&snapshot));
             snapshot.read_runs(campaign, Again::First);
         }
         Ok(snapshot)
@@ -334,6 +355,7 @@ impl Snapshot {
             templates: Templates::default(),
             encounter_names: NameIndex::default(),
             previews: HashMap::new(),
+            note_words: None,
             issues: catalogue
                 .errors
                 .iter()
@@ -405,6 +427,7 @@ impl Snapshot {
             roster,
             notes: notes.trim_end().into(),
             loot,
+            sides: plan.sides.clone(),
         };
         (preview, summary)
     }
@@ -481,6 +504,7 @@ impl Snapshot {
                 roster: members.collect(),
                 notes: group.notes.trim_end().into(),
                 loot: Vec::new(),
+                sides: Mapping::new(),
             };
             (group.path.clone(), preview)
         });
@@ -518,7 +542,7 @@ impl Snapshot {
 
     /// The creature that a row holds for `id`: an NPC joins as its stat block.
     pub fn stat_id(&self, id: Uuid) -> Uuid {
-        self.creature(id).and_then(|row| row.stat).unwrap_or(id)
+        self.creature(id).map_or(id, |row| row.stat_id())
     }
 
     pub fn npc_name_for(&self, entry: &Entry, overrides: &Mapping) -> Option<&str> {

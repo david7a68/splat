@@ -200,7 +200,7 @@ fn action(out: &mut Out<'_>, paragraph: &str, action: &Action) {
         .min_h(Density::Read.control())
         .flex_wrap()
         .gap_x(S)
-        .child(kit::icon(view.icon, Type::Body, c.accent))
+        .child(kit::icon(view.icon, Type::Body, c.muted))
         .child(kit::text::one_line(
             Type::Strong,
             c.text,
@@ -562,10 +562,17 @@ fn vitals(out: &mut Out<'_>, entry: &Entry) {
     });
     let shown = match live {
         Some(live) => live.map(|(label, words, n)| (label, words, Some(n))).into(),
-        None => rows
-            .iter()
-            .map(|(l, words)| (*l, words.clone(), None))
-            .collect::<Vec<_>>(),
+        None => {
+            let empty: Vec<_> = creature::empty_vitals(entry).collect();
+            let row = |label| {
+                let row = rows.iter().find(|(key, _)| *key == label);
+                let words = row.map(|(_, words)| words.clone());
+                let words = words.or_else(|| empty.contains(&label).then(|| "—".to_owned()))?;
+                Some((label, words, None))
+            };
+            let labels = ["ARMOR CLASS", "HIT POINTS", "INITIATIVE"];
+            labels.into_iter().filter_map(row).collect::<Vec<_>>()
+        }
     };
     let mut line = kit::flex_row().flex_wrap().gap_x(L).gap_y(px(2.0));
     for (label, shown, live) in shown {
@@ -586,6 +593,9 @@ fn vitals(out: &mut Out<'_>, entry: &Entry) {
             ),
             None => match roll_of(label, entry, &shown).filter(|_| live.is_none()) {
                 Some(link) => vital_roll(out, &shown, link),
+                None if live.is_none() && printed.is_none() => {
+                    kit::text(Type::Prose, c.muted, shown)
+                }
                 None => kit::text(Type::Prose, c.text, shown),
             },
         };

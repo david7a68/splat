@@ -172,7 +172,7 @@ pub fn tile(id: ElementId, roll: Roll<'_>) -> Tile {
     let heading = kit::h_flex()
         .gap(XS)
         .h(Type::Body.line_px())
-        .child(kit::icon(view.icon, Type::Body, c.accent))
+        .child(kit::icon(view.icon, Type::Body, c.muted))
         .child(title(armed, view.name.clone()).flex_1().min_w_0())
         .children(keys.map(|keys| kit::text(Type::Small, c.faint, keys)));
     let element = kit::v_flex()

@@ -1,8 +1,8 @@
 //! The entry Lookup shows: Lookup's own `world::Reader`,
 //! compact, drawn by the same view as World's reader (`world::reader::render_reader` with
 use crate::gui::pages::reader::entry;
-use crate::gui::pages::world::reader::{Host, render_reader, session_header};
-use crate::gui::theme::S;
+use crate::gui::pages::world::reader::{Host, lookup_header, render_reader};
+use crate::gui::theme::{READER_MEASURE, S};
 use crate::gui::{SplatRoot, kit};
 use crate::lookup::{ContentIndex, NoteFile};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
@@ -31,8 +31,9 @@ pub(super) fn render(
     let lock = super::panel::opens(&root.app).and_then(|(_, blocked)| blocked);
     let lock = lock.map(|reason| kit::secondary_text(reason).pb(S));
     let body = render_reader(root, Host::Lookup, position, &index, &campaign, window, cx);
-    let pane = pane(root, id).children(lock).child(body).messages(footer);
-    session_header(pane, root, Host::Lookup, item, cx).into_any_element()
+    let header = lookup_header(root, position, &index, &campaign, window, cx);
+    let pane = pane(root, id).header(header).children(lock).child(body);
+    pane.messages(footer).into_any_element()
 }
 
 fn pane(root: &mut SplatRoot, id: uuid::Uuid) -> kit::Pane {
@@ -65,16 +66,22 @@ fn without_campaign(
         .lands(jump.asked.landing())
         .find(&jump.find);
     let file = NoteFile::of(&item.entry);
+    let top = kit::flex_row()
+        .items_start()
+        .max_w(READER_MEASURE)
+        .child(div().flex_1().child(entry::lookup_subtitle(&item, None)))
+        .children(entry::art_beside(&item.entry, cx));
     let body = kit::v_flex()
         .relative()
         .child(kit::markdown::select::entry(
             id_of("lookup-body"),
             Some(file),
         ))
-        .child(entry::lookup_head(&item, &item.entry.name, None, cx))
+        .child(top)
         .child(reader)
         .child(kit::markdown::select::end());
-    pane(root, id).child(body).into_any_element()
+    let name = entry::name_line(&item.entry.name, None);
+    pane(root, id).header(name).child(body).into_any_element()
 }
 
 /// The results of Lookup's reader, then `others`. With no entry on show, the unsaved words of

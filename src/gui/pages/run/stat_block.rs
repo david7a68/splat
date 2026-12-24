@@ -2,6 +2,7 @@
 use crate::encounter_run::{Participant, Run, view};
 use crate::gui::pages::reader::entry::{self, EntryView, Source};
 use crate::gui::{SplatRoot, icons, kit, theme};
+use crate::library::creature;
 use crate::library::view::{NoLinks, RunValues};
 use crate::rolls;
 use crate::state_context::StateContext;
@@ -11,7 +12,7 @@ use gpui::{
 };
 use splat::content::overrides::Row;
 use std::sync::Arc;
-use theme::{Type, colors};
+use theme::{Type, TypeFace, colors};
 
 const OWNER: &str = "Starting snapshot, saved with this fight";
 
@@ -35,20 +36,12 @@ pub(super) fn render(
         || Arc::new(NoLinks) as Arc<dyn crate::library::view::Links>,
         |index| index as _,
     );
-    let speed = p.changes.as_ref().and_then(|changes| {
-        changes
-            .overrides
-            .rows(&changes.base)
-            .into_iter()
-            .find(|row| row.label == "Speed")
-            .map(|row| row.changed)
-    });
     let values = RunValues {
         armor_class: p.armor_class,
         hp: p.max_hp,
         current_hp: p.hp(),
         initiative: p.initiative_bonus,
-        speed,
+        speed: changed_speed(p),
     };
     // Its book, when the campaign still has the file. The names of rules in printed words are links.
     let folder = run.content.as_ref().and_then(|index| {
@@ -97,11 +90,11 @@ pub(super) fn render(
         column = column.pr(theme::XS);
         let key = p.key.clone();
         let change = super::on_value(cx, move |run, press: &entry::combat::Change| {
-            use crate::encounter_run::{Command, effect::Move};
-            let step = if press.restore {
-                Move::Refill
-            } else {
-                Move::Spend
+            use crate::encounter_run::{Command, effect::Move, effect::Time};
+            let step = match press.condition.time() {
+                _ if press.restore => Move::Refill,
+                Some(Time::Recharge { .. }) => Move::Recharge,
+                _ => Move::Spend,
             };
             if let Some(row) = run.row_of(&key) {
                 run.on_condition(row, &press.condition, |row, at| {
@@ -124,6 +117,49 @@ pub(super) fn render(
             },
         })
         .into_any_element()
+}
+
+fn change_rows(p: &Participant) -> Vec<Row> {
+    let changes = p.changes.as_ref();
+    changes.map_or_else(Vec::new, |changes| changes.overrides.rows(&changes.base))
+}
+
+fn changed_speed(p: &Participant) -> Option<String> {
+    let mut rows = change_rows(p).into_iter();
+    rows.find(|row| row.label == "Speed").map(|row| row.changed)
+}
+
+/// The DM adds a change of this creature to its rolls or its words.
+pub(super) fn adds_by_hand(p: &Participant) -> bool {
+    change_rows(p).iter().any(|row| row.by_hand)
+}
+
+/// Whose card and actions stand below, when the panel's title does not name it, and the numbers
+/// that the DM needs while the card is at its actions.
+pub(super) fn facts(run: &Run, index: usize) -> impl IntoElement {
+    let c = colors();
+    let p = &run.rows()[index];
+    let name = run.card_apart().map(|_| p.shown_name());
+    let saves = creature::saves(&p.definition).join(", ");
+    let speed = changed_speed(p).or_else(|| creature::detail(&p.definition, "movement_text"));
+    let facts = [
+        p.armor_class.map(|armor| format!("AC {armor}")),
+        (!saves.is_empty()).then(|| format!("Saves {saves}")),
+        speed.map(|speed| format!("Speed {speed}")),
+    ];
+    let facts = facts.into_iter().flatten().collect::<Vec<_>>().join(" · ");
+    let whole = name.iter().chain([&facts]).cloned().collect::<Vec<_>>();
+    let name = name.map(|name| {
+        let name = kit::text::one_line(Type::Strong, c.accent, name);
+        name.flex_none().max_w(gpui::relative(0.6))
+    });
+    let line = kit::h_flex()
+        .gap(theme::S)
+        .min_h(Type::Strong.line_px())
+        .children(name)
+        .child(kit::text::one_line(Type::Small, c.text, facts));
+    let whole = whole.join(" · ");
+    kit::target(super::cut("run-card-facts", line, whole.clone()), whole)
 }
 
 pub(super) fn changes(p: &Participant, above_stat_block: bool) -> Option<AnyElement> {

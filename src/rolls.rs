@@ -379,13 +379,36 @@ impl Rolled {
         Some(format!("{} (changed from {printed})", signed(self.flat)))
     }
 
-    pub fn line(&self) -> String {
+    fn dice_words(&self) -> String {
         let faces = self.pieces.iter().flat_map(|piece| &piece.faces);
         let faces: Vec<i64> = faces.map(|(face, _)| *face).collect();
-        let (who, total) = (&self.who, self.total);
+        let mode = match self.mode {
+            Mode::Normal => "",
+            Mode::Advantage => " with advantage",
+            Mode::Disadvantage => " with disadvantage",
+            Mode::Critical => " as a critical hit",
+        };
+        format!("{}{mode}: {faces:?}", self.expression)
+    }
+
+    /// An attack on a creature, with its armor class if Splat knows it.
+    pub fn line_on(&self, target: &str, armor: Option<i64>) -> String {
+        let (who, total, dice) = (&self.who, self.total, self.dice_words());
+        let what = match armor {
+            Some(armor) => format!("{total} vs AC {armor}"),
+            None => format!("{total} to hit"),
+        };
+        let natural = self.natural_words().map(|words| format!("{words}, "));
+        let (action, natural) = (link_label(&self.link), natural.unwrap_or_default());
+        format!("{who}, {action} \u{2192} {target}: {natural}{what} ({dice}).")
+    }
+
+    pub fn line(&self) -> String {
+        let (who, total, rolled) = (&self.who, self.total, self.dice_words());
         let (feature, what) = match &self.link {
             RollLink::Dice { label, dice } if label.is_empty() && who == "DM" => {
-                return format!("DM roll {dice}: {faces:?} = {total}.");
+                let faces = rolled.split_once(": ").map_or("", |(_, faces)| faces);
+                return format!("DM roll {dice}: {faces} = {total}.");
             }
             RollLink::Dice { label, .. } => (label.as_str(), String::new()),
             RollLink::Damage { label, .. }
@@ -397,15 +420,9 @@ impl Rolled {
             _ => ("", format!("{} ", self.what())),
         };
         let comma = if feature.is_empty() { "" } else { ", " };
-        let mode = match self.mode {
-            Mode::Normal => "",
-            Mode::Advantage => " with advantage",
-            Mode::Disadvantage => " with disadvantage",
-            Mode::Critical => " as a critical hit",
-        };
         let natural = self.natural_words().map(|words| format!(" {words}."));
-        let (expression, natural) = (&self.expression, natural.unwrap_or_default());
-        format!("{who}{comma}{feature}: {what}{expression}{mode}: {faces:?} = {total}.{natural}")
+        let natural = natural.unwrap_or_default();
+        format!("{who}{comma}{feature}: {what}{rolled} = {total}.{natural}")
     }
 
     fn add(
@@ -661,8 +678,13 @@ impl Outcome {
         self.first.iter().chain(&self.damage)
     }
 
-    pub fn lines(&self) -> Vec<String> {
-        self.rolls().map(Rolled::line).collect()
+    /// Its Log lines. An attack names the creature that it is on, and its armor class.
+    pub fn lines(&self, on: Option<&(String, Option<i64>)>) -> Vec<String> {
+        let line = |rolled: &Rolled| match (&rolled.link, on) {
+            (RollLink::D20 { .. }, Some((target, armor))) => rolled.line_on(target, *armor),
+            _ => rolled.line(),
+        };
+        self.rolls().map(line).collect()
     }
 
     /// Equal faces of one piece are one choice, lowest first.
@@ -869,7 +891,7 @@ pub fn preview(ctx: &StateContext, ask: &Ask) -> Option<NumberPreview> {
         entry: entry.name.to_string(),
         name: answer_name(ask),
         totals,
-        detail: outcome.lines().join("\n"),
+        detail: outcome.lines(None).join("\n"),
     })
 }
 
