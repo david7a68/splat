@@ -1724,7 +1724,7 @@ count of the scope, the files to fix, `New entry…` as the main act, and `Manag
 cannot read its entries, the message has `Try again`. With no campaign open, a package is the next step, so
 `Manage packages…` stands beside `New entry…` as a quiet act. Only the campaign decides its place, never an
 edit. The page then says what it is for and which actions need a campaign, and gives one quiet action:
-`Add campaign`, or `Open a campaign`, which opens the rail's switcher.
+`Create campaign…`, which opens the start page, or `Open a campaign`, which opens the rail's switcher.
 
 **Scope and sections.** Library opens on `This campaign can use`. `Made for this campaign`, `Everything on
 this computer` or one package changes the list, never the active campaign. The menu gives each choice its
@@ -4110,8 +4110,8 @@ blocks the acts that would write it.
 ### Notes panel
 
 With no campaign open, Ctrl+J opens the panel on the same page. It says `Notes belong to a campaign.` and
-offers the list of campaigns, or the setup of the first one. On the Session page, which says so itself, the
-key opens the list.
+offers the list of campaigns, or `Create campaign…`, which opens the start page. On the Session page, which says
+so itself, the key opens the list.
 
 Ctrl+J opens the notes of the session in play beside any page, at **What happened**, and puts the caret there.
 On the DM screen it writes in the [What happened tile](#section-tile) when the grid has one.

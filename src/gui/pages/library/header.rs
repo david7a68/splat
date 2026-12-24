@@ -141,27 +141,16 @@ pub(super) fn campaign_first(root: &SplatRoot, cx: &Context<SplatRoot>) -> Optio
     if campaigns.active_id().is_some() {
         return None;
     }
-    let first = campaigns.all().is_empty();
-    let help = match campaigns.modules().is_empty() {
-        true => {
-            "Open a campaign or add a package to create and copy entries. NPC notes need a campaign."
-        }
-        false => "Open a campaign to make NPC notes or use entries in a fight.",
+    let get = match campaigns.all().is_empty() {
+        true => "Create",
+        false => "Open",
     };
-    let id = "library-no-campaign";
-    let button = match first {
-        true => kit::Button::secondary(id, "Create campaign").opens_form(),
-        false => kit::Button::secondary(id, "Open a campaign"),
+    let then = match campaigns.modules().is_empty() {
+        true => "or add a package to create and copy entries. NPC notes need a campaign.",
+        false => "to make NPC notes or use entries in a fight.",
     };
-    let button = button.on_click(cx.listener(move |root, _, window, cx| {
-        if first {
-            // The start page has the form.
-            root.app.campaigns.focus_add();
-            root.show_page(crate::Page::Encounters, cx);
-        } else {
-            kit::menu::open_popup("active-campaign", window, cx);
-        }
-    }));
+    let help = format!("{get} a campaign {then}");
+    let button = root.campaign_first("library-no-campaign", cx);
     let column = kit::v_flex().items_start().gap(L);
     Some(column.child(kit::body_text(help)).child(button))
 }

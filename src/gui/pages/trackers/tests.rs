@@ -249,8 +249,9 @@ fn the_first_house_rule() {
     empty.press("ctrl-t");
     empty.expect_focus("id:trackers-campaign");
     empty.click("Library");
+    empty.expect_words("Create a campaign to use its trackers.");
     empty.click("id:trackers-campaign");
-    assert_eq!(empty.page(), crate::Page::Settings);
+    assert_eq!(empty.page(), crate::Page::Encounters);
     empty.expect_bounds("Campaign name", "Trackers reaches the add form");
 
     let mut shell = Shell::new("trackers-empty", Seed::Campaign);

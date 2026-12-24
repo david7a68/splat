@@ -594,7 +594,8 @@ fn the_text_size_changes_the_whole_window() {
 fn the_global_keys_open_and_close_panels() {
     let mut setup = Shell::small("setup-notes", Seed::Empty);
     setup.click("Library");
-    // The empty page of the Library leads to the start page, which has the form.
+    // Each `Create campaign…` leads to the start page, which has the form.
+    setup.expect_contains("Create a campaign or add a package to create and copy entries.");
     setup.click("id:library-no-campaign");
     setup.expect_unclipped("Campaign name");
     assert!(setup.has_text(|text| text == "Welcome to Splat"));
@@ -607,7 +608,8 @@ fn the_global_keys_open_and_close_panels() {
     assert!(setup.page() == Page::Library && !setup.notes_open());
     setup.press("ctrl-j");
     setup.click("id:notes-panel-campaign");
-    assert!(setup.page() == Page::Settings && !setup.notes_open());
+    assert!(setup.page() == Page::Encounters && !setup.notes_open());
+    setup.expect_unclipped("Campaign name");
     setup.show_page(Page::Sessions);
     setup.press("ctrl-j");
     setup.type_text("East Hill");

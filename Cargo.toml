@@ -143,6 +143,7 @@ splat-combat = { path = "crates/combat", features = ["test-support"] }
 splat-content = { path = "crates/content", features = ["test-support"] }
 splat-design = { path = "src/design", features = ["test-support"] }
 splat-trackers = { path = "src/trackers", features = ["test-support"] }
+splat-world-page = { path = "src/world_page", features = ["test-support"] }
 # Model tests of a page against a shared part's state machine model (ruling M29; see
 # `src/design/Cargo.toml`).
 proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }

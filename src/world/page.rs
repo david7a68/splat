@@ -331,6 +331,17 @@ pub struct ListRow {
     pub status: String,
 }
 
+/// Whether Splat still has to look which groups suit the notes of a campaign.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum FirstVisit {
+    /// Splat or the DM chose the groups.
+    #[default]
+    Over,
+    Look,
+    /// The index of this generation had no World note. The next one can have some.
+    NoNote(u64),
+}
+
 #[derive(Default)]
 pub struct WorldPage {
     pub reader: Reader,
@@ -361,8 +372,9 @@ pub struct WorldPage {
     broken: Vec<(String, String, String)>,
     groups: Option<GroupsKept>,
     lists: HashMap<Uuid, ListView>,
-    /// Splat still has to look which groups suit the notes.
-    first_visit: bool,
+    first_visit: FirstVisit,
+    #[cfg(any(test, feature = "test-support"))]
+    pub first_looks: usize,
     reveal: Option<Uuid>,
     /// The place in the open note that the next start opens.
     scroll: Option<(Uuid, f32)>,
@@ -448,7 +460,10 @@ impl WorldPage {
             view.filter = std::mem::take(&mut self.at.filter);
         }
         let view = self.lists.entry(id).or_default();
-        self.first_visit = !view.left.grouped;
+        self.first_visit = match view.left.grouped {
+            true => FirstVisit::Over,
+            false => FirstVisit::Look,
+        };
         self.at = Place {
             note: view.left.note,
             view: view.left.view,
@@ -1520,14 +1535,20 @@ impl WorldPage {
     /// A campaign with no place and no type, such as a vault from before Splat, starts with the
     /// folders that the DM made. Later the DM chooses the groups.
     fn choose_first_layout(&mut self, index: &ContentIndex) {
-        if !self.first_visit {
+        let looked = FirstVisit::NoNote(index.generation());
+        if self.first_visit == FirstVisit::Over || self.first_visit == looked {
             return;
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            self.first_looks += 1;
         }
         let notes = || (0..index.items.len()).filter(|&at| index.world_facets_of(at).is_some());
         if notes().next().is_none() {
+            self.first_visit = looked;
             return;
         }
-        self.first_visit = false;
+        self.first_visit = FirstVisit::Over;
         let sorted = |at| index.items[at].entry.kind == "world" || on_tree(index, at);
         if self.at.layout == Layout::Places
             && !notes().any(sorted)
@@ -1573,7 +1594,7 @@ impl WorldPage {
 
     /// Groups the list in another way. The search, the filter and the open note stay.
     pub fn show_list(&mut self, layout: Layout) {
-        self.first_visit = false;
+        self.first_visit = FirstVisit::Over;
         self.list_view().left.grouped = true;
         self.at.layout = layout;
         self.show_notes();

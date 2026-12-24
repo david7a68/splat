@@ -901,8 +901,8 @@ impl SplatRoot {
         cx.notify();
     }
 
-    /// The way on from a panel that needs a campaign: the menu of campaigns, or the form for the
-    /// first one.
+    /// The way on from a place that needs a campaign: the menu of campaigns, or the start page,
+    /// which has the form for the first one.
     fn campaign_first(&self, id: &'static str, cx: &Context<Self>) -> kit::Button {
         let add = self.app.campaigns.all().is_empty();
         let label = match add {
@@ -915,12 +915,11 @@ impl SplatRoot {
             }
             root.app.lookup.close();
             root.app.sessions.notes_open = false;
-            if root.app.content_page().is_none() {
-                root.app.campaigns.focus_add();
-                cx.notify();
-            } else {
-                root.add_campaign_in_settings(cx);
+            root.app.campaigns.focus_add();
+            if root.app.content_page().is_some() {
+                root.show_page(Page::Encounters, cx);
             }
+            cx.notify();
         });
         let button = kit::Button::secondary(id, label.to_owned()).on_click(go);
         if add { button.opens_form() } else { button }

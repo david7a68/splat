@@ -362,10 +362,7 @@ fn a_journey_can_start_the_clock_before_existing_events() {
     let mut shell = Shell::new("timeline-start-clock", Seed::Campaign);
     shell.click("Timeline");
     shell.expect_unclipped("Start Day 1");
-    assert!(
-        !shell.has_text(|text| text == "Record fight"),
-        "Day 1 comes first"
-    );
+    shell.expect_no_target("Record fight", "Day 1 comes first");
     shell.choose_menu("Add another event", "Travel");
     shell.type_in("How long", "3 miles");
     shell.expect_contains("Try 3h or 2 days.");
