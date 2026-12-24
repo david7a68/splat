@@ -1150,6 +1150,7 @@ impl Render for SplatRoot {
                 .child(div().flex_1().min_h_0().child(side));
             column.render(room, side, window, cx)
         });
+        pages::run::end_draw(self);
         let results = kit::results::Overlay {
             width: self.page_width(window, cx),
             screen: self.app.page == crate::Page::Screen,

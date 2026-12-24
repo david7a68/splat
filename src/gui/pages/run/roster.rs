@@ -403,17 +403,28 @@ impl Part {
 
     /// With the dot after it.
     fn width(&self, scale: RunScale, window: &Window) -> Pixels {
-        let words = measure::width_at(window, Type::Body, px(scale.condition), &self.shown());
+        self.width_as(&self.shown(), scale, window)
+    }
+
+    /// The least room: its icon alone.
+    fn icon_width(&self, scale: RunScale, window: &Window) -> Pixels {
+        self.width_as(&self.icon, scale, window)
+    }
+
+    fn width_as(&self, words: &str, scale: RunScale, window: &Window) -> Pixels {
+        let words = measure::width_at(window, Type::Body, px(scale.condition), words);
         let least = self.press.as_ref().map_or(px(0.0), |_| theme::MIN_TARGET);
         // Each text on screen starts at a full pixel.
         words.max(least).ceil() + dot(scale, window)
     }
 }
 
-/// The states that always show, the conditions, and the facts that show when there is room.
+/// The states that always show, the conditions, the DM's note, whose icon always shows, and the facts
+/// that show when there is room.
 pub(super) struct States {
     first: Vec<Part>,
     conditions: Vec<Vec<Part>>,
+    note: Option<Part>,
     last: Vec<Part>,
 }
 
@@ -551,8 +562,8 @@ impl States {
             )
         });
         let conditions = shown.into_iter().map(|shown| condition_parts(p, shown));
-        let mut conditions = Vec::from_iter(conditions);
-        if let Some(note) = p.note_line() {
+        let conditions = Vec::from_iter(conditions);
+        let note = p.note_line().map(|note| {
             let words = match note.char_indices().nth(NOTE_LETTERS) {
                 Some((end, _)) => format!("{}…", note[..end].trim_end()),
                 None => note,
@@ -562,16 +573,14 @@ impl States {
                 short: Some(String::new()),
                 ..part(words, c.text).icon(icons::NOTE)
             };
-            conditions.push(vec![part.act(
-                format!("Read the note on {who}"),
-                |run, index| {
-                    run.inspect_record(index, RowFocus::Note);
-                },
-            )]);
-        }
+            part.act(format!("Read the note on {who}"), |run, index| {
+                run.inspect_record(index, RowFocus::Note);
+            })
+        });
         Self {
             first,
             conditions,
+            note,
             last,
         }
     }
@@ -585,11 +594,12 @@ impl States {
         let one = |part: Part| (part.words, part.color);
         let words = self.first.into_iter().map(one);
         let words = words.chain(self.conditions.into_iter().filter_map(whole));
+        let words = words.chain(self.note.into_iter().map(one));
         words.chain(self.last.into_iter().map(one))
     }
 
     /// The room of the short words in a narrow row, without the HP word. What waits for the DM has
-    /// its room and the room of a count. The rest has 92 px at most.
+    /// its room and the room of a count. The rest has 92 px at most, and the note its icon.
     fn width(mut self, scale: RunScale, window: &Window) -> Pixels {
         self.first.retain(|part| !part.said);
         self.first.iter_mut().for_each(Part::shorten);
@@ -600,7 +610,8 @@ impl States {
         let waits = waits.fold(theme::MIN_TARGET, sum);
         let parts = self.first.iter().chain(self.conditions.iter().flatten());
         let all = parts.fold(-dot(scale, window), sum);
-        all.min(waits.max(px(92.0)))
+        let note = self.note.iter().map(|note| note.icon_width(scale, window));
+        note.fold(all.min(waits.max(px(92.0))), |all, note| all + note)
     }
 
     /// The parts that fit, whether they are all of the words, and whether something that waits for
@@ -632,8 +643,11 @@ impl States {
                 ),
             }
         };
+        // The icon of the note keeps its room, after the count of what has none.
+        let icon = self.note.as_ref();
+        let icon = icon.map_or(px(0.0), |note| note.icon_width(scale, window));
         // Each part pays for a dot, and the last one has none.
-        let end = room + dot(scale, window);
+        let end = room - icon + dot(scale, window);
         let mut tight = room < NARROW;
         let all = self.conditions.iter().map(|group| sum(group));
         if tight && all.fold(sum(&self.first), |all, group| all + group) > end {
@@ -716,6 +730,16 @@ impl States {
             parts.push(more);
         } else {
             waiting |= hidden > 0;
+        }
+        if let Some(mut note) = self.note {
+            let need = note.width(scale, window) - icon;
+            if need <= free {
+                free -= need;
+            } else {
+                note.shorten();
+                whole = false;
+            }
+            parts.push(note);
         }
         for fact in self.last {
             let need = fact.width(scale, window);
