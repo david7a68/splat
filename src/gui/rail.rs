@@ -300,11 +300,20 @@ fn details_on(id: &'static str, link: kit::status::StatusLink, details: Div) -> 
 }
 
 /// The account and its state, which lead to the account's settings. A DM who plays without
-/// D&D Beyond has no line.
+/// D&D Beyond has no line, but a fight that syncs its sheets says that the account is missing.
 fn account(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<impl IntoElement> {
     let app = &root.app;
     let (account, state) = (app.settings.account(), app.settings.status());
+    let fight = app
+        .encounters
+        .run()
+        .filter(|run| pages::run::is_running(run));
     let hint = match account {
+        Account::NotConnected
+            if fight.is_some_and(crate::encounter_run::Run::sync_waits_for_account) =>
+        {
+            "Connect it to sync the sheets of this fight."
+        }
         Account::NotConnected => return None,
         Account::RemovalFailed | Account::Failed => {
             "Open Campaigns and account to see what failed and try again."

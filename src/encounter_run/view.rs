@@ -618,6 +618,11 @@ impl Run {
         !self.connected && !self.simulate_connection && !self.linked_participants().is_empty()
     }
 
+    /// Its sheets sync, and only an account is missing.
+    pub fn sync_waits_for_account(&self) -> bool {
+        self.sync_needs_sign_in() && !self.party_sync_off()
+    }
+
     pub fn save_state(&self) -> design::Save<'static> {
         design::Save {
             changed: self.unsaved,

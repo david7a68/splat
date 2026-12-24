@@ -102,7 +102,7 @@ pub(super) fn sync_alert(
     let offline = run
         .account_status
         .map_or(c.connection.offline, |status| theme::color(status.color));
-    let signed_out = run.sync_needs_sign_in() && !run.party_sync_off();
+    let signed_out = run.sync_waits_for_account();
     // In the fight the rail says it, and the fight's menu connects.
     if signed_out && !stopped && super::is_running(run) {
         return None;
@@ -407,7 +407,7 @@ fn fight_menu(
         })));
     }
     let sync = super::footer::sync_party(run, cx);
-    let connect = (run.sync_needs_sign_in() && !run.party_sync_off()).then(|| connect(cx));
+    let connect = run.sync_waits_for_account().then(|| connect(cx));
     for act in [sync, connect].into_iter().flatten() {
         menu = menu.item(act.into());
     }

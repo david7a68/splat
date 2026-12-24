@@ -433,7 +433,7 @@ fn each_row_opens_its_own_work() {
     open_saved(shell, RUN);
     shell.click_through(&["Ember Cultist", "Edit"]);
     shell.type_in("DM note", "Watch the door");
-    shell.click("Pause fight");
+    shell.click_through(&["Fight menu", "Pause fight"]);
     shell.show_page(Page::Encounters);
     for (button, name) in [
         ("New encounter", "Ashfall Crossing"),

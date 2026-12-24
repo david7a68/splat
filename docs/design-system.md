@@ -193,6 +193,8 @@ Show its keys and reset action on hover and in its accessible description. Keep 
 
 Pin the live microphone status below the page links, above the notices that scroll.
 Keep Lookup, Trackers, Notes, Settings and the account line at the bottom of the rail.
+A DM with no D&D Beyond account has no account line. While a fight syncs its sheets, the line is there and says
+`Not connected`.
 Use the account’s second line for progress so that Connected stays on one line.
 Keep Ctrl+K, Ctrl+T and Ctrl+J visible in all states. Mark the open panel with the selected
 fill and an accent bar. A muted bar and pencil identify waiting Notes under Lookup or Trackers.

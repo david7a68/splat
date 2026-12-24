@@ -2089,12 +2089,17 @@ fn prep_to_table() {
     shell.click("Start round 1");
     let phase = shell.read_run(|run| run.state().phase.clone());
     assert_eq!(phase, crate::encounter_run::Phase::Running);
+    // The rail says that the sync waits for an account, and the menu of the fight connects one.
+    shell.expect_unclipped("id:rail-account");
+    shell.expect_contains("Not connected");
+    shell.click("Fight menu");
     shell.expect_unclipped("Connect D&D Beyond");
+    shell.press("escape");
     shell.capture("prep-to-table__09-first-turn__1200x800");
     shell.click("Session");
     shell.capture("prep-to-table__10-open-fight__1200x800");
     open_fight(shell, "Back to fight: Shrine of Cinders", "Fight · Round 1");
-    shell.click_through(&["End fight…", "id:run-end-confirm"]);
+    shell.click_through(&["Fight menu", "End fight…", "id:run-end-confirm"]);
     let back = "Back to results: Shrine of Cinders";
     open_fight(shell, back, "Fight · Round 1");
     assert_eq!(shell.page(), Page::Run);
