@@ -1089,8 +1089,15 @@ fn a_party_made_by_hand() {
     shell.press("enter");
     shell.expect_words("Enter armor class.");
     assert_eq!(focused(), shell.bounds("Name"));
-    shell.replace_in("Level", "21");
+    shell.press("tab");
+    assert_eq!(focused(), shell.bounds("Level"));
+    shell.type_text("21");
     shell.expect_words("Level must be a whole number from 1 to 20.");
+    assert_eq!(
+        shell.read_app(|app| app.party.by_hand.form.as_ref().unwrap().form.level.clone()),
+        "21",
+        "Tab selects the number, so the DM types the new one"
+    );
     shell.capture("party__13a-invalid-level__960x640");
     for (field, words) in [
         ("Level", "3"),
@@ -1935,7 +1942,13 @@ fn party_sync_editor_edits() {
     shell.press("enter");
     shell.click("Decrease Current HP");
     assert_eq!(values(&mut shell, "hp", "removedHitPoints"), 5);
-    shell.replace_in("Temporary HP", "10");
+    let temp = shell.bounds("Temporary HP");
+    let to_temp = (0..6).any(|_| {
+        shell.press("tab");
+        crate::gui::kit::probe::focused().map(|(at, _)| at) == temp
+    });
+    assert!(to_temp, "Tab reaches Temporary HP");
+    shell.type_text("10");
     shell.press("up up down");
     assert_eq!(values(&mut shell, "hp", "temporaryHitPoints"), 11);
     // Scrolling never edits, also with the well focused.

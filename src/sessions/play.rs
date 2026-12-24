@@ -245,12 +245,22 @@ impl Sessions {
         (at == 0 || self.past_date(at) == Some(false)).then_some(Stage::Planned)
     }
 
-    /// The DM still has to play it, so a rest in it waits. A note that Splat did not read yet is to
-    /// come too. An older session without a record of its play is not.
+    /// Splat has a record of its play, or the DM plays it now.
+    pub(super) fn has_play(&self, id: Uuid, book: &Book) -> bool {
+        matches!(self.stage(id, book), Some(Stage::InPlay | Stage::Played))
+    }
+
+    /// The DM still has to play it, so a rest in it waits. Without a record of its play it is to
+    /// come, also after its date, until a newer session has one. A note that Splat did not read yet
+    /// is to come too.
     pub fn is_to_come(&self, session: Option<Uuid>, book: &Book) -> bool {
         session.is_some_and(|id| match self.stage(id, book) {
             Some(stage) => stage == Stage::Planned,
-            None => self.place_of(id).is_none() || self.folder_read.was_played(id).is_none(),
+            None if self.folder_read.was_played(id).is_none() => true,
+            None => self.place_of(id).is_none_or(|at| {
+                let mut newer = self.notes[..at].iter();
+                !newer.any(|note| self.has_play(note.id, book))
+            }),
         })
     }
 

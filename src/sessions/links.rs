@@ -105,7 +105,6 @@ impl Sessions {
     /// The last session with a record of its play, while none is in play. A date that is past
     /// is no record: the DM can skip a session.
     pub fn last_link(&mut self, book: &Book) -> Option<(Uuid, String)> {
-        use super::play::Stage;
         if self.played_session() != Played::No {
             return None;
         }
@@ -117,8 +116,8 @@ impl Sessions {
         if let Some((_, last)) = self.last_played.as_ref().filter(|(seen, _)| *seen == now) {
             return last.clone();
         }
-        let played = |id| matches!(self.stage(id, book), Some(Stage::InPlay | Stage::Played));
-        let last = self.notes.iter().map(|note| note.id).find(|&id| played(id));
+        let mut notes = self.notes.iter().map(|note| note.id);
+        let last = notes.find(|&id| self.has_play(id, book));
         let last = last.and_then(|id| Some((id, self.link_to(id)?)));
         self.last_played = Some((now, last.clone()));
         last

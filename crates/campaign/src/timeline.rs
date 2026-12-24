@@ -129,8 +129,8 @@ impl Event {
         }
     }
 
-    /// A rest that counts for starting HP takes its order when its session is played.
-    pub fn waits_for_play(&self) -> bool {
+    /// A rest that counts for starting HP, and that has no order.
+    pub fn rests_without_order(&self) -> bool {
         self.kind == Kind::LongRest && self.restores && self.starting_hp_order() == 0
     }
 
@@ -211,14 +211,12 @@ pub struct PartyState {
 }
 
 /// `events`: those of one session or of the campaign, each with its day and `starting_hp_order`.
-/// A rest whose order is 0 waits for its session, so it is left out. A rest without a session never
-/// counts.
+/// A rest without a session never counts.
 pub fn party_state<'a>(events: impl Iterator<Item = (&'a Event, u64, u64)>) -> PartyState {
     let mut state = PartyState::default();
     let rests =
         |event: &Event| event.kind == Kind::LongRest && event.restores && event.session.is_some();
-    let played = events
-        .filter(|(event, _, order)| event.played_run().is_some() || (rests(event) && *order > 0));
+    let played = events.filter(|(event, ..)| event.played_run().is_some() || rests(event));
     let mut played: Vec<_> = played.collect();
     played.sort_by_key(|(_, _, order)| *order);
     for (event, day, order) in played {

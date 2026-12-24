@@ -284,9 +284,13 @@ pub(super) fn toggle(id: &ElementId, window: &mut Window, cx: &mut App) {
 
 pub fn watch_keys(cx: &mut App) -> gpui::Subscription {
     cx.intercept_keystrokes(|event, window, cx| {
+        let mods = event.keystroke.modifiers;
+        let tab = event.keystroke.key == "tab";
+        let layers = super::layer::of(window, cx);
+        layers.tabbed = tab && !(mods.control || mods.alt || mods.platform);
         // Only the Tab immediately after Escape leaves an indented text editor.
-        if event.keystroke.key != "tab" {
-            super::layer::of(window, cx).tab_out = None;
+        if !tab {
+            layers.tab_out = None;
         }
         if menu_key(&event.keystroke, window, cx) {
             cx.stop_propagation();

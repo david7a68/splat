@@ -126,8 +126,8 @@ struct Splat {
     /// Where Close fight goes.
     run_origin: Page,
     carry_key: Option<CarryKey>,
-    /// The sessions with a rest that waits, from the last `update_carry`.
-    rests_wait_in: Vec<Uuid>,
+    /// A rest waits, from the last `update_carry`.
+    rest_waits: bool,
     art: art::Loader,
     ui_store: ui_state::Store,
     recovery: recovery::Recovery,
@@ -135,11 +135,11 @@ struct Splat {
     screen_kept: screen::Kept,
 }
 
-/// The session, whether a rest waits in one that is no longer to come, the Timeline, an open fight,
-/// the saved runs, and whether their folder is known.
+/// The session, the play of the sessions while a rest waits, the Timeline, an open fight, the saved
+/// runs, and whether their folder is known.
 type CarryKey = (
     Option<Uuid>,
-    bool,
+    Option<(design::memo::Revision, design::memo::Revision)>,
     design::memo::Revision,
     bool,
     design::memo::Revision,
@@ -197,7 +197,7 @@ impl Default for Splat {
             processing: Default::default(),
             run_origin: Page::Encounters,
             carry_key: None,
-            rests_wait_in: Vec::new(),
+            rest_waits: false,
             art: Default::default(),
             ui_store: ui_state::Store::user(),
             recovery: Default::default(),
@@ -521,10 +521,9 @@ impl Splat {
         let directory = active
             .as_ref()
             .and_then(|campaign| self.encounters.run_directory(campaign));
-        let due = |id: &Uuid| !self.sessions.is_to_come(Some(*id), &self.timeline);
         let key = (
             session,
-            self.rests_wait_in.iter().any(due),
+            self.rest_waits.then(|| self.sessions.play_facts()),
             self.timeline.revision(),
             self.timeline.open_fight.is_some(),
             self.encounters.saved_runs_revision(),
@@ -537,18 +536,16 @@ impl Splat {
         let last = self.carry_key.replace(key);
         let switched = last.is_some_and(|last| last.0 != session)
             && (session.is_some() || self.sessions.live_place().is_none());
-        let waiting = self.timeline.events().iter();
-        let waiting = waiting.filter(|event| event.waits_for_play());
-        let waits_in = waiting.clone().filter_map(|event| event.session);
-        self.rests_wait_in = waits_in.collect();
-        self.rests_wait_in.dedup();
+        let waiting = self.timeline.waiting_rests();
+        let mut played: Vec<_> = waiting.clone().filter_map(|event| event.session).collect();
+        self.rest_waits = !played.is_empty();
+        played.dedup();
+        played.retain(|id| !self.sessions.is_to_come(Some(*id), &self.timeline));
         let waiting: Vec<_> = waiting.map(|event| stable_id(&event.id)).collect();
         let remembered = active
             .as_ref()
             .map(|campaign| self.party.remembered_order(campaign.id, &waiting));
         self.timeline.remembered_order = remembered.unwrap_or(0);
-        let due = |id: &Uuid| !self.sessions.is_to_come(Some(*id), &self.timeline);
-        let played: Vec<_> = self.rests_wait_in.iter().copied().filter(due).collect();
         self.timeline.play(&played);
         let read = |state: timeline::PartyState| {
             let any = active.is_some() && (state.rest.is_some() || !state.fights.is_empty());

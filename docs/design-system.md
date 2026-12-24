@@ -781,7 +781,8 @@ layer. `Hosted` is the same list beside a field that the page owns.
 - Numbers of a thousand or more show commas (`1,000`), and a typed number can have them or not.
   `Stepper::change` shows a change (`+3`, `−1`) and its steps skip 0. `Stepper::signed` shows a modifier
   (`+0`, `−1`).
-- A click that gives a number the keyboard selects its whole value on release. The next click places the
+- Tab and a click that give a number the keyboard select its whole value, so the DM types the new one
+  (`TextField::number`, which each `Stepper` has). The click selects on release. The next click places the
   caret. A drag or a click with a modifier keeps the usual selection. Use `focus_selected(true)` when
   opening a number from a menu.
 - The well keeps the DM's words while they type. When the page supplies a different value, it replaces
