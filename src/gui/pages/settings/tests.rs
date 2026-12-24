@@ -945,7 +945,7 @@ fn campaign_copy_registered() {
     shell.click("Discard");
     assert!(shell.has_target("Undo discard of Campaign details"));
     if !shell.has_target("Undo add campaign") {
-        shell.click("id:campaigns-older");
+        shell.click("Recent actions");
     }
     shell.click("Undo add campaign");
     assert_eq!(shell.campaign().id, active.id);

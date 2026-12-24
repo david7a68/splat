@@ -367,6 +367,7 @@ fn body(
                 let sections = list::sections_column(root, window, cx);
                 let columns = kit::ListDetail::new("library-columns-sections", size, sections);
                 let room = f32::from(columns.detail_width(px(width), cx));
+                kit::results::beside_editor(px(width - room), window, cx);
                 let reader = reader::pane(root, index, room, window, cx);
                 columns.detail(reader).into_any_element()
             }
@@ -404,6 +405,7 @@ fn body(
         kit::ListDetail::new("library-columns-3", first, sections).list(size, entries)
     };
     let room = f32::from(columns.detail_width(px(width), cx));
+    kit::results::beside_editor(px(width - room), window, cx);
     let reader = reader::pane(root, index, room, window, cx);
     columns.detail(reader).into_any_element()
 }

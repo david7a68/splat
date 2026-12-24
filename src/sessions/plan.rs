@@ -1036,12 +1036,9 @@ impl Sessions {
     /// A task line in the plan: a `scene`, or a `reminder` of a rest.
     pub fn add_scene(&mut self, words: &str, kind: &str) -> bool {
         let name = plain_links(words);
-        let said = match kind {
-            "scene" => "Scene added.",
-            _ => "Reminder added.",
-        };
+        let said = format!("Added {kind} “{name}”.");
         let undo = format!("Undo add {kind} “{name}”");
-        let added = self.insert_planned(said.to_owned(), undo, |body| add_scene(body, words));
+        let added = self.insert_planned(said, undo, |body| add_scene(body, words));
         if let Err(why) = &added {
             self.acts.refuse(format!("“{name}” was not added. {why}"));
             return false;

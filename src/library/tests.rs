@@ -914,12 +914,19 @@ fn a_rename_updates_the_links_that_still_are_as_read() {
     bench.press_offer();
     assert_eq!(bench.read("Pier.md"), pier.replace("[[Watch#", "[[Ward#"));
     assert_eq!(bench.read("Road.md"), "Outside words.");
-    let words = &bench.library.acts.newest_first().next().unwrap().words;
-    assert!(
-        words.starts_with("Links in 1 note now say “Ward”."),
-        "{words}"
-    );
-    assert!(words.contains("Road.md"), "{words}");
+    let warning = {
+        let mut acts = bench.library.acts.newest_first();
+        let kept = acts.next().unwrap();
+        assert!(matches!(kept.attention, Some(design::Tone::Warning)));
+        assert!(kept.words.contains("Road.md"), "{}", kept.words);
+        assert!(kept.undo.is_none());
+        let updated = acts.next().unwrap();
+        assert_eq!(updated.words, "Links in 1 note now say “Ward”.");
+        assert_eq!(updated.undo.as_deref(), Some("Undo link update to Ward"));
+        kept.id
+    };
+    bench.library.acts.dismiss(warning);
+    assert_eq!(bench.undos(), ["Undo link update to Ward"]);
     bench.write("Road.md", &road);
     bench.frame();
     assert_eq!(bench.undo("Undo link update to Ward"), None);

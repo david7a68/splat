@@ -417,6 +417,7 @@ fn the_due_tile_is_the_trackers_due_list() {
     shell.expect_no_target("Undo: Bell done", "B is newer");
     shell.click("Undo: Crowd loves it");
     assert_eq!((shell.due_count(), favor(&mut shell)), (0, 1), "A stays");
+    shell.click("Recent actions");
     result_at_footer(&mut shell, "Undo: Bell done");
     shell.click("Undo: Bell done");
     shell.press("ctrl-t alt-2 down delete");
@@ -608,7 +609,9 @@ fn trackers_in_the_lookup_tile_and_the_timeline_result() {
     let undo = undo_named(&mut shell, "Undo add");
     shell.click(&undo);
     assert_eq!((events(&mut shell), clock(&mut shell)), (before, now));
-    shell.click_through(&["Add to Timeline", "Show event"]);
+    shell.click("Recent actions");
+    shell.click(Query::under("current-result", "Add to Timeline"));
+    shell.click("Show event");
     assert_eq!(shell.page(), Page::Timeline);
     shell.click(&undo);
     shell.click("DM screen");

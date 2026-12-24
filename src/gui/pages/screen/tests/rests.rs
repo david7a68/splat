@@ -248,7 +248,7 @@ fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
     shell.expect_contains("HP after the long rest");
     shell.expect_words(old);
     shell.capture("screen-rest-one__03-lookup__1920x1080");
-    shell.click("Undo add Long rest");
+    shell.click_through(&["Recent actions", "Undo add Long rest"]);
     assert_eq!(rests(&mut shell), 0);
     hp(&mut shell, "58");
     shell.expect_contains("HP from the sheet");
@@ -275,6 +275,9 @@ fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
     ] {
         let stay = long_rests(&mut shell);
         assert_eq!(stay, made[..left], "each Undo takes the last one back");
+        if left < 3 {
+            shell.click("Recent actions");
+        }
         assert_eq!(said(&mut shell, line), 1, "{line}");
         if left == 2 {
             shell.capture("screen-rest-one__05-two-rests__1920x1080");

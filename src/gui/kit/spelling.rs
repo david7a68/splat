@@ -1,5 +1,6 @@
 //! The spelling of the words in view, with the campaign's own words and names.
 use super::layer;
+use crate::design::ResultOrder;
 use crate::gui::theme::{HAIRLINE_WIDTH, XS, colors};
 use gpui::{App, Bounds, EntityId, Pixels, Window, point};
 use splat_content_ui::spelling::{self, File};
@@ -23,7 +24,7 @@ pub(super) struct State {
     index: Option<u64>,
     names: spelling::Vocabulary,
     known: HashMap<String, bool>,
-    owner: Option<EntityId>,
+    owner: Option<(EntityId, ResultOrder)>,
     problem: Option<(EntityId, String)>,
 }
 
@@ -82,7 +83,7 @@ pub(crate) fn poll(root: &crate::gui::SplatRoot, window: &Window, cx: &mut App) 
 /// Adds a word to the campaign's words. `None` takes back the word that this editor added.
 pub(super) fn change(owner: EntityId, word: Option<&str>, window: &mut Window, cx: &mut App) {
     let state = &mut layer::of(window, cx).spelling;
-    let theirs = word.is_none() && state.owner != Some(owner);
+    let theirs = word.is_none() && state.owner.map(|(editor, _)| editor) != Some(owner);
     let Some(file) = state
         .file
         .as_mut()
@@ -92,7 +93,7 @@ pub(super) fn change(owner: EntityId, word: Option<&str>, window: &mut Window, c
     };
     state.problem = file.change(word).map(|problem| (owner, problem));
     if file.added() == word {
-        state.owner = word.map(|_| owner);
+        state.owner = word.map(|_| (owner, ResultOrder::issue()));
     }
     state.checked = None;
     state.known.clear();
@@ -104,14 +105,18 @@ pub(super) fn result<'a>(
     owner: EntityId,
     window: &Window,
     cx: &'a App,
-) -> (Option<&'a str>, Option<&'a str>) {
+) -> (Option<(ResultOrder, &'a str)>, Option<&'a str>) {
     let Some(state) = layer::get(window, cx).map(|layers| &layers.spelling) else {
         return (None, None);
     };
-    let file = state.file.as_ref().filter(|_| state.owner == Some(owner));
+    let order = state
+        .owner
+        .filter(|(editor, _)| *editor == owner)
+        .map(|(_, order)| order);
+    let added = state.file.as_ref().and_then(File::added);
     let problem = state.problem.as_ref().filter(|problem| problem.0 == owner);
     let problem = problem.map(|problem| problem.1.as_str());
-    (file.and_then(File::added), problem)
+    (order.zip(added), problem)
 }
 
 pub(super) fn can_add(window: &Window, cx: &App) -> Result<(), String> {

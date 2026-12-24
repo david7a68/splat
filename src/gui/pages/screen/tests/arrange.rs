@@ -147,7 +147,7 @@ fn arrange_holds_the_rows_and_gives_the_view_back() {
 
     // The view from before shows a strip of the new tile. It moves to show the title. A tile of
     // three rows is too small to take Lookup as a tab.
-    shell.update_app(|app| app.screen_kept.row_height = Some(152));
+    shell.update_app(|app| app.screen_kept.row_height = Some(168));
     let low = super::play::THREE.replace("\"rows\": 4", "\"rows\": 3");
     for ends in ["Done", "escape"] {
         write_screen(&mut shell, &low);

@@ -84,16 +84,24 @@ pub(crate) fn lines(
         let message = kit::Message::new(Tone::Warning, why.clone());
         lines.push((why, message.into_any_element()));
     }
-    if let Some(words) = said.words {
-        let mut message = kit::Message::new(Tone::Success, words.clone());
-        if let Some((_, undo)) = said.undo {
-            let button = kit::Button::quiet(id("undo"), "Undo")
-                .name(undo.clone())
-                .hint(undo);
-            let press = kit::on_act(cx, |root: &mut SplatRoot| root.app.undo_rest());
-            message = message.action(kit::undo_button(button, press));
-        }
-        lines.push((words, message.into_any_element()));
+    if let Some((receipt, words)) = said.words {
+        let order = said.undo.as_ref().map_or(receipt, |(order, _)| *order);
+        kit::results::report(
+            cx,
+            order,
+            || {
+                let mut message = kit::Message::new(Tone::Success, words);
+                if let Some((_, undo)) = said.undo {
+                    let button = kit::Button::quiet(id("undo"), "Undo")
+                        .name(undo.clone())
+                        .hint(undo);
+                    let press = kit::on_act(cx, |root: &mut SplatRoot| root.app.undo_rest());
+                    message = message.action(kit::undo_button(button, press));
+                }
+                message
+            },
+            false,
+        );
     }
     if let Some(fault) = said.fault {
         let dismiss = kit::IconButton::new(id("dismiss"), icons::CLOSE, "Dismiss this message")

@@ -3,7 +3,7 @@ use super::*;
 use crate::content_workspace::{
     Catalogue, CopyPlan, CopySource, ManifestRepair, NewIdentities, note_id, repair_problem,
 };
-use crate::link_rename::{LinkEdits, Linking, Renames, by_name};
+use crate::link_rename::{LinkEdits, Linking, Renames, by_name, kept_links};
 use splat_campaign::file_batch::{FileAct, Print};
 use splat_content_ui::requests::Ask;
 use std::rc::Rc;
@@ -716,7 +716,7 @@ impl Library {
 
     fn say_links(&mut self, renamed: Rc<Renamed>) {
         let Renamed { path, old, new, .. } = &*renamed;
-        self.acts.say(
+        self.acts.ask(
             links_object(path),
             format!("Change links from “{old}” to “{new}”."),
         );
@@ -780,24 +780,26 @@ impl Library {
         }
         roots.iter().for_each(|root| self.wrote(root.clone()));
         let count = design::count(edits.files(), "note", "notes");
-        let words = format!("Links in {count} now say “{new}”. {details}");
+        let words = format!("Links in {count} now say “{new}”.");
         let renamed = Rc::clone(renamed);
         self.did(
             links_object(path),
-            words.trim_end().to_owned(),
+            words,
             format!("Undo link update to {new}"),
             move |library, _| {
                 let undone = edits.undo().map_err(|report| report.words())?;
                 roots.iter().for_each(|root| library.wrote(root.clone()));
-                match undone.1.words() {
-                    details if details.is_empty() => {}
-                    details => library.acts.say("kept links", details),
-                }
+                kept_links(
+                    &mut library.acts,
+                    links_object(&renamed.path),
+                    undone.1.words(),
+                );
                 library.say_links(Rc::clone(&renamed));
                 Ok(())
             },
         );
         self.acts.owned_by(file_object(path));
+        kept_links(&mut self.acts, links_object(path), details);
         Ok(())
     }
 

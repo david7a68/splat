@@ -627,7 +627,7 @@ fn a_saved_run_is_deleted_from_its_row() {
     new_session(&mut shell, "The Ford");
     shell.expect_no_target(&undo, "the result of another session");
     shell.update_and_notify(move |root| root.app.sessions.select(mine));
-    shell.click(&undo);
+    shell.click_through(&["Recent actions", &undo]);
     assert_eq!(fs::read(&path).unwrap(), original);
     shell.expect_unclipped("Resume fight: Bridge Ambush");
 }
@@ -743,7 +743,7 @@ fn plan_rows_change_their_order() {
     assert!(other.contains("- [[Rival Team]]\n- [[Goblin Wave]]\n"));
     let other_path = session_file(shell);
     jump(shell, first);
-    shell.click(MOVE_DUSK);
+    shell.click_through(&["Recent actions", MOVE_DUSK]);
     assert_eq!(
         (read(), fs::read_to_string(other_path).unwrap()),
         (start.clone(), other)
@@ -772,7 +772,7 @@ fn plan_rows_change_their_order() {
         assert_eq!(note_words(shell), crate::sessions::body_of(file));
         shell.expect_focus(&format!("id:plan-row-{}", row.key(0)));
     }
-    shell.click("Undo move Goblin Wave");
+    shell.click_through(&["Recent actions", "Undo move Goblin Wave"]);
     assert_eq!(read(), moved);
     shell.click_through(&["More actions for Goblin Wave", "Remove from plan"]);
     let dawn = RowId::Item {
@@ -790,7 +790,7 @@ fn plan_rows_change_their_order() {
     shell.click_through(&["Rest", "Add long rest to Timeline"]);
     shell.click_through(&["id:nav-Timeline", "id:nav-Session"]);
     assert_eq!(read(), without);
-    shell.click("Undo remove Goblin Wave");
+    shell.click_through(&["Recent actions", "Undo remove Goblin Wave"]);
     assert_eq!((read(), shell.event_count()), (moved.clone(), events + 1));
 
     // A sync moves another row. Only the move of Goblin Wave goes back.
@@ -829,7 +829,7 @@ fn plan_rows_change_their_order() {
             }
         }
         assert_eq!(read(), moved, "{later}");
-        shell.click(MOVE_DUSK);
+        shell.click_through(&["Recent actions", MOVE_DUSK]);
         assert_eq!(read(), start, "{later}");
     }
     fs::write(&path, &start).unwrap();
@@ -1397,7 +1397,15 @@ fn plan_add_menu_layout() {
             shell.click("Remove from plan");
             let undo = shell.expect_unclipped("Undo remove Bridge Ambush");
             let after = shell.expect_unclipped("Note text");
-            assert!(after.bottom() <= undo.top() && after.top() <= main.top());
+            let line = shell.expect_unclipped("Window results");
+            assert!(
+                undo.right() <= line.right() && line.right() <= after.left(),
+                "{line:?} over {after:?}"
+            );
+            assert!(
+                after.bottom() >= main.bottom() && after.top() <= main.top(),
+                "the result takes no height from the note"
+            );
             main.size
         },
     );
@@ -2271,7 +2279,7 @@ fn planner_and_play_keep_different_places() {
         shell.click("Arrange");
         shell.press("alt-5 delete enter");
         assert!(place(shell).is_none());
-        shell.click("Undo remove tile “Current section”");
+        shell.click_through(&["Recent actions", "Undo remove tile “Current section”"]);
         assert_eq!(place(shell), Some(resized));
 
         // Another section in Prep does not move play. `Show in play` does.

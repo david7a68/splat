@@ -655,7 +655,7 @@ fn an_unsaved_npc_is_held_until_the_dm_ends_it() {
     assert!(shell.read(|root| root.app.lookup.generated().is_none()));
     let undo_discard = format!("Undo discard of {name}");
     shell.press("ctrl-t ctrl-t");
-    shell.click(&undo_discard);
+    shell.click_through(&["Recent actions", &undo_discard]);
     assert_eq!(held(&mut shell), made);
     // A new location beside it, with its own Undo, which waits while a note names the place.
     shell.click(SEARCH_NAME);
@@ -1157,7 +1157,8 @@ fn npc_in_lookup() {
     assert_eq!(shell.lookup_entry_name().as_deref(), Some("Pack Rook"));
     shell.expect_no_target(undo, "the package's entry has no Undo of Rook's");
     shell.replace_in(SEARCH_NAME, "Rook Ambry");
-    shell.click(undo);
+    shell.expect_no_target(undo, "returning does not replay the message");
+    shell.click_through(&["Recent actions", undo]);
     let undone = read();
     assert!(
         !undone.contains("North Gate") && undone.contains("Owes Nell a favour"),

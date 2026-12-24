@@ -148,6 +148,9 @@ pub(super) fn set(
 
 /// Give back the view from before Arrange, and the keyboard to the tile that had it last.
 fn done(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
+    if let Some(act) = root.app.screen.acts.newest_first().next() {
+        kit::results::end(act.id, window, cx);
+    }
     let shown = super::shown(root);
     let mut worked = None;
     for (id, grid) in &mut root.pages.screen.loaded().grids {

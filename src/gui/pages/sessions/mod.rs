@@ -392,6 +392,7 @@ pub(crate) fn render(
     };
     kit::pane_step::home(home, window, cx);
     let live = root.app.sessions.recording();
+    kit::results::beside_editor(columns.draft.start, window, cx);
     let header = header::render(root, &columns, width, folder_missing, window, cx);
     let column = if kit::menu::is_open(&selector::MENU.into(), window, cx) {
         px(0.)..columns.first

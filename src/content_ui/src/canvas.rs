@@ -152,7 +152,9 @@ impl Placement {
     }
 
     pub fn current(&self) -> Option<Arc<FileAct>> {
-        self.0.upgrade().filter(|act| !act.superseded())
+        // A later move can have been undone. check_cards compares the path and
+        // all the bytes before taking the placement back with its note.
+        self.0.upgrade()
     }
 }
 
