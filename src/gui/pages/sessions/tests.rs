@@ -75,7 +75,7 @@ impl Shell {
         note
     }
 
-    fn focus_note_at(&mut self, at: usize) -> crate::gui::kit::NoteHandle {
+    pub(crate) fn focus_note_at(&mut self, at: usize) -> crate::gui::kit::NoteHandle {
         self.focus_note();
         self.set_note_caret(at)
     }
