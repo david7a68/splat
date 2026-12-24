@@ -3374,6 +3374,10 @@ fight, also from Amount until the DM types there. Then it edits the field. Ctrl+
 several rows counts them (`10 damage for 3 participants`), and one with different acts says `2 changes` when its
 words do not fit. The steps last until the run closes, at most 100.
 
+- While an action waits for its targets, Undo takes back what the DM chose for it, newest first: each target that
+  came or went (`Undo: target Cinder Wolf 2`), then the action itself, as Stop does (`Undo: choose Fireball`). This
+  writes nothing, and it has no Redo. The next Undo takes back a step of the fight. The choices end with the roll of
+  the damage, a step of the fight, an outside change of the fight file, or a creature that leaves (`Dock::chosen`).
 - Undo writes the file first, and only while the file holds the bytes that the run wrote or read. Else nothing
   changes and the footer says why, with the file's choices.
 - Each step holds only what its act changed (`src/encounter_run/step.rs`). A value that something else changed
@@ -3441,7 +3445,8 @@ another action or roll, Undo, Escape, `Stop attack`, `Pause fight`, `End fight�
   the save that the number names, and starts its spell if no step that stands cast it. Undo of a hit from Amount restores
   the words, targets and shares, and the action that they ended. Undo of `Apply` on a waiting number puts it back
   on its row. After Redo that number waits nowhere, also when the DM changed it.
-- Undo of a number from Amount ends the matter. The number is there to change or to apply again. When the DM goes
+- Undo of a number from Amount ends the matter. The number is there to change or to apply again: healing comes back
+  as `+5`, so that Enter heals. Temporary HP has no sign, so its number does not come back. When the DM goes
   on and did not change the number, its targets or its shares, it does not wait (`Run::returned`). The same is
   true for the number of a save that is put aside, when the DM goes on without `Resume` (`Cast::returned`). The
   Log keeps its roll.
@@ -3543,7 +3548,8 @@ Words read `Bless 9`, `Bless · last round`, `Bless · time is up`, `Legendary a
 `Fire Breath ready` and `Fire Breath spent`. On the row that has the turn, an effect of that turn comes first. A
 counter that is full does not show in the roster. The row's menu has the same moves under `Counters`.
 
-The first roll of an action with a recharge or with uses per day spends one (`Run::use_of`). One Undo step
+The first roll of an action with a recharge or with uses per day spends one, and that of an action under
+`Legendary Actions` spends a legendary use (`Run::use_of`). One Undo step
 has the use and the concentration that the roll starts. The rolls of one spell in one turn spend one use, and
 so do those of a spell that its caster still holds.
 The card shows `Ready` or `Spent` beside the action. At the start of the turn the header's reminder says the
@@ -3562,7 +3568,8 @@ number rolls only that number. Each row then shows the chance to hit it, and the
 cross. Click a target to attack it, with Shift for advantage and Ctrl for disadvantage. `Stop attack` stands
 under the hint or the verdict, beside the ruling (`Stop action` for an action that asks for saves, only `Stop` in a
 narrow panel). Escape, that button or
-another action ends it. So do a conflict review and an Undo that removes one of its rows, and the notice says so.
+another action ends it. So does Ctrl+Z when no target is left to take back. So do a conflict review and an Undo
+that removes one of its rows, and the notice says so.
 A party member's own attack asks for the damage, with `Roll for them`.
 
 **An attack.** The verdict, the total and the damage are one line in `Title`, so that the DM can read it from a

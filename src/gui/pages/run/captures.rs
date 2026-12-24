@@ -1184,7 +1184,8 @@ fn fight_layouts() {
         let next = shell.read_run(|run| (run.enter_does(), index_in(run, OTHER)));
         assert_eq!(next.0, Some(Enter::Target(next.1)), "at the same target");
         enter_is_on(shell, "Attack");
-        shell.press("ctrl-z");
+        // The first press puts the action down, and the next one takes the attack back.
+        shell.press("ctrl-z ctrl-z");
         whole(shell, &[verdict]);
         shell.press("m enter escape");
 

@@ -661,7 +661,7 @@ impl Run {
     }
 
     fn spend_amount(&mut self, number: &Number, press: Option<Act>) -> Result<(), String> {
-        let (act, _) = Amount::read(&number.words)?.act(press)?;
+        let (act, amount) = Amount::read(&number.words)?.act(press)?;
         if self.targets().is_empty() {
             return Err("Choose a target first.".into());
         }
@@ -674,13 +674,21 @@ impl Run {
             (number.id, number.spell) = (self.next_id(), None);
             number.from = None;
         }
-        let from = Applied::Field {
-            number,
-            also: self.page.also.clone(),
-            // As the act applied them: Undo puts the save aside, and its marks count no more.
-            shares: match self.typed_for_one() {
-                true => BTreeMap::new(),
-                false => self.dock.shares.clone(),
+        // Enter does the act again after Undo. No sign gives temporary HP, so that number is over.
+        if act == Act::Heal {
+            number.whole = format!("+{amount}");
+            number.words.clone_from(&number.whole);
+        }
+        let from = match act {
+            Act::TempHp => Applied::None,
+            _ => Applied::Field {
+                number,
+                also: self.page.also.clone(),
+                // As the act applied them: Undo puts the save aside, and its marks count no more.
+                shares: match self.typed_for_one() {
+                    true => BTreeMap::new(),
+                    false => self.dock.shares.clone(),
+                },
             },
         };
         let shares = self.amount_shares(press);
@@ -966,6 +974,14 @@ mod tests {
             run.redo();
         }
         assert_eq!((hps(&run), run.unapplied_note()), (after, None));
+        // Enter after an Undo does the same act again, and never deals damage in its place.
+        for (press, words) in [(Act::Heal, "+4"), (Act::TempHp, "")] {
+            run.select(1);
+            run.edit_amount("4".into());
+            run.use_amount(Some(press));
+            run.undo();
+            assert_eq!((hps(&run), run.amount()), (after, words), "{press:?}");
+        }
         // Only what the DM types now is a part of the words for the note.
         run.undo();
         assert_eq!((run.take_note_prefix(), run.amount()), (String::new(), "2"));

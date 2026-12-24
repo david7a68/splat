@@ -1,9 +1,10 @@
 //! Rolls in a fight: arm an action, choose its targets, roll, and apply the damage.
 use super::attack::{Stage, Strike};
+use super::command::StepWords;
 use super::dock::{Amount, By, Number, OpenSave};
 use super::effect::Move;
 use super::{Command, Condition, FocusTarget, Panel, Participant, Phase, Run};
-use crate::design::HasUndo;
+use crate::design::{HasUndo, ResultOrder};
 use crate::rolls::{
     self, ArmedAction, ArmedView, Ask, Chip, Mode, Natural, Outcome, Rolled, SpellOccurrence,
 };
@@ -148,6 +149,29 @@ pub(super) struct Dock {
     /// The number in Amount.
     pub held: Option<u64>,
     pub refused: Option<(String, String)>,
+    /// What the DM chose for the armed action since the last step of the fight, oldest first: the
+    /// action, then its targets. Ctrl+Z takes these back before a step.
+    pub chosen: Vec<Chosen>,
+}
+
+/// One choice for the armed action. It is in no file, so its Undo writes nothing.
+pub(super) type Chosen = crate::design::acts::Step<Choice>;
+
+#[derive(Clone, Debug)]
+pub(super) struct Choice {
+    short: [String; 2],
+    /// The row that became a target or left the targets. None: the action itself.
+    row: Option<usize>,
+    /// What the row had as a target before. None: it was no target.
+    was: Option<Targeted>,
+}
+
+/// The save of a target, its share of the damage and its badge.
+#[derive(Clone, Debug)]
+struct Targeted {
+    save: Save,
+    share: Option<Share>,
+    badge: Option<String>,
 }
 
 impl Dock {
@@ -366,6 +390,22 @@ pub(super) fn save_bonus(entry: &Entry, ability: &str) -> Option<i64> {
     save.or_else(|| entry.stat(&ability).map(modifier))
 }
 
+/// The stat block has this action under `Legendary Actions`.
+fn is_legendary(armed: &Armed, body: &str) -> bool {
+    let place = match armed.occurrence {
+        Some(at) => at.paragraph,
+        None => {
+            let actions = rolls::actions_of(body);
+            let own = actions.iter().find(|(_, chip)| chip.link == armed.link);
+            let own = own.and_then(|(at, _)| dice_text::paragraphs(body).nth(*at));
+            own.map_or(0, |(place, ..)| place)
+        }
+    };
+    let before = body.split("\n\n").take(place).map(str::trim);
+    let heading = before.filter(|words| words.starts_with('#')).last();
+    heading.is_some_and(|words| words.to_lowercase().contains("legendary actions"))
+}
+
 pub(super) const SAVE_NEEDED: &str = "Save needed";
 
 /// The two answers to an open save, and if it is made.
@@ -582,11 +622,14 @@ impl Run {
         let starts = self.uncast().is_some();
         let spell = starts.then(|| self.concentration_command(armed.actor, spell));
         let commands: Vec<_> = spends.into_iter().chain(spell.flatten()).collect();
+        // This step belongs to the action, so the choices for the action stay.
+        let chosen = self.dock.chosen.clone();
         if (commands.is_empty() || self.try_command(super::view::on_each(commands)))
             && let Some(step) = self.steps.iter_mut().rfind(|step| step.applied())
         {
             step.spells.extend(starts.then_some(id));
             step.used = used.or(step.used.take());
+            self.dock.chosen = chosen;
         }
     }
 
@@ -601,38 +644,41 @@ impl Run {
         })
     }
 
-    /// Spends the recharge or the daily use that the stat block gives this action. None: it has no
-    /// counter, or the counter has nothing left.
+    /// Spends the recharge or the daily use that the stat block gives this action, else the use of a
+    /// legendary action. None: it has no counter, or the counter has nothing left.
     fn use_of(&self, armed: &Armed) -> Option<Command> {
-        use super::effect::Time;
+        use super::effect::{Effect, Time};
         let label = rolls::link_label(&armed.link);
         let named = |name: &str| {
             let rest = label.strip_prefix(name);
             rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(" ("))
         };
-        let counts = |condition: &Condition| {
-            let Condition::Effect(effect) = condition else {
-                return None;
-            };
-            let from = effect.from.as_deref()?;
-            let own = match armed.occurrence {
-                Some(at) => {
-                    let line = format!("spells {}.{}", at.paragraph, at.line);
-                    let action = format!("action {}", at.paragraph);
-                    from == line || from == format!("{line}.{}", at.item) || from == action
-                }
-                None => from.starts_with("action ") && named(&effect.name),
-            };
-            match effect.time {
-                _ if !own => None,
-                Time::Recharge { spent: false, .. } => Some(Move::Recharge),
-                Time::Uses { left: 1.., .. } => Some(Move::Spend),
-                _ => None,
+        let own = |effect: &Effect, from: &str| match armed.occurrence {
+            Some(at) => {
+                let line = format!("spells {}.{}", at.paragraph, at.line);
+                let action = format!("action {}", at.paragraph);
+                from == line || from == format!("{line}.{}", at.item) || from == action
             }
+            None => from.starts_with("action ") && named(&effect.name),
         };
-        let conditions = self.rows().get(armed.actor)?.conditions.iter();
-        let mut conditions = conditions.enumerate();
-        conditions.find_map(|(at, it)| Some(Command::Counter(armed.actor, at, counts(it)?)))
+        let p = self.rows().get(armed.actor)?;
+        let spend = |own: &dyn Fn(&Effect, &str) -> bool| {
+            let mut conditions = p.conditions.iter().enumerate();
+            conditions.find_map(|(at, condition)| {
+                let Condition::Effect(effect) = condition else {
+                    return None;
+                };
+                let press = match effect.time {
+                    _ if !own(effect, effect.from.as_deref()?) => return None,
+                    Time::Recharge { spent: false, .. } => Move::Recharge,
+                    Time::Uses { left: 1.., .. } => Move::Spend,
+                    _ => return None,
+                };
+                Some(Command::Counter(armed.actor, at, press))
+            })
+        };
+        let legendary = || is_legendary(armed, &p.definition.shown_body());
+        spend(&own).or_else(|| spend(&|_, from| from == "legendary").filter(|_| legendary()))
     }
 
     /// The spell of the action, if it needs concentration: its caster's key and its name.
@@ -695,6 +741,100 @@ impl Run {
         if let Some(row) = target {
             self.set_key_row(row);
         }
+        let action = self.armed().map(|armed| rolls::link_label(&armed.link));
+        let words = format!("choose {}", action.unwrap_or_default());
+        self.keep_choice(words.into(), None, None);
+    }
+
+    fn keep_choice(&mut self, label: StepWords, row: Option<usize>, was: Option<Targeted>) {
+        let undo = Some(format!("Undo: {}", label.whole));
+        let short = label.short;
+        // It is no step of the fight, so it does not end Redo.
+        let id = ResultOrder::issue();
+        let choice = Choice { short, row, was };
+        self.dock
+            .chosen
+            .push(Chosen::new(id, label.whole, undo, choice));
+    }
+
+    fn targeted(&self, row: usize) -> Option<Targeted> {
+        Some(Targeted {
+            save: *self.dock.saves.get(&row)?,
+            share: self.dock.shares.get(&row).copied(),
+            badge: self.dock.badges.get(&row).cloned(),
+        })
+    }
+
+    /// The act made the row a target of the armed action, or took it out.
+    fn target_chosen(&mut self, row: usize, was: Option<Targeted>) {
+        let act = match (&was, self.has_save(row) || self.unrolled_on(row)) {
+            (None, true) => "target",
+            (Some(_), false) => "remove target",
+            _ => return,
+        };
+        let name = self.rows()[row].shown_name();
+        let label = StepWords {
+            whole: format!("{act} {name}"),
+            short: [act.into(), format!(" on {name}")],
+        };
+        self.keep_choice(label, Some(row), was);
+    }
+
+    /// A player's attack has this target, and has no roll and no ruling yet.
+    fn unrolled_on(&self, row: usize) -> bool {
+        self.strike()
+            .is_some_and(|it| it.row == row && it.hit.is_none() && it.total.is_none())
+    }
+
+    /// The newest choice that still stands. A roll of the action's damage or attack ends them.
+    pub(super) fn last_choice(&self) -> Option<&Chosen> {
+        let armed = self.armed().filter(|_| self.own_number().is_none())?;
+        let struck = self.strike().map(|strike| strike.row);
+        if armed.done() || struck.is_some_and(|row| !self.unrolled_on(row)) {
+            return None;
+        }
+        self.dock.chosen.iter().rfind(|choice| {
+            let target = |row| self.has_save(row) || struck == Some(row);
+            choice
+                .row
+                .is_none_or(|row| target(row) == choice.was.is_none())
+        })
+    }
+
+    pub(super) fn choice_words(&self) -> Option<(&str, &[String; 2])> {
+        let choice = self.last_choice()?;
+        Some((choice.undo.as_deref()?, &choice.short))
+    }
+
+    /// Takes back the newest choice for the armed action. False: this is not its id.
+    pub(super) fn take_choice_back(&mut self, id: ResultOrder) -> bool {
+        let Some(choice) = self.last_choice().filter(|choice| choice.id == id) else {
+            return false;
+        };
+        let Choice { row, was, .. } = choice.change.clone();
+        let mut chosen = std::mem::take(&mut self.dock.chosen);
+        chosen.retain(|other| other.id < id);
+        self.cancel_question();
+        match (row, was) {
+            (None, _) => {
+                self.disarm();
+                return true;
+            }
+            (Some(row), Some(was)) => {
+                self.add_save_target(row);
+                self.dock.saves.insert(row, was.save);
+                self.dock.shares.extend(was.share.map(|share| (row, share)));
+                self.dock.badges.extend(was.badge.map(|badge| (row, badge)));
+            }
+            (Some(row), None) if self.has_save(row) => self.remove_save_target(row),
+            (Some(_), None) => {
+                let actor = self.panel_row();
+                self.set_stage(Stage::Aim);
+                self.page.select_row(actor);
+            }
+        }
+        self.dock.chosen = chosen;
+        true
     }
 
     pub fn disarm(&mut self) {
@@ -940,6 +1080,7 @@ impl Run {
             return true;
         }
         self.cancel_question();
+        let was = self.targeted(row);
         let mode = mode.unwrap_or(armed.mode);
         if let RollLink::SaveDc { ability, .. } = &armed.link {
             self.toggle_save_target(row, ability, mode);
@@ -954,11 +1095,13 @@ impl Run {
             let rolled = self.attack(armed.actor, row, &armed.link, mode, false);
             self.settle(rolled);
         }
+        self.target_chosen(row, was);
         true
     }
 
     pub fn row_choice(&mut self, row: usize, choice: RowChoice) {
         let saves = self.save_caster().is_some();
+        let was = self.targeted(row);
         let result = match choice {
             RowChoice::Cancel => return self.cancel_question(),
             RowChoice::Reroll(die) => self.reroll_with_inspiration(die),
@@ -1024,6 +1167,9 @@ impl Run {
             }
         };
         self.settle(result);
+        if saves {
+            self.target_chosen(row, was);
+        }
     }
 
     fn armed_choices(&self, armed: &Armed, row: usize) -> Vec<(String, RowChoice)> {
@@ -1272,8 +1418,12 @@ impl Run {
         if !self.is_target(row) {
             self.add_save_target(row);
             self.roll_save(row, ability, mode);
-            return;
+        } else {
+            self.remove_save_target(row);
         }
+    }
+
+    fn remove_save_target(&mut self, row: usize) {
         self.retarget(|run| {
             if !run.page.remove_target(row) {
                 run.clear_targets();
@@ -1700,6 +1850,7 @@ impl Run {
                 asking: None,
                 reroll: None,
                 refused: None,
+                chosen: Vec::new(),
                 ..self.dock.clone()
             },
             selected: self.page.selected,
@@ -1732,6 +1883,7 @@ impl Run {
         self.leave_amount();
         self.clear_targets();
         self.dock.asking = None;
+        self.dock.chosen.clear();
         if done {
             return self.set_stage(Stage::Done);
         }
@@ -3323,9 +3475,12 @@ mod tests {
         run.row_choice(1, RowChoice::Save(true));
         let name = run.row(ACTOR).name.clone();
         assert_eq!(spell(&run).as_deref(), Some("Moonbeam"));
+        let cast = format!("concentration on Moonbeam for {name}");
+        assert_eq!(run.last_step(), Some(&*cast));
         assert_eq!(
             run.undo_label(),
-            format!("Undo: concentration on Moonbeam for {name}")
+            format!("Undo: target {}", run.row(1).name),
+            "the target goes before the cast"
         );
         let steps = run.step_count();
         run.row_choice(2, RowChoice::Save(true));
@@ -3364,6 +3519,13 @@ mod tests {
             ),
             ("mage", "Fireball", ["2 of 2", "1 of 2", "0 of 2"], false),
             ("pit_fiend", "Fireball", ["ready", "spent", "spent"], false),
+            ("vampire", "Command", ["3 of 3", "2 of 3", "1 of 3"], false),
+            (
+                "adult_black_dragon",
+                "Cloud of Insects",
+                ["3 of 3", "2 of 3", "1 of 3"],
+                false,
+            ),
         ];
         for (file, spell, [before, spent, later], starts) in cases {
             let mut run = started();
@@ -3377,6 +3539,7 @@ mod tests {
             p.definition = entry;
             let counter = match file {
                 "pit_fiend" => "Hellfire Spellcasting",
+                "vampire" | "adult_black_dragon" => "Legendary actions",
                 _ => spell,
             };
             let is = |run: &Run, left: &str, holds: bool, case: &str| {
@@ -3399,10 +3562,17 @@ mod tests {
             };
             roll(&mut run);
             is(&run, spent, starts, "the first roll");
+            while run.last_choice().is_some() {
+                run.undo();
+                is(&run, spent, starts, "Undo of a choice");
+            }
             run.undo();
             is(&run, before, false, "one Undo");
             roll(&mut run);
-            roll(&mut run);
+            // One spell can roll again in its turn. Another action is another use.
+            if file != "adult_black_dragon" {
+                roll(&mut run);
+            }
             is(&run, spent, starts, "another roll in the same turn");
             run.play(Command::Next);
             roll(&mut run);
