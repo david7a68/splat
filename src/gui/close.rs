@@ -15,7 +15,7 @@ impl SplatRoot {
     pub(super) fn close_and_lose(&mut self, shown: &[Work]) -> bool {
         self.checkpoint_for_close();
         let same = current(self, shown);
-        if same && self.app.campaign_content.applying() {
+        if same && self.app.writes_campaign() {
             self.app.close_state = CloseState::AfterApply(shown.to_vec());
             return false;
         }
@@ -43,15 +43,17 @@ fn stay(window: &mut Window, cx: &mut Context<SplatRoot>) -> kit::OnAct {
     }))
 }
 
-pub fn waiting_for_apply(window: &mut Window, cx: &mut Context<SplatRoot>) -> AnyElement {
+pub fn waiting_for_files(
+    root: &SplatRoot,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let words = "Splat is writing campaign files. It will stay open if a write fails.";
-    waiting(
-        "closing-after-apply",
-        "Closing after Apply",
-        words,
-        window,
-        cx,
-    )
+    let title = match root.app.campaign_content.applying() {
+        true => "Closing after Apply",
+        false => "Closing after the save",
+    };
+    waiting("closing-after-apply", title, words, window, cx)
 }
 
 pub fn waiting_for_keys(window: &mut Window, cx: &mut Context<SplatRoot>) -> AnyElement {
@@ -212,7 +214,7 @@ fn save_and_close(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    if root.app.campaign_content.applying() {
+    if root.app.writes_campaign() {
         return;
     }
     let keys = root.app.processing.unsaved_keys();
@@ -241,7 +243,7 @@ fn save_run_and_close(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    if root.app.campaign_content.applying() {
+    if root.app.writes_campaign() {
         return;
     }
     match root.app.with_run_file(|run| run.save_as_new_run()) {

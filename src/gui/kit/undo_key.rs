@@ -391,9 +391,7 @@ impl SplatRoot {
     ) -> Option<String> {
         let fight = taker == Taker::Fight;
         let covered = taker == (Taker::Latest { asks: true });
-        if !fight
-            && (self.app.party.reader.inventory.writing() || self.app.campaign_content.applying())
-        {
+        if !fight && (self.app.party.reader.inventory.writing() || self.app.writes_campaign()) {
             return Some("The change is still being saved.".into());
         }
         if !fight {

@@ -10,6 +10,7 @@ use crate::fixtures::Seed;
 use crate::gui::harness::{Query, Shell};
 use crate::gui::theme::TypeFace;
 use crate::recording::Health;
+use crate::sessions::page::Sessions;
 use gpui::px;
 use splat_campaign::file_batch::outside;
 use splat_content_ui::note_template::Date;
@@ -2573,6 +2574,197 @@ fn session_delete_and_undo() {
     }
 }
 
+/// Notes from before Splat become sessions on one press, and one Undo gives the exact files back.
+#[test]
+fn the_notes_of_a_vault_become_sessions() {
+    const USE: &str = "Use them as sessions";
+    const UNDO: &str = "Undo use as sessions";
+    // Line endings, a property of the DM, a file that is no session and one that is Splat's own.
+    let files = [
+        (
+            "Session 1 - The Mill.md",
+            "# The Mill\r\n\r\nThe wheel stopped.\r\n",
+        ),
+        (
+            "Session 2 2024-03-12.md",
+            "---\ntags: [kaun]\nmood:   grim # mine\n---\nThe bell rang.\n",
+        ),
+        ("House rules.md", "No flanking.\n"),
+        (
+            "Old timeline.md",
+            "---\ntimeline_version: 3\n---\n\n## Day 1\n",
+        ),
+    ];
+    let vault = |shell: &mut Shell| {
+        let folder = shell.campaign().path.join("Sessions");
+        std::fs::create_dir_all(&folder).unwrap();
+        for (name, words) in files {
+            std::fs::write(folder.join(name), words).unwrap();
+        }
+        shell.refresh_sessions();
+        folder
+    };
+    let read = |folder: &std::path::Path| {
+        files.map(|(name, _)| std::fs::read_to_string(folder.join(name)).unwrap())
+    };
+    let before = files.map(|(_, words)| words.to_owned());
+    let rows = crate::gui::harness::layouts("vault-sessions-page", Seed::Campaign, |shell| {
+        let folder = vault(shell);
+        (0..60).for_each(|n| std::fs::write(folder.join(format!("Place {n}.md")), "").unwrap());
+        let arc = folder.join("Arc 1 - The long road to the gates of Kaun");
+        std::fs::create_dir_all(&arc).unwrap();
+        std::fs::write(arc.join("Oaths.md"), "").unwrap();
+        shell.refresh_sessions();
+        shell.show_page(Page::Sessions);
+        shell.expect_words("2 notes in Sessions are not sessions yet");
+        for words in [
+            "Session 1 - The Mill.md",
+            "The Mill",
+            "No date",
+            "2024-03-12",
+        ] {
+            shell.expect_words(words);
+        }
+        for words in ["House rules.md", "World note"] {
+            shell.expect_words(words);
+        }
+        assert!(!shell.has_text(|text| text.contains("Old timeline")));
+        shell.expect_unclipped("New session");
+        shell.expect_unclipped(USE);
+        shell.capture_layout("vault-sessions__01-offer");
+        let mut left = |words: &str| shell.text_bounds(|text| text == words).unwrap().left();
+        for (head, cell) in [
+            ("Date", "2024-03-12"),
+            ("Title", "The Mill"),
+            ("File", "House rules.md"),
+        ] {
+            assert!((left(head) - left(cell)).abs() < px(1.), "{head}");
+        }
+        let drawn = shell.drawn_words();
+        assert!(drawn.iter().any(|(words, _)| words.ends_with("Oaths.md")));
+        let texts = shell.texts();
+        texts
+            .iter()
+            .filter(|(text, _)| text == "World note")
+            .count()
+    });
+    assert!(rows.minimum < rows.compact && rows.compact < rows.desktop);
+    assert!(rows.desktop < rows.full_4k, "height shows more notes");
+
+    let mut shell = Shell::new("vault-sessions", Seed::Campaign);
+    let folder = vault(&mut shell);
+    // The first new session follows them, also when the DM does not use them.
+    shell.show_page(Page::Sessions);
+    shell.click("New session");
+    assert_eq!(shell.session_form().number, "3");
+    shell.press("escape");
+    assert_eq!(read(&folder), before, "Splat writes only on the press");
+    shell.click(USE);
+    shell.settle();
+    shell.expect_words("2 notes are now sessions.");
+    shell.capture("vault-sessions__02-used__1200x800");
+    let facts = shell.read_app(|app| {
+        let notes = app.sessions.gv_notes().iter();
+        let facts = notes.map(|note| (note.number, note.title.clone(), note.date.clone()));
+        facts.collect::<Vec<_>>()
+    });
+    let fact = |number, title: &str, date: &str| (number, title.to_owned(), date.to_owned());
+    assert_eq!(facts, [fact(2, "", "2024-03-12"), fact(1, "The Mill", "")]);
+    let after = read(&folder);
+    assert!(
+        after[0].ends_with("---\n# The Mill\n\nThe wheel stopped.\n"),
+        "{after:?}"
+    );
+    assert!(after[1].starts_with("---\ntags: [kaun]\nmood:   grim # mine\nsession_id: "));
+    assert!(after[1].ends_with("---\nThe bell rang.\n"));
+    assert_eq!(after[2..], before[2..]);
+
+    // A file that changed after the act stops the whole Undo.
+    let mill = folder.join(files[0].0);
+    std::fs::write(&mill, format!("{}More.\n", after[0])).unwrap();
+    shell.click(UNDO);
+    shell.expect_contains("Session 1 - The Mill.md changed on disk.");
+    shell.expect_contains("No note changed.");
+    assert_eq!(read(&folder)[1], after[1]);
+    std::fs::write(&mill, &after[0]).unwrap();
+
+    // One file that fails keeps the others too.
+    let fail_read = splat_campaign::file_batch::fail_read;
+    let bell = folder.join(files[1].0);
+    for failing in [&mill, &bell] {
+        fail_read(Some(failing));
+        shell.click(UNDO);
+        fail_read(None);
+        assert_eq!(read(&folder), after, "{failing:?}");
+    }
+
+    // Splat wrote the bell again, with the same words at the end.
+    for words in ["The bell rang.\nx", "The bell rang.\n"] {
+        set_note(&mut shell, words);
+        shell.press("ctrl-s");
+        assert!(read(&folder)[1].ends_with(words));
+    }
+    shell.click(UNDO);
+    assert_eq!(read(&folder), before);
+
+    // Redo gives the same ids, so what the DM did with a session finds it again.
+    shell.press("ctrl-shift-z");
+    assert_eq!(read(&folder), after);
+    let session = shell.selected_session();
+    shell.click("Play session");
+    shell.update_app(|app| assert!(app.sessions.explicit_play() == session));
+    shell.show_page(Page::Sessions);
+    let refused = undo_use(&mut shell, |_| ());
+    assert_eq!(refused.as_deref(), Some("End play to undo."));
+    assert_eq!(read(&folder), after);
+    shell.click("End play");
+    assert_eq!(undo_use(&mut shell, |_| ()), None);
+    assert_eq!(read(&folder), before, "Undo after play");
+    // The DM closes the message about the play.
+    shell.update_app(|app| {
+        let acts = &mut app.sessions.acts;
+        let played = acts
+            .newest_first()
+            .find(|act| act.words.starts_with("Play of"))
+            .unwrap()
+            .id;
+        acts.dismiss(played);
+    });
+    shell.settle();
+    shell.expect_unclipped(USE);
+
+    // A write that fails leaves every note as it was.
+    shell.refresh_sessions();
+    fail_read(Some(&bell));
+    shell.update_app(|app| app.sessions.use_old_notes());
+    fail_read(None);
+    shell.expect_contains("No note changed.");
+    assert_eq!(read(&folder), before);
+
+    // A file that changed after Splat read it keeps its words, and the offer comes again for it.
+    let outside = "# The Mill\nThe wheel turned again.\n";
+    std::fs::write(&mill, outside).unwrap();
+    shell.update_app(|app| app.sessions.use_old_notes());
+    shell.expect_contains("Session 1 - The Mill.md changed on disk.");
+    assert_eq!(std::fs::read_to_string(&mill).unwrap(), outside);
+    shell.expect_contains("1 note is now a session.");
+    shell.click("Use the rest as sessions");
+    let now = std::fs::read_to_string(&mill).unwrap();
+    assert!(now.contains("session_number: 1\n") && now.ends_with(outside));
+
+    // Another session has unsaved words, and a sync tool deletes its file. The Undo keeps them.
+    let (other, id) = (folder.join("Session 9.md"), uuid::Uuid::from_u128(9));
+    let text = format!("---\nsession_id: {id}\nsession_number: 9\n---\nNight.\n");
+    std::fs::write(&other, text).unwrap();
+    shell.refresh_sessions();
+    shell.update_app(|app| app.sessions.select(Some(id)));
+    set_note(&mut shell, "Night and rain.");
+    std::fs::remove_file(&other).unwrap();
+    assert_eq!(undo_use(&mut shell, |_| ()), None);
+    assert_eq!(std::fs::read_to_string(&mill).unwrap(), outside);
+    assert_eq!(draft_words(&mut shell), "Night and rain.");
+}
+
 /// Templates: a built-in one customized, a new one, delete with Undo, and one Undo history each.
 #[test]
 fn templates_keep_their_words() {
@@ -4602,4 +4794,124 @@ fn the_page_uses_the_window() {
     assert!(views.minimum.2 > 0 && views.minimum.2 < views.narrow.2);
     assert!(views.narrow.2 < views.desktop.2 && views.compact.2 < views.desktop.2);
     assert!(views.desktop.2 < views.tall.2 && views.tall.2 < views.full_4k.2);
+}
+
+/// The files of a large folder are written on another thread, and so is their Undo.
+#[test]
+fn many_notes_of_a_vault_become_sessions() {
+    let mut shell = Shell::new("vault-many", Seed::Campaign);
+    let folder = shell.campaign().path.join("Sessions");
+    std::fs::create_dir_all(&folder).unwrap();
+    let mill = folder.join("The Mill.md");
+    std::fs::write(&mill, "The wheel stopped.\n").unwrap();
+    shell.refresh_sessions();
+    shell.show_page(Page::Sessions);
+    shell.expect_words("1 note in Sessions, and no session number");
+    shell.expect_unclipped("New session");
+    shell.capture("vault-many__01-no-number__1200x800");
+    let file = |n: usize| folder.join(format!("Session {n} - Night {n}.md"));
+    let words = |n: usize| format!("Night {n}.\n");
+    // An edit in another program before the press goes along.
+    for text in ["One.\n".to_owned(), words(1)] {
+        std::fs::write(file(1), text).unwrap();
+        shell.refresh_sessions();
+    }
+    shell.click("Use them as sessions");
+    shell.expect_words("1 note is now a session.");
+    assert!(
+        std::fs::read_to_string(file(1))
+            .unwrap()
+            .ends_with(&words(1))
+    );
+    shell.click("Undo use as sessions");
+    (1..=200).for_each(|n| std::fs::write(file(n), words(n)).unwrap());
+    std::fs::write(folder.join("007_Bell.md"), "The bell rang.\n").unwrap();
+    shell.refresh_sessions();
+    shell.expect_words("201 notes in Sessions are not sessions yet");
+    shell.expect_words("7 · twice");
+    shell.capture("vault-many__02-list__1200x800");
+    let idle = |shell: &mut Shell| {
+        shell.wait_until("the files are written", |root| {
+            !root.app.sessions.using_old_notes()
+        });
+    };
+    let sessions = |shell: &mut Shell| shell.read_app(|app| app.sessions.gv_notes().len());
+    shell.update(|root, window, cx| {
+        root.app.sessions.use_old_notes();
+        assert!(!root.should_close(window, cx), "the window waits");
+        root.app.close_state = crate::CloseState::Open;
+    });
+    idle(&mut shell);
+    assert_eq!(sessions(&mut shell), 201);
+    shell.click("Undo use as sessions");
+    idle(&mut shell);
+    assert_eq!(sessions(&mut shell), 0);
+    assert!((1..=200).all(|n| std::fs::read_to_string(file(n)).unwrap() == words(n)));
+    shell.press("ctrl-shift-z");
+    idle(&mut shell);
+    assert_eq!(sessions(&mut shell), 201);
+    // The DM types while the Undo writes.
+    let types = |sessions: &mut Sessions| {
+        sessions.gv_note_set("The DM types on.");
+    };
+    assert_eq!(undo_use(&mut shell, types), None);
+    idle(&mut shell);
+    assert_eq!(sessions(&mut shell), 0);
+    assert_eq!(draft_words(&mut shell), "The DM types on.");
+
+    // The window closes when all is written, and stays when a note was left out.
+    for left_out in [false, true] {
+        let mut shell = Shell::new(&format!("vault-close-{left_out}"), Seed::Campaign);
+        let folder = shell.campaign().path.join("Sessions");
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = |n: usize| folder.join(format!("Session {n}.md"));
+        (1..=120).for_each(|n| std::fs::write(file(n), "Rain.\n").unwrap());
+        shell.refresh_sessions();
+        if left_out {
+            std::fs::write(file(7), "Rain and wind.\n").unwrap();
+        }
+        shell.update(|root, window, cx| {
+            root.app.sessions.use_old_notes();
+            assert!(!root.should_close(window, cx));
+        });
+        let ended = (0..400).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            shell.idle_until_closed(crate::gui::POLL_EVERY)
+                || !shell.read_app(|app| app.sessions.using_old_notes())
+        });
+        assert!(ended, "the notes are written");
+        let closed = shell.idle_until_closed(std::time::Duration::from_secs(1));
+        assert_eq!(closed, !left_out);
+        if left_out {
+            assert!(shell.page() == Page::Sessions);
+            shell.expect_contains("Session 7.md changed on disk.");
+        }
+    }
+}
+
+/// Takes the newest use of old notes back. `then` runs before the next frame.
+fn undo_use(shell: &mut Shell, then: impl FnOnce(&mut Sessions)) -> Option<String> {
+    let why = shell.update(|root, _, cx| {
+        let sessions = &mut root.app.sessions;
+        let label = Some("Undo use as sessions");
+        let id = sessions
+            .acts
+            .newest_first()
+            .find(|act| act.undo.as_deref() == label)
+            .unwrap()
+            .id;
+        let why = crate::design::acts::undo(sessions, |sessions| &mut sessions.acts, id);
+        then(sessions);
+        cx.notify();
+        why
+    });
+    shell.settle();
+    why
+}
+
+fn draft_words(shell: &mut Shell) -> String {
+    shell.read_app(|app| {
+        let draft = app.sessions.editor_draft(false);
+        draft.map_or_else(String::new, |draft| draft.body.as_str().to_owned())
+    })
 }

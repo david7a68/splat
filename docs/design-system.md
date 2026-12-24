@@ -1322,7 +1322,8 @@ dialog lists the work:
 - Closing never presses Create or Add for the DM. Unsent sheet changes stay on this computer, and Splat asks
   before it sends them.
 - During a package Apply, the dialog says `Closing after Apply` and offers `Stay open`. If Apply fails or
-  leaves a warning, the window stays open on Packages.
+  leaves a warning, the window stays open on Packages. While old notes become sessions, or go back, the
+  dialog says `Closing after the save`. If a note was not changed, the window stays open on Session.
 
 **The campaign switcher.** It is two `Small` lines high in the rail, and its menu extends over the page. Each
 campaign is one line. When two names are equal, the shortest folder suffix that tells them apart follows the
@@ -3672,6 +3673,28 @@ that lost its access, a failed read or a conflict affects only its own row.
 
 ## Sessions and the timeline
 
+### Notes from before Splat
+
+A session folder can have notes that Splat did not make, for example in an Obsidian vault. While the campaign has
+no session, the Session page lists them all in a box that scrolls: number, date, title and the file with its
+folder. A long path keeps its end, so the name of the file stays in view. `Use them as sessions` stands under
+it, before `New session…`. Splat writes only on the press.
+
+- The values come from the name of the file (`sessions/old_notes.rs`). A name gives a number when it is one, starts
+  with `Session`, `Sitzung` or `S` and one, or starts with one and a separator (`12 - The Mill`). A date with the
+  year first is a date, wherever it stands. In doubt, as in `12 March 2024`, `2024 Mill` or `100 NPC names`, there is
+  no number, and the row says `World note`. A number that two files give says `twice`.
+- The list has no file of Splat's own, such as `Timeline.md`, and no copy that a sync tool made after a conflict.
+- When no name gives a number, the page says which names do.
+- The act adds `session_id`, `session_number`, `session_title` and `session_date`. A property that the note has
+  stays as it is. All the files change, or none does. The words of the last read count, so an edit from
+  before it goes along. A file that changed after that read takes no part: Splat says why, and offers
+  `Use the rest as sessions`.
+- Undo gives all the exact files back, or none when one of them has other words. Redo gives the same ids. Words
+  that are not saved stay in their draft, also when the open session is gone after the act.
+- More than 100 files are written on another thread, and the page says so in the place of the buttons.
+- The number of a first `New session…` follows these notes, also when the DM does not use them.
+
 ### Preparing a session
 
 **Header.** The session picker is the page title (Ctrl+Shift+O). It shows the number and the title once
@@ -4296,7 +4319,8 @@ A campaign with no session shows one empty state in place of the grid and the pl
 session…`. Splat reads each step from the campaign and keeps no state for it. A step that is done has a tick and
 says what the campaign has (`4 characters`), and its button still works. The first step that is not done is the
 primary button and has the keyboard. The page has the steps while the campaign has no session, so they come back
-when the DM deletes the only one.
+when the DM deletes the only one. When the session folder has notes from before Splat, `Use old sessions` stands in
+place of `New session…` and opens the Session page ([Notes from before Splat](#notes-from-before-splat)).
 
 The grid shows without a session when the DM uses it already: the campaign has a fight or an event in the
 Timeline, or the DM arranged the tiles or pinned one. `Show the tiles` under the steps keeps the built-in tiles as

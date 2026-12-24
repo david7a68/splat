@@ -1,6 +1,6 @@
 //! The session folder as Splat last read it: the one owner of that read (`SessionFolder`).
 
-use super::page::plain_words;
+use super::page::{old_notes::OldNotes, plain_words};
 use crate::design::memo::{Changed, Revised};
 use crate::matching::{cut_from, find_ignoring_case};
 use splat_campaign::file_batch::{Print, owned::Owned};
@@ -54,6 +54,8 @@ struct Found {
     plans: Option<Arc<[PlanForm]>>,
     /// The DM wrote words under What happened.
     happened: bool,
+    /// Splat did not make this note: it is no session and has no property of Splat.
+    plain: bool,
 }
 
 impl Found {
@@ -106,6 +108,7 @@ pub struct SessionFolder {
     unreadable: Vec<Unreadable>,
     /// Splat could not read a note, here or in a folder below.
     any_unread: bool,
+    old_notes: OldNotes,
     planned: Revised<PlannedIn>,
     remember_due: bool,
     words: Words,
@@ -255,7 +258,8 @@ impl SessionFolder {
             format!("{}\n{}\n{body}", note.label(), note.date)
         });
         self.words.set(&path, &words.unwrap_or_default());
-        let changed = before.as_ref() != Some(&found);
+        // The list of old notes holds the print, so a plain note with other words is a change.
+        let changed = before.as_ref() != Some(&found) || found.plain;
         let kept = Kept {
             stamp,
             settled: stamp.settled(now) && opened,
@@ -335,6 +339,11 @@ impl SessionFolder {
         self.unreadable.sort();
         let unread = |file: &Kept| file.found.broken || !file.found.text;
         self.any_unread = self.files.values().any(unread);
+        let plain = self.files.iter().filter(|(_, file)| file.found.plain);
+        self.old_notes = OldNotes::new(
+            folder,
+            plain.filter_map(|(at, file)| Some((at.clone(), file.print?))),
+        );
         let ids: HashSet<Uuid> = notes.iter().map(|note: &Note| note.id).collect();
         notes.extend(kept.into_iter().filter(|note| !ids.contains(&note.id)));
         self.notes = order_notes(folder, notes, &self.known.paths);
@@ -406,6 +415,10 @@ impl SessionFolder {
 
     pub fn any_unread(&self) -> bool {
         self.any_unread
+    }
+
+    pub fn old_notes(&self) -> &OldNotes {
+        &self.old_notes
     }
 
     pub fn planned(&self) -> &Revised<PlannedIn> {
@@ -520,6 +533,8 @@ fn found_in(path: &Path, bytes: Option<Vec<u8>>, last: Option<Note>) -> (Found, 
             },
             false => Found {
                 text: true,
+                plain: !splat_content_ui::session_notes::properties_yaml(&text)
+                    .is_some_and(crate::world::is_own_file),
                 ..Found::default()
             },
         };
@@ -544,6 +559,7 @@ fn found_in(path: &Path, bytes: Option<Vec<u8>>, last: Option<Note>) -> (Found, 
         listed: super::listed_blocks(blocks),
         plans: Some(plans.filter(PlanForm::may_plan).collect()),
         happened: super::page::written_prose(&headings).is_some(),
+        plain: false,
     };
     (found, Some(body))
 }

@@ -171,6 +171,11 @@ fn unconfirmed_action(names: &str) -> String {
 }
 
 impl Splat {
+    /// One act writes many files of the campaign now.
+    pub(crate) fn writes_campaign(&self) -> bool {
+        self.campaign_content.applying() || self.sessions.using_old_notes()
+    }
+
     /// Each editor restores the drafts it can show, then writes its work over them. An editor
     /// that restores forms comes before one that can flush the same file.
     pub(crate) fn collect_drafts(&mut self, pages: &mut pages::States, ctx: &StateContext) {
@@ -257,6 +262,8 @@ impl Splat {
             return Some("Wait for processing to finish, or cancel it, to change campaigns.");
         } else if self.campaign_content.applying() {
             return Some("Wait until Apply has finished.");
+        } else if sessions.using_old_notes() {
+            return Some("Wait until the notes are saved to change campaigns.");
         } else if party.unconfirmed() && self.recovery.campaign.is_none() {
             return Some(
                 "Review your sheet changes in Party before changing campaigns. Splat cannot keep a local copy.",

@@ -346,7 +346,7 @@ impl SplatRoot {
 
     /// Save what can be saved now. Work that would be lost opens the close prompt.
     pub fn should_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.app.campaign_content.applying() {
+        if self.app.writes_campaign() {
             if !matches!(self.app.close_state, CloseState::AfterApply(_)) {
                 self.app.close_state = CloseState::AfterApply(Vec::new());
             }
@@ -479,17 +479,21 @@ impl SplatRoot {
         let CloseState::AfterApply(accepted) = &self.app.close_state else {
             return false;
         };
-        if self.app.campaign_content.applying() {
+        if self.app.writes_campaign() {
             self.ctx.request_repaint();
             return false;
         }
         let accepted = accepted.clone();
         self.app.close_state = CloseState::Open;
-        if applied {
+        let used = self.app.sessions.used_old_notes();
+        if applied || used == Some(true) {
             return self.close_and_lose(&accepted) || self.should_close(window, cx);
         }
         // Stay at the result of a write that failed.
-        self.app.open_campaign(CampaignTab::Packages);
+        match used {
+            Some(_) => self.app.page = Page::Sessions,
+            None => self.app.open_campaign(CampaignTab::Packages),
+        }
         cx.notify();
         false
     }
@@ -1169,7 +1173,7 @@ impl SplatRoot {
             self.review_dialog(window, cx),
             copy.then(|| pages::library::render_copy_dialog(self, window, cx)),
             match self.app.close_state {
-                CloseState::AfterApply(_) => Some(close::waiting_for_apply(window, cx)),
+                CloseState::AfterApply(_) => Some(close::waiting_for_files(self, window, cx)),
                 CloseState::AfterKeys(_) => Some(close::waiting_for_keys(window, cx)),
                 CloseState::Prompt(_) => Some(close::prompt(self, window, cx)),
                 CloseState::Open => None,

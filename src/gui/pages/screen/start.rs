@@ -60,6 +60,8 @@ fn steps(root: &SplatRoot, cx: &Context<SplatRoot>) -> [Step; 3] {
         None,
     ];
     let next = done.iter().position(Option::is_none);
+    // A vault can have its sessions already. The Session page says how to use them.
+    let old = root.app.sessions.old_notes().count();
     let button = |at, id, label| kit::Button::primary_when(next == Some(at), id, label);
     let [party, encounter, session] = done;
     let built = encounter.is_some();
@@ -84,13 +86,21 @@ fn steps(root: &SplatRoot, cx: &Context<SplatRoot>) -> [Step; 3] {
             ),
             help: "Choose the creatures of a first fight.",
         },
-        Step {
-            done: session,
-            button: button(2, "screen-start-session", "New session")
-                .opens_form()
-                .hint(kit::new_key::hint("New session"))
-                .on_click(kit::clicked(cx, planner::start_new_session)),
-            help: "Write the plan. Then this page shows it while you play.",
+        match old {
+            0 => Step {
+                done: session,
+                button: button(2, "screen-start-session", "New session")
+                    .opens_form()
+                    .hint(kit::new_key::hint("New session"))
+                    .on_click(kit::clicked(cx, planner::start_new_session)),
+                help: "Write the plan. Then this page shows it while you play.",
+            },
+            _ => Step {
+                done: session,
+                button: button(2, "screen-start-session", "Use old sessions")
+                    .on_click(cx.listener(|root, _, _, cx| root.show_page(Page::Sessions, cx))),
+                help: "The session folder has notes from before Splat.",
+            },
         },
     ]
 }

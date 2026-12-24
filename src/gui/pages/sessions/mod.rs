@@ -25,7 +25,7 @@ pub(crate) mod tests;
 use crate::encounter_run::{Run, SavedRunInfo};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::processing::settings::ProcessingSettings;
-use crate::sessions::page::{OpenFight, Plan, Sessions};
+use crate::sessions::page::{OldNote, OpenFight, Plan, Sessions};
 use crate::timeline::Book;
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Pixels, Styled, Window, div, px};
 use std::ops::Range;
@@ -54,6 +54,8 @@ pub struct State {
     list_opens: bool,
     pub(super) template_keys: crate::gui::kit::KeyList,
     pub(super) list_index: crate::gui::kit::KeptIndex,
+    old_keys: crate::gui::kit::KeyList,
+    old_index: crate::gui::kit::KeptIndex,
     saved_runs: Option<(SavedRunsKey, std::rc::Rc<crate::encounters::SavedRuns>)>,
 }
 
@@ -444,6 +446,117 @@ fn folder_fault(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement
     column.child(message).into_any_element()
 }
 
+/// One line of the old notes: the number, the date, the title and the file.
+fn old_note_line(row: gpui::Div, [number, date, title, file]: [gpui::Div; 4]) -> gpui::Div {
+    row.w_full()
+        .gap(theme::S)
+        .child(number.w(gpui::relative(0.16)).flex_none())
+        .child(date.w(gpui::relative(0.18)).flex_none())
+        .child(title.flex_1().min_w_0())
+        .child(file.flex_1().min_w_0())
+}
+
+/// The folder has notes from before Splat. The DM sees what each file name gives before the press.
+fn old_notes(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) -> AnyElement {
+    let old = root.app.sessions.old_notes();
+    let (rows, count) = (std::sync::Arc::clone(&old.rows), old.count());
+    let writing = root.app.sessions.using_old_notes();
+    let folder = std::path::Path::new(root.app.sessions.folder_text());
+    let folder = crate::sessions::path_name(folder);
+    let ids = |rows: &[OldNote]| {
+        rows.iter()
+            .map(|row| Some(row.file.clone().into()))
+            .collect()
+    };
+    let index = root.pages.sessions.old_index.of(&rows, ids);
+    let height = theme::Density::Scan.row();
+    let keys = kit::Keys::new(
+        rows.len(),
+        (window.viewport_size().height * 0.4 / height) as usize,
+        |root: &mut SplatRoot| &mut root.pages.sessions.old_keys,
+        move |_| std::rc::Rc::clone(&index),
+        |_, _, _, _| true,
+    );
+    let draw = |root: &mut SplatRoot, at: usize, _: &mut Window, _: &mut Context<_>| {
+        let row = root.app.sessions.old_notes().rows.get(at)?;
+        let (c, file) = (theme::colors(), row.file.clone());
+        let cell = |words: String| kit::text::one_line(theme::Type::Small, c.muted, words);
+        let number = match row.number {
+            None => cell("World note".to_owned()),
+            Some(n) if row.twice => {
+                let words = format!("{n} · twice");
+                kit::text::one_line(theme::Type::Body, c.result.warning, words)
+            }
+            Some(n) => kit::text::one_line(theme::Type::Body, c.text, n.to_string()),
+        };
+        let date = cell(row.date.clone().unwrap_or_else(|| "No date".to_owned()));
+        let title = kit::text::one_line(theme::Type::Body, c.text, row.title.clone());
+        // A long folder leaves the name of the file in view.
+        let path = kit::text::path_line(theme::Type::Small, c.muted, file.clone());
+        let cells = [number, date, title, path];
+        let line = old_note_line(kit::h_flex(), cells);
+        Some(kit::Row::new(id(format!("old-note:{file}")), file).child(line))
+    };
+    let list = keys.list(
+        "old-notes",
+        "Notes in the session folder",
+        root,
+        height,
+        draw,
+        cx,
+    );
+    let words = ["Number", "Date", "Title", "File"].map(kit::secondary_text);
+    // The cells stand in a row, inside the focus frame and the scroll bar of the list.
+    let edge = theme::S + theme::FOCUS_WIDTH;
+    let heads = kit::h_flex().pl(edge).pr(edge + theme::SCROLL_BAR_WIDTH);
+    let heads = old_note_line(heads, words);
+
+    let new = kit::Button::primary_when(count == 0, "session-empty-new", "New session")
+        .opens_form()
+        .hint(kit::new_key::hint("New session"))
+        .on_click(kit::clicked(cx, new_item));
+    let use_them = kit::Button::primary("session-use-old", "Use them as sessions")
+        .on_click(kit::clicked(cx, |root| root.app.sessions.use_old_notes()));
+    let acts = match (writing, count) {
+        (true, _) => kit::secondary_text(format!("Making {count} sessions…")),
+        (_, 0) => kit::button::line([new]),
+        _ => kit::button::line([use_them, new]),
+    };
+    let notes = |n| crate::design::count(n, "note", "notes");
+    let (title, then) = match count {
+        0 => (
+            format!("{} in {folder}, and no session number", notes(rows.len())),
+            "Splat can use a note as a session when the name of the file starts with the number: \
+             “Session 12 - The Mill” or “12 - The Mill”.",
+        ),
+        1 => (
+            format!("1 note in {folder} is not a session yet"),
+            OLD_NOTES,
+        ),
+        n => (
+            format!("{} in {folder} are not sessions yet", notes(n)),
+            OLD_NOTES,
+        ),
+    };
+    let body = kit::v_flex()
+        .w_full()
+        .gap(theme::XS)
+        .child(heads)
+        .child(list)
+        .child(acts.pt(theme::S).min_h(theme::Density::Read.control()));
+    super::page_empty(
+        crate::Page::Sessions,
+        icons::SESSIONS,
+        title,
+        Some(then),
+        body,
+    )
+    .into_any_element()
+}
+
+const OLD_NOTES: &str = "Splat adds the number, the date and the title in this list to each note as \
+    properties, and changes no other word. Check the numbers first. A World note stays as it is.";
+
 fn notes_view(
     root: &mut SplatRoot,
     width: Pixels,
@@ -453,7 +566,9 @@ fn notes_view(
     let sessions = &root.app.sessions;
     let holding = sessions.gv_locked();
     if !sessions.gv_form_open() && !holding && sessions.gv_selected().is_none() {
-        let content = if sessions.gv_none_yet() {
+        let content = if sessions.gv_none_yet() && !sessions.old_notes().rows.is_empty() {
+            old_notes(root, window, cx)
+        } else if sessions.gv_none_yet() {
             let button = kit::Button::primary("session-empty-new", "New session")
                 .opens_form()
                 .hint(kit::new_key::hint("New session"))

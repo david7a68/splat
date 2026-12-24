@@ -48,6 +48,9 @@ mod links;
 mod list;
 #[path = "note.rs"]
 mod note;
+#[path = "old_notes.rs"]
+pub(super) mod old_notes;
+pub use old_notes::OldNote;
 #[path = "panel.rs"]
 mod panel;
 #[path = "plan.rs"]
@@ -193,6 +196,7 @@ pub struct Sessions {
     folder_error: Option<FolderFault>,
     folder_text: String,
     saved_folder_text: String,
+    old_write: old_notes::OldWrite,
     /// The last Save wrote the folder that the field shows.
     pub(super) folder_saved: bool,
     folder_files: Option<Result<usize, String>>,
@@ -340,6 +344,7 @@ impl Sessions {
         self.follow_left();
         self.follow_newest();
         self.poll_recordings(ctx);
+        self.poll_old_notes(ctx);
         for draft in self.drafts_mut() {
             if draft.autosaves() {
                 #[cfg(not(any(test, feature = "test-support")))]
@@ -445,6 +450,7 @@ impl Sessions {
         self.event_act = None;
         self.wants_move_run = None;
         self.stays = None;
+        self.old_write = Default::default();
         self.campaign = active.cloned();
         self.initial_panel = PanelState::Auto;
         self.folder_error = None;
