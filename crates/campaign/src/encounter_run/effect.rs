@@ -656,6 +656,7 @@ mod tests {
     #[test]
     fn a_stat_block_gives_its_counters() {
         let body = "## Actions\n\n**Fire Breath (Recharge 5–6).** *Dexterity Saving Throw:* DC 13.\n\n*Ember Spit (2/Day).* Ranged Attack Roll: +4.\n\nBite. Melee Attack Roll: +5.\n\n## Legendary Actions\n\nLegendary Action Uses: 3. Immediately after another creature’s turn, the drake can expend a use.";
+        let list = "- **Toll (Recharge 6).** *Wisdom Saving Throw:* DC 12.\n- **Echo (2/Day).** *Hit:* 7 (2d6) Thunder damage.";
         let spells = "Spellcasting. The naga casts one of the following spells (spell save DC 14):\n\nAt Will: Mage Hand, Minor Illusion\\\n2/Day Each: Detect Thoughts, *Hold Person* (level 3 version)\\\n1/Day: Fly, Levitate";
         for (body, counters) in [
             (
@@ -671,10 +672,7 @@ mod tests {
                 &["Legendary actions 2 of 2"],
             ),
             ("Bite. Melee Attack Roll: +5.", &[]),
-            (
-                "- **Toll (Recharge 6).** *Wisdom Saving Throw:* DC 12.\n- **Echo (2/Day).** *Hit:* 7 (2d6) Thunder damage.",
-                &["Toll recharge 6", "Echo 2 of 2"],
-            ),
+            (list, &["Toll ready", "Echo 2 of 2"]),
             (
                 spells,
                 &[
@@ -686,6 +684,15 @@ mod tests {
         ] {
             assert_eq!(from_stat_block(body), counters);
         }
+        // The first item keeps the place that a saved fight has for its paragraph.
+        let from = from_stat_block(list)
+            .into_iter()
+            .map(|counter| match counter {
+                Condition::Effect(effect) => effect.from,
+                Condition::Label(_) => None,
+            });
+        let places = ["action 0", "action 0.1"].map(|place| Some(place.to_owned()));
+        assert_eq!(from.collect::<Vec<_>>(), places);
     }
 
     /// Each move of an effect: its words after the move, and the Log's line or the refusal.

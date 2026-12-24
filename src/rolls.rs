@@ -1386,6 +1386,12 @@ mod tests {
         ];
         assert_eq!(tiles.collect::<Vec<_>>(), expected);
         assert!(all[0].1.text.contains("or be stunned"));
+        let (_, item, spells) = dice_text::paragraphs(text).last().unwrap();
+        assert_eq!(
+            (item, spells),
+            (0, "- **At Will:** Light\n- **1/Day:** Bless"),
+            "a list of spells stays whole"
+        );
         // One section of the body keeps the whole body's numbers.
         let section = actions_of(&text[text.find("Fireball").unwrap()..]);
         assert_eq!(place_of(&all, &section[0].1), Some(3));

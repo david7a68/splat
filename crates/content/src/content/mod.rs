@@ -234,24 +234,35 @@ fn reference(value: &str) -> Result<Reference, String> {
     }
 }
 
+/// The property that each kind has. The usual kind of a property comes first.
+const KIND_FIELDS: [(&str, &str); 16] = [
+    ("package", "splat_namespace"),
+    ("campaign", "splat_namespace"),
+    ("creature", "splat_creature"),
+    ("item", "splat_item"),
+    ("container", "splat_item"),
+    ("spell", "splat_spell"),
+    ("effect", "splat_effect"),
+    ("encounter", "splat_encounter"),
+    ("encounter_group", "splat_encounter_group"),
+    ("world", "splat_world"),
+    ("sequence", "splat_sequence"),
+    ("rule", "splat_rule"),
+    ("rule_group", "splat_rule_group"),
+    ("strategy", "splat_strategy"),
+    ("seed", "splat_seed"),
+    ("reference", "splat_reference"),
+];
+
 fn required_field(kind: &str) -> Option<&'static str> {
-    match kind {
-        "package" | "campaign" => Some("splat_namespace"),
-        "creature" => Some("splat_creature"),
-        "item" | "container" => Some("splat_item"),
-        "spell" => Some("splat_spell"),
-        "effect" => Some("splat_effect"),
-        "encounter" => Some("splat_encounter"),
-        "encounter_group" => Some("splat_encounter_group"),
-        "world" => Some("splat_world"),
-        "sequence" => Some("splat_sequence"),
-        "rule" => Some("splat_rule"),
-        "rule_group" => Some("splat_rule_group"),
-        "strategy" => Some("splat_strategy"),
-        "seed" => Some("splat_seed"),
-        "reference" => Some("splat_reference"),
-        _ => None,
-    }
+    let mut fields = KIND_FIELDS.iter();
+    fields.find(|(of, _)| *of == kind).map(|(_, field)| *field)
+}
+
+/// The kind of a note that has this property.
+pub fn kind_of_field(field: &str) -> Option<&'static str> {
+    let mut fields = KIND_FIELDS.iter();
+    fields.find(|(_, own)| *own == field).map(|(kind, _)| *kind)
 }
 
 struct Identity {
