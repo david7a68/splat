@@ -314,7 +314,7 @@ Read the part's doc comment and its callers. See
 | Find and edit a passage | [`FindBar`](../src/gui/kit/find.rs) owns the query, the options, navigation, Edit match and Replace | Which documents share the same `FindHandle` |
 | Show copy confirmation | [`Button::copied`](../src/gui/kit/button.rs) reserves both labels and keeps the action name. [`Copied`](../src/gui/kit/copied.rs) writes the text or the file and times the confirmation | Supply the owner and the text or file |
 | Adjust column width | [`EdgeColumn`](../src/gui/kit/edge.rs) and [`ListDetail`](../src/gui/kit/panes.rs) support drag, arrows, Home and double-click. They keep the automatic width until the edge moves | Supply a column, its natural width and its range |
-| Switch pages with tabs or a picker | [Tabs](../src/gui/kit/tabs.rs) keeps Ctrl+Tab and Ctrl+Shift+Tab in the same scope with either control | Give the row its choices, current index and action. Use `on_rename` for names the DM can change |
+| Switch pages with tabs or a picker | [Tabs](../src/gui/kit/tabs.rs) keeps Ctrl+Tab and Ctrl+Shift+Tab in the same scope with either control | Give the row its choices, current index and action. Use `on_rename` for names the DM can change and `menus` for all actions of a tab |
 | Keep actions beside a selection | [Floating bar](../src/gui/kit/menu.rs) has the same frame as a popup and keeps pane and tab keys active | Place the bar and supply its actions |
 | Offer choices from a button, a status or an icon | [`MenuButton`](../src/gui/kit/menu.rs) shows a scroll bar for a long list and brings the focused choice into view | Give stable keys, labels and any identifying details. Use `menu::row_shortcuts` for a row with its own controls |
 | Open a menu at a point | [`LayerMenu::at`](../src/gui/kit/menu.rs) fits the menu inside the window | Supply a point relative to the parent and the actions |
@@ -2398,7 +2398,8 @@ On **Canvases**, count canvases in the World header. Keep **Canvas…** in **New
 With no canvases, centre an example and **New canvas**. Offer Reload if the folder could not be read.
 Centre the first hint on an empty board. Put the canvas names and **New canvas** in one row.
 When the column is at least 610 px wide, put **Add note**, the card picker and zoom on that row too.
-Double-click or right-click a tab, or press F2 there, to rename the canvas. Escape returns to the tab.
+Double-click a tab, or press F2 there, to rename the canvas. Escape returns to the tab.
+Right-click a tab or press Shift+F10 there for **Rename…** and **Remove canvas**. The menu acts on that tab.
 A rename changes each link to the canvas file too, by the rules of a [note](#files-and-repairs): Splat opens no
 canvas from a link, but Obsidian does. The result counts the files and names each one that keeps the old name.
 Use tabs while they fit, then a picker at most 280 px wide. When Ctrl+Tab or Ctrl+Shift+Tab reaches
@@ -2426,13 +2427,15 @@ Resolve a draft of that card first. Replace the text with the note on the same c
 One Undo restores the original canvas and removes the new note. Check both files and any new uses of
 the note before doing either. A change of campaign folder ends the canvas history.
 
-A new text card has the width of a note card. At each visit, fit its height to the lines up to 280 px
+A new text card has the width of a note card. At each visit, fit its height to the lines up to 400 px
 if the saved height is within 2 px of that fit. Keep a different saved size. Scroll long text.
+**Duplicate** (Ctrl+D) puts a second text card in the next free space, with every field of the first.
 
 **Add a note.** **Add note** becomes **Cancel** while the picker is open. Put it in free space to the
 right of the selected card, then below it, then as close to the middle of the view as possible. If the view
 is full, pan to show the picker. Cancel reverses that pan until the DM pans or zooms. The new card takes
-the picker's place. With the picker open, double-click empty space to place it there. Keep the picker inside the
+the picker's place. For a note with words, it takes their height, up to 400 px. It keeps room for four
+lines, so that it opens in place. A created note starts at 280 px. With the picker open, double-click empty space to place it there. Keep the picker inside the
 view and use the accent outline only when it stands at the chosen point. Mark a note that is
 already `On canvas`, and go to its card when the DM chooses it. Only a unique best name is chosen before the DM
 presses Down. With no matches, Enter creates a plain note for a valid unfiltered name once the index is current.
@@ -2450,6 +2453,8 @@ Show the full name on hover when cut. After a drop on the title, wait for the po
 Leave the shortcuts in **Keys** (F1). One click selects the card.
 A double-click edits it at the words under the pointer. Enter on the title gives the keyboard to the editor,
 and **Done** or Escape returns to the title. The card owns its place and its arrows. World owns the words of each note.
+The wheel over a selected card scrolls its words, then the board. Tab reaches them for the reading keys.
+A selected card has the first 4000 px of a note, and the editor has it all.
 **Open in World** opens that exact file,
 and Back returns to the card. Show **Insert link** only beside the session draft.
 
@@ -2466,7 +2471,7 @@ colour until the DM changes it. Keep the colour visible inside the selection bor
 Add note leaves space for all these items. Ctrl+Alt+arrows work on every item.
 Tab into long text to use the reading keys.
 
-Drag the lower right corner of a selected note or text card to resize it, or press Ctrl+Shift
+Drag the right edge, the bottom edge or the lower right corner of a selected note or text card to resize it, or press Ctrl+Shift
 and an arrow key on the title. Save the size on release. Escape cancels a drag.
 Drag a note or text card to move it. While editing a note, drag its title. Pan past the outer cards by dragging empty
 space. Holding a card within 40 px of an edge scrolls the board. Shift+click adds or removes a card
@@ -2520,7 +2525,8 @@ parallel arrows. Centre the label on the curve in Small at every zoom, including
 is shorter than the label and arrowhead together, show the label only on hover or selection.
 Every arrow has a 24 px target, even without a label. Click the line or press Space to select it.
 Double-click or Enter edits the label. The bar and menu also offer **Go to target** and **Remove arrow**.
-Delete removes the selected arrow. An arrow keeps its identity only while its ID and both ends match.
+**Reverse** in the menu swaps the ends with their sides and keeps the label.
+Delete removes the selected arrow. An arrow keeps its identity only while its ID and both ends match, in either direction.
 Escape, a click away or leaving the page closes the field. Keep unfinished words with each arrow on
 its open canvas. They follow a rename in Splat and return with Undo after a removal. If a reload
 finds the file gone, its unfinished labels go with it. **Resume label** opens the last changed label,

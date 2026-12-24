@@ -84,8 +84,8 @@ pub(super) fn commands(
         let add = canvas::Add::new(root, commands[0].campaign, &commands[0].note);
         let choose = add.can_choose().then(|| add.clone());
         let label = format!("Add to canvas · {}", add.destination());
-        rows.push(kit::RowCommand::menu(label, move |root, _, cx| {
-            add.press(root);
+        rows.push(kit::RowCommand::menu(label, move |root, window, cx| {
+            add.press(root, window);
             cx.notify();
         }));
         rows.extend(choose.map(|add| {
@@ -151,7 +151,12 @@ pub(super) fn title_menu(
             .item(kit::MenuItem::new("Copy link").on_click(copy))
             .item(choice("Open in Lookup", open))
             .item(
-                choice("Add to canvas", Box::new(move |root| add.press(root))).detail(destination),
+                kit::MenuItem::new("Add to canvas")
+                    .detail(destination)
+                    .on_click(cx.listener(move |root, _, window, cx| {
+                        add.press(root, window);
+                        cx.notify();
+                    })),
             );
         if let Some(add) = choose {
             menu = menu.item(choice(

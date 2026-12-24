@@ -1,4 +1,5 @@
 //! The words of a card: a preview, or World's own draft in the editor.
+use super::viewport;
 use crate::gui::pages::world::{self, reader};
 use crate::gui::theme::{self, TypeFace as _};
 use crate::gui::{SplatRoot, kit, links};
@@ -6,7 +7,7 @@ use crate::lookup::{Item, NoteFile, card::Destination};
 use crate::world::texts::{Place, TextState, TextView};
 use gpui::{
     AnyElement, App, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
-    Styled, Window, div, prelude::FluentBuilder as _,
+    Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use uuid::Uuid;
 
@@ -26,6 +27,9 @@ pub(super) fn card_words<'a>(item: &'a Item, held: Option<&'a TextView>) -> &'a 
         |view| &view.words,
     )
 }
+
+/// A selected card draws and scrolls about 200 lines. The editor has the rest of a longer note.
+const READ: Pixels = px(4000.);
 
 pub(super) enum State {
     Existing(Option<usize>),
@@ -95,6 +99,29 @@ pub(super) fn preview(
         .into_any_element()
 }
 
+/// The height that shows the words of a new card. Four lines leave room to edit them there.
+pub(super) fn fitted(root: &SplatRoot, item: &Item, window: &Window) -> i32 {
+    let Some((campaign, index)) = world::world(root) else {
+        return viewport::CARD_HEIGHT;
+    };
+    let held = root.app.world_notes.texts();
+    let held = held.held_view(&campaign, &NoteFile::of(&item.entry));
+    let above = viewport::card_frame() + super::properties::height(root, item, &index);
+    let inset = (theme::S + theme::FOCUS_WIDTH) * 2.;
+    let width = px(viewport::CARD_WIDTH as f32) - inset - theme::SCROLL_BAR_WIDTH;
+    let most = px(viewport::CARD_MOST as f32) - above;
+    let mut hits = kit::markdown::CardHits::default();
+    kit::markdown::card(
+        card_words(item, held.as_ref()),
+        width,
+        most,
+        &mut hits,
+        window,
+    );
+    let words = hits.height.max(viewport::least_words());
+    f32::from((above + words).ceil()) as i32
+}
+
 fn warning(
     campaign: Uuid,
     file: &NoteFile,
@@ -141,7 +168,12 @@ pub(super) fn render(
     // The preview has the lines of the editor, which keeps the room of its scroll bar.
     let (width, height) = (room.0 - theme::SCROLL_BAR_WIDTH, room.1);
     if !super::editing(root, card) {
-        return preview(root, at, (width, height), Some(hits), window);
+        if !super::chosen(root, card) {
+            return preview(root, at, (width, height), Some(hits), window);
+        }
+        let words = preview(root, at, (width, height.max(READ)), Some(hits), window);
+        let id = ElementId::Name(format!("canvas-read-{card}").into());
+        return kit::scroll_column(id, words).reading().into_any_element();
     }
     let Some((campaign, index)) = world::world(root) else {
         return div().into_any_element();

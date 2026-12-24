@@ -732,6 +732,23 @@ impl Board {
         })
     }
 
+    /// A second text card with every field of the first, also those that Splat does not read.
+    pub fn duplicate(&mut self, id: &str, (x, y): (i32, i32)) -> Result<String, String> {
+        if !matches!(self.require(id)?.content, Content::Text(_)) {
+            return Err("Duplicate a text card. A note has one card on each canvas.".into());
+        }
+        let copy = crate::hermetic::new_uuid().simple().to_string();
+        self.change(("Duplicated", "duplicate"), "text card", |file| {
+            let mut node = item(&mut file.nodes, id).clone();
+            node.edit(|node| {
+                node["id"] = json!(copy);
+                (node["x"], node["y"]) = (x.into(), y.into());
+            });
+            file.nodes.push(node);
+        })?;
+        Ok(copy)
+    }
+
     pub fn move_card(&mut self, id: &str, x: i32, y: i32) -> Result<(), String> {
         self.move_cards(&BTreeMap::from([(id.to_owned(), (x, y))]))
     }
@@ -843,6 +860,21 @@ impl Board {
         }
         self.change(("Changed", "change to"), "arrow label", |document| {
             item(&mut document.edges, id).edit(|edge| edge["label"] = label.into());
+        })
+    }
+
+    /// Each end keeps its card, its side and its mark. Only the direction changes.
+    pub fn reverse_edge(&mut self, id: &str) -> Result<(), String> {
+        self.edge(id).ok_or("Choose an arrow on this canvas.")?;
+        self.change(("Reversed", "reverse"), "arrow", |document| {
+            item(&mut document.edges, id).edit(|edge| {
+                let fields = edge.as_object_mut().unwrap();
+                for (from, to) in [("fromNode", "toNode"), ("fromSide", "toSide")] {
+                    let (start, end) = (fields.remove(from), fields.remove(to));
+                    fields.extend(end.map(|value| (from.to_owned(), value)));
+                    fields.extend(start.map(|value| (to.to_owned(), value)));
+                }
+            });
         })
     }
 

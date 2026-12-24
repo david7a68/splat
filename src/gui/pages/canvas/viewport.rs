@@ -20,6 +20,8 @@ use std::rc::Rc;
 
 pub(super) const CARD_WIDTH: i32 = 276;
 pub(super) const CARD_HEIGHT: i32 = 280;
+/// A new card takes the height of its words, up to this.
+pub(super) const CARD_MOST: i32 = 400;
 const GAP: i32 = 36;
 // GPUI's div starts a drag above this distance. Its DRAG_THRESHOLD is private.
 const DRAG_THRESHOLD: f64 = 2.;
@@ -445,6 +447,8 @@ struct Grip {
     revision: Revision,
     index: usize,
     start: Point<Pixels>,
+    /// An edge changes the width or the height. The corner changes both.
+    axes: (bool, bool),
 }
 
 fn resized(card: &Card, dx: i32, dy: i32) -> (i32, i32) {
@@ -463,11 +467,21 @@ impl Grip {
         }
         let card = tab.board.cards().get(self.index)?;
         let delta = (mouse - self.start).map(|v| (f32::from(v) / tab.view.scale()).round() as i32);
-        Some((card, resized(card, delta.x, delta.y)))
+        let (dx, dy) = (
+            if self.axes.0 { delta.x } else { 0 },
+            if self.axes.1 { delta.y } else { 0 },
+        );
+        Some((card, resized(card, dx, dy)))
     }
 }
 
-fn grip(root: &SplatRoot, layout: &geometry::Layout, cx: &Context<SplatRoot>) -> Option<Div> {
+/// The right edge, the bottom edge and the corner of the selected card, in this order.
+fn grips(
+    root: &SplatRoot,
+    layout: &geometry::Layout,
+    lines: &Rc<Vec<arrows::Line>>,
+    cx: &Context<SplatRoot>,
+) -> Option<[Div; 3]> {
     let id = super::selected(root)?;
     let board = super::board(root)?;
     let card = board.card(id)?;
@@ -477,37 +491,78 @@ fn grip(root: &SplatRoot, layout: &geometry::Layout, cx: &Context<SplatRoot>) ->
     {
         return None;
     }
-    let corner = layout.rect(card).bottom_right();
+    let rect = layout.rect(card);
     let index = board.card_index(id)?;
     let revision = layout.revision;
-    let press = cx.listener(move |root, event: &gpui::MouseDownEvent, _, cx| {
-        root.pages
-            .canvas
-            .viewport()
-            .hand
-            .set(Some(Hand::Resize(Grip {
+    let target = theme::MIN_TARGET;
+    let corner = rect.bottom_right() - point(theme::L, theme::L);
+    // Inside the card an edge stays clear of the scroll bar of the words.
+    let edge = rect.bottom_right() - point(S, S);
+    use gpui::{CursorStyle, size};
+    let parts = [
+        (
+            (true, false),
+            Bounds::new(
+                point(edge.x, rect.top()),
+                size(target, corner.y - rect.top()),
+            ),
+            CursorStyle::ResizeLeftRight,
+            "Resize the width of",
+        ),
+        (
+            (false, true),
+            Bounds::new(
+                point(rect.left(), edge.y),
+                size(corner.x - rect.left(), target),
+            ),
+            CursorStyle::ResizeUpDown,
+            "Resize the height of",
+        ),
+        (
+            (true, true),
+            Bounds::new(corner, size(target, target)),
+            CursorStyle::ResizeUpLeftDownRight,
+            "Resize",
+        ),
+    ];
+    let title = super::title(root, id);
+    Some(parts.map(|(axes, at, cursor, name)| {
+        let lines = lines.clone();
+        let press = cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
+            let state = root.pages.canvas.viewport();
+            // An arrow that leaves the card keeps its own target.
+            if axes != (true, true)
+                && let Some(line) = arrows::hit(&lines, state.point(event.position))
+            {
+                let act = arrows::Action::press(event);
+                return arrows::act(root, revision, lines[line].index(), act, window, cx);
+            }
+            state.hand.set(Some(Hand::Resize(Grip {
                 revision,
                 index,
                 start: event.position,
+                axes,
             })));
-        cx.stop_propagation();
-        cx.notify();
-    });
-    let handle = kit::h_flex()
-        .absolute()
-        .left(corner.x - theme::L)
-        .top(corner.y - theme::L)
-        .size(theme::MIN_TARGET)
-        .items_center()
-        .justify_center()
-        .occlude()
-        .cursor(gpui::CursorStyle::ResizeUpLeftDownRight)
-        .child(kit::icon(icons::DRAG, Type::Small, colors().accent).bg(colors().raised))
-        .on_mouse_down(MouseButton::Left, press);
-    Some(kit::target(
-        handle,
-        format!("Resize {}", super::title(root, id)),
-    ))
+            cx.stop_propagation();
+            cx.notify();
+        });
+        let mut handle = kit::h_flex()
+            .absolute()
+            .left(at.left())
+            .top(at.top())
+            .w(at.size.width)
+            .h(at.size.height)
+            .items_center()
+            .justify_center()
+            // Another button and the wheel reach what is under the handle.
+            .cursor(cursor)
+            .on_mouse_down(MouseButton::Left, press);
+        if axes == (true, true) {
+            let icon = kit::icon(icons::DRAG, Type::Small, colors().accent);
+            handle = handle.child(icon.bg(colors().raised));
+        }
+        kit::target(handle, format!("{name} {title}"))
+    }))
 }
 
 key_table::actions! {
@@ -518,6 +573,7 @@ key_table::actions! {
         Resize [Chord::CtrlShift("left"), Chord::CtrlShift("right"), Chord::CtrlShift("up"), Chord::CtrlShift("down")] => "Resize the card",
         Far [Chord::ShiftArrows] => "Move the card five steps",
         Neighbour [Chord::CtrlAltArrows] => "Go to the next card in that direction",
+        Duplicate [Chord::Ctrl("d")] => "Duplicate the text card",
         Arrow [Chord::Plain("a")] => "Draw an arrow to another card",
     }
 }
@@ -610,9 +666,13 @@ fn card_key_down(
         {
             return true;
         }
-        CardKey::Arrow | CardKey::Remove if event.is_held => return true,
+        CardKey::Arrow | CardKey::Remove | CardKey::Duplicate if event.is_held => return true,
         CardKey::Arrow => {
             super::controls::draw_arrow(root, id, true, window, cx);
+            return true;
+        }
+        CardKey::Duplicate => {
+            super::controls::duplicate(root, id, drag.revision);
             return true;
         }
         CardKey::Remove => {
@@ -702,6 +762,16 @@ fn key_release(
         place(root, &drag, to);
         cx.notify();
     }
+}
+
+/// The room of a card that its title and its edges take.
+pub(super) fn card_frame() -> Pixels {
+    (XS + theme::FOCUS_WIDTH) * 2. + Density::Read.control() + XS
+}
+
+/// A card with less room for its words opens in World instead of in place.
+pub(super) fn least_words() -> Pixels {
+    Type::Prose.line_px() * 4.
 }
 
 fn named(part: &str, id: &str) -> ElementId {
@@ -908,6 +978,11 @@ fn note_actions(
     let open = kit::MenuItem::new("Open in World")
         .icon(icons::OPEN_OUT)
         .on_click(click());
+    let open = if drawn.compact {
+        open.key("Enter")
+    } else {
+        open
+    };
     actions.push((open, button.into_any_element()));
     if super::beside_draft(root)
         && let Some(session) = root.app.sessions.gv_selected_note()
@@ -1110,7 +1185,7 @@ fn with_menu(
                 .collect()
         } else {
             let card = id.clone();
-            let source = id.clone();
+            let (source, copied) = (id.clone(), id.clone());
             vec![
                 kit::MenuItem::new("Edit text").key("Enter").on_click(seen(
                     cx,
@@ -1122,6 +1197,11 @@ fn with_menu(
                     revision,
                     move |root| root.pages.canvas.make_note(&source),
                 )),
+                kit::MenuItem::new("Duplicate")
+                    .key("Ctrl+D")
+                    .on_click(kit::clicked(cx, move |root| {
+                        super::controls::duplicate(root, &copied, revision);
+                    })),
             ]
         };
         let scroll = &root.pages.canvas.tab().unwrap().view.scroll;
@@ -1396,9 +1476,8 @@ fn render_card(
     let kind = super::note::card_type(root, id);
     let (fields, above) = super::properties::render(root, id, kind.clone(), drawn.chosen, cx);
     let width = rect.size.width - (S + theme::FOCUS_WIDTH) * 2.;
-    let around = (XS + theme::FOCUS_WIDTH) * 2. + Density::Read.control() + XS;
-    let height = rect.size.height - around - above;
-    drawn.compact = rect.size.width < px(160.) || height < Type::Prose.line_px() * 4.;
+    let height = rect.size.height - card_frame() - above;
+    drawn.compact = rect.size.width < px(160.) || height < least_words();
     if drawn.compact && drawn.editing {
         super::cancel(root);
         drawn.editing = false;
@@ -1905,7 +1984,14 @@ pub(super) fn render(
         .bottom(-view.origin.y.ceil())
         .min_w(layout.extent.width)
         .min_h(layout.extent.height)
-        .child(background(root, window, hand, layout.clone(), lines, cx))
+        .child(background(
+            root,
+            window,
+            hand,
+            layout.clone(),
+            lines.clone(),
+            cx,
+        ))
         .children(empty.then(|| {
             kit::v_flex()
                 .absolute()
@@ -1933,13 +2019,18 @@ pub(super) fn render(
                 .children(targets.remove(&card.id).into_iter().flatten());
         }
     }
+    let (edges, corner) = match grips(root, &layout, &lines, cx) {
+        Some([right, bottom, corner]) => (Some([right, bottom]), Some(corner)),
+        None => (None, None),
+    };
     plane = plane
         .children(targets.into_values().flatten())
+        .children(edges.into_iter().flatten())
         .children(handles)
         .children(labels)
         .children(marked)
         .children(source.map(arrows::preview))
-        .children(grip(root, &layout, cx))
+        .children(corner)
         .children(selection);
     let help = "Alt+wheel pans vertically. Alt+Shift+wheel pans horizontally.";
     let plane = kit::scroll::plane("canvas-scroll", &scroll, &gesture, true, help, S, plane);

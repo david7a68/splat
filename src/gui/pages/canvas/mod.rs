@@ -267,9 +267,11 @@ struct Ends {
 
 impl Ends {
     fn edge<'a>(&self, board: &'a Board, id: &str) -> Option<&'a canvas::Edge> {
-        board
-            .edge(id)
-            .filter(|e| e.from == self.from && e.to == self.to)
+        // Reverse, and its Undo, keep the arrow.
+        board.edge(id).filter(|edge| {
+            let ends = (&edge.from, &edge.to);
+            ends == (&self.from, &self.to) || ends == (&self.to, &self.from)
+        })
     }
 }
 
@@ -1213,12 +1215,12 @@ impl Add {
         }
     }
 
-    pub(super) fn press(&self, root: &mut SplatRoot) {
+    pub(super) fn press(&self, root: &mut SplatRoot, window: &Window) {
         if root.pages.canvas.active.current != self.canvas || !self.show(root) {
             return;
         }
         if self.canvas.is_some() {
-            from_world(root, &self.note);
+            from_world(root, &self.note, window);
         } else {
             let field = Field::Name(Some(Box::new(self.note.clone())));
             root.pages.canvas.open_form(field, String::new());
@@ -1226,14 +1228,14 @@ impl Add {
     }
 }
 
-fn from_world(root: &mut SplatRoot, note: &Note) {
+fn from_world(root: &mut SplatRoot, note: &Note, window: &Window) {
     let Some((campaign, index)) = super::world::world(root) else {
         return;
     };
     let at = index.campaign_file(campaign.id, &note.path);
     let item = at.map(|at| &index.items[at]);
     match item.filter(|item| item.entry.id == note.id && crate::world::is_world(item)) {
-        Some(item) => place_note(root, item, None),
+        Some(item) => place_note(root, item, None, window),
         None => {
             let why = format!("{} changed or moved. Choose the note again.", note.path);
             error(root, why);
@@ -1241,7 +1243,7 @@ fn from_world(root: &mut SplatRoot, note: &Note) {
     }
 }
 
-fn place_note(root: &mut SplatRoot, item: &Item, placement: Option<Placement>) {
+fn place_note(root: &mut SplatRoot, item: &Item, placement: Option<Placement>, window: &Window) {
     let entry = &item.entry;
     let typed = (entry.kind == "world").then_some(entry.id);
     if !matches!(placement, Some(Placement::Reconnect(_)))
@@ -1263,7 +1265,8 @@ fn place_note(root: &mut SplatRoot, item: &Item, placement: Option<Placement>) {
         site: tab.suggest(Default::default()),
         from: None,
     });
-    match put(root, &entry.path, typed, placement, &entry.name) {
+    let height = note::fitted(root, item, window);
+    match put(root, &entry.path, typed, placement, (&entry.name, height)) {
         Ok((id, _)) => {
             root.pages.canvas.search().placed();
             choose_card(root, &id);
@@ -1279,14 +1282,14 @@ fn put(
     file: &str,
     note: Option<Uuid>,
     placement: Placement,
-    name: &str,
+    (name, height): (&str, i32),
 ) -> Result<(String, Option<canvas::Placement>), String> {
     let state = &mut root.pages.canvas;
     let tab = state.tab_mut().ok_or("Open a canvas first.")?;
     let done = match placement {
         Placement::Reconnect(id) => tab.board.reconnect(&id, file, note).map(|()| id),
         Placement::Add { site, from } => {
-            let size = (viewport::CARD_WIDTH, viewport::CARD_HEIGHT);
+            let size = (viewport::CARD_WIDTH, height);
             let from = from.as_ref().map(viewport::Pull::start);
             let result = tab.board.place(file, note, site.at, size, from);
             if from.is_none()

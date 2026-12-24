@@ -67,7 +67,7 @@ fn height(window: &Window, width: i32, words: &str) -> i32 {
     let room = px(width as f32) - inset - theme::SCROLL_BAR_WIDTH;
     let lines = kit::measure::plain_lines(window, Type::Body, words, room);
     let measured = Type::Body.line_px() * lines.max(3) as f32 + inset;
-    (f32::from(measured.ceil()) as i32).min(viewport::CARD_HEIGHT)
+    (f32::from(measured.ceil()) as i32).min(viewport::CARD_MOST)
 }
 
 impl Visit {

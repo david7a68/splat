@@ -70,7 +70,7 @@ impl kit::RowIds for Matches {
 }
 
 /// Put the note of a row on the canvas, if it still is that note.
-fn pick(root: &mut SplatRoot, matches: &Matches, row: usize) {
+fn pick(root: &mut SplatRoot, matches: &Matches, row: usize, window: &Window) {
     let state = &mut root.pages.canvas;
     let Mode::Search(placement) = &state.mode else {
         return;
@@ -102,7 +102,7 @@ fn pick(root: &mut SplatRoot, matches: &Matches, row: usize) {
                 entry.path
             ),
         ),
-        (Some(item), _) => super::place_note(root, item, Some(placement)),
+        (Some(item), _) => super::place_note(root, item, Some(placement), window),
         _ => super::error(root, "The note changed. Choose it again.".into()),
     }
 }
@@ -147,8 +147,8 @@ pub(super) fn render(
         5,
         |root: &mut SplatRoot| &mut root.pages.canvas.search().keys,
         move |_| paths.clone(),
-        move |root, row, _, cx| {
-            pick(root, &picked, row);
+        move |root, row, window, cx| {
+            pick(root, &picked, row, window);
             cx.notify();
             true
         },
@@ -397,7 +397,13 @@ fn create(
         window.focus(&board, cx);
     }
     let typed = (!kind.is_none()).then_some(made.id);
-    let card = match super::put(root, &made.relative, typed, placement, &made.name) {
+    let card = match super::put(
+        root,
+        &made.relative,
+        typed,
+        placement,
+        (&made.name, super::viewport::CARD_HEIGHT),
+    ) {
         Ok((id, card)) => {
             root.pages.canvas.search().placed();
             super::choose_card(root, &id);
