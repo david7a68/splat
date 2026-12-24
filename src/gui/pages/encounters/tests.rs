@@ -2789,7 +2789,20 @@ fn an_encounters_own_groups() {
     shell.type_text("rival");
     let before = roster_len(&mut shell);
     let before_xp = roster_difficulty(&mut shell);
-    shell.click("Add Rival Team");
+    // A sync puts a group above the chosen one: Enter still adds the chosen one.
+    shell.press("down");
+    let patrol = std::fs::read_to_string(shell.note("Encounter Groups/Lost Patrol.md")).unwrap();
+    let id = patrol.lines().find(|line| line.starts_with("splat_id:"));
+    let above = patrol
+        .replace(
+            id.unwrap(),
+            &format!("splat_id: {}", uuid::Uuid::from_u128(0x9a7)),
+        )
+        .replace("Lost Patrol", "First Rivals");
+    std::fs::write(shell.note("Encounter Groups/First Rivals.md"), above).unwrap();
+    reload(&mut shell);
+    shell.expect_unclipped("Add First Rivals");
+    shell.press("enter");
     let starting_xp = roster_difficulty(&mut shell);
     let rows = roster_lines(&mut shell);
     assert_eq!(rows.len(), before + 2);

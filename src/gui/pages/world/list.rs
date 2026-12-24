@@ -721,6 +721,7 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
         count,
         10,
         |root: &mut SplatRoot| &mut root.pages.world.list.keys,
+        |root: &mut SplatRoot| root.pages.world.list.rows.clone(),
         |root: &mut SplatRoot, at, _, cx| {
             let rows = root.pages.world.list.rows.clone();
             let (Some(flat), Some((campaign, index))) = (rows.all.get(at), super::world(root))
@@ -743,32 +744,29 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
             true
         },
     )
-    .rows(
-        |root: &mut SplatRoot| root.pages.world.list.rows.clone(),
-        |root: &mut SplatRoot, id| {
-            let Ok(id) = id.parse::<Uuid>() else {
-                return Vec::new();
-            };
-            if super::world(root).is_none_or(|(_, index)| index.position(id).is_none()) {
-                return Vec::new();
-            }
-            let copy = move |root: &mut SplatRoot, window: &mut Window, cx: &mut Context<_>| {
-                copy_link(root, id, id.to_string(), window, cx);
-            };
-            let beside = move |root: &mut SplatRoot, _: &mut Window, cx: &mut Context<_>| {
-                root.app.open_in_lookup(id);
-                cx.notify();
-            };
-            let mut rows = vec![
-                kit::RowCommand::keyed(kit::RowAction::CopyLink, "Copy link", copy),
-                kit::RowCommand::keyed(kit::RowAction::Beside, "Open in Lookup", beside),
-            ];
-            rows.extend(crate::gui::pages::screen::placement::pin_command(root, id));
-            place_commands(root, id, &mut rows);
-            super::files::commands(root, id, &mut rows);
-            rows
-        },
-    )
+    .commands(|root: &mut SplatRoot, id| {
+        let Ok(id) = id.parse::<Uuid>() else {
+            return Vec::new();
+        };
+        if super::world(root).is_none_or(|(_, index)| index.position(id).is_none()) {
+            return Vec::new();
+        }
+        let copy = move |root: &mut SplatRoot, window: &mut Window, cx: &mut Context<_>| {
+            copy_link(root, id, id.to_string(), window, cx);
+        };
+        let beside = move |root: &mut SplatRoot, _: &mut Window, cx: &mut Context<_>| {
+            root.app.open_in_lookup(id);
+            cx.notify();
+        };
+        let mut rows = vec![
+            kit::RowCommand::keyed(kit::RowAction::CopyLink, "Copy link", copy),
+            kit::RowCommand::keyed(kit::RowAction::Beside, "Open in Lookup", beside),
+        ];
+        rows.extend(crate::gui::pages::screen::placement::pin_command(root, id));
+        place_commands(root, id, &mut rows);
+        super::files::commands(root, id, &mut rows);
+        rows
+    })
     .menus_on(|id| id.parse::<Uuid>().is_ok())
 }
 

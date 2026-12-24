@@ -133,7 +133,7 @@ pub(crate) struct Form {
     was: Value,
     tab: Option<Tab>,
     pub(super) draft: Value,
-    pick: Option<kit::KeyList>,
+    pick: bool,
     /// The headings opened from the form: a pick fills it, and Save writes.
     fills: bool,
     refused: Option<Refused>,
@@ -186,7 +186,7 @@ pub(super) fn open(
         draft: was.clone(),
         was,
         tab: field.tab_now(&root.app.screen),
-        pick: None,
+        pick: false,
         fills: false,
         refused: None,
         focus: true,
@@ -210,7 +210,8 @@ pub(super) fn open(
         && let Value::Section(section) = &form.draft
         && section.unresolved(root).is_none()
     {
-        form.pick = Some(kit::KeyList::default());
+        form.pick = true;
+        root.pages.screen.headings = kit::KeyList::default();
     }
     root.pages.screen.arrange.drag = None;
     root.pages.screen.form = Some(form);
@@ -226,7 +227,7 @@ fn close(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
 
 fn escape(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     match &mut root.pages.screen.form {
-        Some(form) if form.pick.is_some() && form.fills => form.pick = None,
+        Some(form) if form.pick && form.fills => form.pick = false,
         // A refused edit stays for the next time that the form opens.
         Some(form) if form.refused.is_some() => root.pages.screen.form = None,
         _ => close(root, cx),
@@ -339,7 +340,7 @@ pub(super) fn dialog(
     let form = root.pages.screen.form.as_mut()?;
     let focus = std::mem::take(&mut form.focus);
     let (field, draft) = (form.field.clone(), form.draft.clone());
-    let picking = form.pick.is_some();
+    let picking = form.pick;
     let stopped = form.stopped();
     let rest = form.rest().to_vec();
     let (mut waits, mut missing) = (None, None);
@@ -404,7 +405,7 @@ pub(super) fn dialog(
             let other = kit::Button::quiet("screen-section-options", "Choose another note…");
             dialog.action(other.on_click(kit::clicked(cx, |root| {
                 if let Some(form) = &mut root.pages.screen.form {
-                    form.pick = None;
+                    form.pick = false;
                 }
             })))
         } else {
@@ -452,13 +453,10 @@ pub(super) fn headings_button(unresolved: bool, cx: &mut Context<SplatRoot>) -> 
         .blocked(unresolved.then_some("Choose a note first."))
         .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
             if let Some(form) = &mut root.pages.screen.form {
-                (form.pick, form.fills) = (Some(kit::KeyList::default()), true);
+                (form.pick, form.fills) = (true, true);
+                root.pages.screen.headings = kit::KeyList::default();
             }
         }))
-}
-
-fn picker(root: &mut SplatRoot) -> Option<&mut kit::KeyList> {
-    root.pages.screen.form.as_mut()?.pick.as_mut()
 }
 
 fn picked(root: &mut SplatRoot, heading: &str, window: &mut Window, cx: &mut Context<SplatRoot>) {
@@ -467,7 +465,7 @@ fn picked(root: &mut SplatRoot, heading: &str, window: &mut Window, cx: &mut Con
             if let Value::Section(section) = &mut form.draft {
                 heading.clone_into(&mut section.heading);
             }
-            (form.pick, form.refused) = (None, None);
+            (form.pick, form.refused) = (false, None);
             edited(root);
             cx.notify();
         }
@@ -489,41 +487,36 @@ fn headings(
         return (caption.into_any_element(), None);
     };
     let count = headings.names.len();
-    let Some(list) = picker(root).filter(|_| count > 0) else {
+    if count == 0 {
         let words = kit::body_text("The note has no headings yet.");
         return (div().child(caption).child(words).into_any_element(), None);
-    };
+    }
     let selected = settings.selected_heading(&headings);
-    let active = list.active(count).unwrap_or_else(|| {
-        list.select(selected.unwrap_or(0));
-        selected.unwrap_or(0)
-    });
-    let reason = headings.blocked(&headings.names[active]);
-    let focus = list.focus_handle(cx);
-    let keys = headings.clone();
-    let key = cx.listener(move |root, event: &gpui::KeyDownEvent, window, cx| {
-        let taken = picker(root).and_then(|list| {
-            let command = list.key(&event.keystroke, count, 10, false)?;
-            Some((command, list.active(count)?))
-        });
-        match taken {
-            None => return,
-            Some((kit::ListCommand::Open, at)) => picked(root, &keys.names[at], window, cx),
-            Some(_) => {}
-        }
-        cx.stop_propagation();
-        cx.notify();
-    });
-    let enter = cx.listener(move |root, (), window, cx| {
-        if let Some(list) = picker(root) {
-            list.enter(count, window, cx);
-        }
-    });
-    let entity = cx.entity().downgrade();
-    let row = move |at: usize| {
-        let heading = headings.names[at].clone();
-        let blocked = headings.blocked(&heading);
-        let (label, color, hint) = match blocked {
+    let ids = headings.names.iter().map(|name| Some(name.clone().into()));
+    let index = std::rc::Rc::new(kit::RowIndex::new(ids));
+    let offered = headings.clone();
+    let keys = kit::Keys::new(
+        count,
+        10,
+        |root: &mut SplatRoot| &mut root.pages.screen.headings,
+        move |_| index.clone(),
+        move |root, at, window, cx| {
+            let heading = &offered.names[at];
+            if offered.blocked(heading).is_none() {
+                picked(root, heading, window, cx);
+            }
+            true
+        },
+    );
+    if keys.active(root).is_none() {
+        keys.set_active(root, selected.unwrap_or(0));
+    }
+    let focus = root.pages.screen.headings.focus_handle(cx);
+    let all = headings.clone();
+    let row = move |root: &mut SplatRoot, at, _: &mut Window, _: &mut Context<SplatRoot>| {
+        let active = root.pages.screen.headings.active(count) == Some(at);
+        let heading = &all.names[at];
+        let (label, color, hint) = match all.blocked(heading) {
             Some(why) => (
                 format!("{heading} · Repeated"),
                 colors().muted,
@@ -535,33 +528,18 @@ fn headings(
         let mark = || kit::text::icon(icons::OK, Type::Body, colors().text);
         let mark = (Some(at) == selected).then(mark);
         let words = kit::text::one_line(Type::Body, color, label.clone()).id("heading-words");
-        let row = kit::Row::new(id, label)
-            .height(Density::Read.control())
-            .listed(kit::Listed::by_hand())
-            .selected(at == active)
-            .child(div().w(L).flex_none().children(mark))
-            .child(kit::WithTooltip::with_tooltip(words, hint));
-        if blocked.is_some() {
-            return row;
-        }
-        let entity = entity.clone();
-        row.on_click(move |_, window, cx| {
-            let _ = entity.update(cx, |root, cx| picked(root, &heading, window, cx));
-        })
+        let row = kit::Row::new(id, label).selected(active);
+        let row = row.child(div().w(L).flex_none().children(mark));
+        Some(row.child(kit::WithTooltip::with_tooltip(words, hint)))
     };
-    let list = picker(root).map(|list| {
-        list.draw(
-            ("screen-section-heading-choices".into(), "Headings".into()),
-            Density::Read.control(),
-            (count, 10),
-            move |range, _, _| range.map(&row).collect(),
-            (key, enter),
-            cx,
-        )
-    });
+    let (id, height) = ("screen-section-heading-choices", Density::Read.control());
+    let list = keys.list(id, "Headings", root, height, row, cx);
+    // The list has followed a change of the note now.
+    let reason = keys.active(root);
+    let reason = reason.and_then(|at| headings.blocked(&headings.names[at]));
     let body = div()
         .child(caption)
-        .children(list)
+        .child(list)
         .children(reason.map(kit::secondary_text));
     (body.into_any_element(), Some(focus))
 }

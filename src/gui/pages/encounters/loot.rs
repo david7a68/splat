@@ -3,7 +3,7 @@
 use super::*;
 use crate::gui::theme::{Density, L, XXL};
 use crate::roll_table::Table;
-use kit::WithTooltip as _;
+use kit::{RowIds as _, WithTooltip as _};
 use splat_content::content::creature_filter::{Facet, Filter};
 use splat_content::content::loot::{Loot, MAX_ROLLS, SEPARATOR};
 use splat_content_ui::lookup::card::Destination;
@@ -19,6 +19,7 @@ pub(crate) struct State {
     mode: Mode,
     search: Search,
     items: kit::KeyList,
+    index: kit::KeptIndex,
     results: Option<std::sync::Weak<Vec<usize>>>,
     filter: Filter,
     page: usize,
@@ -799,6 +800,10 @@ fn browser(
         .search
         .find(catalogue, Mode::Items, typed.trim(), &state.filter)
         .items;
+    let link = |&at: &usize| Some(catalogue.sources.items[at].link.clone().into());
+    let index = state
+        .index
+        .of(&rows, |rows| rows.iter().map(link).collect());
     let results = Arc::downgrade(&rows);
     match state.results.replace(results.clone()) {
         Some(last) if last.ptr_eq(&results) => {}
@@ -806,9 +811,10 @@ fn browser(
             state.items.reset();
             state.reason = Some("The items changed. Choose an item again.".into());
         }
-        None => state
-            .items
-            .replace_results((!rows.is_empty()).then_some(0), None, true),
+        None => {
+            let first = rows.first().map(|_| (0, index.id(0)));
+            state.items.replace_results(first, true);
+        }
     }
     let (owner, target) = (list.clone(), list.clone());
     let source = catalogue.clone();
@@ -817,6 +823,7 @@ fn browser(
         rows.len(),
         state.items.page(item_height(), QUICK_ITEMS),
         move |root: &mut SplatRoot| &mut owner.state(root).items,
+        move |_| index.clone(),
         move |root, at, _, cx| {
             let line = source.sources.items[order[at]].link.clone();
             submit(root, &target, Some(line));

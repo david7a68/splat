@@ -336,6 +336,8 @@ fn add_strip(
         .into_any_element()
 }
 
+impl kit::Identity for AddFile {}
+
 type FilePicker = kit::picker::Hosted<
     SplatRoot,
     kit::picker::Indexed<SplatRoot, AddFile, crate::design::memo::Revision>,

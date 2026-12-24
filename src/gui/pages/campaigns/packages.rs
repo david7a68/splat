@@ -11,6 +11,7 @@ use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
     SharedString, Styled, Window, div, prelude::*, px, relative,
 };
+use splat::character::campaign_package::Proposal;
 use std::{ops::Range, rc::Rc};
 use uuid::Uuid;
 
@@ -20,6 +21,8 @@ pub struct State {
     issues_open: Option<bool>,
     changes: kit::KeyList,
     held_changes: kit::KeyList,
+    /// The rows of the two lists above.
+    change_ids: [kit::KeptIndex; 2],
     packages: kit::KeyList,
     entries: kit::KeyList,
     entries_index: kit::KeptIndex,
@@ -293,6 +296,14 @@ fn review(
     Some(section.child(line).into_any_element())
 }
 
+/// A check of the packages can change the rows while the DM reads them.
+fn change_index(root: &mut SplatRoot, held: bool, rows: &Range<usize>) -> Rc<kit::RowIndex> {
+    let id = |change: &Proposal| Some(change.key.clone().into());
+    let all = &root.app.campaign_content.review.rows;
+    let index = &mut root.pages.campaigns.change_ids[usize::from(held)];
+    index.of(all, |all| all[rows.clone()].iter().map(id).collect())
+}
+
 fn changes(
     root: &mut SplatRoot,
     rows: Range<usize>,
@@ -306,11 +317,12 @@ fn changes(
             review.choose(&key, !chosen);
         }
     };
-    let height = Density::Scan.row();
+    let (height, index) = (Density::Scan.row(), change_index(root, false, &rows));
     let keys = kit::Keys::new(
         rows.len(),
         (room / height) as usize,
         |root: &mut SplatRoot| &mut root.pages.campaigns.changes,
+        move |_| Rc::clone(&index),
         move |root, at, _, cx| {
             toggle(root, at);
             cx.notify();
@@ -357,10 +369,12 @@ fn held_changes(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let (first, height) = (rows.start, Density::Glance.row());
+    let index = change_index(root, true, &rows);
     let keys = kit::Keys::new(
         rows.len(),
         (room / height) as usize,
         |root: &mut SplatRoot| &mut root.pages.campaigns.held_changes,
+        move |_| Rc::clone(&index),
         move |root, at, _, cx| {
             open_change(root, first + at, cx);
             true
@@ -478,6 +492,7 @@ fn lists(
         count,
         count,
         |root: &mut SplatRoot| &mut root.pages.campaigns.packages,
+        move |_| Rc::clone(&index),
         move |root: &mut SplatRoot, at, _, cx| {
             let packages = content(root);
             packages.module = shown.get(at).map(|row| row.id);
@@ -490,27 +505,24 @@ fn lists(
     .start_at(Some(
         open.map_or_else(|| NEEDED_ROW.into(), |id| id.to_string()),
     ))
-    .rows(
-        move |_| Rc::clone(&index),
-        |root, id| {
-            let Ok(id) = id.parse::<Uuid>() else {
-                return Vec::new();
-            };
-            let rows = root.app.campaign_content.package_rows();
-            let row = rows.into_iter().find(|row| row.id == id);
-            let command = |row: PackageRow| {
-                let verb = if row.checked { "Stop using" } else { "Use" };
-                kit::RowCommand::menu(
-                    format!("{verb} {}", row.name),
-                    move |root: &mut SplatRoot, _, cx| {
-                        content(root).toggle_package(id, !row.checked);
-                        cx.notify();
-                    },
-                )
-            };
-            row.map(command).into_iter().collect()
-        },
-    )
+    .commands(|root, id| {
+        let Ok(id) = id.parse::<Uuid>() else {
+            return Vec::new();
+        };
+        let rows = root.app.campaign_content.package_rows();
+        let row = rows.into_iter().find(|row| row.id == id);
+        let command = |row: PackageRow| {
+            let verb = if row.checked { "Stop using" } else { "Use" };
+            kit::RowCommand::menu(
+                format!("{verb} {}", row.name),
+                move |root: &mut SplatRoot, _, cx| {
+                    content(root).toggle_package(id, !row.checked);
+                    cx.notify();
+                },
+            )
+        };
+        row.map(command).into_iter().collect()
+    })
     .menus_on(|id| id != NEEDED_ROW);
     let height = Density::Glance.row() + XS;
     let mut items = Vec::new();
@@ -725,6 +737,7 @@ fn entries(
         ids.len(),
         root.pages.campaigns.entries.page(height, 1),
         |root: &mut SplatRoot| &mut root.pages.campaigns.entries,
+        move |_| index.clone(),
         move |root: &mut SplatRoot, at, window, cx| {
             let entry = acted.get(at);
             if let Some(&entry) = entry {
@@ -744,26 +757,22 @@ fn entries(
             }
         });
     }
-    let keys = keys.rows(
-        move |_| index.clone(),
-        move |root, entry| {
-            let Ok(entry) = entry.parse() else {
-                return Vec::new();
-            };
-            if package.is_some() {
-                let beside = kit::RowAction::Beside;
-                return vec![kit::RowCommand::keyed(
-                    beside,
-                    "Open in Lookup",
-                    open(entry),
-                )];
-            }
-            let users = root.app.campaign_content.needed_users(entry).into_iter();
-            let users =
-                users.map(|(id, name)| kit::RowCommand::menu(format!("Open {name}"), open(id)));
-            users.collect()
-        },
-    );
+    let keys = keys.commands(move |root, entry| {
+        let Ok(entry) = entry.parse() else {
+            return Vec::new();
+        };
+        if package.is_some() {
+            let beside = kit::RowAction::Beside;
+            return vec![kit::RowCommand::keyed(
+                beside,
+                "Open in Lookup",
+                open(entry),
+            )];
+        }
+        let users = root.app.campaign_content.needed_users(entry).into_iter();
+        let users = users.map(|(id, name)| kit::RowCommand::menu(format!("Open {name}"), open(id)));
+        users.collect()
+    });
     let owner = package
         .or(root.app.campaigns.active_id())
         .unwrap_or_default();

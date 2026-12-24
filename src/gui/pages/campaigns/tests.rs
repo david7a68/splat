@@ -917,6 +917,18 @@ fn packages_review_and_apply() {
     assert_eq!(left, (1..16).collect::<Vec<_>>());
     // What an Apply left undone stays on the page. The result with its Undo closes by itself.
     let row = |at| format!("Spare Rod {at} (item): remove; no current entry uses it");
+    // A check puts a new change above the ticked one: Enter still takes the ticked one.
+    shell.click(&row("02"));
+    let first = "Campaign Package/Items/Spare Rod 00.md";
+    let id = uuid::Uuid::from_u128(0x5000);
+    let words = generated_note(first, id, "Spare Rod 00", personal);
+    std::fs::write(active.path.join(first), words).unwrap();
+    recheck(&mut shell);
+    shell.expect_target("Apply 2 changes", "a new change is ticked");
+    shell.press("enter");
+    shell.expect_target("Apply 1 change", "the first tick is gone");
+    shell.click(&format!("{} · {first}", row("00")));
+    shell.expect_target("Apply changes", "the other tick was of the new change");
     shell.click_through(&[&row("02"), &row("03")]);
     let changed = active.path.join("Campaign Package/Items/Spare Rod 03.md");
     let text = std::fs::read_to_string(&changed).unwrap();

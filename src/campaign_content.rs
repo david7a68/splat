@@ -666,7 +666,7 @@ pub struct Review {
     checked_at: Option<Instant>,
     pending: Option<Check>,
     /// The changes that can be made come first.
-    pub rows: Vec<Proposal>,
+    pub rows: Arc<[Proposal]>,
     pub failure: Option<String>,
     /// The names that more than one change has.
     repeated: BTreeSet<String>,
@@ -1542,17 +1542,17 @@ impl CampaignContent {
         let review = &mut self.review;
         (review.pending, review.checked_at) = (None, Some(Instant::now()));
         (review.rows, review.failure) = match rows {
-            Ok(rows) => {
+            Ok(mut rows) => {
+                rows.sort_by_key(|change| change.blocked.is_some());
                 let keys: BTreeSet<_> = rows.iter().map(|change| &change.key).collect();
                 review.declined.retain(|key| keys.contains(key));
                 let mut names = BTreeSet::new();
                 let again = rows.iter().filter(|change| !names.insert(&change.name));
                 review.repeated = again.map(|change| change.name.clone()).collect();
-                (rows, None)
+                (rows.into(), None)
             }
-            Err(why) => (Vec::new(), Some(why)),
+            Err(why) => (Arc::default(), Some(why)),
         };
-        review.rows.sort_by_key(|change| change.blocked.is_some());
         let clean = match (ticket, done) {
             (Some(id), Some(Change::Applied(applied))) => self.show_applied(id, applied),
             (Some(id), Some(Change::Undone(undone))) => self.show_undone(id, undone),

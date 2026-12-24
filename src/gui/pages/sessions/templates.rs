@@ -69,6 +69,7 @@ fn list(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         rows.len(),
         rows.len(),
         |root: &mut SplatRoot| &mut root.pages.sessions.template_keys,
+        move |_| Rc::clone(&index),
         move |root: &mut SplatRoot, row, _, cx| {
             cx.notify();
             let name = shown.get(row).map(|(name, _)| name);
@@ -76,20 +77,16 @@ fn list(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         },
     )
     .start_at(chosen.clone())
-    .rows(
-        move |_| Rc::clone(&index),
-        |root, name| {
-            let name = name.to_owned();
-            let (word, seen) = (delete_word(&name), root.app.sessions.template_print(&name));
-            let delete =
-                move |root: &mut SplatRoot, _: &mut Window, cx: &mut Context<SplatRoot>| {
-                    root.app.sessions.gv_delete_template(&name, seen);
-                    cx.notify();
-                };
-            let action = kit::RowAction::Delete;
-            vec![kit::RowCommand::keyed(action, word, delete)]
-        },
-    )
+    .commands(|root, name| {
+        let name = name.to_owned();
+        let (word, seen) = (delete_word(&name), root.app.sessions.template_print(&name));
+        let delete = move |root: &mut SplatRoot, _: &mut Window, cx: &mut Context<SplatRoot>| {
+            root.app.sessions.gv_delete_template(&name, seen);
+            cx.notify();
+        };
+        let action = kit::RowAction::Delete;
+        vec![kit::RowCommand::keyed(action, word, delete)]
+    })
     .menus_on(move |name| {
         let own = |(row, kind): &(String, &str)| *row == name && *kind == "Campaign";
         kinds.iter().any(own)

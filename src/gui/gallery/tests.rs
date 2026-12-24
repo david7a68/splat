@@ -1,6 +1,10 @@
 use super::Gallery;
 use crate::fixtures::Seed;
-use crate::gui::harness;
+use crate::gui::{SplatRoot, harness};
+
+fn samples(root: &mut SplatRoot) -> &mut super::layouts::Samples {
+    &mut root.gallery.as_mut().unwrap().layouts
+}
 
 #[test]
 fn gallery_layouts() {
@@ -52,6 +56,11 @@ fn gallery_layouts() {
         shell.click_through(&["id:g-scope", "Session notes"]);
         shell.press("ctrl-a ctrl-c");
         assert_eq!(shell.clipboard_text().as_deref(), Some("Cross the ford."));
+        // Two copies of a file can have one key. The arrows pass both rows.
+        shell.update_and_notify(|root| samples(root).matches = vec![3, 1, 1, 2]);
+        shell.click("id:g-session-3");
+        shell.press("down down down enter");
+        shell.update_and_notify(|root| assert_eq!(samples(root).selected, 2));
         shell.click("Controls");
         shell.press("enter");
         shell.expect_words("Last action · Start fight");

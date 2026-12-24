@@ -146,13 +146,13 @@ pub(super) fn render(
         matches.rows.len(),
         5,
         |root: &mut SplatRoot| &mut root.pages.canvas.search().keys,
+        move |_| paths.clone(),
         move |root, row, _, cx| {
             pick(root, &picked, row);
             cx.notify();
             true
         },
-    )
-    .indexed(move |_| paths.clone());
+    );
     let clear = index.unique_first(&matches.rows, name.trim());
     if changed {
         keys.suggest(root, clear.then_some(0), true);

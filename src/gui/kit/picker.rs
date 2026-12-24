@@ -22,8 +22,18 @@ pub const PAGE: usize = 8;
 const MIN_WIDTH: Pixels = px(240.0);
 const GROUP_WIDTH: Pixels = px(64.0);
 
+/// A key that names one object. A number has no `Identity`: it is the place of a row, and a sync
+/// can put another object there before Enter.
+pub trait Identity: Clone + PartialEq + std::fmt::Debug + 'static {}
+
+impl Identity for uuid::Uuid {}
+impl Identity for String {}
+/// The generation of its index, and the value.
+impl Identity for (u64, String) {}
+impl Identity for crate::world::WorldType {}
+
 pub trait PickerSource<V>: 'static {
-    type Key: Clone + PartialEq + std::fmt::Debug + 'static;
+    type Key: Identity;
     type Matches: 'static;
     type Revision: Clone + PartialEq + 'static;
 
@@ -185,7 +195,7 @@ impl<V, K, R> Indexed<V, K, R> {
 
 impl<V: 'static, K, R> PickerSource<V> for Indexed<V, K, R>
 where
-    K: Clone + Eq + std::hash::Hash + std::fmt::Debug + 'static,
+    K: Identity + Eq + std::hash::Hash,
     R: Clone + PartialEq + 'static,
 {
     type Key = K;
@@ -666,7 +676,9 @@ impl<V, S: PickerSource<V>> PickerState<V, S> {
             })
         };
         let row = slot.and_then(|slot| layout.row(slot));
-        self.list.replace_results(row, None, !same_words);
+        // This list keeps the key itself, in `active`.
+        let place = row.map(|row| (row, None));
+        self.list.replace_results(place, !same_words);
         if suggest && suggests && source.ranked(&matches) {
             self.list.mark_suggested();
         }

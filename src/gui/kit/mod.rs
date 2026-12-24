@@ -149,7 +149,7 @@ pub use note_editor::{
 };
 pub use pane_step::PaneStop;
 pub use panes::{FormLayout, ListDetail, Pane};
-pub use picker::{Answer, Pick, Picker, PickerRow, PickerSource};
+pub use picker::{Answer, Identity, Pick, Picker, PickerRow, PickerSource};
 pub use portrait::portrait;
 pub use roll_link::RollNumber;
 pub use scroll::scroll_column;

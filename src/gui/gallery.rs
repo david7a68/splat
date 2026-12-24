@@ -65,11 +65,11 @@ pub(crate) struct Gallery {
     pub pressed: Vec<&'static str>,
 
     pub fights: Option<usize>,
-    pub fight: Option<u32>,
+    pub fight: Option<Fight>,
     pub gone: Option<u32>,
-    pub picked: Option<kit::Pick<u32>>,
+    pub picked: Option<kit::Pick<Fight>>,
 
-    pub rematch: Option<u32>,
+    pub rematch: Option<Fight>,
 }
 
 #[cfg(test)]
@@ -79,6 +79,12 @@ thread_local! {
 }
 
 struct Fights;
+
+/// The number belongs to the fight, not to its row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Fight(pub u32);
+
+impl kit::Identity for Fight {}
 
 fn fight(key: u32) -> (String, Option<String>) {
     match key {
@@ -95,7 +101,7 @@ fn fight(key: u32) -> (String, Option<String>) {
 }
 
 impl<V: Host> kit::PickerSource<V> for Fights {
-    type Key = u32;
+    type Key = Fight;
     type Matches = Vec<u32>;
     type Revision = (Option<usize>, Option<u32>);
 
@@ -142,7 +148,7 @@ impl<V: Host> kit::PickerSource<V> for Fights {
         _: &V,
         matches: &Self::Matches,
         range: std::ops::Range<usize>,
-    ) -> Vec<kit::PickerRow<u32>> {
+    ) -> Vec<kit::PickerRow<Fight>> {
         let keys = matches.get(range).unwrap_or_default();
         #[cfg(test)]
         FIGHT_ROWS_ASKED.with(|asked| asked.set(asked.get() + keys.len()));
@@ -153,7 +159,7 @@ impl<V: Host> kit::PickerSource<V> for Fights {
                 // part of the title, use Detail::Suffix so a long title cannot hide it.
                 let (words, detail) = fight(key);
                 kit::PickerRow {
-                    key,
+                    key: Fight(key),
                     words: words.into(),
                     detail: detail.map(|path| kit::picker::Detail::Path(path.into())),
                 }
@@ -172,8 +178,8 @@ impl<V: Host> kit::PickerSource<V> for Fights {
         }
     }
 
-    fn position(&self, _: &V, matches: &Self::Matches, key: &u32) -> Option<usize> {
-        matches.iter().position(|at| at == key)
+    fn position(&self, _: &V, matches: &Self::Matches, key: &Fight) -> Option<usize> {
+        matches.iter().position(|at| *at == key.0)
     }
 }
 
@@ -379,7 +385,7 @@ fn controls<V: Host>(
         .chosen(
             gallery
                 .fight
-                .map_or_else(|| "No fight".to_owned(), |key| fight(key).0),
+                .map_or_else(|| "No fight".to_owned(), |key| fight(key.0).0),
             gallery.fight,
         )
         .search_name("Find a fight")
@@ -390,7 +396,7 @@ fn controls<V: Host>(
                 Some(kit::Pick::Create(format!("Rematch of {}", words.trim())));
         })
         .on_pick(|root, pick, _, _| {
-            if pick == kit::Pick::Row(7) {
+            if pick == kit::Pick::Row(Fight(7)) {
                 return kit::Answer::Refused("Fight 7 is in use. Pick another.".into());
             }
             let gallery = root.gallery_mut();
@@ -417,7 +423,7 @@ fn controls<V: Host>(
     let rematch = {
         let picker = kit::Picker::new("g-picker-rematch", "Rematch", Fights, cx);
         match gallery.rematch {
-            Some(key) => picker.chosen(fight(key).0, Some(key)),
+            Some(key) => picker.chosen(fight(key.0).0, Some(key)),
             None => picker.placeholder("Choose a rematch"),
         }
     }

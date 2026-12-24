@@ -40,6 +40,7 @@ fn keys(
         model.rows.len(),
         10,
         |root: &mut SplatRoot| &mut root.pages.sessions.list_keys,
+        move |_| std::rc::Rc::clone(&index),
         move |root: &mut SplatRoot, row, _, cx| {
             cx.notify();
             let Some(id) = root.app.sessions.gv_list_id(&acted, row) else {
@@ -58,61 +59,58 @@ fn keys(
     )
     // While the DM searches, the best match comes first, and `render` suggests it for Enter.
     .start_at(open.filter(|_| root.app.sessions.list_search.trim().is_empty()))
-    .rows(
-        move |_| std::rc::Rc::clone(&index),
-        |root, id| {
-            let Ok(id) = id.parse::<uuid::Uuid>() else {
-                return Vec::new();
-            };
-            let delete = root.app.sessions.delete_label(id);
-            let seen = root.app.sessions.session_files(id);
-            let blocked = super::busy(root);
-            let note = root
-                .app
-                .sessions
-                .gv_note_of(id)
-                .filter(|n| n.also.is_empty());
-            let copy = note.and_then(|n| {
-                use splat_note_editor::LinkContext::Prose;
-                let file = super::note::document(&root.app.campaigns, &n.path)?;
-                let index = root.app.lookup.index()?;
-                let at = index.at_file(file.id(), file.path())?;
-                let link = crate::gui::links::written_link(&index, at, None, Prose).ok()?;
-                Some(kit::RowCommand::copy(
-                    id.to_string().into(),
-                    link.text().to_owned(),
-                    |root: &mut SplatRoot| &mut root.pages.sessions.list_keys,
-                ))
-            });
-            let files = note.map(|n| kit::OpenFile::commands(n.path.clone()));
-            let sessions = &root.app.sessions;
-            let mut rows = vec![
-                kit::RowCommand::rename(move |root: &mut SplatRoot, _, cx| {
-                    super::choose_draft(root, id);
-                    if root.app.sessions.gv_selected() == Some(id) {
-                        root.app.sessions.gv_edit_details();
-                    }
+    .commands(|root, id| {
+        let Ok(id) = id.parse::<uuid::Uuid>() else {
+            return Vec::new();
+        };
+        let delete = root.app.sessions.delete_label(id);
+        let seen = root.app.sessions.session_files(id);
+        let blocked = super::busy(root);
+        let note = root
+            .app
+            .sessions
+            .gv_note_of(id)
+            .filter(|n| n.also.is_empty());
+        let copy = note.and_then(|n| {
+            use splat_note_editor::LinkContext::Prose;
+            let file = super::note::document(&root.app.campaigns, &n.path)?;
+            let index = root.app.lookup.index()?;
+            let at = index.at_file(file.id(), file.path())?;
+            let link = crate::gui::links::written_link(&index, at, None, Prose).ok()?;
+            Some(kit::RowCommand::copy(
+                id.to_string().into(),
+                link.text().to_owned(),
+                |root: &mut SplatRoot| &mut root.pages.sessions.list_keys,
+            ))
+        });
+        let files = note.map(|n| kit::OpenFile::commands(n.path.clone()));
+        let sessions = &root.app.sessions;
+        let mut rows = vec![
+            kit::RowCommand::rename(move |root: &mut SplatRoot, _, cx| {
+                super::choose_draft(root, id);
+                if root.app.sessions.gv_selected() == Some(id) {
+                    root.app.sessions.gv_edit_details();
+                }
+                cx.notify();
+            })
+            .blocked(blocked),
+            copy.unwrap_or_else(kit::RowCommand::unavailable_link),
+        ];
+        rows.extend(files.into_iter().flatten());
+        rows.push(
+            kit::RowCommand::keyed(
+                kit::RowAction::Delete,
+                delete,
+                move |root: &mut SplatRoot, _, cx| {
+                    let app = &mut root.app;
+                    app.sessions.ask_to_delete(&app.timeline, id, &seen);
                     cx.notify();
-                })
-                .blocked(blocked),
-                copy.unwrap_or_else(kit::RowCommand::unavailable_link),
-            ];
-            rows.extend(files.into_iter().flatten());
-            rows.push(
-                kit::RowCommand::keyed(
-                    kit::RowAction::Delete,
-                    delete,
-                    move |root: &mut SplatRoot, _, cx| {
-                        let app = &mut root.app;
-                        app.sessions.ask_to_delete(&app.timeline, id, &seen);
-                        cx.notify();
-                    },
-                )
-                .blocked(blocked.or_else(|| sessions.delete_blocked(&root.app.timeline, id))),
-            );
-            rows
-        },
-    )
+                },
+            )
+            .blocked(blocked.or_else(|| sessions.delete_blocked(&root.app.timeline, id))),
+        );
+        rows
+    })
 }
 
 const SEARCH: &str = "session-search";

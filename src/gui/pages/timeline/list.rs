@@ -149,6 +149,7 @@ pub(super) fn keys(root: &mut SplatRoot) -> kit::Keys<SplatRoot> {
         count,
         page,
         |root: &mut SplatRoot| &mut root.pages.timeline.list,
+        index,
         |root: &mut SplatRoot, row, _, cx| {
             let Some(id) = event_id(root, row) else {
                 return false;
@@ -174,7 +175,7 @@ pub(super) fn keys(root: &mut SplatRoot) -> kit::Keys<SplatRoot> {
         }
         true
     })
-    .rows(index, commands)
+    .commands(commands)
 }
 
 fn index(root: &mut SplatRoot) -> std::rc::Rc<kit::RowIndex> {

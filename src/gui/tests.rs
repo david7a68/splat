@@ -1827,6 +1827,7 @@ fn the_kit_parts_work() {
 }
 
 fn the_picker_works(shell: &mut Shell) {
+    use crate::gui::gallery::Fight;
     use kit::Pick;
     let picked = |shell: &mut Shell| gallery(shell, |g| g.picked.take());
     let search = "Find a fight";
@@ -1846,14 +1847,18 @@ fn the_picker_works(shell: &mut Shell) {
     shell.expect_unclipped(north);
     shell.expect_unclipped(south);
     shell.press("enter");
-    assert_eq!(picked(shell), Some(Pick::Row(0)), "the next Enter takes it");
+    assert_eq!(
+        picked(shell),
+        Some(Pick::Row(Fight(0))),
+        "the next Enter takes it"
+    );
     shell.type_in("id:g-picker", "Bridge Ambush");
     shell.capture("gpui-kit__04-picker-matches__1200x800");
     shell.press("escape");
     shell.expect_no_target("Clear search", "Escape clears the words first");
     shell.insert_text("ambush");
     shell.press("down enter");
-    assert_eq!(picked(shell), Some(Pick::Row(1)));
+    assert_eq!(picked(shell), Some(Pick::Row(Fight(1))));
     shell.expect_no_target(search, "a pick closes the picker");
     // An input method's Enter commits its words and picks nothing.
     shell.click("id:g-picker");
@@ -1893,13 +1898,15 @@ fn the_picker_works(shell: &mut Shell) {
     shell.click("Start fight");
     shell.expect_no_target(search, "the press outside closed it");
     assert_eq!(pressed(shell), "");
-    gallery(shell, |g| (g.fights, g.fight) = (Some(5_000), Some(4_990)));
+    gallery(shell, |g| {
+        (g.fights, g.fight) = (Some(5_000), Some(Fight(4_990)))
+    });
     shell.click("id:g-picker");
     let list = shell.expect_bounds("Fight choices", "the list");
     let chosen = shell.expect_bounds("Fight 4990 (checked)", "the chosen row");
     assert!(list.contains(&chosen.center()));
     shell.press("pageup enter");
-    assert_eq!(picked(shell), Some(Pick::Row(4_982)));
+    assert_eq!(picked(shell), Some(Pick::Row(Fight(4_982))));
     // A sync removes the row under the keyboard: Enter picks nothing in its place.
     gallery(shell, |g| g.fight = None);
     shell.click("id:g-picker");
@@ -1907,7 +1914,13 @@ fn the_picker_works(shell: &mut Shell) {
     gallery(shell, |g| g.gone = Some(1));
     shell.press("enter");
     assert_eq!(picked(shell), None);
+    // The row comes back above the chosen one: Enter takes the chosen fight, not its old place.
     shell.press("escape");
+    shell.click("id:g-picker");
+    shell.press("down down down");
+    gallery(shell, |g| g.gone = None);
+    shell.press("enter");
+    assert_eq!(picked(shell), Some(Pick::Row(Fight(3))));
 }
 
 /// A drag is saved once, at its end; Home and a double-click give the natural width back.

@@ -217,6 +217,7 @@ fn sections_list(
         stops.len(),
         stops.len(),
         |root: &mut SplatRoot| &mut root.pages.library.sections,
+        move |_| Rc::clone(&index),
         move |root: &mut SplatRoot, row, _, cx| {
             cx.notify();
             match stops.get(row) {
@@ -229,8 +230,7 @@ fn sections_list(
             }
         },
     )
-    .start_at(open)
-    .indexed(move |_| Rc::clone(&index));
+    .start_at(open);
     let rows = rows
         .into_iter()
         .enumerate()
@@ -670,11 +670,12 @@ fn entry_keys(root: &mut SplatRoot, count: usize, reveal: Option<&Reveal>) -> ki
     // A click and a paused arrow both use the exact row index drawn for this handler.
     // Only the lookup of the chosen id uses the current load.
     let ids = Rc::new(EntryIds(library.rows()));
-    let shown = ids.clone();
+    let (shown, index) = (ids.clone(), ids.clone());
     let keys = kit::Keys::new(
         count,
         10,
         |root: &mut SplatRoot| &mut root.pages.library.keys,
+        move |_| index.clone(),
         move |root: &mut SplatRoot, row, window, cx| {
             let library = &root.app.library;
             // The row that the DM saw, also when another answer came after it.
@@ -711,7 +712,7 @@ fn entry_keys(root: &mut SplatRoot, count: usize, reveal: Option<&Reveal>) -> ki
         }
         true
     })
-    .rows(move |_| ids.clone(), entry_commands);
+    .commands(entry_commands);
     // The leading row is active until the DM moves to another one.
     let active = keys.active(root);
     let leads = active.is_none() || root.pages.library.keys.suggested();

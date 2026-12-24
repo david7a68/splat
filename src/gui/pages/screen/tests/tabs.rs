@@ -124,7 +124,10 @@ fn section_tabs_keep_their_carets_and_a_composition() {
 
     shell.click_through(&["Add tab", "Section"]);
     shell.capture("screen-section-picker__01-add__960x1080");
-    shell.click("id:screen-section-heading-choice-Open threads");
+    // A sync puts a heading above the chosen one: Enter still takes the chosen one.
+    shell.press("down");
+    load_session(&mut shell, &format!("## Rumours\n\nTwo.\n\n{WORDS}"));
+    shell.press("enter");
     shell.expect_tab_of("note", "Open threads", "the new tab");
     shell.click("tab What happened");
     shell.press("alt-1 enter");

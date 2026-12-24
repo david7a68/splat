@@ -12,6 +12,8 @@ pub enum NoteKey {
     Event { id: SharedString },
 }
 
+impl crate::gui::kit::Identity for NoteKey {}
+
 /// A link that the vault reads, or one that only Splat reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NoteLink {

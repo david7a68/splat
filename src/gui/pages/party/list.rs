@@ -118,11 +118,12 @@ pub(super) fn list(
         };
     let changed = state.drawn != current;
     state.drawn.clone_from(&current);
-    let (opened, menus) = (index.clone(), index.clone());
+    let (opened, ids) = (index.clone(), index.clone());
     let keys = kit::Keys::new(
         count,
         page,
         |root: &mut SplatRoot| &mut root.pages.party.members.keys,
+        move |_| ids.clone(),
         move |root, at, _, cx| {
             let id = opened.id(at);
             id.is_some_and(|id| super::open_member(root, id.to_string(), cx))
@@ -135,7 +136,7 @@ pub(super) fn list(
                 || root.app.party.selected_sheet().is_some()),
         |_| true,
     )
-    .rows(move |_| menus.clone(), commands)
+    .commands(commands)
     .menus_on(|id| id.parse::<Uuid>().is_ok());
     let row_now = current.as_deref().and_then(|id| index.row_of(id));
     if changed && let Some(at) = row_now {
