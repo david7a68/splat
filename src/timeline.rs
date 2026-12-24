@@ -179,7 +179,7 @@ enum Addition {
 
 enum Presence {
     Here(Box<formats::Piece>),
-    Gone(Arc<formats::Removed>),
+    Gone(Arc<formats::Removed>, u64),
 }
 
 /// The words that the DM types in a new event belong to its add, so one Undo takes both.
@@ -195,6 +195,10 @@ pub struct Book {
     pub acts: Acts<Book>,
     /// Only deleted events have no live row for their session and play order.
     removed: HashMap<String, Arc<formats::Removed>>,
+    /// The places that moved and removed events left, and the places where moved events stand, each
+    /// after an event. An Undo goes back to its hole, so the order of the Undos does not matter.
+    holes: Vec<(u64, Option<String>)>,
+    last_hole: u64,
     newest_add: Option<NewEvent>,
     /// The event that Rename opened, and its title before that.
     renaming: Option<(String, String)>,
@@ -208,11 +212,14 @@ pub struct Book {
     events: Vec<Event>,
     story: Story,
     baseline: Option<Vec<u8>>,
+    /// Splat made the file, and nothing else changed it.
+    made: bool,
     pub flags: Vec<splat::content::layout::Flag>,
     pub days_written: HashMap<String, u64>,
     read: FileRead,
     edits: Edits,
     run: Option<RunUpdate>,
+    plays: Vec<Play>,
     pub error: Option<String>,
     pub open_fight: Option<RunFact>,
     /// The highest order that a number of the DM remembers. Its event can be gone.
@@ -235,6 +242,17 @@ pub struct Book {
     made_shape: OnceLock<Arc<Shape>>,
     words_edited: Vec<usize>,
     names: Memo<Revision, Arc<EventNames>>,
+}
+
+/// What an act in a fight changed on its event. The Undo of that act puts it back.
+#[derive(Clone, Copy)]
+struct Play {
+    fight: Uuid,
+    act: u64,
+    /// The session that the act put the fight in.
+    joined: Option<Uuid>,
+    /// The played order before and after the act.
+    orders: [u64; 2],
 }
 
 /// A fight's change that waits for a file that Splat cannot write now.
@@ -584,7 +602,9 @@ impl Book {
 
     fn load(&mut self, read: io::Result<Vec<u8>>, stamp: Option<Stamp>) {
         if self.baseline.as_ref() != read.as_ref().ok() {
+            self.made = false;
             self.acts.changed(WHOLE_FILE);
+            self.holes.clear();
         }
         self.edits = Edits::Saved;
         self.error = None;
@@ -726,7 +746,15 @@ impl Book {
                 folder.display()
             ));
         }
-        if let Err(why) = file_batch::write(&path, expected.as_deref(), text.as_bytes()) {
+        // A timeline with no words of the DM needs no file, and the file that Splat made goes.
+        let blank = text == Story::default().text(&[]);
+        let ours = self.made && expected == self.baseline;
+        let written = match &expected {
+            None if blank => Ok(()),
+            Some(read) if blank && ours => file_batch::remove_read(&path, read).map(drop),
+            read => file_batch::write(&path, read.as_deref(), text.as_bytes()),
+        };
+        if let Err(why) = written {
             return Err(why.fault(&path).map_or_else(
                 || {
                     self.edits = Edits::Conflict;
@@ -739,7 +767,8 @@ impl Book {
         self.read = FileRead::Read;
         self.flags = read.flags;
         self.days_written = read.days;
-        self.baseline = Some(text.into_bytes());
+        self.made = expected.is_none() || ours;
+        self.baseline = (!blank || !self.made).then(|| text.into_bytes());
         self.checked = None;
         self.edits = Edits::Saved;
         self.run = None;
@@ -1663,7 +1692,7 @@ impl Book {
     ) {
         let id = match &*state.borrow() {
             Presence::Here(piece) => piece.event.id.clone(),
-            Presence::Gone(removed) => removed.piece.event.id.clone(),
+            Presence::Gone(removed, _) => removed.piece.event.id.clone(),
         };
         self.swap_event(id, words, label, move |book| {
             let mut state = state.borrow_mut();
@@ -1673,14 +1702,14 @@ impl Book {
                         return Err(why.into());
                     }
                     let at = book.as_left(piece)?;
-                    let removed = if added.is_some() {
+                    let (removed, hole) = if added.is_some() {
                         book.undo_add(at)?
                     } else {
                         book.delete(at)
                     };
-                    Presence::Gone(removed)
+                    Presence::Gone(removed, hole)
                 }
-                Presence::Gone(removed) => {
+                Presence::Gone(removed, hole) => {
                     let event = &removed.piece.event;
                     if book.position(&event.id).is_some()
                         || event
@@ -1695,7 +1724,10 @@ impl Book {
                     {
                         return Err(why.into());
                     }
-                    let at = book.story.put_back(removed);
+                    let at = match book.fill(*hole, &event.id) {
+                        Some(at) => book.story.put_back_at(removed, at),
+                        None => book.story.put_back(removed),
+                    };
                     book.removed.remove(&event.id);
                     book.events.insert(at, event.clone());
                     book.touch();
@@ -1706,7 +1738,8 @@ impl Book {
         });
     }
 
-    fn undo_add(&mut self, at: usize) -> Result<Arc<formats::Removed>, String> {
+    fn undo_add(&mut self, at: usize) -> Result<(Arc<formats::Removed>, u64), String> {
+        let hole = self.leave(at);
         let removed = Arc::new(self.story.remove(at, true));
         let event = self.events.remove(at);
         // A draft keeps its usual save deadline. A saved event stays until
@@ -1717,6 +1750,7 @@ impl Book {
             self.advance();
             if let Err(why) = self.try_write(self.baseline.clone(), self.text()) {
                 self.story.put_back(&removed);
+                self.fill(hole, &event.id);
                 self.events.insert(at, event);
                 self.advance();
                 return Err(format!("The timeline was not saved. {why}"));
@@ -1724,7 +1758,40 @@ impl Book {
             self.acts.changed(WHOLE_FILE);
             self.follow_link_titles();
         }
-        Ok(removed)
+        Ok((removed, hole))
+    }
+
+    /// Event `at` goes away. The hole that it leaves comes before the holes after it.
+    fn leave(&mut self, at: usize) -> u64 {
+        let before = self.before(at);
+        let id = Some(&self.events[at].id);
+        let after: Vec<_> = self
+            .holes
+            .extract_if(.., |hole| hole.1.as_ref() == id)
+            .collect();
+        self.last_hole += 1;
+        let holes = std::iter::once(self.last_hole).chain(after.into_iter().map(|hole| hole.0));
+        self.holes.extend(holes.map(|hole| (hole, before.clone())));
+        self.last_hole
+    }
+
+    /// The place where an event goes back into its hole.
+    fn fill(&mut self, hole: u64, id: &str) -> Option<usize> {
+        let n = self.holes.iter().position(|(of, _)| *of == hole)?;
+        let (_, after) = self.holes.remove(n);
+        for (_, of) in &mut self.holes[n..] {
+            if *of == after {
+                *of = Some(id.to_owned());
+            }
+        }
+        self.gap(after.as_deref()).ok()
+    }
+
+    /// A mark at the place where event `at` was put. It follows the Undos of its neighbours.
+    fn stand(&mut self, at: usize) -> u64 {
+        self.last_hole += 1;
+        self.holes.push((self.last_hole, self.before(at)));
+        self.last_hole
     }
 
     pub fn add_marker(&mut self, source: &RecordedMarker, to: Option<&str>) -> bool {
@@ -1749,28 +1816,42 @@ impl Book {
         Some(self.events[at.checked_sub(1)?].id.clone())
     }
 
-    fn move_to(&mut self, at: usize, after: Option<&str>) -> Result<usize, &'static str> {
-        if after == Some(&self.events[at].id) {
+    /// The new place, and the hole at the old one. `into`: the hole that an Undo goes back to.
+    fn move_to(
+        &mut self,
+        at: usize,
+        after: Option<&str>,
+        into: Option<u64>,
+    ) -> Result<(usize, u64), &'static str> {
+        let id = self.events[at].id.clone();
+        if after == Some(&id) {
             return Err("An event cannot go after itself. Nothing moved.");
         }
         let gap = self.gap(after)?;
+        let holes = self.holes.clone();
+        let hole = self.leave(at);
+        let gap = into.and_then(|into| self.fill(into, &id)).unwrap_or(gap);
         let to = gap - usize::from(at < gap);
-        self.story.place(at, to)?;
+        if let Err(why) = self.story.place(at, to) {
+            self.holes = holes;
+            return Err(why);
+        }
         let event = self.events.remove(at);
         self.events.insert(to, event);
-        Ok(to)
+        Ok((to, hole))
     }
 
     pub fn place(&mut self, id: &str, after: Option<&str>) -> Result<(), &'static str> {
         let gone = "This event is no longer in the timeline. Nothing moved.";
         let from = self.position(id).ok_or(gone)?;
         let (label, mut before) = (self.label(from), self.before(from));
-        let to = self.move_to(from, after)?;
+        let (to, mut hole) = self.move_to(from, after, None)?;
         if to == from {
             return Ok(());
         }
         self.touch();
         let (mut now, id) = (self.before(to), id.to_owned());
+        let mut stand = self.stand(to);
         // Whether the event is after the one that it goes back to.
         let side =
             |book: &Self, old: &Option<String>, at| Some(book.position(old.as_deref()?)? < at);
@@ -1778,12 +1859,17 @@ impl Book {
         let way = if to < from { "up" } else { "down" };
         let words = format!("Moved “{label}” {way}.");
         self.swap_event(id.clone(), words, format!("move {label}"), move |book| {
-            let same = |at: &usize| book.before(*at) == now && side(book, &before, *at) == left;
+            let stood = book.holes.iter().find(|hole| hole.0 == stand);
+            let stood = stood.map_or(&now, |hole| &hole.1);
+            let same = |at: &usize| book.before(*at) == *stood && side(book, &before, *at) == left;
             let at = book.position(&id).filter(same);
             let at = at.ok_or("The order of the events changed. Nothing moved.")?;
-            let to = book.move_to(at, before.as_deref())?;
+            let (to, left_hole) = book.move_to(at, before.as_deref(), Some(hole))?;
             book.touch();
-            std::mem::swap(&mut before, &mut now);
+            hole = left_hole;
+            book.holes.retain(|hole| hole.0 != stand);
+            stand = book.stand(to);
+            before = std::mem::replace(&mut now, book.before(to));
             left = side(book, &before, to);
             Ok(())
         });
@@ -1798,13 +1884,14 @@ impl Book {
         (run.is_some() && run == self.open_id()).then_some("This fight is open. Close it first.")
     }
 
-    fn delete(&mut self, at: usize) -> Arc<formats::Removed> {
+    fn delete(&mut self, at: usize) -> (Arc<formats::Removed>, u64) {
+        let hole = self.leave(at);
         let event = self.events.remove(at);
         let removed = Arc::new(self.story.remove(at, false));
         self.touch();
         self.removed.retain(|_, r| Arc::strong_count(r) > 1);
         self.removed.insert(event.id, removed.clone());
-        removed
+        (removed, hole)
     }
 
     /// `notes`: the session notes that link to the event.
@@ -1817,7 +1904,7 @@ impl Book {
             return false;
         }
         let label = self.label(at);
-        let removed = self.delete(at);
+        let (removed, hole) = self.delete(at);
         let event = &removed.piece.event;
         let facts = match event.run {
             Some(_) => event.result.clone(),
@@ -1838,7 +1925,7 @@ impl Book {
         self.swap_presence(
             words,
             format!("delete {label}"),
-            Rc::new(RefCell::new(Presence::Gone(removed))),
+            Rc::new(RefCell::new(Presence::Gone(removed, hole))),
             None,
         );
         for &(note, ref label) in offered {
@@ -1949,6 +2036,8 @@ impl Book {
             self.order_rests(&self.ordered_with(session));
         }
         let next = self.next_order();
+        let of_act = |play: &&Play| play.fight == fact.id && fact.act == RunAct::Undone(play.act);
+        let undone = self.plays.iter().rfind(of_act).copied();
         if let Some(index) = index {
             let event = &mut self.events[index];
             let piece = &self.story.pieces[index];
@@ -1978,17 +2067,30 @@ impl Book {
                     return;
                 }
             }
+            let back = undone.is_some_and(|play| event.take_back_play(play.joined, play.orders));
+            let order = event.played_order;
+            let new = session.filter(|_| !setup && !event.is_in(session));
             let changed = if setup {
                 event.played_order = 0;
                 true
             } else {
                 (update.played || event.played_order == 0) && event.record_play(session, next)
             };
+            if let RunAct::Done(act) = fact.act
+                && changed
+            {
+                self.plays.push(Play {
+                    fight: fact.id,
+                    act,
+                    joined: new,
+                    orders: [order, event.played_order],
+                });
+            }
             let replace = automatic.is_some();
             if replace {
                 event.result = result;
             }
-            if changed || replace {
+            if changed || replace || back {
                 self.touch();
             }
             return;
@@ -2127,7 +2229,7 @@ mod tests {
             past_outcomes: Default::default(),
             round: 3,
             state,
-            steps: 1,
+            act: RunAct::Done(1),
         }
     }
 
@@ -2630,7 +2732,7 @@ mod tests {
         };
         book.record_run(&run, sessions[1], false);
         check(&mut book, [true, false, false]);
-        run.steps += 1;
+        run.act = RunAct::Done(2);
         book.record_change(Some(&fact(RunState::Running)), &run, sessions[1], None);
         check(&mut book, [true, true, false]);
         assert!(book.move_run_to_session(run.id, Uuid::from_u128(3), "Session 3"));
@@ -3102,7 +3204,13 @@ mod tests {
                 &[("fight", Some("mill")), ("day", Some("ferry"))],
                 "fight",
                 false,
-                "ferry day fight mill",
+                "fight ferry day mill",
+            ),
+            (
+                &[("ferry", None), ("fight", Some("mill"))],
+                "ferry",
+                false,
+                "day ferry mill fight",
             ),
         ] {
             campaign.write(STORY);
@@ -3117,7 +3225,36 @@ mod tests {
             let refused = undo(&mut book, &format!("t-{undone}"));
             assert_eq!(refused.is_some(), refuses, "{refused:?}");
             assert_eq!(ids(&book).join(" ").replace("t-", ""), after);
+            let left = acts.iter().rev().filter(|(id, _)| refuses || *id != undone);
+            for (id, _) in left {
+                assert_eq!(undo(&mut book, &format!("t-{id}")), None);
+            }
+            assert_eq!(book.text(), STORY, "all is taken back");
         }
+
+        // The event before the moved one comes back, or goes away: the move still has its Undo.
+        campaign.write(STORY);
+        let mut book = campaign.book();
+        assert!(book.remove("t-day", &[]));
+        book.place("t-mill", None).unwrap();
+        assert_eq!(undo(&mut book, "t-day"), None);
+        assert_eq!(undo(&mut book, "t-mill"), None);
+        assert_eq!(book.text(), STORY);
+        book.place("t-mill", Some("t-fight")).unwrap();
+        assert!(book.remove("t-fight", &[]));
+        assert_eq!(undo(&mut book, "t-mill"), None);
+        assert_eq!(undo(&mut book, "t-fight"), None);
+        assert_eq!(book.text(), STORY);
+
+        // Two events with one id: the move is refused, and each Undo still finds its place.
+        campaign.write(&format!(
+            "{STORY}\n- Event: **One** ^t-two\n\n- Event: **Two** ^t-two\n"
+        ));
+        let mut book = campaign.book();
+        assert!(book.remove("t-mill", &[]));
+        let before = book.holes.clone();
+        assert!(book.place("t-ferry", Some("t-two")).is_err());
+        assert_eq!(book.holes, before, "a refused move leaves no hole");
 
         let (one, two) = (Some(Uuid::from_u128(1)), Some(Uuid::from_u128(2)));
         let mut book = Book::default();
@@ -3132,6 +3269,24 @@ mod tests {
     #[test]
     fn undo_refuses_when_the_event_changed_on_disk() {
         let campaign = Campaign::new(None);
+        let mut book = campaign.book();
+        // The first event comes and goes: before its save, after it, and with words of the DM.
+        for step in ["draft", "saved", "words"] {
+            let id = book.add(Kind::Day, None);
+            book.record_added(&id, None, SavedRuns::none());
+            if step != "draft" {
+                book.save();
+                assert!(campaign.file().exists());
+            }
+            if step == "words" {
+                campaign.write(&(campaign.read() + "\nThe DM's words.\n"));
+            }
+            assert_eq!(undo(&mut book, &id), None);
+            book.save();
+            assert_eq!(campaign.file().exists(), step == "words", "{step}");
+        }
+        assert!(campaign.read().ends_with("\nThe DM's words.\n"));
+        fs::remove_file(campaign.file()).unwrap();
         let mut book = campaign.book();
         book.add(Kind::Day, None);
         book.save();

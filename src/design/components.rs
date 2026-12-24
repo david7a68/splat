@@ -228,6 +228,10 @@ impl ResultOrder {
         self.0.to_string()
     }
 
+    pub fn number(self) -> u64 {
+        self.0
+    }
+
     pub fn of_word(word: &str) -> Option<Self> {
         word.parse().ok().map(Self)
     }

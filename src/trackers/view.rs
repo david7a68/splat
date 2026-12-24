@@ -7,7 +7,6 @@ use crate::design::{parse_signed, signed, whole};
 use crate::trackers::ledger::{Action, Entry, NoticeAct, NoticeRef};
 use splat_campaign::and_list;
 use std::collections::HashMap;
-use std::sync::Arc;
 
 /// Where the DM pressed: the Trackers view, or a DM screen tile.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -267,12 +266,18 @@ pub struct QuickAction {
     pub suffix: Option<String>,
 }
 
-pub fn line_actions(
-    rules: &Rules,
-    key: &str,
-    def: &Definition,
-    line: Option<&str>,
-) -> Vec<QuickAction> {
+/// The actions of each line, by the key of its tracker.
+pub(super) fn line_actions(rules: &Rules) -> HashMap<String, Vec<QuickAction>> {
+    let of = rules.trackers.iter().filter_map(|tracker| {
+        let def = tracker.def.as_ref().ok()?;
+        let lines = def.instances().into_iter();
+        let actions = lines.flat_map(|line| actions_of(rules, &tracker.key, def, line));
+        Some((tracker.key.clone(), actions.collect()))
+    });
+    of.collect()
+}
+
+fn actions_of(rules: &Rules, key: &str, def: &Definition, line: Option<&str>) -> Vec<QuickAction> {
     let action = |quick| {
         let reference = ActionRef::of(key, line, quick);
         let (changes, table) = reference.does.parts();
@@ -289,17 +294,6 @@ pub fn line_actions(
         }
     };
     def.quick.iter().map(action).collect()
-}
-
-pub(super) fn quick_actions(rules: &Rules) -> Arc<[QuickAction]> {
-    let mut actions = Vec::new();
-    for tracker in &rules.trackers {
-        let Ok(def) = &tracker.def else { continue };
-        for line in def.instances() {
-            actions.extend(line_actions(rules, &tracker.key, def, line));
-        }
-    }
-    actions.into()
 }
 
 #[derive(Clone)]

@@ -504,7 +504,7 @@ impl Desk {
             name: "Fight".into(),
             round: steps as u64,
             state: RunState::Running,
-            steps,
+            act: RunAct::Done(steps as u64),
             past_outcomes: Default::default(),
         };
         self.book.record_run(&fact, Some(id(page)), true);

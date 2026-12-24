@@ -306,18 +306,14 @@ impl Run {
         }
         let undo = Some(format!("Undo: {}", label.whole));
         step.short = label.short;
-        self.steps.push(RunStep::new(
-            ResultOrder::step(HasUndo::Now),
-            label.whole,
-            undo,
-            step,
-        ));
-        self.count_change();
+        let id = ResultOrder::step(HasUndo::Now);
+        self.steps.push(RunStep::new(id, label.whole, undo, step));
+        self.count_change(RunAct::Done(id.number()));
     }
 
-    fn count_change(&mut self) {
+    fn count_change(&mut self, act: RunAct) {
         self.added.clear();
-        self.dm_steps += 1;
+        self.last_act = act;
         self.count_step();
     }
 
@@ -419,7 +415,12 @@ impl Run {
         (self.notice, self.kept_temp) = (None, None);
         self.end_waiting();
         self.travel_numbers(&step, forward);
-        self.count_change();
+        let act = if forward {
+            RunAct::Done
+        } else {
+            RunAct::Undone
+        };
+        self.count_change(act(id.number()));
         if forward {
             if let Some(cast) = step.cast.clone() {
                 self.resume_cast(cast);

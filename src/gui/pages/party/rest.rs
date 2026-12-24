@@ -110,8 +110,11 @@ pub(crate) fn lines(
         );
     }
     if let Some(fault) = said.fault {
+        let from = asked_in.clone();
         let dismiss = kit::IconButton::new(id("dismiss"), icons::CLOSE, "Dismiss this message")
-            .on_click(kit::clicked(cx, |root| root.app.rests.dismiss_fault()));
+            .on_click(kit::clicked(cx, move |root| {
+                root.app.dismiss_rest_fault(&from)
+            }));
         let message = kit::Message::new(Tone::Error, fault.clone()).dismiss(dismiss);
         lines.push((fault, message.into_any_element()));
     }

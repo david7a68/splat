@@ -7,9 +7,6 @@ use std::path::{Path, PathBuf};
 /// Each file under a folder, by its path from there.
 pub(super) type Bytes = BTreeMap<PathBuf, Vec<u8>>;
 
-/// Splat makes this file for the first event and keeps it without events.
-const STAYS: &str = "Sessions/Timeline.md";
-
 pub(super) fn read(root: &Path) -> Bytes {
     let (mut found, mut folders) = (Bytes::new(), vec![root.to_owned()]);
     while let Some(folder) = folders.pop() {
@@ -74,26 +71,13 @@ pub(super) fn undone(before: &Bytes, now: &Bytes) -> Option<String> {
             }
             let bytes = match run {
                 Some(run) => serde_json::to_vec_pretty(&run).expect("a fight"),
-                None => {
-                    // The session that the fight goes on in stays too.
-                    let text = String::from_utf8_lossy(bytes);
-                    let words = text.trim_end().split_inclusive([' ', '\n']);
-                    words
-                        .filter(|word| !word.starts_with("continued_in="))
-                        .collect::<String>()
-                        .into()
-                }
+                None => bytes.trim_ascii_end().to_vec(),
             };
             (name.clone(), bytes)
         };
         all.iter().map(plain).collect::<Bytes>()
     };
-    let (before, mut now) = (facts(before), facts(now));
-    let no_event = |text: &Vec<u8>| !text.windows(3).any(|start| start == b"\n- ");
-    if !before.contains_key(Path::new(STAYS)) && now.get(Path::new(STAYS)).is_some_and(no_event) {
-        now.remove(Path::new(STAYS));
-    }
-    difference(&before, &now)
+    difference(&facts(before), &facts(now))
 }
 
 impl Shell {

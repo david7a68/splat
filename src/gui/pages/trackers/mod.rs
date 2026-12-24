@@ -13,7 +13,7 @@ use crate::gui::theme::{
 use crate::gui::{SplatRoot, icons, kit};
 use crate::trackers::ledger::NoticeRef;
 use crate::trackers::view::{
-    Asked, AskedIn, Asking, DueRow, RULES_ROUTE, RollKey, TrackerLine, line_actions, notice_id,
+    Asked, AskedIn, Asking, DueRow, RULES_ROUTE, RollKey, TrackerLine, notice_id,
 };
 use crate::trackers::{Act, Dated, Definition, Notice, RuleSource as _, Trackers, clock_now};
 use gpui::{
@@ -997,7 +997,7 @@ impl View<'_> {
             let actions = kit::wrapping_row()
                 .gap_x(if grouped { XS } else { S })
                 .gap_y(XS)
-                .children(self.actions(key, def, *line, window, cx));
+                .children(self.actions(key, *line, window, cx));
             let name = title(line.unwrap_or(&def.name)).min_w_0();
             let problem = self.asking.filter(|ask| {
                 matches!(&ask.asked, Asked::Value(at) if at.tracker == key && at.line.as_deref() == *line)
@@ -1107,14 +1107,12 @@ impl View<'_> {
     fn actions(
         &self,
         key: &str,
-        def: &Definition,
         line: Option<&str>,
         window: &mut Window,
         cx: &mut Context<SplatRoot>,
     ) -> Vec<AnyElement> {
-        let actions = line_actions(&self.trackers.rules, key, def, line);
-        let one = |action: crate::trackers::view::QuickAction| {
-            let reference = action.reference;
+        let one = |action: &crate::trackers::view::QuickAction| {
+            let reference = action.reference.clone();
             // By its name: a sync can change the order, and the keyboard comes back to this id.
             let (line, label) = (line.unwrap_or(""), &reference.label);
             let id = name_id(format!("trackers-action-{key}-{line}-{label}"));
@@ -1147,7 +1145,7 @@ impl View<'_> {
                 kit::Button::quiet(id, label).small().compact()
             };
             let button = button
-                .suffix(action.suffix)
+                .suffix(action.suffix.clone())
                 .hint(hint)
                 .track(&focus)
                 .name(reference.button_words(action.asks))
@@ -1157,7 +1155,7 @@ impl View<'_> {
                 }));
             quick_button(button, width)
         };
-        actions.into_iter().map(one).collect()
+        self.trackers.actions_of(key, line).map(one).collect()
     }
 }
 

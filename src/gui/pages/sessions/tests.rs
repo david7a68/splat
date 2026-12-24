@@ -3707,6 +3707,8 @@ fn process_read_and_add_markers() {
         std::fs::write(&timeline, words).unwrap();
         shell.update_and_notify(|root| root.app.timeline.reload());
     };
+    // Another event keeps the file when the DM takes the marker back.
+    shell.update_app(|app| app.timeline.add(crate::timeline::Kind::Day, None));
     shell.click_through(&[wolves, undo]);
     shell.update_app(|app| app.timeline.save());
     let saved = std::fs::read(&timeline).unwrap();

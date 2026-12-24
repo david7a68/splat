@@ -5,7 +5,7 @@ use crate::gui::kit;
 use crate::gui::pages::trackers;
 use crate::gui::theme::{L, MIN_TARGET, S, Type, XS, colors};
 use crate::trackers::ledger::NoticeRef;
-use crate::trackers::view::{Asked, QuickAction, line_actions};
+use crate::trackers::view::{Asked, QuickAction};
 use gpui::{AnyElement, IntoElement, ParentElement, Pixels, Styled, Window, div, px};
 use std::collections::HashMap;
 
@@ -14,16 +14,16 @@ const NO_TRACKERS: &str = "No trackers in play";
 /// The least of a line that its name keeps beside the actions.
 const NAME_LEAST: Pixels = px(140.);
 
-struct Line {
+struct Line<'a> {
     id: String,
     name: String,
     value: String,
     goal: Option<String>,
     due: Vec<(NoticeRef, String)>,
-    actions: Vec<QuickAction>,
+    actions: Vec<&'a QuickAction>,
 }
 
-impl Line {
+impl Line<'_> {
     fn value_width(&self, window: &Window) -> Pixels {
         let goal = self.goal.as_ref();
         let goal = goal.map(|goal| XS + kit::measure::width(window, Type::Small, goal));
@@ -31,7 +31,7 @@ impl Line {
     }
 }
 
-fn lines(room: &Room) -> Vec<Line> {
+fn lines<'a>(room: &'a Room) -> Vec<Line<'a>> {
     let trackers = &room.root.app.trackers;
     let rules = &trackers.rules;
     let mut due_rows: HashMap<_, Vec<_>> = HashMap::new();
@@ -55,7 +55,7 @@ fn lines(room: &Room) -> Vec<Line> {
                 value: crate::design::whole(trackers.state.value(rules, &tracker.key, line)),
                 goal: def.goal.map(|goal| format!("/ {goal}")),
                 due: due.collect(),
-                actions: line_actions(rules, &tracker.key, def, line),
+                actions: trackers.actions_of(&tracker.key, line).collect(),
             };
             lines.push((!def.pin, shown));
         }

@@ -742,8 +742,27 @@ impl Story {
         let first = places.peek().copied().unwrap_or(0);
         let exact = |at: &usize| self.gaps[*at] == removed.joined;
         let at = places.find(exact).unwrap_or(first);
+        self.put_back_at(removed, at)
+    }
+
+    pub fn put_back_at(&mut self, removed: &Removed, at: usize) -> usize {
         let [before, after] = removed.around.clone();
-        let before = if exact(&at) {
+        // An event that was added here since stands before the words that the delete joined.
+        let end = match &removed.next {
+            Some(next) => self.pieces.iter().position(|piece| piece.event.id == *next),
+            None => Some(self.pieces.len()),
+        };
+        if let Some(end) = end.filter(|end| *end > at)
+            && self.gaps[at] == "\n"
+            && removed.joined != "\n"
+            && self.gaps[end] == removed.joined
+        {
+            self.gaps[end] = after;
+            self.gaps.insert(at, before);
+            self.pieces.insert(at, removed.piece.clone());
+            return at;
+        }
+        let before = if self.gaps[at] == removed.joined {
             Some(before)
         } else {
             // The DM changed the words before it: they stay before it.
@@ -972,6 +991,19 @@ mod tests {
             story.remove(torch, true);
             story.put_back(&removed[1 - first]);
             assert_eq!(words(&story), text);
+        }
+        // An event that came into the hole is still there when the delete goes back.
+        for id in ["t-rest", "t-gate"] {
+            let mut story = read(text, None).story;
+            let hole = at(&story, id).unwrap();
+            let removed = story.remove(hole, false);
+            let mut events: Vec<_> = story.pieces.iter().map(|p| p.event.clone()).collect();
+            events.insert(hole, event(Kind::Event, "t-torch", "Torch"));
+            story.follow(&events, &none());
+            story.put_back_at(&removed, hole);
+            let torch = at(&story, "t-torch").unwrap();
+            story.remove(torch, true);
+            assert_eq!(words(&story), text, "{id}");
         }
         let mut story = read(text, None).story;
         let rest = story.remove(at(&story, "t-rest").unwrap(), false);
