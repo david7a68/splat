@@ -5701,9 +5701,22 @@ mod tests {
         assert_eq!(run.arrivals_in_run(), reopened.arrivals_in_run());
         assert!(run.arrivals_in_run().contains_key(&wave.id));
 
-        // Words typed for a row that Undo takes away come back with Redo.
+        // Undo takes no row away that has unsent words, also when it is not the first of its group.
         let key = run.row(4).key.clone();
-        run.type_in(&key, Field::Note, "Flank the door");
+        let joined = json(&run);
+        for (field, what) in [
+            (Field::Note, "Save or clear the note"),
+            (Field::Effect, "Add or clear the effect"),
+        ] {
+            run.type_in(&key, field, "Flank the door");
+            run.undo();
+            let said = run.error.take().unwrap();
+            let why = format!("{what} for {} first.", run.row(4).shown_name());
+            assert!(said.ends_with(&why), "{said}");
+            assert_eq!(json(&run), joined);
+            assert_eq!(run.typed(&key, field), Some("Flank the door"));
+            run.take_typed(&key, field);
+        }
         run.select(4);
         run.syncs
             .insert(4, crate::combat_sync::CombatSync::default());
@@ -5718,7 +5731,6 @@ mod tests {
         );
         run.redo();
         assert_eq!(run.row(4).key, key);
-        assert_eq!(run.typed(&key, Field::Note), Some("Flank the door"));
         // A higher total waits for the next round, and each acts once a round, in place.
         run.add_group(guard_group("Early", 1), Some(18)).unwrap();
         let expected = [(1, 3), (1, 4), (1, 2), (2, 0), (2, 5), (2, 1)];
