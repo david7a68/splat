@@ -250,7 +250,7 @@ fn new_form(
     });
     let actions = if form.name.trim().is_empty() {
         let waits = crate::world::EMPTY_ENTRY_NAME;
-        if form.touched() {
+        if form.touched() || form.tried {
             kit::button::create_actions(cancel, create, Err(waits.to_owned()))
         } else {
             let folder = crate::world::new_entry_path(Some(index), "x", &kind);

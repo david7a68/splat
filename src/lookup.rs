@@ -1258,6 +1258,17 @@ impl ContentIndex {
         }
     }
 
+    /// The places that hold this one, the nearest first. In a loop, each of them one time.
+    pub(crate) fn places_above(&self, place: usize) -> Vec<usize> {
+        let mut above = Vec::new();
+        let mut next = self.parents.get(&place);
+        while let Some(&at) = next.filter(|at| !above.contains(*at)) {
+            above.push(at);
+            next = self.parents.get(&at);
+        }
+        above
+    }
+
     pub fn in_place_loop(&self, id: Uuid) -> bool {
         self.place_loop(id).is_some()
     }

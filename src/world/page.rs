@@ -163,6 +163,9 @@ pub struct NewForm {
     given: String,
     #[serde(skip)]
     focus_name: bool,
+    /// The DM asked for the note without a name.
+    #[serde(skip)]
+    pub tried: bool,
 }
 
 impl NewForm {
@@ -175,6 +178,7 @@ impl NewForm {
             place,
             given: name.to_owned(),
             focus_name: true,
+            tried: false,
         }
     }
 
@@ -744,10 +748,12 @@ impl WorldPage {
     }
 
     pub fn create(&mut self, campaign: &Campaign, index: &ContentIndex) {
-        let Some(form) = self.new_form() else {
+        let form = self.form.as_mut().filter(|_| self.open == Open::Form);
+        let Some(form) = form.filter(|_| self.campaign == Some(campaign.id)) else {
             return;
         };
-        if self.campaign != Some(campaign.id) || form.name.trim().is_empty() {
+        if form.name.trim().is_empty() {
+            form.tried = true;
             return;
         }
         let (kind, place) = (form.world_type(), form.place.as_ref());

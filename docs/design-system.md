@@ -2058,8 +2058,8 @@ menu of notes with a fault. `N notes cannot be read` opens the one file, or a me
 
 **Move a note.** Drag a row to a place, or choose **Move to…** in its menu. The drag writes the place in the
 file of the note, and the pane keeps the note that is open. **Undo change to Place** takes it back. A place does
-not go into itself or into a place that it holds. The menu of a place has **New NPC here…** and
-**New location here…**.
+not go into itself or into a place that it holds. When the file has another place than Splat showed, name the
+file and write nothing. The menu of a place has **New NPC here…** and **New location here…**.
 
 Under the notes, one line that does not scroll has **Questions** and **Things to check** with their counts. Each
 opens its list. The notes that Splat cannot read stand under `Cannot be read`, each with its cause. An unfinished
@@ -2439,13 +2439,13 @@ with a draft changed or went, show the answer above the list with **Move to anot
 
 ### New notes and NPCs
 
-The creation form asks for a name, a place and, for a plain note, an optional type. Each label is above its
-field. It shows the folder, then the file, and the campaign's own template before the DM creates the note. A
-missing name is a fault only after the DM typed. Say a fault of the name once, above the buttons. Suggest the
-Directory's place first, then the place of the note that is open. A note without a type has no place. For a path
-that is taken, offer **Open existing note**. The button names the type (`Create NPC`). Escape hides the form, and a
-row above the pane, `Unsaved note <name> · Show`, brings it back. One form exists at a time: `Create or discard this
-note to start another.` The new note opens with the caret in its text.
+The creation form asks for a name, a place and, for a plain note, an optional type. Each label is above its field.
+It shows the folder, then the file, and the campaign's own template before the DM creates the note. A missing name
+is a fault only after the DM typed or tried to create the note. Say a fault of the name once, above the buttons.
+Suggest the Directory's place first, then the place of the note that is open. A note without a type has no place.
+For a path that is taken, offer **Open existing note**. The button names the type (`Create NPC`). Escape hides the
+form, and a row above the pane, `Unsaved note <name> · Show`, brings it back. One form exists at a time: `Create or
+discard this note to start another.` The new note opens with the caret in its text.
 
 **Generate NPC** makes a card at once with a name, look, manner and want. World, Lookup and the note editor draw
 it with `kit::npc_card`. The DM edits each field or presses its **Reroll**. **Reroll all** makes a new person.

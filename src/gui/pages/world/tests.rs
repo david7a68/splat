@@ -2809,6 +2809,16 @@ fn world_rows_go_to_another_place() {
     shell.press("enter");
     shell.reload_index(Some(rook));
     assert_eq!(place(&mut shell, rook), Some(hall), "the menu moved it");
+    shell.right_click(&row(keep));
+    shell.click("Move to…");
+    shell.type_text("Long Hall");
+    shell.press("enter");
+    shell.expect_contains("This would create a place loop.");
+    assert_eq!(
+        std::fs::read(&inside).unwrap(),
+        whole,
+        "nor by the menu into a place that it holds"
+    );
     shell.right_click(&row(hall));
     shell.click("New NPC here…");
     let named = shell.read_app(|app| {
@@ -2912,10 +2922,13 @@ fn world_at_960() {
     shell.reload_index(None);
     let keeper = format!("{name} · dead");
     let title = |shell: &mut Shell| {
-        let in_list = |text: &str, at: Bounds<_>| text == name && at.left() < px(300.);
-        shell.unique_text(in_list).unwrap().1
+        let labels = shell.drawn_words().into_iter();
+        let mut rows =
+            labels.filter(|(words, at)| words.starts_with("Keeper") && at.left() < px(300.));
+        rows.next().expect("the name in the list")
     };
     let before = title(&mut shell);
+    assert_eq!(before.0, name, "the whole name is drawn");
     shell.expect_unclipped(keeper.as_str());
     assert!(!shell.has_target("Aldo · alive"), "an NPC is alive");
     shell.capture("world-list");
@@ -2924,7 +2937,7 @@ fn world_at_960() {
     assert_eq!(
         title(&mut shell),
         before,
-        "the open note keeps the width of its name"
+        "the open note keeps its name and the width of it"
     );
     let rows = Query::under("column-world_list_panel", "Notes");
     let rows = shell.expect_bounds(rows, "the list");
@@ -4948,12 +4961,16 @@ fn world_continuity() {
         );
     }
     shell.click_through(&["Clear world search", "Outline"]);
-    shell.click_through(&["New ▾", "NPC…"]);
-    shell.expect_words("Will create a file in Pilots/");
-    assert!(
-        !shell.has_text(|text| text == "Type a name first."),
-        "no fault yet"
-    );
+    for key in ["enter", "ctrl-s"] {
+        shell.click_through(&["New ▾", "NPC…"]);
+        shell.expect_words("Will create a file in Pilots/");
+        assert!(
+            !shell.has_text(|text| text == "Type a name first."),
+            "no fault before {key}"
+        );
+        shell.press(key);
+        shell.expect_words("Type a name first.");
+    }
     shell.type_text("Esen");
     shell.expect_contains("Esen.md already exists");
     shell.expect_unclipped("Open existing note");

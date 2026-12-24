@@ -376,6 +376,7 @@ fn a_change_belongs_to_its_campaign_and_the_last_one_has_the_undo_button() {
     assert!(desk.key(false).unwrap().contains(HOB));
     assert_eq!(desk.read(HOB), changed);
 
+    desk.load();
     WRITES[1].1(&mut desk);
     let written = desk.read(HOB);
     let copy = Desk::new(&[(HOB, &written)]);
@@ -384,6 +385,64 @@ fn a_change_belongs_to_its_campaign_and_the_last_one_has_the_undo_button() {
     (desk.reader).follow_index(Some(&other), Some(&index), false);
     assert_eq!(desk.undo().unwrap_err(), "No Undo.");
     assert_eq!((copy.read(HOB), desk.read(HOB)), (written.clone(), written));
+}
+
+fn place(id: u128, name: &str, within: &str) -> String {
+    let fields = format!("splat_type: location\nsplat_in: '{within}'");
+    typed(id, name, &fields, "")
+}
+
+/// A drag and the choices of the place have one rule: the new place replaces only the place that the
+/// DM saw, and no place goes into one that it holds.
+#[test]
+fn a_new_place_replaces_the_one_that_the_dm_saw_and_makes_no_loop() {
+    let (keep, hall) = ("Locations/Keep.md", "Locations/Hall.md");
+    let within =
+        |link: &str| hob().replace("splat_mood", &format!("splat_in: '{link}'\nsplat_mood"));
+    for name in ["drag", "choices"] {
+        let act = |desk: &mut Desk, note: &str, to: &str| {
+            if name == "drag" {
+                let [note, to] = [note, to].map(|path| desk.item(path).entry.id);
+                return desk.reader.put_in(note, to).err();
+            }
+            desk.show(note);
+            desk.reader.press_change("in");
+            let to = desk.index.at_path(to).unwrap();
+            desk.reader.pick(PickAct::Match(to));
+            desk.reader.acts.refusal().map(str::to_owned)
+        };
+        let mut desk = Desk::new(&[
+            (HOB, &within("[[Keep]]")),
+            (keep, &place(2, "Keep", "")),
+            (hall, &place(3, "Hall", "[[Keep]]")),
+        ]);
+        let ford = within("[[Ford]]");
+        desk.put(HOB, &ford);
+        let why = act(&mut desk, HOB, hall);
+        assert_eq!(desk.read(HOB), ford, "{name}: the place from outside stays");
+        assert!(why.is_some_and(|why| why.contains(HOB)), "{name}");
+        desk.load();
+        act(&mut desk, HOB, hall);
+        assert_eq!(desk.read(HOB), within("[[Locations/Hall|Hall]]"), "{name}");
+        let before = desk.read(keep);
+        assert!(act(&mut desk, keep, hall).is_some(), "{name}");
+        assert_eq!(desk.read(keep), before, "{name}: Hall is in Keep");
+    }
+}
+
+/// The walk over the places ends in the loop of North and South.
+#[test]
+fn a_note_goes_to_a_place_whose_places_are_in_a_loop() {
+    let gate = "Locations/Gate.md";
+    let mut desk = Desk::hob(&[
+        ("Locations/North.md", &place(2, "North", "[[South]]")),
+        ("Locations/South.md", &place(3, "South", "[[North]]")),
+        (gate, &place(4, "Gate", "[[North]]")),
+    ]);
+    let [note, to] = [HOB, gate].map(|path| desk.item(path).entry.id);
+    desk.reader.put_in(note, to).unwrap();
+    let link = "splat_in: '[[Locations/Gate|Gate]]'\n";
+    assert!(desk.read(HOB).contains(link));
 }
 
 #[test]
