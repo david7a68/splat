@@ -194,8 +194,12 @@ fn chosen_count(count: index::PackageCount, whole: bool) -> String {
 
 /// What the notes that used a lost entry have now.
 fn left_words(mut words: String, users: &EntryUsers) -> String {
+    let need = match users.requires.len() {
+        1 => " now needs a missing entry.",
+        _ => " now need a missing entry.",
+    };
     for (names, before, after) in [
-        (&users.requires, "", " now needs a missing entry."),
+        (&users.requires, "", need),
         (&users.links, "Links to it in ", " now lead nowhere."),
         (&users.copies, "Copies of it stay: ", "."),
         (

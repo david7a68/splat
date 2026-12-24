@@ -362,6 +362,8 @@ impl CopyDialog {
         }
         self.review = Review::Due;
         self.contents = load(&self.source, campaigns, ctx);
+        // The button goes away.
+        self.focus_name = true;
     }
 
     /// Changes an answer, so the copy is planned again.

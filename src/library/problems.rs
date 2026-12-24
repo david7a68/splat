@@ -210,7 +210,7 @@ impl Loaded {
 
     fn make_issues(&self, broken: &BTreeMap<usize, usize>) -> Issues {
         let errors = self.load_errors.iter();
-        let outside = errors.map(|words| format!("{words} {}.", design::RELOAD));
+        let outside = errors.map(|words| format!("{words}\n{}.", design::RELOAD));
         let mut rows: Vec<_> = outside.map(|words| Issue { file: None, words }).collect();
         let mut files: BTreeSet<_> = self.doubled.clone();
         let outside = rows.len();

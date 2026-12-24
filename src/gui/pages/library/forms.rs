@@ -272,14 +272,14 @@ fn add_folder(
             let waits = locked.map(|_| "Browse waits for the reason below.");
             button.blocked(waits).on_click(kit::clicked(cx, browse))
         });
+    let refused = package.refused.clone().map(Into::into);
     let blocked = library.add_blocked();
     let commit = kit::Button::secondary("library-add-folder", "Add folder")
         .blocked(blocked)
         .on_click(kit::clicked(cx, add));
     form = form
         .child(kit::group_heading("Add a package folder", 0, false))
-        .child(kit::secondary_text("Package folder"))
-        .child(folder.pt(XS))
+        .child(kit::field("Package folder", None, refused, folder).pb_0())
         .child(actions(None, commit, blocked.map(str::to_owned)));
     let Some(copy) = &package.copy else {
         return form;
