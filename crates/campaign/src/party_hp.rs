@@ -25,8 +25,8 @@ pub struct Act<'a> {
 }
 
 impl<'a> Act<'a> {
-    /// `order`: its place in the order of play. `here`: it is in the session of the story. A rest
-    /// without a session never counts.
+    /// `order`: its place in the order of play, and 0 for a rest that has none. `here`: it is in the
+    /// session of the story. A rest without a session never counts.
     pub fn of(event: &'a Event, day: u64, order: u64, here: bool) -> Option<Self> {
         let rest = event.kind == Kind::LongRest && event.restores && event.session.is_some();
         (rest || event.played_run().is_some()).then_some(Self {
@@ -90,9 +90,12 @@ pub struct Start {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Story {
-    /// The last rest of the campaign, and each member's last fight since.
+    /// The last rest of the campaign with an order, and each member's last fight since.
     rest: Option<Stamp>,
     fights: BTreeMap<Uuid, Stamp>,
+    /// A rest without an order. It ends no number of the DM. A number that the DM sets now is newer
+    /// than it, and than each event that has an order.
+    unordered: Option<Stamp>,
     /// The same for the session. Only these give HP: the others only end a number of the DM.
     rest_here: bool,
     fights_here: BTreeMap<Uuid, (Uuid, String, Hp)>,
@@ -110,18 +113,23 @@ impl Story {
     ) -> Self {
         let mut acts: Vec<_> = acts.collect();
         acts.sort_by_key(|act| act.order);
-        let last_rest = |here: bool| {
+        let last_rest = |of: fn(&Act) -> bool| {
             let mut acts = acts.iter();
-            acts.rposition(|act| act.event.played_run().is_none() && (act.here || !here))
+            acts.rposition(|act| act.event.played_run().is_none() && of(act))
         };
-        let (rest, rest_here) = (last_rest(false), last_rest(true));
+        let (rest, rest_here) = (last_rest(|act| act.order > 0), last_rest(|act| act.here));
+        let stamp = |at: usize, order| Stamp {
+            id: rest_id(&acts[at].event.id),
+            order,
+            played: None,
+            hp: None,
+        };
+        // The order of a rest that takes it at the next play is not in its event yet.
+        let orders = acts.iter().map(|act| act.event.starting_hp_order());
+        let now = orders.max().unwrap_or(0) + 1;
         let mut story = Self {
-            rest: rest.map(|at| Stamp {
-                id: rest_id(&acts[at].event.id),
-                order: acts[at].order,
-                played: None,
-                hp: None,
-            }),
+            rest: rest.map(|at| stamp(at, acts[at].order)),
+            unordered: last_rest(|act| act.order == 0).map(|at| stamp(at, now)),
             rest_here: rest_here.is_some(),
             ..Self::default()
         };
@@ -193,10 +201,16 @@ impl Story {
         self.fights.get(&member).copied().or(self.rest)
     }
 
-    /// A number that the DM sets now: it comes after all that happened.
+    /// The place of a number that the DM sets now: it comes after all that happened.
+    fn now(&self, member: Uuid) -> Option<Stamp> {
+        let last = self.last(member);
+        let after = |rest: &Stamp| last.is_none_or(|last| last.order < rest.order);
+        self.unordered.filter(after).or(last)
+    }
+
     pub fn own(&self, member: Uuid, value: Option<i64>) -> Own {
         Own {
-            after: self.last(member),
+            after: self.now(member),
             value,
         }
     }
@@ -388,7 +402,7 @@ impl Carry {
         });
         let page = known.map_or([None; 2], |(.., own)| *own);
         [0, 1].map(|at| Place {
-            after: self.story.last(player),
+            after: self.story.now(player),
             page: page[at],
             sheet: sheet[at],
             rested: self.story.rested.get(&player).copied(),

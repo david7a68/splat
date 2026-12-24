@@ -116,6 +116,7 @@ impl Sessions {
             None => self.places.remove(&campaign.id),
         };
         let last = last.map(|place| place.resume.session);
+        self.started = next.filter(|_| next != last);
         let ended = Arc::make_mut(self.ended.entry(campaign.id).or_default());
         if let Some(next) = next {
             ended.remove(&next);
@@ -274,7 +275,12 @@ impl Sessions {
     /// What happened. `None`: Splat has no record of its play, and it is not one of the sessions to
     /// come.
     pub fn stage(&self, id: Uuid, book: &Book) -> Option<Stage> {
-        if self.place().is_some_and(|place| place.session == id) {
+        self.stage_while(id, &[self.in_play()], book)
+    }
+
+    /// `stage`, when these sessions are in play.
+    fn stage_while(&self, id: Uuid, playing: &[Option<Uuid>], book: &Book) -> Option<Stage> {
+        if playing.contains(&Some(id)) {
             return Some(Stage::InPlay);
         }
         let written = self.folder_read.was_played(id);
@@ -294,26 +300,40 @@ impl Sessions {
     /// come, also after its date, until a newer session has one. A note that Splat did not read yet
     /// is to come too.
     pub fn is_to_come(&self, session: Option<Uuid>, book: &Book) -> bool {
-        session.is_some_and(|id| self.waits_beside(id, None, book))
+        session.is_some_and(|id| self.to_come_while(id, &[self.in_play()], book))
     }
 
-    /// Of the sessions in `waiting`, those that are not to come when the DM plays `plays`. The
-    /// oldest is first.
-    pub fn ordered_with(&self, waiting: &[Uuid], plays: Option<Uuid>, book: &Book) -> Vec<Uuid> {
-        let waiting = waiting.iter().copied();
-        let mut ordered: Vec<_> = waiting
-            .filter(|id| !self.waits_beside(*id, plays, book))
-            .collect();
+    pub fn in_play(&self) -> Option<Uuid> {
+        self.place().map(|place| place.session)
+    }
+
+    /// Of the sessions in `waiting`, those whose rests take their order from the play of `plays`,
+    /// the oldest first: itself, and at the start of play the older ones that waited for it. Only
+    /// this gives a waiting rest its order. A session that was over before has none, but for one of
+    /// today or later: words in its note do not say that its play ended.
+    pub fn ordered_by(&self, waiting: &[Uuid], plays: Uuid, book: &Book) -> Vec<Uuid> {
+        let place = self.in_play();
+        let before = place.filter(|id| *id != plays);
+        let goes_on = place == Some(plays) && self.started != place;
+        let ends = |id: &Uuid| {
+            !goes_on
+                && self.to_come_while(*id, &[before], book)
+                && !self.to_come_while(*id, &[before, Some(plays)], book)
+        };
+        let past = self.place_of(plays).and_then(|at| self.past_date(at));
+        let own = place == Some(plays) || past == Some(false) && !self.play_ended(plays);
+        let ends = |id: &Uuid| own && *id == plays || ends(id);
+        let mut ordered: Vec<_> = waiting.iter().copied().filter(ends).collect();
         ordered.sort_by_key(|id| std::cmp::Reverse(self.place_of(*id)));
         ordered.dedup();
         ordered
     }
 
-    /// `is_to_come`, when the DM plays `plays`.
-    fn waits_beside(&self, id: Uuid, plays: Option<Uuid>, book: &Book) -> bool {
-        let played = |id| plays == Some(id) || self.has_play(id, book);
-        match self.stage(id, book) {
-            _ if plays == Some(id) => false,
+    /// `is_to_come`, when these sessions are in play.
+    fn to_come_while(&self, id: Uuid, playing: &[Option<Uuid>], book: &Book) -> bool {
+        let stage = |id| self.stage_while(id, playing, book);
+        let played = |id| matches!(stage(id), Some(Stage::InPlay | Stage::Played));
+        match stage(id) {
             Some(stage) => stage == Stage::Planned,
             None if self.folder_read.was_played(id).is_none() => true,
             None => self.place_of(id).is_none_or(|at| {

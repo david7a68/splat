@@ -227,6 +227,8 @@ pub struct Book {
     /// The session on the page, and the sessions whose rests take their order when the DM plays it.
     /// The oldest is first.
     pub plays_next: (Option<Uuid>, Vec<Uuid>),
+    /// The sessions that are not to come, of those with a rest that waits.
+    pub over: Vec<Uuid>,
     pub duplicate: Option<PathBuf>,
     last_check: Option<f64>,
     checked: Option<Stamp>,
@@ -1058,19 +1060,16 @@ impl Book {
         of_run.iter().map(|&at| (at, &self.events[at]))
     }
 
-    /// The only way from the Timeline to the HP of the party. `played`: the sessions with play.
-    /// `with_page`: those that the play of `session` orders. `remembered`: the last order that a
-    /// number of the DM or a setup knows.
+    /// The only way from the Timeline to the HP of the party. `with_page`: the sessions that the
+    /// play of `session` orders.
     pub fn play_story<'s>(
         &mut self,
         session: Option<Uuid>,
-        (played, with_page): (&[Uuid], Vec<Uuid>),
-        remembered: u64,
+        (over, with_page): (Vec<Uuid>, Vec<Uuid>),
         rest_id: fn(&str) -> Uuid,
         saved: impl Fn(Uuid) -> Option<party_hp::Saved<'s>>,
     ) -> party_hp::Story {
-        self.remembered_order = remembered;
-        self.play(played);
+        self.over = over;
         self.plays_next = (session, with_page);
         self.hp_story(session, rest_id, saved)
     }
@@ -1085,10 +1084,11 @@ impl Book {
         let days = &self.made_shape().days;
         let next = self.next_rests(&self.ordered_with(session));
         let next: HashMap<_, _> = next.into_iter().collect();
+        let over = |event: &Event| event.session.is_some_and(|id| self.over.contains(&id));
         let acts = self.events.iter().enumerate().filter_map(|(at, event)| {
             let order = match next.get(&at) {
                 Some(order) => *order,
-                None if self.waits(event) => return None,
+                None if self.waits(event) && !over(event) => return None,
                 None => event.starting_hp_order(),
             };
             let here = session.is_some() && event.is_in(session);
@@ -1939,12 +1939,15 @@ impl Book {
 
 /// The fights and the play that Splat records by itself.
 impl Book {
-    /// These sessions are no longer to come: their rests that wait take their order.
-    pub fn play(&mut self, sessions: &[Uuid]) {
-        if !sessions.is_empty() && self.read_if_changed() && self.unreadable().is_none() {
+    /// Play ends the wait of these sessions: their rests take their order. False when the file
+    /// cannot take it now, or cannot say which rests wait.
+    pub fn play(&mut self, sessions: &[Uuid]) -> bool {
+        let ready = self.read_if_changed() && self.unreadable().is_none();
+        if ready && !sessions.is_empty() {
             self.order_rests(sessions);
             self.save();
         }
+        ready
     }
 
     fn order_rests(&mut self, sessions: &[Uuid]) {
@@ -2790,12 +2793,18 @@ mod tests {
         // A fight that the DM records has no order.
         book.add(Kind::Encounter, next);
         assert_eq!(fight(&mut book, 7, last), 1);
-        // The DM wrote this one by hand, so it has no order. The fight stays later.
+        // The DM wrote this one by hand, so it has no order. The fight stays later, and a number that
+        // the DM sets now is newer than both.
         let by_hand = book.add(Kind::LongRest, last);
         book.edit_event(&by_hand, |event| event.restores = true);
         book.play(last.as_slice());
-        assert_eq!(history(&book, last), (0, 1));
-        assert!(story(&book, last).holds(Uuid::max()), "it counts");
+        let now = story(&book, last);
+        assert!(now.holds(Uuid::max()), "it counts");
+        let fighter = Uuid::from_u128(7);
+        assert_eq!(now.fight_of(fighter), Some(fighter));
+        assert_eq!(now.own(fighter, None).order(), 2);
+        assert_eq!(get(&book, &by_hand).hp_order, 0);
+        assert!(book.remove(&by_hand, &[]));
         let rest = book.add(Kind::LongRest, next);
         book.set_restores(&rest, true, true);
         assert_eq!(history(&book, last), (0, 1), "the rest waits");

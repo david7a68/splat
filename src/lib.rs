@@ -137,10 +137,10 @@ struct Splat {
     screen_kept: screen::Kept,
 }
 
-/// The session, the play of the sessions while a rest waits, the Timeline, an open fight, the saved
-/// runs, whether their folder is known, and the numbers of the party.
+/// The session and the start of play, the play of the sessions while a rest waits, the Timeline, an
+/// open fight, the saved runs, whether their folder is known, and the numbers of the party.
 type CarryKey = (
-    Option<Uuid>,
+    (Option<Uuid>, Option<Uuid>),
     Option<(design::memo::Revision, design::memo::Revision)>,
     design::memo::Revision,
     bool,
@@ -528,7 +528,7 @@ impl Splat {
             .as_ref()
             .and_then(|campaign| self.encounters.run_directory(campaign));
         let key = (
-            session,
+            (session, self.sessions.started),
             self.rest_waits.then(|| self.sessions.play_facts()),
             self.timeline.revision(),
             self.timeline.open_fight.is_some(),
@@ -544,28 +544,35 @@ impl Splat {
         let waiting = self.timeline.waiting_rests();
         let waits_in: Vec<_> = waiting.filter_map(|event| event.session).collect();
         self.rest_waits = !waits_in.is_empty();
-        let ordered = |plays| {
-            let (sessions, book) = (&self.sessions, &self.timeline);
-            sessions.ordered_with(&waits_in, plays, book)
-        };
-        let (played, with_page) = (ordered(None), ordered(session));
         let active_id = self.campaigns.active_id();
         let remembered = active_id.map(|campaign| self.party.remembered_order(campaign));
         let remembered = remembered.unwrap_or(0);
         let remembered = remembered.max(self.encounters.remembered_order());
+        self.timeline.remembered_order = remembered;
+        let (sessions, book) = (&mut self.sessions, &mut self.timeline);
+        let plays = sessions
+            .in_play()
+            .map(|id| sessions.ordered_by(&waits_in, id, book));
+        let plays = plays.unwrap_or_default();
+        if (sessions.started.is_some() || !plays.is_empty()) && book.play(&plays) {
+            sessions.started = None;
+        }
+        let with_page = session.map(|id| sessions.ordered_by(&waits_in, id, book));
+        let mut over = waits_in;
+        over.retain(|id| !sessions.is_to_come(Some(*id), book));
+        let plays = (over, with_page.unwrap_or_default());
         let saved = |run| {
             let saved = self.encounters.saved_party(run)?;
             Some((saved.played, &saved.hp))
         };
-        let plays = (&*played, with_page);
-        let story = (self.timeline).play_story(session, plays, remembered, stable_id, saved);
+        let story = book.play_story(session, plays, stable_id, saved);
         self.encounters.carry = self.party.set_story(story);
     }
 
     /// The setup in the window has the HP that Party shows. While a file is not read, Party can
     /// show an older number for a moment.
     fn update_setup(&mut self) {
-        let session = self.carry_key.as_ref().and_then(|key| key.0);
+        let session = self.carry_key.as_ref().and_then(|key| key.0.0);
         let known = session.is_some() || self.sessions.live_place().is_none();
         let read =
             self.timeline.unreadable().is_none() && self.party.is_read(self.campaigns.active_id());
