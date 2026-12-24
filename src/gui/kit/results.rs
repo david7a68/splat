@@ -91,6 +91,27 @@ pub(super) fn over(column: Bounds<Pixels>, window: &Window, cx: &App) -> Pixels 
     line.map_or(px(0.), |line| column.bottom() - line.place.top())
 }
 
+/// Put this on the thing that a result is about, such as a new tile. The bar goes above it, if the
+/// page has the room there.
+pub(crate) fn keep_clear() -> impl IntoElement {
+    super::on_prepaint(|thing, window, cx| {
+        let by_key = window.last_input_was_keyboard();
+        let results = &mut layer::of(window, cx).results;
+        let (area, shown) = (results.area, results.shown.as_mut());
+        // The DM can press again under the pointer, so the bar keeps its place there.
+        let held = |bar: &Shown| bar.hovered && !by_key;
+        let Some(shown) = shown.filter(|bar| !held(bar) && bar.place.intersects(&thing)) else {
+            return;
+        };
+        let up = shown.place.bottom() - thing.top() + S;
+        if shown.place.top() - up >= area.top() {
+            shown.lift = Some(shown.lift.unwrap_or_default() + up);
+            shown.place.origin.y -= up;
+            super::refresh_next_frame(window);
+        }
+    })
+}
+
 /// The DM sees the words that they write: a move of a caret under the line closes the line. A
 /// scroll moves the caret only up or down.
 pub(super) fn caret_at(at: Bounds<Pixels>, window: &Window, cx: &mut App) {
@@ -382,9 +403,11 @@ impl Overlay {
                     .fit()
                     .results(),
             )
-            .child(super::on_prepaint(|place, window, cx| {
+            .child(super::on_prepaint(move |place, window, cx| {
                 if let Some(shown) = &mut layer::of(window, cx).results.shown {
-                    shown.place = place - point(px(0.), shown.below);
+                    // Where the next frame draws it: this one can have moved it.
+                    let up = shown.lift.unwrap_or(lift) - lift;
+                    shown.place = place - point(px(0.), shown.below + up);
                 }
             }));
         let bar = super::v_flex()

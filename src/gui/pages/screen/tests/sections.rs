@@ -471,7 +471,18 @@ fn a_tile_that_cannot_write_reads_and_says_why() {
         shell.expect_tile_text("log", "The ropes were cut.", "the log");
         shell.expect_tile_text("none", "Nothing under “Rewards” yet.", "an empty section");
     };
+    let first = "Play this session to write here.";
+    let tiles = |shell: &mut Shell| ["live", "log", "none"].map(|tile| tile_box(shell, tile));
+    let places = tiles(&mut shell);
     let refused = |shell: &mut Shell, why: &str| {
+        if why == first {
+            // It lies over the grid with the way to play, so no tile moves under the pointer.
+            shell.expect_words(why);
+            shell.expect_unclipped(Query::under("window-results", "label:Play session"));
+            assert_eq!(tiles(shell), places);
+            shell.update_and_notify(|root| root.pages.screen.pinned = None);
+            return shell.expect_absent(why, "the next press says it again");
+        }
         assert!(footer_words(shell).contains(why), "{why}");
         shell.update_and_notify(|root| _ = root.app.screen.acts.take_refusal());
         shell.expect_absent(why, "the next act says it again");
@@ -499,7 +510,6 @@ fn a_tile_that_cannot_write_reads_and_says_why() {
         shell.update_app(|app| app.sessions.flush());
         assert_eq!(kept(shell), before, "no file and no draft changes");
     };
-    let first = "Play this session to write here.";
     reads(&mut shell);
     assert_eq!(
         shell.selected_session(),
@@ -507,6 +517,8 @@ fn a_tile_that_cannot_write_reads_and_says_why() {
         "a tile opens no note"
     );
     shell.capture("screen-before-play__01-reads__1920x1080");
+    shell.click("Open task: Find the key.");
+    shell.capture("screen-before-play__03-press__1920x1080");
     refuses(&mut shell, &older_file, first);
 
     // What the Session page showed before gives way to the note of the tile.

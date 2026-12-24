@@ -3,6 +3,7 @@ use super::super::arrange;
 use super::super::placement::{Outcome, Side, Zone, best, outcome, zones};
 use super::super::viewport::{Drawn, Scene};
 use super::*;
+use crate::gui::theme::S;
 use crate::screen::{Place, Rect, Section, Target};
 use serde_json::{Value, json};
 
@@ -455,12 +456,24 @@ fn a_new_tile_is_seen_and_puts_nothing_out_of_view() {
             shell.press("enter");
             let words = format!("No “Market {at}” heading");
             before = check(&mut shell, &before, *place, &words);
+            // The message about the pin leaves it in sight.
+            let pin = focused_tile(&mut shell).expect("the pin");
+            let (pin, bar) = (tile_box(&mut shell, &pin), shell.bounds("Window results"));
+            let bar = bar.expect("what the pin did");
+            let room = pin.top() > bar.size.height + S;
+            if room && bar.intersects(&pin) {
+                let words = format!("{name}, {words}: {bar:?} lies on {pin:?}");
+                wrong.borrow_mut().push(words);
+            }
         }
         let pin = focused_tile(&mut shell).expect("the pin");
         pins.push(tile_box(&mut shell, &pin).size);
+        let (width, height) = size;
+        if ["compact", "desktop"].contains(&name) {
+            shell.capture(&format!("screen-pinned__{name}__{width}x{height}"));
+        }
         shell.click_through(&["Arrange", "Add tile", "Due", "Done"]);
         check(&mut shell, &before, due, "Nothing is due.");
-        let (width, height) = size;
         shell.capture(&format!("screen-in-view__{name}__{width}x{height}"));
     }
     let wrong = wrong.into_inner();

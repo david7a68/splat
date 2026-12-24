@@ -628,7 +628,7 @@ fn pin(
     let reveal = match (on, zone.existing(root, &shown.grid, &kind)) {
         (Some(key), Some(tab)) => {
             let words = chosen_words(root, &shown, &key.tile, &tab, &kind);
-            chose = Some((words, Some(key.clone())));
+            chose = Some((words, super::Leads::Tile(key.clone())));
             super::select_tab(root, &key, Some(tab), window, cx);
             key
         }
@@ -645,6 +645,7 @@ fn pin(
     close(root, window, cx);
     root.pages.screen.grid(&reveal.grid).reveal = Some(reveal.tile.clone());
     if on_screen(root) {
+        root.pages.screen.fresh = Some((reveal.clone(), root.app.screen.revision()));
         super::show_grid(root, shown.campaign, &shown.grid.id);
         // A pointer press on a tab keeps the keyboard where it was.
         if side != Side::Tab || window.last_input_was_keyboard() {
@@ -652,7 +653,7 @@ fn pin(
         }
     } else {
         let from = (root.app.page, root.app.screen.revision());
-        let chose = chose.map(|(words, tile)| (crate::design::ResultOrder::issue(), words, tile));
+        let chose = chose.map(|(words, leads)| (crate::design::ResultOrder::issue(), words, leads));
         root.pages.screen.pinned = Some(Pinned { from, chose });
     }
     Ok(())

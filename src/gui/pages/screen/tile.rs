@@ -508,6 +508,9 @@ pub(super) fn render(
         .role(gpui::Role::Group)
         .when(dragged, |tile| tile.opacity(kit::button::DISABLED_OPACITY))
         .child(pane);
+    let fresh = (key.clone(), root.app.screen.revision());
+    let fresh = root.pages.screen.fresh.as_ref() == Some(&fresh);
+    let tile_box = tile_box.when(fresh, |tile| tile.child(kit::results::keep_clear()));
     let tile_box = match slot.titles {
         Some(titles) => {
             let layer = super::arrange::tile_layer(key, &titles[&key.tile], (width, height), cx);

@@ -10,7 +10,7 @@ use crate::gui::{SplatRoot, icons, kit};
 use crate::lookup::ContentIndex;
 use crate::sessions::page::{Plan, PlanAct, Rows, What, planned_fight};
 use crate::timeline::{Book, FightStatus};
-use gpui::{IntoElement, ParentElement, Styled, div, px};
+use gpui::{IntoElement, ParentElement, Styled, div, prelude::FluentBuilder as _, px};
 use std::{rc::Rc, sync::Arc};
 use uuid::Uuid;
 
@@ -393,7 +393,10 @@ fn row(
         kit::text::one_line(Type::Body, c.text, name.clone()).into_any_element()
     });
     let title = div().w_full().min_w_0().overflow_hidden().child(title);
+    // The page of a fight closes to its row here, and what it said there comes along.
+    let last = matches!(&row.what, ComingWhat::Played(_, Some(Act::Continue(_)), _));
     let content = kit::v_flex().w_full().min_w_0().child(title).child(second);
+    let content = content.when(last, |row| row.relative().child(kit::results::keep_clear()));
 
     let menu = match &row.what {
         ComingWhat::Group(group, true) => {
