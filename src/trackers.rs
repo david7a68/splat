@@ -109,6 +109,8 @@ pub fn rules_on_disk(campaign: &Campaign, manifest: &str, index: &dyn RuleSource
 
 /// An act of the DM, as its result shows it.
 pub struct Made {
+    id: ResultOrder,
+    notice: Option<NoticePress>,
     object: String,
     entries: Vec<Entry>,
     label: String,
@@ -149,7 +151,7 @@ pub struct Trackers {
     pub deleted: Acts<Trackers>,
     made: HashMap<String, Rc<Made>>,
     /// Each add points at the Timeline's own ticket.
-    added: HashMap<ResultOrder, (Rc<Made>, String, bool)>,
+    added: HashMap<ResultOrder, (std::rc::Weak<Made>, String, bool)>,
     pub asking: Option<Asking>,
     focus_asking: bool,
     unticked: HashSet<Tick>,
@@ -463,9 +465,14 @@ impl Trackers {
             self.follow_clock(now);
         }
         let (session, next_id) = (self.played, self.next_id.unwrap_or(Uuid::new_v4));
+        let mut notice = None;
         let done = self.commit(|rules, ledger, today| match (&seen, today) {
             (Today::Day(seen), Today::Day(now)) if seen != now => Err(DAY_CHANGED.into()),
-            _ => act.build(rules, ledger, today, session, next_id),
+            _ => {
+                let (op, due) = act.build(rules, ledger, today, session, next_id)?;
+                notice = due;
+                Ok(op)
+            }
         });
         let entries = match done {
             Ok(Op::Append(entries)) => entries,
@@ -477,6 +484,8 @@ impl Trackers {
         let line = head(&entries).and_then(|entry| entry.change()?.instance.clone());
         let title = line.map_or_else(|| label.clone(), |line| format!("{label}: {line}"));
         let made = Rc::new(Made {
+            notice,
+            id: ResultOrder::step(),
             object,
             entries,
             label,
@@ -484,60 +493,94 @@ impl Trackers {
             title,
             words,
         });
-        self.made.insert(made.object.clone(), made.clone());
+        let press = made.clone();
+        let mut removed = None;
+        let undo = format!("Undo: {}", made.label);
+        self.acts
+            .swap_at(made.id, &made.object, &made.words, undo, move |trackers| {
+                if let Err(why) = trackers.swap_entries(&press.entries, &mut removed, Some(&press))
+                {
+                    if removed.is_none() {
+                        trackers.refused_undo(&press, &why);
+                    }
+                    return Err(why);
+                }
+                if removed.is_none() {
+                    trackers.show(&press);
+                } else if let Some(event) = trackers.event_of(&press) {
+                    let words = format!("“{}” stays on the Timeline.", press.title);
+                    trackers.acts.say(event.to_owned(), words);
+                }
+                Ok(())
+            });
         self.show(&made);
         Ok(())
     }
 
-    /// The result of an act. It offers `Add to Timeline` until the event is there.
+    fn event_of(&self, made: &Rc<Made>) -> Option<&str> {
+        self.added.values().find_map(|(press, event, there)| {
+            (*there && press.ptr_eq(&Rc::downgrade(made))).then_some(event.as_str())
+        })
+    }
+
+    /// Redo can bring back an earlier press on the same line. Its offers are its own.
     fn show(&mut self, made: &Rc<Made>) {
-        let undone = made.clone();
-        let undo = format!("Undo: {}", made.label);
-        self.acts
-            .checked(&made.object, &made.words, undo, move |trackers| {
-                trackers.take_back(&undone)
-            });
+        self.made.insert(made.object.clone(), made.clone());
+        self.acts.changed(&made.object);
+        if let Some(event) = self.event_of(made) {
+            self.acts.changed(event.to_owned());
+        }
+        self.offers(made);
+    }
+
+    fn offers(&mut self, made: &Rc<Made>) {
+        let added = self.event_of(made).is_some();
+        let Some(act) = self.acts.show_result(made.id) else {
+            return;
+        };
+        act.offers.clear();
         let raised = self.state.due.iter().map(|notice| &notice.id).find(|id| {
             let mut entries = made.entries.iter();
             entries.any(|entry| id.change() == Some(&entry.id))
         });
         if let Some(notice) = raised.cloned() {
-            self.acts.offer("Show notice", move |trackers| {
-                trackers.wants_notice = Some(notice.clone());
-            });
+            let show = move |trackers: &mut Self| trackers.wants_notice = Some(notice.clone());
+            act.offers.push(("Show notice".into(), Rc::new(show)));
         }
-        self.offer_event(made);
+        if !added {
+            let made = made.clone();
+            let add = move |trackers: &mut Self| trackers.wants_timeline = Some(made.clone());
+            act.offers.push(("Add to Timeline".into(), Rc::new(add)));
+        }
     }
 
-    fn offer_event(&mut self, made: &Rc<Made>) {
-        let added = made.clone();
-        self.acts
-            .offer_on(&made.object, "Add to Timeline", move |trackers| {
-                trackers.wants_timeline = Some(added.clone());
-            });
-    }
-
-    /// Undo an act. When later changes need it, its result offers to delete it in their place.
-    fn take_back(&mut self, made: &Made) -> Result<(), String> {
-        let undo = |rules: &Rules, ledger: &Ledger, today: &Today| {
-            removal(rules, today, ledger, &made.entries, true)
+    /// When later changes need this press, offer to review what would go with it.
+    fn refused_undo(&mut self, made: &Made, why: &str) {
+        let Some(act) = self.acts.show_result(made.id) else {
+            return;
         };
-        let done = self.commit(undo).map(|_| ());
-        if done.is_err() {
-            self.acts.remove_offer(&made.object, "Add to Timeline");
+        act.offers.clear();
+        if !why.starts_with("Undo or delete “") {
+            return;
         }
-        let refused = undo(&self.rules, &self.ledger, &self.today);
-        let depends = |why: &String| why.starts_with("Undo or delete “");
-        if done.is_err() && refused.as_ref().is_err_and(depends) {
-            let place = history::Place::Result(made.object.clone());
-            let review = Rc::new(self.deletion(place, &made.entries[0]));
-            let entries = &review.entries;
-            if removal(&self.rules, &self.today, &self.ledger, entries, false).is_ok() {
-                let ask = move |trackers: &mut Self| trackers.wants_review = Some(review.clone());
-                self.acts.offer_on(&made.object, "Review delete…", ask);
+        let place = history::Place::Result(made.object.clone());
+        let review = self.deletion(place, &made.entries[0]);
+        if !review.entries.is_empty()
+            && removal(
+                &self.rules,
+                &self.today,
+                &self.ledger,
+                &review.entries,
+                false,
+            )
+            .is_ok()
+        {
+            let review = Rc::new(review);
+            let ask = move |trackers: &mut Self| trackers.wants_review = Some(review.clone());
+            if let Some(act) = self.acts.show_result(made.id) {
+                act.offers.push(("Review delete…".into(), Rc::new(ask)));
             }
         }
-        done
     }
 
     /// The act to add to the Timeline, while no later change touched what it changed.
@@ -550,38 +593,41 @@ impl Trackers {
             self.acts.refuse(words);
             return None;
         }
-        self.acts.remove_offer(&made.object, "Add to Timeline");
+        let act = self.acts.show_result(made.id)?;
+        act.offers.retain(|(label, _)| label != "Add to Timeline");
         Some(made)
     }
 
     pub fn event_added(&mut self, made: Rc<Made>, event: String, ticket: ResultOrder) {
-        self.added.retain(|_, (old, ..)| old.object != made.object);
-        self.added.insert(ticket, (made, event, true));
+        let press = Rc::downgrade(&made);
+        self.added.retain(|_, (old, ..)| !old.ptr_eq(&press));
+        self.added.insert(ticket, (press, event, true));
     }
 
     pub fn shows_event(&self, ticket: ResultOrder) -> bool {
         self.added.contains_key(&ticket)
     }
 
-    /// The result of an act offers `Add to Timeline` while its event is not there.
+    /// The Timeline owns the event, even while its press is undone.
     pub fn follow_events(&mut self, there: impl Fn(&str) -> bool) {
-        let mut added = std::mem::take(&mut self.added);
-        added.retain(|_, (made, event, was)| {
-            let object = &made.object;
-            let last = self.made.get(object);
-            let last = last.is_some_and(|last| Rc::ptr_eq(last, made));
-            let last = last && self.acts.of(object).is_some();
-            if last && *was != there(event) {
+        let mut changed = Vec::new();
+        self.added.retain(|_, (press, event, was)| {
+            let Some(made) = press.upgrade() else {
+                self.acts.changed(event.as_str());
+                return false;
+            };
+            if *was != there(event) {
                 *was = !*was;
-                if *was {
-                    self.acts.remove_offer(object, "Add to Timeline");
-                } else {
-                    self.offer_event(made);
+                self.acts.changed(event.as_str());
+                if self.acts.of(&made.object).is_some_and(|a| a.id == made.id) {
+                    changed.push(made);
                 }
             }
-            last
+            true
         });
-        self.added = added;
+        for made in changed {
+            self.offers(&made);
+        }
     }
 
     fn press(&mut self, action: &ActionRef, asked: Option<i64>) -> bool {
