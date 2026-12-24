@@ -364,8 +364,8 @@ impl Draw {
                 self.source_block(at, muted(parse::COMMENT_MARK.to_owned()))
             }
             Block::Paragraph(p) => {
-                let spaced =
-                    !written && (self.doc.mode != Mode::Dense || at + 1 != self.blocks.len());
+                let flush = self.doc.mode == Mode::Dense || self.doc.ends_flush;
+                let spaced = !written && !(flush && at + 1 == self.blocks.len());
                 self.measured(v_flex())
                     .child(match p.code_block {
                         true => self

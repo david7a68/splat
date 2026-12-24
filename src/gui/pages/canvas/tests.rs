@@ -205,9 +205,10 @@ fn canvas_layout() {
             shell.expect_unclipped(Query::menu("Copy note file"));
             shell.expect_unclipped(Query::menu("Remove from canvas"));
             shell.capture_step("world-canvas__card-menu");
-            shell.press("escape t");
+            shell.press("escape escape");
+            shell.type_text("T");
             shell.expect_unclipped("Text card editor");
-            shell.insert_text("The ferry leaves at midnight.\nWho knows the signal?");
+            shell.insert_text("he ferry leaves at midnight.\nWho knows the signal?");
             shell.expect_unclipped("Done");
             let editor = shell.expect_unclipped("Text card editor");
             let around = whole_targets_where("Card ", area, |title| !editor.intersects(&title));
@@ -1785,8 +1786,14 @@ fn a_double_click_places_a_card() {
     assert!(remaining.card(id).is_none());
     shell.press("ctrl-z");
     assert_eq!(read(&mut shell, BOARD), moved);
-    shell.press("t");
-    shell.insert_text("A second idea");
+    shell.press("escape");
+    shell.type_text("A second idea");
+    let typed = shell.read(|root| root.pages.canvas.unsaved_text().map(|c| c.words.clone()));
+    assert_eq!(
+        typed.as_deref(),
+        Some("A second idea"),
+        "every letter counts"
+    );
     shell.advance_clock(SECOND * 2);
     shell.settle();
     shell.press("tab");
@@ -1815,8 +1822,8 @@ fn text_visits_finish_before_the_next_action() {
         new_session_on_page(&mut shell, "A tide");
         shell.choose_menu("Left panel view", "Canvas");
         shell.type_in("New canvas", "Low water");
-        shell.press("enter t");
-        shell.insert_text("A ferry at dusk");
+        shell.press("enter");
+        shell.type_text("A ferry at dusk");
         shell.update_and_notify(crate::gui::SplatRoot::checkpoint);
         shell.expect_no_target("id:rail-saved-drafts-trigger", "the card saves itself");
         shell.capture_step("session-canvas-text__write");
@@ -1827,8 +1834,8 @@ fn text_visits_finish_before_the_next_action() {
         shell.press("escape");
         shell.capture_step("session-canvas-text__saved");
         shell.click("Canvas item A ferry at dusk");
-        shell.press("t");
-        shell.insert_text("Another ferry");
+        shell.press("escape");
+        shell.type_text("Another ferry");
         shell.update_and_notify(crate::gui::SplatRoot::checkpoint_for_close);
         let card = board(&mut shell);
         assert_eq!(card.cards().len(), 2);
@@ -1877,7 +1884,7 @@ fn a_text_card_and_its_world_note_change_together() {
     .to_string();
     write(&mut shell, BOARD, &original);
     shell.focus_window_again();
-    let card = &*shell.target_starting("Canvas item ## The ferry");
+    let card = &*shell.target_starting("Canvas item The ferry");
     shell.right_click(card);
     shell.click(menu());
     shell.press("ctrl-a ctrl-c");
@@ -2019,8 +2026,8 @@ fn pasted_text_survives_sync_and_restart() {
     let mut shell = world("canvas-recovered", 1200., 800.);
     let before = read(&mut shell, BOARD);
     shell.click("Card Mara Venn");
-    shell.press("t");
-    shell.insert_text("From the river");
+    shell.press("escape");
+    shell.type_text("From the river");
     write(&mut shell, BOARD, &format!("{before}\n"));
     shell.focus_window_again();
     shell.click("Keep draft");
@@ -2122,8 +2129,8 @@ fn a_text_draft_follows_a_moved_campaign() {
                 shell.click_through(&["World", "Canvases"]);
             } else {
                 shell.click("Card Mara Venn");
-                shell.press("t");
-                shell.insert_text("At the jetty");
+                shell.press("escape");
+                shell.type_text("At the jetty");
                 write(&mut shell, BOARD, &outside);
                 shell.focus_window_again();
                 shell.click("Keep draft");
@@ -2532,6 +2539,94 @@ fn cards_and_arrows_by_key_and_menu() {
     assert_eq!(shell.expect_unclipped("Card Bridge toll"), toll);
     shell.press("enter ctrl-shift-home ctrl-c");
     shell.expect_clipboard("The", "the caret of this card");
+}
+
+#[test]
+fn a_text_card_reads_as_a_page_and_starts_an_arrow() {
+    let mut shell = world("canvas-text-page", 1200., 800.);
+    let text = "## The bell\n\nIt rings **nine** times for [[Mara Venn]].\n\n- [ ] Tell the abbot";
+    let file = json!({"nodes": [
+        {"id":"bell","type":"text","text":text,"x":0,"y":0,"width":276,"height":200},
+        {"id":"plain","type":"text","text":"The tide turns.","x":0,"y":320,"width":276,"height":100},
+        {"id":"gate","type":"text","text":"Guards: 4\nCaptain: [[Fallow Reach]]\nGate shut at dusk",
+         "x":0,"y":440,"width":400,"height":100},
+    ], "edges": []});
+    write(&mut shell, BOARD, &file.to_string());
+    shell.focus_window_again();
+    let page = |shell: &mut Shell| {
+        assert!(
+            !shell.has_text(|words| ["##", "**", "[["].iter().any(|mark| words.contains(mark)))
+        );
+        shell
+            .text_bounds(|words| words.contains("The bell"))
+            .expect("the heading")
+    };
+    let heading = page(&mut shell);
+    let to = shell
+        .expect_unclipped("Canvas item The bell")
+        .bottom_right();
+    // One mark in a card leaves each of its lines a line.
+    let line = |shell: &mut Shell, line: &str| {
+        shell
+            .text_bounds(|words| words.contains(line))
+            .expect("a line of the card")
+    };
+    let (first, last) = (line(&mut shell, "Guards"), line(&mut shell, "Gate shut"));
+    assert!(last.bottom() - first.top() >= px(55.), "{first:?} {last:?}");
+    // Words that fit leave nothing to scroll.
+    let card = shell.expect_unclipped("Canvas item Guards: 4");
+    let words = shell.expect_bounds("Canvas text gate", "the words of the card");
+    assert!(
+        card.inset(S + FOCUS_WIDTH).bottom() >= words.bottom(),
+        "{card:?} {words:?}"
+    );
+    // A card without a mark has the type of the others.
+    let (plain, marked) = (line(&mut shell, "The tide"), line(&mut shell, "Tell the"));
+    assert_eq!(plain.size.height, marked.size.height);
+    shell.capture("canvas-text-page__01-read__1200x800");
+    // A drag on the words moves the card.
+    let from = heading.center();
+    shell.drag(from, from + point(px(40.), px(0.)));
+    assert_eq!(board(&mut shell).card("bell").unwrap().x, 40);
+    shell.press("ctrl-z");
+    // An arrow by keyboard: its list opens at the card, and the words stay.
+    shell.click_at(heading.center());
+    shell.press("a");
+    assert_eq!(page(&mut shell), heading, "the words stay");
+    let list = shell.expect_unclipped("Find by name, type or file");
+    assert!(
+        list.left() < to.x && (list.top() - to.y).abs() < px(120.),
+        "{list:?} {to:?}"
+    );
+    shell.capture("canvas-text-page__02-arrow__1200x800");
+    shell.type_text("tide");
+    shell.press("enter");
+    shell.type_text("tolls");
+    shell.press("enter");
+    assert_eq!(board(&mut shell).edges().len(), 1);
+    // A press on a card, here on a link in it, ends the arrow there and closes the list of targets.
+    shell.click("Canvas item The tide turns.");
+    shell.press("a");
+    shell.click(Query::link("Mara Venn"));
+    shell.type_text("rings for");
+    shell.press("enter");
+    let edges = board(&mut shell);
+    let edge = edges.edges().last().unwrap();
+    assert_eq!((&*edge.from, &*edge.to), ("plain", "bell"));
+    // The words of an arrow have room beside a new card.
+    shell.click_at(heading.center());
+    shell.update(|_, _, cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("Low water at six.".into()))
+    });
+    shell.press("ctrl-v escape");
+    let at = board(&mut shell)
+        .cards()
+        .last()
+        .map(|card| (card.x, card.y));
+    assert_eq!(at, Some((276 + 120, 0)));
+    // The link opens its note.
+    shell.click(Query::link("Mara Venn"));
+    assert!(shell.read_app(|app| app.lookup.drawn()));
 }
 
 #[test]
@@ -3699,8 +3794,8 @@ fn a_canvas_is_renamed_and_removed_with_undo() {
     ] {
         shell.click("Tide");
         pick_card(&mut shell, "By");
-        shell.press("t");
-        shell.insert_text(words);
+        shell.press("escape");
+        shell.type_text(words);
         write(&mut shell, second, &outside);
         shell.focus_window_again();
         shell.click("Keep draft");

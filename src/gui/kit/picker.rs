@@ -400,7 +400,7 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
         id: impl Into<ElementId>,
         name: impl Into<SharedString>,
         source: S,
-        cx: &mut Context<V>,
+        cx: &Context<V>,
     ) -> Self {
         let (id, name) = (id.into(), name.into());
         Self {

@@ -101,7 +101,8 @@ impl Card {
             Content::Group { label, .. } => label,
             Content::Text(text) => text
                 .lines()
-                .find(|line| !line.trim().is_empty())
+                .map(|line| line.trim_start_matches('#').trim())
+                .find(|line| !line.is_empty())
                 .unwrap_or("Text"),
             Content::Link(url) | Content::Other(url) => url,
         }

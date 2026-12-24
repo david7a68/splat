@@ -10,6 +10,7 @@ use std::collections::HashMap;
 
 pub(super) const TABS: &str = "campaign-canvas-tabs";
 const CARDS: &str = "canvas-cards";
+pub(super) const CARDS_WIDTH: Pixels = px(112.);
 const REMOVE: &str = "Remove from canvas";
 
 #[derive(Default)]
@@ -491,7 +492,16 @@ pub(super) fn draw_arrow(
     }
 }
 
-fn card_picker(root: &SplatRoot, picking: bool, cx: &mut Context<SplatRoot>) -> impl IntoElement {
+pub(super) fn lists_cards(window: &Window, cx: &gpui::App) -> bool {
+    kit::menu::is_open(&CARDS.into(), window, cx)
+}
+
+/// All cards. An arrow that waits for its target has the list in the bar at its card.
+pub(super) fn card_picker(
+    root: &SplatRoot,
+    picking: bool,
+    cx: &Context<SplatRoot>,
+) -> impl IntoElement + use<> {
     let mut choices = kit::picker::Indexed::new(|root: &SplatRoot| {
         let cards = &root.pages.canvas.cards;
         Some((cards.source?, &cards.choices))
@@ -509,7 +519,7 @@ fn card_picker(root: &SplatRoot, picking: bool, cx: &mut Context<SplatRoot>) -> 
         .search_name("Find by name, type or file")
         .chosen(value, None)
         .density(Density::Read)
-        .width(px(112.))
+        .width(CARDS_WIDTH)
         .on_pick(|root, pick, _, cx| {
             if let kit::Pick::Row(id) = pick {
                 super::jump(root, None, &id);
@@ -565,7 +575,7 @@ fn card_controls(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> gpui::Div
     if tab.is_none_or(|tab| tab.board.cards().is_empty()) {
         return row;
     }
-    row.child(card_picker(root, picking, cx))
+    row.children((!picking).then(|| card_picker(root, false, cx)))
 }
 
 fn undo_move(root: &SplatRoot, narrow: bool, cx: &Context<SplatRoot>) -> Option<kit::Button> {

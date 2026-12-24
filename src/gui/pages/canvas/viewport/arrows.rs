@@ -536,6 +536,9 @@ pub(super) fn paint(lines: Rc<Vec<Line>>, drawing: bool) -> impl IntoElement {
 pub(super) fn preview((source, side): (Rect, Option<Side>)) -> impl IntoElement {
     kit::on_paint(move |bounds, window, _| {
         let mouse = window.mouse_position() - bounds.origin;
+        if source.contains(&mouse) {
+            return;
+        }
         let (start, dir) = end(source, side, Rect::new(mouse, Default::default()));
         stroke(
             [
@@ -839,6 +842,7 @@ pub(super) fn bar(
     {
         return None;
     }
+    let picker = page::connect_mode(root).then(|| page::controls::card_picker(root, true, cx));
     let room = view.inset(XS);
     let selected = tab
         .arrow()
@@ -872,6 +876,9 @@ pub(super) fn bar(
     let width = reserve
         + buttons.iter().map(|b| b.width(window)).sum::<Pixels>()
         + XS * (buttons.len() - 1) as f32
+        + picker
+            .as_ref()
+            .map_or(px(0.), |_| page::controls::CARDS_WIDTH + XS)
         + theme::HAIRLINE_WIDTH * 2.;
     let size = size(width, kit::IconButton::SIZE + theme::HAIRLINE_WIDTH * 2.);
     let last = (room.bottom_right() - size.into()).max(&room.origin);
@@ -941,6 +948,12 @@ pub(super) fn bar(
         .top(origin.y)
         .w(width)
         .occlude()
-        .child(kit::h_flex().gap(XS).children(slot).children(buttons));
+        .child(
+            kit::h_flex()
+                .gap(XS)
+                .children(slot)
+                .children(picker)
+                .children(buttons),
+        );
     Some((kit::target(bar, "Canvas actions").into_any_element(), best))
 }

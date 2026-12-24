@@ -160,7 +160,7 @@ brings back the search words. A filtered search stays available after you
 add a card so you can add another match. **Cancel** clears it.
 Matches marked **On canvas** take you to the existing card.
 
-For a quick idea, double-click empty space or press T. You can also paste text
+For a quick idea, double-click empty space, or select no card and type. You can also paste text
 onto the board with Ctrl+V. The words belong to the canvas. Double-click the
 text card or press Enter to edit it. Choose **Done** or press Escape to finish.
 Undo on the board takes back all the words from that visit.

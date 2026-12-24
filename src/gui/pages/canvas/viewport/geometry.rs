@@ -259,10 +259,11 @@ impl Layout {
         };
         if let Some(card) = selected.and_then(|id| board.card(id)) {
             let rect = self.rect(card);
-            let gap = px(super::GAP as f32) * self.scale;
+            let gap = |gap: i32| (px(gap as f32) * self.scale).max(S * 2.);
             for at in [
-                point(rect.right() + gap.max(S * 2.), rect.top()),
-                point(rect.left(), rect.bottom() + gap.max(S * 2.)),
+                point(rect.right() + gap(super::ARROW_GAP), rect.top()),
+                point(rect.right() + gap(super::GAP), rect.top()),
+                point(rect.left(), rect.bottom() + gap(super::GAP)),
             ] {
                 if free(at) {
                     return self.position(at);
