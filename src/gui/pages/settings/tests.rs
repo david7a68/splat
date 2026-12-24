@@ -202,20 +202,21 @@ fn a_campaign_gets_its_name_in_its_row() {
         (all[0].clone(), all[1].clone())
     });
     assert_eq!(shell.campaign(), first);
-    let [rename, rename_other] = [&first, &other].map(|c| format!("id:campaign-rename-{}", c.id));
+    let [more, more_other] = [&first, &other].map(|c| format!("id:campaign-more-{}", c.id));
     let name = |shell: &mut Shell| shell.read_app(|app| app.campaigns.all()[1].name.clone());
     // Escape keeps the name, and nothing beside the field moves.
     let open = format!("id:campaign-open-{}", other.id);
     let left = shell.expect_unclipped(&open).left();
-    shell.click(&rename_other);
+    shell.choose_menu(&more_other, "Rename…");
     shell.type_text(&first.name);
     shell.expect_words(&format!("You already have a “{}”.", first.name));
     assert_eq!(shell.expect_unclipped(&open).left(), left);
     shell.capture("settings__11-rename__1200x800");
     shell.press("escape");
     assert_eq!(name(&mut shell), other.name);
-    // The keyboard is on Rename again. Enter saves, with Undo.
-    shell.press("enter");
+    // The keyboard is on the menu's button again. Enter saves, with Undo.
+    shell.expect_focus(&more_other);
+    shell.choose_menu(&more_other, "Rename…");
     shell.type_text("Gull Road");
     shell.press("enter");
     assert_eq!(name(&mut shell), "Gull Road");
@@ -223,14 +224,14 @@ fn a_campaign_gets_its_name_in_its_row() {
     assert_eq!(name(&mut shell), other.name);
     // So does a press outside. An empty field keeps the name.
     for (typed, saved) in [("Gull Road", "Gull Road"), ("", "Gull Road")] {
-        shell.click(&rename_other);
+        shell.choose_menu(&more_other, "Rename…");
         shell.press("backspace");
         shell.type_text(typed);
-        shell.click(&rename);
+        shell.click(&more);
         assert_eq!(name(&mut shell), saved);
         shell.press("escape");
     }
-    shell.click(&rename);
+    shell.choose_menu(&more, "Rename…");
     shell.type_text("Mine");
     // Another program gives the open campaign a name. The rail and a new session use it.
     let file = first.path.join("Campaign.md");
@@ -916,8 +917,8 @@ fn campaign_copy_registered() {
     assert!(shell.read_app(|app| app.campaigns.all().iter().any(|c| c.name == NAME)));
     shell.expect_no_target("Campaign name", "registering a copy closes Add");
     let registered = shell.campaign();
-    let rename = format!("id:campaign-rename-{}", active.id);
-    shell.click(&rename);
+    let more = format!("id:campaign-more-{}", active.id);
+    shell.choose_menu(&more, "Rename…");
     shell.type_text("Emberfall revised");
     shell.press("enter");
     assert!(shell.has_target("Undo add campaign"));
@@ -927,7 +928,8 @@ fn campaign_copy_registered() {
     assert!(shell.read_app(|app| app.encounters.draft_name().is_some()));
     shell.click("id:encounter-discard");
     assert!(shell.read_app(|app| app.encounters.draft_name().is_none()));
-    shell.click_through(&["Settings", &rename]);
+    shell.click("Settings");
+    shell.choose_menu(&more, "Rename…");
     shell.type_text("Escaped name");
     shell.press("escape");
     if !shell.has_target("Undo add campaign") {

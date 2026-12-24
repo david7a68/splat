@@ -41,7 +41,7 @@ fn link_and_folder() {
     let active = shell.campaign();
     shell.click("id:nav-settings");
     // The name that the DM types is saved when another page opens.
-    shell.click(&format!("id:campaign-rename-{other}"));
+    shell.choose_menu(&format!("id:campaign-more-{other}"), "Rename…");
     shell.type_text("Left for a page");
     shell.click("Campaign");
     let name = |shell: &mut Shell| {

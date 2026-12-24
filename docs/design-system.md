@@ -4218,7 +4218,7 @@ apply](#how-settings-apply) for saving.
   reason under the heading.
 - A row gives the campaign's name, `Current` or `Open`, the path of its folder and its link to D&D Beyond. A
   missing folder says so. Add the folder to names that repeat. The row's menu, also on a right-click, has the
-  rest: `Open folder`, `Copy path`, `Clean up archives…` and `Remove from Splat`.
+  rest: `Rename…`, `Open folder`, `Copy path`, `Clean up archives…` and `Remove from Splat`.
 - **Add campaign.** `Add campaign…` in the header opens the form and moves the keyboard to it. The order is
   name, folder, what Splat does with the folder, then `Cancel` and `Create campaign`. Splat reads a typed folder
   when the DM leaves the field or presses Enter, and says `Splat will make this folder.` or `This folder has a
@@ -4234,8 +4234,8 @@ apply](#how-settings-apply) for saving.
 - **The next steps.** A new campaign says `“X” is ready.` on the page where the DM made it, with `New session`
   (which has the keyboard), `Add the party` and `Build an encounter`. The message shows once: it ends when the DM
   takes a step, goes to another page or starts an encounter.
-- **Rename** makes the name a field in its place (`campaign_list::name`). Enter or a press outside saves it,
-  Escape keeps the old name, and the result has Undo. A name that another program gave stays: the field says so,
+- **Rename…** in the row's menu makes the name a field in its place (`campaign_list::name`). Enter or a press
+  outside saves it, Escape keeps the old name, and the result has Undo. A name that another program gave stays: the field says so,
   and the next Enter takes its place.
 - **A moved folder.** While the folder is missing, the row, Link and folder and Packages offer `Choose the new
   folder…`. Splat takes only a folder that holds this campaign, and says why it did not take another one.

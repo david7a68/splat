@@ -41,9 +41,16 @@ pub(crate) fn render(
             .into_any_element();
     };
     let identity = {
-        let rename = campaign_list::rename_button(root, &campaign, cx);
+        let named = campaign.clone();
+        let rename = Button::quiet(campaign_list::id("campaign-rename", campaign.id), "Rename")
+            .density(Density::Read)
+            .blocked(campaign_list::rename_lock(root, &campaign))
+            .on_click(kit::clicked(cx, move |root| {
+                campaign_list::start_rename(root, &named)
+            }));
         let status = campaign_list::folder_status(&campaign.path);
-        let name = campaign_list::name(root, &campaign, Type::Heading, &campaign.name, cx);
+        let back = "campaign-rename";
+        let name = campaign_list::name(root, &campaign, Type::Heading, &campaign.name, back, cx);
         let words = campaign.path.display().to_string();
         let path = kit::body_text(words.clone());
         let copied = root.copied.as_ref().and_then(kit::Copied::owner) == Some(&words);

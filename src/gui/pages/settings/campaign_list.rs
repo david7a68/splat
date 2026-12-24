@@ -117,7 +117,7 @@ fn row(
 ) -> AnyElement {
     let c = colors();
     let campaign_id = campaign.id;
-    let title = name(root, campaign, Type::Name, label, cx);
+    let title = name(root, campaign, Type::Name, label, "campaign-more", cx);
     let root = &*root;
     let campaigns = &root.app.campaigns;
     let is_active = campaigns.active_id() == Some(campaign_id);
@@ -179,7 +179,11 @@ fn row(
         .child(linked);
     let more = kit::IconButton::more(id("campaign-more", campaign_id), label);
     let menu_id = id("campaign-menu", campaign_id);
+    let named = campaign.clone();
+    let rename = MenuItem::new("Rename…").blocked(rename_lock(root, campaign));
+    let rename = rename.on_click(kit::clicked(cx, move |r| start_rename(r, &named)));
     let mut menu = MenuButton::icon(menu_id.clone(), more)
+        .item(rename)
         .item(kit::OpenFile::Folder(campaign.path.clone()).menu_item());
     let path = campaign.path.display().to_string();
     menu = menu.item(MenuItem::new("Copy path").on_click(move |_, _, cx| {
@@ -204,12 +208,7 @@ fn row(
             r.app.campaigns.remove_from_splat(campaign_id);
         }
     })));
-    let actions = kit::h_flex()
-        .gap(XS)
-        .flex_none()
-        .children(open)
-        .child(rename_button(root, campaign, cx))
-        .child(menu);
+    let actions = kit::h_flex().gap(XS).flex_none().children(open).child(menu);
     kit::v_flex()
         .on_mouse_down(gpui::MouseButton::Right, move |_, window, cx| {
             kit::menu::open_popup(menu_id.clone(), window, cx);
@@ -257,35 +256,31 @@ pub(crate) struct Rename {
     refused: Option<String>,
 }
 
-pub(crate) fn rename_button(
-    root: &SplatRoot,
-    campaign: &Campaign,
-    cx: &Context<SplatRoot>,
-) -> Button {
-    let start = campaign.clone();
+/// Make the name a field, with its words selected.
+pub(crate) fn start_rename(root: &mut SplatRoot, campaign: &Campaign) {
+    root.pages.settings.rename = Some(Rename {
+        campaign: campaign.id,
+        from: campaign.name.clone(),
+        name: campaign.name.clone(),
+        focus: true,
+        refused: None,
+    });
+}
+
+/// Why the name of a campaign cannot change now.
+pub(crate) fn rename_lock(root: &SplatRoot, campaign: &Campaign) -> Option<&'static str> {
     let missing = (!campaign.path.is_dir()).then_some("Choose the new folder first.");
-    Button::quiet(id("campaign-rename", campaign.id), "Rename")
-        .name(format!("Rename {}", campaign.name))
-        .density(Density::Read)
-        .blocked(name_lock(root).or(missing))
-        .on_click(kit::clicked(cx, move |root| {
-            root.pages.settings.rename = Some(Rename {
-                campaign: start.id,
-                from: start.name.clone(),
-                name: start.name.clone(),
-                focus: true,
-                refused: None,
-            });
-        }))
+    name_lock(root).or(missing)
 }
 
 /// A campaign's name, or the field for another one: Enter or a press outside saves it, and Escape
-/// keeps the old name.
+/// keeps the old name. Then the keyboard is on the button `back` again.
 pub(crate) fn name(
     root: &mut SplatRoot,
     campaign: &Campaign,
     ty: Type,
     label: &str,
+    back: &'static str,
     cx: &Context<SplatRoot>,
 ) -> AnyElement {
     let owner = campaign.id;
@@ -306,7 +301,7 @@ pub(crate) fn name(
                 root.pages.settings.rename = None;
             }
             if root.pages.settings.rename.is_none() {
-                kit::pane_step::request(id("campaign-rename", owner), window, cx);
+                kit::pane_step::request(id(back, owner), window, cx);
             }
             cx.notify();
         })
