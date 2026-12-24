@@ -313,6 +313,8 @@ impl SplatRoot {
             self.app.save_texts();
             self.checkpoint_for_close();
             if self.unsaved_items().is_empty() {
+                self.app.world_page.rest_scroll();
+                self.remember(cx);
                 return true;
             }
             if !matches!(self.app.close_state, CloseState::Prompt(_)) {

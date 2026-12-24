@@ -142,7 +142,8 @@ pub(super) fn values(
         if !writable {
             let ids = |part| host.id(part);
             let open = &mut |to| on_note(cx, host, id, go(to));
-            let shown = shown(&ids, !edits, item, key, row.value, index, open);
+            let form = if edits { Form::Value } else { Form::Read };
+            let shown = shown(&ids, form, item, key, row.value, index, open);
             line.push(read_fact(label, div().min_w_0().pr(theme::XS).child(shown)));
             continue;
         }
@@ -167,10 +168,18 @@ pub(super) fn values(
                 ValueShown::Link(at, _) => Some(at),
                 _ => None,
             };
+            // The one link of a value that leads to nothing opens the choices of the value.
+            let one = row.blocked.is_none() && matches!(row.value, ValueShown::Missing(_));
+            let form = match one {
+                true => Form::Repair(find_lost(host, id, key, cx)),
+                false => Form::Value,
+            };
             let ids = |part| host.id(part);
             let open = &mut |to| on_note(cx, host, id, go(to));
-            let shown = shown(&ids, false, item, key, row.value, index, open);
+            let shown = shown(&ids, form, item, key, row.value, index, open);
             if picking == Some(key) {
+                let finding = host.reader(root).finding_lost == Some(key);
+                let now = (now, finding);
                 picker_of(host, item, index, key, now, (shown, button), cx)
             } else {
                 let list = !crate::world::link_values(&item.entry, key).is_empty();
@@ -250,7 +259,7 @@ pub(crate) fn plain(
             if row.value == ValueShown::NotSet {
                 continue;
             }
-            let shown = shown(&ids, true, item, row.key, row.value, index, &mut open);
+            let shown = shown(&ids, Form::Read, item, row.key, row.value, index, &mut open);
             line.push(read_fact(None, div().min_w_0().pr(theme::XS).child(shown)));
         }
     }
@@ -368,11 +377,27 @@ fn group_menu(
 
 type OpenNote = crate::gui::pages::world::Handler<gpui::ClickEvent>;
 
-/// A value that is no button: a link, or what is wrong with it. `quiet` is for a line that is
-/// only read.
+/// Opens the choices of a value whose link leads to nothing, with a search for its name.
+fn find_lost(host: Host, id: Uuid, key: &'static str, cx: &mut Context<SplatRoot>) -> OpenNote {
+    let press = on_note(cx, host, id, move |reader, _| reader.press_lost(key));
+    Box::new(move |event, window, cx| {
+        press(event, window, cx);
+        kit::picker::open(picker_id(host, key), window, cx);
+    })
+}
+
+enum Form {
+    /// A line that is only read.
+    Read,
+    Value,
+    /// A value whose one link leads to nothing, and the press that finds it.
+    Repair(OpenNote),
+}
+
+/// A value that is no button: a link, or what is wrong with it.
 fn shown(
     ids: &dyn Fn(gpui::ElementId) -> gpui::ElementId,
-    quiet: bool,
+    form: Form,
     item: &Item,
     key: &'static str,
     value: ValueShown,
@@ -381,6 +406,11 @@ fn shown(
 ) -> AnyElement {
     use theme::Type::{Body, Small};
     let c = theme::colors();
+    let (quiet, mut repair) = match form {
+        Form::Read => (true, None),
+        Form::Value => (false, None),
+        Form::Repair(press) => (false, Some(press)),
+    };
     let (ty, color) = match quiet {
         true => (Small, c.muted),
         false => (Body, c.text),
@@ -388,7 +418,17 @@ fn shown(
     let words = |ty, color, text: String| kit::text(ty, color, text).min_w_0();
     let mut link = |n: usize, name: String, target: Option<usize>| {
         let Some(at) = target else {
-            let name = words(ty, c.result.warning, format!("{} {name}", icons::WARN));
+            let name = match repair.take() {
+                Some(press) => {
+                    let label = format!("Choose or make {name}");
+                    let link = kit::Link::new(ids((key, n).into()), name)
+                        .wrap()
+                        .name(label);
+                    let mark = kit::icon(icons::WARN, ty, c.result.warning).mr(theme::XS);
+                    kit::h_flex().child(mark).child(link.on_click(press))
+                }
+                None => words(ty, c.result.warning, format!("{} {name}", icons::WARN)),
+            };
             let lost = words(Small, c.result.warning, " · Not found".into());
             let row = kit::wrapping_row().min_w_0().items_baseline();
             return row.child(name).child(lost).into_any_element();
@@ -482,16 +522,17 @@ fn picker_of(
     item: &Item,
     index: &ContentIndex,
     key: &'static str,
-    now: Option<usize>,
+    (now, finding): (Option<usize>, bool),
     (shown, button): (AnyElement, kit::Button),
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let id = item.entry.id;
     let value = crate::world::linked_value(item, index, key);
     let set = value != ValueShown::NotSet;
-    let links = match value {
-        ValueShown::Groups(links) => links,
-        _ => Vec::new(),
+    let (links, lost) = match value {
+        ValueShown::Groups(links) => (links, String::new()),
+        ValueShown::Missing(name) if finding => (Vec::new(), name),
+        _ => Default::default(),
     };
     let linked = links.iter().filter_map(|(_, at)| *at);
     let linked = linked.map(|at| index.items[at].entry.id);
@@ -507,7 +548,8 @@ fn picker_of(
     let choices = ValueChoices::new(key, leave_out).creating(host);
     let mut part = kit::Picker::new(picker_id(host, key), label, choices, cx)
         .on_value(shown, button)
-        .search_name(search);
+        .search_name(search)
+        .initial_search(lost);
     if let Some(at) = now {
         let entry = &index.items[at].entry;
         part = part.chosen(entry.name.clone(), Some(entry.id));

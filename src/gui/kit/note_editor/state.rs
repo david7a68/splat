@@ -33,7 +33,8 @@ pub(super) fn target(model: &NoteModel) -> Target {
     model.stamp((model.selection(), model.active_cell(), model.is_source()))
 }
 
-pub(super) const LINK_HINT: &str = "Click to edit. Ctrl+click or Ctrl+Enter to open the link.";
+pub(super) const LINK_HINT: &str =
+    "Click to edit. Ctrl+Enter opens the link, and Ctrl+click opens it beside.";
 
 pub(super) const CHOOSE_HINT: &str = "Ctrl+click or Ctrl+Enter to choose a destination.";
 

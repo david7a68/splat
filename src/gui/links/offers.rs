@@ -52,11 +52,13 @@ pub(crate) struct Offers {
 }
 
 impl Offers {
-    /// `near`: the notes of tonight, which are the rows while no words are typed.
+    /// `near`: the notes of tonight, which are the rows while no words are typed. `from`: the note
+    /// that the link stands in. It has the words of its own link, so only its name offers it.
     pub fn new(
         index: &ContentIndex,
         events: Option<&EventNames>,
         near: &[NoteKey],
+        from: Option<&NoteFile>,
         words: &str,
     ) -> Self {
         let near = near.iter().filter_map(|key| match key {
@@ -121,6 +123,7 @@ impl Offers {
         offers.named = books.len();
         let own = books.iter().rposition(|book| !book).map(|at| at + 1);
         if books.len() <= BEST {
+            notes.extend(from.and_then(|from| index.at_file(from.id(), from.path())));
             for at in index.written_with(words, &notes) {
                 if books.len() > BEST {
                     break;
@@ -390,7 +393,7 @@ mod tests {
         };
         // `|` stands for the label. The number is the row that Enter takes.
         let offers = |near: &[NoteKey], words: &str| {
-            let offers = Offers::new(&index, None, near, words);
+            let offers = Offers::new(&index, None, near, None, words);
             let mut rows: Vec<_> = offers
                 .rows
                 .iter()
@@ -492,7 +495,7 @@ mod tests {
         }
         // Rows that would look the same say first what differs. In the book of the rules:
         let twins = |words: &str| {
-            let rows = Offers::new(&index, None, &[], words).rows.into_iter();
+            let rows = Offers::new(&index, None, &[], None, words).rows.into_iter();
             let rows = rows.filter(|row| row.words.eq_ignore_ascii_case(words));
             let rows = rows.map(|row| match (row.key, row.detail) {
                 (NoteKey::File { id, path }, Some(Detail::Words(detail))) => {
@@ -580,9 +583,14 @@ mod tests {
                 expected.map(|(id, own)| (uuid::Uuid::from_u128(*id), format!("{own} · {detail}")));
             assert_eq!(found, expected.collect::<Vec<_>>(), "{words}");
         }
+        // A link does not offer the note that it stands in for the words of the link itself.
+        let own = NoteFile::of(&index.items[index.at_path("Ferry").unwrap()].entry);
+        let rows = Offers::new(&index, None, &[], Some(&own), "hobgoblin captain").rows;
+        assert!(rows.iter().all(|row| &*row.words != "Ferry"));
+        assert_eq!(rows.len(), 1);
         // Two notes with one name: the note of tonight comes first.
         for near in ["Places/Bran", "Folk/Bran"].map(key) {
-            let rows = Offers::new(&index, None, std::slice::from_ref(&near), "bran").rows;
+            let rows = Offers::new(&index, None, std::slice::from_ref(&near), None, "bran").rows;
             assert_eq!((&rows[0].key, &*rows[1].words), (&near, "Bran"));
         }
 
@@ -604,7 +612,7 @@ mod tests {
             )
         });
         let index = shell.read(|root| root.app.lookup.index().expect("the index"));
-        let rows = Offers::new(&index, None, &near, "").rows;
+        let rows = Offers::new(&index, None, &near, None, "").rows;
         let rows: Vec<_> = rows.iter().map(|row| row.words.to_string()).collect();
         assert_eq!(rows, ["Wayferry", "Keep", "Bran", "Ferryman Oll", "Ferry"]);
     }

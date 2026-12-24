@@ -394,6 +394,7 @@ impl Splat {
         self.party.sync_off.clone_from(&saved.party_sync_off);
         self.party.restore_current(saved.party_member.clone());
         self.sessions.notebooks.clone_from(&saved.notebooks);
+        self.world_page.restore(saved.world_places.clone());
         self.screen_kept = saved.dm_screen.clone();
         self.lookup.restore_recent(&saved.lookup_recent);
         self.page = saved
@@ -432,6 +433,7 @@ impl Splat {
             party_sync_off: self.party.sync_off.clone(),
             party_member: self.party.current_members().clone(),
             notebooks: self.sessions.notebooks.clone(),
+            world_places: self.world_page.left(),
             dm_screen: self.screen_kept.clone(),
             lookup_recent: self.lookup.recent_to_keep(),
             page: Some(page.name().to_owned()),
@@ -608,6 +610,7 @@ impl Splat {
         self.lookup.reader.beside_editor =
             self.page == Page::Encounters && self.encounters.editor_open();
         let (played, played_id) = (self.sessions.current_link(), self.sessions.gv_played());
+        let last_session = self.sessions.last_link(&self.timeline);
         let day = self.timeline.shape().day_now();
         let run = self.encounters.run();
         let sides = run.map(|run| run.side_names());
@@ -616,6 +619,7 @@ impl Splat {
         for reader in self.readers() {
             reader.played.clone_from(&played);
             reader.played_id = played_id;
+            reader.last_session.clone_from(&last_session);
             reader.day = day;
             reader.sides.clone_from(&sides);
             reader.run_owner = run_owner;

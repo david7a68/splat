@@ -2018,8 +2018,11 @@ fn the_timeline_at_each_window_size() {
             let title = shell
                 .text_bounds(|text| text == "A bargain at the docks")
                 .unwrap();
+            // An event shows nothing beside, so Ctrl+click on its row is a click.
             shell.click_at_with(title.center(), ctrl);
-            assert_eq!(selected(shell).as_ref(), Some(gate));
+            assert_eq!(selected(shell).as_ref(), Some(&events[events.len() - 5]));
+            assert!(!shell.lookup_open());
+            shell.click(&row(gate));
             for (button, modifiers) in [
                 (gpui::MouseButton::Left, gpui::Modifiers::default()),
                 (gpui::MouseButton::Left, ctrl),
