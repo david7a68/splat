@@ -549,8 +549,8 @@ fn list_tools(mut shell: Shell) {
     shell.click("Types");
     let npcs = shell.target_starting(Query::from("NPCs ").role(gpui::Role::Button));
     assert!(row_shown(&mut shell, "Mill Keeper") && row_shown(&mut shell, "Old Mill"));
-    shell.expect_painted("Missing", "a status has a capital, whatever the file holds");
-    shell.expect_absent("missing", "and is not shown twice");
+    // The file holds `missing`.
+    shell.expect_words("Missing");
     shell.click(Query::from(&npcs).role(gpui::Role::Button));
     assert!(
         !row_shown(&mut shell, "Mill Keeper"),

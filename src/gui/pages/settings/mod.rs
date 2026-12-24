@@ -249,7 +249,7 @@ fn reload_words(root: &SplatRoot) -> String {
     }
 }
 
-fn list_not_read(app: &crate::SplatApp) -> String {
+fn list_not_read(app: &crate::Splat) -> String {
     const NOT_READ: &str = "Splat did not read the list of campaigns.";
     match app.blocked_switch() {
         Some(why) => format!("{NOT_READ} {why} Then reload again."),

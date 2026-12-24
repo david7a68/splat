@@ -595,7 +595,7 @@ fn the_global_keys_open_and_close_panels() {
     shell.press("ctrl-/");
     assert!(keys_open(&mut shell), "Ctrl+/ shows the keys");
     shell.press("ctrl-/ f5");
-    shell.expect_painted("Splat reads the files again.", "F5 says what it does");
+    shell.expect_words("Splat reads the files again.");
     // Ctrl+Tab steps the tabs of the page from any place on it, and a note keeps its words.
     shell.click("World");
     let view = |shell: &mut Shell| shell.read_app(|app| app.world_page.at.layout.clone());
