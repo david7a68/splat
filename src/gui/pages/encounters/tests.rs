@@ -3361,6 +3361,23 @@ fn the_encounters_loot_list() {
     assert_eq!(loot(&mut shell).len(), before.len() + 1);
     shell.press("ctrl-z");
     assert_eq!(loot(&mut shell), before, "Ctrl+Z takes the loot");
+    // The letters of the next reward end no step: Ctrl+Z goes back through each act.
+    let rows = shell.roster_names();
+    let key = shell.roster_lines().pop().unwrap().key;
+    shell.click_through(&[&format!("id:roster-menu:{key}-button"), "Duplicate"]);
+    let copied = shell.roster_names();
+    for reward in ["A bell", "A key"] {
+        shell.type_in("Add loot to the encounter", reward);
+        shell.press("enter");
+    }
+    assert_eq!(loot(&mut shell).len(), before.len() + 2);
+    shell.press("ctrl-z ctrl-z");
+    assert_eq!(
+        (loot(&mut shell), shell.roster_names()),
+        (before.clone(), copied)
+    );
+    shell.press("ctrl-z");
+    assert_eq!(shell.roster_names(), rows, "Ctrl+Z takes the copy too");
     shell.click_through(&["All items for the encounter", "Increase loot quantity"]);
     shell.type_in("Add loot to the encounter", "Veilglass");
     shell.press("enter");
@@ -3932,6 +3949,19 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
     shell.capture("encounter-build__15-make-it-yours__1200x800");
     expect_save_key(&mut shell, "Save creature");
     shell.type_text("77");
+    // The copy waits with its encounter. One more from a reader does not join the row of the copy.
+    let creature = shell.roster_lines().pop().unwrap().creature.unwrap();
+    let id = shell.read_app(|app| app.encounters.open.id().unwrap());
+    let rows = roster_len(&mut shell);
+    open_encounter(&mut shell, "Bridge Ambush");
+    shell.update_and_notify(move |root| {
+        let page = &mut root.app.encounters;
+        page.add_to_encounter(Some(id), creature, 1).unwrap();
+    });
+    open_encounter(&mut shell, "Shrine of Cinders");
+    assert_eq!(roster_len(&mut shell), rows + 1);
+    shell.click("Undo add Ember Cultist");
+    assert_eq!(roster_len(&mut shell), rows);
     shell = shell.reopen("encounter-build");
     ready(&mut shell);
     assert_eq!(
@@ -5686,7 +5716,7 @@ fn a_creature_joins_an_encounter_from_where_it_is_read() {
         shell.press("ctrl-k");
     }
     shell.click("Add Aboleth to Shrine of Cinders");
-    assert_eq!(counts(&mut shell, SHRINE), [1, 1]);
+    assert_eq!(counts(&mut shell, SHRINE), [2]);
     shell.expect_no_target("Open encounter", "it is on screen");
     shell.click("Undo add Aboleth");
     shell.click("Close Lookup");
@@ -5704,7 +5734,7 @@ fn a_creature_joins_an_encounter_from_where_it_is_read() {
     shell.expect_focus("id:add-to-place-0");
     shell.capture("creature-to-encounter__03-ask-in-library__1200x800");
     shell.press("enter");
-    assert_eq!(counts(&mut shell, "Duskfall"), [1, 1]);
+    assert_eq!(counts(&mut shell, "Duskfall"), [2]);
     shell.capture("creature-to-encounter__04-in-the-draft__1200x800");
     shell.click("Undo add Aboleth");
     assert_eq!(counts(&mut shell, "Duskfall"), [1]);
@@ -5716,8 +5746,8 @@ fn a_creature_joins_an_encounter_from_where_it_is_read() {
     shell.replace_in(FIELD, "2");
     shell.capture("creature-to-encounter__06-open-encounter__1200x800");
     shell.click("Add Aboleth to Duskfall");
-    assert_eq!(counts(&mut shell, "Duskfall"), [1, 2]);
-    shell.expect_words("Added 2 × “Aboleth” to the draft of “Duskfall”.");
+    assert_eq!(counts(&mut shell, "Duskfall"), [3]);
+    shell.expect_words("Added 2 × “Aboleth” to the draft of “Duskfall”. Count is now 3.");
     shell.click("Undo add Aboleth");
     assert_eq!(counts(&mut shell, "Duskfall"), [1]);
     shell.click("Close Lookup");

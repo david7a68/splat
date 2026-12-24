@@ -105,6 +105,16 @@ impl Row {
         self.count.get()
     }
 
+    pub(super) fn change(&mut self, edit: impl FnOnce(&mut Overrides)) {
+        if let Ok(mut values) = Overrides::parse(&self.overrides) {
+            let before = values.clone();
+            edit(&mut values);
+            if values != before {
+                self.overrides = values.to_mapping();
+            }
+        }
+    }
+
     pub(super) fn id_in(&self, catalogue: &Catalogue) -> Option<Uuid> {
         let reference = self.creature.as_ref()?;
         reference
@@ -141,13 +151,20 @@ impl Row {
             && (self.side.is_empty()
                 || self.side == "enemies" && self.controller == controller(false))
     }
+}
 
-    /// Whether another of `id` can count up this row instead of a new one.
-    pub(super) fn takes_one_more(&self, id: Uuid, catalogue: &Catalogue) -> bool {
-        self.plain()
-            && self.number() < content::encounter_group::MAX_COUNT
-            && self.id_in(catalogue) == Some(id)
-    }
+/// The last row, when it can count up `new` instead of a row more. Each way to add a creature asks
+/// here. `waits`: whether work on this row is open.
+pub(super) fn counts_up<'a>(
+    rows: &'a [Row],
+    new: &Row,
+    catalogue: &Catalogue,
+    waits: impl Fn(&str) -> bool,
+) -> Option<&'a Row> {
+    let (last, id) = (rows.last()?, new.creature.as_ref()?.id?);
+    let fits = last.number() + new.number() <= content::encounter_group::MAX_COUNT;
+    (fits && new.plain() && last.plain() && last.id_in(catalogue) == Some(id) && !waits(&last.key))
+        .then_some(last)
 }
 
 pub(super) fn changed_name(overrides: &Mapping) -> Option<&str> {
@@ -651,6 +668,13 @@ impl<M: Kind> Doc<M> {
             path.clone_into(&mut self.path);
             self.baseline = Some(self.source.clone());
         }
+    }
+
+    pub(super) fn moved(&mut self, path: String) {
+        if let Some(change) = &mut self.disk.change {
+            change.path.clone_from(&path);
+        }
+        self.path = path;
     }
 
     pub(super) fn check_disk(&mut self, files: &disk::Files<'_>) -> Result<(), String> {

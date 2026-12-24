@@ -215,7 +215,17 @@ impl Encounters {
         }
     }
 
+    /// What the DM types in a line. An act on the loot uses `change_loot`. The loot of the encounter
+    /// is no row, so the steps of the rows stay.
     pub fn set_loot(&mut self, key: &str, lines: Vec<String>) -> bool {
+        let written = self.write_loot(key, lines);
+        if written && self.table_of(key).is_some() {
+            self.unrecorded_edit();
+        }
+        written
+    }
+
+    fn write_loot(&mut self, key: &str, lines: Vec<String>) -> bool {
         match &mut self.open.draft {
             Some(draft) if draft.key.to_string() == key => {
                 if !draft.loot_owned() {
@@ -226,8 +236,8 @@ impl Encounters {
             }
             _ => {
                 let joined = content::loot::parts(&lines.join(";")).join("; ");
-                self.change(key, |values| {
-                    values.loot = (!joined.is_empty()).then_some(joined);
+                self.write_row(key, |row| {
+                    row.change(|values| values.loot = (!joined.is_empty()).then_some(joined));
                 });
             }
         }
@@ -257,15 +267,13 @@ impl Encounters {
     fn put_loot(&mut self, key: &str, draft: Vec<(String, Option<String>)>) -> bool {
         let old = self.loot(key).len();
         let (lines, mut typed): (Vec<_>, Vec<_>) = draft.into_iter().unzip();
-        if !self.set_loot(key, lines) {
+        if !self.write_loot(key, lines) {
             return false;
         }
         typed.resize(old.max(typed.len()), None);
         for (at, next) in typed.into_iter().enumerate() {
             let field = format!("loot line {at}");
-            if self.typed(key, &field) != next.as_deref() {
-                self.type_in(key, &field, next);
-            }
+            self.set_typed(key, &field, next);
         }
         true
     }

@@ -267,6 +267,16 @@ impl CreatureDraft {
     }
 }
 
+impl Open {
+    /// The next Save puts the copy in this row, so the row cannot take one more.
+    pub(super) fn copying_row(&self) -> Option<&str> {
+        match &self.creature.as_ref()?.copy.as_ref()?.to {
+            CopyTo::Row(key) => Some(key),
+            _ => None,
+        }
+    }
+}
+
 impl Encounters {
     pub fn creature_form(&self) -> Option<&CreatureDraft> {
         self.open.creature.as_ref()

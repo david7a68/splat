@@ -125,6 +125,15 @@ impl Open {
         Ok(())
     }
 
+    /// The file of this note has another path now.
+    fn moved(&mut self, id: Uuid, path: String) {
+        if let Some(draft) = self.draft.as_mut().filter(|draft| draft.id == id) {
+            draft.doc.moved(path);
+        } else if let Some(group) = self.all_groups_mut().find(|group| group.id == id) {
+            group.moved(path);
+        }
+    }
+
     /// The object that the result of a discard belongs to.
     fn object(&self) -> Option<String> {
         let word = [ENCOUNTER_DRAFT, GROUP_DRAFT][usize::from(self.group.is_some())];
@@ -412,6 +421,9 @@ impl Encounters {
             was.creature = was.creature.filter(CreatureDraft::dirty);
             was.release_clean_groups(&mut self.rolls);
             self.waiting.insert(id, was);
+        } else if let Some((key, _)) = self.open.title() {
+            // A result of `Add to encounter` ends with the draft that it can change.
+            self.acts.move_owner(key, &mut Acts::default());
         }
         if (next.kept() || old.is_some())
             && let (Some(active), Some(snapshot)) = (&self.active, &self.snapshot)
@@ -500,22 +512,27 @@ impl Encounters {
     }
 
     /// A group may have left this encounter when it was reloaded. Check the
-    /// file itself, even if no open editor lists it.
-    fn check_reload(&self, id: Uuid, path: &str, expected: Option<Print>) -> Result<(), String> {
+    /// file itself, even if no open editor lists it. The answer is where the file is now.
+    fn check_reload(
+        &self,
+        id: Uuid,
+        path: &str,
+        expected: Option<Print>,
+    ) -> Result<String, String> {
         let root = &self.active.as_ref().ok_or("Open a campaign first.")?.path;
-        let mut now = disk::read(root, path)?;
+        let (mut now, mut found) = (disk::read(root, path)?, path);
         if now.is_none()
             && let Some((moved, _)) = self.snapshot.as_ref().and_then(|s| s.own_file(id))
             && moved != path
         {
-            now = disk::read(root, moved)?;
+            (now, found) = (disk::read(root, moved)?, moved);
         }
         if now.map(|text| Print::of(text.as_bytes())) != expected {
             return Err(format!(
                 "{path} changed again. Check the file before undoing."
             ));
         }
-        Ok(())
+        Ok(found.to_owned())
     }
 
     /// A disk choice applies to one file. The other forms keep their edits and baselines.
@@ -550,7 +567,7 @@ impl Encounters {
                 if world.editors().any(|open| open.changed(id)) {
                     return Err("This draft already has newer changes.".into());
                 }
-                world.check_reload(id, &path, expected)?;
+                let found = world.check_reload(id, &path, expected)?;
                 if world.open.id() != Some(owner) {
                     world.visit(owner, Destination::FromSession(old.from_session), None)?;
                 }
@@ -560,7 +577,9 @@ impl Encounters {
                 if world.open.id() != Some(owner) {
                     return Err("Open the original note first.".into());
                 }
-                world.open.swap_note(id, &mut old)
+                world.open.swap_note(id, &mut old)?;
+                world.open.moved(id, found);
+                Ok(())
             });
         Ok(())
     }

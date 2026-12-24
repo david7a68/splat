@@ -677,7 +677,8 @@ fn quantity(root: &mut SplatRoot, list: &List, marked: bool, cx: &mut Context<Sp
     let review = list.edit(cx, |root, list, number: &Result<i64, String>| {
         let kept = (*number != Ok(1)).then(|| serde_json::to_string(number).ok());
         let page = &mut root.app.encounters;
-        page.type_in(&list.key, QUANTITY, kept.flatten());
+        // These words change nothing until the DM adds them: the older steps stay for Ctrl+Z.
+        page.set_typed(&list.key, QUANTITY, kept.flatten());
     });
     let (id, most) = (list.id("quantity"), i64::from(MAX_QTY));
     let stepper = kit::Stepper::new(id, "loot quantity", quantity, 1..=most)
@@ -709,7 +710,7 @@ fn items(
         .placeholder("Find or describe an item")
         .on_change(list.edit(cx, |root, list, words: &str| {
             let typed = (!words.is_empty()).then(|| words.to_owned());
-            root.app.encounters.type_in(&list.key, LOOT, typed);
+            root.app.encounters.set_typed(&list.key, LOOT, typed);
             let state = list.state(root);
             if state.mode == Mode::Tables {
                 state.close();
