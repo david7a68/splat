@@ -206,12 +206,13 @@ fn row(
     let title = kit::list::title(note.label(), selected, &terms);
     let unsaved = sessions.unsaved_note();
     let item = kit::Row::new(super::id(format!("session-row-{id}")), name.clone())
+        .only_words(true)
         .height(row_height())
         .selected(selected)
         .unsaved(unsaved.is_some_and(|draft| draft.path == note.path))
         .child(kit::list::two_lines(title, detail).py(M / 2.0));
     let item = match locked {
-        Some(_) => item.listed(keys.listed()),
+        Some(_) => item.listed(keys.listed(at)),
         None => item.bind(keys, at, cx.weak_entity()),
     };
     div()

@@ -638,6 +638,7 @@ fn result_row(root: &mut SplatRoot, at: usize, window: &mut Window) -> Option<Ro
     });
     Some(
         Row::new(("lookup-result", at), said)
+            .only_words(true)
             .selected(row.selected)
             .object(
                 to.filter(|_| !row.selected),
@@ -728,6 +729,7 @@ fn recent(
                 .child(kit::text(Type::Body, colors().text, title).flex_none())
                 .children(detail.map(|detail| kit::secondary_text(detail).truncate()));
             Row::new(("lookup-recent", at), name)
+                .only_words(true)
                 .bind(&keys, at, cx.weak_entity())
                 .height(Density::Read.row())
                 .child(line)

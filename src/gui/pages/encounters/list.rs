@@ -534,7 +534,7 @@ fn ledger_body(
         });
         let button = kit::Button::quiet("show-paused", format!("Show {count} fights in progress"));
         let button = button.density(Density::Read).icon(icons::RUN);
-        kit::button::inset_toolbar(button.on_click(show))
+        kit::button::flush_toolbar(button.on_click(show))
     });
     let left = kit::v_flex()
         .size_full()
@@ -972,7 +972,7 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
         ];
     }
     kit::Row::new(("encounters-item", at), format!("Select {}", row.name))
-        .listed(keys.listed())
+        .listed(keys.listed(at))
         .height(Density::Scan.row().max(MIN_TARGET) + M)
         .grows()
         .selected(chosen)

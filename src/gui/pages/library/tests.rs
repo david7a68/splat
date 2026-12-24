@@ -115,7 +115,7 @@ fn library_search_layout() {
         reader: gpui::Bounds<gpui::Pixels>,
         table: Option<gpui::Bounds<gpui::Pixels>>,
         last_paragraph: Option<gpui::Bounds<gpui::Pixels>>,
-        cut: bool,
+        cut: Option<bool>,
     }
     let views = crate::gui::harness::layout(
         "library-search",
@@ -142,7 +142,7 @@ fn library_search_layout() {
             );
             let first = shell.target_starting("Dragon Orb · ");
             let mut results = Results {
-                cut: false,
+                cut: None,
                 rows: shell.whole_rows("library-row-"),
                 width: shell.expect_unclipped(&first).size.width,
                 reader: shell.read(|root| root.pages.library.scroll.bounds()),
@@ -160,7 +160,7 @@ fn library_search_layout() {
             let now = shell.expect_unclipped(&now).top();
             assert_eq!(now, top, "the count adds no line");
             shell.capture_step("library-search__hidden");
-            // Beside Lookup the closed menu can cut a long section. Its hint has the count too.
+            // Beside Lookup the closed menu shows the whole of a long section. Its hint has the count too.
             let choose = |shell: &mut Shell, section| {
                 shell.update_and_notify(|root| root.app.library.choose_section(section));
             };
@@ -173,10 +173,10 @@ fn library_search_layout() {
                 });
                 let words = words.expect("the closed menu counts its entries");
                 let room = shell.expect_unclipped("Section value").size.width;
-                results.cut = shell.read_window(|window, _| {
+                results.cut = Some(shell.read_window(|window, _| {
                     let small = crate::gui::theme::Type::Small;
                     crate::gui::kit::measure::width(window, small, &words) > room
-                });
+                }));
                 shell.screen_reader();
                 let menu = shell.accessible("ComboBox", "Section");
                 assert_eq!(
@@ -230,9 +230,10 @@ fn library_search_layout() {
             && views.full_4k.rows >= views.tall.rows,
         "a taller Library shows more whole results: {views:?}"
     );
-    assert!(
+    assert_eq!(
         views.minimum.cut,
-        "the longest section does not fit beside Lookup"
+        Some(false),
+        "the longest section fits beside Lookup, with its count"
     );
     assert!(
         views.desktop.width > views.narrow.width
@@ -315,7 +316,6 @@ fn library_browse_layout() {
     #[derive(Debug)]
     struct List {
         grouped: usize,
-        room: gpui::Pixels,
         rows: usize,
         facts: usize,
     }
@@ -324,13 +324,17 @@ fn library_browse_layout() {
         shell.expect_words(crate::library::MADE_HERE);
         shell.capture_step("library-browse-layout__all-kinds");
         let grouped = shell.whole_rows("library-row-");
-        // The room of a row for its facts.
+        // A row shows all its facts at every size.
         let varra = shell.target_starting("Captain Varra · ");
         let varra = shell.expect_unclipped(&varra);
         let mut texts = shell.texts().into_iter();
         let facts =
             texts.find(|(words, at)| varra.contains(&at.center()) && words.contains("AC 16"));
-        let room = facts.expect("the facts of the row").1.size.width;
+        let (words, at) = facts.expect("the facts of the row");
+        let whole = shell.read_window(|window, _| {
+            kit::measure::exact_width(window, crate::gui::theme::Type::Small, &words)
+        });
+        assert!(at.size.width >= whole, "{words} is cut: {at:?} of {whole}");
         let choose = |shell: &mut Shell, section, name| {
             shell.update_and_notify(|root| root.app.library.choose_section(section));
             shell.capture_step(&format!("library-browse-layout__{name}"));
@@ -409,7 +413,6 @@ fn library_browse_layout() {
         shell.expect_unclipped("Reverse the order of Size");
         List {
             grouped,
-            room,
             rows,
             facts,
         }
@@ -432,11 +435,6 @@ fn library_browse_layout() {
             && grouped.tall > grouped.desktop
             && grouped.full_4k >= grouped.tall,
         "a taller list of all kinds shows more entries: {views:?}"
-    );
-    let room = views.map(|list| list.room);
-    assert!(
-        room.compact > room.minimum && room.desktop > room.compact && room.full_4k >= room.desktop,
-        "a wider row shows more of its facts: {views:?}"
     );
     assert!(
         facts.minimum >= 3 && facts.desktop >= facts.compact && facts.full_4k > facts.desktop,

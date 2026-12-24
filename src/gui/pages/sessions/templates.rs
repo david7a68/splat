@@ -28,7 +28,7 @@ pub(super) fn render(
             }));
         return kit::v_flex()
             .size_full()
-            .child(kit::button::inset_toolbar(back))
+            .child(kit::button::flush_toolbar(back))
             .child(div().flex_1().min_h_0().child(editor))
             .into_any_element();
     }
@@ -118,7 +118,7 @@ fn list(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         .on_click(kit::clicked(cx, |root| root.app.sessions.gv_show_notes()));
     kit::Pane::form("template-list")
         .fixed()
-        .header(kit::button::inset_toolbar(back).pb(S))
+        .header(kit::button::flush_toolbar(back).pb(S))
         .child(div().flex_1().min_h_0().child(list))
         .into_any_element()
 }

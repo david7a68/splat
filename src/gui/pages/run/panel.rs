@@ -752,9 +752,8 @@ pub(super) fn prep(
             root.app.edit_run_encounter(source);
         }));
     let edit = kit::v_flex()
-        .when(!prep.is_empty(), |column| column.pl(theme::S))
         .items_start()
-        .child(kit::button::line([edit]));
+        .child(kit::button::flush_line([edit]));
     let words = |id: &'static str, words: &str| {
         kit::markdown::Markdown::new(id, words.to_owned())
             .entry("Prep")

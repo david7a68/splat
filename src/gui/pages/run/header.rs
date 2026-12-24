@@ -168,7 +168,7 @@ pub(super) fn path(root: &SplatRoot, run: &Run, cx: &mut Context<SplatRoot>) -> 
     let back = view_origin(root, cx).density(Density::Scan);
     let whole = fight_name(root, run);
     let name = kit::text::one_line(Type::Small, colors().muted, whole.clone());
-    kit::button::inset_toolbar(back)
+    kit::button::flush_toolbar(back)
         .flex_none()
         .flex_wrap()
         .child(

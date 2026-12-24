@@ -165,7 +165,7 @@ pub(super) fn render(
             .name(label)
             .on_click(page_act(cx, Encounters::back));
         let body = creature::disk(name, &disk, Some(note), cx);
-        let pane = kit::Pane::editor(id, kit::button::inset_toolbar(back), body)
+        let pane = kit::Pane::editor(id, kit::button::flush_toolbar(back), body)
             .messages(results(acts, root, cx));
         return editor.child(pane).into_any_element();
     }
@@ -310,7 +310,8 @@ fn head(
     });
     let actions = kit::h_flex()
         .flex_1()
-        .min_w(PANEL_MIN_WIDTH)
+        // On the line of Back only when the save state has room beside its button.
+        .min_w(PANEL_MIN_WIDTH + S)
         .items_start()
         .gap(S)
         .children(review)
@@ -320,7 +321,7 @@ fn head(
         .items_center()
         .gap_x(S)
         .gap_y(XS)
-        .child(kit::button::inset_toolbar(back))
+        .child(kit::button::flush_toolbar(back))
         .children(running);
     let name = div().min_w_0().child(name);
     let head = match layout {
@@ -582,7 +583,7 @@ fn roster(
             .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
                 root.ctx.set(PARTY_OPEN, !open);
             }));
-        column = column.child(kit::button::inset_toolbar(fold));
+        column = column.child(kit::button::flush_toolbar(fold));
     }
     // The tabs have the cost beside them.
     let cost = cost(root).filter(|_| !matches!(layout, Layout::Tabs(_)));
