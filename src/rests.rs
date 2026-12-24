@@ -128,7 +128,7 @@ impl Ask {
             let mut skipped: Vec<String> = names(held);
             skipped.extend(self.local.iter().cloned());
             if !skipped.is_empty() {
-                words += &format!(" Skip {} on D&D Beyond.", and_list(&skipped));
+                words += &format!(" The rest skips {} on D&D Beyond.", and_list(&skipped));
             }
             if self.rest == Rest::Long {
                 words = format!("{words} {}", crate::timeline::REST_RESTORES_WORDS);

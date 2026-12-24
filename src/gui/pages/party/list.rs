@@ -176,7 +176,8 @@ pub(super) fn list(
         _ => keys.strip(NAME, root, (room, step), card, window, cx),
     };
     let views = views(root, fit.shared);
-    let place = size(fit.views, body / views.len() as f32);
+    let place = size(fit.views, body / views.len().max(1) as f32);
+    let shown = !views.is_empty();
     let views = views
         .into_iter()
         .map(|view| view_button(view, place, window, cx));
@@ -191,13 +192,14 @@ pub(super) fn list(
         .flex_none()
         .h(body)
         .child(div().w(room).h_full().flex_none().child(line))
-        .child(views)
+        .children(shown.then_some(views))
         .into_any_element()
 }
 
 type Press = fn(&mut SplatRoot);
 
-/// What opens in the place of the sheet: the comparison and the shared inventory.
+/// What opens in the place of the sheet: the comparison, when there is a character, and the shared
+/// inventory.
 fn views(root: &SplatRoot, shared: bool) -> Vec<(&'static str, &'static str, bool, Press)> {
     let party = &root.pages.party;
     let compare = (
@@ -216,7 +218,8 @@ fn views(root: &SplatRoot, shared: bool) -> Vec<(&'static str, &'static str, boo
     };
     let open = root.app.inventory_selected() && !party.comparing;
     let inventory = shared.then_some((INVENTORY, icons::LOOT, open, inventory));
-    std::iter::once(compare).chain(inventory).collect()
+    let compare = root.app.party.has_members().then_some(compare);
+    compare.into_iter().chain(inventory).collect()
 }
 
 fn view_id(words: &str) -> &'static str {

@@ -178,7 +178,10 @@ fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
     shell.update_app(move |app| app.party.reader.sheets.remove(&unread));
     shell.click("Take long rest");
     assert!(rests(&mut shell) == 0);
-    shell.expect_painted(&format!("Skip {other} on D&D Beyond."), "the new list");
+    shell.expect_painted(
+        &format!("The rest skips {other} on D&D Beyond."),
+        "the new list",
+    );
     // Then no sheet can take it: the reason has the place of the question.
     let sheets = shell.update_app(|app| std::mem::take(&mut app.party.reader.sheets));
     shell.click("Take long rest");

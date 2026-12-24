@@ -600,6 +600,7 @@ fn last_time(
             .into_any_element()
     };
     let narrow = width < READER_MEASURE;
+    let two_lines = width < theme::PANEL_MIN_WIDTH;
     let carry = last.carry.map(|carry| {
         let button = kit::Button::quiet("carry-over", "Carry over").density(Density::Read);
         let (button, parts) = match carry {
@@ -621,7 +622,10 @@ fn last_time(
         kit::h_flex()
             .flex_none()
             .gap(XS)
-            .child(button)
+            .map(|row| match two_lines {
+                true => row.child(kit::button::line([button])),
+                false => row.child(button),
+            })
             .children(parts)
     });
     let preview = (!narrow && !last.preview.is_empty()).then(|| {
@@ -637,7 +641,7 @@ fn last_time(
         .child(kit::secondary_text("Last time:").flex_none())
         .child(link)
         .children(preview);
-    let line = match width < theme::PANEL_MIN_WIDTH {
+    let line = match two_lines {
         true => kit::v_flex(),
         false => kit::h_flex().gap_x(if narrow { S } else { L }),
     };

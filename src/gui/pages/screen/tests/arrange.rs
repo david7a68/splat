@@ -778,7 +778,10 @@ fn a_tile_goes_to_another_grid() {
         shell.expect_grid("Table copy", "a copy made in play shows");
         let after_menu = shell.expect_unclipped("Window results").bottom();
         shell.click("Arrange");
-        shell.press("alt-1 delete ctrl-1");
+        shell.press("alt-1 delete");
+        let which = "Removed “Party” in Table copy, column 1, row 1.";
+        shell.expect_painted(which, "Table has this tile too");
+        shell.press("ctrl-1");
         let usual = shell.expect_unclipped("Window results").bottom();
         assert_eq!(after_menu, usual, "the pressed row went with its menu");
         shell.expect_grid("Table", "the first grid");

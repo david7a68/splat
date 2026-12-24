@@ -416,6 +416,13 @@ fn linked_sheet_layout() {
             };
             shell.expect_unclipped("Rest party");
             assert!(ribbon.right() <= bag.left() && ribbon.bottom() <= tab.top());
+            let read = "Last read 3 h ago";
+            let needs = shell.read_window(|window, _| {
+                crate::gui::kit::measure::width(window, crate::gui::theme::Type::Small, read)
+            });
+            let shown = shell.text_bounds(|text| text == read);
+            let shown = shown.expect("the header gives the age of the read");
+            assert!(shown.size.width + px(1.) >= needs, "it is not cut");
             let order = shell.read_app(|app| {
                 let party = &app.party;
                 splat_party::party::skill_order(
@@ -585,7 +592,8 @@ fn members_beside_lookup_layout() {
             let header = shell.expect_unclipped("Page header");
             let mut words = shell.texts().into_iter();
             let state = words.find(|(words, at)| {
-                words.starts_with("Connected") && header.contains(&at.center())
+                let says = words.starts_with("Connected") || words.starts_with("Last read");
+                says && header.contains(&at.center())
             });
             assert!(state.is_some(), "the header says the state in words");
             if list {
@@ -1024,6 +1032,7 @@ fn a_new_character_form_stands_still() {
         };
         shell.press("ctrl-n");
         let place = form(shell);
+        shell.expect_no_target("Compare", "no character to compare");
         shell.press("escape");
         expect_form_closed(shell);
         shell.press("enter");
@@ -1536,7 +1545,7 @@ fn party_sync_editor() {
     shell.press("escape");
     assert!(!waiting(&mut shell), "a review sends nothing");
     read_sheet(&mut shell);
-    shell.expect_words("Connected · Last read 3 h ago");
+    shell.expect_words("Last read 3 h ago");
     shell.click(STATE);
     shell.expect_words("Reads every 15 seconds");
     shell.capture("signed-in__07-party-sync-state__960x640");
@@ -1796,7 +1805,7 @@ fn a_member_by_hand_beside_the_linked_ones() {
     focus_ribbon(&mut shell);
     shell.press("home enter");
     read_sheet(&mut shell);
-    shell.expect_words("Connected · Last read 3 h ago");
+    shell.expect_words("Last read 3 h ago");
     focus_ribbon(&mut shell);
     shell.press("end enter");
     let field = keyboard();
@@ -3731,6 +3740,8 @@ fn compare_the_party() {
         shell.resize(width, height);
         shell.expect_words("Passive scores and saves");
         shell.expect_words("Investigation");
+        let more = crate::gui::kit::markdown::table::MORE_COLUMNS;
+        shell.expect_no_target(more, "each column is in view");
         if height > 640. {
             shell.expect_words("Languages");
         }
@@ -3841,12 +3852,18 @@ fn party_rest_from_the_header() {
             && members.all(|member| reader.sheets.contains_key(&member.id))
     });
     const ASKS: &str = "Take a long rest for the party? It goes to 5 sheets on D&D Beyond, which \
-        cannot undo it. Skip Ana Brightwater on D&D Beyond. Everyone starts the next fight at full HP in Splat.";
+        cannot undo it. The rest skips Ana Brightwater on D&D Beyond. Everyone starts the next fight at full HP in Splat.";
     shell.click("Rest party");
     shell.expect_contains("D&D Beyond and Splat");
     shell.capture("party-rest__03-menu-connected__960x640");
     shell.click(ASKED);
     shell.expect_contains(ASKS);
+    let from = "HP from the long rest";
+    let needs = shell.read_window(|window, _| {
+        crate::gui::kit::measure::width(window, crate::gui::theme::Type::Small, from)
+    });
+    let shown = shell.text_bounds(|text| text == from).expect("the source");
+    assert!(shown.size.width + px(1.) >= needs, "it is not cut");
     shell.capture("party-rest__04-asks__960x640");
     shell.click("Cancel");
     assert!(!shell.has_text(|text| text.contains("Take a long rest")));
