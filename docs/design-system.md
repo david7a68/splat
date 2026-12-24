@@ -2279,8 +2279,9 @@ list has no room for the row. An empty list says why: `No notes match “<words>
 selected note has the selected fill only while its reader is open. Its words stay regular, so the name keeps its
 width (`Row::only_words`). An NPC who is alive has no status. For each other status, dim the name and show the
 status at the right end, clear of `⋯`. The name comes before both: a status that does not fit beside the whole
-name starts the second line, and a name that needs the room of the picture or icon gets it. A short detail
-follows the name when both fit. A longer one goes on the second line. A row shows its first fault in place of
+name starts the second line, and a name that needs the room of the picture or icon gets it. The unsaved mark
+changes neither choice, so the rows stay in place while the DM writes. A short detail follows the name when both
+fit. A longer one goes on the second line. A row shows its first fault in place of
 its detail: `Same note in two files`, `2 values not read`, `1 table fault`, `Place not found`,
 `Place has 2 matches`, `Place loop`, `Home base not found`, `Stat block not found`, `Group not found` or
 `File name differs`. Several link faults are `2 links need fixing`. The header count holds the same notes.

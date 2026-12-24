@@ -993,16 +993,11 @@ fn note_row(
     };
     let wide = |words: &str| kit::measure::width(window, theme::Type::Small, words);
     let title_width = kit::measure::width(window, theme::Type::Body, &words.name);
-    let unsaved = root.app.world_note_unsaved(id);
     // The name comes first. It gets the room of the face when it needs it, and a status that has no
     // room beside it goes to the second line. `clear` ends at the button of the row, and `whole`
-    // goes under it. The unsaved mark takes the difference.
-    let (clear, whole) = if unsaved {
-        (room, room)
-    } else {
-        let clear = room + theme::S * 2.;
-        (clear, clear + theme::MIN_TARGET)
-    };
+    // goes under it. Unsaved words change neither, so no row moves while the DM writes.
+    let whole = room + theme::S * 2. + theme::MIN_TARGET;
+    let clear = whole - kit::IconButton::SIZE;
     let slot = theme::ICON_SLOT + theme::S;
     let face = (title_width + slot <= whole).then(|| face(index, item));
     let slot = face.as_ref().map_or(gpui::Pixels::ZERO, |_| slot);
@@ -1023,7 +1018,7 @@ fn note_row(
         // The button of the row covers words that `…` can cut, and never the status at the end.
         .only_words(status.is_none())
         .selected(selected)
-        .unsaved(unsaved)
+        .unsaved(root.app.world_note_unsaved(id))
         .drags(index.entry_file(at).map(|file| {
             let ghost = kit::drag::Ghost::new(icons::WORLD, words.name.clone());
             (file, ghost)

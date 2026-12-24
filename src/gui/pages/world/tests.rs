@@ -3103,6 +3103,54 @@ fn world_at_960() {
 }
 
 #[test]
+fn the_rows_stay_in_place_while_the_dm_writes() {
+    let mut shell = world("world-rows-unsaved", small_size());
+    shell.world_entry("Locations/Ashfall Keep.md", "location", "");
+    // The unsaved mark takes room from a long name, and from a short name with a status.
+    let notes = [
+        ("Warden of the Stairs", "alive"),
+        ("Rook Dane", "captured"),
+        ("Rook Pell", "imprisoned"),
+        ("Yarrow", "alive"),
+    ];
+    let ids = notes.map(|(name, status)| {
+        let words =
+            format!("splat_type: npc\nsplat_status: {status}\nsplat_in: '[[Ashfall Keep]]'");
+        shell.flat_note(&format!("NPCs/{name}.md"), &words, "At the gate.\n")
+    });
+    shell.reload_index(None);
+    shell.show_page(Page::World);
+    let places = |shell: &mut Shell| {
+        let drawn = shell.drawn_words();
+        notes
+            .iter()
+            .zip(ids)
+            .map(|((name, _), id)| {
+                // The mark can cut the end of the name.
+                let start = &name[..6];
+                let mut words = drawn.iter();
+                let words =
+                    words.find(|(words, at)| words.starts_with(start) && at.left() < px(300.));
+                let row = format!("id:world-note-{}", id.as_u128() as u64);
+                let row = shell.expect_bounds(&row, "the row");
+                (*name, words.expect("the name in its row").1.origin, row)
+            })
+            .collect::<Vec<_>>()
+    };
+    for (id, (name, _)) in ids.into_iter().zip(notes) {
+        shell.show_note(id);
+        shell.settle();
+        let before = places(&mut shell);
+        shell.choose_menu("Add field", "Relationships as text");
+        shell.type_text("Guards");
+        assert!(shell.read_app(|app| app.world_note_unsaved(id)), "{name}");
+        assert_eq!(places(&mut shell), before, "words in {name} move no row");
+        shell.click("Discard relationships");
+        assert!(!shell.read_app(|app| app.world_note_unsaved(id)), "{name}");
+    }
+}
+
+#[test]
 fn world_entry_rolls_and_links_to_a_heading() {
     links_to_a_heading();
     a_first_open_of_an_editable_note_reaches_its_heading();
