@@ -667,9 +667,9 @@ impl Readable {
     }
 
     /// This package has the name. Another one can have it too.
-    pub fn can_mean(&self, raw: &str, (id, name): (Uuid, &str)) -> bool {
+    pub fn can_mean(&self, raw: &str, id: Uuid) -> bool {
         let own = |entry: &Entry| entry.kind == "package" && entry.id == id;
-        self.resolve(raw, own).is_ok() || fold(Self::bare(raw)) == fold(name)
+        self.resolve(raw, own).is_ok()
     }
 
     /// The words of a link, or the name itself.

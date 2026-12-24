@@ -414,6 +414,14 @@ fn choices_from_an_old_draft_wait_for_the_dm() {
     drafts.restart();
     content.recover(&mut drafts);
     assert!(content.old_draft().unwrap().1);
+    // Another label of the link is the same choice.
+    let label = read().replace("[[Goblin]]", "[[Goblin|The doorman]]");
+    for text in [label, before.replace(&first, &both)] {
+        fs::write(&file, text).unwrap();
+        read_files(&mut content, &active, &modules);
+        let (words, usable) = content.old_draft().unwrap();
+        assert!(usable && !words.contains("since then"), "{words}");
+    }
     let mine = read().replace("[[Goblin]]", "[[Goblin]], [[My link]]");
     fs::write(&file, &mine).unwrap();
     content.use_old_draft();
@@ -597,14 +605,41 @@ fn acts_with_a_package_that_splat_cannot_read(other: &str) {
             }
         }
 
-        // The package itself: its task can be the one without an ID.
-        let row = "- [x] Guide\n";
-        fs::write(&file, with_row(row)).unwrap();
-        let mut content = loaded_page(&active, &modules);
+        // The package itself. Its file can have a name that no package has now.
+        for (row, refused) in [("- [x] Guide\n", false), ("- [x] Marches\n", true)] {
+            fs::write(&file, with_row(row)).unwrap();
+            let mut content = loaded_page(&active, &modules);
+            fault(kind, true);
+            content.toggle_package(northern.id, true);
+            let case = format!("{other}, {kind}, {row}");
+            assert_eq!(content.acts.refusal().is_some(), refused, "{case}");
+            assert!(read().contains(row), "{case}");
+            let own = format!("- [x] {other} ^{}\n", northern.id);
+            assert_eq!(read().contains(&own), !refused, "{case}");
+            fault(kind, false);
+        }
         fault(kind, true);
-        content.toggle_package(northern.id, true);
-        assert!(content.acts.refusal().is_some(), "{other}, {kind}");
-        assert_eq!(read(), with_row(row), "{other}, {kind}");
+        let walked = splat::content::work::folders_walked();
+        let names = campaigns.package_names();
+        assert!(names.unusable.iter().any(|p| p.id == northern.id), "{kind}");
+        let now = splat::content::work::folders_walked();
+        assert_eq!(now, walked, "{kind}: an act reads no note of the package");
+        if other != "Guide" {
+            // Only this package has the name in Settings.
+            let row = format!("- [x] {other}\n");
+            fs::write(&file, with_row(&row)).unwrap();
+            let choices = CampaignDocument::load(&active).unwrap().choices(&names);
+            let mut ids = choices.iter().filter_map(|choice| choice.package.id);
+            assert!(ids.any(|id| id == northern.id), "{kind}: Remove names it");
+            let mut content = loaded_page(&active, &modules);
+            content.toggle_package(northern.id, false);
+            let cleared = with_row(&row.replace("[x]", "[ ]"));
+            assert_eq!(read(), cleared, "{kind}");
+            assert_eq!(press(&mut content, "Undo"), None, "{kind}");
+            assert_eq!(read(), with_row(&row), "{kind}");
+            assert_eq!(press(&mut content, "Redo"), None, "{kind}");
+            assert_eq!(read(), cleared, "{kind}");
+        }
 
         // A task with the ID, and a package without a task.
         let row = format!("- [x] Mine ^{}\n", guide.id);

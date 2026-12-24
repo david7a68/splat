@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
 use splat::character::campaign_package;
 use splat::content::list_formats::{Take, Taken, package_words, swap_package_row, take_package};
-use splat::content::package_names::{PackageNames, Registered};
+use splat::content::package_names::{PackageNames, Registered, known_names};
 pub use splat::content::patch_fields;
 use splat::content::{self, Entry, Reference};
 use std::{
@@ -778,10 +778,11 @@ impl PartialEq for EntryRef {
 }
 impl Eq for EntryRef {}
 impl EntryRef {
-    /// A link counts only where neither an ID nor a key names the entry.
-    fn identity(&self) -> (Option<Uuid>, Option<&str>, Option<&str>) {
+    /// A link counts only where neither an ID nor a key names the entry. Its label is no part of it.
+    pub fn identity(&self) -> (Option<Uuid>, Option<&str>, Option<&str>) {
         let named = self.id.is_some() || self.key.is_some();
         let link = self.link.as_deref().filter(|_| !named);
+        let link = link.map(content::formats::Readable::bare);
         (self.id, self.key.as_deref(), link)
     }
 
@@ -825,6 +826,9 @@ pub struct PackageSelection {
     pub name: Option<String>,
     pub package: EntryRef,
     pub selection: Selection,
+    /// The packages that have a task with their ID. A name beside it does not mean one of them.
+    #[serde(default)]
+    pub not: Vec<Uuid>,
 }
 
 impl PackageSelection {
@@ -833,6 +837,7 @@ impl PackageSelection {
             name,
             package: EntryRef::id(id),
             selection: Selection::All,
+            not: Vec::new(),
         }
     }
 
@@ -882,8 +887,7 @@ pub struct Catalogue {
     pub modules: Vec<ModuleIndex>,
     package_labels: HashMap<Uuid, String>,
     registered: Vec<Registered>,
-    /// The registered packages that are away, or that Splat left out.
-    gone: Vec<Registered>,
+    packages: content::formats::Readable,
     pub entries: BTreeMap<Uuid, IndexedEntry>,
     keys: BTreeMap<String, Uuid>,
     duplicate_keys: BTreeSet<String>,
@@ -988,7 +992,7 @@ fn resolve_requires(entry: &mut Entry, links: &content::formats::Readable) -> Ve
 }
 
 /// Flag the lines of the campaign's package list that name no package.
-fn flag_packages(entry: &mut Entry, names: &ChoiceNames, source: &str) {
+fn flag_packages(entry: &mut Entry, names: &content::formats::Readable, source: &str) {
     use content::list_formats::{PackageLine, package_line, package_section_lines, package_task};
     for line in package_section_lines(source) {
         if let PackageLine::Item(item) = package_line(&line.value)
@@ -1003,35 +1007,17 @@ fn flag_packages(entry: &mut Entry, names: &ChoiceNames, source: &str) {
     }
 }
 
-/// The names that the tasks without an ID in `Campaign.md` can have.
-struct ChoiceNames<'a> {
-    links: &'a content::formats::Readable,
-    /// The registered packages that the catalogue does not have now.
-    gone: &'a [Registered],
-}
-
-impl ChoiceNames<'_> {
-    /// The one package with this name. A package that is away keeps its name in Settings, so the
-    /// task does not go to another package with the same name.
-    fn package(&self, raw: &str) -> Option<Uuid> {
-        let gone = |away: &Registered| self.links.can_mean(raw, (away.id, &away.name));
-        let found = self.links.package(raw)?;
-        (!self.gone.iter().any(gone)).then_some(found)
-    }
-}
-
 /// Give each task without an ID its package. A task that names no package is no choice, and one
 /// beside a task with the ID of the same package is none.
 fn with_packages(
     selections: &[PackageSelection],
-    find: impl Fn(&str) -> Option<Uuid>,
+    packages: &content::formats::Readable,
 ) -> Vec<PackageSelection> {
-    let explicit: BTreeSet<_> = selections.iter().filter_map(|s| s.package.id).collect();
     let named = selections.iter().filter_map(|selection| {
         let mut selection = selection.clone();
         if selection.package.id.is_none() && selection.package.key.is_none() {
-            let id = find(selection.package.link.as_deref()?)?;
-            if explicit.contains(&id) {
+            let id = packages.package(selection.package.link.as_deref()?)?;
+            if std::mem::take(&mut selection.not).contains(&id) {
                 return None;
             }
             selection.package = EntryRef::id(id);
@@ -1044,25 +1030,14 @@ fn with_packages(
 impl CampaignDocument {
     /// As `Catalogue::choices`, for an act that reads only the package files.
     pub fn choices(&self, names: &PackageNames) -> Vec<PackageSelection> {
-        let registered = names.registered.iter();
-        let gone = registered.filter(|package| names.known.entry(package.id).is_none());
-        let gone: Vec<_> = gone.cloned().collect();
-        let names = ChoiceNames {
-            links: &names.known,
-            gone: &gone,
-        };
-        with_packages(&self.selections, |raw| names.package(raw))
+        with_packages(&self.selections, &names.known)
     }
 }
 
 impl Catalogue {
     /// The choices of a campaign. Every page asks this, so all of them give a name one meaning.
     pub fn choices(&self, selections: &[PackageSelection]) -> Vec<PackageSelection> {
-        let names = ChoiceNames {
-            links: &self.links,
-            gone: &self.gone,
-        };
-        with_packages(selections, |raw| names.package(raw))
+        with_packages(selections, &self.packages)
     }
 
     pub fn claimed<'a>(
@@ -1409,19 +1384,15 @@ impl Catalogue {
         }
         let readable = content::formats::Readable::new(result.entries.values().map(|e| &e.entry));
         result.registered = registered(modules);
-        let here: BTreeSet<_> = result.modules.iter().map(|module| module.id).collect();
-        let gone = result.registered.iter().filter(|m| !here.contains(&m.id));
-        result.gone = gone.cloned().collect();
-        let names = ChoiceNames {
-            links: &readable,
-            gone: &result.gone,
-        };
+        let packages = result.entries.values().map(|item| &item.entry);
+        let packages = packages.filter(|entry| entry.kind == "package").cloned();
+        result.packages = known_names(packages.collect(), &result.registered);
         for IndexedEntry { entry, .. } in result.entries.values_mut() {
             let source = result.files.get(&entry.id);
             let source = source.map_or("", |(_, source)| source.as_ref());
             content::list_formats::resolve(entry, &readable, source);
             if entry.kind == "campaign" {
-                flag_packages(entry, &names, source);
+                flag_packages(entry, &result.packages, source);
             }
             if let Some(name) = entry.fields.rule_implementation() {
                 let rules = result.rules.entry(name.trim().to_owned());
@@ -1600,6 +1571,11 @@ impl Catalogue {
     /// folder can come or go after the page read it.
     pub fn package_names(&self) -> PackageNames {
         PackageNames::read(self.registered.clone())
+    }
+
+    /// What a name in `Campaign.md` can mean, as the page read the packages.
+    pub fn packages(&self) -> &content::formats::Readable {
+        &self.packages
     }
 
     pub fn links(&self) -> &content::formats::Readable {
@@ -2257,11 +2233,11 @@ impl CampaignDocument {
         &self,
         package: (Option<Uuid>, &str),
         text: &str,
-        links: &content::formats::Readable,
+        packages: &content::formats::Readable,
     ) -> Result<Option<Selection>, String> {
         let of = |text: &str| {
             let choices = self.with_text(text)?.selections;
-            let choices = with_packages(&choices, |raw| links.package(raw)).into_iter();
+            let choices = with_packages(&choices, packages).into_iter();
             Ok::<_, String>(choices.partition::<Vec<_>, _>(|choice| match package.0 {
                 Some(id) => choice.package.id == Some(id),
                 None => choice.display_name() == package.1,
@@ -2293,9 +2269,9 @@ impl CampaignDocument {
     pub fn words(
         &self,
         package: (Option<Uuid>, &str),
-        links: &content::formats::Readable,
+        packages: &content::formats::Readable,
     ) -> String {
-        package_words(&self.text, package, links)
+        package_words(&self.text, package, packages)
     }
 
     /// The words of the task of one package, for an act on it.
@@ -3748,11 +3724,10 @@ mod tests {
         cat.insert(creature, owner, false).unwrap();
         add_module(&mut cat, owner, &[creature_id, dep_id, optional_id]);
         let selection = vec![PackageSelection {
-            name: None,
-            package: EntryRef::id(owner),
             selection: Selection::Selected {
                 entries: vec![EntryRef::id(creature_id)],
             },
+            ..PackageSelection::all(None, owner)
         }];
         let closure = cat.closure(&selection, Uuid::new_v4());
         assert_eq!(closure.direct, BTreeSet::from([creature_id]));
@@ -3824,11 +3799,10 @@ mod tests {
             let mut dependencies = Dependencies::new(&catalogue);
             for (id, checked, direct, required, users) in steps {
                 let selection = PackageSelection {
-                    name: None,
-                    package: EntryRef::id(owner),
                     selection: Selection::Selected {
                         entries: direct.iter().copied().map(EntryRef::id).collect(),
                     },
+                    ..PackageSelection::all(None, owner)
                 };
                 let loaded = catalogue.closure(&[selection], owner);
                 dependencies.tick(&catalogue, &mut live, id, checked);
@@ -3955,7 +3929,7 @@ mod tests {
         for (tasks, modules, chosen) in [
             (named, &modules[..1], Some(guide)),
             (named, &modules[..], None),
-            (&off, &modules[..1], Some(guide)),
+            (&off, &modules[..1], None),
             (&on, &modules[..1], Some(guide)),
         ] {
             fs::write(&path, format!("{head}## Packages\n\n{tasks}")).unwrap();

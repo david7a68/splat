@@ -528,19 +528,24 @@ fn only_references(raw: &str) -> Result<Vec<Value>, String> {
 }
 
 fn read_packages(text: &str, flags: &mut Vec<Flag>) -> Vec<Value> {
-    task_lines(text, Some(flags))
+    let tasks = task_lines(text, Some(flags));
+    // Also a task without a tick keeps its package: a name beside it does not choose it again.
+    let own = tasks.iter().filter(|task| !task.id.is_empty());
+    let own: Vec<Value> = own.map(|task| task.id.clone().into()).collect();
+    tasks
         .into_iter()
         .filter(|task| task.enabled)
         .map(|task| {
-            let reference = if task.id.is_empty() {
-                map([("link", task.name.clone().into())])
+            let (reference, not) = if task.id.is_empty() {
+                (map([("link", task.name.clone().into())]), own.clone())
             } else {
-                map([("id", task.id.into())])
+                (map([("id", task.id.into())]), Vec::new())
             };
             map([
                 ("name", task.name.into()),
                 ("package", reference),
                 ("selection", task.selection),
+                ("not", not.into()),
             ])
         })
         .collect()
@@ -1115,6 +1120,7 @@ pub(super) fn canonical(fields: &Mapping) -> Mapping {
     {
         for package in packages.iter_mut().filter_map(Value::as_mapping_mut) {
             package.remove("name");
+            package.remove("not");
         }
     }
     for key in ["splat_packages", "splat_rule_choices"] {
@@ -1839,15 +1845,16 @@ fn tasks_of(
 ) -> Vec<PackageTask> {
     let mut tasks = package_tasks(text);
     tasks.retain(|task| match (task.id.as_str(), id) {
-        ("", Some(id)) => entries.can_mean(&task.name, (id, name)),
+        ("", Some(id)) => entries.can_mean(&task.name, id),
         ("", None) => task.name == name,
         (known, id) => id.is_some() && Uuid::parse_str(known).ok() == id,
     });
     tasks
 }
 
-/// The one task of a package, for an act on it. Two of them are for the DM to sort out. A task
-/// without an ID has no known owner while Splat cannot use a registered package.
+/// The one task of a package, for an act on it. Two of them are for the DM to sort out. A package
+/// that Splat cannot use can have other names in its file than the one in Settings. So a task without
+/// an ID has no known owner while another package can have its name too.
 fn task_of(
     text: &str,
     package: (Option<Uuid>, &str),
@@ -1855,11 +1862,13 @@ fn task_of(
 ) -> Result<Option<PackageTask>, String> {
     let mut tasks = tasks_of(text, package, &names.known);
     let named = |task: &PackageTask| task.id.is_empty();
-    if let Some(unusable) = &names.unusable {
-        // Without a task of its own, any of them can be the one of the package itself.
-        let own = tasks.is_empty() && package.0 == Some(unusable.id);
-        let all = if own { package_tasks(text) } else { Vec::new() };
-        if let Some(task) = tasks.iter().chain(&all).find(|&task| named(task)) {
+    let mut unknown = package_tasks(text);
+    unknown.retain(|task| tasks.is_empty() && names.known.package(&task.name).is_none());
+    for unusable in &names.unusable {
+        let own = package.0 == Some(unusable.id);
+        let mut unclear = if own { &unknown } else { &tasks }.iter();
+        let lost = unclear.find(|task| named(task));
+        if let Some(task) = lost {
             return Err(no_owner(&task.name, unusable));
         }
     }
