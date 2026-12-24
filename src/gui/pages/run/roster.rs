@@ -338,6 +338,8 @@ const NARROW: Pixels = px(152.0);
 /// A note shows its first words in the row, or its icon where they have no room. The card has the
 /// rest.
 const NOTE_LETTERS: usize = 28;
+/// A name or a note keeps this much of its first words, else it is counted or an icon.
+const FEW_LETTERS: Pixels = px(64.0);
 
 type Press = Box<dyn Fn(&mut SplatRoot, usize, &mut Window, &mut Context<SplatRoot>)>;
 
@@ -697,7 +699,7 @@ impl States {
         let all = groups.iter().map(|group| sum(group));
         let all = all.fold(px(0.0), |a, b| a + b);
         // The name of the first condition can be cut, down to a few letters.
-        let spare = |group: &[Part]| (group[0].width(scale, window) - px(64.0)).max(px(0.0));
+        let spare = |group: &[Part]| (group[0].width(scale, window) - FEW_LETTERS).max(px(0.0));
         let waits = |at: usize, group: &[Part]| at < cuts && group[0].press.is_some();
         let held = groups.iter().enumerate();
         let held = held.filter(|(at, group)| waits(*at, group));
@@ -756,6 +758,8 @@ impl States {
             let need = note.width(scale, window) - icon;
             if need <= free {
                 free -= need;
+            } else if free >= FEW_LETTERS {
+                (free, whole) = (px(0.0), false);
             } else {
                 note.shorten();
                 note.gives = false;

@@ -1197,6 +1197,17 @@ fn fight_layouts() {
                 "{name} cuts the icon: {at:?}"
             );
         }
+        // A note alone on its line is cut to the room and stays more than an icon.
+        let quiet = index(shell, "Cinder Wolf 8");
+        on_run(shell, |run| {
+            run.fixture_state().participants[quiet].conditions.clear();
+        });
+        let words = "Holds the bridge until the dawn bell";
+        play(shell, Command::Note(quiet, words.into()));
+        shell.scroll_into_view("Cinder Wolf 8");
+        let note = shell.expect_unclipped("Read the note on Cinder Wolf 8");
+        assert!(note.size.width >= icon + px(64.0), "no words: {note:?}");
+        shell.capture_step("fight-phases__19-note-alone");
         let note = format!("Read the note on {HERO}");
         if shell.has_target(&note) {
             shell.click(&note);

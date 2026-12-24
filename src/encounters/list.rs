@@ -253,7 +253,7 @@ impl EncounterSection {
 pub enum Reveal {
     Note(Uuid, EncounterSection),
     Run(PathBuf, EncounterSection),
-    /// A row that an Undo brought back, by its id.
+    /// A row that an Undo brought back, or the fight that closed, by its id.
     Row(String),
 }
 
