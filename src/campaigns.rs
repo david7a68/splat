@@ -420,7 +420,7 @@ impl Campaigns {
             if matches!(path.try_exists(), Ok(false)) {
                 return Ok(None);
             }
-            discover_folder(&path)
+            discover_folder(&path, None)
         }));
     }
 
@@ -571,14 +571,16 @@ impl Campaigns {
         let path = PathBuf::from(self.fields.path.trim())
             .canonicalize()
             .map_err(|_| "Choose an existing campaign folder.")?;
-        let found = discover_folder(&path);
+        let found = discover_folder(&path, None);
         if found.as_ref().ok().map(Option::as_ref) != Some(self.folder.campaign()) {
             self.folder_checked(found);
             return Err(self.form_error.take().unwrap_or_else(|| {
                 "This campaign changed. Check the folder and name again.".into()
             }));
         }
-        Ok((path, found?))
+        let found = found?;
+        let path = found.as_ref().map_or(path, |found| found.path.clone());
+        Ok((path, found))
     }
 
     /// Save the form. Answers the campaign as it was when the save also linked it.
@@ -666,7 +668,7 @@ impl Campaigns {
 
     /// Read a campaign in the folder that has it now.
     pub fn follow_folder(&mut self, id: Uuid, path: &Path) -> Result<(), String> {
-        let found = discover_folder(path)?.ok_or("This folder has no campaign.")?;
+        let found = discover_folder(path, Some(id))?.ok_or("This folder has no campaign.")?;
         if found.id != id {
             let name = found.name;
             return Err(format!("This folder has another campaign: {name}."));
@@ -1198,14 +1200,14 @@ fn name_in(campaign: Campaign, file: &str) -> Option<NameRead> {
     own.then(|| (campaign, entry.name.clone(), (file.to_owned(), text)))
 }
 
-fn discover_folder(path: &Path) -> Result<Option<Campaign>, String> {
+fn discover_folder(path: &Path, id: Option<Uuid>) -> Result<Option<Campaign>, String> {
     let root = path
         .canonicalize()
         .map_err(splat_content::file_fault::on_read(path))?;
     if root.parent().is_none() || !root.is_dir() {
         return Err("Choose a campaign folder inside a drive.".into());
     }
-    CampaignDocument::discover(&root)
+    CampaignDocument::find(&root, id)
 }
 
 fn make_folder(path: &str, data: &UserData) -> Result<(), String> {
@@ -1371,9 +1373,81 @@ mod tests {
         ] {
             assert_eq!(campaigns.follow_folder(north.id, folder), Err(why.into()));
         }
-        campaigns.follow_folder(north.id, &away).unwrap();
-        assert_eq!(campaigns.all()[0].path, away.canonicalize().unwrap());
+        // A folder above the campaign: the campaign gets the folder of its own file, and two files
+        // with its ID stop. Nothing is written above it.
+        let above = dir.path().join("above");
+        let moved = above.join("2026/North");
+        std::fs::create_dir_all(above.join("2026")).unwrap();
+        std::fs::rename(&away, &moved).unwrap();
+        // A plain note is no note of Splat, so it does not make this folder the campaign's own.
+        std::fs::write(above.join("README.md"), "---\ntags: [dnd]\n---\nMine.\n").unwrap();
+        campaigns.follow_folder(north.id, &above).unwrap();
+        let moved = moved.canonicalize().unwrap();
+        assert_eq!(campaigns.all()[0].path, moved);
+        let text = std::fs::read_to_string(moved.join("Campaign.md")).unwrap();
+        let other = text.replace(&north.id.to_string(), &Uuid::new_v4().to_string());
+        for (name, text) in [("Copy", &text), ("Other", &other)] {
+            std::fs::create_dir(above.join(name)).unwrap();
+            std::fs::write(above.join(name).join("Campaign.md"), text).unwrap();
+        }
+        let two = campaigns.follow_folder(north.id, &above).unwrap_err();
+        assert!(
+            two.starts_with("This folder has more than one campaign: "),
+            "{two}"
+        );
+        assert!(
+            two.contains("Copy") && two.contains("North") && !two.contains("Other"),
+            "{two}"
+        );
+        std::fs::remove_dir_all(above.join("Copy")).unwrap();
+        // The chosen folder is the campaign itself when a note of Splat lies beside the inner folder.
+        // Its own file that Splat cannot read stops the choice.
+        let world = format!(
+            "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: world\nsplat_name: Inn\n---\n",
+            Uuid::new_v4()
+        );
+        let session = format!("---\nsession_id: {}\n---\n", Uuid::new_v4());
+        let broken = "---\nsplat_id: [\n---\n";
+        let timeline = "---\ntimeline_version: 3\n---\n";
+        let kept = [
+            ("Admin", "World/Inn.md", world.as_str()),
+            ("Admin", "Sessions/One.md", &session),
+            ("Admin", "Sessions/Timeline.md", timeline),
+            ("Backup", "World/Inn.md", &world),
+            ("Backup", "Campaign.md", broken),
+        ]
+        .map(|(inner, note, words)| {
+            let vault = dir.path().join("vault");
+            let note = vault.join(note);
+            for (file, words) in [
+                (vault.join(inner).join("Campaign.md"), &*text),
+                (note, words),
+            ] {
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(file, words).unwrap();
+            }
+            let followed = campaigns.follow_folder(north.id, &vault);
+            let vault = vault.canonicalize().unwrap();
+            let path = campaigns.all()[0].path.clone();
+            std::fs::remove_dir_all(&vault).unwrap();
+            match followed {
+                Ok(()) => path.strip_prefix(vault).unwrap().display().to_string(),
+                Err(why) => why.split(": ").next().unwrap().to_owned(),
+            }
+        });
+        assert_eq!(kept, ["", "", "", "", "Campaign.md"]);
+        campaigns.follow_folder(north.id, &above).unwrap();
+        assert_eq!(campaigns.all()[0].path, moved);
+        assert_eq!(std::fs::read_dir(&above).unwrap().count(), 3);
         assert_eq!(saved(&campaigns), "Outside");
+        // The form finds the one campaign in a folder in the same way.
+        std::fs::remove_dir_all(&moved).unwrap();
+        campaigns.set_form_path(&above.to_string_lossy());
+        campaigns.save_form().unwrap_err();
+        campaigns.save_form().unwrap();
+        let added = campaigns.active_campaign().unwrap().path;
+        assert_eq!(added, above.join("Other").canonicalize().unwrap());
+        assert_eq!(std::fs::read_dir(&above).unwrap().count(), 3);
     }
     /// The window comes back after another program wrote the file of North.
     #[test]

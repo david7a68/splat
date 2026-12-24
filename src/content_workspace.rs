@@ -1906,6 +1906,35 @@ fn campaign_manifest_in(
     }
 }
 
+/// Whether a note of Splat lies outside the folder of each campaign and package in here. The
+/// Campaign Package is a part of its campaign.
+fn has_loose_note(folder: &content::Folder) -> bool {
+    let holds = |e: &&Entry| match e.kind.as_str() {
+        "package" => !campaign_package::is_manifest(e),
+        kind => kind == "campaign",
+    };
+    let holders = folder.entries.iter().filter(holds);
+    let holders: Vec<_> = holders
+        .filter_map(|e| Path::new(&e.path).parent())
+        .collect();
+    let session = |front: &str| front.lines().any(|line| line.starts_with("session_id:"));
+    // The timeline and the trackers have no Splat fields either.
+    let own = |front: &str| session(front) || crate::world::is_own_file(front);
+    let own_files = folder.plain_notes().filter_map(|(path, front)| {
+        let own = front.is_some_and(|front| own(&front));
+        own.then_some(path)
+    });
+    let unread = folder.errors.iter().map(|error| error.path.as_str());
+    let unread = unread.filter(|path| path.ends_with(".md"));
+    let notes = folder.entries.iter().map(|entry| entry.path.as_str());
+    let mut notes = notes.chain(own_files).chain(unread);
+    notes.any(|path| {
+        !holders
+            .iter()
+            .any(|holder| Path::new(path).starts_with(holder))
+    })
+}
+
 pub(crate) fn campaign_metadata(entry: &Entry, root: &Path) -> Result<Campaign, String> {
     let mut campaign = Campaign::local(entry.id, entry.name.clone(), root);
     let read = |field: &str| match entry.fields.get(field) {
@@ -2017,6 +2046,39 @@ impl CampaignDocument {
         campaign_manifest(&root, None)?
             .map(|entry| campaign_metadata(&entry, &root))
             .transpose()
+    }
+
+    /// The campaign in this folder or below it: the one with this ID, else the only one. Its folder
+    /// is the one of its file when this folder has no other note of Splat, so nothing is written
+    /// above it.
+    pub(crate) fn find(root: &Path, id: Option<Uuid>) -> Result<Option<Campaign>, String> {
+        let folder = content::read_folder(root)?;
+        if let Some((path, why)) = folder_faults(&folder).find(|(path, _)| path == "Campaign.md") {
+            return Err(format!("{path}: {why}"));
+        }
+        let all = folder.entries.iter().filter(|e| e.kind == "campaign");
+        let own: Vec<_> = all.clone().filter(|e| Some(e.id) == id).collect();
+        let found = if own.is_empty() { all.collect() } else { own };
+        match &found[..] {
+            [only] if !has_loose_note(&folder) => {
+                let file = note_path(root, &only.path)?;
+                let own = file.parent().unwrap_or(root);
+                let entry = campaign_manifest(own, Some(only.id))?;
+                entry
+                    .map(|entry| campaign_metadata(&entry, own))
+                    .transpose()
+            }
+            [] | [_] => campaign_manifest_in(&folder, None)?
+                .map(|entry| campaign_metadata(&entry, root))
+                .transpose(),
+            more => {
+                let files: Vec<_> = more.iter().map(|entry| entry.path.as_str()).collect();
+                Err(format!(
+                    "This folder has more than one campaign: {}. Choose the folder of one campaign.",
+                    files.join(", ")
+                ))
+            }
+        }
     }
 
     #[cfg(any(test, feature = "test-support"))]
