@@ -27,6 +27,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     fs,
     path::{Path, PathBuf},
+    rc::Rc,
     sync::Arc,
     time::Duration,
 };
@@ -34,6 +35,8 @@ use uuid::Uuid;
 
 #[path = "carry.rs"]
 mod carry;
+#[path = "evening.rs"]
+pub mod evening;
 #[path = "files.rs"]
 mod files;
 #[path = "forms.rs"]
@@ -71,8 +74,8 @@ pub use note::{EmbedFrom, NOTE_WAITS, NotePreview, NotePreviews, PreviewContent}
 use panel::PanelState;
 pub use panel::{Notebook, NotesPanel, Panel};
 pub use plan::{
-    AddFile, AddNames, FIGHT_SEARCH_FROM, PlanAct, PlayedFault, Reveal, Row, Rows, What,
-    fight_words, in_party_order, scene_logs,
+    AddFile, AddNames, FIGHT_SEARCH_FROM, PlanAct, PlannedFight, PlayedFault, Reveal, Row, Rows,
+    What, in_party_order, planned_fight, scene_logs,
 };
 pub use plan_order::{Item, RowId};
 pub use recap::{Comparison, LastTimeView};
@@ -117,9 +120,19 @@ pub struct Plan<'a> {
     pub draft_fight: &'a dyn Fn(Uuid) -> Option<crate::encounters::DraftFight>,
     pub fight_blocked: &'a dyn Fn(Uuid, Option<&crate::encounter_run::RunTarget>) -> Option<String>,
     pub run_directory: Option<PathBuf>,
-    pub open_encounter: Option<Uuid>,
+    pub open_fight: Option<OpenFight>,
     pub party: &'a [Uuid],
     pub tables: &'a [crate::roll_table::Table],
+}
+
+/// The fight that is open now.
+pub struct OpenFight {
+    /// The place in `Plan::fights` of its encounter, until the event of the run takes the plan line.
+    pub planned: Option<usize>,
+    /// `Round 2`.
+    pub words: String,
+    /// The act that goes to it.
+    pub back: &'static str,
 }
 
 #[cfg(test)]
@@ -143,7 +156,7 @@ impl Plan<'_> {
             draft_fight: &|_| None,
             fight_blocked: &|_, _| None,
             run_directory: None,
-            open_encounter: None,
+            open_fight: None,
             party: &[],
             tables: &[],
         }
@@ -236,8 +249,11 @@ pub struct Sessions {
     next_event: Option<Option<Uuid>>,
     events_to: EventTarget,
     pub places: BTreeMap<Uuid, play::SessionPlace>,
-    /// The sessions whose play ended while Splat was open.
-    ended: std::collections::HashSet<Uuid>,
+    /// The sessions whose play ended while Splat was open, each with its campaign: a copy of a
+    /// campaign has sessions with the same IDs.
+    ended: std::collections::HashSet<(Uuid, Uuid)>,
+    /// The World notes from before the last play that began, for what the evening made.
+    before_play: Option<Rc<evening::Before>>,
     /// Play that waited in a session that the DM deleted. The Undo of the delete takes it back,
     /// and play of another session ends it.
     deleted_play: Option<play::Resume>,
@@ -250,6 +266,7 @@ pub struct Sessions {
     previews: carry::Previews,
     threads: threads::State,
     links_of: Option<design::memo::Revision>,
+    last_played: Option<(links::LastKey, Option<(Uuid, String)>)>,
     timeline_links: Option<links::TimelineLinks>,
 
     pub recordings: Vec<Recording>,
@@ -259,6 +276,8 @@ pub struct Sessions {
     job: Option<(Job, Uuid)>,
     pub notices: Vec<Notice>,
     pub event_act: Option<design::ResultOrder>,
+    pub(super) planned_encounter: Option<String>,
+    near: journey::Near,
     pub reading: Option<Reading>,
     pub reveal_recording: Option<PathBuf>,
     pub confirm_delete: Option<super::RecordingShown>,
@@ -360,6 +379,11 @@ impl Sessions {
             }
             return;
         }
+        self.read_folder();
+    }
+
+    /// The folder as it is now. The open note follows its file, unless its words wait.
+    pub(super) fn read_folder(&mut self) {
         let gone = self.gv_selected_note().is_none();
         self.refresh();
         let Some(id) = self.selected else {
@@ -410,6 +434,7 @@ impl Sessions {
         self.reads = Default::default();
         self.travel = Default::default();
         self.threads = threads::State::default();
+        self.before_play = None;
         self.event_act = None;
         self.wants_move_run = None;
         self.campaign = active.cloned();
@@ -660,6 +685,8 @@ impl Sessions {
         if self.selected != session {
             self.scene_drafts.select(session);
             self.scenes = Default::default();
+            // A caret move that waits is for the note that it was asked in.
+            self.focus_notes = None;
         }
         self.deleting = None;
         self.reads.forget();
@@ -1081,6 +1108,10 @@ mod tests {
         let path = |sessions: &mut Sessions, id| sessions.gv_note_of(id).unwrap().path.clone();
         fs::write(path(&mut sessions, broken), [0xff]).unwrap();
         sessions.refresh();
+        assert_eq!(sessions.stage(fought, &book), None);
+        book.edit_event(&event, |event| {
+            event.record_play(Some(fought), 1);
+        });
         // Sync brings a recording and changes no note.
         assert_eq!(sessions.stage(recorded, &book), None);
         fs::create_dir_all(crate::sessions::clip::recordings_folder(&folder, recorded)).unwrap();
@@ -1114,6 +1145,11 @@ mod tests {
             assert_eq!(day.as_deref(), Some(expected[usize::from(next)]), "{note}");
             sessions.form = None;
         }
+        let next = |sessions: &mut Sessions, book: &Book| -> Vec<Uuid> {
+            let near = sessions.next_sessions(book);
+            near.iter().map(|next| next.id).collect()
+        };
+        assert_eq!(next(&mut sessions, &book), [today, later]);
         // Splat guesses no year for a date that stands in the file.
         sessions.select(Some(someday));
         sessions.gv_edit_details();
@@ -1138,8 +1174,27 @@ mod tests {
             sessions.acts_here().any(|act| act.words == words)
         };
         sessions.select(Some(newest));
-        assert!(sessions.gv_start_play(newest));
+        assert!(sessions.play_shown(newest).is_ok());
         assert_eq!(sessions.stage(newest, &book), Some(InPlay));
+        assert_eq!(next(&mut sessions, &book), [newest, today, later]);
+        // Many later sessions do not hide it. A copy with its number shows its file too.
+        for more in 0..30 {
+            let new = NewNote {
+                number: if more == 0 { number } else { number + more },
+                title: "Later",
+                date: "2027-01-01",
+                campaign: "Test",
+                template: "",
+            };
+            create_note(&folder, &new).unwrap();
+        }
+        sessions.refresh();
+        assert_eq!(next(&mut sessions, &book), [newest, today, later]);
+        let near = sessions.next_sessions(&book);
+        let file = path(&mut sessions, newest);
+        let file = file.file_name().unwrap().to_str().unwrap();
+        assert!(near[0].words.ends_with(file), "{}", near[0].words);
+        assert!(!near[1].words.contains(".md"), "{}", near[1].words);
         // Its file goes, and comes back later.
         let file = path(&mut sessions, newest);
         let bytes = fs::read(&file).unwrap();
@@ -1153,9 +1208,30 @@ mod tests {
         assert!(ended(&sessions, newest));
         assert_eq!(undo(&mut sessions, "Resume play"), None);
         assert_eq!(sessions.gv_explicit_play(), Some(newest));
+        // The caret goes to the note of the play that ended, or nowhere.
+        assert!(sessions.gv_end_play());
+        sessions.offer_evening(newest, &book, None);
+        let result = sessions.acts.newest_first().next().unwrap();
+        let mut offers = result.offers.iter();
+        let write = offers.find(|(label, _)| label == "Write what happened");
+        let write = write.unwrap().1.clone();
+        write(&mut sessions);
+        assert!(sessions.selected == Some(newest) && sessions.focus_notes.is_some());
+        sessions.select(Some(later));
+        assert!(sessions.focus_notes.is_none(), "another note opened first");
+        let bytes = fs::read(&file).unwrap();
+        fs::remove_file(&file).unwrap();
+        sessions.refresh();
+        write(&mut sessions);
+        assert!(says(&sessions, "Splat cannot find this note."));
+        assert!(sessions.selected == Some(later) && sessions.focus_notes.is_none());
+        fs::write(&file, bytes).unwrap();
+        sessions.refresh();
+        assert_eq!(undo(&mut sessions, "Resume play"), None);
+        assert_eq!(sessions.gv_explicit_play(), Some(newest));
         // Another session takes play. The first one was played.
         sessions.select(Some(today));
-        assert!(sessions.gv_start_play(today));
+        assert!(sessions.play_shown(today).is_ok());
         assert_eq!(sessions.stage(newest, &book), Some(Played));
         // The open note waits for a choice, so the page does not leave it.
         sessions.select(Some(later));
@@ -1181,7 +1257,9 @@ mod tests {
             selected: Some(session),
             ..Sessions::default()
         };
-        sessions.start_recording(&settings, session).unwrap();
+        let tool = settings.ready_recorder().unwrap();
+        let input = settings.in_use().input.as_deref();
+        sessions.begin_recording(session, tool, input).unwrap();
         let recorder = &sessions.live.as_ref().unwrap().recorder;
         let private = recorder.path().to_owned();
         let first = recorder.destination().to_owned();
@@ -1323,6 +1401,8 @@ mod tests {
             let mine = words(&mut sessions);
             press(&mut sessions, DraftAct::Reload);
             assert!(words(&mut sessions).contains("Outside"));
+            // A template does not keep this Undo when another one opens.
+            assert_eq!(says(&sessions, "open another template"), is_template);
             poll(&mut sessions);
             assert_eq!(undo(&mut sessions, &format!("Undo reload {name}")), None);
             assert_eq!(words(&mut sessions), mine);
@@ -1346,6 +1426,14 @@ mod tests {
                         .contains("Two files")
                 );
                 assert_eq!(fs::read_to_string(&copy).unwrap(), written);
+                // A recording starts play, so it asks what play asks, also of a new second file.
+                fs::remove_file(&copy).unwrap();
+                sessions.scan_folder();
+                fs::copy(&path, &copy).unwrap();
+                let id = sessions.selected.unwrap();
+                let settings = ProcessingSettings::default();
+                let why = sessions.start_recording(&settings, id).unwrap_err();
+                assert!(why.contains("Two files"), "{why}");
                 fs::remove_file(copy).unwrap();
                 sessions.scan_folder();
             }
@@ -1654,6 +1742,7 @@ mod tests {
             name: "Bridge Ambush".into(),
             round: 2,
             state: timeline::RunState::Running,
+            past_outcomes: Default::default(),
             steps: 1,
         }
     }

@@ -19,7 +19,6 @@ pub struct Observation {
     pub party: BTreeMap<Uuid, (i64, i64)>,
     pub print: Option<splat_campaign::file_batch::Print>,
 }
-pub type Observations = HashMap<PathBuf, Arc<Observation>>;
 
 type Order = Arc<(Reverse<u64>, Reverse<Option<u64>>, String, String, PathBuf)>;
 
@@ -31,7 +30,8 @@ pub struct SavedRuns {
     by_id: HashMap<Uuid, OrdSet<Order>>,
     by_path: HashMap<PathBuf, Order>,
     open: Option<Arc<SavedRunInfo>>,
-    files: Observations,
+    files: HashMap<PathBuf, Arc<Observation>>,
+    root: Arc<PathBuf>,
     fault: Option<RunFolderFault>,
 }
 
@@ -92,6 +92,36 @@ impl SavedRuns {
         self.files.insert(path, Arc::new(file));
     }
 
+    pub fn set_root(&mut self, root: &Path) {
+        self.root = Arc::new(root.to_owned());
+    }
+
+    pub fn display_path(&self, path: &Path) -> String {
+        path.strip_prefix(&*self.root)
+            .unwrap_or(path)
+            .display()
+            .to_string()
+    }
+
+    pub fn duplicate_on_disk(&self, id: Uuid) -> bool {
+        self.by_id.get(&id).is_some_and(|files| files.len() > 1)
+    }
+
+    pub fn duplicate_prefix(&self, id: Uuid, path: &Path) -> Option<String> {
+        if !self.duplicate_on_disk(id) {
+            return None;
+        }
+        let files = if self.by_id[&id].len() == 2 {
+            "Two files"
+        } else {
+            "Several files"
+        };
+        Some(format!(
+            "{files} have this fight: {} · ",
+            self.display_path(path)
+        ))
+    }
+
     pub fn relabel(&mut self, path: &Path, edit: impl FnOnce(&mut String)) {
         if let Some(key) = self.by_path.get(path)
             && let Some(row) = self.rows.get_mut(key)
@@ -118,7 +148,7 @@ impl SavedRuns {
             return Err(FindRunFault::Folder(fault.clone()));
         }
         let found = self.with_id(id).map(|row| row.path.clone()).collect();
-        crate::encounter_run::resolve_run(directory, id, found)
+        crate::encounter_run::resolve_run(directory, id, found, self)
     }
 
     pub fn recheck(
@@ -127,7 +157,7 @@ impl SavedRuns {
         campaign: Uuid,
         id: Uuid,
     ) -> Result<PathBuf, FindRunFault> {
-        crate::encounter_run::check_run(directory, campaign, id, &self.files)
+        crate::encounter_run::check_run(directory, campaign, id, self)
     }
 
     pub fn observed_file(&self, path: &Path) -> Option<&Observation> {
@@ -216,8 +246,9 @@ impl SavedRuns {
             .any(|run| run.standing == Standing::Unfinished && run.round > 0)
     }
 
-    pub fn paused(&self) -> Option<&SavedRunInfo> {
-        self.beside(Some(&self.unfinished)).next()
+    /// The fights that wait, the latest one first.
+    pub fn paused(&self) -> impl Iterator<Item = &SavedRunInfo> + '_ {
+        self.beside(Some(&self.unfinished))
     }
 
     pub fn unfinished_count(&self) -> usize {

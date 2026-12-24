@@ -325,6 +325,7 @@ impl Shell {
         let started = profile::start();
         // A timer of the frame logic comes due only when the test moves the clock.
         splat_design::frame_clock::hold();
+        crate::hermetic::closed::documents_in(home.path().join("Documents"));
         // Never this computer's Trash.
         let data = home.path().join(".data");
         std::fs::create_dir_all(&data).expect("the data folder of the shell");
@@ -372,7 +373,8 @@ impl Shell {
     }
 
     pub(crate) fn restart(mut self, name: &str, exit: Exit) -> Self {
-        let window = self.size();
+        let zoom = self.read_window(|window, _| window.content_zoom());
+        let window = self.size().map(|side| side * zoom);
         match exit {
             Exit::Close => assert!(self.close_window(), "the app closes with nothing to lose"),
             Exit::Quit => {
@@ -798,6 +800,11 @@ impl Shell {
         self.read_app(|app| app.trackers.due())
     }
 
+    /// The rail's line for work that waits is amber: a file took no save.
+    pub(crate) fn rail_warns(&mut self) -> bool {
+        self.update(|root, _, _| root.unsaved_work().iter().any(|work| work.stuck))
+    }
+
     pub(crate) fn library_dirty(&mut self) -> bool {
         self.read_app(|app| app.library.dirty())
     }
@@ -956,6 +963,11 @@ impl Shell {
     ) -> Option<(String, Bounds<Pixels>)> {
         self.own_frame();
         kit::probe::unique_text(matches)
+    }
+
+    /// The labels of a new frame with the words that are drawn: cut words end with `…`.
+    pub(crate) fn drawn_words(&mut self) -> Vec<(String, Bounds<Pixels>)> {
+        kit::probe::layout::drawn_words(|| self.draw())
     }
 
     /// Asks Find for words that a reader draws. The first match is the current one.
@@ -1241,16 +1253,23 @@ impl Shell {
         }
     }
 
-    /// Goes to a draft by its row in the rail's menu.
+    /// Goes to a draft by its row in the rail's menu: its name and its page.
     #[track_caller]
-    pub(crate) fn open_draft(&mut self, name: &str) {
+    pub(crate) fn open_draft(&mut self, row: &str) {
         self.update_and_notify(super::SplatRoot::checkpoint);
-        self.choose_menu("id:rail-saved-drafts-trigger", name);
+        self.choose_menu("id:rail-saved-drafts-trigger", row);
     }
 
     pub(crate) fn choose_menu(&mut self, trigger: &str, item: &str) {
         self.click(trigger);
         self.click(Query::menu(item));
+    }
+
+    /// Shows the controls that change the values of the note in Lookup.
+    pub(crate) fn edit_fields(&mut self) {
+        if !self.read_app(|app| app.lookup.reader.edits_values()) {
+            self.choose_menu("id:lookup-world-file-more", "Edit fields");
+        }
     }
 
     /// Type with the selection that the click leaves.
@@ -1259,10 +1278,14 @@ impl Shell {
         self.type_text(words);
     }
 
+    /// Empty words clear the field.
     pub(crate) fn replace_in<'a>(&mut self, name: impl Into<Query<'a>>, words: &str) {
         self.click(name);
         self.press("ctrl-a");
-        self.type_text(words);
+        match words {
+            "" => self.press("delete"),
+            words => self.type_text(words),
+        }
     }
 
     pub(crate) fn scroll_into_view<'a>(&mut self, name: impl Into<Query<'a>>) -> Point<Pixels> {
@@ -1353,6 +1376,17 @@ impl Shell {
 
     pub(crate) fn click_at(&mut self, position: gpui::Point<Pixels>) {
         self.click_at_with(position, Modifiers::default());
+    }
+
+    /// Press where the platform reports it, whatever the size of the text is.
+    pub(crate) fn click_on_screen(&mut self, name: &str) {
+        let at = self.scroll_into_view(name);
+        let zoom = self.read_window(|window, _| window.content_zoom());
+        let at = at.map(|side| side * zoom);
+        for input in pointer::click(at, MouseButton::Left, Modifiers::default(), 1) {
+            self.cx.simulate_platform_input(self.window, input);
+        }
+        self.settle();
     }
 
     pub(crate) fn click_at_with(&mut self, position: gpui::Point<Pixels>, modifiers: Modifiers) {
@@ -1542,6 +1576,16 @@ impl Shell {
         self.after_dispatch(sent);
     }
 
+    /// An OS repeat after key_down, even if the first press moved focus.
+    pub(crate) fn repeat_key(&mut self, key: &str) {
+        let sent = self.dispatch(PlatformInput::KeyDown(gpui::KeyDownEvent {
+            keystroke: self.key(key),
+            is_held: true,
+            prefer_character_input: false,
+        }));
+        self.after_dispatch(sent);
+    }
+
     pub(crate) fn key_up(&mut self, keystroke: &str) {
         let sent = self.release_key(self.key(keystroke));
         self.after_dispatch(sent);
@@ -1617,6 +1661,17 @@ impl Shell {
         let color = gpui::Rgba::from(color);
         let color = [color.r, color.g, color.b].map(|channel| channel * 255.0);
         (0..3).all(|part| (f32::from(ink[part]) - color[part]).abs() <= 8.5)
+    }
+
+    /// Whether the dots of a link to no note are in this part of the window.
+    pub(crate) fn has_missing_mark(&mut self, part: Bounds<Pixels>) -> bool {
+        let picture = self.screenshot();
+        let color = crate::gui::theme::colors().result.warning;
+        let part = part.intersect(&Bounds::new(Point::default(), self.size()));
+        let [left, top, right, bottom] =
+            [part.left(), part.top(), part.right(), part.bottom()].map(|at| f32::from(at) as u32);
+        let mut places = (left..right).flat_map(|x| (top..bottom).map(move |y| (x, y)));
+        places.any(|(x, y)| self.has_ink(&picture, point(px(x as f32), px(y as f32)), color))
     }
 
     /// Settling can draw more frames, so take both samples around the draws.

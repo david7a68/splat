@@ -18,6 +18,9 @@ pub(crate) fn page_notice() -> Div {
         .py(XS)
 }
 
+/// The words of a status in the rail stand under the names of the pages.
+pub const ICON_WIDTH: gpui::Pixels = gpui::px(16.0);
+
 #[derive(Clone, Debug)]
 pub struct Status {
     pub icon: SharedString,
@@ -68,6 +71,7 @@ fn status_line(status: &Status, underlined: bool) -> Div {
         .child(
             div()
                 .icon_font(Type::Small)
+                .min_w(ICON_WIDTH)
                 .flex_none()
                 .text_color(status.icon_color.unwrap_or(status.color))
                 .child(status.icon.clone()),
@@ -106,7 +110,7 @@ impl StatusLink {
 
     pub(super) fn width(&self, window: &Window) -> gpui::Pixels {
         let icon = super::measure::icon_width(window, Type::Small, &self.status.icon);
-        XS * 2. + icon + self.words_width(window)
+        XS * 2. + icon.max(ICON_WIDTH) + self.words_width(window)
     }
 
     /// The part of the width that [`Self::brief`] takes away.

@@ -1,5 +1,6 @@
 //! One read of the campaign: its creatures, encounters, groups and saved runs.
 
+use super::list::{NotesRead, Prints};
 use super::*;
 use crate::content_workspace::CampaignDocument;
 use crate::difficulty::{
@@ -34,12 +35,24 @@ pub struct Creature {
 }
 
 impl Creature {
-    pub fn can_repeat(&self) -> bool {
-        !self.linked && self.stat.is_none() && self.unavailable.is_none()
+    pub fn stat_id(&self) -> Uuid {
+        self.stat.unwrap_or(self.id)
     }
 
-    pub(super) fn synced(&self) -> bool {
-        matches!(self.member, Some(Source::Linked { .. }))
+    pub fn kind(&self) -> String {
+        use splat_content::content::creature_filter::Facet;
+        let Some(facts) = &self.facets else {
+            return String::new();
+        };
+        let sizes = facts.values(Facet::Size).collect::<Vec<_>>().join(" or ");
+        let types = facts.values(Facet::Type).collect::<Vec<_>>().join(" or ");
+        format!("{sizes} {}", types.to_lowercase())
+            .trim()
+            .to_owned()
+    }
+
+    pub fn can_repeat(&self) -> bool {
+        !self.linked && self.stat.is_none() && self.unavailable.is_none()
     }
 
     pub(super) fn in_rows(&self, rows: &[Row], snapshot: &Snapshot) -> bool {
@@ -103,11 +116,13 @@ impl Runs {
         self.seen = Seen::begin(folder.as_deref().ok().map(|path| (path, ANY)));
         let read = folder.map_err(RunFolderFault::Setting).and_then(|folder| {
             let mut files = self.index.files();
-            let all = self.unread.is_some() || self.rows.is_empty();
-            match how {
-                Again::First => files.list(&folder, campaign.id).map(Some),
-                Again::Changes { written } => files.changes(&folder, campaign.id, written || all),
-            }
+            let all = match how {
+                Again::First => true,
+                Again::Changes { written } => {
+                    written || self.unread.is_some() || self.rows.is_empty()
+                }
+            };
+            files.changes(&folder, campaign.id, &campaign.path, all)
         });
         let Some(read) = read.transpose() else { return };
         self.missing = None;
@@ -175,6 +190,8 @@ pub struct Preview {
     pub roster: Vec<(u64, Participant)>,
     pub notes: Arc<str>,
     pub loot: Vec<String>,
+    /// The sides of the encounter, as its file has them.
+    pub(super) sides: Mapping,
 }
 
 #[derive(Clone, Default, Hash, PartialEq, Eq, PartialOrd, Ord)]
@@ -228,12 +245,13 @@ pub(super) struct Snapshot {
     pub claims: OnceLock<HashMap<Uuid, Vec<String>>>,
     pub entry_names: HashSet<String>,
     pub creatures: Vec<Arc<Creature>>,
-    pub finder: OnceLock<search::Index>,
+    pub finder: OnceLock<crate::matching::shelf::Shelf>,
     by_id: HashMap<Uuid, usize>,
     npc_names: NpcNames,
     pub templates: Templates,
     pub encounter_names: NameIndex,
     pub previews: HashMap<String, Preview>,
+    pub notes_read: Option<NotesRead>,
     pub issues: Vec<String>,
     pub options: crate::encounter_settings::Options,
     pub campaign_text: String,
@@ -249,7 +267,7 @@ pub(super) struct Snapshot {
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn load_for_bench(campaign: &Campaign, modules: &[Module]) -> Result<(), String> {
-    Snapshot::load(campaign, modules, true).map(drop)
+    Snapshot::load(campaign, modules, None).map(drop)
 }
 
 fn creature_detail(entry: &Entry, member: Option<&Source>) -> String {
@@ -264,10 +282,17 @@ fn creature_detail(entry: &Entry, member: Option<&Source>) -> String {
 }
 
 impl Snapshot {
-    pub fn load(campaign: &Campaign, modules: &[Module], runs: bool) -> Result<Self, String> {
+    /// `since` is what the page knows of the notes, or `None` at the first read.
+    pub fn load(
+        campaign: &Campaign,
+        modules: &[Module],
+        since: Option<Arc<Prints>>,
+    ) -> Result<Self, String> {
+        let first = since.is_none();
         let (document, catalogue) = Catalogue::load_with_document(modules, campaign)?;
         let mut snapshot = Self::of(campaign, document, catalogue)?;
-        if runs {
+        snapshot.notes_read = Some(NotesRead::new(&snapshot, since));
+        if first {
             snapshot.read_runs(campaign, Again::First);
         }
         Ok(snapshot)
@@ -336,6 +361,7 @@ impl Snapshot {
             templates: Templates::default(),
             encounter_names: NameIndex::default(),
             previews: HashMap::new(),
+            notes_read: None,
             issues: catalogue
                 .errors
                 .iter()
@@ -396,6 +422,11 @@ impl Snapshot {
             seen: text
                 .or(own.as_deref())
                 .map(|text| Print::of(text.as_bytes())),
+            changed: self
+                .catalogue
+                .file_path_of(entry.id)
+                .and_then(crate::hermetic::file_time)
+                .map_or(0, |time| time / (24 * 60 * 60)),
         }
     }
 
@@ -407,6 +438,7 @@ impl Snapshot {
             roster,
             notes: notes.trim_end().into(),
             loot,
+            sides: plan.sides.clone(),
         };
         (preview, summary)
     }
@@ -425,16 +457,12 @@ impl Snapshot {
                 .map_or(!row.overrides.is_empty(), Overrides::changes_creature);
             let none = Mapping::new();
             let member = match (entry, overrides) {
-                (Some(entry), Ok(changes)) => {
-                    let synced = self.creature(entry.id).is_some_and(|c| c.synced());
-                    let live = plan.combat_sync && synced;
-                    Participant::new(
-                        entry,
-                        side,
-                        &changes,
-                        if live { &none } else { &row.initial },
-                    )
-                }
+                (Some(entry), Ok(changes)) => Participant::new(
+                    entry,
+                    side,
+                    &changes,
+                    self.starting(row, plan.combat_sync).unwrap_or(&none),
+                ),
                 _ => Participant {
                     creature: entry.map(|entry| entry.id),
                     name: row.name(self),
@@ -487,6 +515,7 @@ impl Snapshot {
                 roster: members.collect(),
                 notes: group.notes.trim_end().into(),
                 loot: Vec::new(),
+                sides: Mapping::new(),
             };
             (group.path.clone(), preview)
         });
@@ -507,13 +536,24 @@ impl Snapshot {
         self.options.directory(campaign)
     }
 
+    /// The sheet takes precedence over saved starting values only while the row syncs.
+    pub(super) fn starting<'a>(&self, row: &'a Row, sync: bool) -> Option<&'a Mapping> {
+        if sync
+            && let Some(id) = row.id_in(&self.catalogue)
+            && self.creature(id).is_some_and(|c| c.character.is_some())
+        {
+            return None;
+        }
+        Some(&row.initial)
+    }
+
     pub fn creature(&self, id: Uuid) -> Option<&Arc<Creature>> {
         self.by_id.get(&id).map(|&at| &self.creatures[at])
     }
 
     /// The creature that a row holds for `id`: an NPC joins as its stat block.
     pub fn stat_id(&self, id: Uuid) -> Uuid {
-        self.creature(id).and_then(|row| row.stat).unwrap_or(id)
+        self.creature(id).map_or(id, |row| row.stat_id())
     }
 
     pub fn npc_name_for(&self, entry: &Entry, overrides: &Mapping) -> Option<&str> {

@@ -45,13 +45,20 @@ impl Creation {
         }
         if let Some(place) = *place {
             if place_loops(index, (note, key), new, place) {
-                return Err("This would create a place loop. Choose another place.".into());
+                return Err(PLACE_LOOP.into());
             }
             SuggestedPlace::picked(index, place).ok_or(PLACE_CHANGED)?;
         }
         let path = destination(index, name, kind)?;
         let at = index.position(note).ok_or(reader::NOT_SHOWN)?;
-        let mut held = held(&index.items[at].entry, key).iter();
+        let item = &index.items[at];
+        if !edit::editable(item, index) {
+            return Err(format!(
+                "Splat cannot change {}. Check the file first.",
+                item.entry.path
+            ));
+        }
+        let mut held = held(&item.entry, key).iter();
         let link = match held.any(|link| index.will_lead_to(link, &path, title)) {
             true => None,
             false => Some(new_note_link(index, title, &path)?),
@@ -71,6 +78,8 @@ impl Creation {
         }
     }
 }
+
+pub(super) const PLACE_LOOP: &str = "This would create a place loop. Choose another place.";
 
 /// The links that a value holds: those of its list, or its one link.
 pub(super) fn held<'a>(entry: &'a Entry, key: &str) -> &'a [Value] {

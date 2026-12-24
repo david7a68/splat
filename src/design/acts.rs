@@ -118,8 +118,12 @@ pub struct ResultLine<W: ?Sized> {
     /// The page that shows it, by its object. A new refusal has none until the page opens.
     owner: Option<String>,
     pub dismissed: bool,
+    /// A warning or a question stays at its object while it needs the DM's attention.
+    pub attention: Option<super::Tone>,
     replaced: bool,
     pub offers: Vec<(String, OfferFn<W>)>,
+    /// The one button that takes something away.
+    pub removal: Option<(String, OfferFn<W>)>,
     kind: Kind,
     /// Reserve the time of an asynchronous move. Only a successful reply moves the step.
     waiting: Option<ResultOrder>,
@@ -189,6 +193,16 @@ impl<W: ?Sized> Acts<W> {
             Kind::UntilChanged,
             None,
         );
+    }
+
+    pub fn warn(&mut self, object: impl ToString, why: impl Into<String>) {
+        self.say(object, why);
+        self.here.last_mut().unwrap().attention = Some(super::Tone::Warning);
+    }
+
+    pub fn ask(&mut self, object: impl ToString, words: impl Into<String>) {
+        self.say(object, words);
+        self.here.last_mut().unwrap().attention = Some(super::Tone::Info);
     }
 
     /// A one-way Undo that expires when the owner reports a change.
@@ -279,13 +293,22 @@ impl<W: ?Sized> Acts<W> {
             owner: (object != REFUSED).then(|| object.clone()),
             object,
             dismissed: false,
+            attention: None,
             replaced: false,
             offers: Vec::new(),
+            removal: None,
             kind,
             waiting: None,
             run,
         };
         self.here.push(Step::new(id, words, undo, line));
+    }
+
+    /// Takes a done act away, because the next one says both. False when it is not there to take.
+    pub fn retract(&mut self, id: ResultOrder) -> bool {
+        let done = |act: &Act<W>| act.id == id && act.applied() && act.refused.is_none();
+        let at = self.here.iter().position(done);
+        at.map(|at| self.here.remove(at)).is_some()
     }
 
     /// An act that did nothing, and why. It ends at the next act or when the page opens another
@@ -301,10 +324,28 @@ impl<W: ?Sized> Acts<W> {
         }
     }
 
+    /// Move an owner's results with it, including the original order and the Undo payloads.
+    pub fn move_owner(&mut self, owner: impl ToString, to: &mut Self) {
+        let owner = owner.to_string();
+        let mine = self
+            .here
+            .extract_if(.., |act| act.owner.as_ref() == Some(&owner));
+        to.here.extend(mine);
+        to.here.sort_by_key(|act| act.id);
+        to.ended = to.ended.max(self.ended);
+    }
+
     /// One more button on the newest result.
     pub fn offer(&mut self, label: impl Into<String>, run: impl Fn(&mut W) + 'static) {
         if let Some(newest) = self.here.last() {
             self.offer_on(newest.object.clone(), label, run);
+        }
+    }
+
+    /// A button on the newest result that takes something away. It stands last.
+    pub fn offer_removal(&mut self, label: impl Into<String>, run: impl Fn(&mut W) + 'static) {
+        if let Some(newest) = self.here.last_mut() {
+            newest.removal = Some((label.into(), Rc::new(run)));
         }
     }
 
@@ -341,6 +382,15 @@ impl<W: ?Sized> Acts<W> {
             act.offers.retain(|(other, _)| *other != label);
             act.offers.push((label, Rc::new(run)));
         }
+    }
+
+    /// Redo may bring back a result replaced by a later step on the same object.
+    /// Set its buttons by ticket, even when a newer step still waits for Redo.
+    pub fn show_result(&mut self, id: ResultOrder) -> Option<&mut ResultLine<W>> {
+        let act = self.here.iter_mut().find(|a| a.id == id)?;
+        act.replaced = false;
+        act.dismissed = false;
+        Some(&mut act.change)
     }
 
     /// The object changed by other means: its result ends.

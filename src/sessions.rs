@@ -695,16 +695,21 @@ pub fn without_own_heading<'a>(body: &'a str, note: &Note, campaign: &str) -> &'
     template_header(body, note, campaign).map_or(body, |header| &body[header.content..])
 }
 
+/// Where the editor starts below the title and the date, with one empty line between. The DM can
+/// write on the empty lines after it. A paragraph that goes on after the date stays in the editor.
 fn editor_body_start(body: &str, note: &Note, campaign: &str) -> usize {
     let Some(header) = template_header(body, note, campaign) else {
         return 0;
     };
-    if let Some(date) = header.date
-        && body[date..header.content].lines().count() == 1
-    {
-        return date;
+    let after = |at: usize| body[at..].find('\n').map_or(body.len(), |end| at + end + 1);
+    let last = after(header.date.unwrap_or(header.heading.start));
+    let next = after(last);
+    let blank = body[last..next].ends_with('\n') && body[last..next].trim().is_empty();
+    match header.date {
+        _ if blank => next,
+        Some(date) => date,
+        None => last,
     }
-    header.content
 }
 
 pub fn empty_sections(found: &Headings<'_>) -> Vec<Range<usize>> {
@@ -1095,14 +1100,38 @@ pub fn add_scene(body: &mut String, words: &str) -> Result<Range<usize>, NotShow
     insert_in_plan(body, &format!("- [ ] {words}"))
 }
 
-pub fn rename_links(body: &mut String, old: &str, new: &str) -> bool {
-    let named = |name: &str| links::same_name(name.trim(), old).then(|| new.to_owned());
-    let (renamed, count) = crate::world::rename_links_with(body, named);
+/// Where the links to an old name go.
+#[derive(Clone, Copy)]
+pub enum NewName<'a> {
+    Name(&'a str),
+    /// The path of the file. A later name leaves the link as it is.
+    File(&'a str),
+}
+
+impl<'a> From<&'a str> for NewName<'a> {
+    fn from(name: &'a str) -> Self {
+        Self::Name(name)
+    }
+}
+
+pub fn rename_links<'a>(body: &mut String, old: &str, new: impl Into<NewName<'a>>) -> bool {
+    let named = |new: &str| {
+        let named = |name: &str| links::same_name(name.trim(), old).then(|| new.to_owned());
+        crate::world::rename_links_with(body, named)
+    };
+    let (renamed, count) = match new.into() {
+        NewName::Name(new) => named(new),
+        NewName::File(path) => crate::world::relink(body, old, path),
+    };
     *body = renamed;
     count > 0
 }
 
-pub fn rename_links_in_file(path: &Path, old: &str, new: &str) -> Result<bool, String> {
+pub fn rename_links_in_file<'a>(
+    path: &Path,
+    old: &str,
+    new: impl Into<NewName<'a>>,
+) -> Result<bool, String> {
     let text = fs::read_to_string(path).map_err(splat_content::file_fault::on_read(path))?;
     let (front, body) = split_note(&text).unwrap_or(("", &text));
     let mut renamed = body.to_owned();
@@ -1203,10 +1232,11 @@ impl Draft {
             .to_owned()
     }
 
-    fn follow_rewards(&mut self, note: &Note) -> bool {
+    /// The draft of a closed note opens again with its Undo, while the file has its words.
+    fn follow_undo(&mut self, note: &Note) -> bool {
         if !note.also.is_empty()
             || self.unsaved()
-            || self.rewards_now().is_none()
+            || (self.rewards_now().is_none() && self.dropped.is_none())
             || self.file_text().is_none_or(|text| {
                 std::fs::read_to_string(&note.path).ok().as_deref() != Some(text)
             })
@@ -1508,6 +1538,17 @@ impl ActFault {
                 "A code block in the note is not closed, so nothing was written."
             }
             Self::NotShown(_) => "The note would not show these lines, so nothing was written.",
+        }
+    }
+
+    /// As `words`, for a place that does not show the note: a note that waits has its name.
+    pub fn words_of(&self, note: Option<&str>) -> String {
+        match (self, note) {
+            (Self::Changed | Self::Missing, Some(note)) => {
+                let named = format!("The note of {note}");
+                self.words().replacen("The note", &named, 1)
+            }
+            _ => self.words().to_owned(),
         }
     }
 }
@@ -1946,15 +1987,23 @@ mod tests {
             let note = create_note(dir.path(), &new_note(number, "", body));
             note.unwrap().id
         });
-        let read = || {
+        let read = |book: &crate::timeline::Book| {
             let folder = scanned(dir.path());
-            ids.map(|id| folder.prior_xp(id, &book))
+            ids.map(|id| folder.prior_xp(id, book))
         };
-        assert_eq!(read(), [None, None, Some(true), Some(true)]);
+        assert_eq!(read(&book), [None; 4]);
+        book.edit_event(&fight, |event| {
+            event.record_play(None, 1);
+        });
+        assert_eq!(read(&book), [None, None, Some(true), Some(true)]);
         fs::create_dir(dir.path().join("Archive")).unwrap();
         let broken = dir.path().join("Archive/Session 2.md");
         fs::write(broken, "---\nsession_id: [\n---\n").unwrap();
-        assert_eq!(read(), [None; 4], "an unreadable note stops the search");
+        assert_eq!(
+            read(&book),
+            [None; 4],
+            "an unreadable note stops the search"
+        );
     }
 
     #[test]
@@ -2033,6 +2082,17 @@ mod tests {
             let written = fs::read_to_string(&path).unwrap();
             assert_eq!(written, format!("{front}{expected}"));
         }
+        // A link to a file keeps the words that the DM reads, in a table too.
+        let row = "- [[burned mill]] [[Burned Mill|the mill]] [[Burned Mill#Tactics]] [[Burned Mills]]\n\n";
+        let mut words = format!("{row}| a |\n| --- |\n| [[Burned Mill]] |\n");
+        let file = NewName::File("Encounters/Mill");
+        assert!(rename_links(&mut words, "Burned Mill", file));
+        assert_eq!(
+            words,
+            "- [[Encounters/Mill|burned mill]] [[Encounters/Mill|the mill]] \
+             [[Encounters/Mill#Tactics|Burned Mill#Tactics]] [[Burned Mills]]\n\n\
+             | a |\n| --- |\n| [[Encounters/Mill\\|Burned Mill]] |\n"
+        );
     }
 
     fn scanned(folder: &Path) -> folder_read::SessionFolder {
@@ -2533,7 +2593,7 @@ mod tests {
 
     #[test]
     fn a_table_note_starts_on_a_fresh_line_under_what_happened() {
-        use splat_content_ui::note_editor::{NoteModel, Taken, ViewSelection};
+        use splat_note_editor::{NoteModel, Taken, ViewSelection};
         let write = |body: &str, words: &str| {
             let mut note = NoteModel::new(body);
             let revision = note.revision();
@@ -2593,6 +2653,9 @@ mod tests {
         // A paragraph that goes on after the date stays in the editor.
         let joined = "# Session 2: Bridge\n\n2026-11-01\nMara found the key.\n";
         assert_eq!(editor(joined), "2026-11-01\nMara found the key.\n");
+        // The DM can write on the empty lines after the first one.
+        let blanks = "# Session 2: Bridge\n\n\n\nAsh";
+        assert_eq!((reader(blanks), editor(blanks)), ("Ash", "\n\nAsh"));
         // A heading the DM wrote stays, and so does a date line under it.
         let own = "# Our night\n\n2026-11-01\n";
         assert_eq!((reader(own), editor(own)), (own, own));

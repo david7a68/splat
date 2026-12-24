@@ -36,6 +36,48 @@ fn section<'a>(editor: &'a Editor, id: &str) -> &'a [(String, Vec<Step>)] {
     section.map_or(&[], |section| &section.things)
 }
 
+/// The slots of a character with two casting classes have no pool in the import.
+#[test]
+fn a_slot_and_a_use_without_a_pool_keep_their_control() {
+    let mut record = crate::test_support::sheets::HEROES[0].snapshot().unwrap();
+    record.source.raw = json!({
+        "spellSlots": [{"level": 1, "used": 2}, {"level": 2, "used": 0}],
+        "actions": {"class": [{"id": 9, "entityTypeId": 55, "name": "Second Wind", "limitedUse": {"maxUses": 3, "numberUsed": 2}}]}
+    });
+    let words = |steps: Vec<Step>| {
+        let words = steps
+            .iter()
+            .map(|step| format!("{} {}", step.label, step.words()));
+        words.collect::<Vec<_>>()
+    };
+    let slot = |spent| format!("Spell slots, level 1 {spent} spent, limit unknown");
+    let mut sync = read(true);
+    assert_eq!(
+        words(sync.other_pools(&record)),
+        [slot(1), "Second Wind 2 of 3 left".to_owned()]
+    );
+    let step = sync.other_pools(&record).remove(0);
+    let value = SheetValue::Uses(step.key.clone(), step.field);
+    assert_eq!(sync.steps(&value), std::slice::from_ref(&step));
+    // Without a connection the last import has them, with what the DM changed since.
+    let unread = CombatSync::default();
+    assert_eq!(
+        words(unread.other_pools(&record)),
+        [slot(2), "Second Wind 1 of 3 left".to_owned()]
+    );
+    sync.step(&step, 3);
+    sync.stop();
+    assert_eq!(words(sync.other_pools(&record))[0], slot(3));
+    for (key, name) in [("spell_slots_1", "Level 1"), ("feature_9", "Second Wind")] {
+        let pool = serde_json::from_value(json!({"name": name, "max": 3})).unwrap();
+        record
+            .definition
+            .splat_resources
+            .insert(key.to_owned(), pool);
+    }
+    assert!(sync.other_pools(&record).is_empty(), "the import has them");
+}
+
 #[test]
 fn the_editor_lists_every_value_the_panel_steps() {
     let sync = read(true);
@@ -137,11 +179,11 @@ fn a_step_changes_one_value_and_keeps_to_its_range() {
     let exhaustion = editor.exhaustion.clone().unwrap();
     sync.step(&exhaustion, 9);
     assert_eq!(sync.values()["conditions"]["4"], 6);
-    sync.set_condition(4, false);
+    sync.set(&Field::Condition(4, ""), 0);
     assert!(sync.values()["conditions"].get("4").is_none());
-    sync.set_condition(1, true);
+    sync.set(&Field::Condition(1, ""), 1);
     assert!(sync.values()["conditions"].get("1").is_some());
-    sync.set_inspiration(false);
+    sync.set(&Field::Inspiration, 0);
     assert_eq!(sync.values()["inspiration"]["inspiration"], false);
 }
 
@@ -151,8 +193,8 @@ fn a_read_only_sheet_changes_nothing() {
     let editor = sync.editor().unwrap();
     assert_eq!(sync.edit_blocker("hp"), Some(READ_ONLY));
     sync.step(&life_step(&editor, "Current HP"), 10);
-    sync.set_inspiration(false);
-    sync.set_condition(1, true);
+    sync.set(&Field::Inspiration, 0);
+    sync.set(&Field::Condition(1, ""), 1);
     assert!(!sync.dirty());
     sync.open_rest(true);
     assert!(sync.form.is_none());

@@ -110,7 +110,7 @@ impl SplatRoot {
             .children(state.refused.then(|| kit::help(refusal)));
         let View::Reading(review, copied) = &state.view else {
             let scope = kit::PaneStop::new("discarded-drafts");
-            let lines = kit::acts(
+            let lines = kit::acts::in_dialog(
                 "discarded-draft",
                 state.acts.newest_first(),
                 cx,

@@ -100,6 +100,8 @@ pub struct Campaigns {
     pub package_refresh: Option<PathBuf>,
     /// The campaign that the form opened, until another one is open.
     pub added: Option<Uuid>,
+    /// The DM asked for the open campaign, and not for a page of it. The next frame takes this.
+    pub opened: bool,
 }
 
 pub fn folder_labels<'a>(
@@ -751,6 +753,7 @@ impl Campaigns {
         let mut data = self.data.clone();
         data.active_campaign_id = id;
         let Err(error) = self.persist(data) else {
+            self.opened = true;
             return;
         };
         let label = |id: Option<Uuid>| id.and_then(|id| self.campaign_label(id));
@@ -1131,7 +1134,7 @@ impl Campaigns {
                 .any(|known| namespace == Self::module_namespace(known).unwrap_or_default())
         {
             return Err(format!(
-                "The namespace {namespace} is already registered. Use a different namespace."
+                "Another package has the namespace {namespace}. Use a different one."
             ));
         }
         self.check_settings(&self.data)
@@ -1143,7 +1146,9 @@ impl Campaigns {
         expected: Option<&Module>,
     ) -> Result<(), String> {
         if self.registered_module(module.id) != expected {
-            return Err("The package registration changed. Check its folder again.".into());
+            return Err(
+                "Your list of packages changed. Check the folder of this one again.".into(),
+            );
         }
         let mut data = self.data.clone();
         data.unregistered_modules
@@ -1159,7 +1164,7 @@ impl Campaigns {
             .modules
             .iter_mut()
             .find(|m| m.id == id)
-            .ok_or("Package is no longer registered.")?;
+            .ok_or("This package is no longer in Splat.")?;
         module.name = name;
         self.persist(data)
     }
@@ -1167,7 +1172,9 @@ impl Campaigns {
     pub fn unregister_module(&mut self, module: &Module) -> Result<(), String> {
         let id = module.id;
         if self.registered_module(id) != Some(module) {
-            return Err("The package registration changed. Check its folder again.".into());
+            return Err(
+                "Your list of packages changed. Check the folder of this one again.".into(),
+            );
         }
         let mut data = self.data.clone();
         data.unregistered_modules.retain(|known| known.id != id);

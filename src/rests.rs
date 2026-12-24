@@ -153,6 +153,7 @@ type Answer = Option<Result<(), Refused>>;
 
 /// The last rest, with each sheet's answer (`None` until it comes).
 struct Rested {
+    receipt: ResultOrder,
     campaign: Uuid,
     session: Option<Uuid>,
     rest: Rest,
@@ -160,12 +161,14 @@ struct Rested {
     /// The Timeline results of the party's rests of this kind in a row. The last that stands speaks
     /// for them.
     events: Vec<ResultOrder>,
+    /// The rest that the plan does not show as taken, and why.
+    not_ticked: Option<(ResultOrder, String)>,
     sheets: Vec<(Target, Answer)>,
 }
 
 #[derive(Default)]
 pub(crate) struct Said {
-    pub(crate) words: Option<String>,
+    pub(crate) words: Option<(ResultOrder, String)>,
     pub(crate) undo: Option<(ResultOrder, String)>,
     /// Why the last Undo took nothing back.
     pub(crate) undo_refused: Option<(ResultOrder, String)>,
@@ -197,7 +200,9 @@ impl Rests {
     }
 
     pub(crate) fn dismiss_fault(&mut self) {
-        for (_, answer) in self.done.iter_mut().flat_map(|done| &mut done.sheets) {
+        let Some(done) = &mut self.done else { return };
+        done.not_ticked = None;
+        for (_, answer) in &mut done.sheets {
             if let Some(Err(why)) = answer {
                 *why = None;
             }
@@ -206,7 +211,7 @@ impl Rests {
 }
 
 impl crate::Splat {
-    fn campaign_id(&self) -> Option<Uuid> {
+    pub(crate) fn campaign_id(&self) -> Option<Uuid> {
         Some(self.campaigns.active_campaign()?.id)
     }
 
@@ -270,9 +275,12 @@ impl crate::Splat {
                 sheet.name
             ))
         });
+        let not_ticked = done.not_ticked.iter();
+        let not_ticked = not_ticked.filter(|(id, _)| stand.iter().any(|act| act.id == *id));
+        let faults = not_ticked.map(|(_, why)| why.clone()).chain(faults);
         let fault = faults.collect::<Vec<_>>().join(" ");
         Said {
-            words: (!words.is_empty()).then(|| words.join(" ")),
+            words: (!words.is_empty()).then(|| (done.receipt, words.join(" "))),
             undo,
             undo_refused,
             fault: (!fault.is_empty()).then_some(fault),
@@ -337,8 +345,8 @@ impl crate::Splat {
         let party = *who == Who::Party;
         let hold = if !self.party.has_members() {
             Some("No players in this campaign’s party yet.")
-        } else if self.encounters.has_run() {
-            Some(crate::encounters::REST_BLOCKED_BY_RUN)
+        } else if let Some(why) = crate::timeline::rest_blocked_by_run(self.encounters.has_run()) {
+            Some(why)
         } else if self.rests.waiting() {
             Some("Wait for D&D Beyond to answer the last rest.")
         } else if party && self.timeline.unreadable().is_some() {
@@ -456,10 +464,12 @@ impl crate::Splat {
     fn take_rest(&mut self, ask: Ask, ctx: Option<&StateContext>) {
         let session = self.settings.campaign_session().1;
         let mut events = Vec::new();
+        let mut not_ticked = None;
         if ask.who == Who::Party {
-            let Some(event) = self.add_rest_event(ask.rest) else {
+            let Some((event, ticked)) = self.add_rest_event(ask.rest) else {
                 return;
             };
+            not_ticked = ticked.err().map(|why| (event, why));
             let same = |done: &Rested| {
                 let of = (done.campaign, done.session, done.rest);
                 of == (ask.campaign, ask.session, ask.rest) && done.who == ask.who
@@ -491,16 +501,18 @@ impl crate::Splat {
             sheets.push((sheet, answer));
         }
         self.rests.done = Some(Rested {
+            receipt: ResultOrder::issue(),
             campaign: ask.campaign,
             session: ask.session,
             rest: ask.rest,
             who: ask.who,
             events,
+            not_ticked,
             sheets,
         });
     }
 
-    fn add_rest_event(&mut self, rest: Rest) -> Option<ResultOrder> {
+    fn add_rest_event(&mut self, rest: Rest) -> Option<(ResultOrder, Result<(), String>)> {
         let played = self.sessions.gv_played()?;
         let book = &mut self.timeline;
         let id = match rest {
@@ -509,9 +521,8 @@ impl crate::Splat {
         };
         book.edit_event(&id, |event| event.title = event.kind.word().to_owned());
         let to = self.sessions.added_to_name(Some(played));
-        let act = book.record_added(&id, to.as_deref(), &self.encounters.saved_runs())?;
-        self.sessions.complete_rest(played, rest.title());
-        Some(act)
+        let act = book.record_party_rest(&id, to.as_deref(), &self.encounters.saved_runs())?;
+        Some((act, self.sessions.complete_rest(played, rest.title())))
     }
 
     pub(crate) fn follow_rests(&mut self) {
@@ -593,7 +604,7 @@ mod tests {
         };
         let (live, previous) = (note(PLAIN_TONIGHT), note(PLAIN_LAST));
         app.sessions.open(live);
-        assert!(app.sessions.gv_start_play(live));
+        assert!(app.sessions.play_shown(live).is_ok());
 
         let [first, second, ..] = &HEROES;
         for hero in [first, second] {
@@ -686,7 +697,7 @@ mod tests {
         expect(&mut app, "not playing", no_play, None, wrong_plan);
 
         app.sessions.open(live);
-        assert!(app.sessions.gv_start_play(live));
+        assert!(app.sessions.play_shown(live).is_ok());
         app.encounters
             .refresh_now(&campaign, app.campaigns.modules());
         let saved = app

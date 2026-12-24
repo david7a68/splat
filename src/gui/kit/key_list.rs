@@ -28,6 +28,8 @@ pub struct KeyList {
     active_id: Option<SharedString>,
     /// The object open beside this list on its last draw.
     open: Option<SharedString>,
+    /// Only a step with the keyboard starts this timer. A new target cancels it.
+    reading: Option<gpui::Task<()>>,
     choice: Choice,
     pub(super) wrap_arrows: bool,
     focus: Option<FocusHandle>,
@@ -62,6 +64,11 @@ struct Line {
 }
 
 impl KeyList {
+    pub(crate) fn moving(key: &Keystroke) -> bool {
+        ListCommand::from_key(key, false).is_some_and(|act| act != ListCommand::Open)
+            || super::key_table::find(TREE_KEYS, &key.key, key.modifiers, false).is_some()
+    }
+
     pub fn menu_room(column: impl IntoElement) -> Div {
         super::layer::scroll_room(column, FOCUS_WIDTH)
     }
@@ -144,6 +151,7 @@ impl KeyList {
     }
 
     pub fn reset(&mut self) {
+        self.reading = None;
         self.active = None;
         self.active_id = None;
         self.choice = Choice::Follow;
@@ -209,6 +217,7 @@ impl KeyList {
     }
 
     fn track_row(&mut self, row: usize, id: Option<SharedString>) {
+        self.reading = None;
         self.active = Some(row);
         self.active_id = id;
         self.choice = Choice::Follow;
@@ -333,6 +342,13 @@ impl KeyList {
         self.focus
             .as_ref()
             .is_some_and(|focus| focus.is_focused(window))
+    }
+
+    /// A search answer need not open its first match while this choice waits.
+    pub fn pending_reader(&self, window: &Window) -> Option<&str> {
+        self.reading.as_ref()?;
+        self.keyboard_row(window)?;
+        self.active_id.as_deref()
     }
 
     pub(super) fn keyboard_row(&self, window: &Window) -> Option<usize> {
@@ -485,7 +501,18 @@ impl<V: 'static> RowCommand<V> {
         Self::new(None, words.into(), act)
     }
 
-    fn into_item(self, object: &str, cx: &Context<V>) -> super::MenuItem {
+    /// The same name and key lead to the existing editor on each page.
+    pub fn rename(act: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static) -> Self {
+        Self::keyed(Rename, "Rename…", act)
+    }
+
+    pub fn copy(id: SharedString, link: String, list: fn(&mut V) -> &mut KeyList) -> Self {
+        Self::keyed(CopyLink, "Copy link", move |view, window, cx| {
+            list(view).copy_link(id.clone(), link.clone(), window, cx);
+        })
+    }
+
+    pub(crate) fn into_item(self, object: &str, cx: &Context<V>) -> super::MenuItem {
         let act = self.act;
         let mut item = super::MenuItem::keyed(format!("{object}:{}", self.words), self.words)
             .blocked(self.blocked)
@@ -597,10 +624,17 @@ impl KeptIndex {
 type IndexOf<V> = Box<dyn Fn(&mut V) -> Rc<dyn RowIds>>;
 type CommandsOf<V> = Box<dyn Fn(&mut V, &str) -> Vec<RowCommand<V>>>;
 type ShowsMenu = Rc<dyn Fn(&str) -> bool>;
+type Keeps<V> = Rc<dyn Fn(&mut V) -> bool>;
 
 struct Rows<V> {
     index: IndexOf<V>,
     commands: CommandsOf<V>,
+}
+
+enum Follow<V> {
+    Press,
+    Each(usize, RowAct<V>),
+    Pause(fn(&mut V) -> bool),
 }
 
 pub struct Keys<V> {
@@ -613,8 +647,10 @@ pub struct Keys<V> {
     /// The objects whose rows show a menu button.
     menus: Option<ShowsMenu>,
     start: Option<SharedString>,
-    live: Option<(usize, RowAct<V>)>,
+    follow: Follow<V>,
     tree: Option<Rc<Tree<V>>>,
+    keeps_enter: Option<Keeps<V>>,
+    comparison: Option<fn(&mut V) -> Option<FocusHandle>>,
 }
 
 impl<V> Clone for Keys<V> {
@@ -628,8 +664,14 @@ impl<V> Clone for Keys<V> {
             rows: self.rows.clone(),
             menus: self.menus.clone(),
             start: self.start.clone(),
-            live: self.live.clone(),
+            follow: match &self.follow {
+                Follow::Press => Follow::Press,
+                Follow::Each(total, act) => Follow::Each(*total, act.clone()),
+                Follow::Pause(allow) => Follow::Pause(*allow),
+            },
             tree: self.tree.clone(),
+            keeps_enter: self.keeps_enter.clone(),
+            comparison: self.comparison,
         }
     }
 }
@@ -660,9 +702,18 @@ impl<V: 'static> Keys<V> {
             rows: None,
             menus: None,
             start: None,
-            live: None,
+            follow: Follow::Press,
             tree: None,
+            keeps_enter: None,
+            comparison: None,
         }
+    }
+
+    /// Enter before the DM chose a row, while the rows for the words are still to come: the page
+    /// answers whether it keeps the key for them. A click and a chosen row still open at once.
+    pub fn keeps_enter(mut self, keeps: impl Fn(&mut V) -> bool + 'static) -> Self {
+        self.keeps_enter = Some(Rc::new(keeps));
+        self
     }
 
     pub fn toggle_on_space(
@@ -706,8 +757,62 @@ impl<V: 'static> Keys<V> {
         total: usize,
         open: impl Fn(&mut V, usize, &mut Window, &mut Context<V>) + 'static,
     ) -> Self {
-        self.live = Some((total, Rc::new(open)));
+        self.follow = Follow::Each(total, Rc::new(open));
         self
+    }
+
+    /// Follow a pause in the arrows while the reader is beside the list.
+    /// When a draft keeps the reader, say why and leave the ring where it is.
+    pub fn with_reader(mut self, beside: bool, may_leave: fn(&mut V) -> bool) -> Self {
+        if beside {
+            self.follow = Follow::Pause(may_leave);
+        }
+        self
+    }
+
+    /// A draft can keep the normal reader. On Enter from the list, use the
+    /// comparison opened by this press instead. Search and Space keep focus.
+    pub fn comparison(mut self, focus: fn(&mut V) -> Option<FocusHandle>) -> Self {
+        self.comparison = Some(focus);
+        self
+    }
+
+    fn after_move(&self, view: &mut V, window: &mut Window, cx: &mut Context<V>) {
+        let Follow::Pause(may_leave) = self.follow else {
+            return;
+        };
+        let list = (self.owner)(view);
+        let Some(chosen) = list
+            .active_id
+            .clone()
+            .filter(|id| Some(id) != list.open.as_ref())
+        else {
+            return;
+        };
+        let keys = self.clone();
+        let read = move |view: &mut V, window: &mut Window, cx: &mut Context<V>| {
+            let list = (keys.owner)(view);
+            list.reading = None;
+            list.keyboard_row(window)?;
+            if list.active_id.as_ref()? != &chosen {
+                return None;
+            }
+            if !list.focus.as_ref()?.is_rendered(window) || super::layer::raised_drawn(window, cx) {
+                return None;
+            }
+            let row = (keys.rows.as_ref()?.index)(view).row_of(&chosen)?;
+            if may_leave(view) && (keys.act)(view, row, window, cx) {
+                super::pane_step::preview((keys.owner)(view).id.clone()?, window, cx);
+            }
+            cx.notify();
+            Some(())
+        };
+        list.reading = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(100))
+                .await;
+            let _ = this.update_in(cx, read);
+        }));
     }
 
     pub fn tree(
@@ -778,21 +883,38 @@ impl<V: 'static> Keys<V> {
         (self.owner)(view).active(self.count)
     }
 
+    /// The press of a row that shows its details beside the list: one click chooses the row, and a
+    /// double click acts as Enter.
+    pub fn choose(
+        &self,
+        view: &mut V,
+        row: usize,
+        press: &gpui::ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<V>,
+    ) {
+        if press.click_count() == 2 {
+            return self.act(view, row, window, cx);
+        }
+        self.set_active(view, row);
+        (self.owner)(view).focus(window, cx);
+    }
+
     pub fn act(&self, view: &mut V, row: usize, window: &mut Window, cx: &mut Context<V>) {
         let focus = (self.owner)(view).focus_handle(cx);
         window.focus(&focus, cx);
         self.act_on(view, row, window, cx);
     }
 
-    fn act_on(&self, view: &mut V, row: usize, window: &mut Window, cx: &mut Context<V>) {
+    fn act_on(&self, view: &mut V, row: usize, window: &mut Window, cx: &mut Context<V>) -> bool {
         self.set_active(view, row);
         // Opening a row can replace the whole list on a narrow page.
         (self.owner)(view).choice = Choice::Waiting;
-        if !(self.act)(view, row, window, cx)
-            && let Some(open) = self.open_row(view)
-        {
+        let taken = (self.act)(view, row, window, cx);
+        if !taken && let Some(open) = self.open_row(view) {
             self.set_active(view, open);
         }
+        taken
     }
 
     /// The row of the open object, while the list shows it.
@@ -888,7 +1010,13 @@ impl<V: 'static> Keys<V> {
         if items.is_empty() {
             return false;
         }
-        self.set_active(view, row);
+        // A list that opens each row it moves to marks the open one, and its keys act on that row.
+        // The menu of another row leaves the mark there.
+        if !matches!(self.follow, Follow::Each(..)) {
+            self.set_active(view, row);
+        } else if from_key {
+            (self.owner)(view).reveal(row);
+        }
         if let Some(list) = &(self.owner)(view).id {
             super::menu::open_row(menu_id(list, &id), items, window, cx);
         }
@@ -908,6 +1036,9 @@ impl<V: 'static> Keys<V> {
             } else if !list.focus_handle(cx).is_focused(window) {
                 return;
             }
+            if event.is_held && event.keystroke.key == "enter" {
+                return cx.stop_propagation();
+            }
             if keys.on_key(view, &event.keystroke, from_field, window, cx) {
                 cx.stop_propagation();
                 cx.notify();
@@ -920,6 +1051,12 @@ impl<V: 'static> Keys<V> {
         let list = (self.owner)(view);
         let focus = list.focus_handle(cx);
         let changed = list.open != self.start;
+        if changed
+            || !matches!(self.follow, Follow::Pause(_))
+            || list.keyboard_row(window).is_none()
+        {
+            list.reading = None;
+        }
         list.open.clone_from(&self.start);
         let arrived = super::focus::arrived(&focus, window, cx);
         let target = list.take_target(changed, window);
@@ -970,12 +1107,17 @@ impl<V: 'static> Keys<V> {
         cx: &mut Context<V>,
     ) -> bool {
         self.follow(view);
+        (self.owner)(view).reading = None;
         if !from_field
             && let Some(tree) = &self.tree
             && let Some(key) =
                 super::key_table::find(TREE_KEYS, &keystroke.key, keystroke.modifiers, false)
         {
-            return self.tree_key(view, tree, key);
+            let taken = self.tree_key(view, tree, key);
+            if taken {
+                self.after_move(view, window, cx);
+            }
+            return taken;
         }
         let ctrl = keystroke.modifiers.secondary(cx);
         let found = super::key_table::find(ROW_KEYS, &keystroke.key, keystroke.modifiers, ctrl)
@@ -987,16 +1129,37 @@ impl<V: 'static> Keys<V> {
         let Some(command) = ListCommand::from_key(keystroke, from_field) else {
             return false;
         };
-        let count = self.live.as_ref().map_or(self.count, |(total, _)| *total);
+        let count = match self.follow {
+            Follow::Each(total, _) => total,
+            _ => self.count,
+        };
         let list = (self.owner)(view);
         let (active, wrap) = (list.active(count), list.wrap_arrows);
+        let chosen = active.is_some() && !list.suggested();
         if command == ListCommand::Open {
+            if let Some(keeps) = self.keeps_enter.as_ref().filter(|_| !chosen)
+                && keeps(view)
+            {
+                return true;
+            }
             let Some(row) = active else {
                 return false;
             };
             match &self.toggle {
                 Some(toggle) if keystroke.key == "space" => toggle(view, row, window, cx),
-                _ => self.act_on(view, row, window, cx),
+                _ => {
+                    if self.act_on(view, row, window, cx)
+                        && !from_field
+                        && matches!(self.follow, Follow::Pause(_))
+                        && keystroke.key == "enter"
+                    {
+                        if let Some(target) = self.comparison.and_then(|focus| focus(view)) {
+                            window.focus(&target, cx);
+                        } else {
+                            super::pane_step::enter_reader(window, cx);
+                        }
+                    }
+                }
             }
             return true;
         }
@@ -1013,14 +1176,48 @@ impl<V: 'static> Keys<V> {
         } else {
             (self.owner)(view).select(row);
         }
-        if let Some((_, open)) = &self.live {
+        if let Follow::Each(_, open) = &self.follow {
             open(view, row, window, cx);
+        } else {
+            self.after_move(view, window, cx);
         }
         true
     }
 
     pub fn field(&self, field: super::TextField, cx: &mut Context<V>) -> Div {
-        div().child(field.list_keys(self.handler(true, cx)))
+        let (keys, taken) = (self.clone(), field.escape_is_taken());
+        // Ctrl+C with no selected words copies the link of the active row.
+        let (rows, view) = (self.clone(), cx.entity().downgrade());
+        let copy = move |window: &mut Window, cx: &mut App| {
+            let copied = view.update(cx, |view, cx| {
+                rows.follow(view);
+                let copied = rows.command(view, CopyLink, None, window, cx);
+                if copied {
+                    cx.notify();
+                }
+                copied
+            });
+            copied.unwrap_or(false)
+        };
+        let field = field.list_copy(copy).list_keys(self.handler(true, cx));
+        let field = div().child(field);
+        if taken {
+            return field;
+        }
+        // The first Escape empties the search, and the next one goes to the list.
+        field.on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
+            let key = &event.keystroke;
+            if key.key == "escape"
+                && !key.modifiers.modified()
+                && keys.count > 0
+                && !super::field::has_own_escape(window)
+            {
+                let focus = (keys.owner)(view).focus_handle(cx);
+                window.focus(&focus, cx);
+                cx.stop_propagation();
+                cx.notify();
+            }
+        }))
     }
 
     /// Draws each row's ring, menu and mouse presses. `range` is what can be on screen: Tab stops
@@ -1039,11 +1236,13 @@ impl<V: 'static> Keys<V> {
         let entity = cx.entity().downgrade();
         let focus = list.focus_handle(cx);
         // Each row that the keys reach from the field opens, so the chosen look is its mark.
-        let field = list.field.clone().filter(|_| keys.live.is_none());
+        let field = list
+            .field
+            .clone()
+            .filter(|_| !matches!(keys.follow, Follow::Each(..)));
         let copied = list.copied_row().map(str::to_owned);
         let active = list.active(self.count);
         let index = self.rows.as_ref().map(|rows| (rows.index)(view));
-        const GROUP: &str = "list-actions";
         move |at, row, stop, window, cx| {
             visit(1);
             let selected = active == Some(at);
@@ -1056,11 +1255,14 @@ impl<V: 'static> Keys<V> {
             let gesture = |object: &SharedString, key: RowAction| {
                 let (keys, entity, object) = (keys.clone(), entity.clone(), object.clone());
                 move |window: &mut Window, cx: &mut App| {
-                    let _ = entity.update(cx, |view, cx| {
-                        if keys.command(view, key, Some(object.clone()), window, cx) {
+                    let done = entity.update(cx, |view, cx| {
+                        let done = keys.command(view, key, Some(object.clone()), window, cx);
+                        if done {
                             cx.notify();
                         }
+                        done
                     });
+                    done.unwrap_or_default()
                 }
             };
             let mut end = super::h_flex().absolute().top_0().right_0().h_full();
@@ -1079,20 +1281,29 @@ impl<V: 'static> Keys<V> {
                 } else {
                     super::IconButton::overflow(button, "More row actions")
                 };
-                let trigger = trigger.listed().row_menu(&mid, window, cx);
+                let trigger = trigger.row_menu(&mid, window, cx);
                 let trigger = trigger.on_click(move |_, window, cx| {
                     menu(window, cx);
                     cx.stop_propagation();
                 });
-                let hidden = !selected && !expanded;
-                end = end.child(div().child(trigger).when(hidden, |slot| {
-                    slot.invisible().group_hover(GROUP, |slot| slot.visible())
-                }));
+                let slot = match ring || expanded {
+                    true => div().child(trigger.listed()),
+                    false => trigger.on_row_hover(),
+                };
+                // It covers the end of a long name with the fill of the row: also of the row that
+                // Enter opens from the search field.
+                let live = ring && !focus.is_focused(window);
+                let ground = if live || object == keys.start {
+                    c.selected
+                } else {
+                    c.hover
+                };
+                let slot = slot.flex().items_center().h_full().rounded(RADIUS_CONTROL);
+                end = end.child(slot.bg(ground));
             }
-            let mut frame = div()
+            let mut frame = super::menu::shows_on_hover(div())
                 .id((list_id.clone(), format!("row-{at}")))
                 .relative()
-                .group(GROUP)
                 .when(stop, |row| {
                     let due = ring && super::focus::due(&focus, window, cx);
                     super::focus::tab_stop_due(row, &focus, super::focus::Ring::None, due)
@@ -1101,7 +1312,16 @@ impl<V: 'static> Keys<V> {
                 .child(row)
                 .child(super::row_control(end));
             if ring {
-                frame = frame.child(super::target(super::focus::stroke(c.focus), "Keyboard row"));
+                // The frame shows where the keys go. While they go to the search field, the row
+                // that Enter opens has a fill and a bar.
+                let mark = if focus.is_focused(window) {
+                    super::focus::stroke(c.focus)
+                } else {
+                    frame = frame.rounded(RADIUS_CONTROL).bg(c.selected);
+                    let mark = div().absolute().inset_0();
+                    mark.child(super::list::selected_mark().bg(c.focus))
+                };
+                frame = frame.child(super::target(mark, "Keyboard row"));
             }
             let Some(object) = object else {
                 return frame.into_any_element();
@@ -1116,10 +1336,11 @@ impl<V: 'static> Keys<V> {
                 .on_mouse_up(gpui::MouseButton::Middle, move |_, window, cx| {
                     beside(window, cx);
                 })
-                // Ctrl+click is the row's beside, before the row's own press hears it.
+                // Ctrl+click is the row's beside, before the row's own press hears it. A row that
+                // shows nothing beside takes it as a click.
                 .capture_any_mouse_down(move |event, window, cx| {
-                    if event.button == gpui::MouseButton::Left && event.modifiers.secondary(cx) {
-                        held(window, cx);
+                    let left = event.button == gpui::MouseButton::Left;
+                    if left && event.modifiers.secondary(cx) && held(window, cx) {
                         cx.stop_propagation();
                     }
                 });

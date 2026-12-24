@@ -238,6 +238,14 @@ fn results(id: &'static str, root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<A
         let rows = page.row_results();
         let rows = kit::acts("row-acts", rows, cx, world, |page| &mut page.open.row_acts);
         lines.splice(0..0, rows);
+    } else {
+        lines.extend(kit::acts(
+            "encounter-plans",
+            root.app.sessions.planned_act(),
+            cx,
+            |root: &mut SplatRoot| &mut root.app.sessions,
+            |sessions| &mut sessions.acts,
+        ));
     }
     lines
 }

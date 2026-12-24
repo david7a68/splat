@@ -1,4 +1,6 @@
-use super::{Typed, fts::Vocabulary, words};
+use super::postings::took;
+use super::shelf::{Form, Texts};
+use super::{fts::Vocabulary, words};
 use imbl::{OrdMap, Vector};
 use roaring::{MultiOps, RoaringBitmap};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -107,6 +109,11 @@ impl<const RANKED: bool> Index<RANKED> {
         self.rows.pop_back();
     }
 
+    /// How many rows can hold this part. It reads no text.
+    pub(super) fn at_most(&self, part: &str) -> u64 {
+        self.possible(part).len()
+    }
+
     fn possible(&self, part: &str) -> RoaringBitmap {
         let bytes = part.as_bytes();
         if bytes.len() < 4 {
@@ -128,54 +135,30 @@ impl<const RANKED: bool> Index<RANKED> {
             .unwrap_or_default()
     }
 
-    fn search<'a>(
-        &self,
-        terms: impl Iterator<Item = (&'a str, usize)>,
-        limit: usize,
-    ) -> Option<Vec<u32>> {
-        let mut checks = Vec::new();
-        let candidates = |(word, edits): (&'a str, usize)| {
-            let mut found = self.possible(word);
-            let mut nearby = self.vocab.nearby(word, edits);
-            nearby.retain(|w| !w.starts_with(word));
-            for w in &nearby {
-                found |= self.possible(w);
-            }
-            if word.len() > 4 || !nearby.is_empty() {
-                checks.push((word, nearby));
-            }
-            found
-        };
-        let found = terms.map(candidates).reduce(|a, b| a & b)?;
-        if found.len() >= limit as u64 {
-            return None;
-        }
-        #[cfg(any(test, feature = "test-support"))]
-        super::POSTINGS_READ.with(|n| n.set(n.get() + found.len() as usize));
-        // Keys can occur out of order. A spelling can also outlive its
-        // last occurrence, so only whole words can supply corrections.
-        let matches = |&i: &u32| {
-            #[cfg(any(test, feature = "test-support"))]
-            if !RANKED && !checks.is_empty() {
-                super::NAMES_TESTED.with(|n| n.set(n.get() + 1));
-            }
-            checks.iter().all(|(word, corrections)| {
-                let text = self.text(i as usize);
-                text.contains(word) || corrections.iter().any(|w| super::names_lower_word(text, w))
-            })
-        };
-        Some(found.iter().filter(matches).collect())
-    }
-
+    /// The rows with each of these words, or none when more than `limit` rows can have them.
     pub fn containing<'a>(
         &self,
         parts: impl IntoIterator<Item = &'a str>,
         limit: usize,
     ) -> Option<Vec<u32>> {
-        self.search(
-            parts.into_iter().filter(|s| !s.is_empty()).map(|s| (s, 0)),
-            limit,
-        )
+        let parts = parts.into_iter().filter(|part| !part.is_empty());
+        let parts: Vec<_> = parts.collect();
+        let found = parts.iter().map(|part| self.possible(part));
+        let found = found.reduce(|a, b| a & b)?;
+        if found.len() >= limit as u64 {
+            return None;
+        }
+        took(found.len() as usize);
+        // The four bytes of a key are the whole test. Keys can occur out of order.
+        let long: Vec<_> = parts.into_iter().filter(|part| part.len() > 4).collect();
+        let matches = |&i: &u32| {
+            #[cfg(any(test, feature = "test-support"))]
+            if !RANKED && !long.is_empty() {
+                super::NAMES_TESTED.with(|n| n.set(n.get() + 1));
+            }
+            long.iter().all(|part| self.text(i as usize).contains(part))
+        };
+        Some(found.iter().filter(matches).collect())
     }
 
     pub fn holding_phrase(&self, phrase: &str) -> Vec<usize> {
@@ -203,38 +186,52 @@ impl<const RANKED: bool> Index<RANKED> {
 }
 
 impl SearchIndex {
-    pub fn short_word_count(&self, word: &str) -> Option<usize> {
-        (matches!(word.len(), 1..=3) && word.chars().all(char::is_alphanumeric))
-            .then(|| self.possible(word).len() as usize)
-    }
-
-    pub fn text_matches(&self, typed: &Typed) -> impl Iterator<Item = (usize, super::Rank)> {
-        self.candidates(typed)
-            .into_iter()
-            .filter_map(move |at| Some((at, typed.with_text(None, self.text(at), 7)?)))
-    }
-
-    pub fn matching(&self, typed: &Typed, facts: bool, limit: usize) -> Option<Vec<u32>> {
-        if !typed.words.is_empty() {
-            self.search(typed.terms(), limit)
-        } else if facts {
-            self.containing(typed.phrase().split(' '), limit)
-        } else {
-            self.containing([typed.phrase()], limit)
+    fn possible_of(&self, words: &str, of: Option<&RoaringBitmap>) -> RoaringBitmap {
+        let mut rows = self.possible(words);
+        if let Some(of) = of {
+            rows &= of;
         }
+        took(rows.len() as usize);
+        rows
     }
 
-    pub fn candidates(&self, typed: &Typed) -> Vec<usize> {
-        match self.matching(typed, false, usize::MAX) {
-            None => (0..self.len()).collect(),
-            Some(found) => found.into_iter().map(|i| i as usize).collect(),
+    /// The rows whose first text has the form.
+    pub(super) fn named(&self, form: &Form, of: Option<&RoaringBitmap>) -> RoaringBitmap {
+        let name = |at: u32| {
+            self.text(at as usize)
+                .split('\n')
+                .next()
+                .unwrap_or_default()
+        };
+        let rows = self.possible_of(form.words(), of);
+        rows.iter().filter(|at| form.is_in(name(*at))).collect()
+    }
+}
+
+impl Texts for SearchIndex {
+    fn holding(&self, forms: &[Form], of: Option<&RoaringBitmap>) -> RoaringBitmap {
+        let mut found = RoaringBitmap::new();
+        for form in forms {
+            let mut rows = self.possible_of(form.words(), of);
+            if !form.is_plain() {
+                rows -= &found;
+                let holds = |at: &u32| form.is_in(self.text(*at as usize));
+                rows = rows.iter().filter(holds).collect();
+            }
+            found |= rows;
         }
+        found
+    }
+
+    fn vocabulary(&self, read: &mut dyn FnMut(&Vocabulary)) {
+        read(&self.vocab);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::matching::{asked::Asked, shelf::Shelf};
 
     #[test]
     fn changes_keep_the_same_search_results_as_a_fresh_index() {
@@ -242,13 +239,14 @@ mod tests {
         let mut changed = build(["potion of healing", "giant spider", "black dragon"]);
         changed.replace(1, |add| add("healing potion"));
         let fresh = build(["potion of healing", "healing potion", "black dragon"]);
+        let find = |lines: &SearchIndex, word: &str| {
+            let (lines, facts) = (lines.clone(), Default::default());
+            let answer = Shelf { lines, facts }.search(Asked::read(word), &());
+            answer.found().collect::<Vec<_>>()
+        };
+        assert_eq!(find(&changed, "potoin"), [0, 1]);
         for word in ["healing", "potoin", "dragon", "spider", "gian"] {
-            let query = Typed::new(word);
-            assert_eq!(
-                changed.candidates(&query),
-                fresh.candidates(&query),
-                "{word}"
-            );
+            assert_eq!(find(&changed, word), find(&fresh, word), "{word}");
             assert_eq!(changed.holding_phrase(word), fresh.holding_phrase(word));
         }
         assert_eq!(changed.holding_phrase("healing"), [0, 1]);

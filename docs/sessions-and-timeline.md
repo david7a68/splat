@@ -11,17 +11,20 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   write in the same tiles. Splat keeps
   saved grids and tiles in `DM screen.json` in the campaign folder
   ([Obsidian file layouts](obsidian-file-layouts.md#dm-screen)).
-- Select a player, or press Enter on the party tile, to open the sheet on
-  **Party**. Press Enter on the fight's tile, or select its run icon, to open the
+- Select a player, or press Enter on the party tile, to read the sheet in
+  Lookup. Press Enter on the fight's tile, or select its run icon, to open the
   run.
-- On **Fights and groups**, click a row or press Enter to read the encounter in
+- **Fights and groups** has the fights of this session and the rest of its plan. A
+  paused fight comes first. Click a row or press Enter to read the encounter in
   Lookup or edit the group. Use Tab to reach **Start fight**, **Resume** or
   **Continue fight**. During a fight, **Add to fight now** adds a group at once
   and keeps the DM screen open. **Undo** takes the group out again.
 - On a **Party** tile, the cup and bed icons beside a player take a short rest
   or a long rest for that player. **Short rest** and **Long rest** under the rows
-  take one for the whole party. Right-click a player, or press Shift+F10 on
-  them, for the same rests when a small tile has no room for the icons.
+  take one for the whole party. A small
+  tile has both in the **Rest party** menu beside its name. Right-click a player,
+  or press Shift+F10 on them, for the same rests, to open the player in **Party**
+  or to pin the sheet.
   **Rest** at the top of the **Party** page has the party's two rests too.
   Close the fight first. A rest for one player needs a connected sheet. When
   the hint or the menu says **Splat only**, a party rest adds a Timeline event
@@ -32,8 +35,10 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   settings, as buttons. Select one, or press its number (1 to 9) while the tile
   has the keyboard, to make it as Trackers does. Its result and **Undo** show at
   the tile's foot. An action that is no longer in play shows its name, muted.
+- A **Trackers** tile shows each tracker with its value, its goal and its actions.
 - On a **Due** tile, select a notice or press Enter to open it in Trackers.
-  Choose **Done** to apply the changes you ticked. Choose **Dismiss** or press
+  Choose **Done** to apply the changes you ticked. While rolls wait, the button is
+  **Review** and opens the notice in Trackers. Choose **Dismiss** or press
   Delete to dismiss the notice. On a narrow tile, open the row menu to find
   **Dismiss**. The result and **Undo** appear at the foot of the tile and in Trackers.
 - Select a grid by name at the bottom of the screen. If the names do not fit,
@@ -49,16 +54,19 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
 ## Plan a session
 
 - Open **Session** to write in the draft. Select its title or press
-  **Ctrl+Shift+O** to find another note by number, date, title or text.
+  **Ctrl+Shift+O** to find another note by number, title, date or text. The best match
+  comes first in that order, and the newest of equal matches.
 - To change the title or number, choose **Rename…** from the menu at the end of
   the header. To change the date, select it beside the title. Enter a date as
   YYYY-MM-DD, `today`, or a day and a month such as `3 January`. Splat shows the
   full date under the fields. Use Up or Down to change the date by one day. Select **Save
-  session**, press Ctrl+S or press Enter to apply all three fields. Escape keeps
-  the draft for later. **Cancel** discards the edit, with Undo.
+  session**, press Ctrl+S or press Enter to apply all three fields. Escape or
+  **Cancel** discards the edit, with Undo.
 - Press **Ctrl+N**, or choose **New session…** from the menu at the end of the
-  header, to start a draft. With the **Standard session** template, you can
-  start typing under **Plan for tonight** straight away.
+  header, to start a draft. Splat proposes the next likely date from the days
+  between your last sessions, and shows the last session beside the form. With
+  the **Standard session** template, you can start typing under **Plan for
+  tonight** straight away.
 - Use the menu at the top left to choose **Compare**, **Editor**, **Outline**,
   **Canvas**, **Recordings** or **All sessions**. The button beside the menu
   hides or shows the panel. You can also press `Ctrl+Shift+\`. Press `Ctrl+\` to
@@ -70,6 +78,7 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
 - Choose **Canvas** to arrange notes beside the draft. It shares your
   [World canvases](world-and-loot.md#arrange-notes-on-a-canvas). Select **New canvas**,
   type a name and press Enter. Double-click empty space for a text card.
+  To turn it into a note, choose **Make a World note…** on the card menu.
   **Add note** finds a note by its name or text.
   To use the name for a new card, select **Create note** for a plain note
   or **Create by type** for a World entry. **Another type…** lets you find
@@ -86,9 +95,10 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   card. Give the arrow a label if useful, then press Enter. To change where a
   character is, select the value beside **Place** and choose a location.
   An arrow alone leaves the character’s place unchanged.
-- Select words in the draft or place the cursor where a link belongs.
-  **Insert link** on a card links the draft to that note. After a word or
-  sentence, Splat adds the space before the link. Undo removes both.
+- Choose **Insert link** on each card to add a list of links at the end of
+  **Plan for tonight**. The cursor follows each new link. To put a link
+  elsewhere, select words in the draft or put the cursor where the link belongs.
+  After a word or sentence, Splat adds the space before the link. Undo removes both.
   **Remove from canvas** leaves the note intact.
 - Splat stores the layouts in `Canvases/` in the campaign folder. Each
   `.canvas` file uses [JSON Canvas 1.0](https://jsoncanvas.org/spec/1.0/).
@@ -132,10 +142,12 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
 
 The add row of **Events** has **Fight**, **Group**, **Scene** and **Rest**.
 Its menu has **Day**, **Travel** and **Major event**.
+To plan a new fight, open **Fight**, type its name and choose **Create encounter**. You stay in the
+plan. Select **Edit** on the row when you want to add its creatures.
 
 **Last time** opens the previous session. It shows a plain text excerpt from
-`What happened`, the recording recap, or the first written line of the note,
-in that order. Until you play a fight or record, select **Carry over** to bring
+`What happened`, the recording recap, the session’s Timeline events, or the first
+written line of the note, in that order. Until you play a fight or record, select **Carry over** to bring
 forward the recap link, unplayed plan lines and open threads. It brings all of them or, with a
 reason, none. The result has an Undo.
 
@@ -147,7 +159,10 @@ To change sessions, choose **Switch play to this session** in the other
 session’s menu. If two notes share a number, Splat names both files.
 
 Play continues between fights and after you stop recording. Select **End play**
-on the Session page or in the play bar to finish. If Splat closes during play, it opens
+on the Session page or in the play bar to finish. The result offers the next steps. **Add 2 events and 1 new note** (with your
+numbers) puts the fights, rests and travel of tonight under **What happened**, and the World notes that you made
+during play under **People and places**. **Write what happened** takes you to the end of
+that section, and **Prepare the next session** starts a draft of it. If Splat closes during play, it opens
 that session again. Choose **Resume session** to go on or **End play** to finish.
 **Play session** asks first when you already played a session with a past date.
 
@@ -168,12 +183,12 @@ restores the earlier values.
 
 Open **Rest** in **Events**. Each part has a short and a long rest.
 
-- **Reminder in the plan** adds a task line to the session note. Tick it there.
-- **Timeline only** adds an event to the selected session. You can also record a rest
+- **Later** adds a task line to the session note. Tick it there.
+- **Already taken** adds an event to the selected session. You can also record a rest
   on **Timeline**. To count a long rest, assign a session, open the event and
   choose **Count for starting HP**. **Ignore for starting HP** keeps the
   event without that effect. This never changes sheets.
-- **In play** applies the rest to the session in play and adds its event. The heading says whether
+- **Now** applies the rest to the session in play and adds its event. The heading says whether
   it also goes to D&D Beyond. A long rest starts the next fight at full HP. A short rest spends no
   Hit Dice. The DM screen and **Party** offer the same actions. Before sending, Splat gives the
   number of sheets that get the rest and names the characters that it skips. **Undo add Long rest**
@@ -197,14 +212,14 @@ that has the keyboard. Press **Ctrl+E** again to return to formatted text.
 In the Notes panel or a section tile, this changes only the part of the note
 that the editor shows. You keep your place, selection and Undo history.
 Folded sections stay folded. Other editors keep their own view.
-On the Session page you can also select **Source** or **Formatted** below the draft.
+On the Session page you can also select **Markdown** or **Formatted** below the draft.
 
 **Ctrl+C** copies the selected words. Splat can also paste their formatting
 when the clipboard keeps it. **Ctrl+Shift+V** pastes plain text. **Ctrl+X**
 cuts the Markdown so you can move a sentence with its links. To keep a
 link or a style, select the whole link label or all the styled words.
 Hidden comments stay in the note. To copy the Markdown as text, switch to
-**Source** first.
+**Markdown** first.
 
 Drag an image or a Library or Lookup entry into the note. The caret shows
 where to drop it. A drop keeps selected words. A paste replaces them.
@@ -245,7 +260,7 @@ takes you back to **Find**. One **Ctrl+Z** in the note undoes the replacement.
 Deleting a whole bold or italic phrase also removes its formatting marks.
 Splat skips a replacement that would split a table cell or break a link.
 In Formatted, Replace leaves link destinations alone, even if you select
-the whole note. To change a destination, switch to **Source**.
+the whole note. To change a destination, switch to **Markdown**.
 
 Click a task box to tick it. Click a table cell to edit it in place.
 
@@ -264,7 +279,8 @@ to keep just the bullet.
 **Shift+Enter** adds a plain line break.
 
 Select words and right-click them or press **Shift+F10**. The menu shows
-**Bold** (**Ctrl+B**), **Italic** (**Ctrl+I**) and **Link** (**Ctrl+K**).
+**Bold** (**Ctrl+B**), **Italic** (**Ctrl+I**), **Link** (**Ctrl+K**) and
+**Look up** (**Ctrl+Shift+K**), which searches Lookup for the words.
 You can combine bold and italic. Both also work on words selected in one
 table cell.
 Use **Link** with words on one line to search for a note. Press **F1** and
@@ -272,7 +288,7 @@ look under **In a note** for these shortcuts.
 
 Press **Ctrl+B** or **Ctrl+I** again to remove that style. With no selection
 in formatted text, press the key and type. All words have the style until
-you press the key again, press **Enter** or move the caret. In **Source**,
+you press the key again, press **Enter** or move the caret. In **Markdown**,
 the keys insert the Markdown marks immediately.
 
 Type `*`, `_`, `` ` ``, `~`, `(`, `[` or `"` over selected words to put the
@@ -319,7 +335,9 @@ processes a recording. **Page Up** and **Page Down** scroll the note. Open
 
 Press **Ctrl+J** to write at the end of **What happened** in the current
 session. If the heading is missing, you start at the end of the note. On
-other pages this opens the **Notes** panel. Splat adds any needed line
+the DM screen you write in the **What happened** tile, and a second press
+takes the keyboard back to where it was. On other pages, or when no such
+tile takes words, this opens the **Notes** panel. Splat adds any needed line
 breaks with your first words. One **Ctrl+Z** undoes both.
 
 Splat saves notes and templates as Markdown in `Sessions` by default. To move
@@ -338,7 +356,8 @@ If no name has your words, Enter creates a plain note. You can still choose one 
 the notes that has them in its text.
 Press Ctrl+K at an unfinished `[[` link to resume it.
 
-Choose **Create by type…** to make an NPC, location or another type of note.
+Below it, **Create NPC** and **Create location** make that note at once.
+Choose **Create by type…** for another type, or to set a place.
 Search the types without typing the name again. Set **Place** if needed. Check the destination
 and press Enter. Keep typing to finish the sentence, or press Ctrl+Enter
 before you move the caret to follow the new link.
@@ -392,6 +411,9 @@ you and leaves the clock in place. A fight with no length leaves the clock in pl
   **Undo change to Session** below the event details.
 - In **Notes** on either page, type `[[` to link to a note or event. Select a
   link to follow it. While you edit the link, press **Ctrl+Enter** to follow it.
+  A link with a path, such as `[[./Ferry]]`, starts from the folder of the
+  Timeline file when that folder is in the campaign. `![[Ferry]]` shows the
+  words of the note in the event.
   If you create a note or add a new image, **Undo add** removes the file and
   restores the text it replaced. This starts a new typing history.
 - Press **Escape** or choose **Close details** to return to the list. Search for a
@@ -449,7 +471,8 @@ either side of the comparison.
 
 - On **Session** and in the **Notes** panel, keep writing in the local draft.
   Select **Compare changes** to see both versions and **Hide comparison** to close them.
-  You can still record. The warning stays at the bottom of the window when you close the panel.
+  You can still play and record. The DM screen shows your draft. The warning stays at the bottom of the window
+  when you close the panel. Until you choose, Splat adds no rewards to this note and ticks no rest in it.
   Resolve the conflict before opening another session.
   - **Copy my draft** copies the whole draft as Markdown to the clipboard.
     Both versions stay intact.
@@ -462,7 +485,11 @@ either side of the comparison.
   nothing. **Use disk version** reloads the file, with Undo while the file has not changed
   again. **Overwrite with my draft** asks first, because you cannot undo this write.
   The open fight's own updates never ask: after a change or a repair, Splat
-  reads the file again and applies the fight's latest result.
+  reads the file again. It updates an empty **Result**, “Round 2” or “Ended in round 2”
+  for any round number. For “Party won, round 2”, the outcome must match
+  an outcome saved with that fight, including punctuation. The run keeps each outcome
+  even after **Continue** or **Undo end fight**. Splat keeps other words, extra lines under **Result**
+  and repeated **Result** fields, even when you undo the start of the fight.
 
 Timeline saves keep unknown properties, fields and your own lines, around and
 inside each event. Splat rewrites only the field lines it changes. Deleting an
@@ -475,7 +502,7 @@ folder before creating more files.
 ## Record and process a session
 
 1. Tell the table before you record.
-2. Select **Record** on the session. Check the microphone and folder. Choose
+2. Select **Record** on the session. Check the microphone. Choose
    **Start recording**. If a different session is in play, choose **Record
    active session** or **Switch and record**. During combat, choose **Pause
    fight** before switching. Press **Ctrl+Shift+R** on any page or select
@@ -485,8 +512,9 @@ folder before creating more files.
    needs. Select **Save settings** (Ctrl+S). Confirm any key replacements.
 4. Choose **Recordings** from the left panel menu. On the recording’s row, check which service will receive the
    audio and text before you select **Process**. You can keep working.
-5. Review the generated text and suggested events. Use **Add** beside a
-   suggestion to put it on the Timeline. You can still use **Undo add** on
+5. Select **Summary** or **Transcript** on the row to read the result. **Working files**
+   holds the raw transcript and the steps between. Review the generated text and
+   suggested events. Use **Add** beside a suggestion to put it on the Timeline. You can still use **Undo add** on
    Timeline after you leave **Recordings**, until the event changes.
 
 Splat sends audio for processing when you select **Process**. It uses

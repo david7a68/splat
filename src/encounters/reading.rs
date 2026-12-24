@@ -1,5 +1,6 @@
 //! The background read of a campaign’s encounters.
 
+use super::list::Prints;
 use super::*;
 use splat_campaign::changes::{Change, Concern, Side};
 use std::sync::mpsc;
@@ -71,13 +72,21 @@ struct Flight {
 pub(super) struct Reading {
     wanted: bool,
     flight: Option<Flight>,
+    failed: Option<String>,
 }
 
 impl Reading {
     /// Read again. A read on its way is out of date.
     pub fn want(&mut self) {
-        self.wanted = true;
-        self.flight = None;
+        *self = Self {
+            wanted: true,
+            ..Self::default()
+        };
+    }
+
+    /// Why the campaign is not read: the fault of the last read, or it is still on its way.
+    pub fn why_not(&self) -> &str {
+        self.failed.as_deref().unwrap_or(STILL_READING)
     }
 
     pub fn busy(&self) -> bool {
@@ -88,14 +97,14 @@ impl Reading {
         &mut self,
         campaign: &Campaign,
         modules: &[Module],
-        runs: bool,
+        since: Option<Arc<Prints>>,
         ctx: &StateContext,
     ) -> Option<(Result<Snapshot, String>, Basis)> {
         if std::mem::take(&mut self.wanted) {
             let (own, packages) = (campaign.clone(), modules.to_vec());
             self.flight = Some(Flight {
                 basis: Basis::begin(campaign, modules),
-                rx: ctx.background(move || Snapshot::load(&own, &packages, runs)),
+                rx: ctx.background(move || Snapshot::load(&own, &packages, since)),
             });
         }
         let result = match self.flight.as_ref()?.rx.try_recv() {
@@ -103,6 +112,7 @@ impl Reading {
             Err(_) => Err("Loading stopped. Reload to retry.".into()),
             Ok(result) => result,
         };
+        self.failed = result.as_ref().err().cloned();
         Some((result, self.flight.take()?.basis))
     }
 

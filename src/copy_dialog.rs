@@ -447,7 +447,7 @@ impl CopyDialog {
             return None;
         };
         let written = to
-            .ok_or_else(|| "Destination is no longer registered.".to_owned())
+            .ok_or_else(|| "The place to copy to is no longer in Splat.".to_owned())
             .and_then(|to| {
                 check_destination(&to.path, to.id, to.campaign)?;
                 if to.path != plan.root {
@@ -584,10 +584,10 @@ pub fn name_taken_warning(
     let name = name.trim();
     (!name.is_empty() && taken(&name.to_lowercase())).then(|| {
         let effect = if campaign_copy {
-            "Name links in the campaign prefer the copy over the original."
+            "In this campaign, links by name then open the copy."
         } else {
-            "If the campaign uses both, name links ask you to choose."
+            "If a campaign uses both, a link by name asks which one to open."
         };
-        format!("Another entry has this name. {effect} ID links keep their target.")
+        format!("Another entry has this name. {effect} Links with an id do not change.")
     })
 }

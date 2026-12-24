@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_yaml_ng::{Mapping, Value};
 use splat::content::{
     self, Entry,
-    creature_filter::{Facets, Filter, Query},
+    creature_filter::{Facets, Filter},
     links,
     list_formats::Column,
     overrides::{self, Overrides, Resolved},
@@ -20,9 +20,10 @@ use splat::content::{
     sides::{self, Role, Sides},
 };
 use splat_campaign::changes::{ANY, Seen};
+use splat_content::matching::KeyedNames;
 use splat_content_ui::note_draft::NoteBody;
 use splat_content_ui::requests::Ask;
-use splat_session_records::encounters::{Template, Templates};
+use splat_session_records::encounters::{PlannedIn, Template, Templates};
 pub use splat_session_records::saved_runs::SavedRuns;
 #[cfg(any(test, feature = "test-support"))]
 pub use splat_session_records::walks::rows_walked;
@@ -45,6 +46,7 @@ mod list;
 mod open;
 mod plan;
 mod reading;
+mod roster_words;
 mod runs;
 mod save;
 mod search;
@@ -62,6 +64,7 @@ use plan::{GroupList, PlanKept, claimed_groups, group_list, plan_offer};
 use reading::{Basis, Reading};
 use snapshot::Snapshot;
 
+pub use crate::difficulty::{Rating, Word};
 pub use changes::*;
 pub use check::{
     At, Fault, NO_MAX_HP_CAUSE, PARTY_SOURCE, RosterFault, member_fault, roster_faults,
@@ -106,6 +109,7 @@ pub struct Encounters {
     active: Option<Campaign>,
     modules: Vec<Module>,
     snapshot: Option<Snapshot>,
+    roster_words: roster_words::RosterWords,
     basis: Option<Basis>,
     reading: Reading,
     #[cfg(any(test, feature = "test-support"))]
@@ -135,8 +139,11 @@ pub struct Encounters {
     recent: Vec<Uuid>,
     finder: search::Finder,
 
-    plan_read: Revised<Option<Revision>>,
+    /// The read of the plan's fights, or why there is none.
+    plan_read: Revised<(Option<Revision>, Option<String>)>,
     plan_kept: Memo<(Revision, Revision), PlanKept>,
+    /// The links in the session plans, for a new name.
+    plans: Revised<PlannedIn>,
 
     // Fights.
     run: Option<crate::encounter_run::Run>,
@@ -151,6 +158,9 @@ pub struct Encounters {
     ledger_inputs: Revised<Option<list::LedgerInputs>>,
     ledger: Memo<Revision, Arc<Ledger>>,
     ledger_clock: crate::encounter_run::WordsClock,
+    note_words: list::NoteWords,
+    /// The name, the creatures and the sessions of each row, by its id.
+    row_words: KeyedNames<String>,
 
     settings: settings::Settings,
     run_folder_focus: bool,
@@ -179,6 +189,13 @@ impl Encounters {
     }
 
     // Reading.
+
+    /// The session plans as last read.
+    pub fn plans_read(&mut self, plans: &Revised<PlannedIn>) {
+        if self.plans.revision() != plans.revision() {
+            self.plans = plans.clone();
+        }
+    }
 
     pub fn busy(&self) -> bool {
         self.reading.busy()
@@ -265,7 +282,8 @@ impl Encounters {
             self.modules = campaigns.modules().to_vec();
         }
         let first = self.snapshot.is_none();
-        let read = self.reading.poll(&active, &self.modules, first, ctx);
+        let since = (!first).then(|| self.note_words.seen());
+        let read = self.reading.poll(&active, &self.modules, since, ctx);
         let holds = |basis: &Basis| basis.holds(&active, &self.modules);
         if !self.reading.busy()
             && read.is_none()
@@ -321,6 +339,7 @@ impl Encounters {
             }
         }
         self.settings.read(&new.options);
+        self.note_words.follow(new.notes_read.take(), &new);
         self.snapshot = Some(new);
         self.basis = Some(basis);
         self.note_run_folder();
@@ -353,7 +372,7 @@ impl Encounters {
     }
 
     pub fn encounter_dirty(&self) -> bool {
-        self.open.dirty()
+        self.open.dirty(self.snapshot.as_ref())
     }
 
     pub fn draft_name(&self) -> Option<String> {

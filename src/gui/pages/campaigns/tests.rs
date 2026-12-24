@@ -64,7 +64,7 @@ fn link_and_folder() {
     );
     shell.type_in("id:session_folder", " more");
     shell.click("Packages");
-    shell.open_draft("Session folder draft");
+    shell.open_draft("Session folder · Campaign");
     assert!(shell.read_app(|app| app.campaign_tab() == crate::CampaignTab::Link));
     use crate::gui::pages::settings::campaign_list::campaign_save;
     assert!(shell.read(|root| campaign_save(root) == Some(crate::SettingsForm::SessionFolder)));
@@ -194,10 +194,10 @@ fn packages_save_each_choice_at_once() {
     assert_eq!(read(), cleared);
     shell.press("ctrl-z");
     shell.type_in("Find an entry in this package", "zzzznotfound");
-    assert!(shell.shows_text(&crate::design::no_matches("entries")));
-
-    shell.click_starting("Needed by other entries");
+    assert!(shell.shows_text(&crate::design::none_match("entries", "zzzznotfound")));
+    shell.click_starting("Included automatically");
     assert!(shell.read_app(|app| app.campaign_content.module.is_none()));
+    assert!(shell.shows_text(&crate::design::none_match("entries", "zzzznotfound")));
     shell.click("Find a needed entry");
     shell.press("ctrl-a backspace");
     shell.capture("campaign-content__02-required-dependencies__1200x800");
@@ -226,7 +226,9 @@ fn packages_save_each_choice_at_once() {
     shell.click_starting("Spells ");
     let spells = shell.update_app(|app| app.campaign_content.found().ids.len());
     shell.click(&format!("Clear {spells}"));
-    shell.expect_contains("now uses individual choices, without future additions.");
+    shell.expect_contains(
+        "now uses individual choices. Entries that you add later are not included.",
+    );
     shell.expect_contains("because other entries need them.");
     shell.capture("campaign-content__04-spells-cleared__1200x800");
     let row = rows(&mut shell).remove(0);
@@ -263,13 +265,13 @@ fn packages_save_each_choice_at_once() {
     expect_mixed_package(&mut shell);
     shell.capture("campaign-content__03-packages-partial-selection__1200x800");
     shell.click("Choose whole package");
-    shell.expect_words("Whole package, including future additions");
+    shell.expect_words("Whole package");
     shell.click("Use Ash Wraith");
-    shell.expect_words("Current choices only");
+    shell.expect_words("5 of 6 chosen");
     shell.click("Undo clear Ash Wraith");
-    shell.expect_words("Whole package, including future additions");
+    shell.expect_words("Whole package");
     shell.click("Clear whole package");
-    shell.expect_words("Required entries only");
+    shell.expect_words("0 of 6 chosen");
     let row = rows(&mut shell).remove(marches);
     assert_eq!(row.detail(), "0 of 6 chosen · 3 required");
     shell.press("ctrl-z ctrl-z");
@@ -359,6 +361,12 @@ fn campaign_tab_layouts() {
             shell.expect_campaign_content();
         },
         |shell| {
+            let uses = "Whole package · 2,065";
+            let shown = shell.expect_text(uses.into()).size.width;
+            let whole = shell.read_window(|window, _| {
+                crate::gui::kit::measure::width(window, crate::gui::theme::Type::Small, uses)
+            });
+            assert!(shown >= whole, "{shown} of {whole}");
             let list = shell.expect_unclipped("Entries in this package");
             let first = shell.update_app(|app| app.campaign_content.found().ids[0]);
             let source = format!("id:content-entry-file-{first}");
@@ -559,7 +567,11 @@ fn rules_and_runs_discard_and_undo() {
     shell.click("Rules and runs");
     shell.press("ctrl-z");
     assert_eq!(folder(&mut shell), saved, "the folder is on the other tab");
-    shell.click_through(&["Link and folder", "Undo discard of run folder"]);
+    shell.click_through(&[
+        "Link and folder",
+        "Recent actions",
+        "Undo discard of run folder",
+    ]);
     assert_eq!(folder(&mut shell), format!("{saved} 2"));
     shell.click("id:session_folder");
     shell.press("end");
@@ -577,7 +589,7 @@ fn rules_and_runs_discard_and_undo() {
     shell.type_text("New name");
     shell.press("ctrl-s");
     assert_eq!(shell.campaign().name, "New name");
-    shell.click("Undo link campaign");
+    shell.click_through(&["Recent actions", "Undo link campaign"]);
     assert!(shell.campaign().dndbeyond_campaign_id.is_some());
     assert_eq!(shell.campaign().name, "New name");
     shell.press("ctrl-s");
@@ -935,7 +947,7 @@ fn data_integrity() {
     let active = campaign.clone();
     shell.update_app(move |app| app.encounters.read_runs_again(&active));
     shell.expect_contains("Splat cannot find the run folder ");
-    assert!(!shell.has_target("Resume fight"));
+    assert!(!shell.has_target("Resume fight for Bridge Ambush"));
     shell.click("Edit run folder");
     assert!(shell.read(
         |root| root.app.page == Page::Campaign && root.app.campaign_tab() == CampaignTab::Link
@@ -957,7 +969,7 @@ fn data_integrity() {
     let active = campaign.clone();
     shell.update_app(move |app| app.encounters.read_runs_again(&active));
     shell.expect_bounds(
-        "Resume fight",
+        "Resume fight for Bridge Ambush",
         "the paused run's row and its Resume are back",
     );
     shell.click("Session");
@@ -1070,7 +1082,7 @@ fn list_formats_campaign() {
             shell.expect_campaign_content();
         }
     }
-    shell.click("Undo remove Missing");
+    shell.click_through(&["Recent actions", "Undo remove Missing"]);
     shell.expect_campaign_content();
     assert!(
         fs::read_to_string(&path)
@@ -1086,7 +1098,7 @@ fn list_formats_campaign() {
     shell.capture("campaign-content__21-broken-manifest__1200x800");
     shell.click("Repair Campaign.md in Library");
     crate::gui::pages::library::tests::loaded(shell);
-    shell.expect_contains("Line 3 opens a list with [ that never closes.");
+    shell.expect_contains("Line 3 opens a list with [ that never closes. Add ] at its end.");
     fs::write(&path, &after).unwrap();
     shell.click("Campaign");
     shell.click("Try again");
@@ -1121,7 +1133,7 @@ fn list_formats_campaign() {
     shell.focus_window_again();
     shell.expect_campaign_content();
     shell.press("ctrl-k");
-    shell.click_starting("Needed by other entries");
+    shell.click_starting("Included automatically");
     shell.replace_in("Find a needed entry", "Ember Cultist");
     shell.press("down shift-f10");
     let users = shell.read_app(|app| app.campaign_content.needed_users(cultist));

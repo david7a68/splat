@@ -5,7 +5,7 @@ use crate::content_workspace::CampaignDocument;
 use crate::encounter_settings::CombatFolder;
 use crate::file_batch::{Change, FileAct};
 use splat_content_ui::requests::Ask;
-use splat_session_records::encounters::file_link;
+use splat_session_records::encounters::{PlannedIn, file_link};
 
 const SEVERAL: &str = "Choose another name for this file.";
 
@@ -126,10 +126,10 @@ impl Encounter {
             }
         }
         let act = write(campaign, &self.path, changes)?;
-        self.is_saved(text);
+        self.is_saved(text, snapshot);
         for group in &mut self.groups {
             if let Some(text) = texts.remove(&group.id) {
-                group.is_saved(text);
+                group.is_saved(text, snapshot);
             }
         }
         self.deleted.clear();
@@ -155,6 +155,52 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+impl Snapshot {
+    /// The saved encounter as a row, before the campaign is read again.
+    pub(super) fn put_saved(
+        &mut self,
+        saved: &Encounter,
+        words: &mut NoteWords,
+    ) -> Result<(), String> {
+        let row = self.template(saved.entry()?, Some(&saved.source));
+        words.put(&row.path, row.seen, self.notes_at(&row.path));
+        self.templates.put(row);
+        self.revision = Revised::new(()).revision();
+        Ok(())
+    }
+}
+
+/// The file for the links that say the old name of an encounter after it got a new one, or why a link
+/// in a plan stays. `None`: each link still leads to it, or none has a sure place to go and no plan
+/// has one. The list, its Undo and the editor all ask here.
+fn old_links(
+    plans: &PlannedIn,
+    campaign: &Campaign,
+    catalogue: &Catalogue,
+    (id, path): (Uuid, &str),
+    old: &str,
+    new: &str,
+) -> Option<Result<String, String>> {
+    let file = path.trim_end_matches(".md");
+    let stem = file.rsplit('/').next().unwrap_or(file);
+    let old = old.trim();
+    if old.is_empty() || links::same_name(old, new.trim()) || links::same_name(old, stem) {
+        return None;
+    }
+    let why = if crate::lookup::another_has_name(catalogue, campaign, id, old) {
+        "More than one note has this name."
+    } else if path.contains(['#', '|', '[', ']']) {
+        "A link cannot lead to a file with # | [ ] in its path."
+    } else {
+        return Some(Ok(file.to_owned()));
+    };
+    plans.says(old).then(|| {
+        Err(format!(
+            "A session plan links “{old}” by its name. {why} Write the path of the file in that link."
+        ))
+    })
+}
+
 impl Encounters {
     /// Read the campaign again before a write. Nothing changes when the files are as shown.
     pub(super) fn read_now(&mut self) -> Result<(Campaign, Arc<Catalogue>), String> {
@@ -175,6 +221,21 @@ impl Encounters {
             self.reading.want();
         }
         Ok((campaign, catalogue))
+    }
+
+    /// What the app does with the links after this new name, or why the name must stay.
+    pub(super) fn links_to_move(
+        &self,
+        campaign: &Campaign,
+        file: (Uuid, &str),
+        old: &str,
+        new: &str,
+    ) -> Result<Option<Ask>, String> {
+        let catalogue = &self.snapshot.as_ref().ok_or(STILL_READING)?.catalogue;
+        match old_links(&self.plans, campaign, catalogue, file, old, new) {
+            Some(Err(why)) => Err(format!("Nothing was renamed. {why}")),
+            links => Ok(links.map(|links| Ask::EncounterRenamed(old.to_owned(), links))),
+        }
     }
 
     /// The campaign again after a write of its files.
@@ -216,7 +277,21 @@ impl Encounters {
         if draft.fault(snapshot).is_some() {
             return Err(None);
         }
+        let was = draft.baseline.is_some().then(|| draft.saved_form());
+        let was = was.map(|form| form.name.clone());
         draft.save(&campaign, snapshot)?;
+        if let Some(was) = was
+            && let Some(links) = old_links(
+                &self.plans,
+                &campaign,
+                &snapshot.catalogue,
+                (draft.id, &draft.path),
+                &was,
+                draft.title(),
+            )
+        {
+            self.asks.push(Ask::EncounterRenamed(was, links));
+        }
         // Save fixed the file print. Move rolls with a group leaving this editor.
         let own = draft.id;
         draft.groups.retain_mut(|group| {
@@ -229,10 +304,8 @@ impl Encounters {
         if draft.target().is_none() {
             draft.add_to = None;
         }
+        snapshot.put_saved(draft, &mut self.note_words)?;
         let entry = draft.entry()?;
-        let row = snapshot.template(entry, Some(&draft.source));
-        snapshot.templates.put(row);
-        snapshot.revision = Revised::new(()).revision();
         if let Some(run) = &mut self.run
             && run.follow_prep(entry.id, &splat::content::list_formats::prose(entry))
         {
@@ -267,7 +340,7 @@ impl Encounters {
             &group.path,
             vec![group.change(&campaign, Some(&text))?],
         )?;
-        group.is_saved(text);
+        group.is_saved(text, snapshot);
         // Only the next campaign read puts the saved group on the list.
         self.reading.want();
         let (id, name) = (group.id, group.title().to_owned());
@@ -293,10 +366,16 @@ impl Encounters {
         let Some(snapshot) = &self.snapshot else {
             return Vec::new();
         };
-        let own = self.open.draft.iter();
-        let own = own.filter_map(|draft| Some((draft.id, draft.disk_view(snapshot)?)));
-        let groups = self.all_groups();
-        own.chain(groups.filter_map(|group| Some((group.id, group.disk_view(snapshot)?))))
+        let own = self.open.draft.iter().filter_map(|draft| {
+            let view = draft.disk_view(snapshot, || draft.own_fault(snapshot).err())?;
+            Some((draft.id, view))
+        });
+        let saving = self.open.draft.as_ref().map(|draft| draft.id);
+        let groups = self.all_groups().filter_map(|group| {
+            let view = group.disk_view(snapshot, || group.fault(snapshot, saving))?;
+            Some((group.id, view))
+        });
+        own.chain(groups)
             .map(|(id, mut view)| {
                 view.error = self
                     .save_error()
@@ -307,14 +386,29 @@ impl Encounters {
             .collect()
     }
 
+    /// Return to the form without accepting any change. Save must check the old baseline again.
+    pub fn edit_conflict(&mut self, id: Option<Uuid>) {
+        self.open.saved = None;
+        let Some(id) = id else {
+            if let Some(form) = &mut self.open.creature {
+                form.disk.change = None;
+                form.error = None;
+            }
+            return;
+        };
+        if let Some(draft) = self.open.draft.as_mut().filter(|draft| draft.id == id) {
+            draft.disk.change = None;
+        } else if let Some(group) = self.open.all_groups_mut().find(|group| group.id == id) {
+            group.disk.change = None;
+        }
+    }
+
     /// Keep the draft over the file, or take the file and leave the draft to Undo.
     pub fn disk_choice(&mut self, id: Uuid, keep: bool) {
         self.open.saved = None;
         if !keep {
-            if self.open.id() == Some(id) {
-                self.discard();
-            } else if let Err(error) = self.take_disk_group(id) {
-                self.fail(error);
+            if let Err(why) = self.take_disk_note(id) {
+                self.open.saved = Some(Err(why));
             }
             return;
         }
@@ -339,44 +433,6 @@ impl Encounters {
         }
         let group = self.open.all_groups_mut().find(|group| group.id == id);
         group.map_or(Ok(false), |group| group.keep_mine(&files, links))
-    }
-
-    /// Read one group of the open encounter again. The other edits stay.
-    fn take_disk_group(&mut self, id: Uuid) -> Result<(), String> {
-        let draft = self.open.draft.as_mut();
-        let groups = draft.map(|draft| &mut draft.groups);
-        let found = groups.and_then(|all| Some((all.iter().position(|g| g.id == id)?, all)));
-        let (Some((at, groups)), Some(active)) = (found, &self.active) else {
-            return Ok(());
-        };
-        let gone = groups[at].disk.file_gone();
-        let again = (!gone)
-            .then(|| Doc::open_group(&active.path, &groups[at].path, self.snapshot.as_ref()))
-            .transpose()?;
-        let seen = |group: &Doc<Team>| {
-            (
-                group.path.clone(),
-                crate::file_batch::Print::of(group.source.as_bytes()),
-            )
-        };
-        let read = again.as_ref().map(seen);
-        let old = groups.splice(at..=at, again).next();
-        let name = old.as_ref().map_or("", |old| &old.name);
-        let (words, undo) = discarded(name, gone);
-        let old = std::cell::Cell::new(old);
-        let object = format!("group:{id}");
-        self.row_done(Table::Roster, &object, words, undo, move |world| {
-            let groups = &mut world.open.draft.as_mut()?.groups;
-            let now = groups.iter().position(|group| group.id == id);
-            let same = now.map(|at| seen(&groups[at])) == read;
-            if !same || now.is_some_and(|at| groups[at].dirty()) {
-                return None;
-            }
-            let at = now.unwrap_or(groups.len());
-            groups.splice(at..at + usize::from(now.is_some()), old.take());
-            Some(())
-        });
-        Ok(())
     }
 }
 

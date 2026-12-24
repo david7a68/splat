@@ -254,21 +254,25 @@ impl PackageRow {
         !self.checked && self.ticked > 0
     }
 
-    pub fn detail(&self) -> String {
-        let entries = count(self.total, "entry", "entries");
-        match (self.checked, self.ticked, self.total) {
-            (true, _, 0) => "Future additions included".into(),
-            (true, ..) => format!("All chosen · {entries}"),
-            (false, _, 0) => "None chosen".into(),
-            (false, 0, _) => format!("None chosen · {entries}"),
-            (false, ticked, total) => {
-                let mut words = format!("{} of {total} chosen", ticked - self.required);
-                if self.required > 0 {
-                    words += &format!(" · {} required", self.required);
-                }
-                words
-            }
+    /// What the campaign uses of the package.
+    pub fn uses(&self) -> String {
+        match (self.checked, self.total) {
+            (true, _) => "Whole package".into(),
+            (false, 0) => "No entries yet".into(),
+            (false, total) => design::chosen_count(self.ticked - self.required, total, ""),
         }
+    }
+
+    /// The same, with the size of a whole package or the count of required entries. A narrow list has
+    /// room for this much.
+    pub fn detail(&self) -> String {
+        let more = match (self.checked, self.total, self.required) {
+            (true, 0, _) => "empty".to_owned(),
+            (true, total, _) => design::grouped_number(total),
+            (false, _, 0) => return self.uses(),
+            (false, _, required) => format!("{required} required"),
+        };
+        format!("{} · {more}", self.uses())
     }
 }
 
@@ -1166,7 +1170,9 @@ impl CampaignContent {
         };
         let stays = cleared.iter().filter(required).count();
         if whole && matches!(choose, Choose::Only(_)) {
-            words += &format!(" {label} now uses individual choices, without future additions.");
+            words += &format!(
+                " {label} now uses individual choices. Entries that you add later are not included."
+            );
         }
         if stays > 0 {
             let (entries, need) = match stays {
@@ -1348,8 +1354,8 @@ impl CampaignContent {
                     Some(("Use this folder", moved.path.clone())),
                 ),
                 (_, Some(from)) if gone => (
-                    format!("{name} is not registered. It was in {from}/."),
-                    known.map(|known| ("Register it again", known.path.clone())),
+                    format!("{name} is not in your packages. It was in {from}/."),
+                    known.map(|known| ("Add it again", known.path.clone())),
                 ),
                 (_, Some(from)) => (
                     format!("Splat cannot find {name}. It was in {from}/."),

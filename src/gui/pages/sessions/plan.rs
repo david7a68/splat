@@ -7,8 +7,8 @@ use crate::gui::theme::{self, Density, L, S, Type, TypeFace as _, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::rests::{AskedIn, Rest, Who};
 use crate::sessions::page::{
-    AddFile, FIGHT_SEARCH_FROM, Plan, PlanAct, Reveal, RowId, Rows, Sessions, What, fight_words,
-    in_party_order,
+    AddFile, FIGHT_SEARCH_FROM, Plan, PlanAct, PlannedFight, Reveal, RowId, Rows, Sessions, What,
+    in_party_order, planned_fight,
 };
 use crate::timeline::{Book, FightStatus, Kind, checks as travel};
 use gpui::{
@@ -30,8 +30,6 @@ pub(super) fn menu_lane() -> Pixels {
 #[derive(Default)]
 pub(crate) struct State {
     pub(super) scroll: ScrollHandle,
-    /// Events opens: the page starts at its first row.
-    pub(super) opens: bool,
 }
 
 /// The plan as the page places it: beside the note, or above it with the rows on the note's page.
@@ -113,7 +111,7 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Drawn {
-    let opening = std::mem::take(&mut root.pages.sessions.plan.opens);
+    let opening = std::mem::take(&mut root.app.sessions.plan_view().opens);
     let group_open = root.app.encounters.group_open_in_plan();
     if root.app.sessions.gv_editing_group_here(group_open) {
         let editor = crate::gui::pages::encounters::render_group_in_plan(root, window, cx);
@@ -158,6 +156,7 @@ pub(super) fn render(
                 .and_then(|index| index.destination_of(change.id));
             let link =
                 kit::Link::object(id(format!("plan-log-owner-{at}")), change.name.clone(), to)
+                    .strong()
                     .wrap()
                     .on_click(go(cx, PlanAct::ReadEntry(change.id)));
             let line = kit::wrapping_row().gap_x(S).child(link);
@@ -260,7 +259,7 @@ fn add_strip(
     };
     let sends = root.app.rest_on_sheets(&Who::Party);
     let session = root.app.sessions.gv_selected();
-    let play = format!("In play · {}", root.app.party_rest_goes());
+    let play = format!("Now · {}", root.app.party_rest_goes());
     let icon = crate::timeline::kind_icon(Kind::LongRest);
     let mut rests = kit::MenuButton::new(
         "plan-add-rest",
@@ -271,9 +270,13 @@ fn add_strip(
         .is_open(window, cx)
         .then(|| root.app.plan_rest_blocker())
         .flatten();
-    for (part, heading) in ["Reminder in the plan", "Timeline only", &play]
-        .into_iter()
-        .enumerate()
+    for (part, heading) in [
+        "Later · a task in the plan",
+        "Already taken · Timeline",
+        &play,
+    ]
+    .into_iter()
+    .enumerate()
     {
         for rest in Rest::BOTH {
             let labels = [
@@ -339,17 +342,20 @@ type FilePicker = kit::picker::Hosted<
 >;
 
 /// What an open Add menu holds: a new one first, with the reason under it when it is blocked,
-/// then the campaign's, with a search when they are many.
+/// then the campaign's. The fights have a field, which also names a new one. The groups have it
+/// when they are many.
 #[derive(IntoElement)]
 struct AddMenu {
     key: &'static str,
     group: bool,
-    many: bool,
+    field: bool,
     blocked: Option<String>,
     root: gpui::Entity<SplatRoot>,
 }
 
 const MENU_WIDTH: Pixels = px(240.0);
+/// An Add menu has room for a name and its creatures.
+const NAMES_WIDTH: Pixels = px(320.0);
 
 fn add_menu(
     root: &mut SplatRoot,
@@ -362,7 +368,7 @@ fn add_menu(
     let menu = with_plan(root, |sessions, _, _, plan| AddMenu {
         key,
         group,
-        many: sessions.add_names(plan).lists[at].len() > FIGHT_SEARCH_FROM,
+        field: !group || sessions.add_names(plan).lists[at].len() > FIGHT_SEARCH_FROM,
         blocked: [plan.blocked, plan.group_blocked][at].map(str::to_owned),
         root: cx.entity(),
     });
@@ -380,6 +386,10 @@ impl AddMenu {
             true => |root: &SplatRoot| root.app.sessions.names_to_add(1),
             false => |root: &SplatRoot| root.app.sessions.names_to_add(0),
         });
+        let choices = choices.row_at(match group {
+            true => |root: &SplatRoot, at| add_row(root, 1, at),
+            false => |root: &SplatRoot, at| add_row(root, 0, at),
+        });
         // A refusal keeps the menu, its words and its rows, and the picker shows why.
         let pick = move |root: &mut SplatRoot,
                          pick,
@@ -387,21 +397,38 @@ impl AddMenu {
                          window: &mut Window,
                          cx: &mut Context<SplatRoot>| {
             cx.notify();
-            if let kit::picker::Pick::Row(file) = pick {
-                let added = with_plan(root, |sessions, _, _, plan| {
+            let added = match pick {
+                kit::picker::Pick::Row(file) => with_plan(root, |sessions, _, _, plan| {
                     sessions.gv_menu_choose(group, &file, plan)
-                });
-                if let Some(Err(why)) = added {
-                    return kit::Answer::Refused(why.into());
-                }
-                kit::menu::close_open_popup(window, cx);
+                }),
+                kit::picker::Pick::Create(name) => Some(root.app.plan_new_fight(&name)),
+                kit::picker::Pick::Clear => None,
+            };
+            if let Some(Err(why)) = added {
+                return kit::Answer::Refused(why.into());
             }
+            kit::menu::close_open_popup(window, cx);
             kit::Answer::Took
         };
         let source = (choices.icon(icon), self.root.clone());
         let key = id(format!("{}-picker", self.key));
-        kit::picker::Hosted::new(key, list, source, None, pick, cx)
+        let create = (!group && self.blocked.is_none()).then(|| "Create encounter".into());
+        kit::picker::Hosted::new(key, list, source, create, pick, cx).stacked()
     }
+}
+
+fn add_row(root: &SplatRoot, list: usize, at: usize) -> kit::picker::PickerRow<AddFile> {
+    use kit::picker::{Detail, PickerRow};
+    let draft = |id| root.app.encounters.draft_fight(id);
+    let row = root.app.sessions.name_to_add(list, at, draft);
+    let (row, facts) = row.expect("a row of the list");
+    let row = PickerRow::choice(row, None, Detail::Path);
+    let detail = match row.detail {
+        path if facts.is_empty() => path,
+        Some(Detail::Path(path)) => Some(Detail::PathThen(path, facts.into())),
+        _ => Some(Detail::Words(facts.into())),
+    };
+    PickerRow { detail, ..row }
 }
 
 impl gpui::RenderOnce for AddMenu {
@@ -433,16 +460,16 @@ impl gpui::RenderOnce for AddMenu {
                 kit::menu::close_open_popup(window, cx);
             });
         let why = self.blocked.map(kit::secondary_text);
-        let search = self.many.then(|| {
-            let name = ["Find a fight", "Find a group"][usize::from(group)];
+        let search = self.field.then(|| {
+            let name = ["Find or name a fight", "Find a group"][usize::from(group)];
             div()
                 .py(XS)
-                .w(MENU_WIDTH)
+                .w(NAMES_WIDTH)
                 .child(picker.field(name, opens, cx))
         });
         let list = picker.list(cx);
         kit::v_flex()
-            .min_w(MENU_WIDTH)
+            .w(NAMES_WIDTH)
             .child(new)
             .children(why.map(|why| why.pl(S + theme::ICON_SLOT)))
             .children(search)
@@ -499,8 +526,12 @@ impl Place {
                 }
             }))
             .child(row);
-        let ghost = kit::drag::Ghost::new(icons::DRAG, self.name.clone());
-        let row = kit::drag::source(row, Some((self.clone(), ghost)));
+        // A row alone in its part has no other place, so it starts no drag.
+        let drag = (self.ids.len() > 1).then(|| {
+            let ghost = kit::drag::Ghost::new(icons::DRAG, self.name.clone());
+            (self.clone(), ghost)
+        });
+        let row = kit::drag::source(row, drag);
         // A row of the other kind, or of another order, is no place for the drop.
         let onto = |drag: &Self, here: &Self| {
             let to = drag.ids.iter().position(|id| *id == here.ids[here.at]);
@@ -639,8 +670,9 @@ impl Draw<'_> {
         to: PlanAct,
         cx: &Context<SplatRoot>,
     ) -> kit::Button {
-        let words = match to {
-            PlanAct::Resume(_) => crate::encounters::RESUME_FIGHT,
+        let words = match (&to, &self.plan.open_fight) {
+            (PlanAct::Resume(_), _) => crate::encounters::RESUME_FIGHT,
+            (PlanAct::BackToRun, Some(open)) => open.back,
             _ => "Start fight",
         };
         let first = std::mem::take(&mut self.primary);
@@ -709,11 +741,7 @@ impl Draw<'_> {
             Some(_) => status.summary(self.rows.continues == Some(at)),
             None => event.result.trim().to_owned(),
         };
-        if running {
-            let back = kit::Button::quiet(id(format!("plan-back-{key}")), summary)
-                .on_click(go(cx, PlanAct::BackToRun));
-            second.push(back.into_any_element());
-        } else if !summary.is_empty() {
+        if !summary.is_empty() {
             second.push(small(summary));
         }
         if event.kind == Kind::LongRest && saved.is_none() && !running {
@@ -723,7 +751,10 @@ impl Draw<'_> {
 
         let mut items = Vec::new();
         let mut actions = Vec::new();
-        if let Some(saved) = saved {
+        if running {
+            let back = self.fight_button(&key, &label, PlanAct::BackToRun, cx);
+            actions.push(back.into_any_element());
+        } else if let Some(saved) = saved {
             let fight = event.run.and_then(|run| self.plan.fight_of_run.get(&run));
             let path = fight.map(|&at| self.plan.fights[at].path.as_str());
             items.extend(self.saved_items(saved, path, cx));
@@ -784,10 +815,9 @@ impl Draw<'_> {
         items.push(
             kit::MenuItem::new("Delete event")
                 .removal()
-                .blocked(running.then_some("This fight is open. Close it first."))
+                .blocked(book.delete_blocked(&key))
                 .on_click(on(cx, move |sessions, book, _| {
-                    sessions.remove_event(&gone, book);
-                    sessions.plan_view().reveal = Some(Reveal::AfterRemoval(slot));
+                    sessions.remove_event(&gone, book, slot);
                 })),
         );
         let open = self.is_open(&key);
@@ -821,7 +851,10 @@ impl Draw<'_> {
             ..Line::default()
         };
         match &row.what {
-            What::Fight(at, day) => self.fight(line, *at, day.as_deref(), remove, cx),
+            What::Fight(at, day) => {
+                let shown = planned_fight(rows, row, (*at, day.as_deref()), self.plan);
+                self.fight(line, *at, shown, remove, cx)
+            }
             What::Group(at) => self.group(line, *at, remove, cx),
             What::Many(paths, group) => {
                 let words = format!("{} files match:", paths.len());
@@ -846,20 +879,25 @@ impl Draw<'_> {
         &mut self,
         line: Line,
         at: usize,
-        day: Option<&str>,
+        shown: PlannedFight<'_>,
         remove: kit::MenuItem,
         cx: &Context<SplatRoot>,
     ) -> Line {
         let plan = self.plan;
         let fight = &plan.fights[at];
-        let running = plan.open_encounter == Some(fight.id);
-        let shown = fight_words(plan, fight, line.name, day, running);
+        let running = shown.open.is_some();
         let line = Line {
             name: shown.name,
             ..line
         };
-        let (words, strong) = (shown.words, shown.strong);
-        let saved = fight.saved.as_ref();
+        let saved = shown.saved;
+        // An encounter with only its party is not ready: its next step is the editor.
+        let bare = fight.revision.is_some() && saved.is_none() && !running;
+        let bare = bare && shown.members.is_empty();
+        let (words, strong) = match bare && shown.words.is_empty() {
+            true => ("No creatures yet.".to_owned(), Vec::new()),
+            false => (shown.words, shown.strong),
+        };
         let second = if saved.is_some() && !running {
             kit::status(&kit::Status::new(icons::RUN, words, colors().muted)).into_any_element()
         } else {
@@ -871,21 +909,30 @@ impl Draw<'_> {
         let edit = kit::MenuItem::new("Edit encounter").icon(icons::EDIT);
         items.push(edit.on_click(go(cx, PlanAct::EditEncounter(fight.id))));
         items.push(remove);
-        let start = (!running).then(|| {
-            let target = saved.map(SavedRunInfo::target);
-            let why = (plan.fight_blocked)(fight.id, target.as_ref());
-            let start = || PlanAct::StartFight(path.to_owned());
-            let to = target.map_or_else(start, PlanAct::Resume);
-            self.fight_button(&line.key, &line.name, to, cx)
-                .blocked(why)
-                .into_any_element()
-        });
+        let target = saved.map(SavedRunInfo::target);
+        let why = (plan.fight_blocked)(fight.id, target.as_ref());
+        let to = match target {
+            _ if running => PlanAct::BackToRun,
+            Some(target) => PlanAct::Resume(target),
+            None => PlanAct::StartFight(path.to_owned()),
+        };
+        let button = if bare {
+            let start = kit::MenuItem::new("Start fight").icon(icons::RUN);
+            items.insert(0, start.blocked(why).on_click(go(cx, to)));
+            action(format!("plan-fight-edit-{}", line.key), "Edit")
+                .name(format!("Edit encounter {}", line.name))
+                .on_click(go(cx, PlanAct::EditEncounter(fight.id)))
+        } else {
+            let button = self.fight_button(&line.key, &line.name, to, cx);
+            button.blocked(why.filter(|_| !running))
+        };
         let details = line.open.then(|| {
             let members = shown.members.iter();
             let to =
                 kit::markdown::link_index_of(cx).and_then(|index| index.destination_of(fight.id));
             let read = id(format!("plan-read-encounter-{}", line.key));
             let read = kit::Link::object(read, "Read encounter", to)
+                .act()
                 .on_click(go(cx, PlanAct::ReadEntry(fight.id)));
             let members = members.map(|member| kit::body_text(member.words()));
             kit::v_flex()
@@ -895,7 +942,7 @@ impl Draw<'_> {
         });
         Line {
             second: vec![second],
-            actions: start.into_iter().collect(),
+            actions: vec![button.into_any_element()],
             items,
             details,
             ..line
@@ -1016,6 +1063,12 @@ fn plan_rows(
             if asked { wanted(row) } else { row }
         };
         let mut out = Vec::new();
+        // The two parts have orders of their own, so a line between them says which is which.
+        let part = |words: &'static str| kit::secondary_text(words).pt(XS).into_any_element();
+        let parts = !events.is_empty() && !rows.list.is_empty();
+        if parts {
+            out.push(part("On the Timeline"));
+        }
 
         let ids = events.iter().filter(|_| book.unreadable().is_none());
         let ids: Rc<[RowId]> = ids
@@ -1025,6 +1078,9 @@ fn plan_rows(
             let line = draw.event((at, *event), sessions, book, cx);
             let place = place(&ids, at, &line.name, 0);
             out.push(show(line, place, at, cx));
+        }
+        if parts {
+            out.push(part("In the plan"));
         }
         let ids = rows.list.iter();
         let mut ids: Vec<RowId> = ids

@@ -4,7 +4,9 @@ use pulldown_cmark::{Event, HeadingLevel, Parser, Tag, TagEnd};
 use splat::content::Entry;
 use std::ops::Range;
 
-#[derive(Clone, Copy, Default, PartialEq, Eq, Hash, Debug)]
+#[derive(
+    Clone, Copy, Default, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize,
+)]
 pub enum Section {
     #[default]
     All,
@@ -69,6 +71,7 @@ impl Section {
         match self {
             Self::Spells => "spell",
             Self::Items => "item",
+            Self::Characters => "feat",
             Self::Rules | Self::Glossary => "rule",
             _ => "creature",
         }
@@ -96,7 +99,16 @@ impl Section {
     }
 }
 
-pub use splat::content::dm_words::{NEW_KINDS, PACKAGE_MEANS, kind_help, kind_word};
+pub use splat::content::dm_words::{NEW_KINDS, PACKAGE_MEANS, RARE_KINDS, kind_help, kind_word};
+
+/// The words for what an entry is: `monster ooze` finds creatures, and `npc` finds World notes.
+pub(crate) fn kind_words(entry: &Entry) -> String {
+    match entry.kind.as_str() {
+        "creature" => "Creature Monster".into(),
+        "world" => crate::world::type_label(&crate::world::world_type(entry)),
+        _ => kind_word(category(entry)),
+    }
+}
 
 pub(crate) fn category(entry: &Entry) -> &str {
     entry
@@ -121,7 +133,7 @@ pub fn subtitle(entry: &Entry) -> String {
     }
     if entry.kind == "world" {
         let kind = crate::world::type_label(&crate::world::world_type(entry));
-        return match crate::world::status(entry) {
+        return match &*crate::world::status_words(entry) {
             "" => kind,
             status => format!("{kind} · {status}"),
         };

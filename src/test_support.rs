@@ -1,5 +1,7 @@
 //! Support that unit tests and GUI tests share.
 
+#[path = "test_support/searches.rs"]
+pub mod searches;
 #[path = "test_support/sheets.rs"]
 pub mod sheets;
 

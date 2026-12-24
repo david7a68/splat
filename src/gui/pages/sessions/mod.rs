@@ -25,7 +25,7 @@ pub(crate) mod tests;
 use crate::encounter_run::{Run, SavedRunInfo};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::processing::settings::ProcessingSettings;
-use crate::sessions::page::{Plan, Sessions};
+use crate::sessions::page::{OpenFight, Plan, Sessions};
 use crate::timeline::Book;
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Pixels, Styled, Window, div, px};
 use std::ops::Range;
@@ -75,6 +75,20 @@ fn locked(root: &SplatRoot) -> Option<&'static str> {
 fn busy(root: &SplatRoot) -> Option<&'static str> {
     let form = root.app.sessions.gv_form_open();
     locked(root).or(form.then_some("Finish editing the session details first."))
+}
+
+/// F2 on the page: the details of the open session, or why they wait.
+pub(super) fn rename(root: &mut SplatRoot) -> bool {
+    let blocked = busy(root);
+    let sessions = &mut root.app.sessions;
+    if sessions.gv_templates_shown() || sessions.gv_selected().is_none() {
+        return false;
+    }
+    match blocked {
+        Some(why) => sessions.acts.refuse(why),
+        None => sessions.gv_edit_details(),
+    }
+    true
 }
 
 pub(crate) fn init(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
@@ -268,9 +282,15 @@ pub(crate) fn with_plan<R>(
         draft_fight: &|id| encounters.draft_fight(id),
         fight_blocked: &|id, target| encounters.fight_blocked(id, target),
         run_directory,
-        open_encounter: app.timeline.open_id().and_then(|_| {
-            let source = encounters.run()?.source;
-            kept.names.run_fight(source).map(|at| fights[at].id)
+        open_fight: app.timeline.open_id().and_then(|id| {
+            let run = encounters.run()?;
+            let has_event = app.timeline.of_run(id).next().is_some();
+            let planned = kept.names.run_fight(run.source);
+            Some(OpenFight {
+                planned: planned.filter(|_| !has_event),
+                words: run.state_words(false),
+                back: super::run::back_label(run),
+            })
         }),
     };
     let (sessions, settings) = (&mut app.sessions, &app.processing);
@@ -386,6 +406,7 @@ pub(crate) fn render(
     };
     kit::pane_step::home(home, window, cx);
     let live = root.app.sessions.recording();
+    kit::results::beside_editor(columns.draft.start, window, cx);
     let header = header::render(root, &columns, width, folder_missing, window, cx);
     let column = if kit::menu::is_open(&selector::MENU.into(), window, cx) {
         px(0.)..columns.first
@@ -403,6 +424,23 @@ pub(crate) fn render(
     let start = kit::layer::scroll_room_start(kit::note_editor::frame_inset());
     // One place for the results, so that no view of the page leaves one out.
     let results = acts(root, "session-acts", cx);
+    let sessions = &root.app.sessions;
+    let held = sessions
+        .held_new()
+        .filter(|_| {
+            !sessions.gv_form_open()
+                && !sessions.gv_templates_shown()
+                && !folder_missing
+                && !sessions.gv_locked()
+        })
+        .map(|form| {
+            kit::pane_step::held_form(
+                "session-held",
+                "session",
+                &form.title,
+                kit::clicked(cx, new_item),
+            )
+        });
     let body = kit::Pane::form("session-page")
         .fixed()
         .child(body)
@@ -412,6 +450,7 @@ pub(crate) fn render(
         .size_full()
         .child(room.w(column.end - column.start).child(start))
         .child(div().flex_none().child(header))
+        .children(held)
         .child(div().flex_1().min_h_0().child(body))
         .child(kit::layer::room_end())
         .children(dialog)
@@ -443,6 +482,7 @@ fn notes_view(
         let content = if sessions.gv_none_yet() {
             let button = kit::Button::primary("session-empty-new", "New session")
                 .opens_form()
+                .hint(kit::new_key::hint("New session"))
                 .on_click(kit::clicked(cx, new_item));
             super::page_empty(
                 crate::Page::Sessions,
@@ -458,8 +498,8 @@ fn notes_view(
         return (content, Columns::single(width));
     }
     if matches!(content(sessions), Content::New) {
-        let show_list = !sessions.gv_notes().is_empty() && width >= TWO_COLUMNS_FROM;
-        let previous = sessions.gv_selected_note().filter(|_| !show_list);
+        let beside = comparison::available(root) && width >= TWO_COLUMNS_FROM;
+        let previous = sessions.gv_selected_note().filter(|_| !beside);
         let previous = previous.map(|note| {
             let words = format!("Previously selected · {} · {}", note.label(), note.date);
             kit::secondary_text(words).pb(theme::S)
@@ -471,19 +511,20 @@ fn notes_view(
                 .children(previous)
                 .child(form::fields(root, cx)),
         ));
-        if !show_list {
+        if !beside {
             return (form.into_any_element(), Columns::single(width));
         }
         let left = session::left_column(width, width);
-        let list = list::render(root, false, cx);
-        let list = div().size_full().pr(theme::S).child(list);
+        let last = comparison::render(root, cx);
+        let last = div().size_full().pr(theme::S).child(last);
         let body = kit::flex_row()
             .size_full()
             .gap(theme::L)
-            .child(left.render(width, list, window, cx))
+            .child(left.render(width, last, window, cx))
             .child(div().flex_1().min_w_0().h_full().child(form));
         return (body.into_any_element(), Columns::single(width));
     }
+    comparison::form_closed(root);
     session::render(root, width, window, cx)
 }
 

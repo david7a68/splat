@@ -15,7 +15,7 @@ use gpui_component::Sizable as _;
 use gpui_component::input::Textarea;
 use pointer::{Dropped, Press};
 use splat_content_ui::note_editor::history::{Applied, BodyRevision, Edit, Snapshot};
-use splat_content_ui::note_editor::{Managed, NoteModel};
+use splat_note_editor::{Managed, NoteModel};
 use state::{Ed, Frame, NoteState, edit, event};
 use std::ops::Range;
 use std::rc::Rc;
@@ -384,12 +384,7 @@ impl NoteEditor {
         let (model, words) = (&editor.model, editor.words.clone());
         let drawn = model.stamp(());
         let selection = model.drawn_selection();
-        let Range { mut start, end } = editor.window();
-        let body = self.visual.previews.as_ref().map(|items| items.body_start);
-        let open = frame.hole.as_ref().map_or(usize::MAX, |open| open.start);
-        if let Some(body) = body.filter(|body| open >= *body) {
-            start = start.max(body);
-        }
+        let Range { start, end } = editor.window();
         let view = if model.is_source() {
             View::Literal
         } else {
@@ -431,10 +426,10 @@ impl NoteEditor {
             .passage(editor.passage(cx))
             .replace(find::Replacer {
                 editor: state.entity_id(),
-                edit: Rc::new(move |at, window, cx| {
+                edit: Rc::new(move |found, window, cx| {
                     let editor = editing.upgrade();
                     editor.is_some_and(|editor| {
-                        edit(&editor, window, cx, |ed| ed.edit_match(&drawn, at))
+                        edit(&editor, window, cx, |ed| ed.edit_match(&drawn, found))
                     })
                 }),
                 apply: Rc::new(move |query, ranges, with, window, cx| {
@@ -447,7 +442,7 @@ impl NoteEditor {
                 }),
             })
             .source_probe(&editor.probe)
-            .spelling(editor.marks.clone())
+            .spelling(Some(editor.marks.clone()))
             .table_editor(frame.tables)
             .heading_folds(frame.headings)
             .on_press_source(move |at, down, window, cx| {
@@ -477,6 +472,14 @@ impl NoteEditor {
             reader = reader.on_own_note(move |note, window, cx| on_note(note, window, cx));
         }
         match (seat, area) {
+            // The text area has the keys, and the page draws its block.
+            (None, Some(area)) if model.covered() => {
+                let keys = div().absolute().w_full().h_0().overflow_hidden();
+                let page = div().relative().w_full();
+                page.child(keys.child(area))
+                    .child(reader)
+                    .into_any_element()
+            }
             (None, Some(area)) => {
                 let column = super::v_flex().w_full();
                 let line = div().w_full().max_w(self.prose_measure).child(area);
@@ -504,7 +507,10 @@ impl NoteEditor {
         } else if editor.escape_armed {
             context.add("NoteEscaped");
         }
-        let (padding, right) = (state.clone(), state.clone());
+        if !self.in_tile {
+            context.add(NOTE_LEVELS);
+        }
+        let right = state.clone();
         let (search, replace) = (find.clone(), find.clone());
         let (reading, editing) = (NoteHandle(state.clone()), NoteHandle(state.clone()));
         let part = part
@@ -512,17 +518,12 @@ impl NoteEditor {
             .track_focus(&editor.focus.clone().tab_stop(at_rest))
             .ty(Type::Prose)
             .text_color(colors().text)
-            .on_mouse_down(MouseButton::Left, move |down, window, cx| {
-                let free = !window.default_prevented();
-                if free && padding.read(cx).in_open_area(down.position, cx) {
-                    event(&padding, window, cx, |ed| ed.pointer_down(Press::At, down));
-                    claim_press(window, cx);
-                }
-            })
-            .capture_any_mouse_down(move |event, window, cx| {
-                if event.button == MouseButton::Right
-                    && edit(&right, window, cx, |ed| {
-                        ed.context_menu(Some(event.position))
+            .on_mouse_down(MouseButton::Left, press_beside(state))
+            .capture_any_mouse_down(move |down, window, cx| {
+                if down.button == MouseButton::Right
+                    && event(&right, window, cx, |ed| {
+                        ed.land();
+                        ed.context_menu(Some(down.position))
                     })
                 {
                     claim_press(window, cx);
@@ -535,7 +536,8 @@ impl NoteEditor {
             .on_action(move |_: &find::FindReplace, window, cx| {
                 replace.in_editor(&editing, true, window, cx);
             });
-        keys::keys(part, state).children(link_layer::layer(state, &self.id, window, cx))
+        keys::keys(part, state, self.in_tile)
+            .children(link_layer::layer(state, &self.id, window, cx))
     }
 
     fn with_search(&self, frame: Div, find: &find::FindHandle) -> Div {
@@ -564,12 +566,17 @@ impl NoteEditor {
     }
 }
 
-fn on<E>(
+/// A press that nothing in the note took goes to the row at its height.
+fn press_beside(
     state: &Entity<NoteState>,
-    act: impl Fn(&mut Ed, &E) + 'static,
-) -> impl Fn(&E, &mut Window, &mut App) + 'static {
+) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + Clone + 'static {
     let state = state.clone();
-    move |given, window, cx| event(&state, window, cx, |ed| act(ed, given))
+    move |down, window, cx| {
+        if !window.default_prevented() && state.read(cx).beside_rows(down.position.y) {
+            event(&state, window, cx, |ed| ed.pointer_down(Press::At, down));
+            claim_press(window, cx);
+        }
+    }
 }
 
 /// Keeps what a drag brings over the editor, and draws its caret.
@@ -699,30 +706,20 @@ impl RenderOnce for NoteEditor {
         let editor = state.read(cx);
         let find = self.find.clone().unwrap_or(editor.search.clone());
         let scroll = editor.scroll.clone();
-        let empty = editor.words.is_empty() && frame.hole.is_none();
-        let (focused, at_rest) = (editor.owns_keys(window, cx), frame.hole.is_none());
+        let (focused, at_rest) = (editor.owns_keys(window, cx), editor.model.seat().is_none());
+        let empty = editor.words.is_empty() && at_rest;
         let (fill, scrolls) = (self.height == Height::Fill, self.height != Height::Content);
         let in_page = self.scroll.is_some() && !scrolls;
         let line = Type::Prose.line_px();
-        let menu = spelling::context_layer(&state, &frame.tables, window, cx);
-        let press_end = || {
-            on(&state, |ed, event: &MouseDownEvent| {
-                ed.pointer_down(Press::End, event)
-            })
-        };
+        let menu = spelling::context_layer(&state, &frame.tables, self.in_tile, window, cx);
         let words = if empty {
-            div()
-                .on_mouse_down(MouseButton::Left, press_end())
-                .child(super::secondary_text(EMPTY_HINT))
-                .into_any_element()
+            super::secondary_text(EMPTY_HINT).into_any_element()
         } else {
             let area = (!at_rest).then(|| self.area(&state, &frame, cx));
             self.document_view(&state, frame, &find, area, cx)
         };
         let below = div().flex_1().min_h(if in_page { px(0.) } else { line });
-        let mut column = super::v_flex()
-            .child(words)
-            .child(below.on_mouse_down(MouseButton::Left, press_end()));
+        let mut column = super::v_flex().child(words).child(below);
         let view = scroll.bounds().size.height;
         if above.is_some() {
             column = column.flex_grow(1.);
@@ -812,7 +809,11 @@ impl RenderOnce for NoteEditor {
             let own = !self.marked_by_caller;
             let inset = if fill && own { frame_inset() } else { px(0.) };
             let marked = (keys && at_rest) || drop;
-            page_frame((marked && own).then_some(&state), inset)
+            // The margin of the page is outside the frame, up to the reach of a splitter.
+            let margin = div().absolute().top_0().bottom_0().w(frame_inset() + S);
+            let margin = margin.left(inset - frame_inset() - S);
+            let margin = margin.on_mouse_down(MouseButton::Left, press_beside(&state));
+            page_frame((marked && own).then_some(&state), inset).children(own.then_some(margin))
         } else {
             field::frame(keys || drop, line, false)
                 .px(frame_inset() - HAIRLINE_WIDTH)
@@ -854,15 +855,17 @@ pub enum NoteKeyAct {
     Open,
     TableMenu,
     Insert,
+    Level,
     /// Another binding has the key: for the shortcut list only.
     Other,
 }
 
-use Chord::{Ctrl, CtrlAltArrows, CtrlShift, Plain, Shift};
+use Chord::{Ctrl, CtrlAltArrows, CtrlShift, CtrlZeroToFour, Plain, Shift};
 use NoteKeyAct as Act;
 
 const NOTE_EDITOR: &str = "NoteEditor";
 const LINK_PICKER: &str = "LinkPicker";
+const NOTE_LEVELS: &str = "NoteLevels";
 
 const FOLD_KEYS: &[Chord] = &[
     CtrlShift("["),
@@ -878,9 +881,18 @@ const OPEN_KEYS: &[Chord] = &[
 pub const KEYS: &[KeyRow<NoteKeyAct>] = &[
     KeyRow::new(Act::Other, &[Ctrl("b")], "Toggle bold"),
     KeyRow::new(Act::Other, &[Ctrl("i")], "Toggle italic"),
+    KeyRow::new(
+        Act::Level,
+        &[CtrlZeroToFour],
+        "Plain text, or heading 1 to 4",
+    ),
     KeyRow::new(Act::Other, &[Ctrl("k")], "Link words or change a link"),
     KeyRow::new(Act::Other, &[Ctrl("enter")], "Open the link at the caret"),
-    KeyRow::new(Act::Source, &[Ctrl("e")], "Switch Source and Formatted"),
+    KeyRow::new(
+        Act::Source,
+        &[Ctrl("e")],
+        "Switch between Markdown and Formatted",
+    ),
     KeyRow::new(Act::Insert, &[CtrlAltArrows], "Add a table row or column"),
     KeyRow::new(Act::TableMenu, &[Shift("f10")], "Open the menu here"),
     KeyRow::new(Act::Fold, FOLD_KEYS, "Fold the section at the caret"),
@@ -888,7 +900,11 @@ pub const KEYS: &[KeyRow<NoteKeyAct>] = &[
     KeyRow::new(Act::Other, &[Plain("tab"), Ctrl("]")], "Nest the list item"),
     KeyRow::new(Act::Other, &[Shift("tab"), Ctrl("[")], "Move the item out"),
     KeyRow::new(Act::Other, &[Plain("escape")], "Let Tab leave the note"),
-    KeyRow::new(Act::Other, &[Plain("/")], "Add a link, NPC, image or table"),
+    KeyRow::new(
+        Act::Other,
+        &[Plain("/")],
+        "Add a link, note, image or format",
+    ),
     KeyRow::new(Act::Other, &[Plain("[[")], "Find a note to link"),
     KeyRow::new(Act::Other, &[CtrlShift("v")], "Paste as plain text"),
     KeyRow::new(Act::Other, &[CtrlShift("z")], "Redo the last edit"),
@@ -906,6 +922,12 @@ pub fn bindings(cx: &App) -> Vec<gpui::KeyBinding> {
         vec![(action, Some(NOTE_EDITOR))]
     };
     super::key_table::bindings(KEYS, act, cx)
+}
+
+/// The note with the keyboard takes Ctrl with a digit for the level of a line (`keys::keys`).
+pub fn takes_level_keys(window: &Window) -> bool {
+    let stack = window.context_stack();
+    stack.iter().any(|context| context.contains(NOTE_LEVELS))
 }
 
 /// An open link picker takes Escape before the page does.

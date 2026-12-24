@@ -40,14 +40,21 @@ pub fn repair_problem(path: &str, text: &str) -> (Option<String>, Option<usize>)
             return (Some(problem), None);
         };
         if let Some((bracket, line)) = open_bracket(yaml) {
-            let thing = if bracket == '[' { "list" } else { "mapping" };
-            let words = format!("Line {line} opens a {thing} with {bracket} that never closes.");
+            let (thing, end) = match bracket {
+                '[' => ("list", ']'),
+                _ => ("group", '}'),
+            };
+            let words = format!(
+                "Line {line} opens a {thing} with {bracket} that never closes. Add {end} at its end."
+            );
             return (Some(words), Some(line));
         }
         let Some(line) = error.location().map(|at| at.line() + 1) else {
             return (Some(problem), None);
         };
-        let words = format!("Check the YAML on line {line}. Use a name, a colon and its value.");
+        let words = format!(
+            "Check line {line}. A property is a name, a colon and a value, as in splat_name: Goblin."
+        );
         (Some(words), Some(line))
     })
 }
@@ -85,6 +92,7 @@ fn note_property(text: &str, property: &str) -> Option<String> {
         .find_map(|line| serde_yaml_ng::from_str(line.strip_prefix(property)?).ok())
 }
 
+const OTHER_ID: &str = "has another splat_id than the one that Splat knows";
 pub const DELETED_MANIFEST: &str = "The package manifest was deleted. Entries are still available. Write it again, or restore it from a backup.";
 pub fn manifest_fault_tone(on_disk: bool) -> crate::design::Tone {
     if on_disk {
@@ -342,7 +350,7 @@ impl PackageCopy {
         let entries = &folder.entries;
         if let Some(error) = folder.errors.first() {
             return Err(format!(
-                "Repair {} before registering this {kind}. {}",
+                "Repair {} before you add this {kind}. {}",
                 error.path, error.message
             ));
         }
@@ -654,7 +662,7 @@ impl Campaigns {
         let campaign = self.choice_campaign(owner)?;
         let module = self
             .registered_module(package)
-            .ok_or("Package is no longer registered.")?;
+            .ok_or("This package is no longer in Splat.")?;
         let document = CampaignDocument::load(&campaign)?;
         let folder = content::read_folder(&module.path)?;
         let entries = content::formats::Readable::new(&folder.entries);
@@ -1351,7 +1359,7 @@ impl Catalogue {
             let problem = match &text {
                 _ if !exists => DELETED_MANIFEST.to_owned(),
                 Some(text) if Entry::parse(&path, text).is_ok() => {
-                    format!("{path} has another identity")
+                    format!("{path} {OTHER_ID}")
                 }
                 _ => {
                     let line = text.as_ref().and_then(|text| repair_problem(&path, text).1);
@@ -1374,7 +1382,7 @@ impl Catalogue {
             self.manifest_problems.insert(module.id, repair);
             let namespace = ManifestRepair::namespace(module, &entries);
             let mut manifest = builtin_manifest();
-            manifest.path = path;
+            manifest.path = path.clone();
             manifest.id = module.id;
             manifest.key = None;
             manifest.name = module.name.clone();
@@ -1388,17 +1396,29 @@ impl Catalogue {
         let errors = folder.errors.iter();
         self.errors
             .extend(errors.map(|e| format!("{} / {}: {}", module.name, e.path, e.message)));
-        let mut manifests = entries.iter().filter(|entry| entry.kind == "package");
-        let (Some(manifest), None, false) = (
-            manifests.next().filter(|manifest| manifest.id == module.id),
-            manifests.next(),
-            entries.iter().any(|entry| entry.kind == "campaign"),
-        ) else {
-            self.errors.push(format!(
-                "{}: package identity or ownership does not match its registration.",
-                module.name
-            ));
-            return Ok(());
+        let manifest = entries.iter().filter(|entry| own(entry));
+        let manifest = manifest.min_by_key(|entry| entry.path != "Package.md");
+        let mut others = entries.iter().filter(|entry| {
+            entry.kind == "campaign" || entry.kind == "package" && Some(*entry) != manifest
+        });
+        let problem = match (manifest, others.next()) {
+            (Some(manifest), None) => Ok(manifest),
+            (_, Some(other)) if other.kind == "campaign" => Err(format!(
+                "{} is the file of a campaign. Move it out of this package folder.",
+                other.path
+            )),
+            (Some(manifest), Some(other)) => Err(format!(
+                "{} is a second package file. Keep {}, and move the other one out of this folder.",
+                other.path, manifest.path
+            )),
+            (None, _) => Err(format!("{path} {OTHER_ID}.")),
+        };
+        let manifest = match problem {
+            Ok(manifest) => manifest,
+            Err(why) => {
+                self.errors.push(format!("{}: {why}", module.name));
+                return Ok(());
+            }
         };
         let namespace = manifest
             .fields
@@ -3107,8 +3127,25 @@ mod tests {
         assert!(
             catalogue.manifest_problems[&module.id]
                 .problem
-                .contains("another identity")
+                .contains(OTHER_ID)
         );
+        fs::write(&manifest, &before).unwrap();
+        for (path, kind, words) in [
+            (
+                "Package copy.md",
+                "package",
+                "is a second package file. Keep Package.md",
+            ),
+            ("Campaign.md", "campaign", "is the file of a campaign."),
+        ] {
+            let kind = format!("splat_kind: {kind}");
+            let extra = temp.path().join(path);
+            fs::write(&extra, before.replace("splat_kind: package", &kind)).unwrap();
+            let catalogue = Catalogue::load(std::slice::from_ref(&module), None).unwrap();
+            let errors = catalogue.errors.join("\n");
+            assert!(errors.contains(&format!("{path} {words}")), "{errors}");
+            fs::remove_file(&extra).unwrap();
+        }
         fs::write(&manifest, before).unwrap();
         assert!(
             Catalogue::load(&[module], None)
