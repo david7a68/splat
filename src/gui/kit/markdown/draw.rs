@@ -141,9 +141,9 @@ pub(super) fn runs(looks: &[(Range<usize>, parse::Look)]) -> Vec<TextRun> {
             font: crate::gui::theme::font(family, weight, style),
             color: look.color,
             background_color: None,
-            underline: look.underline.then_some(UnderlineStyle {
+            underline: look.underline.map(|color| UnderlineStyle {
                 thickness: HAIRLINE_WIDTH,
-                color: Some(look.color),
+                color: Some(color),
                 wavy: false,
             }),
             strikethrough: look.struck.then_some(StrikethroughStyle {

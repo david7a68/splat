@@ -13,7 +13,7 @@ use crate::state_context::StateContext;
 use gpui::{AnyElement, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px};
 use pulldown_cmark::{Event, Tag};
 use splat::content::Entry;
-use splat::content::dice_text::{self, D20, DamagePart, RollLink};
+use splat::content::dice_text::{self, D20, RollLink};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -222,9 +222,9 @@ fn action(out: &mut Out<'_>, paragraph: &str, action: &Action) {
     } else {
         kit::target(row, name.clone())
     };
-    let result = (!fight).then(|| result(out, &id, &[chip])).flatten();
+    let armed = (!fight).then(|| armed(out, &id, &[chip])).flatten();
     let line = kit::h_flex().w_full().flex_wrap().gap_x(S);
-    out.push(line.child(row).children(result));
+    out.push(line.child(row).children(armed));
     let text = out
         .actions
         .borrow_mut()
@@ -236,16 +236,6 @@ fn action(out: &mut Out<'_>, paragraph: &str, action: &Action) {
 
 fn title_of(chip: &Chip) -> &str {
     crate::design::reader::run_in_title(&chip.text).unwrap_or_default()
-}
-
-pub(super) fn damage_link(name: &str, part: &DamagePart) -> RollLink {
-    let mut part = part.clone();
-    part.when = None;
-    part.dice = part.dice.replace('−', "-");
-    RollLink::Damage {
-        label: name.to_owned(),
-        parts: vec![part],
-    }
 }
 
 /// The words of the note after the title, with each printed number as a roll of its own. In a
@@ -337,7 +327,7 @@ pub(super) fn action_text(
                 } else {
                     part.dice.replace('−', "-")
                 };
-                (damage_link(name, part), words)
+                (RollLink::damage(name, part), words)
             }
             _ => (span.link, shown.to_owned()),
         };
@@ -347,50 +337,21 @@ pub(super) fn action_text(
     prose.into()
 }
 
-/// What an armed action waits for, or what the last press rolled.
-fn result(out: &Out<'_>, id: &gpui::ElementId, chips: &[&Chip]) -> Option<gpui::Div> {
+/// What an armed action waits for.
+fn armed(out: &Out<'_>, id: &gpui::ElementId, chips: &[&Chip]) -> Option<gpui::Div> {
     let ctx = out.ctx.as_ref()?;
-    if let Some(view) = plain::armed_under(ctx, chips) {
-        return Some(kit::roll_link::armed_line(
-            &view,
-            |at| parts::child(id, format!("armed-{at}")),
-            |button, action| {
-                let ctx = ctx.clone();
-                button.on_click(move |_, window, _| {
-                    plain::send_armed_action(&ctx, action);
-                    window.refresh();
-                })
-            },
-        ));
-    }
-    let links: Vec<&RollLink> = chips.iter().map(|chip| &chip.link).collect();
-    plain::preview_parts(ctx, &out.text.rolls, &links).map(preview_line)
-}
-
-fn preview_line(parts: Vec<plain::PreviewPart>) -> gpui::Div {
-    let c = colors();
-    let muted = |words| kit::text(Type::Body, c.muted, words);
-    let mut line = kit::wrapping_row().gap(S).child(muted("Preview"));
-    for (at, part) in parts.into_iter().enumerate() {
-        if at > 0 {
-            line = line.child(muted("·"));
-        }
-        line = match (part.name, part.hover) {
-            (Some(name), Some(hover)) => {
-                let words = div()
-                    .id(("roll-preview-part", at))
-                    .role(gpui::Role::Label)
-                    .aria_label(name.clone())
-                    .child(kit::text(Type::Strong, c.text, part.words));
-                line.child(kit::target(
-                    kit::WithTooltip::with_tooltip(words, hover),
-                    name,
-                ))
-            }
-            _ => line.child(kit::text(Type::Body, c.text, part.words)),
-        };
-    }
-    line
+    let view = plain::armed_under(ctx, chips)?;
+    Some(kit::roll_link::armed_line(
+        &view,
+        |at| parts::child(id, format!("armed-{at}")),
+        |button, action| {
+            let ctx = ctx.clone();
+            button.on_click(move |_, window, _| {
+                plain::send_armed_action(&ctx, action);
+                window.refresh();
+            })
+        },
+    ))
 }
 
 fn spell_tiles(out: &mut Out<'_>, tiles: &[SpellTile]) {
@@ -452,14 +413,14 @@ fn spell_tiles(out: &mut Out<'_>, tiles: &[SpellTile]) {
             },
         ));
     }
-    let result = result(out, &id, &chips);
+    let armed = armed(out, &id, &chips);
     out.push(
         kit::v_flex()
             .pt(XS)
             .pb(S)
             .gap(XS)
             .child(row)
-            .children(result),
+            .children(armed),
     );
     if out.ctx.as_ref().and_then(rolls::roller).is_some() {
         let casts: Vec<_> = tiles.iter().filter(|spell| spell.cast_on_run()).collect();
@@ -561,6 +522,31 @@ fn ability_row(out: &Out<'_>, entry: &Entry, ability: &str) -> AnyElement {
     kit::find::line(row)
 }
 
+/// The roll that a vital number prints: the initiative, or the dice of the hit points.
+fn roll_of(label: &str, entry: &Entry, shown: &str) -> Option<RollLink> {
+    match label {
+        "INITIATIVE" => {
+            let bonus = stat(entry, "initiative")?;
+            Some(RollLink::d20(D20::Check, bonus, "Initiative"))
+        }
+        "HIT POINTS" => {
+            let mut dice = dice_text::loose(shown, "Hit Points").into_iter();
+            dice.next().map(|(_, link)| link)
+        }
+        _ => None,
+    }
+}
+
+fn vital_roll(out: &Out<'_>, shown: &str, link: RollLink) -> gpui::Div {
+    let id = format!("vital-{}", rolls::link_label(&link));
+    let keyboard = out.keyboard(&id);
+    let name = rolls::number_name(&link, shown);
+    let (id, words, source) = (out.child(id), shown.to_owned(), out.text.rolls.clone());
+    let number = kit::RollNumber::new(id, words, Type::Prose, link, source);
+    let number = number.tracked(&keyboard.focus, keyboard.ring, out.ctx.as_ref());
+    kit::h_flex().child(keyboard.on(number, &name))
+}
+
 fn vitals(out: &mut Out<'_>, entry: &Entry) {
     let c = colors();
     let rows = creature::vital_rows(entry);
@@ -605,8 +591,13 @@ fn vitals(out: &mut Out<'_>, entry: &Entry) {
                 c.result.warning,
                 format!("{} {shown}", crate::gui::icons::WARN),
             ),
-            None if live.is_none() && printed.is_none() => kit::text(Type::Prose, c.muted, shown),
-            None => kit::text(Type::Prose, c.text, shown),
+            None => match roll_of(label, entry, &shown).filter(|_| live.is_none()) {
+                Some(link) => vital_roll(out, &shown, link),
+                None if live.is_none() && printed.is_none() => {
+                    kit::text(Type::Prose, c.muted, shown)
+                }
+                None => kit::text(Type::Prose, c.text, shown),
+            },
         };
         let note = printed.filter(|_| live.is_some_and(|live| live != number));
         let note = note.map(|words| format!("printed {}", creature::unbroken_dice(words)));

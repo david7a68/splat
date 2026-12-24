@@ -1,9 +1,8 @@
 //! Rolls in a stat block or a sheet. An action is a tile: in a run a press arms it, elsewhere it
-//! previews. A roll changes nothing.
+//! rolls. A roll changes nothing.
 use crate::design::{self, signed};
 use crate::library::reader::SpellDisplay;
 use crate::library::spells::SpellTile;
-use crate::lookup::{Folder, NoteFile};
 pub use crate::rolls as plain;
 use crate::state_context::{Slot, StateContext};
 use splat::content::dice_text::{self, D20, DamagePart, RollLink};
@@ -26,49 +25,15 @@ pub enum Intent {
     Action,
 }
 
-/// Whose roll it is. The tiles of a file keep its last roll, and a file is never found by its name:
-/// a sync copy can have the same note id.
+/// Whose roll it is, as the answer names it.
 #[derive(Clone, Debug)]
 pub struct RollSource {
     name: Arc<str>,
-    file: Option<(Folder, NoteFile)>,
 }
 
 impl RollSource {
-    pub fn file(name: &str, folder: Folder, file: NoteFile) -> Self {
-        Self {
-            file: Some((folder, file)),
-            ..Self::text(name)
-        }
-    }
-
     pub fn text(name: &str) -> Self {
-        let (name, file) = (name.into(), None);
-        Self { name, file }
-    }
-
-    fn outcome_slot(&self, ctx: &StateContext) -> Option<Slot<Outcome>> {
-        let owner = (ctx.get(CAMPAIGN), self.file.as_ref()?);
-        Some(Slot::new("roll_preview_outcome").with(owner))
-    }
-
-    fn last_outcome(&self, ctx: &StateContext) -> Option<Outcome> {
-        let mut outcome = ctx.get(self.outcome_slot(ctx)?)?;
-        for rolled in outcome.first.iter_mut().chain(&mut outcome.damage) {
-            self.name.as_ref().clone_into(&mut rolled.who);
-        }
-        Some(outcome)
-    }
-
-    fn summary(&self, outcome: &Outcome) -> Option<NumberPreview> {
-        let totals: Vec<_> = outcome.rolls().map(Rolled::headline).collect();
-        let answers: Vec<_> = outcome.rolls().map(Rolled::answer).collect();
-        (!totals.is_empty()).then(|| NumberPreview {
-            entry: self.name.to_string(),
-            total: totals.join(" · "),
-            answer: answers.join("\n"),
-            detail: outcome.lines(None).join("\n"),
-        })
+        Self { name: name.into() }
     }
 }
 
@@ -89,6 +54,8 @@ const ARMED_ACTION: Slot<ArmedAction> = Slot::new("roll_armed_action");
 const CAST: Slot<(usize, String)> = Slot::new("roll_cast");
 const PREVIEW: Slot<Random> = Slot::new("roll_preview_random");
 const CAMPAIGN: Slot<Uuid> = Slot::new("roll_preview_campaign");
+const PLACE: Slot<u64> = Slot::new("roll_place");
+const HIDDEN: Slot<()> = Slot::new("roll_answer_hidden");
 
 /// The press of this frame. A press left by the previous campaign does not roll here.
 pub fn take_ask(ctx: &StateContext, campaign: Option<Uuid>) -> Option<Ask> {
@@ -96,6 +63,19 @@ pub fn take_ask(ctx: &StateContext, campaign: Option<Uuid>) -> Option<Ask> {
     let same = ctx.get(CAMPAIGN) == campaign;
     ctx.put(CAMPAIGN, campaign);
     ask.filter(|_| same)
+}
+
+/// The pane that has the pointer or the keyboard. The answer of its next roll stands at its foot.
+pub fn set_place(ctx: &StateContext, pane: Option<u64>) {
+    ctx.put(PLACE, pane);
+}
+
+pub fn hide_answer(ctx: &StateContext) {
+    ctx.set(HIDDEN, ());
+}
+
+pub fn take_hidden(ctx: &StateContext) -> bool {
+    ctx.take(HIDDEN).is_some()
 }
 
 pub fn ask_cast(ctx: &StateContext, spell: &str) {
@@ -160,11 +140,6 @@ impl Ask {
             inspired: false,
             intent: Intent::Action,
         }
-    }
-
-    /// The answer stands beside the pressed control. The tiles of a file show it themselves.
-    pub fn answers(&self) -> bool {
-        self.intent == Intent::Number || self.entry.file.is_none()
     }
 
     pub fn hold(&mut self, shift: bool, command: bool) {
@@ -385,11 +360,18 @@ impl Rolled {
         words
     }
 
-    /// Beside the pressed control, which already says who and what: the total, then its dice.
-    fn answer(&self) -> String {
-        let words = [Some(&*self.headline()), self.natural_words()];
+    /// The total under a line that already says what the roll is, then its dice.
+    fn answer(&self) -> (String, String) {
+        let total = match &self.link {
+            RollLink::Damage { .. }
+            | RollLink::D20 {
+                what: D20::Attack, ..
+            } => self.headline(),
+            _ => self.total.to_string(),
+        };
+        let words = [Some(&*total), self.natural_words()];
         let words: Vec<_> = words.into_iter().flatten().collect();
-        format!("{} · {}", words.join(" · "), self.parts_words())
+        (words.join(" · "), self.parts_words())
     }
 
     pub fn changed_words(&self) -> Option<String> {
@@ -852,12 +834,40 @@ pub fn reroll(
     Ok((outcome, face(&old), face(&new)))
 }
 
-#[derive(Clone)]
+/// A roll outside a fight, as the foot of its pane says it.
+#[derive(Clone, Debug)]
 pub struct NumberPreview {
+    /// The key of the pane that the DM pressed in.
+    pub place: Option<u64>,
     pub entry: String,
-    pub total: String,
-    pub answer: String,
+    pub name: String,
+    /// Each total with its dice.
+    pub totals: Vec<(String, String)>,
     pub detail: String,
+}
+
+fn answer_name(ask: &Ask) -> String {
+    let own = |label: &str| *label == *ask.entry.name;
+    let name = match &ask.link {
+        RollLink::D20 {
+            what: D20::Attack,
+            label,
+            ..
+        } => label.clone(),
+        RollLink::D20 { what, label, .. } => d20_words(*what, label),
+        RollLink::Damage { label, .. } if own(label) => "damage".to_owned(),
+        RollLink::Damage { label, .. } => label.clone(),
+        RollLink::Dice { label, dice } if label.is_empty() || own(label) => dice.clone(),
+        RollLink::Dice { label, dice } => format!("{label}, {dice}"),
+        RollLink::SaveDc {
+            label, ability, dc, ..
+        } => format!("{label}, DC {dc} {ability} save"),
+    };
+    match ask.mode {
+        Mode::Advantage => format!("{name} with advantage"),
+        Mode::Disadvantage => format!("{name} with disadvantage"),
+        Mode::Normal | Mode::Critical => name,
+    }
 }
 
 fn preview_dice() -> Random {
@@ -868,18 +878,21 @@ fn preview_dice() -> Random {
     Random::seeded(seed)
 }
 
-/// None for the tile of a file, which shows the outcome itself.
+/// None when there is nothing to roll, as in a save without damage.
 pub fn preview(ctx: &StateContext, ask: &Ask) -> Option<NumberPreview> {
     let mut random = ctx.get(PREVIEW).unwrap_or_else(preview_dice);
     let entry = &ask.entry;
     let outcome = make(&entry.name, &ask.link, ask.mode, (0, 0), None, &mut random);
     ctx.set(PREVIEW, random);
     let outcome = outcome.ok()?;
-    let preview = entry.summary(&outcome).filter(|_| ask.answers());
-    if let Some(slot) = entry.outcome_slot(ctx) {
-        ctx.set(slot, outcome);
-    }
-    preview
+    let totals: Vec<_> = outcome.rolls().map(Rolled::answer).collect();
+    (!totals.is_empty()).then(|| NumberPreview {
+        place: ctx.get(PLACE),
+        entry: entry.name.to_string(),
+        name: answer_name(ask),
+        totals,
+        detail: outcome.lines(None).join("\n"),
+    })
 }
 
 #[derive(Clone, Debug)]
@@ -1187,17 +1200,6 @@ pub struct PreviewPart {
     pub hover: Option<String>,
 }
 
-pub fn preview_parts(
-    ctx: &StateContext,
-    entry: &RollSource,
-    links: &[&RollLink],
-) -> Option<Vec<PreviewPart>> {
-    let outcome = entry.last_outcome(ctx).filter(|_| roller(ctx).is_none())?;
-    links
-        .contains(&&outcome.link)
-        .then(|| outcome_parts(&outcome))
-}
-
 pub fn outcome_parts(outcome: &Outcome) -> Vec<PreviewPart> {
     let mut parts = Vec::new();
     for rolled in outcome.rolls() {
@@ -1217,16 +1219,6 @@ pub fn outcome_parts(outcome: &Outcome) -> Vec<PreviewPart> {
         }));
     }
     parts
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub fn preview_words(
-    ctx: &StateContext,
-    entry: &RollSource,
-    links: &[&RollLink],
-) -> Option<Vec<String>> {
-    let parts = preview_parts(ctx, entry, links)?;
-    Some(parts.into_iter().map(|part| part.words).collect())
 }
 
 #[cfg(test)]
@@ -1254,48 +1246,59 @@ mod tests {
     }
 
     #[test]
-    fn preview_belongs_to_one_file_even_with_a_duplicate_id() {
+    fn an_answer_names_its_entry_and_its_roll() {
         let ctx = StateContext::new();
-        let member = Uuid::from_u128(1);
-        let file = |id, path: &str| NoteFile::new(id, path);
-        let own = file(member, "Characters/Ash.md");
-        let ash = RollSource::file("Ash", Folder::Campaign, own.clone());
-        let link = attack(vec![part("2d6+2", "Bludgeoning", None)]);
-        let roll = |source: &RollSource| {
-            Ask::action(Some(&ctx), source, link.clone(), None).send(&ctx);
-            preview(&ctx, &take_ask(&ctx, None).unwrap());
+        let said = |entry: &str, link: RollLink, mode| {
+            let entry = RollSource::text(entry);
+            let ask = Ask {
+                mode,
+                ..Ask::action(Some(&ctx), &entry, link, None)
+            };
+            preview(&ctx, &ask).map(|roll| (roll.entry, roll.name, roll.totals.len()))
         };
-        roll(&ash);
-        let shown = |source: &RollSource| preview_words(&ctx, source, &[&link]);
-        let original = shown(&ash).expect("the member rolled");
-        let renamed = RollSource::file("Ash the Bold", Folder::Campaign, own.clone());
-        let parts = preview_parts(&ctx, &renamed, &[&link]).unwrap();
-        let mut names = parts.into_iter().filter_map(|part| part.name);
-        assert!(names.any(|name| name.starts_with("Ash the Bold, Grab")));
-        let copy = file(member, "Characters/Ash copy.md");
-        let other_id = file(Uuid::from_u128(2), own.path());
-        for other in [
-            RollSource::file("Ash", Folder::Campaign, copy),
-            RollSource::file("Ash", Folder::Campaign, other_id),
-            RollSource::file("Ash", Folder::Package(member), own.clone()),
-            RollSource::text("Ash"),
+        let dice = |label: &str| RollLink::Dice {
+            label: label.into(),
+            dice: "2d8".into(),
+        };
+        let fire = RollLink::Damage {
+            label: "Fireball".into(),
+            parts: vec![part("8d6", "Fire", None)],
+        };
+        let save = |damage: Vec<DamagePart>| RollLink::SaveDc {
+            label: "Acid Breath".into(),
+            ability: "Dexterity".into(),
+            dc: 18,
+            success: dice_text::OnSave::Half,
+            damage,
+        };
+        let breath = save(vec![part("12d8", "Acid", None)]);
+        let hit = attack(vec![part("2d6+2", "Bludgeoning", None)]);
+        let check = RollLink::d20(D20::Check, 2, "Strength");
+        for (entry, link, mode, name, totals) in [
+            ("Ash", hit, Mode::Normal, "Grab", 2),
+            (
+                "Ash",
+                check,
+                Mode::Advantage,
+                "Strength check with advantage",
+                1,
+            ),
+            ("Fireball", fire.clone(), Mode::Normal, "damage", 1),
+            ("Pit Fiend", fire, Mode::Normal, "Fireball", 1),
+            ("Potion", dice("Potion"), Mode::Normal, "2d8", 1),
+            ("Ash", dice("Heal"), Mode::Normal, "Heal, 2d8", 1),
+            (
+                "Wyrm",
+                breath,
+                Mode::Normal,
+                "Acid Breath, DC 18 Dexterity save",
+                1,
+            ),
         ] {
-            assert_eq!(shown(&other), None, "{other:?} owns no roll");
-            Ask {
-                intent: Intent::Number,
-                ..Ask::action(
-                    Some(&ctx),
-                    &other,
-                    RollLink::d20(D20::Check, 2, "Might"),
-                    None,
-                )
-            }
-            .send(&ctx);
-            let number = preview(&ctx, &take_ask(&ctx, None).unwrap());
-            assert!(number.is_some());
-            assert_eq!(shown(&ash).as_ref(), Some(&original));
+            let wanted = (entry.to_owned(), name.to_owned(), totals);
+            assert_eq!(said(entry, link, mode), Some(wanted));
         }
-        assert!(preview_words(&ctx, &ash, &[&attack(Vec::new())]).is_none());
+        assert_eq!(said("Wyrm", save(Vec::new()), Mode::Normal), None);
     }
 
     /// The headlines of a roll with these dice.

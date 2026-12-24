@@ -546,7 +546,13 @@ impl Out<'_> {
 
     fn entry_markdown(&self, markdown: kit::Markdown) -> kit::Markdown {
         let roller = self.ctx.as_ref().and_then(crate::rolls::roller);
+        let rules = self.text.entry.as_ref().is_some_and(|e| e.kind != "world");
+        let rules = rules.then_some(match self.text.source.folder {
+            Some(Folder::Campaign) | None => kit::markdown::Rules::Own,
+            Some(_) => kit::markdown::Rules::Printed,
+        });
         markdown
+            .rules(rules)
             .document(self.text.document.clone())
             .entry(self.text.name.clone())
             .roll_source(self.text.rolls.clone(), roller)

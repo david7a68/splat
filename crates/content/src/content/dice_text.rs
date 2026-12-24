@@ -118,6 +118,18 @@ impl RollLink {
         }
     }
 
+    /// One printed part of an action's damage, as a roll of its own.
+    pub fn damage(label: &str, part: &DamagePart) -> Self {
+        Self::Damage {
+            label: label.to_owned(),
+            parts: vec![DamagePart {
+                when: None,
+                dice: part.dice.replace('−', "-"),
+                ..part.clone()
+            }],
+        }
+    }
+
     pub fn markdown(&self, shown: &str) -> String {
         format!("[{shown}](<{}>)", self.destination())
     }
@@ -647,6 +659,24 @@ pub fn find(text: &str, label: &str) -> Vec<Span> {
     }
     spans.sort_by_key(|span| span.range.start);
     spans
+}
+
+/// The dice in rules text, each as its own roll: `8d6` in `takes 8d6 Fire damage`. A `d20` with no
+/// number before it is the name of a die.
+pub fn loose(text: &str, label: &str) -> Vec<(Range<usize>, RollLink)> {
+    let counted = |words: &str| {
+        let die = words.find('d');
+        die.is_some_and(|at| at > 0 && words.as_bytes()[at - 1].is_ascii_digit())
+    };
+    let rolls = find(text, label).into_iter().filter_map(|span| {
+        let link = match &span.link {
+            RollLink::Damage { label, parts } => RollLink::damage(label, &parts[span.part]),
+            RollLink::Dice { .. } => span.link.clone(),
+            RollLink::D20 { .. } | RollLink::SaveDc { .. } => return None,
+        };
+        counted(&text[span.range.clone()]).then_some((span.range, link))
+    });
+    rolls.collect()
 }
 
 pub fn skills(text: &str) -> Vec<(Range<usize>, String, i64)> {

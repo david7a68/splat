@@ -3,7 +3,7 @@ use crate::gui::theme::{S, Type, XS, colors};
 use crate::library::reader::SpellDisplay;
 use gpui::{AnyElement, Div, ElementId, ParentElement, Styled};
 
-pub const PREVIEW_ROLL: &str = "Press to preview this roll.";
+pub const ROLL: &str = "Press to roll this.";
 pub const CHOOSE_TARGET: &str = "Press to choose a target.";
 
 /// What a spell's card says above its rules.

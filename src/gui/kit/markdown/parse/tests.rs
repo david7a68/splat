@@ -597,9 +597,9 @@ fn bold_names_link_to_lookup_and_written_links_keep_their_targets() {
     ));
     assert_eq!(shown(&blocks), ["Roll <+6> or <Gone>."]);
     let gone = look(&blocks, "Gone");
-    assert!(gone.missing && !gone.underline && !look(&blocks, "+6").missing);
+    assert!(gone.missing && gone.underline.is_none() && !look(&blocks, "+6").missing);
     let number = look(&blocks, "+6");
-    assert_eq!((number.color, number.underline), (colors().text, false));
+    assert_eq!((number.color, number.underline), (colors().text, None));
     assert!(number.fill.is_some(), "a roll has its own look");
     assert_eq!(
         links(&blocks),
@@ -621,6 +621,35 @@ fn bold_names_link_to_lookup_and_written_links_keep_their_targets() {
 }
 
 #[test]
+fn dice_roll_in_rules_and_not_in_notes() {
+    let words = "# Cast 1d4\n\nIt takes 8d6 Fire damage, or `2d6`, on a d20. Regain **2d4 + 2**.\n\n\
+                 | 1d8 | Hit |\n|---|---|\n| 1 | Lose 1d6 |\n";
+    let rules = Inputs {
+        rules: Some(Rules::Own),
+        entry: "Fireball",
+        ..Inputs::default()
+    };
+    let blocks = read(words, rules).blocks;
+    let text = shown(&blocks).join("\n");
+    assert!(
+        text.contains("It takes <8d6> Fire damage, or 2d6, on a d20. Regain <2d4 + 2>."),
+        "{text}"
+    );
+    assert!(
+        text.contains("Lose <1d6>") && text.contains("Cast 1d4"),
+        "{text}"
+    );
+    let c = colors();
+    let dice = look(&blocks, "8d6");
+    let plain = look(&blocks, " Fire damage, or ");
+    assert_eq!((dice.color, dice.underline), (plain.color, None));
+    assert_eq!((dice.fill, plain.fill), (Some(c.raised_hover), None));
+    assert_ne!(dice.color, c.accent, "blue is for a link");
+    let note = reader(words);
+    assert!(links(&note).is_empty(), "a note keeps its words");
+}
+
+#[test]
 fn words_keep_their_marks_and_figures_their_captions() {
     let c = colors();
     let blocks = reader("Roll `1d20` ~~old~~ now, *One _two_ three* and [it](https://a.example).");
@@ -629,7 +658,7 @@ fn words_keep_their_marks_and_figures_their_captions() {
     assert!(look(&blocks, "old").struck && !look(&blocks, " now, ").struck);
     assert!(look(&blocks, " three").slant && !look(&blocks, " and ").slant);
     let link = look(&blocks, "it");
-    assert_eq!((link.color, link.underline), (c.accent, true));
+    assert_eq!((link.color, link.underline), (c.accent, Some(c.accent)));
     let blocks = reader("Take ==the **left** door== now, not `==a==`.");
     assert_eq!(shown(&blocks), ["Take ==the left door== now, not ==a==."]);
     for words in ["the ", "left", " door"] {
@@ -644,7 +673,7 @@ fn words_keep_their_marks_and_figures_their_captions() {
     };
     let cell = &table.rows[1][0];
     let link = cell.words.looks[0].1;
-    assert_eq!((link.color, link.underline), (c.text, false));
+    assert_eq!((link.color, link.underline), (c.text, None));
     assert_eq!(cell.links.len(), 1);
     for note in ["***dusk***", "**_dusk_**", "> **dusk**"] {
         let look = look(&reader(note), "dusk");

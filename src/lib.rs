@@ -58,6 +58,7 @@ mod world {
 pub use gui::gallery::run as run_gallery;
 
 use std::path::Path;
+use std::sync::Arc;
 use uuid::Uuid;
 
 /// Run a command when there are arguments, else the window. One window for each computer.
@@ -90,7 +91,7 @@ struct Splat {
     party_sheet_open: bool,
     touchpad_speed: touchpad::TouchpadSpeed,
     shown_page: Page,
-    rail_preview: Option<(Option<Uuid>, rolls::NumberPreview)>,
+    rolled: Option<(Option<Uuid>, Arc<rolls::NumberPreview>)>,
     /// Notes closed for Lookup. They come back when it closes.
     notes_gave_way: bool,
     close_state: CloseState,
@@ -156,7 +157,7 @@ impl Default for Splat {
             party_sheet_open: false,
             touchpad_speed: touchpad::TouchpadSpeed::default(),
             shown_page: Default::default(),
-            rail_preview: None,
+            rolled: None,
             notes_gave_way: false,
             close_state: CloseState::Open,
             file_writes: Default::default(),
@@ -835,14 +836,16 @@ impl Splat {
         }
     }
 
-    fn number_preview(&self) -> Option<&rolls::NumberPreview> {
-        Some(&self.rail_preview.as_ref()?.1)
+    /// The last roll outside a fight, until the next one or another page.
+    fn number_preview(&self) -> Option<&Arc<rolls::NumberPreview>> {
+        Some(&self.rolled.as_ref()?.1)
     }
 
     /// A participant's own numbers use the run's dice and Log. Other rolls are previews.
     fn route_rolls(&mut self, ctx: &StateContext) {
         let campaign = self.campaigns.active_id();
-        self.rail_preview.take_if(|(id, _)| *id != campaign);
+        let hidden = rolls::take_hidden(ctx);
+        self.rolled.take_if(|(id, _)| hidden || *id != campaign);
         let mut run = self.encounters.run_mut().filter(|_| self.page == Page::Run);
         if let Some((caster, spell)) = rolls::take_cast(ctx)
             && let Some(run) = &mut run
@@ -852,12 +855,12 @@ impl Splat {
         let Some(ask) = rolls::take_ask(ctx, campaign) else {
             return;
         };
-        self.rail_preview = match run.filter(|_| ask.roller.is_some()) {
+        self.rolled = match run.filter(|_| ask.roller.is_some()) {
             Some(run) => {
                 run.roll_link(ask);
                 None
             }
-            None => rolls::preview(ctx, &ask).map(|result| (campaign, result)),
+            None => rolls::preview(ctx, &ask).map(|roll| (campaign, Arc::new(roll))),
         };
     }
 
@@ -1533,7 +1536,7 @@ impl Splat {
             return None;
         }
         let left = std::mem::replace(&mut self.shown_page, self.page);
-        self.rail_preview = None;
+        self.rolled = None;
         self.sessions.clear_notice();
         match left {
             // Sync never stays paused behind a question that no page shows.
