@@ -651,6 +651,17 @@ impl Sessions {
         self.change_template(path, |body| body.edit(base, edit))
     }
 
+    /// Words that the page put in the editor already.
+    pub fn gv_template_insert(
+        &mut self,
+        path: &Path,
+        base: BodyRevision,
+        edit: Edit,
+    ) -> Option<Snapshot> {
+        let changed = self.change_template(path, |body| body.edit_stating(base, edit));
+        changed.map(|(_, now)| now)
+    }
+
     pub fn gv_template_step(&mut self, path: &Path, back: bool) -> Option<Snapshot> {
         let changed = self.change_template(path, |body| body.step(back));
         changed.map(|(_, now)| now)

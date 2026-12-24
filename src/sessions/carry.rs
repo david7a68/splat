@@ -313,7 +313,9 @@ fn carry(text: &str, source: &Source) -> Result<(String, String), ActFault> {
 
 impl Sessions {
     pub(super) fn preparing(&self, session: Uuid, book: &Book) -> bool {
-        self.current() == Some(session)
+        // The newest one can be for next week, while today's session is still the current one.
+        let newest = self.notes.first().map(|note| note.id);
+        [self.current(), newest].contains(&Some(session))
             && self
                 .live
                 .as_ref()
