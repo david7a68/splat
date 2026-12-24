@@ -413,6 +413,21 @@ fn keys_edit_the_markdown_and_undo_in_one_step() {
         ("- ash\n- b‸irch", "ctrl-]", "- ash\n  - b‸irch"),
         ("- ash\n  - b‸irch", "ctrl-[", "- ash\n- b‸irch"),
         ("- ash‸", "ctrl-]", "- ash‸"),
+        // Ctrl with a digit makes the line a heading or plain words. The caret stays at its letter.
+        ("Ash\ne‸lm", "ctrl-2", "Ash\n## e‸lm"),
+        ("## e‸lm ##", "ctrl-4", "#### e‸lm"),
+        ("e‸lm\n===", "ctrl-3", "### e‸lm"),
+        ("- e«l»m", "ctrl-1", "- # e«l»m"),
+        ("## e«l»m", "ctrl-0", "e«l»m"),
+        ("## e‸lm", "ctrl-2", "## e‸lm"),
+        ("> ash\n> e‸lm", "ctrl-0", "ash\ne‸lm"),
+        (
+            "1. ash\n2. e‸lm\n3. fir",
+            "ctrl-0",
+            "1. ash\n\ne‸lm\n\n3. fir",
+        ),
+        ("- [ ] e‸lm", "ctrl-1", "- [ ] e‸lm"),
+        ("«ash\n\nelm»", "ctrl-1", "«ash\n\nelm»"),
         // Backspace takes the mark of an item: the task box, then a level, then the bullet.
         (
             "- ash\n  - [ ] ‸elm\n- fir",
@@ -719,6 +734,23 @@ fn keys_move_over_the_whole_note() {
             "shift-down shift-down",
             "Birch «grove\n\nBirch »grove",
         ),
+        // Over drawn blocks a pair of marks and the row of a table go as one, both ways.
+        (
+            "Ash‸\n\n**Elm** fir",
+            "shift-right shift-right shift-right",
+            "Ash«\n\n**Elm**» fir",
+        ),
+        (
+            "Ash‸\n\n**Elm** fir",
+            "shift-right shift-right shift-right shift-left",
+            "Ash«\n\n»**Elm** fir",
+        ),
+        (
+            "Ash\n\nElm‸",
+            "shift-home shift-left shift-left ctrl-shift-left",
+            "«Ash\n\nElm»",
+        ),
+        ("- ash\n- ‸elm\n\nFir", "ctrl-a", "«- ash\n- elm\n\nFir»"),
     ]);
     // Down goes into a table and out of it, one row at a time.
     bench.set(&format!("‸{table}"));
@@ -1242,6 +1274,43 @@ fn the_pointer_places_selects_and_drags() {
     bench.draft.borrow_mut().act(&ticked);
     bench.click("Open task: Pay the ferryman");
     bench.expect_words(&ticked);
+    // A selection over blocks changes no block: the page stays as it is, for each way to make it.
+    bench.load(words);
+    bench.click_word("Last");
+    let rows = ["Pay", "Oats", "river", "Last"].map(|word| bench.of(word));
+    let drawn = rows.map(|at| bench.at(at));
+    let (from, high) = (bench.of("and elm"), bench.of("high"));
+    let (a, b) = (bench.at(from), bench.at(high));
+    bench.drag(a, b);
+    assert_eq!(rows.map(|at| bench.at(at)), drawn, "after a drag");
+    bench.capture("note-editor__20-selection__1200x800");
+    // Its menu keeps it, and acts on all of it.
+    let hay = bench.of("hay");
+    bench.right("Oats");
+    assert!(bench.has_target("Cut") && !bench.has_target("Heading 1"));
+    assert_eq!(bench.selection(), from..high);
+    bench.click("Cut");
+    bench.expect_words("Ash high.\n\nLast words.");
+    bench.press("ctrl-z");
+    bench.expect(&mark(words, from..high));
+    bench.press("ctrl-a");
+    assert_eq!(bench.selection(), 0..words.len());
+    assert_eq!(rows.map(|at| bench.at(at)), drawn, "after Ctrl+A");
+    bench.click_word("Ash");
+    let at = bench.at(hay);
+    bench.click_at_with(at, Modifiers::shift());
+    assert_eq!(rows.map(|at| bench.at(at)), drawn, "after Shift+click");
+    bench.press("shift-down");
+    assert_eq!(rows.map(|at| bench.at(at)), drawn, "after Shift+Down");
+    // The menu turns a line into a heading and back.
+    bench.click_word("Last");
+    bench.right("Last");
+    bench.capture("note-editor__21-turn-into__1200x800");
+    bench.click("Heading 2");
+    bench.expect_words(&words.replace("Last", "## Last"));
+    bench.right("Last");
+    bench.click("Plain text");
+    bench.expect_words(words);
     // A press in the note takes the keyboard from another control.
     bench.click("Next control");
     assert!(!bench.focused());
@@ -1669,6 +1738,69 @@ fn sections_fold() {
     bench.press("escape");
     assert!(bench.focused());
     bench.expect_words(words);
+    // A copy has the words of a closed section. No act takes them away before they show.
+    let end = words.find("bells").unwrap();
+    let drawn = |words: &str| Some(words.replace('#', "").replace("\n ", "\n"));
+    for act in ["ctrl-v", "ctrl-x", "delete", "backspace", "enter", "x"] {
+        let press = |bench: &mut Bench| match act {
+            "x" => bench.type_text(act),
+            _ => bench.press(act),
+        };
+        bench.load(words);
+        bench.select(0..0, false);
+        bench.click("Section: First");
+        let (from, to) = (bench.at(1), bench.at(end));
+        bench.drag(from, to);
+        bench.press("ctrl-c");
+        assert_eq!(bench.clipboard_text(), drawn(&words[1..end]));
+        assert!(!bench.painted("One lantern"), "the page stays as it is");
+        press(&mut bench);
+        assert_eq!((bench.words(), bench.selection()), (words.into(), 1..end));
+        assert!(bench.painted("One lantern") && bench.painted("Two oars"));
+        press(&mut bench);
+        let now = bench.words();
+        assert_eq!(now.contains("One lantern"), act == "ctrl-v", "{act}: {now}");
+    }
+    bench.load(words);
+    bench.select(0..0, false);
+    bench.click("Section: First");
+    let (from, to) = (bench.at(0), bench.at(end));
+    bench.drag(from, to);
+    bench.press("ctrl-a ctrl-c");
+    assert_eq!(bench.clipboard_text(), drawn(words));
+}
+
+/// The blocks that the text area shows as Markdown stay as the page draws them.
+#[test]
+fn a_selection_opens_no_callout_and_no_code() {
+    let mut bench = Bench::new("note-selection-drawn");
+    let words = "First words.\n\n> [!warning] Ice\n> The ice is thin.\n\nLast words.";
+    bench.load(words);
+    for (from, to) in [("First", "thin"), ("Last", "thin")] {
+        let [from, to] = [from, to].map(|words| bench.of(words));
+        let [from, to] = [from, to].map(|at| bench.at(at));
+        bench.drag(from, to);
+        assert!(bench.painted("Ice") && !bench.painted("[!warning]"));
+    }
+    bench.capture("note-editor__22-selection-callout__1200x800");
+    let code = "```\nAsh\n```\n```\nElm\n```";
+    for keys in ["ctrl-c", "backspace", "ctrl-x"] {
+        bench.load(code);
+        bench.select(0..0, false);
+        bench.press("ctrl-a");
+        assert!(bench.painted("Ash") && bench.painted("Elm") && !bench.painted("```"));
+        assert!(bench.focused());
+        bench.press("ctrl-c");
+        assert_eq!(bench.clipboard_text().as_deref(), Some(code));
+        bench.press(keys);
+        bench.type_text("x");
+        bench.type_text("y");
+        bench.expect_words("xy");
+    }
+    // Words of several blocks are no phrase for Find.
+    bench.set("«Ash\n\nElm»");
+    bench.press("ctrl-f");
+    assert!(!bench.shows_text("1 of 1"));
 }
 
 /// A view of one section, and a block that Splat writes, leave the words around them.
@@ -2441,6 +2573,7 @@ fn slash_commands() {
             "{command}"
         );
     }
+    // A format needs a line of its own.
     bench.type_text("lin");
     assert_eq!(bench.rows(), Some(1));
     bench.press("enter");
@@ -2448,6 +2581,36 @@ fn slash_commands() {
     bench.type_text("dust");
     bench.press("enter");
     bench.expect_words("Met and/ [[Dust]]");
+    // The first row is active before the first letter.
+    bench.set("Met ‸");
+    bench.type_text("/");
+    bench.press("enter");
+    bench.expect_words("Met [[");
+    bench.press("escape");
+    // Each format writes its Markdown on the line, and Undo gives the command back.
+    for (typed, words) in [
+        ("/h2", "Met\n\n## Road\n\nLeft"),
+        ("/bull", "Met\n\n- Road\n\nLeft"),
+        ("/num", "Met\n\n1. Road\n\nLeft"),
+        ("/task", "Met\n\n- [ ] Road\n\nLeft"),
+        ("/quote", "Met\n\n> Road\n\nLeft"),
+        ("/secret", "Met\n\n> [!secret]\n> Road\n\nLeft"),
+        ("/div", "Met\n\n---\n\nRoad\n\nLeft"),
+    ] {
+        bench.set("Met\n‸\nLeft");
+        bench.type_text(typed);
+        assert_eq!(bench.rows(), Some(1), "{typed}");
+        bench.press("enter");
+        bench.type_text("Road");
+        bench.expect_words(words);
+        bench.press("ctrl-z ctrl-z");
+        bench.expect_words(&format!("Met\n{typed}\nLeft"));
+    }
+    bench.set("Met\n\n‸");
+    bench.type_text("/");
+    bench.press("up");
+    bench.capture("note-editor__11-formats__1200x800");
+    bench.press("escape");
     // A typed entry: its card has the name and the place.
     bench.set("At ‸");
     bench.type_text("/loc");
@@ -2994,9 +3157,11 @@ fn spelling_marks_and_corrections() {
     bench.press("left ctrl-home");
     assert_eq!(wavy(&mut bench), 4, "the caret left it");
     // A space in the middle of the letters ends the word before it, and the one after it is whole.
-    bench.set("Cross the‸brdge");
-    bench.type_text(" ");
-    assert_eq!(wavy(&mut bench), 1, "a space parts the words");
+    for words in ["Cross the‸brdge", "Cross the«  »brdge"] {
+        bench.set(words);
+        bench.type_text(" ");
+        assert_eq!(wavy(&mut bench), 1, "a space parts the words");
+    }
     // A paste is finished. So is a typed word when the keyboard goes away and comes back.
     bench.set("Cross ‸");
     bench.clip(ClipboardItem::new_string("the brdge".into()));
