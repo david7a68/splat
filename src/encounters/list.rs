@@ -7,7 +7,6 @@ use crate::encounter_run::{
 };
 use crate::file_batch::{FileAct, Print, Refusal};
 use crate::timeline::{Book, SessionLink};
-use splat_content::matching::NameList;
 pub use splat_session_records::encounters::NextSession;
 use splat_session_records::encounters::{PlanNames, PlannedIn, file_link};
 use splat_session_records::rewards::Rewards;
@@ -106,6 +105,12 @@ pub struct ListRow {
 }
 
 impl ListRow {
+    /// What the search finds a row by, apart from the text of its note.
+    fn words(&self) -> String {
+        let name = self.plain_name.as_ref().unwrap_or(&self.name);
+        format!("{name}\n{}\n{}", self.creatures, self.sessions)
+    }
+
     pub fn start_blocked(&self) -> Option<String> {
         self.items
             .iter()
@@ -187,8 +192,8 @@ pub struct Ledger {
     pub history_empty: Option<&'static str>,
     /// A played encounter could be kept in Ready.
     pub played: bool,
-    /// The name, the creatures and the sessions of each row.
-    words: NameList,
+    /// The place of each row, by its id.
+    places: HashMap<String, usize>,
     by_note: HashMap<String, Vec<usize>>,
 }
 
@@ -219,7 +224,7 @@ impl Ledger {
     }
 
     pub fn row_of(&self, id: &str) -> Option<usize> {
-        self.rows.iter().position(|row| row.id == id)
+        self.places.get(id).copied()
     }
 }
 
@@ -302,46 +307,95 @@ pub fn run_row_id(target: &RunTarget) -> String {
     format!("run:{}{id}", target.path.display())
 }
 
+pub(super) type Prints = HashMap<Box<str>, Option<Print>>;
+
 /// The text of each encounter and group, by path, for the search of the list. It follows the notes
 /// at each read and save, so a search never reads them all.
 #[derive(Default)]
 pub(super) struct NoteWords {
-    seen: HashMap<Box<str>, Option<Print>>,
+    seen: Arc<Prints>,
     texts: KeyedNames<Box<str>>,
 }
 
+/// What a read of the campaign brings for the search. The read makes it beside the page.
+pub(super) enum NotesRead {
+    First(NoteWords),
+    Later(NotesChanged),
+}
+
+pub(super) struct NotesChanged {
+    since: Arc<Prints>,
+    seen: Arc<Prints>,
+    changed: Vec<Box<str>>,
+    gone: Vec<Box<str>>,
+}
+
+impl NotesRead {
+    /// `since` is what the page knows. The first read has nothing to follow.
+    pub fn new(snapshot: &Snapshot, since: Option<Arc<Prints>>) -> Self {
+        match since {
+            None => Self::First(NoteWords::new(snapshot)),
+            Some(since) => Self::Later(NotesChanged::new(snapshot, since)),
+        }
+    }
+}
+
+impl NotesChanged {
+    fn new(snapshot: &Snapshot, since: Arc<Prints>) -> Self {
+        let notes = snapshot.note_texts();
+        let seen: Prints = notes.map(|(path, print, _)| (path.into(), print)).collect();
+        let same = |path: &str, print: Option<Print>| {
+            print.is_some() && since.get(path).is_some_and(|old| *old == print)
+        };
+        let changed = seen.iter().filter(|(path, print)| !same(path, **print));
+        let gone = since.keys().filter(|path| !seen.contains_key(*path));
+        Self {
+            changed: changed.map(|(path, _)| path.clone()).collect(),
+            gone: gone.cloned().collect(),
+            seen: Arc::new(seen),
+            since,
+        }
+    }
+}
+
 impl NoteWords {
-    pub fn new(snapshot: &Snapshot) -> Self {
+    fn new(snapshot: &Snapshot) -> Self {
         let notes = snapshot.note_texts();
         let seen = notes.map(|(path, print, _)| (path.into(), print));
         let texts = snapshot.note_texts();
         Self {
-            seen: seen.collect(),
+            seen: Arc::new(seen.collect()),
             texts: KeyedNames::new(texts.map(|(path, _, text)| (path.into(), text))),
         }
     }
 
-    /// Take the notes whose file changed.
-    pub fn follow(&mut self, snapshot: &Snapshot) {
-        let mut old = std::mem::take(&mut self.seen);
-        for (path, print, text) in snapshot.note_texts() {
-            let same = old
-                .remove(path)
-                .flatten()
-                .is_some_and(|old| print == Some(old));
-            if !same {
-                self.texts.put(path.into(), text);
+    pub fn seen(&self) -> Arc<Prints> {
+        Arc::clone(&self.seen)
+    }
+
+    /// Take what the read found. A save since then makes the comparison again.
+    pub fn follow(&mut self, read: Option<NotesRead>, snapshot: &Snapshot) {
+        let new = match read {
+            Some(NotesRead::First(words)) => {
+                *self = words;
+                return;
             }
-            self.seen.insert(path.into(), print);
+            Some(NotesRead::Later(new)) if Arc::ptr_eq(&new.since, &self.seen) => new,
+            _ => NotesChanged::new(snapshot, self.seen()),
+        };
+        for path in new.changed {
+            let notes = snapshot.notes_at(&path);
+            self.texts.put(path, notes);
         }
-        for path in old.keys() {
+        for path in &new.gone {
             self.texts.remove(path);
         }
+        self.seen = new.seen;
     }
 
     pub fn put(&mut self, path: &str, print: Option<Print>, text: &str) {
         self.texts.put(path.into(), text);
-        self.seen.insert(path.into(), print);
+        Arc::make_mut(&mut self.seen).insert(path.into(), print);
     }
 }
 
@@ -464,6 +518,11 @@ impl Encounters {
             return Body::Nothing;
         };
         let (ledger, until) = snapshot.ledger(&runs, story, &names, now, self);
+        // Only a row with other words goes into the index again.
+        let words: Vec<_> = ledger.rows.iter().map(ListRow::words).collect();
+        let ids = ledger.rows.iter().map(|row| row.id.clone());
+        self.row_words
+            .sync(ids.zip(words.iter().map(String::as_str)));
         self.ledger_clock = WordsClock::new(now.clock, until);
         self.ledger.forget();
         Body::Ledger(Arc::clone(self.ledger.get_or(key, || Arc::new(ledger))))
@@ -489,24 +548,32 @@ impl Encounters {
                 FoundBy::Creature
             }
         };
-        let shown = ledger.words.holding_each(terms.iter().copied());
-        let mut found: BTreeMap<_, _> = (0..shown.len())
-            .filter_map(|row| shown.at(row))
-            .map(|at| (at, by_name(at)))
-            .collect();
-        // Which of the terms the note of a row holds.
-        let mut noted: BTreeMap<usize, Vec<bool>> = BTreeMap::new();
-        for (nth, term) in terms.iter().enumerate() {
-            for path in self.note_words.texts.holding(term) {
-                for at in ledger.by_note.get(&**path).into_iter().flatten() {
-                    noted.entry(*at).or_insert_with(|| vec![false; terms.len()])[nth] = true;
-                }
+        // The longest word has the fewest rows. The other words are looked up in those only.
+        let Some(&rare) = terms.iter().max_by_key(|term| term.len()) else {
+            return BTreeMap::new();
+        };
+        let in_row = |at: usize, term: &str| self.row_words.holds(&ledger.rows[at].id, term);
+        let in_note = |at: usize, term: &str| {
+            let path = self.snapshot.as_ref();
+            let path = path.and_then(|snapshot| snapshot.note_of(&ledger.rows[at]));
+            path.is_some_and(|path| self.note_words.texts.holds(path, term))
+        };
+        let rows = self.row_words.holding(rare);
+        let rows = rows.filter_map(|id| ledger.places.get(id)).copied();
+        let notes = self.note_words.texts.holding(rare);
+        let notes = notes.filter_map(|path| ledger.by_note.get(&**path));
+        let mut found = BTreeMap::new();
+        for at in rows.chain(notes.flatten().copied()) {
+            if found.contains_key(&at) {
+                continue;
             }
-        }
-        for (at, noted) in noted {
-            let mut terms = terms.iter().zip(noted);
-            if terms.all(|(term, noted)| noted || ledger.words.holds(at, term)) {
-                found.entry(at).or_insert(FoundBy::Notes);
+            if terms.iter().all(|term| in_row(at, term)) {
+                found.insert(at, by_name(at));
+            } else if terms
+                .iter()
+                .all(|term| in_row(at, term) || in_note(at, term))
+            {
+                found.insert(at, FoundBy::Notes);
             }
         }
         found
@@ -1004,11 +1071,8 @@ impl Snapshot {
         }
         let closed = going.iter().filter(|run| !is_open(run)).count();
         let unread = self.runs.unread.as_ref();
-        let words = rows.iter().map(|row| {
-            let name = row.plain_name.as_ref().unwrap_or(&row.name);
-            format!("{name}\n{}\n{}", row.creatures, row.sessions)
-        });
-        let words: Vec<_> = words.collect();
+        let places = rows.iter().enumerate();
+        let places = places.map(|(at, row)| (row.id.clone(), at)).collect();
         let mut by_note: HashMap<_, Vec<_>> = HashMap::new();
         for (at, row) in rows.iter().enumerate() {
             if let Some(path) = self.note_of(row) {
@@ -1017,7 +1081,7 @@ impl Snapshot {
         }
         let ledger = Ledger {
             issues: self.issues.clone(),
-            words: NameList::new(words.iter().map(String::as_str)),
+            places,
             by_note,
             rows,
             runs_order: (closed > 1).then_some(if closed < going.len() {
@@ -1037,10 +1101,15 @@ impl Snapshot {
         let templates = self.templates.iter().map(|t| (&*t.path, t.seen));
         let groups = self.groups.shared().iter();
         let groups = groups.map(|group| (&*group.path, self.groups.print(group.id)));
-        templates.chain(groups).map(|(path, print)| {
-            let text = self.previews.get(path);
-            (path, print, text.map_or("", |preview| &*preview.notes))
-        })
+        templates
+            .chain(groups)
+            .map(|(path, print)| (path, print, self.notes_at(path)))
+    }
+
+    pub(super) fn notes_at(&self, path: &str) -> &str {
+        self.previews
+            .get(path)
+            .map_or("", |preview| &*preview.notes)
     }
 
     /// The note that a row stands for, also when it shows a draft or a fight.

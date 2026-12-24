@@ -155,6 +155,8 @@ pub struct Encounters {
     ledger: Memo<Revision, Arc<Ledger>>,
     ledger_clock: crate::encounter_run::WordsClock,
     note_words: list::NoteWords,
+    /// The name, the creatures and the sessions of each row, by its id.
+    row_words: KeyedNames<String>,
 
     settings: settings::Settings,
     run_folder_focus: bool,
@@ -269,7 +271,8 @@ impl Encounters {
             self.modules = campaigns.modules().to_vec();
         }
         let first = self.snapshot.is_none();
-        let read = self.reading.poll(&active, &self.modules, first, ctx);
+        let since = (!first).then(|| self.note_words.seen());
+        let read = self.reading.poll(&active, &self.modules, since, ctx);
         let holds = |basis: &Basis| basis.holds(&active, &self.modules);
         if !self.reading.busy()
             && read.is_none()
@@ -325,10 +328,7 @@ impl Encounters {
             }
         }
         self.settings.read(&new.options);
-        match new.note_words.take() {
-            Some(words) => self.note_words = words,
-            None => self.note_words.follow(&new),
-        }
+        self.note_words.follow(new.notes_read.take(), &new);
         self.snapshot = Some(new);
         self.basis = Some(basis);
         self.note_run_folder();

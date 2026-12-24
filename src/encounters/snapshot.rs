@@ -1,5 +1,6 @@
 //! One read of the campaign: its creatures, encounters, groups and saved runs.
 
+use super::list::{NotesRead, Prints};
 use super::*;
 use crate::content_workspace::CampaignDocument;
 use crate::difficulty::{
@@ -234,8 +235,7 @@ pub(super) struct Snapshot {
     pub templates: Templates,
     pub encounter_names: NameIndex,
     pub previews: HashMap<String, Preview>,
-    /// The first read makes them beside the page. A later one follows those of the page.
-    pub note_words: Option<super::list::NoteWords>,
+    pub notes_read: Option<NotesRead>,
     pub issues: Vec<String>,
     pub options: crate::encounter_settings::Options,
     pub campaign_text: String,
@@ -251,7 +251,7 @@ pub(super) struct Snapshot {
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn load_for_bench(campaign: &Campaign, modules: &[Module]) -> Result<(), String> {
-    Snapshot::load(campaign, modules, true).map(drop)
+    Snapshot::load(campaign, modules, None).map(drop)
 }
 
 fn creature_detail(entry: &Entry, member: Option<&Source>) -> String {
@@ -266,11 +266,17 @@ fn creature_detail(entry: &Entry, member: Option<&Source>) -> String {
 }
 
 impl Snapshot {
-    pub fn load(campaign: &Campaign, modules: &[Module], first: bool) -> Result<Self, String> {
+    /// `since` is what the page knows of the notes, or `None` at the first read.
+    pub fn load(
+        campaign: &Campaign,
+        modules: &[Module],
+        since: Option<Arc<Prints>>,
+    ) -> Result<Self, String> {
+        let first = since.is_none();
         let (document, catalogue) = Catalogue::load_with_document(modules, campaign)?;
         let mut snapshot = Self::of(campaign, document, catalogue)?;
+        snapshot.notes_read = Some(NotesRead::new(&snapshot, since));
         if first {
-            snapshot.note_words = Some(super::list::NoteWords::new(&snapshot));
             snapshot.read_runs(campaign, Again::First);
         }
         Ok(snapshot)
@@ -339,7 +345,7 @@ impl Snapshot {
             templates: Templates::default(),
             encounter_names: NameIndex::default(),
             previews: HashMap::new(),
-            note_words: None,
+            notes_read: None,
             issues: catalogue
                 .errors
                 .iter()

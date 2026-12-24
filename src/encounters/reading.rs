@@ -1,5 +1,6 @@
 //! The background read of a campaign’s encounters.
 
+use super::list::Prints;
 use super::*;
 use splat_campaign::changes::{Change, Concern, Side};
 use std::sync::mpsc;
@@ -96,14 +97,14 @@ impl Reading {
         &mut self,
         campaign: &Campaign,
         modules: &[Module],
-        runs: bool,
+        since: Option<Arc<Prints>>,
         ctx: &StateContext,
     ) -> Option<(Result<Snapshot, String>, Basis)> {
         if std::mem::take(&mut self.wanted) {
             let (own, packages) = (campaign.clone(), modules.to_vec());
             self.flight = Some(Flight {
                 basis: Basis::begin(campaign, modules),
-                rx: ctx.background(move || Snapshot::load(&own, &packages, runs)),
+                rx: ctx.background(move || Snapshot::load(&own, &packages, since)),
             });
         }
         let result = match self.flight.as_ref()?.rx.try_recv() {

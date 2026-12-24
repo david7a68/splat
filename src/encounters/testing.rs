@@ -38,8 +38,8 @@ impl Encounters {
         }
         self.modules = modules.to_vec();
         let basis = Basis::begin(active, modules);
-        let first = self.snapshot.is_none();
-        let snapshot = Snapshot::load(active, modules, first).expect("a read of the campaign");
+        let since = self.snapshot.is_some().then(|| self.note_words.seen());
+        let snapshot = Snapshot::load(active, modules, since).expect("a read of the campaign");
         self.reading = Default::default();
         self.install(snapshot, basis);
         self.read_run_list(active, false);
@@ -206,7 +206,7 @@ impl Encounters {
         snapshot.groups = GroupList::new(groups, &snapshot.catalogue);
         snapshot.revision = Revised::new(()).revision();
         self.note_words
-            .follow(self.snapshot.as_ref().expect("a read"));
+            .follow(None, self.snapshot.as_ref().expect("a read"));
         self.simulate_runs(rows);
         ids
     }
