@@ -1298,8 +1298,7 @@ an input is not a key.
 The app does not yet meet these rules:
 
 - Find skips the related links of a World note and an embed’s `From` label. It also skips the title of a
-  rules entry (a creature, a spell or an item) in Library and Lookup, the words of `File and source` in
-  a World note, and the title of a World note on a pin. On the DM screen, only
+  rules entry (a creature, a spell or an item) in Library and Lookup. On the DM screen, only
   Current scene, a pinned section, a pinned entry and Lookup have a find bar.
 - A roll table, an inventory table or a table without a reliable source map opens whole in `Mono`.
 - On a soft wrap, Up and Down can land one stop away from the position a plain text field would choose.
@@ -2443,8 +2442,8 @@ selected note has the selected fill only while its reader is open. Its words sta
 width (`Row::only_words`) until the keyboard is on the row or its menu is open. Then `…` cuts a long name before
 the button. An NPC who is alive has no status. For each other status, dim the name and show the
 status at the right end, clear of `⋯`. The name comes before both: a status that does not fit beside the whole
-name starts the second line, and a name that needs the room of the picture or icon gets it. The unsaved mark
-changes neither choice, so the rows stay in place while the DM writes. A short detail follows the name when both
+name starts the second line. A list narrower than 300 px has no pictures and no icons, so its names line up and
+more of them are whole. A status keeps the room of the unsaved mark free, so the rows stay while the DM writes. A short detail follows the name when both
 fit. A longer one goes on the second line. A row shows its first fault in place of
 its detail: `Same note in two files`, `2 values not read`, `1 table fault`, `Place not found`,
 `Place has 2 matches`, `Place loop`, `Home base not found`, `Stat block not found`, `Group not found` or
@@ -2686,9 +2685,9 @@ they are, so they have no label. The other values have a muted one. Show the val
 field**, at the end, starts with **Edit text fields** and has the unset values that the type offers. Values that
 the DM wrote on another type stay.
 
-**The picture.** `ContentIndex::picture` gives it: the one that the field names, else the first in the text of a
-person or a place. A person has a round portrait of 72 px at the right of the title. A place has a banner over the
-title, as wide as the text and 160 px high. Another note shows the picture of its field at the right of the title.
+**The picture.** `ContentIndex::picture` gives it: the one that the field names, else the first in its text.
+A person has a round portrait of 72 px at the right of the title. A place has a banner over the
+title, as wide as the text and 160 px high. Another note has the picture at the right of the title.
 A press opens it full size. The list and the link card show it too. **Add field** has **Choose portrait…** (map,
 emblem or image for another type), **Paste portrait** and **Portrait path**. A picture file that the DM drops on the
 title does the same. When the note cannot take it, Splat says why, and makes or keeps no copy. A file from outside the campaign is copied to the place where the text of the note puts its
@@ -2708,6 +2707,8 @@ narrow pane has to wrap the open field:
 - A link stays a link. The button after it, `Change <label>`, chooses another note.
 - A link that names no note is `⚠ <name> · Not found` in the warning tone. It keeps the name. In a value of
   one link the name is a link: a press opens the choices with the name in the search and Create at hand.
+- A link whose name several notes have is `<name> · Several notes have this name` in the warning tone. A press on
+  it gives the choice.
 - A place that matches several notes says `<name> · 2 matches. Choose one.` and lists the files, each with
   **Always use this one**, which writes the path.
 - A value that Splat cannot read is `not read`. The warning names the field, the line and the repair, and only

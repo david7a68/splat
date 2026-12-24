@@ -947,6 +947,10 @@ impl Files {
     /// The pages and the watch follow a file to its new name.
     fn follow_move(&mut self, campaign: &Campaign, [from, id]: [Uuid; 2], moved: &Moved) {
         self.moved_files(campaign, moved);
+        if from != id {
+            // The new path is a new id. The rename says there which links stay.
+            link_rename::kept_links(&mut self.acts, Self::object(campaign, from), String::new());
+        }
         let (from, to) = ((from, moved.from.clone()), (id, moved.to.clone()));
         self.went.push(Went::Moved { from, to });
         let file = campaign.path.join(&moved.to);

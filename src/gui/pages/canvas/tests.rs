@@ -3158,7 +3158,8 @@ fn the_pointer_moves_a_card_and_the_view() {
     let mut shell = Shell::sized("world-canvas-first", Seed::Campaign, 1920., 1080.);
     shell.click_through(&["World", "Canvases", "New canvas"]);
     shell.type_text("Low water");
-    shell.press("enter");
+    // Ctrl+N leaves the open form with its name.
+    shell.press("ctrl-n enter");
     shell.click("Add note");
     shell.expect_words("Type a name to create your first note.");
     let name = "Lighthouse above the cliffs of the northern shore";

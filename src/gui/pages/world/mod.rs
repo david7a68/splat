@@ -25,6 +25,8 @@ pub(crate) mod tests;
 mod threads;
 
 const LIST_WIDTH: f32 = 260.0;
+/// A narrower list has no icons, so that names line up and more of them are whole.
+const FACES_FROM: f32 = 300.0;
 const DETAIL_ROOM: f32 = 430.0;
 const LIST_RANGE: std::ops::Range<f32> = 190.0..480.0;
 
@@ -44,7 +46,11 @@ pub struct State {
     preview_questions: bool,
     focus_rename: bool,
     hide_connections: bool,
+    /// The DM opened the connections: their heading comes to the top once.
+    reveal_connections: bool,
     separate_connections: bool,
+    /// The list is at least `FACES_FROM` wide.
+    faces: bool,
     pub(crate) jump: reader::Jump,
 }
 
@@ -166,6 +172,7 @@ pub(crate) fn render(
         px(LIST_RANGE.start)..px(LIST_RANGE.end),
     );
     let visible_width = size.width(width, cx);
+    root.pages.world.faces = visible_width >= px(FACES_FROM);
     let inset_and_bar =
         kit::ListDetail::DETAIL_GUTTER + kit::ListDetail::LIST_GUTTER + theme::SCROLL_BAR_WIDTH;
     let spare = width - visible_width - theme::READER_MEASURE - inset_and_bar;
@@ -290,8 +297,10 @@ fn header(
         count
     };
     let mut header = kit::Header::new("World").count(count);
-    // Ctrl+N starts a plain note. The New menu has the other types.
+    // Ctrl+N starts a plain note. The New menu has the other types. `add_note` makes a canvas when
+    // there is none, and leaves an open form with its words.
     let (words, make): (_, fn(&mut SplatRoot)) = match canvases {
+        true if !root.pages.canvas.has_tab() => ("New canvas", super::canvas::add_note),
         true => ("Add a note to the canvas", super::canvas::add_note),
         false => ("New note", |root| {
             if let Some(index) = root.app.lookup.index() {

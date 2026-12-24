@@ -2100,6 +2100,23 @@ fn a_timeline_that_would_not_read_with_the_new_name_stays() {
     assert_eq!(desk.read(book), words);
 }
 
+/// The path of a plain note is its id. The warning of its first rename does not stay beside the
+/// second one.
+#[test]
+fn a_second_rename_of_a_plain_note_ends_the_first_warning() {
+    // Splat cannot read these properties, so the rename leaves them and says so.
+    let broken = "---\nsplat_id: [\nsplat_in: '[[Hob]]'\n---\nAlone.\n";
+    let mut desk = Desk::new(&[(HOB, "Keeps the gate.\n"), ("Broken.md", broken)]);
+    desk.rename(HOB, "Rook", false).unwrap();
+    assert_eq!(desk.kept_files().len(), 1);
+    desk.load();
+    desk.rename("NPCs/Rook.md", "Vane", false).unwrap();
+    let warnings = desk.files.acts.newest_first();
+    let warnings = warnings.filter(|act| act.words.starts_with("Kept "));
+    let words: Vec<_> = warnings.map(|act| act.words.clone()).collect();
+    assert_eq!(words, Vec::<String>::new());
+}
+
 /// Another rename, an outside edit and a new link came since. The Undo takes back its own links.
 #[test]
 fn an_undo_of_a_rename_keeps_what_came_since_in_the_same_files() {

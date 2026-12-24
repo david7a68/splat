@@ -1,10 +1,10 @@
 //! The values of a note: what they say, their fields and pickers, and the form that adds the
 //! note to a fight.
 use super::choices::ValueChoices;
-use super::{Host, Item, SplatRoot, go, images, on_note, relationships};
+use super::{Host, Item, SplatRoot, go, images, link_press, on_note, relationships};
 use crate::gui::pages::world::{on_key, on_words, world};
 use crate::gui::{icons, kit, theme};
-use crate::lookup::ContentIndex;
+use crate::lookup::{ContentIndex, card::Destination};
 use crate::requests::Ask;
 use crate::world::reader::{Adding, FieldState, PickAct, ValueShown};
 use crate::world::{InlineField, WorldType, edit, is_link_list};
@@ -12,7 +12,6 @@ use gpui::{
     AnyElement, Context, IntoElement, ParentElement, Pixels, SharedString, Styled, Window, div,
     prelude::*, px,
 };
-use std::path::Path;
 use uuid::Uuid;
 
 /// The choice that opens the relationships as the file has them.
@@ -81,7 +80,7 @@ pub(super) fn values(
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
     let id = item.entry.id;
-    let picture = field_image(item, index).is_some();
+    let picture = index.picture(item).is_some();
     let reader = host.reader(root);
     let form = reader.form;
     let rows = match item.entry.kind == "world" {
@@ -161,7 +160,7 @@ pub(super) fn values(
         let name = format!("Change {}", row.label);
         if !writable {
             let ids = |part| host.id(part);
-            let open = &mut |to| on_note(cx, host, id, go(to));
+            let open = &mut link_press(host, cx);
             let form = if edits { Form::Value } else { Form::Read };
             let shown = shown(&ids, form, item, key, row.value, index, open);
             line.push(read_fact(label, div().min_w_0().pr(theme::XS).child(shown)));
@@ -198,7 +197,7 @@ pub(super) fn values(
                 false => Form::Value,
             };
             let ids = |part| host.id(part);
-            let open = &mut |to| on_note(cx, host, id, go(to));
+            let open = &mut link_press(host, cx);
             let shown = shown(&ids, form, item, key, row.value, index, open);
             if picking == Some(key) {
                 let finding = host.reader(root).finding_lost == Some(key);
@@ -267,7 +266,7 @@ pub(crate) fn plain(
     item: &Item,
     index: &ContentIndex,
     reader: &crate::world::Reader,
-    mut open: impl FnMut(Uuid) -> OpenNote,
+    mut open: impl FnMut(Destination) -> OpenNote,
 ) -> gpui::Div {
     let ids = |part: gpui::ElementId| {
         gpui::ElementId::NamedChild(std::sync::Arc::new(part), name.to_owned().into())
@@ -415,6 +414,20 @@ enum Form {
     Repair(OpenNote),
 }
 
+pub(super) const NOT_FOUND: &str = " · Not found";
+pub(super) const SEVERAL: &str = " · Several notes have this name";
+
+/// The key of a link in a line is its target and its number among equal ones, so it keeps the
+/// keyboard when the file changes the order.
+pub(super) fn link_key(
+    seen: &mut std::collections::HashMap<String, u64>,
+    name: String,
+) -> gpui::ElementId {
+    let count = seen.entry(name.clone()).or_default();
+    *count += 1;
+    gpui::ElementId::NamedInteger(name.into(), *count - 1)
+}
+
 /// A value that is no button: a link, or what is wrong with it.
 fn shown(
     ids: &dyn Fn(gpui::ElementId) -> gpui::ElementId,
@@ -423,7 +436,7 @@ fn shown(
     key: &'static str,
     value: ValueShown,
     index: &ContentIndex,
-    open: &mut dyn FnMut(Uuid) -> OpenNote,
+    open: &mut dyn FnMut(Destination) -> OpenNote,
 ) -> AnyElement {
     use theme::Type::{Body, Small};
     let c = theme::colors();
@@ -437,36 +450,47 @@ fn shown(
         false => (Body, c.text),
     };
     let words = |ty, color, text: String| kit::text(ty, color, text).min_w_0();
-    let mut link = |n: usize, name: String, target: Option<usize>| {
+    let mut seen = Default::default();
+    let mut link_id = |to: String| ids(link_key(&mut seen, format!("{key}-{to}")));
+    let mut link = |name: String, target: Option<usize>, held: Option<&serde_yaml_ng::Value>| {
         let Some(at) = target else {
-            let name = match repair.take() {
-                Some(press) => {
+            let several = held.and_then(|held| index.name_choice(held));
+            let why = several.as_ref().map_or(NOT_FOUND, |_| SEVERAL);
+            let name = match (repair.take(), several) {
+                (Some(press), _) => {
                     let label = format!("Choose or make {name}");
-                    let link = kit::Link::new(ids((key, n).into()), name)
+                    let link = kit::Link::new(link_id(String::new()), name)
                         .wrap()
                         .name(label);
                     let mark = kit::icon(icons::WARN, ty, c.result.warning).mr(theme::XS);
                     kit::h_flex().child(mark).child(link.on_click(press))
                 }
-                None => words(ty, c.result.warning, format!("{} {name}", icons::WARN)),
+                (None, Some(to)) => {
+                    let link = Some(to.clone());
+                    let link = kit::Link::object(link_id(name.clone()), name, link).wrap();
+                    kit::h_flex().child(link.on_click(open(to)))
+                }
+                (None, None) => words(ty, c.result.warning, format!("{} {name}", icons::WARN)),
             };
-            let lost = words(Small, c.result.warning, " · Not found".into());
+            let lost = words(Small, c.result.warning, why.into());
             let row = kit::wrapping_row().min_w_0().items_baseline();
             return row.child(name).child(lost).into_any_element();
         };
-        let to = index.items[at].entry.id;
-        kit::Link::object(ids((key, n).into()), name, index.destination_of(to))
+        let id = link_id(index.items[at].entry.id.to_string());
+        let to = index.object_at(at, None);
+        kit::Link::object(id, name, Some(to.clone()))
             .wrap()
             .when(quiet, kit::Link::small)
             .on_click(open(to))
             .into_any_element()
     };
     let value = match value {
-        ValueShown::Link(at, name) => link(0, name, Some(at)),
-        ValueShown::Missing(name) => link(0, name, None),
+        ValueShown::Link(at, name) => link(name, Some(at), None),
+        ValueShown::Missing(name) => link(name, None, crate::world::reader_field(&item.entry, key)),
         ValueShown::Groups(groups) => {
-            let links = groups.into_iter().enumerate();
-            let links = links.map(|(n, (name, target))| link(n, name, target));
+            let held = crate::world::link_values(&item.entry, key);
+            let links = groups.into_iter().zip(held);
+            let links = links.map(|((name, target), held)| link(name, target, Some(held)));
             let row = kit::wrapping_row().min_w_0().gap_x(theme::S);
             row.children(links.collect::<Vec<_>>()).into_any_element()
         }
@@ -488,20 +512,10 @@ fn shown(
     div().min_w_0().child(value).into_any_element()
 }
 
-/// The picture that the field of the note names.
-fn field_image<'a>(item: &'a Item, index: &'a ContentIndex) -> Option<(&'a str, &'a Path)> {
-    let target = crate::world::image_target(&item.entry).filter(|_| item.entry.kind == "world")?;
-    match index.image(target) {
-        crate::world::ImageFound::Found(path) => Some((target, path)),
-        _ => None,
-    }
-}
-
 const FACE: Pixels = px(72.0);
 const BANNER: Pixels = px(160.0);
 
-/// The picture of the note: at the end of its title, or over the title of a place. A person and a
-/// place show the first picture of their text too.
+/// The picture of the note, as its row has it: at the end of its title, or over the title of a place.
 pub(super) fn picture(
     host: Host,
     item: &Item,
@@ -511,11 +525,7 @@ pub(super) fn picture(
     let kind = crate::world::world_type(&item.entry);
     let person = kind == WorldType::NPC || kind.as_str() == "creature";
     let place = kind == WorldType::LOCATION;
-    let path = match person || place {
-        true => index.picture(item),
-        false => field_image(item, index),
-    };
-    let Some((name, path)) = path else {
+    let Some((name, path)) = index.picture(item) else {
         return (None, None);
     };
     let id = host.id(format!("world-image-{}", item.entry.id));

@@ -356,6 +356,7 @@ impl EntryView {
         let (caller, related) = (self.text.take(), self.related.take());
         // The text of a World note has its own Find, and a Replace that counts the matches.
         let find = self.find.clone().filter(|_| caller.is_none());
+        let footer = self.find.clone().filter(|_| caller.is_some());
         let mut out = Out {
             view: self,
             text: &text,
@@ -387,7 +388,10 @@ impl EntryView {
         if text.entry.is_some() && !(world && out.view.layout.tile()) {
             out.push(kit::gap(L));
             out.push_wide(parts::rule());
+            let from = out.items.len();
             out.end_sections();
+            let end = kit::v_flex().w_full().children(out.items.split_off(from));
+            out.items.push(kit::find::searched(footer.as_ref(), end));
         }
         let body = kit::v_flex()
             .w_full()

@@ -875,9 +875,41 @@ fn world_places_change_and_undo() {
     shell.reload_index(Some(rook));
     shell.expect_unclipped("Change Relationships");
     // The note names Vell Orrin twice: with the word of the relationship, and in its Connections.
-    shell.click(Query::under(("world-related", 0usize), "Vell Orrin"));
+    let key = gpui::SharedString::from(format!("world-related-{vell}"));
+    shell.click(Query::under((key, 0usize), "Vell Orrin"));
     assert_eq!(shell.selected_world_note(), Some(vell));
     assert_eq!(std::fs::read(&vell_path).unwrap(), vell_changed);
+
+    // The file changes the order while a link has the keyboard. The link is its note, not its place.
+    let bay = shell.world_entry("Locations/Bay.md", "location", "");
+    shell.world_entry("Locations/Cove.md", "location", "");
+    for folder in ["North", "South"] {
+        shell.world_entry(&format!("{folder}/Twin.md"), "location", "");
+    }
+    let links = |links: &str| {
+        format!("  connected_locations: [{links}]\n  relationships: ['Watches [[Twin]]']\n")
+    };
+    let isle = "Locations/Isle.md";
+    let id = shell.world_entry(isle, "location", &links("'[[Cove]]', '[[Bay]]'"));
+    shell.open_note(id);
+    shell.click("Change Connected locations");
+    shell.press("escape shift-tab");
+    shell.expect_focus("Bay");
+    shell.world_entry(isle, "location", &links("'[[Bay]]', '[[Cove]]'"));
+    shell.reload_index(Some(id));
+    shell.press("enter");
+    assert_eq!(
+        shell.selected_world_note(),
+        Some(bay),
+        "the link kept its note"
+    );
+    // Two notes have the name of a relationship. The link gives the choice.
+    shell.show_note(id);
+    shell.expect_contains("Several notes have this name");
+    shell.capture("world-link-choice");
+    shell.click("Twin");
+    let choices = shell.read_app(|app| app.world_page.reader.link_choices().len());
+    assert_eq!(choices, 2, "both notes with the name");
 }
 
 /// The notes of a vault keep the order of its folders on the first visit. The DM's choice stays.
@@ -2034,7 +2066,15 @@ fn a_note_is_one_page() {
             shell.click("Show connections");
         } else {
             shell.expect_no_target("Show connections", "the heading stays in its place");
+            let closed = shell.expect_unclipped("Connections").top();
             shell.click("Connections");
+            let list = shell.target_starting("Backlinks · ");
+            shell.expect_unclipped(&*list);
+            // In a low window the note is longer than the view, so the list gets more room.
+            if shell.size().height < px(1000.0) {
+                let open = shell.expect_unclipped("Connections").top();
+                assert!(open < closed, "the heading goes up: {closed:?} to {open:?}");
+            }
         }
         to_end(shell);
         shell.expect_words("From other notes");
@@ -2578,7 +2618,15 @@ fn world_broken_note_repair() {
     shell.click("1 note cannot be read");
     assert!(shell.read_app(|app| app.world_page.repair_open("NPCs/Broken.md")));
     assert!(shell.has_target("Go to line 4"), "{:?}", probe::names());
+    // Escape goes to the pane that has the keyboard, and Notes stays.
+    shell.press("ctrl-j");
+    assert!(shell.read_app(|app| app.sessions.notes_open));
     shell.click("Go to line 4");
+    shell.press("escape");
+    assert!(shell.read_app(|app| app.sessions.notes_open));
+    assert!(!shell.read_app(|app| app.world_page.repair_open("NPCs/Broken.md")));
+    shell.update_app(|app| app.sessions.notes_open = false);
+    shell.click_through(&["1 note cannot be read", "Go to line 4"]);
     let fixed = splat::content::formats::fixture(
         "World.md",
         &format!(
@@ -4841,6 +4889,10 @@ fn find_reads_the_title_and_the_values_of_a_note() {
             "Lookup {lookup}"
         );
         assert!(
+            shell.finds(&find, "NPCs/Captain Pell.md"),
+            "File and source"
+        );
+        assert!(
             shell.finds(&find, "Member of Emberfall Watch"),
             "a value with its label"
         );
@@ -4856,7 +4908,7 @@ fn find_reads_the_title_and_the_values_of_a_note() {
             ("watch", 0, "1 of 4", "1 of 2", written("patrol", "watch")),
             ("watch", 1, "2 of 4", "1 of 2", written("patrol", "watch")),
             ("watch", 3, "4 of 4", "2 of 2", written("watch", "patrol")),
-            ("captain", 1, "2 of 2", "No matches", same.clone()),
+            ("captain", 1, "2 of 3", "No matches", same.clone()),
             ("zebra", 0, "No matches", "No matches", same.clone()),
         ] {
             let all = if one == same { &same } else { &both };
@@ -4995,6 +5047,44 @@ fn one_walk_through_world_search_is_one_visit() {
     shell.expect_world_note(notes[3], "Enter in the field adds no visit");
     shell.press("alt-right");
     shell.expect_world_note(notes[1], "Forward reaches the end of the new walk");
+
+    // A walk can end on a file that Splat cannot read. Forward opens that file again.
+    let broken = "Eddy vesperbell.md";
+    let path = shell.campaign().path.join(broken);
+    std::fs::write(path, "---\nsplat_kind: world\nsplat_name: [Eddy\n---\n").unwrap();
+    shell.reload_index(None);
+    let shows = |shell: &mut Shell, path: &str| -> bool {
+        shell.read_app(|app| app.world_page.repair_open(path))
+    };
+    shell.click_starting("Bay ·");
+    shell.click_starting(broken);
+    assert!(shows(&mut shell, broken), "the row opens the file");
+    shell.press("alt-left");
+    assert!(!shows(&mut shell, broken));
+    shell.press("alt-right");
+    assert!(
+        shows(&mut shell, broken),
+        "Forward opens the last thing that the DM read"
+    );
+    // A file that Splat can read again is no stop.
+    shell.press("alt-left");
+    shell.flat_note(broken, "splat_type: location", "It rings.");
+    shell.reload_index(None);
+    shell.press("alt-right");
+    shell.expect_world_note(notes[1], "Forward has nothing to open");
+    // The file of the open note itself can break.
+    let bay = "Bay.md";
+    std::fs::write(shell.campaign().path.join(bay), "---\nsplat_kind: [\n---\n").unwrap();
+    shell.reload_index(None);
+    shell.click("Clear world search");
+    shell.click_starting(bay);
+    shell.press("alt-left");
+    assert!(!shows(&mut shell, bay));
+    shell.press("alt-right");
+    assert!(
+        shows(&mut shell, bay),
+        "Forward opens the broken file of the note"
+    );
 }
 
 #[test]
@@ -6254,6 +6344,13 @@ fn unfinished_answers_return_from_the_rail() {
         shell.insert_text(words);
         shell.press("escape");
     }
+    // The form of a new note waits in the rail too, also when it is still open on its page.
+    shell.press("ctrl-n");
+    shell.type_text("The ford");
+    shell.click("Library");
+    shell.open_draft("The ford · World");
+    assert!(shell.read_app(|app| app.world_page.new_form().is_some()));
+    shell.click("Discard");
     shell.click("Library");
     shell.update(|root, _, _| root.checkpoint());
     let path = shell.campaign().path.join("Ira.md");
@@ -6633,6 +6730,17 @@ fn a_person_and_a_place_show_their_picture() {
     let abbey = shell.flat_note("Locations/Abbey.md", abbey, "Cold.\n");
     let hale = "NPCs/Captain Dorrik Hale of the Lantern.md";
     let hale = shell.flat_note(hale, npc, "On the pier.\n");
+    paint("Seal.png", [40, 160, 60]);
+    let watch = "Guards the quay.\n\n![[Seal.png]]\n";
+    let watch = shell.flat_note("Bridge Watch.md", "splat_type: organization", watch);
+    shell.open_note(watch);
+    let title = shell.expect_unclipped("Seal.png").top();
+    let words = shell.text_bounds(|words| words.starts_with("Guards the quay"));
+    assert!(
+        title < words.expect("the text").top(),
+        "the picture stands at the title"
+    );
+    shell.capture("world-face-organization");
     shell.open_note(isaura);
     for note in [isaura, quay] {
         shell.show_note(note);
@@ -6652,21 +6760,23 @@ fn a_person_and_a_place_show_their_picture() {
     let banner = shell.expect_unclipped("Quay.png").size;
     assert!(banner.width > px(400.) && banner.height == px(160.));
 
-    // The row of the list has the face, and says a status only when it is not the usual one.
-    let row = shell.expect_bounds(
-        &format!("id:world-note-{}", isaura.as_u128() as u64),
-        "the row",
-    );
-    let shot = shell.capture_pixels("world-faces-row");
-    let wide = shell.update(|_, window, _| window.viewport_size().width);
-    let scale = shot.width() as f32 / f32::from(wide);
-    let red = (0..60).any(|x| {
-        let x = (f32::from(row.left()) + x as f32) * scale;
-        let y = f32::from(row.center().y) * scale;
-        let at = shot.get_pixel(x as u32, y as u32).0;
-        at[0] > 180 && at[1] < 70
-    });
-    assert!(red, "the row starts with the picture");
+    // A wide list has the face in each row. A narrow one gives its room to the names.
+    for (window, faces) in [(px(1920.), true), (px(1200.), false)] {
+        shell.resize(f32::from(window), 800.);
+        let row = format!("id:world-note-{}", isaura.as_u128() as u64);
+        let row = shell.expect_bounds(&row, "the row");
+        let shot = shell.capture_pixels(&format!("world-faces-row__{window:?}"));
+        let scale = shot.width() as f32 / f32::from(window);
+        let red = (0..60).any(|x| {
+            let x = (f32::from(row.left()) + x as f32) * scale;
+            let y = f32::from(row.center().y) * scale;
+            let at = shot.get_pixel(x as u32, y as u32).0;
+            at[0] > 180 && at[1] < 70
+        });
+        assert_eq!(red, faces, "the row starts with the picture at {window:?}");
+    }
+    let row = format!("id:world-note-{}", isaura.as_u128() as u64);
+    let row = shell.expect_bounds(&row, "the row");
     // The words of the list as drawn. The button of a row stands over its end, and covers no status.
     let drawn = shell.drawn_words();
     let listed = |starts: &str| {

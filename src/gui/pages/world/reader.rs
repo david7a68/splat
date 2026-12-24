@@ -778,6 +778,18 @@ fn follow_destination(
     })
 }
 
+/// The press on the link of a value.
+fn link_press(
+    host: Host,
+    cx: &Context<SplatRoot>,
+) -> impl Fn(Destination) -> super::Handler<gpui::ClickEvent> + use<> {
+    let follow: entry::OnNote = std::rc::Rc::new(follow_destination(host, cx));
+    move |to| {
+        let follow = follow.clone();
+        Box::new(move |_, window, cx| follow(&to, window, cx))
+    }
+}
+
 /// Goes to the note of a link. Several notes give their choices: in World the keyboard goes to
 /// the first one, and back to the link when they close.
 fn follow(

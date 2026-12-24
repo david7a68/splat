@@ -685,7 +685,7 @@ fn world_field<'a>(entry: &'a Entry, name: &str) -> Option<&'a Value> {
     }
 }
 
-fn reader_field<'a>(entry: &'a Entry, key: &str) -> Option<&'a Value> {
+pub fn reader_field<'a>(entry: &'a Entry, key: &str) -> Option<&'a Value> {
     world_field(entry, key).filter(|value| !empty_optional(value))
 }
 

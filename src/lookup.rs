@@ -1250,6 +1250,13 @@ impl ContentIndex {
         }
     }
 
+    /// The choice that a World value leaves open: several notes have the name of its link.
+    pub fn name_choice(&self, value: &Value) -> Option<card::Destination> {
+        let link = value.as_str().or_else(|| value.get("link")?.as_str())?;
+        let to = self.note_link(Inside::whole(link)?.target, None);
+        matches!(to, card::Destination::Several { .. }).then_some(to)
+    }
+
     pub fn residents(&self, id: Uuid) -> &[usize] {
         self.residents.get(&id).map_or(&[], Vec::as_slice)
     }

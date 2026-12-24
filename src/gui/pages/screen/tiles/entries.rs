@@ -544,21 +544,17 @@ fn reader(room: &mut Room, index: &Arc<ContentIndex>, at: usize) -> AnyElement {
     let (id, width) = (index.items[at].entry.id, room.content_width() - S);
     let member = party::shown_member(room.root, id, &place, width, room.cx);
     let item = &index.items[at];
+    let world = item.entry.kind == "world" || item.is_world_note();
     let title = room.compact_entry.then(|| {
         let name = item.entry.name.clone();
         let title = kit::text(Type::Name, colors().text, name).mb(XS);
-        kit::find::searched(member.as_ref().map(|_| &find), title)
+        kit::find::searched((world || member.is_some()).then_some(&find), title)
     });
-    let world = item.entry.kind == "world" || item.is_world_note();
     let facts = world.then(|| {
         let reader = &room.root.app.lookup.reader;
         let open = |to| -> world::Handler<gpui::ClickEvent> {
-            let (note, to) = (note.clone(), index.destination_of(to));
-            Box::new(move |_, window, cx| {
-                if let Some(to) = &to {
-                    note(to, window, cx);
-                }
-            })
+            let note = note.clone();
+            Box::new(move |_, window, cx| note(&to, window, cx))
         };
         let facts = world::reader::plain_values(&format!("pin-{name}"), item, index, reader, open);
         kit::find::searched(Some(&find), facts)

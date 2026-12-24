@@ -1027,17 +1027,18 @@ fn note_row(
     };
     let wide = |words: &str| kit::measure::width(window, theme::Type::Small, words);
     let title_width = kit::measure::width(window, theme::Type::Body, &words.name);
-    // The name comes first. It gets the room of the face when it needs it, and a status that has no
-    // room beside it goes to the second line. `clear` ends at the button of the row, and `whole`
-    // goes under it. Unsaved words change neither, so no row moves while the DM writes.
-    let whole = room + theme::S * 2. + theme::MIN_TARGET;
-    let clear = whole - kit::IconButton::SIZE;
-    let slot = theme::ICON_SLOT + theme::S;
-    let face = (title_width + slot <= whole).then(|| face(index, item));
-    let slot = face.as_ref().map_or(gpui::Pixels::ZERO, |_| slot);
+    // The name comes first. A status that has no room beside it goes to the second line. `clear`
+    // ends at the button of the row. A status leaves the room of the unsaved mark, so no row moves
+    // and no name gets shorter while the DM writes.
+    let clear = room + theme::S * 2. + theme::MIN_TARGET - kit::IconButton::SIZE;
+    let mark = kit::measure::icon_width(window, theme::Type::Body, icons::DRAFT) + theme::S;
+    let face = root.pages.world.faces.then(|| face(index, item));
+    let slot = face
+        .as_ref()
+        .map_or(gpui::Pixels::ZERO, |_| theme::ICON_SLOT + theme::S);
     let (room, clear) = (room - slot, clear - slot);
     let status = Some(words.status).filter(|status| !status.is_empty());
-    let beside = |status: &String| title_width + theme::S + wide(status) <= clear;
+    let beside = |status: &String| title_width + theme::S + wide(status) + mark <= clear;
     let (status, under) = match status {
         Some(status) if !beside(&status) => (None, Some(status)),
         status => (status, None),
