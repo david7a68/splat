@@ -1067,6 +1067,8 @@ fn a_party_made_by_hand() {
     let root = shell.campaign().path;
     let file = root.join("Characters/Ana Brightwater.md");
     assert!(file.exists(), "Ctrl+S writes the note");
+    let ana = shell.read_app(|app| app.party.by_hand.members()[0].id);
+    assert!(in_lookup(&mut shell, ana), "Lookup has the new character");
     assert_eq!(shell.expect_bounds("Passive perception", "after it"), field);
     assert_eq!(focused(), Some(field), "the DM still writes in the field");
     shell.press("backspace");
@@ -1074,6 +1076,13 @@ fn a_party_made_by_hand() {
     shell.press("enter");
     let saved = |app: &crate::Splat| app.party.by_hand.members()[0].facts.perception;
     assert_eq!(shell.read_app(saved), Some(14), "Enter saves the character");
+    shell.expect_index();
+    let found = shell.read_app(|app| {
+        let index = app.lookup.index().unwrap();
+        let item = &index.items[index.position(ana).unwrap()];
+        item.entry.fields.stat("passive_perception")
+    });
+    assert_eq!(found, Some(14), "Lookup has the saved value");
     assert_eq!(focused(), Some(field));
     shell.press("backspace");
     shell.type_text("3");
@@ -1200,6 +1209,12 @@ fn a_party_made_by_hand() {
     delete_by_hand(&mut shell, &file);
 }
 
+/// Lookup finds the note without a return to the window.
+fn in_lookup(shell: &mut Shell, id: uuid::Uuid) -> bool {
+    shell.expect_index();
+    shell.read_app(|app| app.lookup.index().unwrap().position(id).is_some())
+}
+
 /// Delete waits while the form has unsaved values. Its Undo puts the note's exact bytes back,
 /// leaves a new form alone, and refuses while another note or file holds Ana's place.
 fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
@@ -1248,9 +1263,11 @@ fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
                 .map(|draft| draft.form.name.clone())
         })
     };
+    let id = shell.read_app(|app| app.party.by_hand.members()[0].id);
     focus_ribbon(shell);
     shell.press("home delete");
     shell.expect_words("Deleted “Ana Brightwater”.");
+    assert!(!in_lookup(shell, id), "Lookup lost her");
     assert_eq!(typed(shell).as_deref(), Some("Bram Oakes"));
     shell.capture("party__20-deleted__960x640");
     shell.press("ctrl-z");
@@ -1259,6 +1276,7 @@ fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
         Some(&ana_bytes),
         "the exact bytes"
     );
+    assert!(in_lookup(shell, id), "Undo gives her back to Lookup");
     assert_eq!(typed(shell).as_deref(), Some("Bram Oakes"));
     shell.target_starting("Ana Brightwater · Guest · ");
     // Another note holds Ana now: her Undo would make two, so it waits and says why.
