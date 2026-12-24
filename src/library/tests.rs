@@ -615,10 +615,10 @@ fn each_draft_stays_with_its_entry() {
     assert_eq!(bench.library.draft_text(), birch);
     bench.library.discard();
     let undo = "Undo discard of Birch";
-    assert!(bench.undos().iter().any(|label| label == undo));
+    assert!(bench.undos().contains(&undo));
     let newer = bench.draft("Birch.md", "Newer words.");
     bench.open("Cedar.md");
-    assert!(!bench.undos().iter().any(|label| label == undo));
+    assert!(!bench.undos().contains(&undo));
 
     // A file that changed while its draft waits asks when its entry opens, and then holds the page.
     let outside = rule("Birch") + "Outside.\n";
