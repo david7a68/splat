@@ -167,6 +167,9 @@ impl ContentIndex {
         campaign: Option<&Campaign>,
         before: Option<&Self>,
     ) -> Result<Self, String> {
+        // A folder that cannot be read is a fault of the canvas page.
+        let canvases = campaign.and_then(|campaign| world::canvas::list(&campaign.path).ok());
+        let canvases = canvases.unwrap_or_default();
         // A file that changes during the load has another stamp later, so it is followed.
         let stamps = walk_stamps(modules, campaign);
         let catalogue = Catalogue::load(modules, campaign)?;
@@ -314,6 +317,7 @@ impl ContentIndex {
             last_full_read: generation,
             link_generation: generation,
             images: Arc::new(images),
+            canvases: Arc::new(canvases),
             spelling,
             broken_world,
             session_names: Arc::new(session_names),
@@ -496,6 +500,11 @@ impl ContentIndex {
             let path = path.replace(std::path::MAIN_SEPARATOR, "/");
             changed.add(Changed::file(owner, &path));
         }
+        if let Some(campaign) = &self.campaign
+            && world::canvas::list(&campaign.path).is_ok_and(|now| now != *self.canvases)
+        {
+            changed.add(Changed::canvases(campaign.id));
+        }
         changed
     }
 
@@ -521,7 +530,18 @@ impl ContentIndex {
             ..self.clone()
         };
         let (mut gone, mut notes) = (None, Vec::new());
+        let mut canvases = false;
         for (owner, path) in files {
+            if let Some(campaign) = &self.campaign
+                && *owner == OwnerKey::Campaign(campaign.id)
+                && path == world::canvas::FOLDER
+            {
+                if let Ok(names) = world::canvas::list(&campaign.path) {
+                    next.canvases = Arc::new(names);
+                    canvases = true;
+                }
+                continue;
+            }
             if let Some(campaign) = &self.campaign
                 && *owner == OwnerKey::Campaign(campaign.id)
                 && world::is_image(path)
@@ -586,6 +606,10 @@ impl ContentIndex {
         if in_place {
             read.retain(|&at| next.items[at].in_world());
             next.change = Some((self.generation, read.into_iter().collect()));
+            if canvases {
+                // Each link to the canvas has another look now.
+                (next.change, next.link_generation) = (None, next.generation);
+            }
             return Some(next);
         }
         next.change = None;

@@ -942,6 +942,24 @@ fn a_row_is_deleted_renamed_and_planned() {
         row.unwrap().sessions.contains("Session 8")
     };
     assert!(planned(&mut shell, "Burned Mill"));
+    // Four more plans say the old name, one in each form of a link. The last link leads elsewhere.
+    let id = renamed
+        .lines()
+        .find_map(|line| line.strip_prefix("splat_id: "));
+    let id = id.unwrap();
+    let more = [
+        (9, "[[../Encounters/Mill Raid|Burned Mill]]".to_owned()),
+        (10, format!("[[{id}|burned mill]]")),
+        (11, "[Burned Mill](../Encounters/Mill%20Raid.md)".to_owned()),
+        (12, "[[Encounters/Watch Post|Burned Mill]]".to_owned()),
+    ];
+    let of = |number: u32| session.with_file_name(format!("Session {number}.md"));
+    for (number, link) in &more {
+        let id = uuid::Uuid::from_u128((*number).into());
+        let front = format!("---\nsession_id: {id}\nsession_number: {number}\n---\n");
+        std::fs::write(of(*number), format!("{front}- {link}\n")).unwrap();
+    }
+    shell.refresh_sessions();
     shell.click("Select Burned Mill");
     shell.press("f2");
     shell.type_text("Old Mill");
@@ -949,6 +967,16 @@ fn a_row_is_deleted_renamed_and_planned() {
     shell.settle();
     let moved = with("[[Encounters/Mill Raid|Burned Mill]]");
     assert_eq!(std::fs::read_to_string(&session).unwrap(), moved);
+    // Sessions 8 to 11 count, and session 12 does not.
+    let first = [11, 10, 9].map(|number| format!("Sessions/Session {number}.md"));
+    shell.expect_contains(&format!(
+        "Links in {} and 1 more still show “Burned Mill”.",
+        first.join(", ")
+    ));
+    shell.capture("encounter-row-acts__03b-link-words__1200x800");
+    more.iter()
+        .for_each(|(number, _)| std::fs::remove_file(of(*number)).unwrap());
+    shell.refresh_sessions();
     reload(&mut shell);
     assert!(planned(&mut shell, "Old Mill"));
     // A plain note has the old name too, so a link by that name can mean the place. The dialog and
@@ -980,6 +1008,7 @@ fn a_row_is_deleted_renamed_and_planned() {
     assert_eq!(std::fs::read_to_string(&mill_file).unwrap(), renamed);
     let moved = with("[[Encounters/Mill Raid|Old Mill]]");
     assert_eq!(std::fs::read_to_string(&session).unwrap(), moved);
+    shell.expect_contains("A link in Sessions/Session 8.md still shows “Old Mill”.");
     shell.press("ctrl-shift-z");
     shell.settle();
     assert_eq!(std::fs::read_to_string(&mill_file).unwrap(), old_mill);

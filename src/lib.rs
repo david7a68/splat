@@ -35,8 +35,11 @@ use character::stable_id;
 use splat_campaign_packages::campaign_content;
 use splat_canvas as canvas;
 use splat_content_ui::{
-    art, campaigns, content_workspace, copy_dialog, dndbeyond, hermetic, history, lookup,
-    lookup::card::Destination, markdown_view, matching, persistence, requests, requests::Ask,
+    art, campaigns, content_workspace, copy_dialog, dndbeyond, hermetic, history, link_rename,
+    lookup,
+    lookup::card::Destination,
+    markdown_view, matching, persistence, requests,
+    requests::{Ask, EncounterRenamed},
     roll_table, rolls,
 };
 pub use splat_design::{design, state_context};
@@ -1105,6 +1108,10 @@ impl Splat {
         match ask {
             Ask::Entry(id) => self.open_in_lookup(id),
             Ask::Open(Destination::Timeline(id)) | Ask::Event(id) => self.show_event(&id),
+            Ask::Open(Destination::Canvas(name)) => {
+                self.world_page.open_canvas(name);
+                self.page = Page::World;
+            }
             Ask::Open(to) => {
                 self.in_lookup(|lookup| lookup.open_destination(&to));
                 ctx.request_repaint();
@@ -1183,14 +1190,23 @@ impl Splat {
                 }
             }
             Ask::GroupRenamed(old, new) => self.sessions.rename_links(&old, &new),
-            Ask::EncounterRenamed(old, file) => {
-                let moved = match file {
-                    Ok(path) => self.sessions.move_links(&old, NewName::File(&path)),
-                    Err(why) => Err(why),
-                };
+            Ask::EncounterRenamed(EncounterRenamed {
+                id,
+                file,
+                old,
+                moves,
+            }) => {
+                let moved = moves.and_then(|moves| match moves {
+                    true => self.sessions.move_links(&old, NewName::File(&file)),
+                    false => Ok(()),
+                });
+                let acts = &mut self.encounters.acts;
                 if let Err(why) = moved {
-                    self.encounters.acts.refuse(why);
+                    acts.refuse(why);
                 }
+                let index = self.lookup.index();
+                let shown = index.map(|index| self.sessions.links_that_show(&index, &file, &old));
+                link_rename::kept_links(acts, format!("note:{id}"), shown.unwrap_or_default());
             }
             Ask::NpcMade(campaign, made) => {
                 let id = self.world_page.files.record(&campaign, made, None);

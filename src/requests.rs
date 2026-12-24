@@ -12,6 +12,16 @@ use crate::{
 use std::{path::PathBuf, sync::Arc};
 use uuid::Uuid;
 
+/// A new name of an encounter, and what it does with the links in the plans.
+pub struct EncounterRenamed {
+    pub id: Uuid,
+    /// The path of its file, without `.md`.
+    pub file: String,
+    pub old: String,
+    /// Whether the links that say the old name go to the file, or why one in a plan stays.
+    pub moves: Result<bool, String>,
+}
+
 /// A part that has no app in hand leaves this in its own `asks`. `Splat::route` takes them all.
 pub enum Ask {
     Entry(Uuid),
@@ -43,8 +53,7 @@ pub enum Ask {
     PlanLink(Uuid, Result<String, String>),
     /// The old name and the new one.
     GroupRenamed(String, String),
-    /// The old name of an encounter, and the file for the links that say it, or why one in a plan stays.
-    EncounterRenamed(String, Result<String, String>),
+    EncounterRenamed(EncounterRenamed),
     NpcMade(Campaign, MadeNote),
     Copy(CopySource),
     /// This campaign's settings file changed.

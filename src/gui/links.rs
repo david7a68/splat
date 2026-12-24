@@ -438,6 +438,14 @@ fn note_row(index: &ContentIndex, at: usize) -> Option<PickerRow<NoteKey>> {
     })
 }
 
+/// `None`: a link cannot hold this name.
+fn canvas_link(name: &str, shown: Option<&str>, context: LinkContext) -> Option<NoteLink> {
+    let shown = shown.unwrap_or(name);
+    let link = format!("[[{name}.canvas|{shown}]]");
+    let whole = !name.contains('#') && parsed(&link)? == (format!("{name}.canvas"), shown.into());
+    whole.then(|| NoteLink::Vault(for_context(&link, context)))
+}
+
 /// The link to an event. Obsidian follows it only when `Timeline.md` has a block for the event.
 fn event_link(
     events: &EventNames,
@@ -523,7 +531,7 @@ fn moved_words(
         .map_or("", |(parent, _)| parent);
     let moved = crate::world::rename_links_with(words, |target| {
         if !target.is_empty() {
-            let path = RelativePath::wiki(target)?.placed(folder)?;
+            let path = RelativePath::wiki(target)?.placed_in(campaign, folder)?;
             return Some(format!("{up}{path}"));
         }
         if from.path().starts_with('/') || from.path().contains(['#', '|', '[', ']']) {
@@ -914,7 +922,11 @@ impl CampaignLinks {
 
     pub fn icon(&self, key: &NoteKey) -> Option<&'static str> {
         let Some((index, at)) = self.at(key) else {
-            return matches!(key, NoteKey::Event { .. }).then_some(crate::design::icons::TIMELINE);
+            return match key {
+                NoteKey::Event { .. } => Some(crate::design::icons::TIMELINE),
+                NoteKey::Canvas { .. } => Some(crate::design::icons::WORLD),
+                NoteKey::File { .. } => None,
+            };
         };
         let item = &index.items[at];
         let world = item.in_world().then(|| world_type(&item.entry));
@@ -1008,7 +1020,8 @@ impl CampaignLinks {
     pub fn offers(&self, near: &[NoteKey], from: Option<&NoteFile>, words: &str) -> Offers {
         let (index, events) = (self.index(), self.events.upgrade());
         index.map_or_else(Offers::default, |index| {
-            Offers::new(&index, events.as_deref(), near, from, words)
+            let canvases = index.canvases();
+            Offers::new(&index, events.as_deref(), canvases, near, from, words)
         })
     }
 
@@ -1033,11 +1046,18 @@ impl CampaignLinks {
         if let Some((index, at)) = self.at(key) {
             return written_link(&index, at, shown, context);
         }
-        let NoteKey::Event { id } = key else {
-            return Err(GONE.to_owned());
+        let link = match key {
+            NoteKey::File { .. } => None,
+            NoteKey::Event { id } => {
+                let events = self.events.upgrade();
+                events.and_then(|events| event_link(&events, events.place(id)?, shown, context))
+            }
+            NoteKey::Canvas { name } => {
+                let index = self.index();
+                let there = index.is_some_and(|index| index.canvases().iter().any(|n| n == name));
+                there.then(|| canvas_link(name, shown, context)).flatten()
+            }
         };
-        let events = self.events.upgrade();
-        let link = events.and_then(|events| event_link(&events, events.place(id)?, shown, context));
         link.ok_or_else(|| GONE.to_owned())
     }
 
@@ -1309,7 +1329,7 @@ impl kit::PickerSource<SplatRoot> for Notes {
         };
         let file = offers::session_file(root, Some(self.0));
         let near = offers::near(root, file.as_ref(), ("", ""));
-        Offers::new(&index, None, &near, None, words)
+        Offers::new(&index, None, &[], &near, None, words)
     }
 
     fn count(&self, found: &Offers) -> usize {
@@ -1359,7 +1379,7 @@ pub(crate) fn picked(root: &mut SplatRoot, pick: kit::Pick<NoteKey>) -> Result<S
             let link = written_link(&index, at, None, LinkContext::Prose)?;
             Ok(link.text().to_owned())
         }
-        kit::Pick::Row(NoteKey::Event { .. }) => Err(GONE.to_owned()),
+        kit::Pick::Row(NoteKey::Event { .. } | NoteKey::Canvas { .. }) => Err(GONE.to_owned()),
         kit::Pick::Create(name) => {
             let new = plan(root, Made::Note { name, shown: None }, LinkContext::Prose)?;
             let made = make(root, &new, None)?;

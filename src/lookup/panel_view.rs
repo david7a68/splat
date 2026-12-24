@@ -1023,6 +1023,7 @@ impl Lookup {
                     .choose_link(&index, files, words, heading.clone());
             }
             card::Destination::Timeline(id) => self.reader.asks.push(Ask::Event(id.clone())),
+            card::Destination::Canvas(_) => self.reader.asks.push(Ask::Open(to.clone())),
             card::Destination::Nothing { .. } => return false,
         }
         true

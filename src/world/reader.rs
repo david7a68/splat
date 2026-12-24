@@ -2227,6 +2227,10 @@ impl Reader {
                 self.asks.push(Ask::Event(id.clone()));
                 None
             }
+            Destination::Canvas(_) => {
+                self.asks.push(Ask::Open(to.clone()));
+                None
+            }
         }
     }
 

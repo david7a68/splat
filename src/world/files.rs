@@ -171,10 +171,17 @@ impl Target {
                 .is_some_and(|place| place.id == entry.id)
         };
         let names = ContentIndex::location_names(entry).map(str::to_lowercase);
-        Self {
-            locations: names.filter(own).collect(),
-            ..Self::for_links(entry)
-        }
+        let mut target = Self::for_links(entry);
+        target.locations = names.filter(own).collect();
+        // A session note outside the campaign counts to the path on the disk.
+        let file = index
+            .campaign
+            .as_ref()
+            .map(|own| own.path.join(&entry.path));
+        let file = file.as_deref().and_then(Path::to_str);
+        let names = &mut target.targets;
+        names.extend(file.map(|file| UseTarget::Name(fold(file.trim_end_matches(".md")))));
+        target
     }
 
     pub(super) fn made(made: &MadeNote, index: &ContentIndex) -> Result<Self, String> {
@@ -1493,9 +1500,9 @@ fn plan_timeline(
     edits.include(root, path, edit, asked);
 }
 
-/// The links to a canvas whose file gets another name. Splat opens no canvas from a link, but
-/// Obsidian does: by the name of the file or by its path.
+/// The links to a canvas whose file gets another name. A link has the name of the file or its path.
 struct CanvasLinks<'a> {
+    root: &'a Path,
     from: &'a str,
     to: &'a str,
     /// The other canvases of the campaign, in each folder.
@@ -1503,14 +1510,20 @@ struct CanvasLinks<'a> {
 }
 
 impl<'a> CanvasLinks<'a> {
-    fn new(campaign: &Campaign, [from, to]: [&'a str; 2]) -> Self {
+    fn new(campaign: &'a Campaign, [from, to]: [&'a str; 2]) -> Self {
         let mut others = Vec::new();
         let _ = splat::content::walk_files(&campaign.path, &mut |file| {
             let path = file.map(|file| indexed_path(&campaign.path, &file));
             let canvas = |path: &String| path.ends_with(".canvas") && path != from;
             others.extend(path.ok().filter(canvas));
         });
-        Self { from, to, others }
+        let root = &campaign.path;
+        Self {
+            root,
+            from,
+            to,
+            others,
+        }
     }
 
     fn renames<T>(&self, own: &OwnWords, act: impl FnOnce(Renames<'_>) -> T) -> T {
@@ -1539,7 +1552,7 @@ impl<'a> CanvasLinks<'a> {
             path: name.to_owned(),
             section: String::new(),
         };
-        let placed = link.placed(folder);
+        let placed = link.placed_in(self.root, folder);
         if same_name(name, file) || placed.is_some_and(|placed| same_name(&placed, file)) {
             return Ok(true);
         }
@@ -1664,12 +1677,13 @@ impl Returns for NoteLinks<'_> {
         if !name.contains('/') && !matches!(to, To::Card(_)) {
             return same_name(&name, own_stem);
         }
-        let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
         let link = RelativePath {
             path: name,
             section: String::new(),
         };
-        let placed = link.placed(folder);
+        let placed = self
+            .now
+            .placed(&link, Some(&NoteFile::new(Uuid::nil(), path)));
         same_name(&link.path, own_path) || placed.is_some_and(|name| same_name(&name, own_path))
     }
 }
@@ -1901,7 +1915,7 @@ impl<'a> NoteLinks<'a> {
 }
 
 /// The note that the destination of a Markdown link leads to.
-fn note_by_path(index: &ContentIndex, path: &str, destination: &str) -> Option<usize> {
+pub fn note_by_path(index: &ContentIndex, path: &str, destination: &str) -> Option<usize> {
     let from = NoteFile::new(Uuid::nil(), path);
     let name = match destination.strip_prefix(NOTE_LINK) {
         Some(name) => name.to_owned(),

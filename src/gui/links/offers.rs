@@ -1,11 +1,13 @@
 //! The rows of a link picker. Every list that offers notes to link takes its rows from here.
-use super::{NoteKey, event_row, note_key, note_row};
+use super::{NoteKey, canvas_link, event_row, note_key, note_row};
 use crate::gui::SplatRoot;
 use crate::gui::kit::{PickerRow, picker::Detail};
 use crate::lookup::card::first_words;
 use crate::lookup::{ContentIndex, Item, NoteFile, own_end, panel_view::Shown};
+use crate::matching::name_fit;
 use crate::timeline::EventNames;
 use crate::world::{Role, lines::linked_notes};
+use splat_note_editor::LinkContext;
 use std::cmp::Reverse;
 
 pub(crate) const BEST: usize = 8;
@@ -30,12 +32,14 @@ struct Standing {
 enum Of {
     World,
     Other,
+    Canvas,
     Event,
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum At {
     Note(u32, usize),
+    Canvas(usize),
     /// The latest event first.
     Event(Reverse<usize>),
 }
@@ -57,13 +61,14 @@ impl Offers {
     pub fn new(
         index: &ContentIndex,
         events: Option<&EventNames>,
+        canvases: &[String],
         near: &[NoteKey],
         from: Option<&NoteFile>,
         words: &str,
     ) -> Self {
         let near = near.iter().filter_map(|key| match key {
             NoteKey::File { id, path } => index.at_file(*id, path),
-            NoteKey::Event { .. } => None,
+            _ => None,
         });
         let near: Vec<usize> = near.collect();
         let mut offers = Self::default();
@@ -98,8 +103,17 @@ impl Offers {
             let standing = standing(fit, false, Of::Event, usize::MAX);
             (standing, At::Event(Reverse(at)))
         });
+        let canvases_found = canvases.iter().enumerate().filter_map(|(at, name)| {
+            let file = format!("{}.canvas", name.to_lowercase());
+            let name = &file[..file.len() - ".canvas".len()];
+            let fit = name_fit(name, words).or_else(|| name_fit(&file, words))?;
+            canvas_link(&canvases[at], None, LinkContext::Prose)?;
+            let standing = standing(fit, false, Of::Canvas, usize::MAX);
+            Some((standing, At::Canvas(at)))
+        });
         let notes = index.named_with(words, BEST + 1).into_iter();
-        let mut found: Vec<_> = notes.filter_map(note).chain(events_found).collect();
+        let found = notes.filter_map(note).chain(events_found);
+        let mut found: Vec<_> = found.chain(canvases_found).collect();
         found.sort_unstable();
 
         // Whether each row is from a book.
@@ -113,6 +127,13 @@ impl Offers {
                     notes.push(*at);
                     offers.rows.extend(named_row(index, *at, words));
                 }
+                At::Canvas(at) => offers.rows.push(PickerRow {
+                    key: NoteKey::Canvas {
+                        name: canvases[*at].clone().into(),
+                    },
+                    words: canvases[*at].clone().into(),
+                    detail: Some(Detail::Words("Canvas".into())),
+                }),
                 At::Event(Reverse(at)) => {
                     let row = events.and_then(|events| event_row(events, *at));
                     offers.rows.extend(row);
@@ -122,8 +143,10 @@ impl Offers {
         }
         offers.named = books.len();
         let own = books.iter().rposition(|book| !book).map(|at| at + 1);
-        if books.len() <= BEST {
-            notes.extend(from.and_then(|from| index.at_file(from.id(), from.path())));
+        notes.extend(from.and_then(|from| index.at_file(from.id(), from.path())));
+        // The list is full: one match more is enough, and its place does not count.
+        let another = books.len() == BEST && index.is_written_with(words, &notes);
+        if books.len() < BEST {
             for at in index.written_with(words, &notes) {
                 if books.len() > BEST {
                     break;
@@ -133,7 +156,7 @@ impl Offers {
                 books.resize(offers.rows.len(), book);
             }
         }
-        offers.more = books.len() > BEST;
+        offers.more = another || books.len() > BEST;
         offers.tell_apart(index, events);
         offers.rows.truncate(BEST);
         books.truncate(BEST);
@@ -155,7 +178,7 @@ impl Offers {
     fn tell_apart(&mut self, index: &ContentIndex, events: Option<&EventNames>) {
         let item = |row: &PickerRow<NoteKey>| match &row.key {
             NoteKey::File { id, path } => Some(&*index.items[index.at_file(*id, path)?]),
-            NoteKey::Event { .. } => None,
+            _ => None,
         };
         let own = |row: &PickerRow<NoteKey>| {
             let look = |row: &PickerRow<NoteKey>| (row.words.clone(), row.detail.clone());
@@ -295,7 +318,7 @@ mod tests {
         for (path, words) in [
             ("Ferry.md", TOLL.to_owned()),
             ("Goblin Toll.md", String::new()),
-            ("Siege of Reedmere.md", String::new()),
+            ("Siege of Reedmere.md", "Reed tents burned.\n".into()),
             ("Ferryman Oll.md", String::new()),
             ("Old Ferry Landing.md", String::new()),
             ("Wayferry.md", String::new()),
@@ -386,7 +409,7 @@ mod tests {
         };
         // `|` stands for the label. The number is the row that Enter takes.
         let offers = |near: &[NoteKey], words: &str| {
-            let offers = Offers::new(&index, None, near, None, words);
+            let offers = Offers::new(&index, None, &[], near, None, words);
             let mut rows: Vec<_> = offers
                 .rows
                 .iter()
@@ -466,8 +489,9 @@ mod tests {
             ),
             // Only the books.
             ("hobgoblin w", &["Hobgoblin Warrior"], 0, false),
-            // Eight names, and a ninth that has the words later.
-            ("reed t", &reeds, 0, false),
+            // Eight names, then with a text that has the words, then with a ninth name.
+            ("reed tower", &reeds, 0, false),
+            ("reed t", &reeds, 0, true),
             ("reed", &reeds, 0, true),
             ("iron door", &["Keep · Iron Door"], 0, false),
             // No name has the words: Create is active.
@@ -488,7 +512,9 @@ mod tests {
         }
         // Rows that would look the same say first what differs. In the book of the rules:
         let twins = |words: &str| {
-            let rows = Offers::new(&index, None, &[], None, words).rows.into_iter();
+            let rows = Offers::new(&index, None, &[], &[], None, words)
+                .rows
+                .into_iter();
             let rows = rows.filter(|row| row.words.eq_ignore_ascii_case(words));
             let rows = rows.map(|row| match (row.key, row.detail) {
                 (NoteKey::File { id, path }, Some(Detail::Words(detail))) => {
@@ -578,12 +604,13 @@ mod tests {
         }
         // A link does not offer the note that it stands in for the words of the link itself.
         let own = NoteFile::of(&index.items[index.at_path("Ferry").unwrap()].entry);
-        let rows = Offers::new(&index, None, &[], Some(&own), "hobgoblin captain").rows;
+        let rows = Offers::new(&index, None, &[], &[], Some(&own), "hobgoblin captain").rows;
         assert!(rows.iter().all(|row| &*row.words != "Ferry"));
         assert_eq!(rows.len(), 1);
         // Two notes with one name: the note of tonight comes first.
         for near in ["Places/Bran", "Folk/Bran"].map(key) {
-            let rows = Offers::new(&index, None, std::slice::from_ref(&near), None, "bran").rows;
+            let rows =
+                Offers::new(&index, None, &[], std::slice::from_ref(&near), None, "bran").rows;
             assert_eq!((&rows[0].key, &*rows[1].words), (&near, "Bran"));
         }
 
@@ -609,7 +636,7 @@ mod tests {
             )
         });
         let index = shell.read(|root| root.app.lookup.index().expect("the index"));
-        let rows = Offers::new(&index, None, &near, None, "").rows;
+        let rows = Offers::new(&index, None, &[], &near, None, "").rows;
         let rows: Vec<_> = rows.iter().map(|row| row.words.to_string()).collect();
         let text = ["Wayferry", "Keep", "Siege of Reedmere", "Goblin Toll"];
         let others = ["Bran", "Ferryman Oll", "Ferry"];

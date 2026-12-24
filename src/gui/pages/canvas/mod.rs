@@ -52,6 +52,7 @@ pub(crate) struct State {
     pub(crate) active: Workspace,
     parked: HashMap<Uuid, Workspace>,
     names: Vec<String>,
+    names_changed: bool,
     name_choices: Revised<ChoiceList<String>>,
     follow: crate::screen::Follow,
     history: Option<(Revision, Option<u64>, bool)>,
@@ -597,6 +598,7 @@ impl State {
         let rows = names.iter().map(|name| (name.clone(), name.clone(), None));
         self.name_choices = Revised::new(ChoiceList::new(rows));
         self.names = names;
+        self.names_changed = true;
     }
 
     pub(super) fn empty_page(&self) -> bool {
@@ -1508,9 +1510,30 @@ pub(super) fn visit(root: &mut SplatRoot) {
     state.refresh(false);
 }
 
+/// Open the canvas of a link that the DM pressed, before this frame shows the page.
+pub(crate) fn open_asked(root: &mut SplatRoot) {
+    if let Some(name) = root.app.world_page.canvas.take() {
+        visit(root);
+        root.pages.canvas.open(&name);
+        // The next `poll` follows the files of the page.
+        root.ctx.request_repaint();
+    }
+}
+
 pub(crate) fn poll(root: &mut SplatRoot, activated: bool) {
     let visible = shown(root);
     let state = &mut root.pages.canvas;
+    if state.names_changed
+        && let Some((campaign, _)) = &state.owner
+        && let Some(index) = root.app.lookup.index()
+    {
+        state.names_changed = false;
+        if index.canvases() != state.names {
+            let changed = crate::lookup::Changed::canvases(*campaign);
+            root.app.lookup.files_written(changed);
+            root.ctx.request_repaint();
+        }
+    }
     if state.owner.is_some() && state.owner != owner(&root.app) {
         state.visit(None);
     }

@@ -10,6 +10,7 @@ use uuid::Uuid;
 pub enum NoteKey {
     File { id: Uuid, path: SharedString },
     Event { id: SharedString },
+    Canvas { name: SharedString },
 }
 
 impl crate::gui::kit::Identity for NoteKey {}

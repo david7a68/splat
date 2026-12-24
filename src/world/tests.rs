@@ -2047,6 +2047,56 @@ fn a_path_from_a_session_note_outside_the_campaign_leads_to_its_neighbour() {
     assert!(matches!(relative("./10.md"), RelativeLink::Missing(words, _) if words == "./10"));
 }
 
+/// The path counts from the folder of the session note, which is not in the campaign.
+#[test]
+fn a_path_in_a_session_note_outside_the_campaign_is_a_use() {
+    let outside = tempfile::tempdir().unwrap();
+    let folder = outside.path().to_string_lossy();
+    let sessions = format!("splat_session_storage:\n  directory: '{folder}'\n");
+    let mut desk = Desk::hob(&[("Campaign.md", &campaign_note(&sessions))]);
+    let up = "..".to_owned() + &"/..".repeat(outside.path().components().count() - 2);
+    let root = desk.dir.path().to_string_lossy().into_owned();
+    let played = |name: &str| {
+        let id = Uuid::from_u128(12);
+        format!("---\nsession_id: {id}\n---\nMet [him]({up}{root}/NPCs/{name}.md).\n")
+    };
+    let night = format!("{folder}/12.md");
+    desk.put(&night, &played("Hob"));
+    desk.load();
+    let note = desk.note(HOB);
+    desk.files.delete(&note, false);
+    assert_eq!(desk.file_error(), format!("{night} links to Hob."));
+    desk.rename(HOB, "Rook", false).unwrap();
+    assert_eq!(desk.read(&night), played("Rook"));
+    desk.undo_file().unwrap();
+    assert_eq!(desk.read(&night), played("Hob"));
+    // The Undo of Create finds the path too, and the new note stays.
+    let campaign = desk.campaign();
+    let made = crate::world::create_made(&campaign, "Ash", &WorldType::NPC, "").unwrap();
+    let ash = made.relative.clone();
+    assert_eq!(ash, "NPCs/Ash.md");
+    desk.files.record(&campaign, made, None);
+    desk.put(&night, &played("Ash"));
+    desk.load();
+    let uses = format!("{night} links to this note. Remove the link first.");
+    assert_eq!(desk.undo_file_act("Undo create").unwrap_err(), uses);
+    assert!(desk.exists(&ash));
+    desk.put(&night, &played("Nobody"));
+    desk.load();
+    desk.undo_file_act("Undo create").unwrap();
+    assert!(!desk.exists(&ash));
+    // So does Delete when the path is only in unsaved words.
+    let texts = desk.reader.texts().clone();
+    texts.set_drafts(vec![DraftUse::in_file(night.clone(), played("Hob"))]);
+    desk.files.delete(&note, false);
+    let waits = format!("{night} has unsaved words. Save or discard them first.");
+    assert_eq!(desk.file_error(), waits);
+    assert!(desk.exists(HOB));
+    texts.set_drafts(Vec::new());
+    desk.files.delete(&note, false);
+    assert!(!desk.exists(HOB));
+}
+
 /// The new name can lead to another file from there, so the link says the path.
 #[test]
 fn each_changed_link_leads_to_the_note_after_a_rename() {

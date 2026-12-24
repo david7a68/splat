@@ -206,9 +206,10 @@ impl RelativePath {
         self.path.starts_with("./") || self.path.starts_with("../")
     }
 
+    /// The path that this counts to from the folder of its file: in the campaign, or from the root
+    /// of the disk when the folder is outside it.
     pub fn placed(&self, folder: &str) -> Option<String> {
-        if folder.starts_with('/') || matches!(self.path.rsplit('/').next(), Some("" | "." | ".."))
-        {
+        if matches!(self.path.rsplit('/').next(), Some("" | "." | "..")) {
             return None;
         }
         let mut parts: Vec<&str> = folder.split('/').filter(|part| !part.is_empty()).collect();
@@ -221,7 +222,18 @@ impl RelativePath {
                 part => parts.push(part),
             }
         }
-        Some(parts.join("/"))
+        let disk = if folder.starts_with('/') { "/" } else { "" };
+        Some(format!("{disk}{}", parts.join("/")))
+    }
+
+    /// The same path in the campaign at `root`, also from a folder outside it.
+    pub fn placed_in(&self, root: &std::path::Path, folder: &str) -> Option<String> {
+        let placed = self.placed(folder)?;
+        if !placed.starts_with('/') {
+            return Some(placed);
+        }
+        let inside = std::path::Path::new(&placed).strip_prefix(root).ok()?;
+        Some(inside.to_str()?.to_owned())
     }
 }
 

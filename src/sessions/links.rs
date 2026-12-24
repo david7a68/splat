@@ -1,10 +1,12 @@
 //! Links between the session notes and the rest of the campaign: the Timeline events that the
 //! notes name, the names that changed, and the words that a search reads.
 use super::*;
-use crate::lookup::{Written, WrittenIn};
+use crate::lookup::{ContentIndex, NoteFile, Written, WrittenIn};
 use crate::sessions::{NewName, NoteUndo};
 use crate::timeline::page::SessionLink;
-use crate::world::texts::DraftUse;
+use crate::world::{Go, files::note_by_path, texts::DraftUse};
+use splat::content::links::fold;
+use splat_content_ui::library::name_list;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -423,6 +425,47 @@ impl Sessions {
             ));
         }
         Ok(())
+    }
+
+    /// The session notes with a link to this file that shows `old`: the words are the DM's, so a new
+    /// name leaves them.
+    pub fn links_that_show(&self, index: &ContentIndex, file: &str, old: &str) -> String {
+        use splat::content::{links::LinkText, written};
+        let root = self.campaign.as_ref().map(|campaign| &*campaign.path);
+        let root = root.unwrap_or("".as_ref());
+        let old_folded = fold(old);
+        let leads = |at: Option<usize>| {
+            at.is_some_and(|at| index.items[at].entry.path.trim_end_matches(".md") == file)
+        };
+        let says = |words: &str| same_name(words.trim(), old);
+        let shown = self.notes.iter().filter_map(|note| {
+            let open = self.open_draft(note.id).map(|draft| draft.body.to_string());
+            let text = open.or_else(|| std::fs::read_to_string(&note.path).ok())?;
+            // Most notes do not hold the name, and the parser is slow for all of them.
+            if !fold(&text).contains(&old_folded) {
+                return None;
+            }
+            let from = NoteFile::session(root, &note.path);
+            let by_name = |target: &str| match index.resolve_link(target, Some(&from)) {
+                Go::Item(at, _) => Some(at),
+                _ => None,
+            };
+            let written = written::Written::of_note(&text);
+            let shows = written.shown().any(|link| {
+                let target = link.inside.target;
+                let name = LinkText::of(target).name.trim_end_matches(".md");
+                says(link.inside.label.unwrap_or(name)) && leads(by_name(target))
+            }) || written
+                .shown_markdown()
+                .any(|(label, to)| says(label) && leads(note_by_path(index, from.path(), to)));
+            shows.then(|| from.path().to_owned())
+        });
+        // The page of the encounter lists its plans, so the result stays short with many of them.
+        match &*shown.collect::<Vec<_>>() {
+            [] => String::new(),
+            [one] => format!("A link in {one} still shows “{old}”."),
+            all => format!("Links in {} still show “{old}”.", name_list(all)),
+        }
     }
 
     fn written_session(&self, note: &Note) -> Option<Written> {

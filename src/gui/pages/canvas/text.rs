@@ -206,11 +206,15 @@ impl State {
     }
 
     fn resume_text(&mut self, name: &str, id: &str) {
+        self.open(name);
+        self.edit_text(name, id);
+    }
+
+    pub(super) fn open(&mut self, name: &str) {
         self.reload();
         if self.names.iter().any(|n| n == name) {
             self.load(name.to_owned());
         }
-        self.edit_text(name, id);
     }
 
     pub(super) fn check_text(&self, id: &str) -> Result<(), String> {

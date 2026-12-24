@@ -3,7 +3,7 @@ use super::file_fault::{FileFault, read_note};
 use crate::link_rename::{Asked, PlannedEdits, Renames, Shows, To};
 use serde::Deserialize;
 use serde_json::value::{RawValue, to_raw_value};
-use splat::content::links::with_edits;
+use splat::content::links::{same_name, with_edits};
 use std::{
     collections::BTreeMap,
     fs,
@@ -11,7 +11,8 @@ use std::{
 };
 use uuid::Uuid;
 
-const FOLDER: &str = "Canvases";
+pub(crate) const FOLDER: &str = "Canvases";
+const EXTENSION: &str = ".canvas";
 
 pub fn list(root: &Path) -> Result<Vec<String>, String> {
     let folder = root.join(FOLDER);
@@ -26,7 +27,7 @@ pub fn list(root: &Path) -> Result<Vec<String>, String> {
         if let Some(name) = entry
             .file_name()
             .to_str()
-            .and_then(|s| s.strip_suffix(".canvas"))
+            .and_then(|s| s.strip_suffix(EXTENSION))
             && !name.is_empty()
         {
             names.push(name.to_owned());
@@ -34,6 +35,18 @@ pub fn list(root: &Path) -> Result<Vec<String>, String> {
     }
     names.sort();
     Ok(names)
+}
+
+/// The canvas that a link leads to, as Obsidian finds it: by the name of its file or by its path.
+pub(crate) fn linked<'a>(canvases: &'a [String], path: &str) -> Option<&'a String> {
+    let path = path.trim().strip_suffix(EXTENSION)?;
+    let name = match path.split_once('/') {
+        Some((folder, name)) if same_name(folder, FOLDER) => name,
+        _ => path,
+    };
+    let same = |canvas: &&String| same_name(canvas, name);
+    let exact = canvases.iter().find(|canvas| *canvas == name);
+    exact.or_else(|| canvases.iter().find(same))
 }
 
 pub fn path(root: &Path, name: &str) -> Result<PathBuf, String> {
@@ -44,7 +57,7 @@ pub fn relative(name: &str) -> Result<String, String> {
     if name.is_empty() || name.contains(['/', '\\', ':']) {
         return Err("Choose a canvas name without a folder.".into());
     }
-    Ok(format!("{FOLDER}/{name}.canvas"))
+    Ok(format!("{FOLDER}/{name}{EXTENSION}"))
 }
 
 /// `to`: the new file in the cards of the note, or the words of its cards when links become text.
