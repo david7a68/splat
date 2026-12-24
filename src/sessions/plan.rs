@@ -620,8 +620,9 @@ impl SceneDrafts {
         self.select(Some(id));
     }
 
-    pub(super) fn has_parked(&self, id: Uuid) -> bool {
-        self.open != Some(id) && self.words.contains_key(&id)
+    /// The sessions with words that are not a scene yet.
+    pub(super) fn sessions(&self) -> impl Iterator<Item = Uuid> {
+        self.words.keys().copied()
     }
 
     pub(super) fn restore(&mut self, words: BTreeMap<Uuid, String>, session: Option<Uuid>) {
@@ -931,6 +932,27 @@ impl Sessions {
         let words = self.scene_drafts.line().map_or("", |(_, words)| words);
         open.filter(|_| open == self.selected)
             .map(|open| (open, words))
+    }
+
+    /// The words that wait for `session`, whose note is not in the folder. Nothing when the page
+    /// can show them.
+    pub fn lost_scene(&self, session: Uuid) -> Option<&str> {
+        let lost = !self.folder_missing() && self.place_of(session).is_none();
+        let words = self.scene_drafts.words.get(&session).filter(|_| lost);
+        words.map(String::as_str)
+    }
+
+    pub fn drop_lost_scene(&mut self, session: Uuid, seen: &str) -> Option<(Uuid, String)> {
+        let same = self.lost_scene(session) == Some(seen);
+        same.then(|| self.scene_drafts.words.remove_entry(&session))?
+    }
+
+    /// False when the session has newer words.
+    pub fn put_scene_back(&mut self, scene: (Uuid, String)) -> bool {
+        let words = scene.1.clone();
+        let session = scene.0;
+        self.scene_drafts.undo(scene);
+        self.scene_drafts.words.get(&session) == Some(&words)
     }
 
     pub fn open_scene_field(&mut self) {

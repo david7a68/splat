@@ -1581,6 +1581,8 @@ fn plan_group_assembly() {
     assert!(!shell.shows_text("2 × Wolf"));
     shell.click_through(&["Edit group Ash Pack", "id:group-back"]);
     assert!(!is_open(shell), "a saved group lets Back go");
+    shell.type_in("Add a scene", "The toll bridge");
+    shell.press("escape");
     shell.click("Edit group Ash Pack");
     shell.replace_in("Group name", "Grey Pack");
     shell.click("Back to events");
@@ -1590,7 +1592,18 @@ fn plan_group_assembly() {
         shell.read_app(|app| app.encounters.draft_name()).as_deref(),
         Some("Grey Pack")
     );
-    shell.click_through(&["Discard", "Back to events"]);
+    // The row of the scene opens its field in the place of the group, which waits.
+    shell.open_draft("Scene draft · Session 1: The Crossing");
+    shell.click("Plan a scene: words, a person or a place");
+    shell.press("ctrl-a ctrl-c");
+    shell.expect_clipboard("The toll bridge", "the scene is on screen");
+    shell.press("ctrl-a backspace escape");
+    shell.open_draft("Group draft · Grey Pack");
+    shell.click("Group name");
+    shell.press("ctrl-a ctrl-c");
+    shell.expect_clipboard("Grey Pack", "the group waited");
+    shell.click("Discard");
+    shell.show_page(Page::Sessions);
 
     // The group of the plan takes the keyboard in the fight, and joins only at Enter there.
     let group = crate::fixtures::GROUP_GOBLINS;
