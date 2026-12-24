@@ -817,18 +817,31 @@ impl Book {
             "Reloaded. Your version, with {}, is gone unless you undo.",
             count(mine.1.len(), "event", "events")
         );
-        let mut revision = self.revision();
+        // The DM's version, while it stands again in place of the file.
+        let mut back = None;
         self.acts
             .swap(WHOLE_FILE, words, "Undo reload Timeline.md", move |book| {
-                if book.revision() != revision || !book.file_unchanged()? {
-                    return Err("Timeline.md changed again. Both versions stay as they are.".into());
-                }
-                if book.conflict() {
+                if let Some(draft) = &back {
+                    if !book.conflict() || book.text() != *draft || !book.file_unchanged()? {
+                        return Err(
+                            "Timeline.md changed again. Both versions stay as they are.".into()
+                        );
+                    }
                     book.load(Ok(book.baseline.clone().ok_or(FILE_CHANGED)?), None);
-                } else {
-                    book.hold(mine.0.clone(), mine.1.clone());
+                    back = None;
+                    return Ok(());
                 }
-                revision = book.revision();
+                // What goes from the screen must be in the file first, also an event that came back
+                // and waits for its save. Then the DM chooses between their version and the file.
+                book.save();
+                if !book.follow(None) || book.unsaved() {
+                    let why = book.error.as_deref().or(book.unreadable());
+                    return Err(why
+                        .unwrap_or("Choose a version of Timeline.md first.")
+                        .into());
+                }
+                book.hold(mine.0.clone(), mine.1.clone());
+                back = Some(book.text());
                 Ok(())
             });
     }
@@ -2137,15 +2150,45 @@ mod tests {
         book.use_disk();
         assert_eq!(get(&book, "t-mill").title, "Old mill");
         assert!(!book.unsaved());
-        assert_eq!(undo(&mut book, WHOLE_FILE), None);
+        let reload = book.acts.next(false).expect("Undo reload").id;
+        assert!(book.remove("t-mill", &[]));
+        book.save();
+        assert!(!campaign.read().contains("Old mill"));
+        let delete = book.acts.next(false).expect("Undo delete").id;
+        assert!(book.undo(delete), "the event waits for its save");
+        campaign.locked(|| assert!(!book.undo(reload)));
+        let refused = book.act(reload).and_then(|act| act.refused.as_deref());
+        assert!(refused.unwrap().contains("permission"));
+        assert_eq!(get(&book, "t-mill").title, "Old mill");
+        assert!(book.undo(reload));
         assert_eq!(*book.compared().unwrap().0, *draft);
-        assert_eq!(campaign.read(), later, "Undo writes nothing");
-        let reload = book.acts.next(true).expect("Redo reload").id;
+        assert_eq!(campaign.read(), later, "the file has the event again");
         assert!(book.undo(reload));
         assert!(!book.unsaved());
         assert_eq!(book.text(), later);
         assert!(book.undo(reload));
-        assert_eq!(*book.compared().unwrap().0, *draft);
+        let (draft, shown) = book.compared().unwrap();
+        book.overwrite(&draft, &shown);
+        assert_eq!(campaign.read(), *draft);
+        assert!(!book.undo(reload), "the draft is in the file");
+        assert!(!book.conflict());
+
+        campaign.replace("**Mill**", "**Sawmill**");
+        book.edit_event("t-fight", |event| event.notes = "Mine.".into());
+        book.save();
+        let draft = book.compared().unwrap().0;
+        book.use_disk();
+        let reload = book.acts.next(false).expect("Undo reload").id;
+        fs::remove_file(campaign.file()).unwrap();
+        assert!(!book.undo(reload), "only the screen has these events");
+        let refused = book.act(reload).and_then(|act| act.refused.as_deref());
+        assert!(refused.unwrap().contains("is gone"));
+        assert_eq!(get(&book, "t-mill").title, "Sawmill");
+        book.save_again();
+        let later = campaign.replace("**Sawmill**", "**Watermill**");
+        assert!(book.undo(reload), "an outside change keeps the way back");
+        let (mine, disk) = book.compared().unwrap();
+        assert_eq!((&*mine, &*disk), (&*draft, &*later));
         campaign.write("not a timeline");
         assert!(!book.undo(reload), "Redo must keep the draft after a sync");
         assert_eq!(*book.compared().unwrap().0, *draft);
