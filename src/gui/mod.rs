@@ -1224,15 +1224,16 @@ impl Render for SplatRoot {
         // On a very wide window the panel ends before the window does.
         let ends = room < window.viewport_size().width - self.rail_width(window, cx);
         // The page has its new width in the first frame, so its lines break again once, not at
-        // each frame. The panel's edge stands too. What is in it comes over the width of its margin,
-        // so nothing is cut.
-        let which = column.as_ref().map(kit::EdgeColumn::key);
+        // each frame. The panel's edge stands too. Only what is in it comes from the right.
+        // A panel that was open when the DM left the page is at rest when the DM comes back.
+        let on = self.app.page;
+        let which = (on, column.as_ref().map(kit::EdgeColumn::key));
         let away = kit::motion::follow(
             "side-panel-motion",
             &which,
             0.0,
-            kit::motion::Length::Quick,
-            |was, _| f32::from(u8::from(was.is_none())),
+            kit::motion::Length::Panel,
+            |(page, was), _| f32::from(u8::from(*page == on && was.is_none())),
             window,
             cx,
         );
@@ -1244,8 +1245,8 @@ impl Render for SplatRoot {
                 .children(head)
                 .child(div().flex_1().min_h_0().child(side))
                 .when(away > 0.0, |inside| {
-                    let inside = inside.left(theme::M * away);
-                    inside.opacity(1.0 - 0.6 * away)
+                    let inside = inside.left((theme::L + theme::XS) * away);
+                    inside.opacity(1.0 - 0.75 * away)
                 });
             let side = div()
                 .size_full()

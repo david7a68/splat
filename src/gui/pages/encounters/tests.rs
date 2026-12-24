@@ -575,6 +575,21 @@ fn encounter_list() {
     assert!(!launch.read_app(|app| app.encounters.has_run()));
     launch.press("enter");
     assert_eq!(launch.read_run(|run| run.id()), started);
+    // After the end of another fight, Enter opens nothing.
+    crate::gui::pages::run::tests_open::open_saved(&mut launch, crate::fixtures::RUN);
+    let end = [
+        "Fight menu",
+        "End fight…",
+        "id:run-end-confirm",
+        "Close fight",
+    ];
+    launch.click_through(&end);
+    assert_eq!(launch.page(), Page::Encounters);
+    launch.capture("encounter-launch__02-after-an-end__1200x800");
+    launch.press("enter");
+    assert!(!launch.read_app(|app| app.encounters.has_run()) && !launch.encounter_editor_open());
+    launch.press("down enter");
+    assert!(launch.read_app(|app| app.encounters.has_run()));
     let mut shell = Shell::small("encounter-build", Seed::Campaign);
     ready(&mut shell);
     shell.click_starting("Groups");
@@ -867,7 +882,7 @@ fn a_row_is_deleted_renamed_and_planned() {
     std::fs::write(shell.note(&note("Watch Post")), other).unwrap();
     std::fs::write(&session, with("[[Old Mill]]")).unwrap();
     reload(&mut shell);
-    shell.click_starting("Select Old Mill");
+    shell.click("Select Old Mill · Encounters/Mill Raid.md");
     shell.press("f2");
     shell.type_text("New Mill");
     shell.press("enter");

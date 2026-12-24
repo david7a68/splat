@@ -292,7 +292,7 @@ pub(super) fn context_layer(
                 ed.keyboard_to_note();
                 ed.paste_words(&words);
             });
-            let source = MenuItem::new("Edit table as source");
+            let source = MenuItem::new("Edit table as Markdown");
             let source =
                 source.on_click(move |_, window, cx| act(cell, table::Action::Source, window, cx));
             let layer = layer.top(kit::secondary_text("A cell holds one line."));

@@ -349,6 +349,8 @@ fn world_list_and_new_npc() {
     });
     look_up(&mut shell, "The guild");
     let undo = "Undo create The guild";
+    // The newer storyline had its own result, so this one is with the older ones.
+    shell.click("Recent actions");
     shell.expect_unclipped(undo);
 
     // A group inside an encounter and its separate loot list can both
@@ -577,6 +579,13 @@ fn world_search_reads_place_and_type() {
             && !row_shown(shell, "Taper"),
         "clicking a place suggestion completes the filter and shows its notes"
     );
+    // One press on a row closes the values of a filter in Lookup and opens the note.
+    shell.press("ctrl-k");
+    shell.type_text("type:");
+    shell.expect_bounds("Type choices", "the values of the filter");
+    let serrin = note_id(shell, "Serrin");
+    shell.click(&format!("id:world-note-{}", serrin.as_u128() as u64));
+    assert_eq!(shell.selected_world_note(), Some(serrin));
 }
 
 fn list_tools(mut shell: Shell) {
@@ -2111,9 +2120,16 @@ fn world_text_is_written_where_it_is_read() {
     assert!(!unsaved(&mut shell), "1: a walk leaves nothing to save");
     shell.click("Text");
     shell.press("ctrl-end");
+    let button = shell.expect_unclipped("Sections");
     shell.type_text(" Sails at dawn.");
     expect_disk(&path, &file, "3: no write per key");
     assert!(unsaved(&mut shell), "3: the words wait in the draft");
+    shell.expect_words("Edited");
+    let below = |shell: &mut Shell| shell.text_bounds(|words| words == "File and source");
+    let row = below(&mut shell).expect("the row below the text");
+    let title = "id:world-title-unsaved";
+    shell.expect_no_target(title, "the text saves itself in a moment");
+    assert_eq!(shell.expect_unclipped("Sections"), button, "it stays there");
     for _ in 0..3 {
         shell.update(|root, window, cx| {
             root.frame_logic(window, cx);
@@ -2129,7 +2145,9 @@ fn world_text_is_written_where_it_is_read() {
         "X3: the timer kept the typing history"
     );
     shell.press("ctrl-y ctrl-s");
-    shell.expect_words("Text saved to file");
+    shell.expect_words("Saved");
+    assert_eq!(below(&mut shell), Some(row), "a save moves nothing");
+    shell.capture("world-text__01-saved__1200x800");
     let saved = read_note(&path);
     assert_eq!(saved, format!("{file} Sails at dawn."), "2: the text only");
     shell.type_text(" Sails with [[wre");
@@ -2153,6 +2171,7 @@ fn world_text_is_written_where_it_is_read() {
     shell.settle();
     let message = "Splat could not save before opening Obsidian.\nNot saved. Disk is full. Free some space on the disk, then try again.";
     assert!(shell.shows_text(message));
+    shell.expect_unclipped(title);
     assert_eq!(read_note(&path), saved);
     texts.fail_writes(campaign, iselle, None);
     shell.click_through(&edit);
@@ -2186,7 +2205,8 @@ fn world_text_is_written_where_it_is_read() {
     shell.press("ctrl-s");
     shell.settle();
     assert!(writing(&mut shell), "a conflict keeps the caret");
-    assert!(!shell.shows_text("Text saved to file"));
+    shell.expect_unclipped(title);
+    assert!(!shell.shows_text("Saved"));
     shell.type_text(" Still here.");
     shell.type_in("Compare changes", " And here.");
     shell.press("ctrl-s");
@@ -3160,6 +3180,9 @@ fn the_rows_stay_in_place_while_the_dm_writes() {
         shell.type_text("Guards");
         assert!(shell.read_app(|app| app.world_note_unsaved(id)), "{name}");
         assert_eq!(places(&mut shell), before, "words in {name} move no row");
+        // The buttons of the field come when the keyboard leaves it.
+        shell.press("escape");
+        assert_eq!(places(&mut shell), before, "leaving {name} moves no row");
         shell.click("Discard relationships");
         assert!(!shell.read_app(|app| app.world_note_unsaved(id)), "{name}");
     }
@@ -5574,6 +5597,19 @@ fn world_file_commands() {
         "the deleted note returns"
     );
     assert_eq!(shell.selected_world_note(), Some(id));
+    // The question about the links stands where the result of the status still shows.
+    let odo = "splat_type: npc\nsplat_status: alive";
+    let odo = shell.flat_note("NPCs/Odo.md", odo, "Waits.\n");
+    std::fs::write(root.join("Guide.md"), "Ask [[Odo]].").unwrap();
+    shell.open_note(odo);
+    shell.choose_menu("Change Status", "Dead");
+    shell.expect_target("Window results", "the status has a result");
+    shell.click_through(&["More actions for Odo", "Delete note"]);
+    shell.expect_contains("Guide.md links to Odo.");
+    shell.expect_no_target("Window results", "the question takes the place of a result");
+    shell.expect_unclipped("Delete and keep the names as text");
+    shell.click("Dismiss this message");
+    shell.click_through(&["Recent actions", "Undo change to Status"]);
     shell.click_through(&["New ▾", "Note…"]);
     shell.type_text("Ash");
     shell.click("Create note");

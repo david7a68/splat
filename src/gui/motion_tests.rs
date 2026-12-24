@@ -33,7 +33,7 @@ const LOOKUP: Scene = Scene {
     size: (1920.0, 1080.0),
     zoom: 1.0,
     prepare: |shell| shell.show_page(Page::Sessions),
-    acts: &[("ctrl-k", 200)],
+    acts: &[("ctrl-k", 250)],
 };
 
 const JOINS: Scene = Scene {
@@ -199,6 +199,15 @@ fn lookup_takes_words_while_it_slides_in() {
     assert_eq!(shell.lookup_query(), "wolf");
     shell.press("escape escape");
     assert!(!shell.lookup_open());
+    assert!(shell.end_motion() <= 1, "a panel closes at once");
+    shell.show_page(Page::World);
+    shell.end_motion();
+    shell.press("ctrl-j");
+    assert!(shell.end_motion() > 1, "Notes comes as Lookup does");
+    shell.show_page(Page::Sessions);
+    shell.end_motion();
+    shell.show_page(Page::World);
+    assert!(shell.end_motion() <= 1, "Notes was open on this page");
     shell.show_page(Page::Settings);
     shell.click("Less motion");
     shell.end_motion();
@@ -288,7 +297,15 @@ fn band(shell: &mut Shell, x: u32) -> u32 {
 
 #[test]
 fn quick_turns_leave_no_band_behind() {
-    TURN.check();
+    let mut shell = TURN.check();
+    shell.end_motion();
+    shell.press("ctrl-z");
+    let most = Length::Quick.time().as_millis() as usize * 60 / 1000 + 2;
+    let frames = shell.end_motion();
+    assert!(
+        (2..=most).contains(&frames),
+        "only the band goes back: {frames}"
+    );
     TURNS.check();
     let mut still = TURNS.open(false);
     let mut shell = TURNS.open(true);

@@ -643,8 +643,9 @@ fn library_browse() {
 - `texts()` reads the page: the words each text part painted in the last frame (`kit::text`, messages,
   Markdown paragraphs, table and stat block cells, links, roll numbers, tile titles), in paint order, with
   the part of their bounds inside their clip, and none under a dialog or the full-size image. A part that
-  draws its own words marks them with `kit::shown_text(element, &words)` under `#[cfg(test)]`; a layer
-  that covers the page marks itself with `kit::covered`. It proves layout in view, not ink: a check that
+  draws its own words marks them with `kit::shown_text(element, &words)` under `#[cfg(test)]`, and gives
+  its `StyledText` to `kit::drawn_text(element, &text)` so that `drawn_words()` and the report of clipped
+  words see them as drawn; a layer that covers the page marks itself with `kit::covered`. It proves layout in view, not ink: a check that
   the DM can see words also reads the capture. A label's tracking (hair spaces) stays in its words.
 - Put an area's tests in its folder (`pages/<area>/tests.rs`, `#[cfg(test)] mod tests;`). Run them with
   `devenv shell -- gui-test gui::pages::<area>`.

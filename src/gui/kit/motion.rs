@@ -8,8 +8,10 @@ use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Length {
-    /// An act that comes again and again, or a panel that only softens: the next turn, Lookup.
+    /// An act that comes again and again: the next turn.
     Quick,
+    /// What is in a side panel that opens.
+    Panel,
     /// A thing that opens or grows.
     Move,
     /// What a hit took from a bar. It stays a moment, and then draws in.
@@ -22,6 +24,7 @@ impl Length {
     pub const fn time(self) -> Duration {
         Duration::from_millis(match self {
             Self::Quick => 90,
+            Self::Panel => 130,
             Self::Move => 180,
             Self::Loss => 250,
             Self::Tint => 650,
@@ -32,7 +35,7 @@ impl Length {
     fn left(self, share: f32) -> f32 {
         let left = 1.0 - share;
         match self {
-            Self::Quick | Self::Move | Self::Tint => left * left,
+            Self::Quick | Self::Panel | Self::Move | Self::Tint => left * left,
             Self::Loss => left * left * (3.0 - 2.0 * left),
         }
     }
@@ -82,7 +85,8 @@ pub fn follow<T: Clone + PartialEq + 'static>(
     let (away, start) = kept.update(cx, |kept, _| {
         if kept.who != *who {
             kept.away = begin(&kept.who, kept.drawn) - place;
-            kept.start = Some(now);
+            // With no way to go there is no motion, so no frame.
+            kept.start = (kept.away != 0.0).then_some(now);
             kept.who = who.clone();
         }
         (kept.away, kept.start)

@@ -115,8 +115,10 @@ Lookup and other side readers keep their tables at their own width.
 
 **Prose size.** `kit::Markdown` reads in `ProseCompact` in a column narrower than `READER_MEASURE - 60` and in
 `Prose` otherwise. The column keeps the scroll bar's lane whether the bar shows or not. If the bar chose the
-size, a column near the step would change size and bar on every frame. A DM screen tile is always `Prose`, and
-`Markdown::compact()` is always `ProseCompact`.
+size, a column near the step would change size and bar on every frame. `Markdown::compact()` is always
+`ProseCompact`. A DM screen tile is `Prose`. When the tile is wider than `LIST_MEASURE`, `kit::ProseSize::Large`
+makes the words and the headings larger by `PROSE_LARGE` (18 / 27 for `Prose`), and the lines get the same number
+of letters. The words have this size to read, to write and in Arrange.
 
 **The run has its own scale.** `RunScale` holds a row height and type sizes, and `RunScale::fit(height, width,
 rows)` takes the largest that fits with no scrolling. The [Party tile](#party-tile) takes the same scale and has
@@ -403,18 +405,19 @@ that the tokens do not have (`MARK_WIDTH`, `LINE_GAP`) is a number in the theme:
 
   | Use | Motion | Time |
   | --- | --- | --- |
-  | A side panel opens | What is in it comes 12 px and goes from 40% to its full strength. Its edge stands, and it closes at once | `Quick`, 90 ms |
+  | A side panel opens | What is in it comes 20 px and goes from 25% to its full strength. Its edge stands, and it closes at once | `Panel`, 130 ms |
   | The turn goes on | The band goes to the next row. In a new round it comes from above the first row | `Quick`, 90 ms |
   | A creature joins a fight | Its row opens, and then its words come | `Move`, 180 ms |
-  | HP changes | The bar grows, or the part that was lost stays a moment and draws in | `Move`, 180 ms, or `Loss`, 250 ms |
+  | HP changes | The bar grows, or the part that was lost stays a moment and draws in. A hit that temporary HP takes whole has no motion | `Move`, 180 ms, or `Loss`, 250 ms |
 
   A soft colour (`Tint`, 650 ms) marks the new row, the HP and the new round. It starts to go at
   once. The turn and the selection keep their own colour.
   - Only the drawing moves. The state changes first, so a key or a click during a motion acts at once.
   - A layout with words gets its last width in the first frame. Move the panel, not the lines.
   - A part at rest asks for no frame. The first frame of a page or a row is at rest.
-  - `Less motion` in Settings, or the desktop's own choice on Linux, shows each change at once. So
-    do the tests, unless one calls `allow_motion`.
+  - `Less motion` in Settings, or the desktop's own choice on Linux, shows each change at once. Splat
+    reads the desktop's choice once, as it starts. The tests show each change at once too, unless one
+    calls `allow_motion`.
 
 ### The kit
 
@@ -510,7 +513,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Note handle | `NoteHandle::new(placeholder, window, cx)`, `NoteHandle::part(..)`, `.read(cx)` (`NoteRead`), `.toggle_source(window, cx)`, `.is_source(cx)`, `.caret(cx)`, `.set_caret(byte, window, cx)`, `.select(range, window, cx)`, `.show_passage(range, window, cx)`, `.show_match(range, window, cx)`, `.follow(&Snapshot, window, cx)`, `.focus(window, cx)` | A note editor's state that the page keeps, one per note and place, in bytes of the note's Markdown. A new handle is at rest: nothing is open and the whole note is drawn. The page writes words only to its draft. `insert_link` uses the selection or caret, or the page’s choice of a block at rest. Show the new link and put the caret at its end |
 | Sections menu (`note_outline`) | `note_outline::button(id, trigger, word_count)`, `note_outline::choices(&headings, jump)` | Build choices when the menu opens, from the note’s current headings in order. Repeated headings show their occurrence and count |
 | Markdown (`markdown`) | `markdown(id, source)`, then `.document(NoteFile)`, `.rolls_of(id)`, `.in_row()`, `.entry(name)`, `.find(&FindHandle)`, `.jump_in(&ScrollHandle)`, `.lands(&Landing)`, `.excerpt(Option<&Excerpt>)`, `.compact()`, `.full_width()`, `.wide_tables()`, `.start(byte)`, `.end(byte)` | Every Markdown document, including links in table cells. For a read-only passage, keep `markdown::Excerpt::new(document, bytes, scroll)` with the visit: it reveals the passage and marks it briefly. See [Reader parts](#reader-parts) |
-| Tile prose | `TileProse::new(id, words)`, `::show(markdown)`, `::editor(id, snapshot, links)`, `::preview(words, width, height)`, `::heading(title, first)` | A note, an entry or an editor in a DM screen tile. The design lint (`tile-prose`) keeps the tiles to it |
+| Tile prose | `TileProse::new(id, words, size)`, `::show(markdown, size)`, `::editor(id, snapshot, links, size)`, `::preview(words, width, height)`, `::heading(title, first, size)` | A note, an entry or an editor in a DM screen tile. The design lint (`tile-prose`) keeps the tiles to it |
 | Card preview | `markdown::card(words, width, height, hits, window)` | A clickable excerpt with the reader’s source positions. Give its `width` to the editor that opens there as `measure`, so the lines break at the same words. It keeps only complete lines, with an ellipsis when more follows |
 | Picture | `markdown::image_preview(id, path, name, PictureForm)`, `markdown::framed_image(id, path, name)`, `markdown::picture(path, fit)` | A whole thumbnail, a round portrait or a banner (`PictureForm`), a picture fitted to its frame or a background without a control |
 | Comparison (`comparison`) | `DraftComparison::new(id, draft, disk).source().file_first().compare(f)` | Aligns the two texts with `design::aligned`. Marks changed lines and hatches missing ones. Shows the count, Previous and Next, and a copy button on each side of the selected change. It follows the draft as the DM types. See [Keeping a draft](#keeping-a-draft) |
@@ -532,7 +535,8 @@ A window's state never goes in a GPUI global: the design lint finds one (`window
 
 - One press on another menu trigger closes the first menu and opens the second. A press on a list row closes
   the menu or picker and opens the row. A press on a text field closes it and puts the keyboard in the field.
-  Another outside press only dismisses the layer. It changes no data and moves no splitter.
+  The same holds while the values of a filter show. Another outside press only dismisses the layer. It changes
+  no data and moves no splitter. The note editor counts as another place: a press there can open a block or a link.
 - A close by a key (Escape, or Enter or Space on a choice) gives the keyboard back to the control that
   opened the layer. A close by the pointer leaves it where the pointer put it.
 - A menu acts on the row that it showed when it opened. It keeps that object's commands when rows move.
@@ -906,8 +910,9 @@ save row in place through the first write so that it stays in reach on long form
 - A row whose object has unsaved work or a kept draft ends with one quiet mark (`Row::unsaved`,
   `kit::unsaved_mark`): the draft icon in the `unsaved` tone, named `Unsaved` for a screen reader and on
   hover. The object's title line shows the same mark. One function of the object's owner answers for the
-  row, the title and the question at a close, so they cannot differ (`Splat::world_note_unsaved`,
-  `Sessions::unsaved_note`, `Library::dirty`). A session note whose autosave has not run yet has no mark.
+  row and the title, so they cannot differ (`Splat::world_note_marked`, `Sessions::unsaved_note`,
+  `Library::dirty`). Text that saves itself in a moment has no mark: a session note, and the text of a
+  World note.
 - A list keeps its place (`kit::list_place`, its data in `design::list_place`). The window keeps, for each
   list, campaign and view, the row at the top of the list by its id and how far into it the view starts.
   The view is the one value the page makes the list from (its filters and search words). A visit to
@@ -1088,9 +1093,12 @@ When an action changes only some files, keep the warning about the others beside
 Show the completed part and its Undo in the window as usual.
 
 The window shows the newest completed action above the footer and scroll bar, inside the page.
-It takes no space from a note, list or grid. Put Undo after the words, then **N older**, with the close
+It takes no space from a note, list or grid. When the DM presses a control where the message comes,
+the message stands above the pointer, so the DM can press that control again. Put Undo after the words, then **N older**, with the close
 button at the right edge. A newer result replaces it. **N older** opens the earlier actions that
 still apply here. The message closes after about eight seconds unless the pointer or keyboard is on it.
+It closes at once when a pane gets a newer refusal or question, or when the DM writes under it.
+A press of the pointer in the message or on **Recent actions** leaves the keyboard where it was.
 Returning to a note does not replay its message. Closing the message leaves Ctrl+Z available.
 **Recent actions** above Lookup in the rail reopens actions for the objects in view. This includes actions with
 no keyboard equivalent, such as taking back the file of a pasted picture.
@@ -1468,7 +1476,8 @@ the editor cannot disagree about a block. The Reader never changes the words to 
 - **Headings of a note** (`markdown::page`). `#` to `####` are `Display`, `Title`, `Section` and `ProseStrong`,
   at the left edge of the words and with no rule. The space is 32 px above `#` and `##`, 28 px above the others,
   8 px below, and 16 px between two headings. In the editor, one empty line beside a heading is drawn as this
-  space, so it does not change when the DM starts to write. More empty lines keep a row each. The parts of
+  space, so it does not change when the DM starts to write. More empty lines keep a row each. A new line that
+  waits for words (`Ctrl+J`) stands as its first word will, so that word moves nothing. The parts of
   an entry (`##` and `###`) are `Section` with a rule.
 - **Figures.** Local art stands in place, found as Obsidian finds it. It is as wide as the pane at most, 520 px
   high at most, and has `S` below it. A press, or Enter, opens it full size. When no image shows, the
@@ -1479,7 +1488,8 @@ the editor cannot disagree about a block. The Reader never changes the words to 
   `secret` is sunken, and `warning`, `danger` or `trap` is warm. Other kinds have the bar only. `[!kind]-`
   starts closed and `[!kind]+` starts open, each with a fold arrow before the title. In source, the marker
   shows.
-- **`==Words==`** have the soft mark colour (`highlight`) behind them. The four signs stay, and are faint.
+- **`==Words==`** have the soft mark colour (`highlight`) behind them, also in a table. The four signs stay, and are
+  faint.
 - **Code blocks** stand in a box of the `well` colour. In the editor, its first and last rows are the lines of
   the fence, which show when the caret enters the block.
 - **Heading folds.** In the note editor and in a plain note, a heading with content has an arrow after its
@@ -2633,7 +2643,7 @@ and in the file. Package entries, copies with one ID, notes outside the campaign
 read only.
 
 The words save on the [autosave deadlines](#keeping-a-draft), on Ctrl+S and when the DM leaves the note. Show
-`Text saved to file` only after a confirmed write. A failed save offers **Retry save**. For a file or folder
+`Edited` below the text while the save waits, and `Saved` only after a confirmed write. A failed save offers **Retry save**. For a file or folder
 that is read only, warn before the DM types that the words stay in a local draft. When the file is gone, say
 `<path> is gone from its folder. Your text waits here until it is back.`
 
@@ -3457,7 +3467,7 @@ would be lost and offers `Back to fight`, `Pause now` or `Pause and lose changes
 an unsaved run. Name the unfinished fields and each character whose changes were not sent. Add
 `Connect D&D Beyond` or `Review conflict` where it helps. While a sync change is not confirmed the close waits,
 with the reason. A close returns to the page that opened the fight. In the list of encounters the fight that can
-go on is the selected row, so Enter resumes it.
+go on is the selected row, so Enter resumes it. After the end no row is selected until the DM moves.
 
 **End fight…** asks for an optional outcome and says which numbers are not applied. Enter ends the fight.
 
@@ -3745,7 +3755,7 @@ order; Up, Down and Enter go by row. Tab in the last cell adds a row and goes to
 row adds a row and stays in its column. Enter in an empty last row takes it away, and the next words are a paragraph
 under the table, in the same quote or item. Each is one Undo step. Strips at the edges, a heading's buttons, the
 cell menu and Ctrl+Alt with an arrow add rows and columns. The menu deletes them. The header row and one column
-always stay. A paste of several lines asks: **Paste as one line** or **Edit table as source**.
+always stay. A paste of several lines asks: **Paste as one line** or **Edit table as Markdown**.
 
 **Spelling.** A wavy line in the error colour marks a finished word that can be wrong, in the note that has the
 keyboard. A note, a preview or a tile that the DM only reads has no marks. A word that the DM types gets its
@@ -4019,7 +4029,7 @@ The panel shows the note from that heading to its end; it is a view of the same 
 Press empty space on the page to type or paste in the open panel. A shortcut that leaves the keyboard
 there keeps that choice. Ctrl+S then saves the note. Pressing a control or selectable text, changing pages
 or moving the keyboard away ends the choice. On the Session page, Ctrl+J goes to that section in the draft,
-and Alt+Left goes back.
+and Alt+Left goes back. When the panel closes, the keyboard goes back to the field or the text that the DM left.
 
 Its title line has the note's name, date and **Close**. The save state, **Sections** and **Markdown** stand at its
 foot. When no session is current, the panel offers **Resume session**
@@ -4206,8 +4216,10 @@ write names its target and changes the newest valid layout; a target that is gon
   more is below.
 - **Prose.** Current section, Section and pinned entries share `kit::TileProse` (`TileProse::new` to read,
   `TileProse::editor` to write, `reader::entry::pinned` for a pin). The design lint rejects other readers and
-  editors in DM screen code. Use `Prose` at every width and stop ordinary prose at `LIST_MEASURE`; tables use
-  the full width. Ctrl+F searches the tile.
+  editors in DM screen code. Ordinary prose stops at `LIST_MEASURE`; tables use the full width. A tile that is
+  wider than this measure has room for larger words: `Room::prose_size` gives the size to each of them, and the
+  measure grows with the words (990 px). Tables and stat blocks keep their type, so that they show as much as before.
+  At 1920 × 1080 the starter grid has the usual size and at 3840 × 2160 the larger one. Ctrl+F searches the tile.
 - **A wrong reference stops only its tile.** Say at the empty state's place what is missing, by name, and give
   the next step as a link when the tile can take it. The warning icon ends the title line and repeats the words.
 - **Keys.** F6 and Shift+F6 step through the tiles in reading order, then the band, among the window's other
@@ -4518,8 +4530,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   that member's differs (`Glance::mark_sources`). The party bar and the DM screen's tile have no room for that, so
   their state names the one member that differs (`After the long rest, except Ana`, `Party::glance_source`). Sync
   edits the sheet's own value.
-- The row menu of a linked member has `Copy sheet details`: what the import made of the sheet, for a report. The
-  page shows none of it. `Delete character` is off there and says that the character leaves on D&D Beyond.
+- The row menu of a linked member has `Open on D&D Beyond`, for a change that the DM makes there, and
+  `Copy sheet details`: what the import made of the sheet, for a report. The page shows none of it.
+  `Delete character` is off there and says that the character leaves on D&D Beyond.
 - The header has the `Combat sync` switch, `Rest`, one button for the next step to the sheets, `New character`
   and the state. `Rest` opens the party's [short and long rest](#party-tile). It keeps its place and width when a
   rest is off. The button to the sheets is `Connect D&D Beyond`, `Open Link and folder` or `Refresh party`; the

@@ -259,7 +259,7 @@ impl Draw {
                 .pt(over)
                 .when_some(icon, |row, icon| {
                     let icon = div().icon_font(Type::Body).text_color(color).child(icon);
-                    let line = flex_row().items_center().h(Type::Prose.line_px());
+                    let line = flex_row().items_center().h(self.doc.size.line(Type::Prose));
                     row.child(line.absolute().top(over).left(S - px(2.0)).child(icon))
                 })
                 .child(inner)
@@ -303,7 +303,7 @@ impl Draw {
         let source = self.source[at].as_ref();
         let lines = source.map_or(1, |source| source.lines.len().max(1));
         let written = !self.doc.view.is_reader();
-        let line = Type::Prose.line_px();
+        let line = self.doc.size.line(Type::Prose);
         let muted = |words: String| div().w_full().h(line).child(kit::secondary_text(words));
         Some(match block {
             Block::Gap(gap) => kit::gap(*gap).into_any_element(),
@@ -361,7 +361,7 @@ impl Draw {
             }
             Block::Section { title, first } => {
                 let heading = match self.doc.mode == Mode::Tile {
-                    true => kit::heading(Type::Section, title.to_owned(), *first),
+                    true => super::TileProse::heading(title, *first, self.doc.size),
                     false => kit::ruled_heading(title.clone(), *first),
                 };
                 let row = self.measured(div().w_full().relative());
@@ -1035,9 +1035,9 @@ impl Draw {
         let clamp = |row: usize| row.clamp(drawn.start, drawn.end);
         let covered = clamp(covered.start)..clamp(covered.end);
         let empty = |at: usize| match &self.blocks[at] {
-            Block::Blank(height) if covered.len() == 1 => {
+            Block::Blank(height) if covered.len() == 1 && !self.doc.fresh => {
                 let lines = self.source[at].as_ref().map_or(1, |line| line.lines.len());
-                Some((*height, Type::Prose.line_px() * lines as f32))
+                Some((*height, self.doc.size.line(Type::Prose) * lines as f32))
             }
             _ => None,
         };

@@ -54,7 +54,7 @@ that names the action. Dragging across a control must leave the note unchanged.
 | Enter | Move down in the same column. Stay in the last row. |
 | Ctrl+Alt+Up or Down | Insert a row above or below. The header stays first. |
 | Ctrl+Alt+Left or Right | Insert a column to the left or right. |
-| Shift+F10 or right-click | Open the cell menu with all four directions and **Edit table as source**. |
+| Shift+F10 or right-click | Open the cell menu with all four directions and **Edit table as Markdown**. |
 | Escape, then Tab | Leave the note. Escape closes an open picker or menu first. |
 | Ctrl+Z or Ctrl+Shift+Z | Undo or redo. Each insertion is one step, separate from typing. |
 

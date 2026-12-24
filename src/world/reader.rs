@@ -567,6 +567,10 @@ impl Reader {
         self.unsaved_words().any(|(note, ..)| note == id) || self.texts.unsaved_at(id, place)
     }
 
+    pub fn kept_in(&self, id: Uuid, place: texts::Place) -> bool {
+        self.unsaved_words().any(|(note, ..)| note == id) || self.texts.kept_at(id, place)
+    }
+
     pub fn unsaved_edits_in(&self, place: texts::Place) -> Vec<(Uuid, String)> {
         let own = self
             .unsaved_words()

@@ -72,12 +72,12 @@ pub(crate) fn cell_menu(
     }
     let row = (cell.row == 0).then_some("Keep the header row.");
     let column = match rectangular {
-        false => Some("Edit uneven rows as source."),
+        false => Some("Edit uneven rows as Markdown."),
         true => (columns == 1).then_some("Keep at least one column."),
     };
     let delete = |label, delete| item(label, |_, how| Action::Delete(how), Insert::Above, delete);
     let source = |_, _| Action::Source;
-    let source = item("Edit table as source", source, Insert::Above, Delete::Row);
+    let source = item("Edit table as Markdown", source, Insert::Above, Delete::Row);
     layer
         .item(delete("Delete row", Delete::Row).rule_before().blocked(row))
         .item(delete("Delete column", Delete::Column).blocked(column))
@@ -361,9 +361,11 @@ pub(super) fn draw(
                 #[cfg(test)]
                 let shown = kit::shown_text(shown, &words);
                 let recorder = recorder.clone();
+                let fills = draw.fills(content.map_or(&[], |cell| &cell.words.looks));
                 let line = source.and_then(|(_, block)| block.rows.get(row).copied());
                 root.child(shown)
                     .child(kit::on_prepaint(move |bounds, window, _| {
+                        select::ground(&layout, &fills, window);
                         let Some(line) = line else { return };
                         recorder.editable(Editable {
                             line,
