@@ -2974,6 +2974,8 @@ fn creature_filter() {
     shell.expect_entry_after("Wolf", "a reload keeps the linked exception");
     shell.press("alt-left");
     shell.expect_library_entry("Aboleth");
+    assert!(shell.lookup_open(), "Back shows Lookup again");
+    shell.click("Close Lookup");
     assert_eq!(shell.read_app(|app| app.library.view.filter()), before);
     shell.press("alt-right");
     shell.expect_library_entry("Wolf");

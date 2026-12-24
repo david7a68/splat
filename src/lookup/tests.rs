@@ -809,6 +809,10 @@ fn a_heading_opens_its_note_there_whatever_the_note_is() {
             "Bell.md",
             "# Bell\n\n## Rope\n\n## Watch\n\n## Watch\n\n### Night\n\nD.\n",
         ),
+        (
+            "Fens.md",
+            "# Fens\n\n## CR 1/4 beasts\n\nRats.\n\n## Ogres (CR 1)\n\nTwo.\n",
+        ),
     ]);
     let index = load(&campaign);
     for (words, path, heading, line) in [
@@ -822,6 +826,8 @@ fn a_heading_opens_its_note_there_whatever_the_note_is() {
         ("flodgate", "Keep.md", "Floodgate", "Rust."),
         ("room #3", "Gate.md", "Room #3", "A."),
         ("low water", "Rules/Tide.md", "Low water", "Walk."),
+        // The number is whole in the heading.
+        ("cr 1", "Fens.md", "Ogres (CR 1)", "Two."),
         // A heading with a line under it in place of a number sign, with and without an empty line.
         ("harbour", "Toll.md", "Harbour", "South gate."),
         ("jetty", "Toll.md", "Jetty", ""),

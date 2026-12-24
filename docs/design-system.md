@@ -468,7 +468,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Virtual list (`virtual_list`) | `uniform_column(id, &UniformListScrollHandle, count, visible_rows(cx, \|root, at, window, cx\| Option<row>))`, `measured_column(id, &ListState, \|at, window, cx\| AnyElement)`, `placed_rows(..)` | A long list that builds only the rows in view, in a column that keeps its bar's lane. Use `uniform_column` when every row has one height and `measured_column` when rows have their own; `splice` the `ListState` when the rows change |
 | List place (`list_place`) | `root.pages.lists.keep(&PlaceKey, &handle, count, \|row\| Some(RowKey::of(&id)))` | The row at a list's top, kept by the window for each list, campaign and view ([Lists and rows](#lists-and-rows)). Use `measured(&key, &state, rebuilt, ids)` for a measured list. It reads the order only on a rebuild |
 | Key table (`key_table`) | `key_table::actions! { pub(super) Action, KEYS { Next [Chord::Ctrl("enter")] => "Next turn", } }` or `KeyRow::new(action, chords, words)`; `key_table::find(KEYS, key, modifiers, ctrl)` in a key listener, or `key_table::bindings(KEYS, \|action\| .., cx)` for GPUI actions; `Section::new(heading, KEYS)`, `::in_mode(heading, when, KEYS)` or `::in_field(heading, when, KEYS)` for the Keys panel | Keys as tables: each row is an action, its chords and its words. A key exists only as a row: the dispatch and the Keys panel read the same rows. The design lint refuses a `KeyBinding` made elsewhere (`key-by-hand`). `gui::keys` holds the common and navigation tables (`APP_KEYS`, `PAGE_KEYS`) and each page's sections. A test refuses one keystroke in two rows that are live together on a page (`key_table::clashes`). The app's Escape and Ctrl+Z rows give the order of every press of those keys (`Section::orders`), so one page row of such a key under them is no clash |
-| Panes (`panes`) | `Pane::new(id)`, `Pane::form(id)` or `Pane::editor(id, header, body)`, then `.header(..).find(&handle, placeholder).footer(element).messages(lines).child(..)`; `.fit()`, `.fixed()`, `.scroll(&ScrollHandle)`, `.scroll_ruled(&ScrollHandle)`, `.note_column()`, `.inset()`, `.flush()`; `ListDetail::new(id, EdgeColumn, list).detail(reader)` | Task columns with splitters, and messages in the footer. `.fit()` is for a form above a separate reader. `.fixed()` is for a body that owns its scroll. `.note_column()` is for an editor that fills the width its neighbours leave. See [Panes and footers](#panes-and-footers) |
+| Panes (`panes`) | `Pane::new(id)`, `Pane::form(id)` or `Pane::editor(id, header, body)`, then `.header(..).find(&handle, placeholder).footer(element).messages(lines).child(..)`; `.fit()`, `.fixed()`, `.reads()`, `.scroll(&ScrollHandle)`, `.scroll_ruled(&ScrollHandle)`, `.note_column()`, `.inset()`, `.flush()`; `ListDetail::new(id, EdgeColumn, list).detail(reader)` | Task columns with splitters, and messages in the footer. `.fit()` is for a form above a separate reader. `.fixed()` is for a body that owns its scroll. `.reads()` is for a reader that another page can give the keyboard (`FindHandle::focus_reader`). `.note_column()` is for an editor that fills the width its neighbours leave. See [Panes and footers](#panes-and-footers) |
 | Form layout (`panes`) | `FormLayout::new(width)`, then `.groups(first, second)`, `.groups_width()` for a fixed save row, `.with_instructions(fields, instructions)`; `FormLayout::pair(first, second)` | Use groups for a single scroll and pairs for related fields |
 | Edge column (`edge`) | `EdgeColumn::new(ColumnId, Side, natural, min..=max).page_keeps(px)`, `EdgeColumn::list(ColumnId, natural, min..max)`, `.width(room, cx)`, `.render(room, content, window, cx)` | A side column with a splitter on its inner edge. It follows the window until the edge moves, then keeps the DM's width after a restart. A saved column is the harness target `column <key>`. See [Columns and side panels](#columns-and-side-panels) |
 | Pane steps (`pane_step`) | `pane_step::home(handle, window, cx)`, `home_action(act, window, cx)`, `request(id, window, cx)`, `neighbor(at, count)`, `stop(name, element)`, `Detour::show(owner, open, page, window, cx)`, `form(context, leave)` | After a search field or picker takes its own Escape, the next Escape leaves the inline form. F6 and Shift+F6 go through every `Pane`, every column of `ListDetail` and `EdgeColumn` and every `PaneStop` surface, in the Tab order of their first stops. F6 gives back the control it left in a pane while that is still a Tab stop, else the pane's first stop, never a splitter. It waits while a raised layer shows. Call `Detour::show` on each draw, before the form takes focus; when the form closes, the keyboard goes back to its control. A changed owner ends the return. Call `home` for the list or document each draw. Use `home_action` when the page must choose which editor gets the keyboard. Otherwise `Segmented` offers its selected tab. Only a button or field with the requested ID takes the keyboard on this draw |
@@ -1798,16 +1798,19 @@ keeps ten for each campaign, so `Recent` is there after a restart.
 **The keyboard** stays in Lookup while it is open. When the control with the keyboard goes away, what replaces it
 takes the keyboard (`pages::lookup::keeps_lost_focus`): the results after `Show all <N>`, the reader after a
 link, the name after `Generate NPC`, else the search. So no key runs a command of the page behind. Escape in
-Lookup closes Lookup first, also beside an open Library form.
+Lookup closes Lookup first, also beside an open Library form. Escape with a generated NPC on screen puts its
+card away, and the next Escape closes Lookup.
 
 **The reader.** Back and Forward put back the words that stood beside the entry, its row when those words found
 it, and the place in the text. Their hints name the keys only while Lookup has the keyboard. A link that matches
-several notes asks, and Back, Cancel or Escape return to its source. On Session, `Keep Lookup open` keeps the
-panel while the DM changes sections. The title line has `Open in World`, `Open in Library`, `Open in Party`,
+several notes asks, and Back, Cancel or Escape return to its source. The panel stays open at every
+change of page and section. The title line has `Open in World`, `Open in Library`, `Open in Party`,
 `Open this session` or `Open on the timeline`; the button takes its own line at the text edge when the title line has no room. The
-jump keeps the heading or the found passage. A found passage on the first screen opens the note at its top. A passage
-further down comes to the top of the text, under the name. Its mark stays until the text changes or another
-passage opens. While a Library draft blocks it, say why above the entry. A session
+jump keeps the heading or the found passage and gives the keyboard to the reader of the entry. It closes the
+panel, and the way back opens it again (`places::Places::left_lookup`). A found passage on the first screen
+opens the note at its top. A passage further down comes to the top of the text, under the name. Its mark stays
+until the text changes or another passage opens. On a window wider than the page and the widest panel, a line
+ends the panel. While a Library draft blocks it, say why above the entry. A session
 note or an event lists up to three lines under `Found here`, and a press goes to that line. World notes that
 cannot be read are one line with `Show`.
 
@@ -2531,7 +2534,7 @@ it with `kit::npc_card`. The DM edits each field or presses its **Reroll**. **Re
 **Undo reroll** brings the previous card back with the DM's words until the next edit or roll. Show
 `Will save <path>`, or the reason that blocks **Save NPC**. Use the folder that holds most of the campaign's
 NPCs, or `NPCs/`. Name the roll tables that gave the words, and put each fault of a table beside **Open note**.
-With no such table, say `Built-in names.` and let the DM copy the marker line for a names table.
+With no such table, say `Names from Splat’s lists.` and let the DM copy the marker line for a names table.
 
 Only **Save NPC** and **Discard** end a card. Discard has an Undo. In every other case World shows
 `Unsaved NPC <name> · Show` above its pane, and the card waits through a restart. World and Lookup can each hold
@@ -3554,6 +3557,8 @@ never the files, and ranks only the best rows.
   letters after it narrow the list. An unfinished name stays with its command, also after a restart. The drafts menu in the rail opens it at its place, or shows it for a copy when that place is gone.
 - **Ctrl+K** makes the selected words on one line the label of a link. In a link it opens **Choose existing**,
   which changes the target and keeps the label. Elsewhere it opens Lookup.
+- **Ctrl+Shift+K** and `Look up “<words>”` in the menu search Lookup for the selected words, in a note and in a
+  reader. In the picker of selected words, a second Ctrl+K searches Lookup for the words of its field.
 - **Generate NPC** rolls a character in a card. Its parts can be rolled again or typed. **Save NPC** (Enter in
   the name, or Ctrl+S) makes the note and the link. Escape hides the card, and a line below the note offers
   **Resume NPC**, also after a restart. **Discard** has an Undo.

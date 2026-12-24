@@ -143,7 +143,7 @@ fn a_search_by_keys_and_the_way_back() {
         shell.capture(&format!("run-lookup__00c-other-kinds__{size}"));
         shell.press("escape");
     }
-    assert!(fit[2] >= fit[0], "a wide window shows more kinds: {fit:?}");
+    assert!(fit[2] > fit[0], "a wide window shows more kinds: {fit:?}");
     shell.resize(1200., 800.);
     shell.click(SEARCH_NAME);
     // The wheel reads the entry. It does not fold the results over it.
@@ -387,6 +387,20 @@ link Acid Arrow              | [storm notes] Acid Arrow, no row, entry
 press alt-left               | [storm notes] Storm Notes, row 0, entry
 press alt-right              | [storm notes] Acid Arrow, no row, entry",
     );
+    // An entry opens on its own page with the keyboard in its reader. Back shows Lookup again.
+    let page = shell.page();
+    for (name, to) in [("Rook Ambry", Page::World), ("Cinder Wolf", Page::Library)] {
+        shell.press("ctrl-k");
+        shell.type_text(name);
+        shell.click("id:lookup-open");
+        assert_eq!((shell.page(), shell.lookup_open()), (to, false));
+        shell.press("ctrl-f");
+        shell.expect_target("Find", name);
+        shell.expect_unclipped("Find");
+        shell.press("escape alt-left");
+        assert_eq!((shell.page(), shell.lookup_open()), (page, true), "{name}");
+        assert_eq!(shell.lookup_query(), name);
+    }
 }
 
 /// Take each step of a table, and compare what the DM sees after it.
@@ -581,12 +595,28 @@ fn an_unsaved_npc_is_held_until_the_dm_ends_it() {
     shell.expect_index();
     shell.click("Generate NPC");
     let name = held(&mut shell).name;
-    // The new card's name has the keyboard.
-    shell.press("ctrl-a backspace");
+    assert!(!shell.has_text(|words| words.contains("Built-in NPC")));
+    // The keyboard is in the name, and the next words replace it.
+    shell.press("backspace");
     shell.expect_words("Type a name first.");
     shell.replace_in("NPC name", &name);
     shell.replace_in("NPC look", "Brass spectacles");
     let made = held(&mut shell);
+    // Escape puts the card away first, and then it closes Lookup. The NPC waits.
+    shell.press("escape");
+    shell.expect_no_target("NPC name", "the card is away");
+    assert!(shell.lookup_open());
+    shell.press("escape");
+    assert!(!shell.lookup_open());
+    shell.press("ctrl-k");
+    shell.click("id:lookup-unsaved-show");
+    assert_eq!(held(&mut shell), made);
+    // The card names only a template of the campaign.
+    let template = shell.campaign().path.join("Sessions/Templates/NPC.md");
+    std::fs::create_dir_all(template.parent().unwrap()).unwrap();
+    std::fs::write(template, "## Rumour\n").unwrap();
+    shell.reload_index(None);
+    shell.expect_words("Template · NPC.md");
     shell.click("Reroll look");
     let rolled = held(&mut shell);
     assert_ne!(rolled.attributes[0], "Brass spectacles");
@@ -686,12 +716,7 @@ fn lookup_card_layout() {
             shell.expect_index();
             let entry = shell.read_app(|app| app.lookup.index().unwrap().search("dragon")[0]);
             shell.update_app(|app| app.lookup.open_position(entry));
-            for name in [
-                "Back in Lookup",
-                "Open in Library",
-                "Keep Lookup open",
-                "Close Lookup",
-            ] {
+            for name in ["Back in Lookup", "Open in Library", "Close Lookup"] {
                 shell.expect_unclipped(name);
             }
             shell.click("Generate NPC");
