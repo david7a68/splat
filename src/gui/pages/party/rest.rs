@@ -79,6 +79,7 @@ pub(crate) fn lines(
             }
             message.action(
                 kit::Button::destructive(id("take"), ask.rest.take())
+                    .no_return()
                     .on_click(cx.listener(|root, _, _, cx| answer(root, false, cx))),
             )
         };

@@ -344,7 +344,6 @@ fn show_grid(root: &mut SplatRoot, campaign: Uuid, grid: &str) {
 /// Every tile leaves the screen: another page, grid or campaign shows, or Arrange begins. What
 /// a tile asked or opened ends. Its editor, caret and scroll place stay.
 pub(crate) fn tiles_hidden(root: &mut SplatRoot) {
-    root.pages.sessions.planner.notes_origin = None;
     end_refusal(root);
     let state = &mut root.pages.screen;
     state.lookup_trip = LookupTrip::Idle;
@@ -1188,9 +1187,6 @@ fn grid(
     let panel_open = root.side_width(window, cx).is_some();
     let grid = root.pages.screen.grid(&shown.grid.id);
     let remember = grid.follow_panel(panel_open, width, focused);
-    if grid.left_origin() {
-        root.pages.sessions.planner.notes_origin = None;
-    }
     let handle = grid.scroll.clone();
     let gesture = grid.gesture.clone();
     let reveal = grid.reveal.take();

@@ -155,11 +155,12 @@ pub(crate) fn keeps_lost_focus(
         return None;
     }
     cx.notify();
+    let panel = root.pages.lookup.panel_focus.clone()?;
     if root.app.lookup.on_trackers() {
         root.pages.trackers.resume.set(true);
-        return root.pages.lookup.panel_focus.clone();
+        return Some(panel);
     }
-    shown_focus(root)
+    kit::pane_step::before_act(&panel, window, cx).or_else(|| shown_focus(root))
 }
 
 /// The keyboard for what Lookup shows, which takes it when it draws.

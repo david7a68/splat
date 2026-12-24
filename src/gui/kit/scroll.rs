@@ -335,8 +335,11 @@ fn takes_asks_with_margin(
         let align = page.unwrap_or(Align::Least);
         let (offset, most) = (handle.offset(), handle.max_offset().along(axis));
         let shown = target.dilate(margin);
+        let mut view = handle.bounds();
+        let clear = view.size.height - super::results::over(view, window, cx);
+        view.size.height = clear.max(px(0.));
         let next = offset.apply_along(axis, |old| {
-            super::reveal::along(shown, handle.bounds(), old, most, align, axis)
+            super::reveal::along(shown, view, old, most, align, axis)
         });
         pan_by(&handle, next - offset, window);
         let moved = handle.offset() - offset;

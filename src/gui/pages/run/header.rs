@@ -261,6 +261,7 @@ fn head(
 
 fn next_turn(run: &Run, key: bool, cx: &mut Context<SplatRoot>) -> kit::Button {
     let button = kit::Button::primary("run-next-turn", "Next turn")
+        .no_return()
         .icon(icons::NEXT)
         .density(Density::Glance)
         .blocked(run.state().no_turns())

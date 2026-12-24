@@ -563,6 +563,7 @@ pub(crate) fn navigate(
         SessionKey::Events => {
             toggle_events(root, root.page_width(window, cx));
             if root.app.sessions.agenda_open() {
+                kit::pane_step::walks(window, cx);
                 kit::pane_step::request("plan-add-fight-button".into(), window, cx);
             } else {
                 root.app.sessions.gv_focus_words();

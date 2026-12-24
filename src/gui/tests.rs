@@ -73,6 +73,9 @@ impl Shell {
     /// A folder at the draft file's path stops its write, so a close has to ask.
     pub(crate) fn block_draft_writes(&mut self, campaign: Option<uuid::Uuid>) {
         let path = self.read_app(|app| app.ui_store.draft_path(campaign).unwrap());
+        if path.is_file() {
+            std::fs::remove_file(&path).unwrap();
+        }
         std::fs::create_dir_all(path).expect("block the draft file");
     }
 

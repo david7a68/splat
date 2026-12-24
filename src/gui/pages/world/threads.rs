@@ -30,21 +30,9 @@ pub(crate) struct Fields {
     drafts: BTreeMap<Key, String>,
     pub(crate) acts: Acts<Fields>,
     focus: bool,
-    origin: kit::pane_step::Detour<Option<Key>>,
 }
 
 impl Fields {
-    pub(super) fn show(
-        &mut self,
-        key: Option<Key>,
-        page: &gpui::FocusHandle,
-        window: &mut gpui::Window,
-        cx: &mut gpui::App,
-    ) {
-        let open = key.is_some_and(|key| self.drafts.contains_key(&key));
-        self.origin.show(key, open, page, window, cx);
-    }
-
     /// Closes the draft. Words that the DM typed leave an Undo.
     fn close(&mut self, key: Key, name: &str, untouched: bool) {
         let Some(words) = self.drafts.remove(&key).filter(|_| !untouched) else {
@@ -300,7 +288,7 @@ pub(super) fn render(
         if untouched {
             root.pages.world.threads.close(key, "", true);
         }
-        window.focus(&root.focus, cx);
+        kit::pane_step::leave(&root.focus, window, cx);
     });
     let form = kit::pane_step::form(Default::default(), leave)
         .on_action(act::<crate::gui::Save>(cx, move |root, _, index, _, _| {

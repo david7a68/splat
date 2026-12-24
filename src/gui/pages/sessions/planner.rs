@@ -40,7 +40,6 @@ pub(crate) struct State {
     prep: Option<Uuid>,
     outline: kit::KeyList,
     model: Option<Rc<Outline>>,
-    pub(crate) notes_origin: Option<gpui::FocusHandle>,
     error: Option<String>,
 }
 

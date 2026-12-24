@@ -48,11 +48,11 @@ pub struct State {
     glances: std::cell::RefCell<Memo<Stamp, Read>>,
     measured: Memo<Stamp, Arc<Widths>>,
     focus_name: bool,
+    new_open: bool,
     /// The state of the open sheet's sync opens with the page.
     open_state: bool,
     /// The sheet whose Hit Dice open after its read.
     dice_for: Option<splat_party::party::SheetOwner>,
-    form_origin: kit::pane_step::Detour<Option<Uuid>>,
     pub(crate) page: usize,
     pub(crate) search: sheet::Search,
     reveal: std::cell::Cell<Option<String>>,
@@ -437,13 +437,10 @@ pub(crate) fn render(
     let connected = session.is_some();
     let campaign = root.app.campaigns.active_campaign();
     let linked = linked(root);
-    root.pages.party.form_origin.show(
-        root.app.campaigns.active_id(),
-        root.app.party.by_hand.opened_new(),
-        &root.focus,
-        window,
-        cx,
-    );
+    // Each act that opens the form gives its name the keyboard. An Undo opens it too.
+    let new = root.app.party.by_hand.opened_new();
+    root.pages.party.focus_name |= new && !root.pages.party.new_open;
+    root.pages.party.new_open = new;
     let add = kit::focus::own_handle(&"party-new-character".into(), window, cx);
     let room = root.page_width(window, cx);
     inventory::show(root, !narrow(room), window, cx);

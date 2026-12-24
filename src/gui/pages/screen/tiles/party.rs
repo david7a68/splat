@@ -489,6 +489,7 @@ fn foot(room: &mut Room) -> Option<AnyElement> {
         };
         let hint = format!("{whole} · {}", room.root.app.party_rest_goes());
         kit::Button::quiet(room.id(part), words)
+            .no_return()
             .icon(rest.icon())
             .name(whole)
             .hint(hint)

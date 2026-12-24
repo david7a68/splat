@@ -48,10 +48,6 @@ impl GridState {
         last.map(|last| (last.clone(), visit.added.contains(&last)))
     }
 
-    pub(super) fn left_origin(&self) -> bool {
-        matches!(self.panel, Some((_, None)))
-    }
-
     pub(super) fn navigated(&mut self) {
         if let Some((_, back)) = &mut self.panel {
             *back = None;

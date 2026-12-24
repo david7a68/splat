@@ -400,6 +400,88 @@ fn an_amount_hits_heals_halves_and_comes_back() {
     assert_eq!(panel(&mut shell), Panel::Reference);
 }
 
+/// `Next turn` never gets the keyboard back by itself: Enter goes on with the armed attack.
+#[test]
+fn enter_after_a_dismissed_message_ends_no_turn() {
+    let mut shell = Shell::new("run-dismiss", Seed::Campaign);
+    open_saved(&mut shell, RUN);
+    shell.show_page(Page::Library);
+    shell.click("Back to fight");
+    for _ in 0..shell.read_run(|run| run.rows().len()) {
+        if turn(&mut shell).as_deref() != Some(CASTER) {
+            shell.click("Next turn");
+        }
+    }
+    shell.press("ctrl-1 ctrl-up");
+    assert!(shell.read_run(|run| run.keyboard_mark().is_some()));
+    let attack = |shell: &mut Shell| {
+        let state = shell.read_run(|run| (run.armed().is_some(), run.asking().is_some()));
+        (state, aim(shell))
+    };
+    let before = attack(&mut shell);
+    assert_eq!(before.0, (true, false), "an attack is armed");
+    on_run(&mut shell, |run| run.simulate_error("The dice fell."));
+    shell.click("Dismiss");
+    assert_eq!(attack(&mut shell), before);
+    shell.press("enter");
+    assert_eq!(turn(&mut shell).as_deref(), Some(CASTER), "no turn ends");
+    let asks = attack(&mut shell).0;
+    assert_eq!(asks, (true, true), "the attack asks which damage applies");
+}
+
+/// The keyboard is on `Next turn` while the DM opens something that gives the keyboard back.
+#[test]
+fn enter_after_a_closed_layer_ends_no_turn() {
+    let mut shell = Shell::new("run-layer-closed", Seed::Campaign);
+    open_saved(&mut shell, RUN);
+    let [_, abel] = ["Aaro", "Abel"]
+        .map(|name| shell.flat_note(&format!("NPCs/{name}.md"), "splat_type: npc", ""));
+    shell.show_page(Page::World);
+    shell.reload_index(Some(abel));
+    let row = format!("id:world-note-{}", abel.as_u128() as u64);
+    let next = |shell: &mut Shell| {
+        shell.click("id:run-strip-next-turn");
+        shell.expect_focus("id:run-strip-next-turn");
+        turn(shell)
+    };
+    let menu = |shell: &mut Shell| {
+        let now = next(shell);
+        shell.right_click(&row);
+        shell.expect_bounds("Rename…", "the menu of the row");
+        now
+    };
+    let now = menu(&mut shell);
+    shell.press("escape enter");
+    assert_eq!(turn(&mut shell), now, "after Escape");
+    let now = menu(&mut shell);
+    shell.click("Rename…");
+    shell.replace_in("New name", "Abelard");
+    shell.press("enter");
+    assert!(shell.campaign().path.join("NPCs/Abelard.md").exists());
+    shell.press("enter");
+    assert_eq!(turn(&mut shell), now, "after the dialog");
+    sessions::new_session_on_page(&mut shell, "Bridge");
+    let now = next(&mut shell);
+    shell.press("ctrl-f");
+    shell.expect_bounds("Close find", "the bar of the note");
+    shell.press("escape enter");
+    assert_eq!(turn(&mut shell), now, "after the find bar");
+    shell.block_campaign_drafts();
+    shell.show_page(Page::World);
+    shell.update_and_notify(|root| {
+        use crate::sessions::page::FormField;
+        let sessions = &mut root.app.sessions;
+        sessions.gv_open_form();
+        sessions.gv_form_set(FormField::Title, "A winter night");
+    });
+    let now = next(&mut shell);
+    assert!(!shell.close_window(), "the draft cannot be written");
+    shell.press("escape");
+    shell.expect_no_target("id:close-stay", "the window stays open");
+    shell.press("enter");
+    assert_eq!(turn(&mut shell), now, "after the prompt");
+}
+
 /// The DM looks at the table: a number that is not applied waits on its creature, says so, and
 /// goes to no other one.
 #[test]

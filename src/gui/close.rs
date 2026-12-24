@@ -25,7 +25,9 @@ impl SplatRoot {
 
 /// What had the keyboard before the prompt. It lasts through a retry and the wait for Apply.
 fn close_origin(window: &mut Window, cx: &mut Context<SplatRoot>) -> Option<gpui::FocusHandle> {
-    let origin = window.use_keyed_state("close-origin", cx, |window, cx| window.focused(cx));
+    let origin = window.use_keyed_state("close-origin", cx, |window, cx| {
+        kit::pane_step::holder(window, cx)
+    });
     origin.read(cx).clone()
 }
 

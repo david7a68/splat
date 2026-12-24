@@ -358,6 +358,38 @@ pub(crate) mod probe {
         )
     }
 
+    type Caret = (Bounds<Pixels>, Bounds<Pixels>, Bounds<Pixels>);
+
+    thread_local! {
+        static CARET: std::cell::Cell<Option<Caret>> = const { std::cell::Cell::new(None) };
+        static LANDED: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+    }
+
+    /// The caret that has the keyboard, its field, and the part of the window that shows.
+    pub(super) fn note_caret(caret: Caret) {
+        CARET.set(Some(caret));
+    }
+
+    pub(crate) fn caret() -> Option<Caret> {
+        CARET.get()
+    }
+
+    /// Who took the keyboard of a control that went away, when nobody named another one.
+    pub(super) fn note_landed(on: &'static str) {
+        LANDED.set(Some(on));
+    }
+
+    pub(crate) fn take_landed() -> Option<&'static str> {
+        LANDED.take()
+    }
+
+    pub(crate) fn names_at(bounds: Bounds<Pixels>) -> Vec<String> {
+        TARGETS.with_borrow(|parts| {
+            let here = parts.iter().filter(|part| part.bounds == bounds);
+            here.map(|part| part.name.to_string()).collect()
+        })
+    }
+
     pub(crate) fn note_focused(bounds: Bounds<Pixels>, view: Bounds<Pixels>) {
         FOCUSED.set(Some((bounds, view)));
     }
@@ -508,6 +540,7 @@ pub(crate) mod probe {
         TARGETS.with_borrow_mut(Vec::clear);
         PAINTED.with_borrow_mut(Vec::clear);
         FOCUSED.set(None);
+        CARET.set(None);
         REVEALS.set(0);
         DRAWN.set(Some(window));
     }
@@ -528,6 +561,13 @@ pub(crate) mod probe {
         TARGETS.with_borrow(|parts| {
             query::unique(parts, |part| part.name.as_ref() == name)
                 .map(|part| (part.bounds, part.view))
+        })
+    }
+
+    pub(crate) fn seen(name: &str) -> Vec<(Bounds<Pixels>, Bounds<Pixels>)> {
+        TARGETS.with_borrow(|parts| {
+            let named = parts.iter().filter(|part| part.name.as_ref() == name);
+            named.map(|part| (part.bounds, part.view)).collect()
         })
     }
 

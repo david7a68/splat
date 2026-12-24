@@ -32,6 +32,8 @@ struct MenuRow {
 pub(super) struct OpenPopup {
     open: Option<ElementId>,
     opener: Option<FocusHandle>,
+    /// The opener is a `Button::no_return`.
+    no_return: bool,
     focus_in: bool,
     mode: PopupMode,
     row: Option<Vec<MenuItem>>,
@@ -156,6 +158,12 @@ pub fn any_open(window: &Window, cx: &App) -> bool {
     open(window, cx).is_some()
 }
 
+/// The control that gets the keyboard back from the menu.
+pub(super) fn opener(window: &Window, cx: &App) -> Option<FocusHandle> {
+    let popup = open(window, cx).filter(|popup| !popup.no_return)?;
+    popup.opener.clone()
+}
+
 /// A row with its own controls can also open their menu from anywhere on the row.
 pub fn row_shortcuts<E: InteractiveElement>(row: E, menu: ElementId) -> E {
     menu_asks(row, move |window, cx| open_popup(menu.clone(), window, cx))
@@ -221,11 +229,13 @@ pub fn open_for_reading(id: ElementId, window: &mut Window, cx: &mut App) {
 
 pub(super) fn open_layer(id: ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
     let opener = window.focused(cx);
+    let no_return = super::pane_step::no_return(window, cx);
     let frame_focus = cx.focus_handle();
     let popup = state(window, cx);
     *popup = OpenPopup {
         open: Some(id),
         opener,
+        no_return,
         focus_in: true,
         frame_focus: Some(frame_focus.clone()),
         reveal: true,
@@ -266,7 +276,8 @@ pub fn close_open_popup(window: &mut Window, cx: &mut App) -> bool {
         return false;
     }
     let old = std::mem::take(popup);
-    if let Some(opener) = old.opener.filter(|opener| opener.is_rendered(window)) {
+    let opener = old.opener.filter(|_| !old.no_return);
+    if let Some(opener) = opener.filter(|opener| opener.is_rendered(window)) {
         super::focus::restored(&opener, window, cx);
         window.focus(&opener, cx);
     }
@@ -735,7 +746,7 @@ impl MenuItem {
         if let Some(click) = self.on_click.filter(|_| enabled) {
             let menu = menu.clone();
             row = row.cursor_pointer().on_click(move |event, window, cx| {
-                let opener = state(window, cx).opener.clone();
+                let opener = opener(window, cx);
                 let place = super::layer::trigger_of(&menu, window, cx);
                 close_open_popup(window, cx);
                 super::results::menu_pressed(window, cx);

@@ -54,6 +54,7 @@ pub struct Button {
     mark: Option<gpui::AnyElement>,
     /// `undo_button` made it.
     pub(super) undo: bool,
+    no_return: bool,
 }
 
 pub type IconButton = Button;
@@ -84,6 +85,7 @@ impl Button {
             value: false,
             mark: None,
             undo: false,
+            no_return: false,
         }
     }
 
@@ -224,6 +226,13 @@ impl Button {
             Kind::Quiet if self.small => Type::Small,
             Kind::Quiet | Kind::Secondary => Type::Body,
         }
+    }
+
+    /// A second press acts again, such as `Next turn` or a rest. The keyboard never comes back to it
+    /// by itself, so an Enter that the DM means for something else ends no turn.
+    pub fn no_return(mut self) -> Self {
+        self.no_return = true;
+        self
     }
 
     pub fn opens_form(mut self) -> Self {
@@ -454,7 +463,10 @@ impl RenderOnce for Button {
                 button.border(HAIRLINE_WIDTH).border_color(edge)
             })
             .when_some(self.selected, |button, on| button.aria_toggled(on.into()))
-            .when_some(self.expanded, super::menu::trigger);
+            .when_some(self.expanded, super::menu::trigger)
+            .when(self.no_return, |button| {
+                button.key_context(super::pane_step::NO_RETURN)
+            });
         if self.full_width {
             button = button.w_full().ml(px(0.0));
         } else if self.reserve_label.is_some() || self.key_rests() {
