@@ -23,6 +23,8 @@ pub struct RunPage {
     pub group_search: String,
     pub asks: Vec<Ask>,
     pub wants_side_closed: bool,
+    /// The DM used an action in this fight, so the help on how to use one goes.
+    pub acted: bool,
 }
 
 impl RunPage {
