@@ -664,7 +664,10 @@ fn participant(state: &mut State, command: Command, ties: bool) -> Result<Did, S
             if successes > 3 || failures > 3 {
                 return Err("Death save counts must be from zero to three.".into());
             }
-            (p.successes, p.failures) = (successes, failures);
+            // A stable hero who fails again is dying again.
+            let again = p.successes == 3 && successes == 3 && failures > p.failures;
+            let successes = if again { 0 } else { successes };
+            p.set_death_saves(successes, failures);
             let words = format!("successes {successes}, failures {failures}");
             (did("death saves".into(), "of"), format!(": {words}"))
         }

@@ -699,7 +699,19 @@ impl States {
             };
             first.push(part.menu(format!("Decide {words} to {who}"), p));
         }
-        if p.shows_death_saves() && (p.successes, p.failures) != (0, 0) {
+        if run.failure_due(index) {
+            let part = Part {
+                short: Some("1 failed?".into()),
+                ..part("Mark 1 failed save", c.result.warning)
+            };
+            let name = format!("Mark 1 failed death save for {who}");
+            first.push(part.act(name, Run::mark_failure));
+        }
+        if p.shows_death_saves() && p.failures == 3 {
+            first.push(part("Dead", c.hp.zero).icon(icons::CLOSE));
+        } else if p.shows_death_saves() && p.successes == 3 {
+            first.push(part("Stable", c.text).icon(icons::OK));
+        } else if p.shows_death_saves() && (p.successes, p.failures) != (0, 0) {
             let count = |icon, count: u8, words| Part {
                 short: Some(count.to_string()),
                 ..part(format!("{count} {words}"), c.hp.zero).icon(icon)

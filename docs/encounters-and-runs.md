@@ -163,9 +163,12 @@ Moving the current participant takes effect after **Next turn**.
   one present.
 - Select **Conditions** to set official conditions. Select a condition's
   name on the row to open its rule. Use **Edit** for HP and initiative
-  corrections, notes or sync. At zero HP, party members can record death
-  saves on their cards. Any HP above zero, from a heal, a typed value or a
-  D&D Beyond sheet, clears the death saves.
+  corrections, notes or sync. At zero HP, a party member's card
+  has death saves. Select **Roll**, read what the die means, then press Enter
+  to mark it. Or select a circle to set a count. Damage at zero HP offers
+  **Mark 1 failed save** on the row. After three failures the row says
+  **Dead**, and that creature has no more turns. Any HP above zero, from a
+  heal, a typed value or a D&D Beyond sheet, clears the death saves.
 - Use **Effect** or **Other effect…** to write a reminder such as
   `Bless 10 rounds`. A duration counts down at the end of that participant's
   turn. Add `, start of turn` to count at its start, or `, end of Mara’s turn`

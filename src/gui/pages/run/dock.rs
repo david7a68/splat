@@ -2,6 +2,7 @@
 use super::{measure, named, on_run, on_run_plain, on_value, run_field};
 use crate::encounter_run::attack::Enter;
 use crate::encounter_run::dock::{Act, Amount};
+use crate::encounter_run::dying::Fate;
 use crate::encounter_run::{Field, FocusTarget, NotesBeside, Panel, RowFocus, Run, view};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
@@ -76,6 +77,7 @@ pub(super) fn render(
     let player = run.player(run.panel_row());
     let (words, hint, goes_on) = match run.enter_does() {
         Some(Enter::Pass) => ("Go on", "The attack deals nothing.", true),
+        Some(Enter::MarkSave) => ("Mark", "Mark the result of the death save.", true),
         Some(Enter::Target(_)) if saves || player => ("Target", "Make this row a target.", true),
         Some(Enter::Target(_)) => ("Attack", "Roll against this row.", true),
         // `Roll damage` shows the key itself where the action's controls stand.
@@ -221,7 +223,7 @@ fn head_line(
     let p = &run.rows()[index];
     let line = kit::h_flex().h(Density::Read.control()).min_w_0();
     if head_has_saves(run) {
-        return line.child(super::correct::death_saves_line(run, index, cx));
+        return line.child(super::correct::death_saves_line(run, index, room, cx));
     }
     let states = match own {
         true => super::roster::States::of_head(run, index),
@@ -341,6 +343,32 @@ pub(super) fn verdict(run: &Run, turn: f32) -> Option<AnyElement> {
         .children(damage.map(|damage| word(c.accent, damage)))
         .with_tooltip(strike.detail.clone());
     Some(kit::named_target(line, gpui::Role::Status, words.join(" · ")).into_any_element())
+}
+
+/// What a death save says, as large as the verdict of an attack, until Enter marks it.
+pub(super) fn death_verdict(run: &Run, turn: f32) -> Option<AnyElement> {
+    let c = colors();
+    let (fate, rolled) = run.death_save()?;
+    let color = match fate {
+        Fate::Success => c.result.success,
+        Fate::Rises => kit::d20::color(20),
+        Fate::Failure | Fate::TwoFailures => c.result.error,
+    };
+    let word = |color, words: String| kit::text(Type::Title, color, words);
+    let face = rolled.natural_face();
+    let total = face.is_none().then(|| rolled.total.to_string());
+    let words = [Some(fate.words().to_owned()), total.clone()];
+    let words = Vec::from_iter(words.into_iter().flatten()).join(" · ");
+    let line = kit::wrapping_row()
+        .id("run-death-verdict")
+        .gap_x(theme::S)
+        .min_h(Type::Small.line_px() * 2.0)
+        .children(face.map(|face| die(run, face, false, turn)))
+        .child(word(color, fate.words().to_owned()))
+        .children(total.map(|total| word(c.text, total)))
+        .child(kit::secondary_text("Enter marks it."))
+        .with_tooltip(rolled.line());
+    Some(kit::named_target(line, gpui::Role::Status, words).into_any_element())
 }
 
 /// One press gives the other verdict.

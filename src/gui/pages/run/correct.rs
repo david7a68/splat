@@ -1,7 +1,8 @@
 //! The card's Conditions and Edit tabs.
 use super::{named, on_command, on_run, on_run_plain, on_value, run_field};
+use crate::encounter_run::rolling::SAVES;
 use crate::encounter_run::{
-    Command, Field, MAX_FROM_SHEET, Panel, Participant, Phase, RowFocus, Run, view,
+    Command, Field, FocusTarget, MAX_FROM_SHEET, Panel, Participant, Phase, RowFocus, Run, view,
 };
 use crate::gui::kit::WithTooltip;
 use crate::gui::pages::party::sync_editor;
@@ -373,18 +374,20 @@ fn labelled(label: &'static str) -> gpui::Div {
     kit::h_flex().gap(theme::XS).child(label)
 }
 
-/// The counts and the roll of a death save.
+/// The counts and the roll of a death save. A press on a circle sets the count, and a press on the
+/// last full one takes it back.
 fn death_parts(
     run: &Run,
     index: usize,
     cx: &mut Context<SplatRoot>,
-) -> (kit::Button, [(&'static str, kit::Stepper); 2]) {
+) -> (kit::Button, [(&'static str, gpui::Div); 2]) {
     let p = &run.rows()[index];
     let name = p.name.clone();
     let roll = kit::Button::quiet("run-death-roll", "Roll")
         .name("Roll a death save")
         .density(Density::Read)
         .icon(icons::DICE)
+        .hint(death_help(run))
         .on_click(on_run(cx, move |run| {
             let save = RollLink::d20(D20::DeathSave, 0, "");
             let entry = rolls::RollSource::text(&name);
@@ -393,49 +396,73 @@ fn death_parts(
                 roller: Some(index),
                 ..ask
             });
+            if run.answers_death_saves() {
+                // The answer stands over the card, and Enter marks it. A reading column has the
+                // Log and the plan beside the card.
+                let beside = matches!(run.page.panel, Panel::Log | Panel::Encounter);
+                if !(run.page.reading_column && beside) {
+                    run.page.show(Panel::Reference);
+                }
+                run.page.focus = Some(FocusTarget::Amount);
+            }
         }));
-    let counts = [("Successes", p.successes), ("Failures", p.failures)];
-    let counts = counts.map(|(label, count)| {
-        let id = named(format!("run-death-{label}-{}", p.key));
-        let set = on_value(cx, move |run, to: &i64| {
-            let p = &run.rows()[index];
-            let to = *to as u8;
-            run.run_command(match label {
-                "Successes" => Command::DeathSaves(index, to, p.failures),
-                _ => Command::DeathSaves(index, p.successes, to),
-            });
+    let [failed, saved] = SAVES;
+    let counts = [(saved, p.successes), (failed, p.failures)];
+    let counts = counts.map(|((label, made), count)| {
+        let circles = (1..=3).map(|at: u8| {
+            let id = named(format!("run-death-{label}-{at}-{}", p.key));
+            let to = if at == count { at - 1 } else { at };
+            let face = if at <= count { "●" } else { "○" };
+            kit::Button::quiet(id, face)
+                .name(format!("{label} {at} of 3"))
+                .hint(format!("Set {} to {to}", label.to_lowercase()))
+                .density(Density::Read)
+                .compact()
+                .on_click(on_run(cx, move |run| {
+                    let p = &run.rows()[index];
+                    run.run_command(match made {
+                        true => Command::DeathSaves(index, to, p.failures),
+                        false => Command::DeathSaves(index, p.successes, to),
+                    });
+                }))
         });
-        let stepper = kit::Stepper::new(id, label, count.into(), 0..=3).on_enter_or_leave(set);
-        (label, stepper)
+        let circles = Vec::from_iter(circles);
+        (label, kit::h_flex().flex_none().children(circles))
     });
     (roll, counts)
 }
 
-const DEATH_HELP: &str = "Roll records the die only. Mark the result yourself.";
+fn death_help(run: &Run) -> &'static str {
+    match run.answers_death_saves() {
+        true => "Roll says what the die means. Enter marks it.",
+        false => "Roll shows the die only. Mark the result yourself.",
+    }
+}
 
 /// One line in the head of the card, with the marks that the row has.
-pub(super) fn death_saves_line(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> gpui::Div {
+pub(super) fn death_saves_line(
+    run: &Run,
+    index: usize,
+    room: Pixels,
+    cx: &mut Context<SplatRoot>,
+) -> gpui::Div {
     let (roll, counts) = death_parts(run, index, cx);
-    let counts = counts.map(|(label, stepper)| {
-        let icon = match label {
-            "Successes" => icons::OK,
-            _ => icons::CLOSE,
-        };
-        let mark = kit::icon(icon, Type::Small, colors().hp.zero);
+    let counts = counts.map(|(label, circles)| {
         kit::h_flex()
             .flex_none()
-            .child(mark)
-            .child(run_field(stepper))
+            .child(kit::secondary_text(label))
+            .child(circles)
     });
-    let roll = roll
-        .glyph(icons::DICE)
-        .hint(format!("Roll a death save. {DEATH_HELP}"));
+    let roll = match room < px(360.0) {
+        true => roll.glyph(icons::DICE),
+        false => roll,
+    };
     kit::h_flex().gap(theme::S).children(counts).child(roll)
 }
 
 pub(super) fn death_saves(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> gpui::Div {
     let (roll, counts) = death_parts(run, index, cx);
-    let counts = counts.map(|(label, stepper)| labelled(label).child(run_field(stepper)));
+    let counts = counts.map(|(label, circles)| labelled(label).child(circles));
     // The panel names no creature of several targets.
     let title = match run.several() {
         Some(_) => format!("Death saves: {}", run.rows()[index].shown_name()),
@@ -446,7 +473,7 @@ pub(super) fn death_saves(run: &Run, index: usize, cx: &mut Context<SplatRoot>) 
         .child(kit::group_heading(&title, 0, true))
         .children(counts)
         .child(kit::button::line([roll]))
-        .child(kit::help(DEATH_HELP))
+        .child(kit::help(death_help(run)))
 }
 
 /// Words for one participant, with the button that takes them.

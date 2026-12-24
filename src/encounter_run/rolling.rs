@@ -720,6 +720,16 @@ impl Run {
         let outcome = self.roll(actor, None, link, mode, (0, 0), inspired)?;
         if let Some(first) = outcome.first.as_ref().or(outcome.damage.as_ref()) {
             let key = self.rows()[actor].key.clone();
+            self.dying = None;
+            if matches!(
+                link,
+                RollLink::D20 {
+                    what: D20::DeathSave,
+                    ..
+                }
+            ) {
+                self.keep_death_save(actor, first);
+            }
             self.badge(actor, first.headline());
             self.standalone = Some((Some(key), first.clone()));
             self.natural = Natural::of(Some(first)).map(|natural| (natural, false));
