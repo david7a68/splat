@@ -1004,6 +1004,11 @@ impl Book {
         self.events[self.run_position(run)?].session
     }
 
+    /// Whether the fight started in `session` or went on in it.
+    pub fn run_is_in(&self, run: Uuid, session: Option<Uuid>) -> bool {
+        self.of_run(run).any(|(_, event)| event.is_in(session))
+    }
+
     pub fn knows_run(&self, fact: &RunFact) -> bool {
         let known = |run| self.run_position(run).is_some();
         known(fact.id) || fact.copied_from.is_some_and(known)

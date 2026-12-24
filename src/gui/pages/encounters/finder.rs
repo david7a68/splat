@@ -733,7 +733,7 @@ pub(super) fn reader(
                 root.ctx.request_repaint();
             },
         );
-        let view = entry::EntryView::of_item(key("finder-entry"), index, at)
+        let view = entry::EntryView::of_item(key("finder-entry"), index, at, None)
             .on_note(follow)
             .jump_in(scroll.read(cx));
         let body = kit::v_flex()

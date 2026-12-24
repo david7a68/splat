@@ -573,7 +573,10 @@ fn reader(room: &mut Room, index: &Arc<ContentIndex>, at: usize) -> AnyElement {
         let column = kit::v_flex().items_start().pt(S).child(none);
         column.children(write).into_any_element()
     } else {
-        entry::pinned(&name, index.clone(), at, from, note.clone(), bold, member)
+        let encounters = &mut room.root.app.encounters;
+        let roster = encounters.roster_words(&item.entry, item.revision());
+        let about = (member, roster);
+        entry::pinned(&name, index.clone(), at, from, note.clone(), bold, about)
     };
     let id = ElementId::Name(format!("screen-{name}-reader").into());
     let words = div().pr(S).children(title).children(facts).child(view);

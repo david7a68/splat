@@ -35,8 +35,10 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   settings, as buttons. Select one, or press its number (1 to 9) while the tile
   has the keyboard, to make it as Trackers does. Its result and **Undo** show at
   the tile's foot. An action that is no longer in play shows its name, muted.
+- A **Trackers** tile shows each tracker with its value, its goal and its actions.
 - On a **Due** tile, select a notice or press Enter to open it in Trackers.
-  Choose **Done** to apply the changes you ticked. Choose **Dismiss** or press
+  Choose **Done** to apply the changes you ticked. While rolls wait, the button is
+  **Review** and opens the notice in Trackers. Choose **Dismiss** or press
   Delete to dismiss the notice. On a narrow tile, open the row menu to find
   **Dismiss**. The result and **Undo** appear at the foot of the tile and in Trackers.
 - Select a grid by name at the bottom of the screen. If the names do not fit,

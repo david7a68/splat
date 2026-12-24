@@ -3897,7 +3897,7 @@ one session that every tile reads:
   play it takes the session of the bar in play, at the section on the screen, and the page of the fight says
   `Play of “…” started.` Splat reads the folder again at the press, and **Continue fight** asks the Timeline.
   When play or the fight cannot start, or the fight stays ended, nothing changes, and the result says why.
-- During play the bar offers only a paused fight of that session. Older ones stay in Encounters. Before play it
+- During play the bar offers only a paused fight that started or went on in that session. Older ones stay in Encounters. Before play it
   offers each one. `Resume fight · <name>` is for one. `Paused fights (N)` is a menu with the name, the round and
   the time of each, and `⋯` has a line for each. Resume runs the same checks as the plan and says why it refuses.
 - A file that Splat cannot read shows its fault under the bar, in the place of the grid.
@@ -4275,8 +4275,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   may still go on, or the strip's return action. A group's is `Edit group`, or `Add to fight now` during a
   fight, which stays here and gives a result with Undo. A refusal shows in the footer.
 - Enter or a press on the row opens the encounter or group in Lookup. Only the button starts or changes a fight.
-  An encounter reads as the DM needs it at the table: each side against the party in a table with the count, AC
-  and HP after the changes of its line, then the party by name, then the text.
+  An encounter or a group reads as the DM needs it at the table, in a tile and in Lookup: each side against the
+  party in a table with the count, AC and starting HP, then the party by name, the difficulty, a round limit that
+  the DM set, then the text. The lines, numbers and sides are those of the preview in Encounters.
 - A plan line that names two files says `2 files match:` with the paths in hover, has no link, and offers
   `Open Session`.
 - With no line at all, say `No upcoming fights or groups.` and offer `Open Session`. When the session's file
@@ -4289,7 +4290,7 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   them, the list starts at the current one and ends with `N more`, and with one line it says `Next: …`. Enter or a
   press opens the Run page. Without a fight, offer `Open Encounters`.
 
-### Quick-action tile and Due tile
+### Quick-action, Trackers and Due tiles
 
 - **Quick actions** shows the tracker actions chosen in its settings, nine at most, one for each digit. The form
   has a checkbox for each action in play and, beside it, the key order with Move up and Move down. The digits 1
@@ -4299,14 +4300,22 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   its place and digit as muted words with `(not in play)`. Add the tracker's name when two chosen actions have
   one label. When the file names more than nine, show the first nine, say
   `This tile shows nine. 3 more are chosen.`, and keep the rest in the file.
+- When an amount field closes, the tile has the keyboard, so the next digit presses the next button. When the
+  control with the keyboard goes (the Undo of a result), or the DM comes back to the page, the tile that had the
+  keyboard last has it again (`screen::last_tile`), also when the amount field that had it is gone.
+- **Trackers** shows every tracker in play, the pinned ones first: the name, which opens Trackers, the value with
+  its goal in one column at the end, a link to what is due, and the actions with the same buttons and amount
+  field as Quick actions. The actions stand in the line when every line has the room, else under it.
+  A link to what is due comes after them, so a press that makes a notice due leaves its button in place.
 - **Due** lists the notices that are due, each with as many lines as it needs and the room allows. The row and
-  its link open the notice in Trackers. `Done` applies the checked changes and stands only while the row shows
-  all of them; otherwise the button is `Review`, which opens Trackers. `Dismiss` (Delete) ends the notice
+  its link open the notice in Trackers. `Done` applies the checked changes and stands only while no roll waits
+  and the row shows all of the changes; otherwise the button is `Review`, which opens Trackers. The row says
+  `2 rolls to make` while rolls wait: each name of a table is one roll. `Dismiss` (Delete) ends the notice
   without changes. A grouped notice also has its series in the menu.
 - Say `Day notices paused` or `Some notices may be missing` with a link to Trackers when the clock or a rule
   cannot be read, and keep the notices that work. With nothing due, say `Nothing is due`.
-- Trackers owns the result of both tiles, and the window shows it with its Undo. When the trackers' file
-  cannot be read, both tiles point to Trackers for the repair.
+- Trackers owns the result of the three tiles, and the window shows it with its Undo. When the trackers'
+  file cannot be read, they point to Trackers for the repair.
 
 ## Party
 
