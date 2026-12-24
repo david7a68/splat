@@ -15,7 +15,10 @@ mod values;
 use crate::design::Tone;
 use crate::design::memo::{Memo, Revised, Revision};
 use crate::gui::kit::{self, Button, Link, Message};
-use crate::gui::theme::{L, LIST_MEASURE, READER_MEASURE, S, Type, TypeFace, colors};
+use crate::gui::theme::{
+    L, LIST_MEASURE, PARTY_SMALL, PARTY_TIGHT, READER_MEASURE, RUN_COMPACT, RUN_LARGE, RUN_REGULAR,
+    RunScale, S, Type, TypeFace, colors,
+};
 use crate::gui::{SplatRoot, icons};
 use crate::rests::AskedIn;
 use gpui::{
@@ -40,7 +43,7 @@ pub struct State {
     reviewing: bool,
     fight: Revised<FightParty>,
     glances: std::cell::RefCell<Memo<Stamp, Read>>,
-    measured: Memo<Stamp, Arc<Vec<Measured>>>,
+    measured: Memo<Stamp, Arc<Widths>>,
     focus_name: bool,
     /// The state of the open sheet's sync opens with the page.
     open_state: bool,
@@ -256,12 +259,26 @@ fn glances(root: &SplatRoot) -> Arc<Vec<Glance>> {
     read(root).0
 }
 
-type Members = (Arc<Vec<Glance>>, Arc<Vec<Measured>>);
+/// The sizes that the members are drawn in. The bar has the last one.
+pub(crate) const SCALES: [RunScale; 5] = [
+    RUN_LARGE,
+    RUN_REGULAR,
+    RUN_COMPACT,
+    PARTY_SMALL,
+    PARTY_TIGHT,
+];
+
+/// The widths of the members' words in each of [`SCALES`].
+type Widths = [Vec<Measured>; SCALES.len()];
 
 /// The members and the widths of their words, for the bar and the tile.
-pub(crate) fn measured(root: &mut SplatRoot, window: &Window) -> Members {
+pub(crate) fn measured(root: &mut SplatRoot, window: &Window) -> (Arc<Vec<Glance>>, Arc<Widths>) {
     let (stamp, glances) = (stamp(root), glances(root));
-    let widths = || Vec::from_iter(glances.iter().map(|g| bar::measure(window, g))).into();
+    let at = |scale: RunScale| {
+        let rows = glances.iter();
+        Vec::from_iter(rows.map(|glance| bar::measure(window, glance, &scale)))
+    };
+    let widths = || SCALES.map(at).into();
     let widths = root.pages.party.measured.get_or(stamp, widths).clone();
     (glances, widths)
 }

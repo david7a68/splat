@@ -1,7 +1,7 @@
 //! One tile: its title line, its body and its rows. Each kind gives a [`View`].
 use super::{acts_on, tabs, tiles};
 use crate::design::memo::{Memo, Revised, Revision};
-use crate::gui::theme::{self, Density, S, Type, TypeFace as _, XS, colors};
+use crate::gui::theme::{self, Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::screen::{Kind, Rect, ShownGrid, Target, Tile, TileKey};
 use gpui::{
@@ -244,17 +244,33 @@ pub(super) fn render(
         && kind == Some(&Kind::Party)
         && actions < theme::MIN_TARGET + S * 2.
         && {
-            let left = height - above - S - Type::Small.line_px();
+            let left = height - above - kit::IconButton::SIZE;
             let size = (width, left);
             left >= body_least(false) && tiles::party::fits(root, size, window)
         };
+    // With no room for a second line, the party's rest takes the place of `Add tab`, which is in
+    // Arrange too.
+    let rest_only = !arranging
+        && !searching
+        && !has_strip
+        && !second_line
+        && kind == Some(&Kind::Party)
+        && actions < kit::IconButton::SIZE
+        && line >= title_width + S + kit::IconButton::SIZE * 2.;
+    let actions = if rest_only {
+        kit::IconButton::SIZE
+    } else {
+        actions
+    };
     let above = above
         + if second_line {
-            Type::Small.line_px()
+            kit::IconButton::SIZE
         } else {
             px(0.)
         };
-    let gap = (height - above - body_least(arranging)).clamp(px(0.0), S);
+    // The buttons of the second line have their own room under them.
+    let most = if second_line { px(0.) } else { S };
+    let gap = (height - above - body_least(arranging)).clamp(px(0.0), most);
     let mut view = match &active {
         Some((tab, kind)) => {
             let mut room = Room {
@@ -311,7 +327,9 @@ pub(super) fn render(
             &mut quiet
         }
         .push(menu);
-        quiet.push(tabs::add_menu(key, tile, &slot.shown.grid, false, cx));
+        if !rest_only || view.actions.is_empty() {
+            quiet.push(tabs::add_menu(key, tile, &slot.shown.grid, false, cx));
+        }
     } else {
         let removed = key.clone();
         let remove = super::on_grid(cx, &key.grid, false, move |root, window, cx| {
@@ -694,6 +712,11 @@ impl RowFocus {
         self.handles.iter().position(|row| row.contains(&focused))
     }
 
+    /// The id of the row that has the keyboard.
+    pub(super) fn held_id(&self, window: &Window, cx: &gpui::App) -> Option<String> {
+        self.held(window, cx).map(|at| self.laid.ids[at].clone())
+    }
+
     fn ended(&mut self, window: &Window, cx: &gpui::App) -> bool {
         !self.drawn && self.held(window, cx).is_some() && {
             *self = Self::default();
@@ -1027,6 +1050,23 @@ fn numbered(items: Vec<(String, Pixels)>) -> Vec<String> {
         format!("{key}~{nth}of{of}")
     });
     ids.collect()
+}
+
+/// Give the row `id` the keyboard, in the tab that comes in front.
+pub(super) fn focus_row(
+    root: &mut SplatRoot,
+    key: &TabKey,
+    id: &str,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) {
+    let state = root.pages.screen.tab(key, cx);
+    let rows = &state.row_focus;
+    if let Some(at) = rows.laid.ids.iter().position(|row| row == id) {
+        rows.reveal(&state.body, at);
+        let focus = rows.handles[at][0].clone();
+        window.focus(&focus, cx);
+    }
 }
 
 pub(super) fn step_rows(
