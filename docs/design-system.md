@@ -655,8 +655,8 @@ layer. `Hosted` is the same list beside a field that the page owns.
   under the list, and it shows only while there is a value. Both show only while no words are typed.
 - With no match, say `No choices match. Try fewer words.` When a note has exactly the typed name and is no choice,
   say what it is: `“Emberfall” is not a location. Its type is Organization.` Offer no **Create** for a name that a
-  note has. When the usual new note cannot have its file or its link, the reason takes the place of **Create**. The
-  other ways to create stay, because a note of another type has another path.
+  note or its file has. When the usual new note cannot have its file or its link, the reason takes the place of
+  **Create**. The other ways to create stay, because a note of another type has another path.
 - Typing makes the first match active. When the rows are suggestions (`suggests`), the first one is active
   before a word is typed. `preselect` can make Create active, or wait for a choice when a typed name alone is
   not safe. Then Enter goes to the first match, and the next Enter picks it. Enter picks the active row, and
@@ -2708,7 +2708,8 @@ such as `Place Ashfall Keep → not set.`
 **The Log.** `Add to Log` opens one line, named `Log line for <name>`, with the stamp of the session and day
 before it and the last two lines of the Log under it. When no session is in play, the stamp has the last
 session that was played. A press on the stamp takes the session and day of the moment, or removes them. A scene's line keeps
-its scene's session. The first typed words fix the stamp, so a line that waits keeps its date. **Add** or Enter
+its scene's session. The first typed words fix the stamp, so a line that waits keeps its date. There is one exception:
+when a sync puts another session at the old link, the line takes the session and day of the moment. **Add** or Enter
 writes the line at the end of `## Log` and makes the heading when there is none. Escape closes an empty line
 only. A line that the DM did not add waits through a page change and a restart. A new line opens in front of it
 and **Next Log draft** goes to the next one. The same reminder opens once.

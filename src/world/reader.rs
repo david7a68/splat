@@ -1827,7 +1827,6 @@ impl Reader {
 
     /// Opens a line in front of the note's other lines. The same reminder opens once.
     fn start_log(&mut self, mut next: LogDraft) {
-        self.links_from = None;
         let same = |log: &LogDraft| {
             let both = log.reminder().zip(next.reminder());
             log.owner() == next.owner() && both.is_some_and(|(a, b)| a.same_prompt(b))
@@ -1845,7 +1844,9 @@ impl Reader {
         self.put_log(next);
     }
 
+    /// The session can have another link now, also when an Undo brings the line back.
     fn put_log(&mut self, log: LogDraft) {
+        self.links_from = None;
         self.logs
             .retain(|other| other.owner() != log.owner() || other.unsaved());
         self.logs.insert(0, log);

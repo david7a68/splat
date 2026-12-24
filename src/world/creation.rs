@@ -14,7 +14,7 @@ pub enum Creation {
         path: String,
         link: Option<String>,
     },
-    /// This note has the name or the alias already.
+    /// This note has the name already: as its name, as an alias or as the name of its file.
     Taken(usize),
     Refused(String),
 }
@@ -26,7 +26,8 @@ impl Creation {
         // A link also finds the name of the file, which has no `#`, `?` or `:`.
         let file = sessions::file_safe(title);
         let named = |name: &str| index.notes_named(name).first().copied();
-        match named(title).or_else(|| named(&file)) {
+        let taken = named(title).or_else(|| named(&file));
+        match taken.or_else(|| index.note_with_file(&file)) {
             Some(at) => Self::Taken(at),
             None => Self::free(index, (note, key), title, new).unwrap_or_else(Self::Refused),
         }
