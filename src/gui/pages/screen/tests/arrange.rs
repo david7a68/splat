@@ -725,12 +725,12 @@ fn a_grid_is_copied_and_moved() {
 /// The words in Arrange are the words in play, at the same place, also in a note that is scrolled.
 #[test]
 fn a_section_looks_the_same_in_arrange() {
-    use crate::text_size::TextSize::{Large, Larger, Usual};
+    use crate::text_size::TextSize::{Large, Larger, Largest, Usual};
     let full_4k = (3840., 2160.);
     section_in_each_state(SIZES[1], Usual, 24.);
-    // The words of a wide tile are larger. At 130% the tile is no wider than their lines, so they
+    // The words of a wide tile are larger. At 150% the tile is no wider than their lines, so they
     // have their usual size again. Each larger text of the app still makes them larger.
-    let cases = [(Usual, 27.), (Large, 27.), (Larger, 24.)];
+    let cases = [(Usual, 27.), (Large, 27.), (Larger, 27.), (Largest, 24.)];
     let seen = cases.map(|(text, line)| section_in_each_state(full_4k, text, line));
     assert!(seen.is_sorted_by(|a, b| a < b), "on the screen: {seen:?}");
 }
@@ -766,7 +766,7 @@ fn section_in_each_state(
     let inside = "The ferry takes two silver.";
     std::fs::write(folder.join("Toll.md"), format!("# Toll\n\n{inside}\n")).unwrap();
     shell.reload_index(None);
-    // At 130% a line can end between two pixels of the screen.
+    // At a larger text size a line can end between two pixels of the screen.
     let one_line = |height: Pixels| (height - line).abs() < px(1.);
     load_session(&mut shell, "## What happened\n\n![[Toll]]\n");
     let embedded = shell.text_bounds(|text| text == inside);
@@ -794,6 +794,20 @@ fn section_in_each_state(
         });
         steps.collect::<Vec<_>>()
     };
+    // At a larger text size one place can have two values that differ in the last digit, and an open step
+    // can move the next ones by one pixel of the screen. At 100% each place is exact.
+    let (digit, pixel) = match text {
+        crate::text_size::TextSize::Usual => (0., 0.),
+        _ => (0.01, 1.),
+    };
+    // The same words, with each edge at most `by` from its place.
+    let same = |now: &(String, gpui::Bounds<Pixels>), was: &(String, gpui::Bounds<Pixels>), by| {
+        let ((now, at), (was, before)) = (now, was);
+        let near = |a: Pixels, b: Pixels| (a - b).abs() <= px(by);
+        let start = near(at.left(), before.left()) && near(at.top(), before.top());
+        let end = near(at.right(), before.right()) && near(at.bottom(), before.bottom());
+        now == was && start && end
+    };
     let tiles = ["what-happened", "fight"];
     let play = tiles.map(|tile| seen(&mut shell, tile));
     assert!(words_in(&mut shell, "fight").contains(name), "in play");
@@ -802,7 +816,11 @@ fn section_in_each_state(
     let arranged = tiles.map(|tile| seen(&mut shell, tile));
     shell.capture(&named("02-arrange"));
     assert!(play[0].len() > 3 && !play[1].is_empty(), "{play:?}");
-    assert_eq!(arranged, play);
+    for (now, was) in arranged.iter().zip(&play) {
+        assert_eq!(now.len(), was.len(), "{now:?} {was:?}");
+        let stay = now.iter().zip(was).all(|(now, was)| same(now, was, digit));
+        assert!(stay, "{now:?} {was:?}");
+    }
     assert!(words_in(&mut shell, "fight").contains(name), "in Arrange");
     // The top edge of the tile can cut the first step.
     let heights = play[0][1..].iter().map(|(_, at)| at.size.height);
@@ -816,7 +834,9 @@ fn section_in_each_state(
     let writing = seen(&mut shell, "what-happened");
     assert_eq!(writing.len() + 1, play[0].len(), "one step is open");
     assert!(
-        writing.iter().all(|row| play[0].contains(row)),
+        writing
+            .iter()
+            .all(|row| play[0].iter().any(|was| same(row, was, pixel))),
         "{writing:?}"
     );
     shell.capture(&named("03-writing"));
