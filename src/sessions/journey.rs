@@ -12,7 +12,7 @@ use crate::{
     timeline::{self, Book, checks},
 };
 use splat_session_records::encounters::NextSession;
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 use uuid::Uuid;
 
 /// The checks block of the open journey.
@@ -91,7 +91,7 @@ impl Sessions {
     pub fn play_facts(&mut self) -> (Revision, Revision) {
         self.near.facts.set(NearFacts {
             playing: self.place().map(|place| place.session),
-            ended: self.ended.len(),
+            ended: self.ended_here().map_or(0, BTreeSet::len),
             read: self.folder_read.play_facts(),
             today: crate::hermetic::today(),
         });

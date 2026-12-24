@@ -16,7 +16,7 @@ const NEXT: &str = "Prepare the next session";
 
 /// The World notes that the campaign had when the play of `session` began.
 pub(super) struct Before {
-    session: Uuid,
+    pub(super) session: Uuid,
     notes: SeenNotes,
 }
 
@@ -127,9 +127,10 @@ impl Sessions {
         }
     }
 
-    /// An act in Splat moved the file of a note.
+    /// An act in Splat moved the file of a note, and changed the links to it in the sessions.
     pub fn follow_moved(&mut self, moved: [(Uuid, String); 2]) {
         self.moves.push(moved);
+        self.last_scan = None;
     }
 
     fn seen(&self, notes: Vec<(Uuid, String)>) -> SeenNotes {
@@ -213,6 +214,7 @@ impl Sessions {
                 .collect(),
             notes: self.seen(made.unwrap_or_default()),
         };
+        let mut steps = vec![WRITE.to_owned()];
         let left = self.left_of(&evening, book, index).unwrap_or_default();
         evening.events = left.events.into_iter().map(|(id, _)| id).collect();
         evening.notes.notes = left.notes.into_iter().map(|(note, _)| note).collect();
@@ -220,8 +222,10 @@ impl Sessions {
             let add = move |sessions: &mut Self| {
                 sessions.asks.push(Ask::Evening(evening.clone()));
             };
+            steps.push(label.clone());
             self.acts.offer(label, add);
         }
+        self.next_steps = Some((session, steps));
         self.offer_next(session, true);
     }
 
@@ -243,8 +247,17 @@ impl Sessions {
         self.acts.ask_next();
     }
 
-    /// Only the newest session leads to the next one: a newer session, made or found, ends the step.
-    pub(super) fn follow_newest(&mut self) {
+    /// The steps in a note end when the note is gone. Only the newest session leads to the next one:
+    /// a newer session, made or found, ends the step.
+    pub(super) fn follow_steps(&mut self) {
+        let steps = self.next_steps.as_ref();
+        if steps.is_some_and(|(session, _)| self.place_of(*session).is_none())
+            && let Some((_, labels)) = self.next_steps.take()
+        {
+            labels
+                .iter()
+                .for_each(|label| self.acts.withdraw_all(label));
+        }
         let newest = self.notes.first().map(|note| note.id);
         if std::mem::replace(&mut self.newest, newest) != newest {
             self.acts.withdraw_all(NEXT);

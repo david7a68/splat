@@ -163,7 +163,8 @@ impl Sessions {
     }
 
     /// The session whose notes the panel shows. There is none while play waits for the DM, or while
-    /// what is played has no note.
+    /// what is played has no note. A fight that goes on after a restart has its session: the DM
+    /// writes there before the answer to the offer.
     pub(super) fn notes_session(&self) -> Option<Uuid> {
         self.takes_notes().filter(|id| match self.destination() {
             Some(play) => play == Some(*id),
@@ -172,13 +173,14 @@ impl Sessions {
     }
 
     pub fn gv_panel(&self) -> NotesPanel {
-        if self.resume_offer().is_some() {
+        let here = self.selected.is_some() && self.notes_session() == self.selected;
+        if !here && self.resume_offer().is_some() {
             return NotesPanel::Waits;
         }
-        if self.gv_none_yet() {
+        if self.gv_none_yet() && self.explicit_play().is_none() {
             return NotesPanel::NoSession;
         }
-        if self.selected.is_none() || self.notes_session() != self.selected {
+        if !here {
             return NotesPanel::NoCurrent;
         }
         let note = self.gv_selected_note();

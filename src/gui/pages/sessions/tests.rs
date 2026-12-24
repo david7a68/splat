@@ -590,6 +590,14 @@ fn combat_starts_play_but_setup_and_reading_history_do_not() {
     shell.show_page(crate::Page::Encounters);
     shell.expect_words("Final state");
     assert!(shell.played_session().is_none() && !locked(&mut shell));
+    // The evening stays over after a restart, also with a fight and no words.
+    shell.show_page(Page::Sessions);
+    shell.open_session(today);
+    set_note(&mut shell, &words);
+    let mut shell = shell.reopen("play-combat");
+    shell.click("DM screen");
+    let shown = shell.update_app(|app| app.sessions.on_screen().session());
+    assert!(shown.is_some() && shown != today, "the next session");
 }
 
 #[test]
@@ -1264,6 +1272,20 @@ fn notebook_navigation() {
             std::fs::write(&reeds, saved).unwrap();
             shell.click("Try again");
             shell.expect_words("An ivory ring.");
+            // A rename in World changes the link here at once.
+            let aryn = shell.world_entry("NPCs/Aryn.md", "npc", "");
+            let words = std::fs::read_to_string(&reeds).unwrap() + "\n[[Aryn]] waits.\n";
+            std::fs::write(&reeds, words).unwrap();
+            shell.refresh_sessions();
+            shell.reload_index(Some(aryn));
+            shell.expect_words("Aryn waits.");
+            shell.click("World");
+            shell.open_note(aryn);
+            shell.press("f2");
+            shell.replace_in("New name", "Arin");
+            shell.press("enter");
+            shell.click("Session");
+            shell.expect_words("Arin waits.");
             shell.click("Note text");
             shell.press("alt-pagedown");
         }
@@ -2569,6 +2591,10 @@ fn session_delete_and_undo() {
     shell.click(undo_mill);
     assert_eq!(shell.selected_session(), Some(mill.id));
     shell.expect_no_target("Resume session", "another session was played");
+    // Play that ends after a restart leaves the same steps.
+    let mut shell = restart(shell, ford.id);
+    shell.click_through(&["DM screen", "End play"]);
+    shell.expect_unclipped("Write what happened");
     // A disk with no Trash asks first.
     let data = Some(shell.home().join(".data"));
     set_test_trash(TestTrash::default());
@@ -2588,9 +2614,15 @@ fn session_delete_and_undo() {
         delete(&mut shell, id, "Delete session");
     }
     shell.expect_contains("No session notes yet");
+    shell.expect_no_target("Write what happened", "the evening of a deleted session");
     shell.capture("session-delete__03-empty-undo__1200x800");
     shell.click(undo_ford);
     assert_eq!(read(&ford.path), ford_bytes);
+    let resumes = shell.read_app(|app| {
+        let mut acts = app.sessions.acts_here();
+        acts.any(|act| act.undo.as_deref() == Some("Resume play"))
+    });
+    assert!(resumes, "the end of play keeps its Undo");
 
     // When two sessions have the same file name, the copied link must open the chosen file.
     let folder = ford.path.parent().unwrap();
@@ -4430,6 +4462,17 @@ fn resume_play_waits_for_the_dm() {
     shell.expect_contains("Last played “Session 1: Harbor” at “Ferry”.");
     assert_eq!(shell.explicit_play(), None);
     shell.capture("resume-play__04-notes-panel__1200x800");
+    // A heading can have no words.
+    let named = |shell: &mut Shell, words: &'static str| {
+        shell.update_and_notify(move |root| {
+            let mut places = root.app.sessions.places.values_mut();
+            let section = places.find_map(|place| place.resume.section.as_mut());
+            section.unwrap().words = words.into();
+        });
+    };
+    named(&mut shell, "");
+    shell.expect_words("Last played “Session 1: Harbor”.");
+    named(&mut shell, "Ferry");
     shell.click(resume);
     assert_eq!(
         (shell.page(), shell.explicit_play()),
@@ -4759,6 +4802,19 @@ fn resume_play_respects_the_fight_and_the_recording() {
     let mut shell = shell.reopen(name);
     let destination = shell.read_app(|app| app.sessions.run_destination());
     assert_eq!(destination, ferry, "the fight keeps its session");
+    shell.click("Session");
+    shell.open_session(station);
+    shell.expect_words("Events from play go to Session 1: Ferry.");
+    // Ctrl+J writes in the session of the fight, before the DM answers the offer.
+    shell.click("Timeline");
+    shell.press("ctrl-j");
+    shell.type_text("Reeds.");
+    assert!(shell.selected_session() == ferry && note_words(&mut shell).contains("Reeds."));
+    shell.capture("resume-owner__notes-panel__1200x800");
+    shell.press("ctrl-j");
+    shell.click("Session");
+    shell.open_session(ferry);
+    shell.click("id:run-strip-back");
     assert_eq!(shell.explicit_play(), None);
     // It keeps it in a copy of its file too.
     let (file, run) = shell.read_run(|run| (run.path().unwrap().to_owned(), run.id()));

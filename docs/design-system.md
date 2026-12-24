@@ -3819,7 +3819,7 @@ prose.
 
 **Play.** A session is **Planned**, **In play** or **Played**. **Played** needs a record of its play: words
 under **What happened**, a recording (also when its audio is deleted later), a fight in the timeline (also one
-that the DM recorded by hand), or play that ended since Splat opened. **Planned** is the newest session, or
+that the DM recorded by hand), or play that ended. **Planned** is the newest session, or
 one of today or later, with no such record. Any other session has no word: a past date alone proves nothing.
 The header shows the word, and **In play** with the mark of play. A row of **All sessions** leaves out
 **Played**, which most rows would say.
@@ -3861,11 +3861,13 @@ The campaign keeps the last session and live section. After a restart that sessi
 on the Session page, the DM screen and in the Notes panel. It comes before a form that the last run left open:
 the form stays a draft, and a line at the foot of the page leads back to it. When no play waits, the three
 show the session whose form was left open, else the session of today or the newest. After **End play** of
-today's session, the newest one comes first when it was not played yet. The notes stay with the evening: Ctrl+J
+today's session, also after a restart, the newest one comes first when its play did not end yet. Words in a
+note do not change which session is shown. The notes stay with the evening: Ctrl+J
 writes in the open session after its play ended, also after midnight, else in the session of today. When a session of
 today was not played yet, Ctrl+J leaves the evening of an earlier day for it. **Resume session** and
 **End play** stand in the header, in the play bar and in the Notes panel, which
-shows no other session while the offer waits. No new work goes to the session in play until the DM accepts.
+shows no other session while the offer waits. During a fight that goes on after a restart, the panel shows the
+note of its session. No new work goes to the session in play until the DM accepts.
 When the note is missing, unreadable, or in two files, the offer stands in its place and says why it must
 wait. **Resume session** shows its session first: it closes **Templates**, and a form without changes. When it
 then does nothing, the page says why. The live section follows a renamed heading. When its heading is gone or

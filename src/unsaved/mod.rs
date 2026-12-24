@@ -699,8 +699,8 @@ impl Splat {
             lines.push((status(icons::WARN, word, color), Some(hint), Rc::new(open)));
         }
         let mut say = |status, open: Open| lines.push((status, None, open));
-        if self.sessions.folder_missing() {
-            let status = status(icons::WARN, "Session folder not found", c.result.warning);
+        if let Some(word) = self.sessions.folder_word() {
+            let status = status(icons::WARN, word, c.result.warning);
             say(status, page(Page::Sessions));
         }
         if self.timeline.unreadable().is_some() {

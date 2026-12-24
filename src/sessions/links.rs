@@ -111,7 +111,7 @@ impl Sessions {
         let read = (self.folder_read.scans(), self.folder_read.words_revision());
         let waits = self.place().map(|place| place.session);
         let revisions = (self.notes.revision(), book.shape_revision());
-        let ended = self.ended.len();
+        let ended = self.ended_here().map_or(0, BTreeSet::len);
         let now = (self.campaign_id(), revisions, read, ended, waits);
         if let Some((_, last)) = self.last_played.as_ref().filter(|(seen, _)| *seen == now) {
             return last.clone();
@@ -288,9 +288,11 @@ impl Sessions {
             return self.acts.owned_by(event_key(event));
         }
         // The check above read each note again.
-        if self.event_link_offer(book, event) != offered {
+        let now = self.event_link_offer(book, event);
+        if now != offered {
+            let read = now.map_or("", |_| " Read the new offer first.");
             self.acts
-                .refuse("No links changed. A note changed on disk. Read the new offer first.");
+                .refuse(format!("No links changed. A note changed on disk.{read}"));
             return self.acts.owned_by(event_key(event));
         }
         let (mut written, mut failed) = (Vec::<(Uuid, String, NoteUndo)>::new(), None);
@@ -428,7 +430,7 @@ impl Sessions {
 
     fn written_session(&self, note: &Note) -> Option<Written> {
         let body = self.open_draft(note.id).map(|draft| draft.body.as_str());
-        let body = body.or_else(|| self.folder_read.lookup_body(&note.path))?;
+        let body = body.or_else(|| self.folder_read.body_of(note.id))?;
         let body = without_own_heading(body, note, self.campaign_name());
         Some(Written {
             title: note.label(),

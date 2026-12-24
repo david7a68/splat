@@ -4,9 +4,10 @@ use super::page::{old_notes::OldNotes, plain_words};
 use crate::design::memo::{Changed, Revised};
 use crate::matching::{cut_from, find_ignoring_case};
 use splat_campaign::file_batch::{Print, owned::Owned};
+use splat_content::file_fault::FileFault;
 use splat_content_ui::content_workspace::repair_problem;
 use splat_content_ui::session_notes::{
-    NOTE_PATHS, Note, note_paths, order_notes, parse_note, unreadable_note,
+    NOTE_PATHS, Note, each_note_path, order_notes, parse_note, unreadable_note,
 };
 use splat_session_records::encounters::{PlanForm, PlannedIn};
 use splat_session_records::stamp::Stamp;
@@ -68,7 +69,7 @@ struct Kept {
     stamp: Stamp,
     settled: bool,
     found: Found,
-    body: Option<String>,
+    body: Option<Arc<str>>,
     print: Option<Print>,
     seen: u64,
 }
@@ -106,6 +107,8 @@ pub struct SessionFolder {
     notes: Vec<Note>,
     rows: HashMap<Uuid, usize>,
     unreadable: Vec<Unreadable>,
+    /// Why Splat could not list a folder in the session folder.
+    unlisted: Vec<String>,
     /// Splat could not read a note, here or in a folder below.
     any_unread: bool,
     old_notes: OldNotes,
@@ -198,7 +201,14 @@ impl SessionFolder {
         self.scans += 1;
         let scan = self.scans;
         let mut changed = fresh;
-        for path in note_paths(folder) {
+        let (mut paths, mut unlisted) = (Vec::new(), Vec::new());
+        each_note_path(folder, &mut |found| match found {
+            Ok(path) => paths.push(path),
+            Err((folder, error)) => unlisted.push(FileFault::read(&folder, &error).message()),
+        });
+        changed |= self.unlisted != unlisted;
+        self.unlisted = unlisted;
+        for path in paths {
             let Some(stamp) = stamp_of(&path) else {
                 continue;
             };
@@ -272,8 +282,9 @@ impl SessionFolder {
         changed
     }
 
-    pub(super) fn lookup_body(&self, path: &Path) -> Option<&str> {
-        self.files.get(path)?.body.as_deref()
+    /// The words of a session note as Splat read them last.
+    pub(super) fn body(&self, path: &Path) -> Option<&Arc<str>> {
+        self.files.get(path)?.body.as_ref()
     }
 
     pub(super) fn take_lookup_edits(&mut self) -> HashSet<Uuid> {
@@ -338,7 +349,7 @@ impl SessionFolder {
         }
         self.unreadable.sort();
         let unread = |file: &Kept| file.found.broken || !file.found.text;
-        self.any_unread = self.files.values().any(unread);
+        self.any_unread = !self.unlisted.is_empty() || self.files.values().any(unread);
         let plain = self.files.iter().filter(|(_, file)| file.found.plain);
         self.old_notes = OldNotes::new(
             folder,
@@ -396,7 +407,7 @@ impl SessionFolder {
         std::iter::once(&note.path)
             .chain(&note.also)
             .find_map(|path| {
-                let body = self.lookup_body(path)?;
+                let body = self.body(path)?;
                 let (_, line) = excerpt(body, needle)?;
                 Some(match path == &note.path {
                     true => line,
@@ -411,6 +422,10 @@ impl SessionFolder {
 
     pub fn unreadable(&self) -> &[Unreadable] {
         &self.unreadable
+    }
+
+    pub fn unlisted(&self) -> &[String] {
+        &self.unlisted
     }
 
     pub fn any_unread(&self) -> bool {
@@ -467,7 +482,7 @@ impl SessionFolder {
     }
 
     pub(super) fn body_of(&self, note: Uuid) -> Option<&str> {
-        self.lookup_body(self.row_path(note)?)
+        self.body(self.row_path(note)?).map(|body| &**body)
     }
 
     pub(super) fn event_loot(&self, id: Uuid) -> Option<&super::ListedLoot> {
@@ -511,7 +526,7 @@ pub fn timeline_labels(body: &str) -> Vec<(String, String)> {
     labels
 }
 
-fn found_in(path: &Path, bytes: Option<Vec<u8>>, last: Option<Note>) -> (Found, Option<String>) {
+fn found_in(path: &Path, bytes: Option<Vec<u8>>, last: Option<Note>) -> (Found, Option<Arc<str>>) {
     let kept = Found {
         note: last,
         ..Found::default()
@@ -540,7 +555,7 @@ fn found_in(path: &Path, bytes: Option<Vec<u8>>, last: Option<Note>) -> (Found, 
         };
         return (found, None);
     };
-    let body = super::body_of(&text).to_owned();
+    let body: Arc<str> = super::normalise_line_endings(super::body_of(&text)).into();
     let blocks = super::outline(&body);
     let awards = blocks.iter().filter(|block| !block.review);
     let headings = super::headings(&body);

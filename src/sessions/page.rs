@@ -23,7 +23,7 @@ use splat_content_ui::requests::Ask;
 pub use splat_content_ui::session_notes::FolderFault;
 use splat_session_records::encounters::PlannedGroups;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
     rc::Rc,
@@ -80,7 +80,7 @@ pub use plan::{
     planned_fight, scene_logs,
 };
 pub use plan_order::{Item, RowId};
-pub use recap::{Comparison, LastTimeView};
+pub use recap::LastTimeView;
 use recap::{excerpt_source, recorded_events, words_to_read};
 pub(in crate::sessions) use recap::{plain_words, written_prose};
 pub use recordings::{
@@ -252,15 +252,19 @@ pub struct Sessions {
     next_event: Option<Option<Uuid>>,
     events_to: EventTarget,
     pub places: BTreeMap<Uuid, play::SessionPlace>,
-    /// The sessions whose play ended while Splat was open, each with its campaign: a copy of a
-    /// campaign has sessions with the same IDs.
-    ended: std::collections::HashSet<(Uuid, Uuid)>,
+    /// The sessions of each campaign whose play ended, also before a restart. A copy of a campaign
+    /// has sessions with the same IDs.
+    pub ended: BTreeMap<Uuid, Arc<BTreeSet<Uuid>>>,
+    /// Those that ended while Splat was open.
+    ended_now: HashSet<Uuid>,
     /// The World notes from before the last play that began, for what the evening made.
     before_play: Option<Rc<evening::Before>>,
     /// The notes that Splat moved: the id and the file before, and those after.
     moves: Vec<[(Uuid, String); 2]>,
     /// The newest session, as the results last knew it.
     newest: Option<Uuid>,
+    /// The session of the last End play, with the steps that need its note.
+    next_steps: Option<(Uuid, Vec<String>)>,
     /// Play that waited in a session that the DM deleted. The Undo of the delete takes it back,
     /// and play of another session ends it.
     deleted_play: Option<play::Resume>,
@@ -342,7 +346,7 @@ impl Sessions {
         self.move_run_here(book);
         self.follow_run_that_stays(book);
         self.follow_left();
-        self.follow_newest();
+        self.follow_steps();
         self.poll_recordings(ctx);
         self.poll_old_notes(ctx);
         for draft in self.drafts_mut() {
@@ -383,28 +387,26 @@ impl Sessions {
     }
 
     fn scan_folder(&mut self) {
-        self.folder_files = None;
-        if self.form.is_some() {
-            if let Some(folder) = &self.folder {
-                self.templates = list_templates(folder);
-            }
-            return;
+        // The form keeps the note that it opened with, and its page stays.
+        match self.form.is_some() {
+            true => self.read_again(),
+            false => self.read_folder(),
         }
-        self.read_folder();
+    }
+
+    /// The folder as it is now. The page of a note whose file comes back opens it again.
+    fn read_again(&mut self) {
+        let gone = self.gv_selected_note().is_none();
+        self.refresh();
+        if gone && self.draft.is_none() && self.gv_selected_note().is_some() {
+            self.select(self.selected);
+        }
     }
 
     /// The folder as it is now. The open note follows its file, unless its words wait.
     pub(super) fn read_folder(&mut self) {
-        let gone = self.gv_selected_note().is_none();
-        self.refresh();
-        let Some(id) = self.selected else {
-            return;
-        };
-        let Some(draft) = &self.draft else {
-            // Its file came back.
-            if gone && self.place_of(id).is_some() {
-                self.select(Some(id));
-            }
+        self.read_again();
+        let (Some(id), Some(draft)) = (self.selected, &self.draft) else {
             return;
         };
         if draft.unsaved() || draft.dropped.is_some() {
@@ -446,6 +448,7 @@ impl Sessions {
         self.travel = Default::default();
         self.threads = threads::State::default();
         self.before_play = None;
+        self.next_steps = None;
         self.moves.clear();
         self.event_act = None;
         self.wants_move_run = None;
@@ -487,8 +490,13 @@ impl Sessions {
             self.folder_read = super::folder_read::SessionFolder::default();
             return;
         };
-        if !folder.is_dir() {
-            self.folder_error = Some(FolderFault::Missing(folder));
+        if let Err(error) = fs::read_dir(&folder) {
+            self.folder_error = Some(match folder.is_dir() {
+                true => FolderFault::CannotRead(
+                    splat_content::file_fault::FileFault::read(&folder, &error).message(),
+                ),
+                false => FolderFault::Missing(folder),
+            });
             self.folder_read.forget_plans();
             return;
         }
@@ -591,8 +599,18 @@ impl Sessions {
     }
 
     pub fn folder_missing(&self) -> bool {
-        matches!(self.folder_error, Some(FolderFault::Missing(_)))
+        use FolderFault::{CannotRead, Missing};
+        matches!(self.folder_error, Some(Missing(_) | CannotRead(_)))
             || self.folder.as_ref().is_some_and(|folder| !folder.is_dir())
+    }
+
+    /// The folder of the sessions is not there, or Splat cannot list it.
+    pub fn folder_word(&self) -> Option<&'static str> {
+        let cannot_read = matches!(self.folder_error, Some(FolderFault::CannotRead(_)));
+        self.folder_missing().then_some(match cannot_read {
+            true => "Session folder not readable",
+            false => "Session folder not found",
+        })
     }
 
     pub fn gv_notes(&self) -> &[Note] {
@@ -609,6 +627,10 @@ impl Sessions {
 
     pub fn unreadable(&self) -> &[super::folder_read::Unreadable] {
         self.folder_read.unreadable()
+    }
+
+    pub fn unlisted_folders(&self) -> &[String] {
+        self.folder_read.unlisted()
     }
 
     pub fn planned(&self) -> &design::memo::Revised<splat_session_records::encounters::PlannedIn> {
@@ -730,7 +752,8 @@ impl Sessions {
 
     pub(super) fn destination(&self) -> Option<Option<Uuid>> {
         match self.events_to {
-            EventTarget::Interrupted(_) | EventTarget::Unassigned => Some(None),
+            EventTarget::Unassigned => Some(None),
+            EventTarget::Interrupted(owner) => Some(owner),
             EventTarget::Playing(id) => Some(Some(id)),
             EventTarget::Latest => None,
         }
@@ -1230,9 +1253,18 @@ mod tests {
         assert!(sessions.selected == Some(newest) && sessions.focus_notes.is_some());
         sessions.select(Some(later));
         assert!(sessions.focus_notes.is_none(), "another note opened first");
+        // The step ends when another program takes the note away.
+        sessions.offer_evening(newest, &book, None);
+        let offers = |sessions: &Sessions| {
+            let mut labels = sessions.acts.newest_first().flat_map(|act| &act.offers);
+            labels.any(|(label, _)| label == "Write what happened")
+        };
+        assert!(offers(&sessions));
         let bytes = fs::read(&file).unwrap();
         fs::remove_file(&file).unwrap();
         sessions.refresh();
+        sessions.poll(&StateContext::new(), Some(&campaign), &mut book);
+        assert!(!offers(&sessions));
         write(&mut sessions);
         assert!(says(&sessions, "Splat cannot find this note."));
         assert!(sessions.selected == Some(later) && sessions.focus_notes.is_none());
@@ -1264,6 +1296,45 @@ mod tests {
         assert_eq!(sessions.stage(next, &book), Some(Planned));
         assert_eq!(sessions.on_screen().session(), Some(next));
         assert_ne!(sessions.current(), Some(next));
+        // The same after a restart, without a word in the note. An old session that the DM opens
+        // to read takes no notes then.
+        let over = sessions.ended.clone();
+        assert!(sessions.play_ended(today) && sessions.play_ended(newest));
+        let (mut sessions, _) = opened(&campaign);
+        sessions.ended = over;
+        assert_eq!(sessions.on_screen().session(), Some(next));
+        assert_eq!(sessions.stage(today, &book), Some(Played));
+        assert!(!sessions.is_to_come(Some(today), &book));
+        sessions.select(Some(newest));
+        assert_eq!(sessions.takes_notes(), Some(today));
+        // Play that starts again is not over.
+        assert!(sessions.play_shown(newest).is_ok() && !sessions.play_ended(newest));
+        // Words under What happened do not end play: the DM writes in the session of today, and it
+        // stays on the DM screen.
+        let file = path(&mut sessions, today);
+        let words = fs::read_to_string(&file).unwrap() + "They crossed.\n";
+        fs::write(&file, words).unwrap();
+        let (mut sessions, _) = opened(&campaign);
+        assert_eq!(sessions.stage(today, &book), Some(Played));
+        assert_eq!(sessions.on_screen().session(), Some(today));
+        // The file of play that waits goes and comes back. Its fight keeps the section.
+        let section = play::Section {
+            words: "The ford".into(),
+            repeated: false,
+        };
+        let (_, label) = (sessions.select(Some(newest)), "Newest".to_owned());
+        sessions.deleted_play = Some(play::Resume {
+            session: newest,
+            label,
+            section: Some(section.clone()),
+        });
+        let run = Uuid::from_u128(9);
+        sessions.restore_run(run, (run, Some(newest)));
+        sessions.running = Some(run);
+        sessions.follow_fight(&book);
+        let offer = sessions.resume_offer().expect("the way back to play");
+        assert_eq!(offer.section, Some(section));
+        assert_eq!(sessions.timeline_destination(), Some(newest));
     }
 
     #[test]
@@ -1648,6 +1719,10 @@ mod tests {
         fs::write(&paths[1], &more).unwrap();
         sessions.update_event_links(&book, &id);
         assert_eq!(read(), [before[0].clone(), more], "an offer of 4 links");
+        let why = "No links changed. A note changed on disk.";
+        let refusal = |sessions: &Sessions| sessions.acts.refusal().map(str::to_owned);
+        let read_first = format!("{why} Read the new offer first.");
+        assert_eq!(refusal(&sessions), Some(read_first));
         let offer = sessions.event_link_offer(&book, &id).expect("an offer");
         assert_eq!(offer.label, "Update 5 links");
         fs::write(&paths[1], &before[1]).unwrap();
@@ -1655,6 +1730,18 @@ mod tests {
         let new = before
             .clone()
             .map(|text| text.replace("|Long rest]]", "|Rest at the mill]]"));
+        // Another program changes all of the links first, so there is no new offer to read.
+        let write = |texts: &[String; 2]| {
+            let mut files = paths.iter().zip(texts);
+            files
+                .try_for_each(|(path, text)| fs::write(path, text))
+                .unwrap();
+        };
+        write(&new);
+        sessions.update_event_links(&book, &id);
+        assert_eq!(refusal(&sessions).as_deref(), Some(why));
+        write(&before);
+        sessions.refresh();
         sessions.update_event_links(&book, &id);
         assert_eq!(read(), new);
         assert!(sessions.event_link_offer(&book, &id).is_none());
@@ -2083,6 +2170,52 @@ mod tests {
         fs::rename(&aside, &moved).unwrap();
         sessions.poll(&ctx, Some(&a), &mut book);
         assert!(!sessions.folder_missing() && sessions.notes.len() == 1);
+        // The system refuses to list the folder.
+        let mode = |mode| {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&moved, fs::Permissions::from_mode(mode)).unwrap();
+        };
+        mode(0o300);
+        sessions.refresh();
+        mode(0o700);
+        assert_eq!(sessions.notes.len(), 1, "the last rows stay");
+        let problem = sessions.folder_problem().expect("a fault");
+        assert!(problem.contains("Moved"), "{problem}");
+        // A sync brings a session while a form is open, and takes one away in play.
+        sessions.gv_open_form();
+        sessions.gv_form_set(FormField::Title, "Ford");
+        let synced = note_in(&moved, 9, "Mill", "").path;
+        sessions.scan_folder();
+        assert_eq!(sessions.notes.len(), 2, "the list has the new session");
+        assert_eq!(sessions.form.as_ref().unwrap().title, "Ford");
+        sessions.form = None;
+        fs::remove_file(synced).unwrap();
+        sessions.read_folder();
+        let one = sessions.notes[0].clone();
+        sessions.select(Some(one.id));
+        assert!(sessions.play_shown(one.id).is_ok());
+        let words = fs::read(&one.path).unwrap();
+        fs::remove_file(&one.path).unwrap();
+        sessions.read_folder();
+        assert!(matches!(sessions.gv_panel(), NotesPanel::NoCurrent));
+        fs::write(&one.path, &words).unwrap();
+        sessions.read_folder();
+        assert!(sessions.gv_end_play());
+        // Its play waits, and its file goes away. It comes back while the form of a new session
+        // is open.
+        assert!(sessions.play_shown(one.id).is_ok());
+        sessions.target(EventTarget::Latest);
+        sessions.select(Some(one.id));
+        fs::remove_file(&one.path).unwrap();
+        sessions.read_folder();
+        assert!(sessions.selected == Some(one.id) && sessions.draft.is_none());
+        sessions.gv_open_form();
+        fs::write(&one.path, words).unwrap();
+        sessions.scan_folder();
+        assert!(sessions.form.is_some() && sessions.draft.is_some());
+        sessions.form = None;
+        sessions.target(EventTarget::Playing(one.id));
+        assert!(sessions.gv_end_play());
 
         fs::create_dir_all(a.path.join("Empty")).unwrap();
         sessions.set_folder_text("Empty");

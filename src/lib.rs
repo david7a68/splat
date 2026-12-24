@@ -413,6 +413,7 @@ impl Splat {
         self.text_size = saved.text_size;
         self.less_motion = saved.less_motion;
         self.sessions.places.clone_from(&saved.session_places);
+        self.sessions.ended.clone_from(&saved.ended_sessions);
         self.sessions.party_bar = saved.party_bar;
         self.party.sync_off.clone_from(&saved.party_sync_off);
         self.party.own.clone_from(&saved.party_hp);
@@ -467,6 +468,7 @@ impl Splat {
             lookup_recent: self.lookup.recent_to_keep(),
             page: Some(page.name().to_owned()),
             session_places: self.sessions.places.clone(),
+            ended_sessions: self.sessions.ended.clone(),
             open_run: run.and_then(|run| {
                 Some(ui_state::OpenRun {
                     campaign: self.campaigns.active_id()?,

@@ -56,16 +56,20 @@ impl State {
         self.error = None;
         let model = Rc::new(Outline::new(session, note));
         // The sections follow a rename through the editor's log.
-        if let Some(old) = &old
-            && let Some(steps) = history::path(note, old.note.revision, None)
-        {
+        if let Some(old) = old.as_ref().filter(|old| old.session == session) {
+            let steps = history::path(note, old.note.revision, None);
             let scenes = [&mut self.chosen, &mut self.live, &mut self.preview];
             for scene in scenes.into_iter().flatten() {
                 let Some(at) = old.find(Some(scene)) else {
                     continue;
                 };
-                match model.followed(old, at, steps.iter().map(|(change, _)| change)) {
+                let changes = steps
+                    .as_ref()
+                    .map(|steps| steps.iter().map(|(change, _)| change));
+                match model.followed(old, at, changes) {
                     Some(now) => *scene = model.scene(now),
+                    // Another program can bring back a section that has its own name.
+                    None if steps.is_none() && old.twins(at).len() == 1 => {}
                     None => scene.occurrence = None,
                 }
             }
@@ -248,7 +252,7 @@ impl Outline {
         &self,
         old: &Self,
         at: usize,
-        mut steps: impl Iterator<Item = &'a history::Change>,
+        steps: Option<impl Iterator<Item = &'a history::Change>>,
     ) -> Option<usize> {
         let (heading, twins) = (&old.headings.as_slice()[at], old.twins(at));
         if let Some(now) = self.order.places.get(&heading.key) {
@@ -266,7 +270,7 @@ impl Outline {
         // On a rename another heading can take the old name and place. The editor may keep the
         // first of two equal heading lines when its passage goes: play never moves to the other.
         let start = heading.lines.start;
-        let mark = steps.try_fold(start..start + 1, |mark, change| {
+        let mark = steps?.try_fold(start..start + 1, |mark, change| {
             let mark = change.covering(mark);
             (!mark.is_empty()).then_some(mark)
         })?;
@@ -917,11 +921,11 @@ fn resume(root: &mut SplatRoot, offer: &Resume, cx: &mut Context<SplatRoot>) {
 fn last_played(root: &mut SplatRoot, offer: &Resume) -> (String, String) {
     let name = root.app.sessions.gv_name_of(offer.session);
     let label = name.unwrap_or_else(|| offer.label.clone());
-    // The title of the note is its first section.
+    // The title of the note is its first section. A heading can have no words.
     let section = offer
         .section
         .as_ref()
-        .filter(|section| section.words != label);
+        .filter(|section| !section.words.is_empty() && section.words != label);
     let at = section.map(|section| format!(" at “{}”", section.words));
     let words = format!("Last played “{label}”{}.", at.unwrap_or_default());
     (words, label)

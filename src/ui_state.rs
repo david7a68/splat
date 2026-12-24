@@ -9,6 +9,7 @@ use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 use uuid::Uuid;
 
@@ -49,6 +50,9 @@ pub struct UiState {
     /// The session choice of each campaign.
     #[serde(deserialize_with = "entries")]
     pub session_places: BTreeMap<Uuid, SessionPlace>,
+    /// The sessions of each campaign whose play ended.
+    #[serde(deserialize_with = "entries")]
+    pub ended_sessions: BTreeMap<Uuid, Arc<BTreeSet<Uuid>>>,
     /// Where the DM was in each campaign.
     #[serde(deserialize_with = "entries")]
     pub last_places: BTreeMap<Uuid, crate::places::Item>,
@@ -259,6 +263,7 @@ mod tests {
                 let recent = vec![entry, Session(session), Event("e1".to_owned())];
                 [(campaign, recent)].into()
             },
+            ended_sessions: [(campaign, Arc::new([session].into()))].into(),
             window: Some(WindowPlace {
                 x: 40.0,
                 y: 30.0,

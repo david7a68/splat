@@ -406,7 +406,7 @@ mod tests {
         assert!(fault.starts_with("The template NPC has properties"));
         // YAML reads `: ` in a value as a second property.
         let front = "of: {{title}}\nnumber: {{number}}\nby: \"{{title}}\"\n";
-        let template = format!("---\n{front}---\n{{{{title}}}}\n");
+        let template = format!("---\n{front}---\nOf: {{{{title}}}}\n");
         let filled = fill(
             &template,
             &Values {
@@ -415,6 +415,6 @@ mod tests {
             },
         );
         let front = "of: 'Rook: Returned'\nnumber: 12\nby: \"Rook: Returned\"\n";
-        assert_eq!(filled, format!("---\n{front}---\nRook: Returned\n"));
+        assert_eq!(filled, format!("---\n{front}---\nOf: Rook: Returned\n"));
     }
 }

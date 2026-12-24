@@ -4,6 +4,7 @@ use super::plan::two_files;
 use super::{Book, EventTarget, FolderFault, Form, Sessions, View};
 use serde::{Deserialize, Serialize};
 use splat_content_ui::note_template::Date;
+use std::{collections::BTreeSet, sync::Arc};
 use uuid::Uuid;
 
 /// The form in the UI state.
@@ -115,8 +116,14 @@ impl Sessions {
             None => self.places.remove(&campaign.id),
         };
         let last = last.map(|place| place.resume.session);
-        let last = last.filter(|last| Some(*last) != next);
-        self.ended.extend(last.map(|last| (campaign.id, last)));
+        let ended = Arc::make_mut(self.ended.entry(campaign.id).or_default());
+        if let Some(next) = next {
+            ended.remove(&next);
+        }
+        if let Some(last) = last.filter(|last| Some(*last) != next) {
+            ended.insert(last);
+            self.ended_now.insert(last);
+        }
     }
 
     pub(super) fn target(&mut self, target: EventTarget) {
@@ -142,7 +149,8 @@ impl Sessions {
 
     /// Play of a session goes on where it waits.
     fn start_of(&self, session: Uuid, label: String) -> Resume {
-        let waits = self.resume_offer().filter(|place| place.session == session);
+        let waits = self.resume_offer().or(self.deleted_play.as_ref());
+        let waits = waits.filter(|place| place.session == session);
         Resume {
             session,
             label,
@@ -170,11 +178,7 @@ impl Sessions {
                 && self.resume_offer().is_none_or(|place| place.session != id)
             {
                 let label = self.label_of(id).unwrap_or_else(|| "Session".into());
-                self.remember(Some(Resume {
-                    session: id,
-                    label,
-                    section: None,
-                }));
+                self.remember(Some(self.start_of(id, label)));
             }
             self.target(EventTarget::Interrupted(owner));
         } else if let Some(id) = self.current()
@@ -212,7 +216,7 @@ impl Sessions {
         self.left_open().or_else(|| {
             let latest = self.latest_destination()?;
             let newest = self.notes.first().map(|note| note.id);
-            let next = newest.filter(|id| self.play_ended(latest) && !self.was_played(*id));
+            let next = newest.filter(|id| self.play_ended(latest) && !self.play_ended(*id));
             next.or(Some(latest))
         })
     }
@@ -221,22 +225,25 @@ impl Sessions {
     /// after midnight, but not from a session of today that waits for its play.
     pub(super) fn takes_notes(&self) -> Option<Uuid> {
         let today = self.days.get(&crate::hermetic::today());
-        let next = today.is_some_and(|id| !self.was_played(*id));
+        let next = today.is_some_and(|id| !self.play_ended(*id));
         let past = |id| self.place_of(id).and_then(|at| self.past_date(at)) == Some(true);
-        let ended = self.selected.filter(|id| self.play_ended(*id));
+        let now = |id: &Uuid| self.ended_now.contains(id) && self.play_ended(*id);
+        let ended = self.selected.filter(now);
         let ended = ended.filter(|id| !(next && past(*id)));
         let last = self.left_open().or(ended);
         last.or_else(|| self.latest_destination())
     }
 
-    /// Its play ended since Splat opened.
-    fn play_ended(&self, id: Uuid) -> bool {
-        let campaign = self.campaign.as_ref();
-        campaign.is_some_and(|campaign| self.ended.contains(&(campaign.id, id)))
+    /// The DM ended its play, or played another session after it, and did not start it again. This
+    /// says which session Splat opens. Words, a recording or a fight do not end play: the DM can
+    /// write them before it and during it. They only say that a session was played, in `stage`.
+    pub(super) fn play_ended(&self, id: Uuid) -> bool {
+        self.ended_here().is_some_and(|ended| ended.contains(&id))
     }
 
-    fn was_played(&self, id: Uuid) -> bool {
-        self.play_ended(id) || self.folder_read.was_played(id) == Some(true)
+    pub(super) fn ended_here(&self) -> Option<&BTreeSet<Uuid>> {
+        let ended = self.ended.get(&self.campaign.as_ref()?.id)?;
+        Some(ended)
     }
 
     pub fn on_screen(&mut self) -> OnScreen {
@@ -263,13 +270,15 @@ impl Sessions {
         }
     }
 
-    /// `None`: Splat has no record of its play, and it is not one of the sessions to come.
+    /// A session was played when its play ended, or when it has a fight, a recording or words under
+    /// What happened. `None`: Splat has no record of its play, and it is not one of the sessions to
+    /// come.
     pub fn stage(&self, id: Uuid, book: &Book) -> Option<Stage> {
         if self.place().is_some_and(|place| place.session == id) {
             return Some(Stage::InPlay);
         }
         let written = self.folder_read.was_played(id);
-        if book.shape().fought(id) || self.was_played(id) {
+        if self.play_ended(id) || written == Some(true) || book.shape().fought(id) {
             return Some(Stage::Played);
         }
         let at = self.place_of(id).filter(|_| written.is_some())?;
@@ -399,7 +408,7 @@ impl Sessions {
         let OnScreen::Next(id) = self.on_screen() else {
             return Ok(None);
         };
-        // An open form keeps the folder unread, and a sync can change it at any time.
+        // A sync can change the folder at any time.
         self.refresh();
         let label = self.can_play(id);
         let label = label.map_err(|why| format!("The fight did not start. {why}"))?;
@@ -493,9 +502,6 @@ impl Sessions {
     }
 
     pub fn run_destination(&self) -> Option<Uuid> {
-        if let EventTarget::Interrupted(owner) = self.events_to {
-            return owner;
-        }
         self.destination().unwrap_or_else(|| self.current())
     }
 }
