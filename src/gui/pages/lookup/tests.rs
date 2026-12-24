@@ -341,7 +341,27 @@ fn a_search_by_keys_and_the_way_back() {
     shell.press("ctrl-k enter");
     assert_eq!(shell.lookup_entry_name().as_ref(), recent.first());
     shell.click("id:lookup-recent-0");
-    assert_eq!(shell.lookup_entry_name(), Some(next));
+    assert_eq!(shell.lookup_entry_name().as_ref(), Some(&next));
+    // Down opens what the entry folded: Recent with no words, else the results.
+    let last = shell.read_app(|app| app.lookup.recent())[0].1.clone();
+    shell.press("ctrl-k down");
+    shell.expect_unclipped("Hide recent");
+    shell.press("enter");
+    assert_eq!(shell.lookup_entry_name().as_ref(), Some(&last));
+    shell.press("ctrl-k");
+    shell.type_text("goblin");
+    shell.press("enter");
+    // The acts of a creature fill the line of this panel, so its pin stands in the menu.
+    shell.expect_no_target("Pin to DM screen", "it would take a line of its own");
+    let name = shell.lookup_entry_name().unwrap();
+    shell.click(&format!("More actions for {name}"));
+    shell.expect_unclipped(Query::menu("Pin to DM screen…"));
+    shell.capture("run-lookup__08-pin-in-the-menu__1200x800");
+    shell.press("escape ctrl-k");
+    shell.update_and_notify(|root| root.app.lookup.close_results());
+    assert!(!shell.read_app(|app| app.lookup.results_shown()));
+    shell.press("down");
+    assert!(shell.read_app(|app| app.lookup.results_shown()), "Down");
 }
 
 /// Each way to an entry, and what the DM then sees: the words in the search, the open entry, its

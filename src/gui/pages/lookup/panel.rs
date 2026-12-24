@@ -348,6 +348,11 @@ fn search_line(
         }
         cx.notify();
     }));
+    // The folded list has no row for the keys yet.
+    let field = match keys {
+        Some(_) => field,
+        None => field.list_keys(unfolds(cx)),
+    };
     if !lookup.offers_results() || lookup.match_count() != 1 {
         return filters::search(host, ops, field, keys, width, window, cx).into_any_element();
     }
@@ -362,6 +367,32 @@ fn search_line(
         .child(div().flex_1().min_w_0().child(search))
         .child(show)
         .into_any_element()
+}
+
+/// Down in the search opens the results or the Recent that the open entry folded.
+fn unfolds(
+    cx: &Context<SplatRoot>,
+) -> impl Fn(&gpui::KeyDownEvent, &mut Window, &mut gpui::App) + 'static {
+    let root = cx.weak_entity();
+    move |event, _, cx| {
+        let key = &event.keystroke;
+        if key.modifiers.modified() || key.key != "down" {
+            return;
+        }
+        let _ = root.update(cx, |root, cx| {
+            if root.app.lookup.offers_results() {
+                root.app.lookup.open_results();
+            } else if Recent::of(root).is_some_and(|recent| !recent.shown.is_empty()) {
+                let state = &mut root.pages.lookup;
+                state.expanded_recent = Some(root.app.lookup.showing());
+                state.recent_keys.select(0);
+            } else {
+                return;
+            }
+            cx.stop_propagation();
+            cx.notify();
+        });
+    }
 }
 
 /// The party member whose note Lookup shows.
