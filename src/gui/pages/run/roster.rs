@@ -643,11 +643,11 @@ impl States {
                 ),
             }
         };
-        // The icon of the note keeps its room, after the count of what has none.
-        let icon = self.note.as_ref();
-        let icon = icon.map_or(px(0.0), |note| note.icon_width(scale, window));
+        let mut note = self.note;
+        let icon = note.as_ref();
+        let mut icon = icon.map_or(px(0.0), |note| note.icon_width(scale, window));
         // Each part pays for a dot, and the last one has none.
-        let end = room - icon + dot(scale, window);
+        let mut end = room - icon + dot(scale, window);
         let mut tight = room < NARROW;
         let all = self.conditions.iter().map(|group| sum(group));
         if tight && all.fold(sum(&self.first), |all, group| all + group) > end {
@@ -686,15 +686,18 @@ impl States {
         let cuts = groups.len();
         groups.extend(self.conditions);
         let count = groups.len();
-        let counted = groups
-            .iter()
-            .map(|group| sum(group))
-            .fold(px(0.0), |a, b| a + b)
-            > end;
+        let all = groups.iter().map(|group| sum(group));
+        let all = all.fold(px(0.0), |a, b| a + b);
         let waits = |at: usize, group: &[Part]| at < cuts && group[0].press.is_some();
         let held = groups.iter().enumerate();
         let held = held.filter(|(at, group)| waits(*at, group));
         let mut held = held.fold(px(0.0), |held, (_, group)| held + sum(group));
+        // The icon of the note keeps its room, after what waits and the count of the rest.
+        if note.is_some() && all.min(held + more(9, tight, false).width(scale, window)) > end {
+            end += icon;
+            (note, icon, whole) = (None, px(0.0), false);
+        }
+        let counted = all > end;
         let (mut parts, mut free, mut hidden, mut waiting) = (Vec::new(), end, 0, false);
         for (at, group) in groups.into_iter().enumerate() {
             let need = sum(&group);
@@ -729,7 +732,7 @@ impl States {
         } else {
             waiting |= hidden > 0;
         }
-        if let Some(mut note) = self.note {
+        if let Some(mut note) = note {
             let need = note.width(scale, window) - icon;
             if need <= free {
                 free -= need;
