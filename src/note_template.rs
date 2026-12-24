@@ -229,7 +229,18 @@ pub fn fill_world(mut template: String, title: &str, campaign: &str, stamp: &str
     fill(&template, &Values { own, ..now })
 }
 
+/// A name that is the whole value of a property, with quotes when YAML needs them:
+/// `campaign: {{campaign}}` in the campaign `Emberfall: The Return`.
+fn property(words: String) -> String {
+    match serde_yaml_ng::from_str::<Value>(&words) {
+        Ok(Value::Number(_) | Value::Bool(_)) => words,
+        Ok(Value::String(read)) if read == words => words,
+        _ => serde_yaml_ng::to_string(&words).map_or(words, |quoted| quoted.trim_end().to_owned()),
+    }
+}
+
 pub fn fill(template: &str, values: &Values<'_>) -> String {
+    let front = crate::session_notes::split_note(template).map_or(0, |(front, _)| front.len());
     let mut out = String::with_capacity(template.len());
     let mut rest = template;
     while let Some(start) = rest.find("{{") {
@@ -252,11 +263,17 @@ pub fn fill(template: &str, values: &Values<'_>) -> String {
             Some(("date" | "time", words)) => format(words.trim(), values.date, values.time),
             Some(_) => None,
         };
+        let after = &inner[end + 2..];
+        let line = out.rsplit('\n').next().unwrap_or_default();
+        let whole = template.len() - rest.len() + start < front
+            && (line.ends_with(": ") || line.trim_start() == "- ")
+            && after.trim_start_matches(' ').starts_with(['\r', '\n']);
         match filled {
+            Some(words) if whole => out.push_str(&property(words)),
             Some(words) => out.push_str(&words),
             None => out.push_str(&rest[start..start + 2 + end + 2]),
         }
-        rest = &inner[end + 2..];
+        rest = after;
     }
     out.push_str(rest);
     out
@@ -387,5 +404,17 @@ mod tests {
         assert_eq!(made("# Rook\n").unwrap(), format!("---\n{name}"));
         let fault = made("---\ntags: [npc\n---\n# Rook\n").unwrap_err();
         assert!(fault.starts_with("The template NPC has properties"));
+        // YAML reads `: ` in a value as a second property.
+        let front = "of: {{title}}\nnumber: {{number}}\nby: \"{{title}}\"\n";
+        let template = format!("---\n{front}---\n{{{{title}}}}\n");
+        let filled = fill(
+            &template,
+            &Values {
+                title: "Rook: Returned",
+                ..rook
+            },
+        );
+        let front = "of: 'Rook: Returned'\nnumber: 12\nby: \"Rook: Returned\"\n";
+        assert_eq!(filled, format!("---\n{front}---\nRook: Returned\n"));
     }
 }

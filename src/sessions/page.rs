@@ -1643,6 +1643,15 @@ mod tests {
         let offer = sessions.event_link_offer(&book, &id).expect("an offer");
         assert_eq!(offer.label, "Update 4 links");
         assert_eq!(read(), before, "the offer writes nothing");
+        // Another program adds one more old link before the press.
+        let more = format!("{}[[Timeline#^{id}|Long rest]]\n", before[1]);
+        fs::write(&paths[1], &more).unwrap();
+        sessions.update_event_links(&book, &id);
+        assert_eq!(read(), [before[0].clone(), more], "an offer of 4 links");
+        let offer = sessions.event_link_offer(&book, &id).expect("an offer");
+        assert_eq!(offer.label, "Update 5 links");
+        fs::write(&paths[1], &before[1]).unwrap();
+        sessions.refresh();
         let new = before
             .clone()
             .map(|text| text.replace("|Long rest]]", "|Rest at the mill]]"));
