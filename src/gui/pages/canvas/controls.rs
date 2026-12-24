@@ -132,17 +132,34 @@ fn tabs(
         }
     });
     if let Some(tabs) = tabs {
-        let edit = kit::on_edit(cx, move |root: &mut SplatRoot, at: &usize| {
-            let state = &mut root.pages.canvas;
-            if state.name_choices.revision() == revision {
-                let name = state.names[*at].clone();
-                if state.active.current.as_ref() != Some(&name) {
-                    state.load(name.clone());
+        let on_tab = |act: fn(&mut SplatRoot, &str)| {
+            kit::on_edit(cx, move |root: &mut SplatRoot, at: &usize| {
+                let state = &mut root.pages.canvas;
+                if state.name_choices.revision() == revision {
+                    let name = state.names[*at].clone();
+                    if state.active.current.as_ref() != Some(&name) {
+                        state.load(name.clone());
+                    }
+                    if board(root).is_some_and(|board| board.name() == name) {
+                        act(root, &name);
+                    }
                 }
-                rename(root, &name);
-            }
-        });
-        return tabs.on_select(select).on_rename(edit).into_any_element();
+            })
+        };
+        let remove = std::rc::Rc::new(on_tab(|root, _| remove_canvas(root)));
+        let edit = std::rc::Rc::new(on_tab(rename));
+        let tabs = tabs.on_select(select).on_rename(on_tab(rename));
+        return tabs
+            .menus(move |at, _, _| {
+                let (edit, remove) = (edit.clone(), remove.clone());
+                vec![
+                    kit::MenuItem::new("Rename…")
+                        .key("F2")
+                        .on_click(move |_, window, cx| edit(&at, window, cx)),
+                    removal_item().on_click(move |_, window, cx| remove(&at, window, cx)),
+                ]
+            })
+            .into_any_element();
     }
     kit::tabs::menu_row(TABS, count, chosen, select, window, cx);
     let choices = kit::picker::Indexed::new(names);
@@ -162,9 +179,16 @@ fn tabs(
 }
 
 fn rename(root: &mut SplatRoot, name: &str) {
-    if board(root).is_some_and(|board| board.name() == name) {
-        root.pages.canvas.open_form(Field::Rename, name.to_owned());
-    }
+    root.pages.canvas.open_form(Field::Rename, name.to_owned());
+}
+
+fn remove_canvas(root: &mut SplatRoot) {
+    root.pages.canvas.change(|board| board.remove());
+}
+
+fn removal_item() -> kit::MenuItem {
+    let item = kit::MenuItem::new("Remove canvas").detail("Keep all World notes");
+    item.removal().rule_before()
 }
 
 pub(in crate::gui::pages) fn new_canvas(root: &mut SplatRoot) {
@@ -214,13 +238,14 @@ fn zoom(scale: f32, cx: &Context<SplatRoot>) -> impl IntoElement {
         .child(fit)
 }
 
-fn submit(root: &mut SplatRoot) {
+fn submit(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     crate::gui::pages::world::protect(root);
     match root.pages.canvas.submit(&mut root.app.world_page.files) {
-        Ok(Some(note)) => super::from_world(root, &note),
+        Ok(Some(note)) => super::from_world(root, &note, window),
         Ok(None) => {}
         Err(why) => *root.pages.canvas.form_error() = Some(why),
     }
+    cx.notify();
 }
 
 fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
@@ -265,10 +290,10 @@ fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
                 *state.form_error() = None;
             }
         }))
-        .on_enter(kit::on_act(cx, submit));
+        .on_enter(kit::on_window_act(cx, submit));
     let back = cancel("canvas-cancel", cx);
     let ok = kit::Button::primary("canvas-submit", commit).compact();
-    let ok = ok.on_click(kit::clicked(cx, submit));
+    let ok = ok.on_click(cx.listener(|root, _, window, cx| submit(root, window, cx)));
     let form = kit::pane_step::form(Default::default(), kit::on_act(cx, super::cancel))
         .gap(XS)
         .flex_none();
@@ -423,6 +448,21 @@ pub(super) fn card_menu(
             .rule_before()
             .on_click(click),
     )
+}
+
+pub(super) fn duplicate(root: &mut SplatRoot, id: &str, revision: Revision) {
+    if !super::at_revision(root, revision) {
+        return;
+    }
+    let state = &mut root.pages.canvas;
+    let Some(site) = state.tab_mut().map(|tab| tab.suggest(Default::default())) else {
+        return;
+    };
+    if let Some(copy) = state.change(|board| board.duplicate(id, site.at)) {
+        super::choose_card(root, &copy);
+        root.pages.canvas.viewport().resume(&copy);
+        root.pages.canvas.viewport().added(&copy);
+    }
 }
 
 pub(super) fn draw_arrow(
@@ -627,7 +667,7 @@ fn destination(
         .search_name("Find a canvas")
         .clear("New canvas…")
         .width(FORM_WIDTH.min(width))
-        .on_pick(|root, pick, _, cx| {
+        .on_pick(|root, pick, window, cx| {
             let state = &mut root.pages.canvas;
             let Mode::Destination { note, .. } = &state.mode else {
                 return kit::Answer::Took;
@@ -637,7 +677,7 @@ fn destination(
                 kit::Pick::Row(name) => {
                     state.load(name);
                     if state.read_error.is_none() {
-                        super::from_world(root, &note);
+                        super::from_world(root, &note, window);
                     }
                 }
                 kit::Pick::Clear => state.open_form(Field::Name(Some(note)), String::new()),
@@ -729,14 +769,13 @@ pub(super) fn render(
     let rename = kit::clicked(cx, move |root: &mut SplatRoot| rename(root, &name));
     let remove = kit::clicked(cx, move |root: &mut SplatRoot| {
         if super::at_revision(root, revision) {
-            root.pages.canvas.change(|board| board.remove());
+            remove_canvas(root);
         }
     });
-    let removal = kit::MenuItem::new("Remove canvas").detail("Keep all World notes");
     let menu = menu
         .item(kit::MenuItem::new("Rename canvas…").on_click(rename))
         .item(kit::MenuItem::new("Reload canvases").on_click(reload))
-        .item(removal.removal().rule_before().on_click(remove));
+        .item(removal_item().on_click(remove));
     if kit::menu::is_open(&CARDS.into(), window, cx) {
         index_cards(root);
     }

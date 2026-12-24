@@ -324,27 +324,28 @@ fn only_a_new_natural_20_or_1_turns_its_die() {
     shell.end_motion();
     let rest = die(&mut shell, 20);
     assert_ne!(turning, rest, "a new roll turns the die");
-    let first_frame = |shell: &mut Shell, why: &str| {
-        shell.display_frame(Duration::from_millis(16));
+    // A hexagon looks the same after a sixth of a circle, so look in the middle of the turn.
+    let stands = |shell: &mut Shell, why: &str| {
+        shell.display_frame(Length::Loss.time() / 2);
         assert!(die(shell, 20) == rest, "the die turns after {why}");
         shell.end_motion();
     };
     shell.press("m");
     assert!(shell.shows_text("Miss"));
-    first_frame(&mut shell, "a ruling");
+    stands(&mut shell, "a ruling");
     shell.press("i enter");
     shell.expect_no_target("Natural 20 die", "the damage is applied");
     shell.end_motion();
     shell.press("ctrl-z");
-    first_frame(&mut shell, "an Undo");
+    stands(&mut shell, "an Undo");
     shell.press("ctrl-shift-z");
     shell.end_motion();
     shell.press("ctrl-z");
-    first_frame(&mut shell, "a Redo and its Undo");
+    stands(&mut shell, "a Redo and its Undo");
     shell.show_page(Page::Timeline);
     shell.end_motion();
     shell.show_page(Page::Run);
-    first_frame(&mut shell, "a visit to another page");
+    stands(&mut shell, "a visit to another page");
     drop(shell);
 
     let mut shell = Scene {

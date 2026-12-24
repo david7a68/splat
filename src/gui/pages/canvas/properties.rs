@@ -4,9 +4,9 @@ use crate::gui::kit::WithTooltip as _;
 use crate::gui::pages::world::{self, reader};
 use crate::gui::theme::{Density, Type, TypeFace, XS, colors};
 use crate::gui::{SplatRoot, kit};
-use crate::lookup::ContentIndex;
+use crate::lookup::{ContentIndex, Item};
 use crate::persistence::Campaign;
-use crate::world::reader::{PickAct, ValueShown};
+use crate::world::reader::{PickAct, ValueRow, ValueShown};
 use crate::world::{Reader, edit};
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, Styled,
@@ -153,6 +153,37 @@ fn place_picker(
         .into_any_element()
 }
 
+fn rows(root: &SplatRoot, item: &Item, index: &ContentIndex) -> Vec<ValueRow> {
+    if !edit::editable(item, index) {
+        return Vec::new();
+    }
+    let mut rows = root.app.world_page.reader.value_rows(item, index);
+    rows.retain(|row| match row.key {
+        "in" => true,
+        "home" | "part_of" => !matches!(row.value, ValueShown::NotSet),
+        _ => false,
+    });
+    rows
+}
+
+fn rows_height(rows: &[ValueRow], typed: bool) -> Pixels {
+    let line = Density::Read.control();
+    let heights = rows.iter().map(|row| match row.key {
+        // An empty Place stands beside the type.
+        "in" if typed && matches!(row.value, ValueShown::NotSet) => px(0.),
+        "in" => line,
+        _ => Type::Small.line_px(),
+    });
+    let height = heights.sum::<Pixels>() + if typed { line } else { px(0.) };
+    if height > px(0.) { height + XS } else { height }
+}
+
+/// The room that the type and the place fields take above the words.
+pub(super) fn height(root: &SplatRoot, item: &Item, index: &ContentIndex) -> Pixels {
+    let typed = super::note::type_name(item).is_some();
+    rows_height(&rows(root, item, index), typed)
+}
+
 pub(super) fn render(
     root: &mut SplatRoot,
     card: &str,
@@ -161,7 +192,7 @@ pub(super) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> (Option<AnyElement>, Pixels) {
     let line = Density::Read.control();
-    let mut height = if kind.is_some() { line } else { px(0.) };
+    let typed = kind.is_some();
     let mut type_row = kind.map(|kind| {
         let kind = kit::secondary_text(kind).min_w_0().truncate();
         kit::h_flex()
@@ -177,21 +208,15 @@ pub(super) fn render(
         return (None, px(0.));
     };
     let item = &index.items[at];
-    let rows = match edit::editable(item, &index) {
-        true => root.app.world_page.reader.value_rows(item, &index),
-        false => Vec::new(),
-    };
+    let rows = rows(root, item, &index);
+    let height = rows_height(&rows, typed);
     for row in rows {
         let place = row.key == "in";
         let unset = matches!(row.value, ValueShown::NotSet);
-        if !matches!(row.key, "in" | "home" | "part_of") || unset && !place {
-            continue;
-        }
         let change = place && !super::connect_mode(root) && (active || !unset);
         if unset && !change {
             // Keep the same room for the picker when there is no type beside it.
             if type_row.is_none() {
-                height += line;
                 fields = fields.child(kit::gap(line));
             }
             continue;
@@ -217,7 +242,6 @@ pub(super) fn render(
             continue;
         }
         let row_height = if place { line } else { Type::Small.line_px() };
-        height += row_height;
         let label = kit::secondary_text(row.label).w(px(72.)).flex_none();
         let row = kit::h_flex().h(row_height).flex_none().gap(XS);
         fields = fields.child(row.child(label).child(value));
@@ -226,5 +250,5 @@ pub(super) fn render(
         return (None, height);
     }
     let column = kit::v_flex().flex_none().children(type_row).child(fields);
-    (Some(column.into_any_element()), height + XS)
+    (Some(column.into_any_element()), height)
 }

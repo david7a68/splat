@@ -557,6 +557,7 @@ pub(super) enum Action {
     Select,
     Edit,
     Follow,
+    Reverse,
     Remove,
     Menu(Option<P>),
 }
@@ -576,6 +577,21 @@ const ACTIONS: [(&str, &str, Action); 3] = [
     ("Go to target", icons::NEXT, Action::Follow),
     ("Remove arrow", icons::REMOVE, Action::Remove),
 ];
+
+/// The menu of one arrow: its own actions, their keys and **Reverse**.
+fn own_items(
+    revision: Revision,
+    index: usize,
+    id: &str,
+    cx: &Context<SplatRoot>,
+) -> [kit::MenuItem; 4] {
+    let [edit, follow, remove] = items(revision, index, id, None, cx);
+    let reverse = cx.listener(move |root, _, window, cx| {
+        act(root, revision, index, Action::Reverse, window, cx);
+    });
+    let reverse = kit::MenuItem::new("Reverse").on_click(reverse);
+    [edit.key("Enter"), follow, reverse, remove.key("Delete")]
+}
 
 pub(super) fn items(
     revision: Revision,
@@ -646,6 +662,20 @@ pub(super) fn act(
         Action::Remove => {
             state.select(None);
             state.change(|board| board.remove_edge(id));
+        }
+        Action::Reverse => {
+            let done = state.change(|board| board.reverse_edge(id));
+            if let Some(tab) = state.tab_mut().filter(|_| done.is_some()) {
+                // A label that waits for its arrow follows it.
+                for form in &mut tab.labels {
+                    if let page::Field::Arrow { ends, edge } = &mut form.field
+                        && edge.as_ref() == Some(id)
+                    {
+                        std::mem::swap(&mut ends.from, &mut ends.to);
+                    }
+                }
+            }
+            state.resume();
         }
         Action::Edit => {
             let field = page::Field::Arrow {
@@ -725,7 +755,7 @@ pub(super) fn target(
     let at = state.menu_at;
     let open = kit::menu::is_open(&menu, window, cx).then(|| {
         let mut list = kit::LayerMenu::new(menu);
-        for item in items(revision, index, &id, None, cx) {
+        for item in own_items(revision, index, &id, cx) {
             list = list.item(item);
         }
         list.at(at)

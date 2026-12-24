@@ -1451,7 +1451,10 @@ fn new_notes_start_in_their_world_template() {
     shell.press("down enter");
     // The probes measure inside the borders.
     let card = shell.expect_unclipped("Canvas card Setting");
-    assert_eq!(picker, card.dilate(FOCUS_WIDTH - HAIRLINE_WIDTH));
+    let card = card.dilate(FOCUS_WIDTH - HAIRLINE_WIDTH);
+    assert_eq!(picker.origin, card.origin);
+    assert_eq!(picker.size.width, card.size.width);
+    assert!(card.size.height < picker.size.height, "a short note");
     shell.press("enter");
     shell.expect_target("Canvas note text", "Enter edits the new card");
     shell.press("escape");
@@ -2189,7 +2192,8 @@ fn canvas_selection_keyboard_and_file() {
             );
             shell.expect_unclipped("Remove 2 cards");
             if who == "other" {
-                let gap = at + point(px(180.), px(0.));
+                // Between the two cards, clear of the edge that resizes one.
+                let gap = at + point(px(196.), px(0.));
                 shell.drag(gap, gap + point(px(12.), px(0.)));
                 shell.press("tab");
                 shell.drag(gap + point(px(12.), px(0.)), gap);
@@ -2212,7 +2216,8 @@ fn canvas_selection_keyboard_and_file() {
     for place in ["chosen", "other", "board", "draft"] {
         for act in ["delete", "escape", "click", "wobble", "refresh", "pan"] {
             shell.click("Card Mara Venn");
-            let gap = shell.expect_unclipped("Card Mara Venn").origin + point(px(286.), px(9.));
+            // Clear of the edge that resizes the card, also after the board moves 12 px.
+            let gap = shell.expect_unclipped("Card Mara Venn").origin + point(px(298.), px(9.));
             if matches!(place, "other" | "board") {
                 // At the left limit a pan puts the keyboard on the board without scrolling.
                 shell.drag(gap, gap + point(px(12.), px(0.)));
@@ -3473,7 +3478,12 @@ fn a_canvas_is_renamed_and_removed_with_undo() {
         let at = shell.expect_unclipped("Low water").center();
         match how {
             "double" => shell.click_at_count(at, 2),
-            "menu" => shell.right_click("Low water"),
+            "menu" => {
+                shell.right_click("Low water");
+                shell.press("escape shift-f10");
+                shell.expect_unclipped(Query::menu("Remove canvas"));
+                shell.click(Query::menu("Rename…"));
+            }
             _ => {
                 shell.click_at(at);
                 shell.press("f2");
@@ -3633,8 +3643,19 @@ fn a_canvas_is_renamed_and_removed_with_undo() {
         shell.replace_in("Canvas name", to);
         shell.press("enter");
     };
-    shell.click("Low water");
-    rename(&mut shell, "Low water", "Quay");
+    // The menu of a tab acts on its own canvas, not on the open one.
+    shell.right_click("Low water");
+    shell.click(Query::menu("Remove canvas"));
+    assert!(!shell.campaign().path.join(BOARD).exists());
+    assert_eq!(read(&mut shell, second), tide("Low water"));
+    shell.click_starting("Undo remove");
+    assert_eq!(read(&mut shell, BOARD), original);
+    shell.click("Tide");
+    shell.right_click("Low water");
+    shell.capture("world-canvas__tab-menu__1920x1080");
+    shell.click(Query::menu("Rename…"));
+    shell.replace_in("Canvas name", "Quay");
+    shell.press("enter");
     assert_eq!(read(&mut shell, "Canvases/Quay.canvas"), original);
     assert!(!shell.campaign().path.join(BOARD).exists());
     assert_eq!(read(&mut shell, plan), links("Quay"));
@@ -4110,5 +4131,162 @@ fn a_card_shows_whole_lines_and_takes_the_caret() {
         shell.press("ctrl-s");
         assert_eq!(read(&mut shell, MARA), first, "a click on the same letter");
         shell.press("ctrl-z ctrl-s escape");
+    }
+}
+
+#[test]
+fn a_card_takes_the_height_of_its_words_and_scrolls_when_selected() {
+    let mut shell = world("world-canvas-card-size", 1200., 800.);
+    let long = (1..=40).map(|n| format!("Tide {n} turned.\n\n"));
+    let long = long.collect::<String>();
+    for (file, words) in [(MARA, &*long), ("Setting.md", "At the landing.\n")] {
+        let before = read(&mut shell, MARA);
+        let (fields, _) = before.rsplit_once("---").unwrap();
+        let fields = if file == MARA { fields } else { "" };
+        let rule = if file == MARA { "---\n\n" } else { "" };
+        write(&mut shell, file, &format!("{fields}{rule}{words}"));
+    }
+    let node = json!({"id": "reach", "type": "file", "file": REACH, "splatNoteId": stable_id(REACH),
+                      "x": 0, "y": 0, "width": 276, "height": 280, "plugin": {"slot": 7}});
+    let first = json!({"nodes": [node], "edges": [], "other": 1}).to_string();
+    write(&mut shell, BOARD, &first);
+    shell.reload_index(Some(stable_id(MARA)));
+    shell.choose_menu("More actions for Low water", "Reload canvases");
+    let mut heights = Vec::new();
+    for (name, title) in [("Setting", "Card Setting"), ("Mara Venn", "Card Mara Venn")] {
+        shell.click("Add note");
+        shell.insert_text(name);
+        shell.press("enter");
+        shell.expect_unclipped(title);
+        heights.push(board(&mut shell).cards().last().unwrap().height);
+        // The words of the short card fit, and it still opens in place.
+        assert!(shell.has_text(|words| words.starts_with("At the landing")));
+    }
+    let [short, tall] = heights[..] else { panic!() };
+    assert!((80..200).contains(&short), "a short note: {short}");
+    assert!((360..=400).contains(&tall), "a long note: {tall}");
+    shell.click("Card Setting");
+    shell.press("enter");
+    shell.expect_unclipped("Canvas note text");
+    shell.press("escape escape");
+    shell.capture("world-canvas__fitted-cards__1200x800");
+
+    let tide = |shell: &mut Shell, n: usize| {
+        let words = format!("Tide {n} turned.");
+        shell.text_bounds(|text| text.starts_with(&words))
+    };
+    let wheel = |shell: &mut Shell, by: f32| {
+        let at = shell.expect_unclipped("Card Mara Venn").center() + point(px(0.), px(150.));
+        let speed = shell.read_app(|app| app.touchpad_speed.factor());
+        let delta = gpui::ScrollDelta::Pixels(point(px(0.), px(by / speed)));
+        shell.scroll(at, delta, Default::default());
+    };
+    assert!(tide(&mut shell, 40).is_none(), "the card shows the start");
+    shell.click("Card Mara Venn");
+    let title = shell.expect_unclipped("Card Mara Venn");
+    let start = tide(&mut shell, 6).unwrap();
+    wheel(&mut shell, -60.);
+    assert_eq!(
+        shell.expect_unclipped("Card Mara Venn"),
+        title,
+        "the board stays"
+    );
+    assert_eq!(tide(&mut shell, 6).unwrap().top(), start.top() - px(60.));
+    shell.capture("world-canvas__scrolled-card__1200x800");
+    // The keyboard reads the same words.
+    shell.press("tab");
+    for _ in 0..8 {
+        if probe::focused().is_some_and(|(at, _)| Some(at) == probe::find("Reading area")) {
+            break;
+        }
+        shell.press("tab");
+    }
+    shell.press("end");
+    assert!(tide(&mut shell, 40).is_some(), "the last words of the note");
+
+    let before = read(&mut shell, BOARD);
+    let size = |shell: &mut Shell| {
+        let board = board(shell);
+        let card = board.card("reach").unwrap();
+        (card.width, card.height)
+    };
+    shell.click("Card Fallow Reach");
+    for (edge, by, expected) in [
+        ("Resize the width of Fallow Reach", (-40., 24.), (236, 280)),
+        ("Resize the height of Fallow Reach", (24., -40.), (276, 240)),
+        ("Resize Fallow Reach", (-40., -40.), (236, 240)),
+    ] {
+        let target = shell.expect_unclipped(edge);
+        assert!(target.size.width >= px(24.) && target.size.height >= px(24.));
+        // Below the dot of an arrow at the middle of the edge.
+        let at = target.origin + (target.bottom_right() - target.origin) * 0.8;
+        shell.drag(at, at + point(px(by.0), px(by.1)));
+        assert_eq!(size(&mut shell), expected, "{edge}");
+        let saved: serde_json::Value = serde_json::from_str(&read(&mut shell, BOARD)).unwrap();
+        assert_eq!(saved["nodes"][0]["plugin"], json!({"slot": 7}));
+        assert_eq!(saved["other"], 1);
+        shell.press("ctrl-z");
+        assert_eq!(read(&mut shell, BOARD), before, "Undo {edge}");
+    }
+}
+
+#[test]
+fn the_menus_of_an_arrow_and_a_text_card() {
+    let mut shell = world("world-canvas-menus", 1200., 800.);
+    let original = json!({"nodes": [
+        {"id": "a", "type": "text", "text": "Low tide", "color": "4", "plugin": {"slot": 7},
+         "x": 0, "y": 0, "width": 220, "height": 100},
+        {"id": "b", "type": "text", "text": "High tide", "x": 400, "y": 0, "width": 220, "height": 100}
+    ], "edges": [
+        {"id": "e", "fromNode": "a", "fromSide": "right", "toNode": "b", "toEnd": "none",
+         "fromEnd": "arrow", "label": "Six hours", "plugin": [1, 2]}
+    ], "other": 1})
+    .to_string();
+    write(&mut shell, BOARD, &original);
+    shell.focus_window_again();
+    let arrow = shell.text_bounds(|words| words == "Six hours").unwrap();
+    for undo in [true, false] {
+        shell.button_at(arrow.center(), gpui::MouseButton::Right, Default::default());
+        if undo {
+            shell.capture("world-canvas__arrow-menu__1200x800");
+        }
+        shell.click(Query::menu("Reverse"));
+        let saved: serde_json::Value = serde_json::from_str(&read(&mut shell, BOARD)).unwrap();
+        assert_eq!(
+            saved["edges"][0],
+            json!({"id": "e", "fromNode": "b", "toNode": "a", "toSide": "right", "toEnd": "none",
+                   "fromEnd": "arrow", "label": "Six hours", "plugin": [1, 2]})
+        );
+        assert_eq!(saved["other"], 1);
+        // The same arrow stays selected, through the Undo too.
+        shell.expect_unclipped("Remove arrow");
+        if undo {
+            shell.press("ctrl-z");
+            assert_eq!(read(&mut shell, BOARD), original);
+            shell.expect_unclipped("Remove arrow");
+        }
+    }
+    shell.press("ctrl-z");
+    for key in [false, true] {
+        shell.right_click("Canvas item Low tide");
+        if key {
+            shell.press("escape ctrl-d");
+        } else {
+            shell.capture("world-canvas__text-menu__1200x800");
+            shell.click(Query::menu("Duplicate"));
+        }
+        let after = board(&mut shell);
+        let copy = after.cards().last().unwrap();
+        assert_eq!(after.cards().len(), 3);
+        assert_eq!(selected(&mut shell).as_deref(), Some(&*copy.id));
+        assert_ne!((copy.x, copy.y), (0, 0));
+        let saved: serde_json::Value = serde_json::from_str(&read(&mut shell, BOARD)).unwrap();
+        let mut expected = saved["nodes"][0].clone();
+        for field in ["id", "x", "y"] {
+            expected[field] = saved["nodes"][2][field].clone();
+        }
+        assert_eq!(saved["nodes"][2], expected, "every field of the first card");
+        shell.press("ctrl-z");
+        assert_eq!(read(&mut shell, BOARD), original);
     }
 }

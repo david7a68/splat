@@ -11,12 +11,16 @@ use gpui::{
 use std::rc::Rc;
 
 #[derive(Default)]
-pub(crate) struct CardHits(Vec<(TextLayout, Rc<Map>)>);
+pub(crate) struct CardHits {
+    lines: Vec<(TextLayout, Rc<Map>)>,
+    /// The height of the lines that the card shows.
+    pub(crate) height: Pixels,
+}
 
 impl CardHits {
     pub(crate) fn at(&self, point: Point<Pixels>) -> usize {
         let hit = self
-            .0
+            .lines
             .iter()
             .find(|(layout, _)| layout.bounds().contains(&point));
         hit.and_then(|(layout, map)| {
@@ -88,6 +92,7 @@ pub(crate) fn card(
         };
         let count = kit::measure::lines(&text, role, &[run], width, window);
         room -= role.line_px() * count as f32 + XS;
+        hits.height = (height - room - XS).min(height);
         let last = rows.peek().is_none_or(|(next, ..)| room < next.line_px());
         if last && count <= fit && (rows.peek().is_some() || prefix.len() < words.len()) {
             text.push('…');
@@ -103,7 +108,7 @@ pub(crate) fn card(
         let label = StyledText::new(text);
         #[cfg(test)]
         let line = kit::drawn_text(line, &label);
-        hits.0.push((label.layout().clone(), map));
+        hits.lines.push((label.layout().clone(), map));
         column = column.child(line.child(label));
         if last {
             break;
