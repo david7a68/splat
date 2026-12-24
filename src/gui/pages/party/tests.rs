@@ -1455,7 +1455,26 @@ fn party_read_feedback() {
     shell.update_app(|app| {
         app.party.reader.sheets.remove(&second.id);
     });
-    shell.expect_words("Not read yet. Select Refresh party.");
+    // The header of the narrowest page has the step in `⋯`, so the words have their own.
+    shell.resize(960., 640.);
+    shell.press("ctrl-k");
+    let words = shell.expect_text("Not read yet.".into());
+    let step = shell.expect_unclipped("Refresh party");
+    assert!(words.right() < step.left() && words.right() + px(40.) > step.left());
+    assert!((words.center().y - step.center().y).abs() < px(2.));
+    shell.capture_step("party-read__no-sheet");
+    let asked = |shell: &mut Shell| shell.read_app(|app| app.party.reader.last_check());
+    let before = asked(&mut shell);
+    shell.click("Refresh party");
+    assert_ne!(asked(&mut shell), before, "the press asks for a read");
+    let finish = shell.update_app(|app| app.party.reader.hold_roster());
+    let during = shell.expect_unclipped("Refresh party");
+    assert_eq!(during, step, "the button stays during the read");
+    let roster = shell.read_app(|app| app.party.reader.members.clone());
+    finish(Ok(roster));
+    shell.settle();
+    shell.press("ctrl-k escape");
+    shell.resize(1200., 800.);
     let finish = shell.update_app(|app| {
         let reader = &mut app.party.reader;
         reader.members.clear();
