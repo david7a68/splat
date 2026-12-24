@@ -127,6 +127,16 @@ fn hidden_below(a: &super::Target, b: &super::Target, both: Bounds<Pixels>) -> b
     })
 }
 
+/// The raised surface that a control stands on.
+fn surface_of(part: &super::Target, at: Bounds<Pixels>) -> Option<Bounds<Pixels>> {
+    SURFACES.with_borrow(|surfaces| {
+        let mut before = surfaces[..part.above].iter().rev();
+        before
+            .find(|surface| surface.contains(&at.center()))
+            .copied()
+    })
+}
+
 fn covers(both: Bounds<Pixels>) -> bool {
     both.size.width > px(1.) && both.size.height > px(1.)
 }
@@ -190,7 +200,12 @@ fn overlaps(parts: &[super::Target]) {
     if let Some(bar) = results {
         ROOMY.with_borrow(|columns| {
             for (part, at) in &controls {
-                let clear = columns.iter().any(|column| column.contains(&at.center()));
+                // A surface does not move when the column behind it scrolls.
+                let surface = surface_of(part, *at);
+                let clear = columns.iter().any(|column| {
+                    let same = surface.is_none_or(|surface| column.is_contained_within(&surface));
+                    same && column.contains(&at.center())
+                });
                 if !clear && covers(at.intersect(&bar.bounds)) {
                     note("result", &part.name, *at, *at);
                 }
@@ -356,6 +371,19 @@ mod tests {
                 .child(button("First", px(10.), px(20.)))
                 .child(button("Second", second, px(30.)));
             let raised = is("surface") || is("on a surface");
+            // A row that can scroll clear of the result, and then a surface over that row.
+            let rows = div().relative().h(px(150.));
+            let rows = rows.child(button("Row", px(20.), px(55.)));
+            let rows = kit::scroll_column("rows", rows);
+            let rows = div()
+                .absolute()
+                .left_0()
+                .top(px(650.))
+                .size(px(150.))
+                .child(rows);
+            let on_rows = kit::menu::raised().absolute().left(px(10.)).top(px(690.));
+            let on_rows = on_rows.w(px(130.)).h(px(60.));
+            let on_rows = on_rows.child(button("Mark", px(10.), px(15.)));
             let low = if is("result") { px(655.) } else { px(200.) };
             div()
                 .relative()
@@ -369,6 +397,10 @@ mod tests {
                 .child(button("Low", px(20.), low + px(50.)))
                 .child(button("Below", px(380.), px(210.)))
                 .when(raised, |page| page.child(surface))
+                .when(is("a column") || is("over a column"), |page| {
+                    page.child(rows)
+                })
+                .when(is("over a column"), |page| page.child(on_rows))
                 .into_any_element()
         }));
         let mut found = |name| {
@@ -390,6 +422,8 @@ mod tests {
             ("field over", "overlap Field over Beside"),
             ("surface", ""),
             ("on a surface", "overlap First over Second"),
+            ("a column", ""),
+            ("over a column", "result Mark"),
         ];
         for (name, case) in cases {
             let expected = match case {

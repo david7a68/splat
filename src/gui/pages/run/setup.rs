@@ -296,7 +296,11 @@ fn row(
         .pb(theme::XS)
         .cursor_pointer()
         .on_click(select(cx));
-    let detail = kit::target(detail, format!("Detail of {name}"));
+    let detail = kit::target_as(
+        detail,
+        format!("Detail of {name}"),
+        Some(gpui::Role::Button),
+    );
     let wrong = Run::invalid_total(&run.total_text(index)).then(|| {
         let words = kit::text(Type::Small, colors().result.warning, NO_TOTAL);
         // It starts under the start of its field.

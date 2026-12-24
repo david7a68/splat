@@ -881,6 +881,8 @@ impl super::IconButton {
 }
 
 type Content = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
+/// Gets the tallest that it can be.
+pub(super) type Fitting = Box<dyn FnOnce(Pixels) -> AnyElement>;
 
 #[derive(IntoElement)]
 pub struct MenuButton {
@@ -891,6 +893,7 @@ pub struct MenuButton {
     items: Vec<MenuItem>,
     made: Option<Box<dyn FnOnce() -> Vec<MenuItem>>>,
     popover: Option<Content>,
+    fitting: Option<Fitting>,
     match_width: bool,
 }
 
@@ -911,6 +914,7 @@ impl MenuButton {
             items: Vec::new(),
             made: None,
             popover: None,
+            fitting: None,
             match_width: false,
         }
     }
@@ -993,6 +997,13 @@ impl MenuButton {
         let content = content.into_any_element();
         let mut button = Self::new(id, trigger);
         button.popover = Some(Box::new(move |_, _| content));
+        button
+    }
+
+    /// A layer that scrolls by itself, and so must know its room.
+    pub(super) fn fitting(id: impl Into<ElementId>, trigger: super::Button, make: Fitting) -> Self {
+        let mut button = Self::new(id, trigger);
+        button.fitting = Some(make);
         button
     }
 
@@ -1081,6 +1092,10 @@ impl RenderOnce for MenuButton {
         };
         if !open {
             return menu;
+        }
+        if let Some(make) = self.fitting {
+            let fit = move |_, tallest| make(tallest);
+            return open_fitting(menu, &self.id, false, fit, window, cx);
         }
         if let Some(make) = self.popover {
             return open_from(menu, &self.id, false, make(window, cx), window, cx);

@@ -711,6 +711,8 @@ The check does not find:
   picker, the form of an arrow and `Done`
 - the bar of a text area, which the component library draws
 - a known case that gets worse: its line holds no amount
+- a control that does not tell the check what it is: the page of the note editor, the summary of a fight in
+  a tile, the handles that move and resize a tile, and splitters
 - words that a page draws past `kit::text`
 - a line of the list whose capture has a new name or is gone
 

@@ -1,3 +1,4 @@
+use super::menu::Fitting;
 use super::{Button, Checkbox, MenuButton};
 use crate::gui::icons;
 use crate::gui::kit::{flex_row, v_flex, wrapping_row};
@@ -206,7 +207,7 @@ impl RenderOnce for FilterBar {
             let of = (choices, self.facts, self.entries);
             menu(host, of, self.counts_help.as_ref(), search_actions, window)
         });
-        let trigger = MenuButton::popover(menu_id, trigger, div().children(menu));
+        let trigger = MenuButton::fitting(menu_id, trigger, menu.unwrap_or_else(|| short(div())));
         let shortcuts = host.shortcuts.iter().map(|&facet| {
             let id = child(&host.id, facet.label());
             let label = if facet == Facet::Challenge {
@@ -219,12 +220,12 @@ impl RenderOnce for FilterBar {
                 .compact();
             let body = choices_for(&id).map(|choices| {
                 if !choices.contains_key(&facet) {
-                    return super::secondary_text("No values to filter.").into_any_element();
+                    return short(super::secondary_text("No values to filter."));
                 }
                 let rows = values(host.clone(), facet, choices.clone(), window, cx);
                 scroll(&id, div().w(MENU_WIDTH).max_w_full().child(rows), window)
             });
-            MenuButton::popover(id, button, div().children(body))
+            MenuButton::fitting(id, button, body.unwrap_or_else(|| short(div())))
         });
         let mut chips: Vec<_> = chips(filter)
             .into_iter()
@@ -270,14 +271,14 @@ fn menu(
     counts_help: Option<&SharedString>,
     search_actions: Option<AnyElement>,
     window: &Window,
-) -> AnyElement {
+) -> Fitting {
     let shown = |facet: &Facet| {
         facts.contains(facet) && !host.shortcuts.contains(facet) && choices.contains_key(facet)
     };
     let mut shown = Facet::ALL.into_iter().filter(shown).peekable();
     if search_actions.is_none() && shown.peek().is_none() {
         let words = super::secondary_text(format!("No {entries} to filter."));
-        return div().p(S).child(words).into_any_element();
+        return short(div().p(S).child(words));
     }
     let mut rows = v_flex().w(MENU_WIDTH).max_w_full();
     let mut group = None;
@@ -301,11 +302,18 @@ fn menu(
     scroll(&host.id, rows.children(search_actions), window)
 }
 
-fn scroll(id: &ElementId, rows: impl IntoElement, window: &Window) -> AnyElement {
-    super::v_flex()
-        .max_h(window.viewport_size().height * 0.7)
-        .child(super::scroll_column(child(id, "facts"), rows).fit())
-        .into_any_element()
+/// This needs no scroll.
+fn short(content: impl IntoElement + 'static) -> Fitting {
+    Box::new(|_| content.into_any_element())
+}
+
+fn scroll(id: &ElementId, rows: impl IntoElement, window: &Window) -> Fitting {
+    let most = window.viewport_size().height * 0.7;
+    let rows = super::scroll_column(child(id, "facts"), rows).fit();
+    Box::new(move |room| {
+        let rows = super::v_flex().max_h(most.min(room)).child(rows);
+        rows.into_any_element()
+    })
 }
 
 /// The values of one fact. A long list scrolls by itself and draws only the rows in view.

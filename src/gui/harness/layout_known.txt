@@ -1,5 +1,6 @@
 # `capture kind name`: the cases of the layout check that are right as they are, each group with its
-# reason. See `The layout check` in docs/development.md. The list can only get shorter.
+# reason. One group is a fault that waits for its repair, and says so. See `The layout check` in
+# docs/development.md. The list can only get shorter.
 
 # The title of a card gives no hint while the DM moves the card.
 session-canvas__narrow-fit__1200x800 cut Mara Venn
