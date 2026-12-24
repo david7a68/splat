@@ -563,6 +563,9 @@ fn a_number_goes_to_the_creature_that_the_panel_names() {
         run.fixture_state().random = Random::controlled(vec![15, 4, 4, 4]);
     });
     shell.click(OTHER);
+    on_run(&mut shell, |run| {
+        run.fixture_state().random = Random::seeded(1);
+    });
     shell.press("6 m i");
     digit(&mut shell, "a miss that is a hit again", "6", "7");
     shell.click("Stop attack");
@@ -684,6 +687,8 @@ fn the_dead_wait_at_the_end_and_a_creature_leaves_the_fight() {
     shell.click(OTHER);
     shell.press("shift-f10 up enter");
     assert_eq!(drawn(&mut shell), standing);
+    let ring = shell.read_run(Run::keyboard_mark);
+    assert_eq!(ring, None, "the keyboard goes where the panel is");
     shell.expect_unclipped("Undo: remove Cinder Wolf 2 from the fight");
     shell.press("ctrl-z");
     assert_eq!(drawn(&mut shell), dead);
