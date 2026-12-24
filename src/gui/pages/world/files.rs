@@ -33,7 +33,8 @@ impl Command {
 /// Ask for the new name of the note.
 pub(crate) fn rename(root: &mut SplatRoot, note: Note) {
     let words = note.name.clone();
-    root.app.world_page.files.rename = Some(Rename { note, words });
+    let files = &mut root.app.world_page.files;
+    (files.rename, files.error) = (Some(Rename { note, words }), None);
     root.pages.world.focus_rename = true;
 }
 

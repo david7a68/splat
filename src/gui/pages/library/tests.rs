@@ -1345,6 +1345,7 @@ fn library_scope() {
     cold.press("ctrl-e");
     cold.replace_in("id:library-field-Hit Points", "41");
     open_from_form(&mut cold, "Ember Cultist");
+    cold.click("World");
     let mut cold = cold.reopen("library-first-visit");
     assert!(!cold.read_app(|app| app.library.loaded.is_some()));
     cold.press("ctrl-k");
@@ -1394,7 +1395,8 @@ fn library_file_fault() {
     shell.expect_bounds("Try again", "the fault opens while the draft waits");
     shell.open_draft(ASH_DRAFT);
     assert_eq!(shell.library_draft(), kept);
-    shell.click("Discard");
+    // The list went to the rules with the draft.
+    shell.click_through(&["Discard", "id:library-section-0-0"]);
     search(&mut shell, "Cinder Wolf");
     shell.click(&row);
     let other = shell.campaign().path.join("Creatures/Cinder Wolf.md");
