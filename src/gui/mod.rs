@@ -831,6 +831,7 @@ impl SplatRoot {
             let folder = kit::Button::quiet("no-campaign-folder", "Open an existing folder")
                 .icon(icons::phosphor::FOLDER)
                 .opens_form()
+                .blocked(pages::settings::campaign_list::list_lock(self))
                 .on_click(kit::clicked(
                     cx,
                     pages::settings::campaign_list::open_folder,

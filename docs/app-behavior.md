@@ -18,8 +18,8 @@ This reference describes how Splat behaves across pages. The
   **In progress** in Encounters.
 - Each page keeps its state when you leave it. Splat reopens on the last page or the open run,
   with the window at the size and place you left it, if that screen is still there. On a first
-  launch it opens on Encounters. With no campaign, each page that needs one offers a campaign form
-  or your campaigns, and **Open the Library**.
+  launch it opens on Encounters. With no campaign, each page that needs one has a form for your
+  first campaign, or lists your campaigns when none is open. The Library works without one.
 - **Keys** (F1) lists the shortcuts of the place you are in first, then the common ones. It also
   has **Report a problem**, which opens the issue page in your browser, and **Copy system
   details**. Splat sends nothing itself. `splat --version` prints the version, and Settings shows

@@ -4223,16 +4223,17 @@ apply](#how-settings-apply) for saving.
   name, folder, what Splat does with the folder, then `Cancel` and `Create campaign`. Splat reads a typed folder
   when the DM leaves the field or presses Enter, and says `Splat will make this folder.` or `This folder has a
   campaign: X.` Then the button says `Open campaign` (`AddAction`). One press reads the folder and makes the
-  campaign. It never opens a campaign when the DM asked to make one. A name in use gives a warning and no lock.
-  A folder that copies a known campaign offers `Add as a new campaign`. `Cancel` closes the form, and its Undo
-  stays in the footer.
+  campaign. It never opens a campaign when the DM asked to make one: a click does the act that the button had
+  when the mouse went down. The line about the folder keeps its room when it has no words, so no button moves
+  then. A name in use gives a warning and no lock. A folder that copies a known campaign offers `Add as a new
+  campaign`. `Cancel` closes the form, and its Undo stays in the footer.
 - **The first campaign.** Before it, each page that needs a campaign shows one start page: `Welcome to Splat`,
   what Splat is for, one line about the page, and the form without `Cancel`. `Open an existing folder` opens a
   campaign after one choice. When there are campaigns and none is open, the page lists them, and a press opens
   one.
 - **The next steps.** A new campaign says `“X” is ready.` on the page where the DM made it, with `New session`
   (which has the keyboard), `Add the party` and `Build an encounter`. The message shows once: it ends when the DM
-  goes to another page or starts an encounter.
+  takes a step, goes to another page or starts an encounter.
 - **Rename** makes the name a field in its place (`campaign_list::name`). Enter or a press outside saves it,
   Escape keeps the old name, and the result has Undo. A name that another program gave stays: the field says so,
   and the next Enter takes its place.

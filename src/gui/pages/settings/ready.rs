@@ -13,8 +13,8 @@ pub(crate) struct Made {
     on: Page,
 }
 
-/// The steps start on the page where the campaign was added. They end when the DM takes one, starts
-/// an encounter or goes to another page.
+/// The steps start on the page where the campaign was added. They end when the DM takes one
+/// (`next`), starts an encounter or goes to another page.
 pub(super) fn poll(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) {
     let page = root.app.page;
     let added = root.app.campaigns.added;
@@ -30,6 +30,11 @@ pub(super) fn poll(root: &mut SplatRoot, window: &Window, cx: &mut Context<Splat
         *made = None;
         root.app.campaigns.added = None;
     }
+}
+
+/// The DM took a step, also one that stays on this page.
+fn next(root: &mut SplatRoot) {
+    root.app.campaigns.added = None;
 }
 
 fn first_session(root: &SplatRoot) -> bool {
@@ -49,16 +54,22 @@ pub(super) fn message(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<kit::
         false => ("open", "Open Session"),
     };
     let session = kit::Button::primary(SESSION, session).on_click(cx.listener(|root, _, _, cx| {
+        next(root);
         root.app.sessions.gv_show_notes();
         if first_session(root) {
             crate::gui::pages::sessions::new_item(root);
         }
         root.show_page(Page::Sessions, cx);
     }));
-    let party = kit::Button::secondary("campaign-party", "Add the party")
-        .on_click(cx.listener(|root, _, _, cx| root.show_page(Page::Party, cx)));
+    let party = kit::Button::secondary("campaign-party", "Add the party").on_click(cx.listener(
+        |root, _, _, cx| {
+            next(root);
+            root.show_page(Page::Party, cx);
+        },
+    ));
     let build = kit::Button::secondary("campaign-build", "Build an encounter").on_click(
         kit::clicked(cx, |root| {
+            next(root);
             let asks = &mut root.app.encounters.asks;
             asks.push(crate::requests::Ask::NewEncounter);
         }),
