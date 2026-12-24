@@ -113,7 +113,7 @@ fn draw(room: &Room, line: &Line, width: Pixels, beside: bool, focus: bool) -> g
     } else {
         show("tracker", &line.name, None).into_any_element()
     };
-    let name = div().flex_1().min_w_0().overflow_hidden().child(name);
+    let name = div().flex_1().min_w_0().child(name);
     let number = kit::text(Type::NumeralLarge, c.text, line.value.clone());
     let goal = line.goal.clone().map(kit::secondary_text);
     let value = kit::h_flex()
@@ -157,7 +157,7 @@ fn draw(room: &Room, line: &Line, width: Pixels, beside: bool, focus: bool) -> g
     let due = due.map(|(notice, words)| {
         let id = crate::trackers::view::notice_id(notice);
         let link = show(&format!("due-{id}"), words, Some(notice.clone())).small();
-        div().w_full().min_w_0().overflow_hidden().child(link)
+        div().w_full().min_w_0().child(link)
     });
     // A press that makes a notice due leaves its button in place.
     kit::v_flex()

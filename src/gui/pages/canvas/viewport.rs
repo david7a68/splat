@@ -1501,7 +1501,8 @@ fn imported(
                 .on_click(move |_, _, cx| cx.open_url(&url));
             if short {
                 frame
-                    .px(((size.width - geometry::minimum()) / 2.).min(XS))
+                    // The ring of the link takes this room.
+                    .px(XS)
                     .justify_center()
                     .child(link.cut().small().hint(card.caption().to_owned()))
             } else {

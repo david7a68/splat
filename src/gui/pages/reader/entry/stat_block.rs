@@ -204,8 +204,7 @@ fn action(out: &mut Out<'_>, paragraph: &str, action: &Action) {
         .id(id.clone())
         .flex_grow(1.)
         .min_h(Density::Read.control())
-        // The ground and its bar have room before the icon, which stays at the text edge. A
-        // scroll column has `XS` of room there, and cuts what goes further.
+        // The ground and its bar have room before the icon, which stays at the text edge.
         .ml(-XS)
         .pl(XS)
         .flex_wrap()

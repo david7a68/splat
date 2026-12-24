@@ -321,8 +321,10 @@ fn encounter_drafts_layout() {
         if shell.size().width >= px(1920.) {
             let left = shell.expect_text("12".into());
             let right = shell.expect_unclipped("id:prepared-creature:2");
+            // The ground of the button starts before its words.
+            let words = right.left() + crate::gui::theme::XS;
             assert!(
-                right.left() - left.right() >= crate::gui::theme::XXL,
+                words - left.right() >= crate::gui::theme::XXL,
                 "the party reads beside the enemy’s AC: {left:?}, {right:?}"
             );
         }

@@ -40,7 +40,9 @@ fn show_scrolled(
     let column = scroll.clone();
     let height = shell.size().height - px(120.);
     let preview: Preview = Rc::new(move |_, _, _| {
-        let reader = div().id("reader-column").w(px(width)).h(height);
+        let reader = div().id("reader-column").w(px(width) + S).h(height);
+        // The room of a scroll column before the text edge.
+        let reader = reader.ml(-S).pl(S);
         let reader = reader.overflow_y_scroll().track_scroll(&column);
         let (before, after) = kit::scroll::takes_asks(&column, gpui::Axis::Vertical);
         let page = kit::v_flex().size_full().bg(colors().page).p(L);

@@ -558,6 +558,11 @@ impl Shell {
                     self.read_root_window(|root, window, cx| keyboard.check(root, window, cx));
                     self.keyboard = keyboard;
                 }
+                if let Some(cut) = super::kit::probe::cut_ring() {
+                    panic!(
+                        "The ring starts before the words, and its box cuts it: {cut}. See `kit::focus::cut_past_ring`"
+                    );
+                }
                 self.new_act_is_in_reach(matches!(frames, Settle::Input { .. }));
                 return;
             }
@@ -1276,7 +1281,8 @@ impl Shell {
     pub(crate) fn expect_flush(&mut self, button: &str, words: &str) {
         let button = self.expect_unclipped(button).left();
         let words = self.expect_unclipped(&format!("label:{words}")).left();
-        let icon = crate::gui::theme::ICON_SLOT;
+        // The ground of the button starts before its icon.
+        let icon = crate::gui::theme::ICON_SLOT + crate::gui::theme::XS;
         assert!(
             (words - button - icon).abs() <= px(1.),
             "{button:?} {words:?}"

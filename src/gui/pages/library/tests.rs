@@ -132,7 +132,7 @@ fn fireball_matches(shell: &mut Shell) {
 
 #[test]
 fn library_search_layout() {
-    use crate::gui::theme::{READER_MEASURE, SCROLL_BAR_WIDTH, XL, XS};
+    use crate::gui::theme::{READER_MEASURE, S, SCROLL_BAR_WIDTH, XL};
     #[derive(Debug)]
     struct Results {
         rows: usize,
@@ -171,10 +171,10 @@ fn library_search_layout() {
                 rows: shell.whole_rows("library-row-"),
                 width: shell.expect_unclipped(&first).size.width,
                 reader: {
-                    // The column starts before its text edge, for the hover of a heading.
+                    // The column starts before its text edge, for the ring of a button.
                     let mut reader = shell.read(|root| root.pages.library.scroll.bounds());
-                    reader.origin.x += XS;
-                    reader.size.width -= XS;
+                    reader.origin.x += S;
+                    reader.size.width -= S;
                     reader
                 },
                 table: shell.bounds(crate::gui::kit::markdown::TABLE),
@@ -405,7 +405,11 @@ fn library_browse_layout() {
         let table = shell.size().width >= px(1920.);
         if table {
             for (fact, value) in [("Type", "Beast"), ("Size", "Tiny")] {
-                let heading = shell.expect_unclipped(&format!("Sort by {fact}")).left();
+                shell.expect_unclipped(&format!("Sort by {fact}"));
+                // The ground of the button starts before its words.
+                let heading = shell
+                    .expect_bounds(&format!("label:{fact}"), "the heading")
+                    .left();
                 let texts = kit::probe::texts();
                 let mut values = texts.iter().filter(|(text, _)| text == value).peekable();
                 assert!(values.peek().is_some());

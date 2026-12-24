@@ -579,6 +579,26 @@ pub(crate) mod probe {
         })
     }
 
+    /// A link or a button that a box cuts at the text edge. Its words are whole, and its ring is not.
+    pub(crate) fn cut_ring() -> Option<String> {
+        use crate::gui::theme::{S, XS};
+        TARGETS.with_borrow(|parts| {
+            let cut = parts.iter().find(|part| {
+                let past = part.view.left() - part.bounds.left();
+                // A link starts `XS` before its words, and a quiet button `S`.
+                matches!(part.role, Some(gpui::Role::Link | gpui::Role::Button))
+                    && [XS, S]
+                        .iter()
+                        .any(|room| (past - *room).abs() < gpui::px(0.5))
+                    && part.view.intersects(&part.bounds)
+            })?;
+            Some(format!(
+                "{} at {:?} in {:?}",
+                cut.name, cut.bounds, cut.view
+            ))
+        })
+    }
+
     pub(crate) fn whole_targets(prefix: &str, window: Bounds<Pixels>) -> usize {
         whole_targets_where(prefix, window, |_| true)
     }

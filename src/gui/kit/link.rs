@@ -1,5 +1,5 @@
 use super::{OnClick, button::Press, target, target_as};
-use crate::gui::theme::{MIN_TARGET, RADIUS_CONTROL, Type, TypeExt, XL, colors};
+use crate::gui::theme::{MIN_TARGET, RADIUS_CONTROL, Type, TypeExt, XL, XS, colors};
 use gpui::{
     App, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
     StatefulInteractiveElement, Styled, Window, div, prelude::*,
@@ -149,6 +149,9 @@ impl RenderOnce for Link {
             .items_center()
             .min_h(MIN_TARGET)
             .min_w(XL)
+            // The ring stands off the words, and they stay at the text edge.
+            .mx(-XS)
+            .px(XS)
             .rounded(RADIUS_CONTROL)
             .ty(self.ty)
             .text_color(self.color)

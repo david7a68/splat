@@ -459,6 +459,12 @@ impl RenderOnce for Button {
         };
         let (_, focused) = self.press.keyboard(window, cx);
         let width = self.width(window);
+        // The ring and the ground of a flush button start before its words.
+        let before = if self.start == Start::Flush {
+            XS
+        } else {
+            px(0.)
+        };
         let glyph = |icon: &'static str| div().icon_font(Type::Body).flex_none().child(icon);
         let mut button = super::h_flex()
             .id(self.press.element_id())
@@ -467,7 +473,7 @@ impl RenderOnce for Button {
             .min_h(self.height)
             .when(!value, |button| button.h(self.height).whitespace_nowrap())
             .min_w(self.height)
-            .ml(-self.hang())
+            .ml(-self.hang() - before)
             .rounded(RADIUS_CONTROL)
             .bg(fill)
             .ty(self.font())
@@ -490,7 +496,7 @@ impl RenderOnce for Button {
             // At a text edge the words stay at the edge, and the room is after them.
             let middle = self.start != Start::Flush;
             button = button
-                .w(width)
+                .w(width + before)
                 .when(middle, |button| button.justify_center());
         }
         button = button.children(self.icon.map(|icon| glyph(icon).w(ICON_SLOT)));
@@ -498,14 +504,9 @@ impl RenderOnce for Button {
             let button = button.w(IconButton::SIZE).justify_center();
             button.icon_font(Type::Heading).child(self.label.clone())
         } else {
-            let start = if self.start == Start::Flush {
-                px(0.)
-            } else {
-                padding
-            };
             let label = super::markdown::select::label(self.label.clone());
             let flush = self.start == Start::Flush;
-            let button = button.pl(start).pr(padding);
+            let button = button.pl(if flush { before } else { padding }).pr(padding);
             // The ring of a flush button starts outside it. Its words cut themselves.
             let button = button.when(!flush, |button| button.overflow_hidden());
             let words = div().min_w_0().when(!value, |words| words.truncate());
@@ -569,8 +570,6 @@ impl RenderOnce for Button {
                 button = target(button, format!("primary:{}", self.label));
             }
             self.press.ring = Ring::OnAccent;
-        } else if self.start == Start::Flush {
-            self.press.ring = Ring::TextEdge;
         }
         let button = if self.listed {
             self.press.without_stop(button, false)

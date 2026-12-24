@@ -265,10 +265,8 @@ pub(super) fn render(
         .relative()
         .child(probe)
         .child(
-            div()
-                .size_full()
-                .max_w(editor_limit(add_width) + block.unwrap_or_default())
-                .overflow_hidden()
+            kit::focus::cut_past_ring(div().h_full())
+                .max_w(editor_limit(add_width) + block.unwrap_or_default() + XS)
                 .child(pane),
         )
         .into_any_element()
