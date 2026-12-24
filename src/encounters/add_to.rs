@@ -26,6 +26,7 @@ impl Encounters {
     }
 
     /// Put the open editor first, then planned encounters, then drafts and other ready encounters.
+    /// A planned encounter keeps its place when it has a draft.
     pub fn add_places(&mut self, story: &Story<'_>) -> Vec<AddPlace> {
         let mut places = Vec::new();
         if let Some((id, title)) = self.open_place() {
@@ -39,19 +40,30 @@ impl Encounters {
         let Body::Ledger(ledger) = self.list_body(story) else {
             return places;
         };
+        let names = self.plan_kept().names;
+        let templates = self.snapshot.as_ref().map(|all| &all.templates);
+        let plan_of = |id| {
+            let file = templates?.first_with_id(id)?;
+            let links = story.planned.links_of(id, &file.name, &file.path, &names);
+            links.0
+        };
+        let rows = ledger.rows.iter().filter_map(|row| match &row.kind {
+            RowKind::Draft { id, group: false } => Some((row, *id, plan_of(*id), "Draft")),
+            RowKind::Ready { note, planned, .. } => Some((row, note.id, planned.clone(), "")),
+            _ => None,
+        });
+        let rows: Vec<_> = rows.collect();
         for planned_first in [true, false] {
-            for row in &ledger.rows {
+            let group = rows.iter();
+            for (row, id, plan, state) in group.filter(|row| row.2.is_some() == planned_first) {
                 if places.len() == PLACES {
                     return places;
                 }
-                let (id, detail) = match &row.kind {
-                    RowKind::Draft { id, group: false } if !planned_first => {
-                        (*id, "Draft".to_owned())
-                    }
-                    RowKind::Ready { note, planned, .. } if planned.is_some() == planned_first => {
-                        (note.id, planned.clone().unwrap_or_default())
-                    }
-                    _ => continue,
+                let id = *id;
+                let detail = match plan {
+                    Some(plan) if state.is_empty() => plan.clone(),
+                    Some(plan) => format!("{plan} · {state}"),
+                    None => (*state).to_owned(),
                 };
                 if !places.iter().any(|place| place.id == id) {
                     places.push(AddPlace {
@@ -162,15 +174,22 @@ impl Encounters {
             }
         }
         self.ledger.forget();
-        if to.is_some() {
-            self.acts.offer("Open encounter", move |page| {
-                match page.visit(id, open::Destination::Page, None) {
-                    Ok(()) => page.asks.push(Ask::Encounters),
-                    Err(why) => page.fail(why),
-                }
-            });
-        }
         Ok(result)
+    }
+
+    /// `Open encounter` on the result of the last add. An open encounter stays as it is, with its
+    /// link to a plan.
+    pub fn offer_visit(&mut self, id: Uuid) {
+        self.acts.offer("Open encounter", move |page| {
+            let shown = match page.open_encounter() == Some(id) {
+                true => Ok(()),
+                false => page.visit(id, open::Destination::Page, None),
+            };
+            match shown {
+                Ok(()) => page.asks.push(Ask::Encounters),
+                Err(why) => page.fail(why),
+            }
+        });
     }
 
     fn take_back(&mut self, id: Uuid, opening: Uuid, made: &Row) -> Result<(), String> {

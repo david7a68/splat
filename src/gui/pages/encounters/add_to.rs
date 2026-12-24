@@ -87,7 +87,7 @@ pub(crate) fn press(root: &mut SplatRoot, creature: Uuid, from: From, cx: &mut C
     let page = &mut root.app.encounters;
     match page.add_to_encounter(Some(to), creature, count) {
         Ok(result) => {
-            root.pages.encounters.add_to.added = Some((result, from, root.app.page));
+            added(root, to, result, from);
             cx.notify();
         }
         // The question says why, and has the other encounters.
@@ -98,6 +98,16 @@ pub(crate) fn press(root: &mut SplatRoot, creature: Uuid, from: From, cx: &mut C
             }
         }
     }
+}
+
+/// Keep the result beside the creature. It leads to the encounter, unless that is on screen too.
+fn added(root: &mut SplatRoot, to: Uuid, result: ResultOrder, from: From) {
+    let page = root.app.page;
+    let encounters = &mut root.app.encounters;
+    if page != crate::Page::Encounters || encounters.open_encounter() != Some(to) {
+        encounters.offer_visit(to);
+    }
+    root.pages.encounters.add_to.added = Some((result, from, page));
 }
 
 /// Ask where the creature goes. `creature` is the entry on screen: a creature or an NPC note.
@@ -247,8 +257,11 @@ fn add(root: &mut SplatRoot, to: Option<Uuid>) {
         .add_to_encounter(to, form.creature, count.unsigned_abs())
     {
         Ok(result) => {
-            state.added = to.map(|_| (result, form.from, root.app.page));
-            state.form = None;
+            let from = form.from;
+            (state.form, state.added) = (None, None);
+            if let Some(to) = to {
+                added(root, to, result, from);
+            }
         }
         Err(why) => form.error = Some(why),
     }

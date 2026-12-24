@@ -4011,10 +4011,15 @@ fn a_creature_joins_an_encounter_from_where_it_is_read() {
     shell.press("enter");
     shell.click("Open encounter");
     assert_eq!(shell.page(), Page::Encounters);
-    if shell.lookup_open() {
-        shell.click("Close Lookup");
-    }
     assert_eq!(shell.draft_name().as_deref(), Some(SHRINE));
+    if !shell.lookup_open() {
+        shell.press("ctrl-k");
+    }
+    shell.click("Add Aboleth to Shrine of Cinders");
+    assert_eq!(counts(&mut shell, SHRINE), [1, 1]);
+    shell.expect_no_target("Open encounter", "it is on screen");
+    shell.click("Undo add Aboleth");
+    shell.click("Close Lookup");
     assert_eq!(counts(&mut shell, SHRINE), [1]);
 
     // The open draft comes first, even after an outside change.

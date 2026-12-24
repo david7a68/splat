@@ -1320,6 +1320,51 @@ fn a_fight_with_one_creature_uses_only_the_encounter_that_it_would_write() {
     );
 }
 
+/// Enter in the question adds to the first encounter of the plan, also the second time. The result
+/// of an add leads to the encounter, and a new one for a plan keeps its session.
+#[test]
+fn a_draft_keeps_its_place_in_the_plan() {
+    use splat_session_records::encounters::{PlanForm, PlannedIn};
+    let mut desk = Desk::arena();
+    let scout = desk.scout;
+    desk.page.back();
+    let text = desk.text(ARENA);
+    let id = note_id(&text).unwrap();
+    let other = text.replace(&id.to_string(), &Uuid::new_v4().to_string());
+    desk.write("Encounters/Bridge.md", &other);
+    desk.read();
+    let session = Uuid::new_v4();
+    let forms = ["Arena", "Bridge"].map(|name| PlanForm::Links(vec![name.into()]));
+    let mut planned = PlannedIn::default();
+    planned.put(session, 4, Path::new("Session 4.md"), forms.into());
+    let places = |desk: &mut Desk| {
+        let places = desk.page.add_places(&Story {
+            events: &crate::timeline::Book::default(),
+            sessions: &Vec::new,
+            planned: &planned,
+            revision: None,
+        });
+        let places = places.into_iter();
+        let places = places.map(|place| format!("{} · {}", place.name, place.detail));
+        places.collect::<Vec<_>>()
+    };
+    let plan = ["Arena · Session 4", "Bridge · Session 4"];
+    assert_eq!(places(&mut desk), plan);
+    desk.page.add_to_encounter(Some(id), scout, 1).unwrap();
+    assert_eq!(places(&mut desk), ["Arena · Session 4 · Draft", plan[1]]);
+
+    assert_eq!(desk.page.new_from_plan(Some(session)), PlanOpen::Opened);
+    desk.draft().name = "Ford".into();
+    let ford = desk.draft().id;
+    desk.page.add_to_encounter(Some(ford), scout, 1).unwrap();
+    desk.page.offer_visit(ford);
+    let result = desk.page.acts.newest_first().next().unwrap();
+    let open = result.offers[0].1.clone();
+    open(&mut desk.page);
+    assert!(desk.page.save(), "{:?}", desk.page.fault());
+    assert!(desk.plan_asks().0.is_some(), "the plan gets its link");
+}
+
 #[test]
 fn undo_puts_back_only_what_its_act_left() {
     let names = |desk: &Desk| desk.page.roster_names().unwrap();

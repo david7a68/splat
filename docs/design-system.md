@@ -1678,11 +1678,11 @@ World note with a link to the campaign's creature, and opens it in World.
 row menu of the Library and Lookup, and in World for an NPC with a stat block. While an encounter is open in
 the editor, the act of the reader in Lookup and World is **Add to <name>**, which adds with one press. The
 Library and the row menus have both. The dialog asks how many and shows up to six encounters: the open one,
-the planned ones, the drafts, then the others in Ready. The first one has the keyboard. The search finds the
-rest. **New encounter** opens the editor with the party and the creature, and the keyboard is in the name.
+the planned ones, the drafts, then the others in Ready. A draft of a planned one keeps its place. The first
+one has the keyboard. The search finds the rest. **New encounter** opens the editor with the party and the creature, and the keyboard is in the name.
 The creature goes in the draft of the encounter as one row. Splat writes no file: the DM saves in the editor.
-The result has **Open encounter** and **Undo**, which takes out only that row and refuses if it changed. The
-number beside **Start fight** is for all these acts. An NPC joins only once.
+The result has **Undo**, which takes out only that row and refuses if it changed. It has **Open encounter**
+too while the encounter is not on screen. The number beside **Start fight** is for all these acts. An NPC joins only once.
 
 **A draft and its file.** While a draft or a changed file is open, the page's other actions wait and say
 why. When the file moved, say `This entry moved on disk. Saving your draft replaces the text in <path>.` and
