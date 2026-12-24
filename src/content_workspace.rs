@@ -887,7 +887,6 @@ pub struct Catalogue {
     files: BTreeMap<Uuid, (PathBuf, Arc<str>)>,
     namespaces: BTreeSet<String>,
     broken: Vec<Entry>,
-    pub unknown_note: Option<String>,
     pub campaign_files: Option<Arc<content::Folder>>,
     links: content::formats::Readable,
     copies: BTreeMap<Uuid, Vec<Uuid>>,
@@ -1454,7 +1453,6 @@ impl Catalogue {
     ) -> Result<(), String> {
         self.remember_unreadable(&campaign.path, folder);
         self.broken = folder.broken().cloned().collect();
-        self.unknown_note = folder.may_require_anything().map(str::to_owned);
         let errors = folder.errors.iter();
         self.errors
             .extend(errors.map(|e| format!("{}: {}", e.path, e.message)));

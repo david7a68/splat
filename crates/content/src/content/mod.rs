@@ -672,12 +672,13 @@ impl Requirements {
     }
 }
 
+fn unread_requires(entry: &Entry) -> Option<&layout::Flag> {
+    let unread = layout::FlagKind::Unread(layout::Field::Requires);
+    entry.flags.iter().find(|flag| flag.kind == unread)
+}
+
 pub fn required_references(entry: &Entry) -> Requirements {
-    if let Some(flag) = entry
-        .flags
-        .iter()
-        .find(|flag| flag.kind == layout::FlagKind::Unread(layout::Field::Requires))
-    {
+    if let Some(flag) = unread_requires(entry) {
         return Requirements::Unknown(format!("{}: {}", entry.path, flag.message));
     }
     match field_references(&entry.fields) {
@@ -1188,11 +1189,13 @@ impl Folder {
             .filter(|error| !self.broken.contains_key(&error.path))
     }
 
+    /// A note that Splat cannot read, so it can need any entry. A roster that names a creature by a
+    /// link with no id is read: the DM has nothing to repair in it.
     pub fn may_require_anything(&self) -> Option<&str> {
-        self.unknown()
-            .map(|error| error.path.as_str())
-            .chain(self.users(&uses::UseTarget::Anything))
-            .next()
+        let unread = self.unknown().map(|error| error.path.as_str());
+        let notes = self.entries.iter().chain(self.broken.values());
+        let needs = notes.filter(|entry| unread_requires(entry).is_some());
+        unread.chain(needs.map(|entry| entry.path.as_str())).next()
     }
 
     pub fn users(&self, target: &uses::UseTarget) -> impl Iterator<Item = &str> {
