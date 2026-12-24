@@ -19,8 +19,8 @@ use crate::markdown_view::LinkTarget;
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, ContentMask, Div, ElementId, Entity, FocusHandle,
     FontStyle, FontWeight, Hsla, IntoElement, ObjectFit, PaintQuad, ParentElement, Pixels, Point,
-    SharedString, StrikethroughStyle, Styled, StyledImage, StyledText, TextRun, UnderlineStyle,
-    Window, div, fill, img, prelude::*, px,
+    SharedString, StrikethroughStyle, Styled, StyledImage, StyledText, TextLayout, TextRun,
+    UnderlineStyle, Window, div, fill, img, point, prelude::*, px, size,
 };
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -93,6 +93,28 @@ pub(super) fn pressed(
             if !still(click.down.position, click.up.position));
         if !dragged {
             act(window, cx);
+        }
+    }
+}
+
+/// The dots under the words of a link to a note that is not there. They take no room.
+pub(in crate::gui::kit) fn missing_mark(words: Bounds<Pixels>, window: &mut Window) {
+    let (dot, y) = (px(2.), words.bottom() - XS);
+    let mut x = words.left();
+    while x < words.right() {
+        let bounds = Bounds::new(point(x, y), size(dot, px(1.5)));
+        window.paint_quad(fill(bounds, colors().result.warning));
+        x += dot * 2.;
+    }
+}
+
+/// The same under each of these `links` in a drawn text.
+pub(super) fn missing_marks(text: &TextLayout, links: &[Range<usize>], window: &mut Window) {
+    for link in links {
+        for line in words::Line::of(text) {
+            if let Some(part) = line.part(link) {
+                missing_mark(part, window);
+            }
         }
     }
 }
@@ -716,6 +738,7 @@ impl Draw {
             .iter()
             .filter_map(|(range, look)| Some((range.clone(), look.fill?)));
         part.fills = (fills.collect(), self.grounds.clone());
+        part.missing = paragraph.words.missing();
         if let Some((recorder, source)) = recording {
             part.source = Some((recorder, source.range.clone(), map.clone()));
         }
@@ -744,9 +767,6 @@ impl Draw {
                 if self.doc.on_missing_link.is_none() {
                     continue;
                 }
-                // The warning icon is part of the target.
-                let before = text[..range.start].trim_end().strip_suffix(icons::WARN);
-                range.start = before.map_or(range.start, str::len);
             } else if self.doc.entries {
                 let gap = &text[entry..range.start];
                 let blank = |c: char| c.is_whitespace() && c != '\u{a0}';

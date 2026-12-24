@@ -1638,6 +1638,17 @@ impl Shell {
         (0..3).all(|part| (f32::from(ink[part]) - color[part]).abs() <= 8.5)
     }
 
+    /// Whether the dots of a link to no note are in this part of the window.
+    pub(crate) fn has_missing_mark(&mut self, part: Bounds<Pixels>) -> bool {
+        let picture = self.screenshot();
+        let color = crate::gui::theme::colors().result.warning;
+        let part = part.intersect(&Bounds::new(Point::default(), self.size()));
+        let [left, top, right, bottom] =
+            [part.left(), part.top(), part.right(), part.bottom()].map(|at| f32::from(at) as u32);
+        let mut places = (left..right).flat_map(|x| (top..bottom).map(move |y| (x, y)));
+        places.any(|(x, y)| self.has_ink(&picture, point(px(x as f32), px(y as f32)), color))
+    }
+
     /// Settling can draw more frames, so take both samples around the draws.
     pub(crate) fn sample_frames<T>(&mut self, frames: u32, sample: impl Fn() -> T) -> (T, T) {
         self.settle();

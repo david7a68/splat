@@ -13,8 +13,8 @@ pub enum SaveWord {
     ChangedOnDisk,
     CannotSave,
     NotSaved,
-    /// An autosave has not run yet.
-    Saving,
+    /// The draft saves itself in a moment.
+    Edited,
     Unsaved,
     Saved,
     NoChanges,
@@ -26,7 +26,7 @@ impl SaveWord {
             Self::ChangedOnDisk => "Changed on disk",
             Self::CannotSave => "Cannot save yet",
             Self::NotSaved => "Not saved",
-            Self::Saving => "Saving…",
+            Self::Edited => "Edited",
             Self::Unsaved => "Unsaved",
             Self::Saved => "Saved",
             Self::NoChanges => "No changes",
@@ -39,7 +39,7 @@ impl SaveWord {
             Self::ChangedOnDisk => (icons::WARN, d.external),
             Self::CannotSave => Tone::Warning.parts(),
             Self::NotSaved => (icons::ERROR, d.invalid),
-            Self::Saving => (icons::BUSY, colors().muted),
+            Self::Edited => (icons::DRAFT, colors().muted),
             Self::Unsaved => (icons::DRAFT, d.unsaved),
             Self::Saved => (icons::OK, d.saved),
             Self::NoChanges => (icons::OK, d.clean),

@@ -2,7 +2,7 @@
 use super::field;
 use super::links::{self, LINK_SELECTION};
 use super::state::{Ed, NoteState, Target, edit, target};
-use crate::gui::kit::markdown::{LinkTarget, table};
+use crate::gui::kit::markdown::{LinkTarget, missing_mark, table};
 use crate::gui::kit::markdown_source::{PastePlain, ToggleEmphasis, ToggleStrong};
 use crate::gui::kit::menu::{self, LayerMenu, MenuItem};
 use crate::gui::kit::spelling::{self, Mark};
@@ -74,6 +74,12 @@ impl NoteState {
         let Some(lines) = field::AreaLines::visible(input, area, view.text.len()) else {
             return;
         };
+        for range in &self.missing {
+            let shown = range.start.max(lines.shown.start)..range.end.min(lines.shown.end);
+            if !shown.is_empty() {
+                lines.each(input, &shown, |part| missing_mark(part, window));
+            }
+        }
         // The word at the caret is not finished while the DM types it.
         let caret = model.typing().then(|| view.selection.head.get());
         let skip = |word: &Range<usize>| spelling::skipped(&self.skip_spelling, word);
