@@ -285,6 +285,8 @@ pub struct Run {
     pub rest_order: u64,
     /// The last roll with no target: of the row with this key, or of the dice field.
     standalone: Option<(Option<String>, crate::rolls::Rolled)>,
+    /// The last roll, when its d20 shows a 20 or a 1, and if the verdict of an attack says it.
+    natural: Option<(crate::rolls::Natural, bool)>,
     typed: BTreeMap<(String, Field), String>,
     /// Each number that is not applied: the one in Amount and those that wait.
     numbers: Vec<dock::Number>,

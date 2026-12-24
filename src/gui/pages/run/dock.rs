@@ -15,6 +15,7 @@ pub(super) fn render(
     run: &Run,
     panel: Panel,
     width: Pixels,
+    turn: f32,
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
     let c = colors();
@@ -134,7 +135,7 @@ pub(super) fn render(
         .then(|| amount_feedback(run, panel, cx))
         .flatten();
     let controls = kit::v_flex().w_full().flex_none().gap(theme::XS);
-    let verdict = elsewhere.then(|| verdict(run)).flatten();
+    let verdict = elsewhere.then(|| verdict(run, turn)).flatten();
     let own = head_is_own(run);
     let identity = run.acted_on().or(names).unwrap_or_else(|| {
         let side = crate::design::reader::human_label(&p.side);
@@ -222,30 +223,45 @@ fn head_line(
     line.child(kit::target(words, identity))
 }
 
-/// The largest words of the panel: the DM reads them from a metre away.
-pub(super) fn verdict(run: &Run) -> Option<AnyElement> {
+/// How far the die of the last roll still has to turn. `die` gives it to the line of that roll.
+pub(super) fn die_turn(run: &Run, window: &mut Window, cx: &mut Context<SplatRoot>) -> f32 {
+    let id = ("run-die", run.id().as_u128() as u64);
+    let natural = run.natural().map(|(natural, _)| natural);
+    kit::d20::turn(id, natural, window, cx)
+}
+
+/// `attack`: the die is in the verdict of an attack.
+pub(super) fn die(run: &Run, face: i64, attack: bool, turn: f32) -> gpui::Div {
+    let last = run.natural().is_some_and(|(_, on)| on == attack);
+    kit::d20::die(face, if last { turn } else { 0.0 })
+}
+
+/// One line in one size: the verdict, the total and the damage. The die of a natural 20 or a
+/// natural 1 stands in place of the total.
+pub(super) fn verdict(run: &Run, turn: f32) -> Option<AnyElement> {
     let c = colors();
     let strike = run.strike()?;
     let mut words: Vec<_> = strike.words().into_iter().map(str::to_owned).collect();
-    let color = match strike.hit {
-        Some(true) => c.result.success,
-        Some(false) => c.muted,
-        None => c.text,
+    let (color, crit) = match (strike.hit, strike.natural) {
+        (Some(true), Some(20)) => (kit::d20::color(20), Some("Crit".to_owned())),
+        (Some(true), _) => (c.result.success, None),
+        (Some(false), _) => (c.muted, None),
+        (None, _) => (c.text, None),
     };
-    let large = kit::text(Type::Display, color, words.first()?.clone());
-    let total = words.get(1).cloned();
+    let first = crit.or_else(|| words.first().cloned())?;
+    let total = words.get(1).filter(|_| strike.natural.is_none()).cloned();
     let typed = || strike.typed().then(|| "type the damage".to_owned());
     let damage = run.pending_words().or_else(typed);
     words.extend(damage.clone());
-    let line = kit::flex_row()
+    let word = |color, words| kit::text(Type::Title, color, words);
+    let line = kit::wrapping_row()
         .id("run-verdict")
-        .flex_wrap()
-        .items_baseline()
         .gap_x(theme::S)
         .min_h(Type::Small.line_px() * 2.0)
-        .child(large)
-        .children(total.map(|total| kit::text(Type::Title, c.text, total)))
-        .children(damage.map(|damage| kit::text(Type::Title, c.accent, damage)))
+        .children(strike.natural.map(|face| die(run, face, true, turn)))
+        .child(word(color, first))
+        .children(total.map(|total| word(c.text, total)))
+        .children(damage.map(|damage| word(c.accent, damage)))
         .with_tooltip(strike.detail.clone());
     Some(kit::named_target(line, gpui::Role::Status, words.join(" · ")).into_any_element())
 }

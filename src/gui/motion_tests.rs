@@ -8,8 +8,11 @@ use crate::gui::kit::motion::Length;
 use crate::gui::pages::run::tests as run;
 use crate::gui::pages::run::tests_open::open_saved;
 use crate::gui::theme::colors;
+use crate::rolls::{Mode, preview_faces};
 use crate::timeline::Kind;
 use image::RgbaImage;
+use splat::content::dice_text::{D20, RollLink};
+use splat::dice::Random;
 use std::io::Write;
 use std::time::Duration;
 
@@ -143,6 +146,32 @@ const MESSAGE: Scene = Scene {
     acts: &[("delete", 700), ("delete", 500)],
 };
 
+/// An attack hits with a natural 20.
+const NATURAL_20: Scene = Scene {
+    name: "6-natural-20",
+    seed: Seed::Campaign,
+    size: (1920.0, 1080.0),
+    zoom: 1.0,
+    prepare: |shell| attack(shell, &[20, 4, 4, 4, 4, 6, 6]),
+    acts: &[("click Cinder Wolf 2", 950)],
+};
+
+const NATURAL_1: Scene = Scene {
+    name: "6-natural-1",
+    prepare: |shell| attack(shell, &[1, 4, 4, 6]),
+    ..NATURAL_20
+};
+
+/// A wolf that is ready to bite, and the faces of its dice.
+fn attack(shell: &mut Shell, faces: &[u32]) {
+    open_saved(shell, RUN);
+    run::on_run(shell, |run| {
+        run.fixture_state().random = Random::controlled(faces.to_vec());
+    });
+    shell.click(run::WOLF);
+    shell.press("ctrl-1");
+}
+
 const MESSAGE_STAYS: Duration = Duration::from_secs(9);
 
 fn act(shell: &mut Shell, act: &str) {
@@ -275,6 +304,126 @@ fn undo_acts_while_its_message_comes() {
     assert_eq!(events(&mut shell), before);
 }
 
+/// The die as it shows now.
+fn die(shell: &mut Shell, face: i64) -> RgbaImage {
+    let at = shell.expect_unclipped(&*format!("Natural {face} die"));
+    let picture = shell.shown_pixels();
+    let part = |part: gpui::Pixels| f32::from(part) as u32;
+    let (left, top, across) = (part(at.left()), part(at.top()), part(at.size.width));
+    image::imageops::crop_imm(&picture, left, top, across, across).to_image()
+}
+
+#[test]
+fn only_a_new_natural_20_or_1_turns_its_die() {
+    NATURAL_1.check();
+    let mut shell = NATURAL_20.check();
+    shell.expect_unclipped("Hit · Natural 20 · 30 damage");
+    assert!(shell.shows_text("Crit") && !shell.shows_text("Natural 20"));
+    shell.screenshot();
+    let turning = die(&mut shell, 20);
+    shell.end_motion();
+    let rest = die(&mut shell, 20);
+    assert_ne!(turning, rest, "a new roll turns the die");
+    let first_frame = |shell: &mut Shell, why: &str| {
+        shell.display_frame(Duration::from_millis(16));
+        assert!(die(shell, 20) == rest, "the die turns after {why}");
+        shell.end_motion();
+    };
+    shell.press("m");
+    assert!(shell.shows_text("Miss"));
+    first_frame(&mut shell, "a ruling");
+    shell.press("i enter");
+    shell.expect_no_target("Natural 20 die", "the damage is applied");
+    shell.end_motion();
+    shell.press("ctrl-z");
+    first_frame(&mut shell, "an Undo");
+    shell.press("ctrl-shift-z");
+    shell.end_motion();
+    shell.press("ctrl-z");
+    first_frame(&mut shell, "a Redo and its Undo");
+    shell.show_page(Page::Timeline);
+    shell.end_motion();
+    shell.show_page(Page::Run);
+    first_frame(&mut shell, "a visit to another page");
+    drop(shell);
+
+    let mut shell = Scene {
+        prepare: |shell| attack(shell, &[19, 4, 4, 6]),
+        ..NATURAL_20
+    }
+    .open(true);
+    shell.click(run::OTHER);
+    shell.expect_unclipped("Hit · 23 vs AC 13 · 16 damage");
+    assert!(shell.end_motion() <= 1, "another roll");
+    shell.press("escape escape");
+    run::on_run(&mut shell, |run| {
+        run.fixture_state().random = Random::controlled([20]);
+        let save = RollLink::d20(D20::DeathSave, 0, "");
+        let actor = run.panel_row();
+        run.roll_alone(actor, &save, Mode::Normal, false).unwrap();
+    });
+    assert!(shell.end_motion() > 1, "a death save");
+    shell.expect_unclipped("Natural 20 die");
+    assert!(shell.shows_text("Death save"));
+    shell.capture("natural-20__death-save__1920x1080");
+    drop(shell);
+
+    // The answer at the foot of a pane, outside a fight.
+    let mut shell = Shell::new("motion", Seed::Campaign);
+    shell.show_page(Page::Party);
+    shell.wait_until("the first sheet", |root| {
+        !root.app.party.reader.members.is_empty()
+    });
+    let iselle = shell.read_app(|app| {
+        let mut members = app.party.reader.members.iter();
+        let iselle = members.find(|member| member.name == "Iselle Marrowind");
+        format!("id:party-member-{}", iselle.expect("a member").id)
+    });
+    shell.click(&iselle);
+    shell.click("Stat block");
+    shell.allow_motion();
+    shell.update(|root, _, _| {
+        // A hit with a natural 20 rolls its damage die twice.
+        preview_faces(&root.ctx, &[20, 3, 3, 20, 3, 3, 13, 3, 1, 3]);
+    });
+    shell.end_motion();
+    let mut last = None;
+    for (turns, why) in [
+        (Some(20), "a natural 20"),
+        (Some(20), "the same die again"),
+        (None, "a 13"),
+        (Some(1), "a natural 1"),
+    ] {
+        shell.click("Dagger");
+        let line = shell.expect_unclipped("Roll result");
+        assert_eq!(shell.end_motion() > 1, turns.is_some(), "{why}");
+        let last = std::mem::replace(&mut last, turns);
+        if let Some(face) = turns {
+            let die = shell.expect_unclipped(&*format!("Natural {face} die"));
+            assert!(line.contains(&die.center()));
+            // The 20 comes twice.
+            if turns != last {
+                shell.capture(&format!("natural-20__answer-{face}__1200x800"));
+            }
+        }
+    }
+}
+
+/// Each line of an attack has the same height, so nothing under it moves.
+#[test]
+fn a_verdict_keeps_its_height() {
+    for (width, height) in [(960., 640.), (1920., 1080.)] {
+        let lines = [(20, "20"), (1, "1"), (19, "hit"), (3, "miss")].map(|(face, name)| {
+            let mut shell = Shell::sized("motion", Seed::Campaign, width, height);
+            attack(&mut shell, &[face, 4, 4, 4, 4, 6, 6]);
+            shell.click(run::OTHER);
+            shell.capture(&format!("natural-20__{name}__{width}x{height}"));
+            shell.expect_unclipped("Stop")
+        });
+        assert!(lines.iter().all(|line| *line == lines[0]), "{lines:?}");
+    }
+}
+
 #[test]
 fn a_click_reaches_the_row_that_opens() {
     let mut shell = JOINS.check();
@@ -392,7 +541,9 @@ fn quick_turns_leave_no_band_behind() {
 #[ignore = "draws the frames of a video"]
 fn film() {
     let mut list = crate::gui::harness::capture::create_output("film.tsv");
-    for scene in [LOOKUP, JOINS, HIT, HIT_OF_20, TURN, TURNS, MESSAGE] {
+    for scene in [
+        LOOKUP, JOINS, HIT, HIT_OF_20, TURN, TURNS, MESSAGE, NATURAL_20, NATURAL_1,
+    ] {
         for (part, slower) in [("still", 1), ("normal", 1), ("slow", 4)] {
             let mut shell = scene.open(part != "still");
             shell.zoom(scene.zoom);

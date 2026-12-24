@@ -5,7 +5,7 @@ use super::effect::Move;
 use super::{Command, Condition, FocusTarget, Panel, Participant, Phase, Run};
 use crate::design::HasUndo;
 use crate::rolls::{
-    self, ArmedAction, ArmedView, Ask, Chip, Mode, Outcome, Rolled, SpellOccurrence,
+    self, ArmedAction, ArmedView, Ask, Chip, Mode, Natural, Outcome, Rolled, SpellOccurrence,
 };
 use splat::content::Entry;
 use splat::content::dice_text::{self, D20, DamagePart, OnSave, RollLink, When};
@@ -720,6 +720,7 @@ impl Run {
             let key = self.rows()[actor].key.clone();
             self.badge(actor, first.headline());
             self.standalone = Some((Some(key), first.clone()));
+            self.natural = Natural::of(Some(first)).map(|natural| (natural, false));
         }
         self.keep_for_reroll(actor, outcome, None);
         Ok(())
@@ -858,9 +859,12 @@ impl Run {
                 && Some(&*roll) == old
             {
                 *roll = first.clone();
+                self.natural = Natural::of(Some(first)).map(|natural| (natural, false));
             }
             self.badge(kept.actor, first.headline());
         }
+        // The d20 stands.
+        self.natural.take_if(|_| die.damage);
         Ok(())
     }
 
@@ -898,6 +902,7 @@ impl Run {
         let made = roll(&mut random)?;
         self.state.log.extend(lines(&made));
         self.state.random = random;
+        self.natural = None;
         super::ResultOrder::step(HasUndo::No("a roll stays in the log"));
         self.dm_steps += 1;
         self.changed();

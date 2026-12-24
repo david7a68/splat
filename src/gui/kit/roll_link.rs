@@ -66,12 +66,17 @@ fn place_key(pane: &ElementId) -> u64 {
 }
 
 /// The last roll in this pane: whose and what, its totals and its dice.
-pub(super) fn answer(pane: &ElementId, cx: &App) -> Option<gpui::Stateful<gpui::Div>> {
+pub(super) fn answer(
+    pane: &ElementId,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<gpui::Stateful<gpui::Div>> {
     let ctx = cx.try_global::<Host>()?.0.clone();
-    let roll = ctx.get(ANSWER)?;
-    if roll.place != Some(place_key(pane)) {
-        return None;
-    }
+    let roll = ctx.get(ANSWER);
+    let roll = roll.filter(|roll| roll.place == Some(place_key(pane)));
+    let natural = roll.as_ref().and_then(|roll| roll.natural);
+    let turn = super::d20::turn((pane.clone(), "die"), natural, window, cx);
+    let roll = roll?;
     let c = colors();
     let name = format!("{} · {}", roll.entry, roll.name);
     let mut words = super::wrapping_row()
@@ -79,9 +84,13 @@ pub(super) fn answer(pane: &ElementId, cx: &App) -> Option<gpui::Stateful<gpui::
         .min_w_0()
         .gap_x(S)
         .child(super::text(Type::Small, c.muted, name).max_w_full());
-    for (total, dice) in &roll.totals {
+    for (at, (total, dice)) in roll.totals.iter().enumerate() {
+        let total = super::text(Type::Strong, c.text, total.clone()).max_w_full();
+        let die = natural.filter(|_| at == 0);
+        let die = die.map(|natural| super::d20::die(natural.face, turn));
         words = words
-            .child(super::text(Type::Strong, c.text, total.clone()).max_w_full())
+            .children(die)
+            .child(total)
             .child(super::text(Type::Small, c.muted, dice.clone()).max_w_full());
     }
     let close = ElementId::from((pane.clone(), "hide-roll"));

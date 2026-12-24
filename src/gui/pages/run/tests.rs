@@ -16,8 +16,8 @@ use std::path::PathBuf;
 
 pub(super) const SHRINE: &str = "Encounters/Shrine of Cinders.md";
 pub(crate) const CASTER: &str = "Ember Cultist";
-pub(super) const WOLF: &str = "Cinder Wolf 1";
-pub(super) const OTHER: &str = "Cinder Wolf 2";
+pub(crate) const WOLF: &str = "Cinder Wolf 1";
+pub(crate) const OTHER: &str = "Cinder Wolf 2";
 pub(super) const HERO: &str = "Brannoch Vale";
 pub(super) const PLAYER: &str = "Iselle Marrowind";
 const SABLE: &str = "Sable Harrowgate";

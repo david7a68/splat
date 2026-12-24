@@ -133,7 +133,7 @@ impl ParentElement for Pane {
 }
 
 impl RenderOnce for Pane {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let body = v_flex().w_full().children(self.body);
         let body_id = ElementId::from((self.id.clone(), "body"));
         let mut lines = self.footer;
@@ -168,7 +168,7 @@ impl RenderOnce for Pane {
         let pane = super::PaneStop::new(self.id.clone()).surface(div());
         let rolls = self.rolls_of.as_ref().unwrap_or(&self.id);
         let pane = super::roll_link::place(pane, rolls);
-        let rolled = super::roll_link::answer(rolls, cx);
+        let rolled = super::roll_link::answer(rolls, window, cx);
         let (sides, ends) = self.padding;
         pane.px(sides)
             .py(ends)

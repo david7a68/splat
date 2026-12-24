@@ -111,6 +111,7 @@ pub(crate) fn beside(
             .child(dock::dice(run, cx));
         kit::menu::layer_for(&id, roller, window, cx).into_any_element()
     });
+    let turn = dock::die_turn(run, window, cx);
     let head = kit::v_flex()
         .id("run-beside")
         .track_focus(&focus)
@@ -118,8 +119,8 @@ pub(crate) fn beside(
         .px(theme::M)
         .pt(theme::S);
     let head = super::page_keys(head, cx)
-        .child(dock::render(run, Panel::Reference, inner, cx))
-        .child(panel::compact_actions(run, inner, window, cx))
+        .child(dock::render(run, Panel::Reference, inner, turn, cx))
+        .child(panel::compact_actions(run, inner, turn, window, cx))
         .children(dice)
         .child(kit::rule());
     Some(head.into_any_element())

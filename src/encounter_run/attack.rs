@@ -1,7 +1,7 @@
 //! One attack: its target, its roll, whether it hits, and what Enter does next.
 use super::rolling::damage_of;
 use super::{FocusTarget, Run};
-use crate::rolls::{self, ArmedAction, Mode, Outcome};
+use crate::rolls::{self, ArmedAction, Mode, Natural, Outcome};
 
 /// One press of an action makes one attack. A save stays at `Aim` until its damage is applied.
 #[derive(Clone, Debug, Default)]
@@ -24,6 +24,8 @@ pub struct Strike {
     pub hit: Option<bool>,
     /// What the verdict comes from. None: the player rolls.
     pub total: Option<String>,
+    /// The face of its die, when it is a natural 20 or a natural 1.
+    pub natural: Option<i64>,
     pub detail: String,
     /// What it deals when it hits, and whether the DM typed it.
     pub(super) damage: Option<(String, bool)>,
@@ -91,6 +93,7 @@ impl Run {
 
     pub(super) fn show_attack(&mut self, row: usize, outcome: &Outcome) {
         self.aim(row);
+        self.natural = Natural::of(outcome.first.as_ref()).map(|natural| (natural, true));
         let armor = self.rows()[row].armor_class;
         let first = outcome.first.as_ref();
         // A natural 20 or 1 decides alone, whatever the total is.
@@ -105,13 +108,17 @@ impl Run {
             _ => armor.map(|armor| first.total >= armor),
         });
         let parts = rolls::plain::outcome_parts(outcome).into_iter();
-        let hovers = parts.filter_map(|part| Some(format!("{}: {}", part.words, part.hover?)));
+        let hovers = parts.map(|part| match part.hover {
+            Some(hover) => format!("{}: {hover}", part.words),
+            None => part.words,
+        });
         let damage = outcome.damage.as_ref();
         let dealt = damage.map(|damage| (damage.total.max(0).to_string(), false));
         self.set_stage(Stage::Rolled(Strike {
             row,
             hit,
             total,
+            natural: first.and_then(rolls::Rolled::natural_face),
             detail: hovers.collect::<Vec<_>>().join("\n"),
             damage: dealt.clone(),
             ..Strike::default()

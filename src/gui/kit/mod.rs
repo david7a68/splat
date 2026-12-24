@@ -63,6 +63,7 @@ pub mod comparison;
 mod copied;
 pub use copied::Copied;
 pub mod creature_filter;
+pub mod d20;
 pub mod dialog;
 pub mod drag;
 pub mod edge;

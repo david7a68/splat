@@ -531,6 +531,12 @@ fn controls<V: Host>(
             .item(kit::MenuItem::new("Roll the bite").on_click(press(cx, "Roll the bite")))
             .item(kit::MenuItem::new("Skip the bite").on_click(press(cx, "Skip the bite"))),
         );
+    // The die stands before the words of its roll. A page turns it with d20::turn().
+    let die = |face, word: &'static str| {
+        let word = kit::text(theme::Type::Title, kit::d20::color(face), word);
+        row().child(kit::d20::die(face, 0.0)).child(word)
+    };
+    let choices = choices.child(die(20, "Crit")).child(die(1, "Miss"));
     let saved = kit::PaneStop::new("g-saved");
     let undo_save = kit::on_act(cx, |root| {
         root.gallery_mut().record("Undo save Bridge Ambush");

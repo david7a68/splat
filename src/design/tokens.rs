@@ -58,7 +58,8 @@ palette! {
         sync: Sync { off, first_read, matching, pending, conflict, read_only, error },
         connection: Connection { connected, offline, busy },
         document: Document { clean, unsaved, saved, invalid, external, read_only },
-        result: ResultTones { error, warning, success, info }
+        result: ResultTones { error, warning, success, info },
+        roll: Roll { best }
     }
 }
 
@@ -147,6 +148,7 @@ pub const DARK: Colors = Colors {
         success: GREEN,
         info: MUTED,
     },
+    roll: Roll { best: SAND },
 };
 
 pub fn colors() -> &'static Colors {
@@ -165,6 +167,9 @@ pub const XXL: f32 = 32.0;
 pub const ICON_SLOT: f32 = Type::Body.size() + XS + 2.0;
 /// The minimum size of every target (WCAG 2.5.8).
 pub const MIN_TARGET: f32 = 24.0;
+
+/// The die of a natural 20 or a natural 1.
+pub const DIE: f32 = 24.0;
 
 pub const RADIUS_CONTROL: f32 = 3.0;
 pub const RADIUS_LAYER: f32 = 6.0;
