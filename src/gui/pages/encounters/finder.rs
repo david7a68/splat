@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::design::memo::Revision;
-use crate::gui::theme::{Density, TypeExt, TypeFace as _};
+use crate::gui::theme::{Density, READER_MEASURE, TypeExt, TypeFace as _};
 use crate::state_context::Slot;
 use gpui::{StatefulInteractiveElement as _, px};
 use splat_content::content::creature_filter::{Facet, Filter, Filtered};
@@ -713,7 +713,13 @@ pub(super) fn reader(
         let item = &index.items[at];
         let id = item.entry.id;
         let name = row.map_or(&item.entry.name, |row| &row.name);
-        let title = entry::lookup_head(item, name, None, cx);
+        let title = kit::v_flex().flex_1().min_w_0();
+        let title = title.child(entry::name_line(name, None));
+        let title = kit::flex_row()
+            .items_start()
+            .max_w(READER_MEASURE)
+            .child(title.child(entry::lookup_subtitle(item, None)))
+            .children(entry::art_beside(&item.entry, cx));
         let title = kit::target(div().child(title), format!("Stat block for {name}"));
         let file = crate::lookup::NoteFile::of(&item.entry);
         let key = |part| (part, id.as_u128() as u64);

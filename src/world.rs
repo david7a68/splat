@@ -1387,6 +1387,14 @@ pub fn new_body(name: &str) -> String {
     format!("# {name}\n")
 }
 
+/// A note with headings only, or with nothing.
+pub fn has_no_words(body: &str) -> bool {
+    body.lines().all(|line| {
+        let words = line.trim_start_matches('#');
+        line.trim().is_empty() || words.len() < line.len() && !words.starts_with(|c| c != ' ')
+    })
+}
+
 fn plain_body(name: &str, details: &str) -> String {
     let mut text = new_body(name);
     if !details.is_empty() {

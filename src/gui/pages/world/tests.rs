@@ -1181,9 +1181,16 @@ fn world_fields_are_written_in_place() {
                 shell.show_note(id);
             }
         };
+        // The disk is checked before this: a menu that opens can save the words too.
+        let edit = |shell: &mut Shell| {
+            if lookup {
+                shell.edit_fields();
+            }
+        };
         let root = shell.campaign().path;
         let file = root.join("NPCs/Reed.md");
         open(shell, reed);
+        edit(shell);
         shell.click("Add field");
         shell.press("v enter escape enter v enter");
         shell.expect_unclipped(Query::menu("Partially revealed"));
@@ -1211,7 +1218,12 @@ fn world_fields_are_written_in_place() {
         shell.choose_menu("Add field", "Edit text fields");
         shell.click("Portrait");
         shell.press("tab escape");
-        shell.expect_no_target("Done", "Escape closes the form");
+        let form = |shell: &mut Shell| {
+            shell.read_app(|app| app.world_page.reader.form || app.lookup.reader.form)
+        };
+        assert!(!form(shell), "Escape closes the form");
+        let done = ["id:world-fields-done", "id:lookup-world-fields-done"][usize::from(lookup)];
+        shell.expect_no_target(done, "the form shows no more");
         shell.press("enter");
         shell.expect_unclipped(Query::menu("Edit text fields"));
         shell.press("enter");
@@ -1241,6 +1253,7 @@ fn world_fields_are_written_in_place() {
                 "the timer left the caret in place: {saved}"
             );
         }
+        edit(shell);
 
         // A press beside a field saves it and lands, and the keyboard comes back to the value.
         shell.reload_index(None);
@@ -1256,6 +1269,7 @@ fn world_fields_are_written_in_place() {
         open(shell, story);
         let saved = read_note(&file);
         assert!(saved.contains("splat_species: Dwarf"), "{saved}");
+        edit(shell);
 
         // The word that a note has already changes nothing, also when its case differs.
         let story_file = root.join("Storylines/The seal.md");
@@ -1282,6 +1296,7 @@ fn world_fields_are_written_in_place() {
             (reed, "NPCs/Reed.md", "Dead"),
         ] {
             open(shell, id);
+            edit(shell);
             let before = read_note(root.join(path));
             shell.choose_menu("Add field", "Status");
             shell.click(Query::menu(word));
@@ -1292,6 +1307,7 @@ fn world_fields_are_written_in_place() {
             shell.reload_index(None);
         }
         open(shell, story);
+        edit(shell);
         shell.choose_menu("Change type", "NPC");
         shell.reload_index(Some(story));
         assert!(read_note(&story_file).contains("splat_type: npc"));
@@ -1300,6 +1316,7 @@ fn world_fields_are_written_in_place() {
 
         shell.reload_index(None);
         open(shell, watch);
+        edit(shell);
         shell.type_in("Add member", "Reed");
         shell.press("enter");
         assert!(read_note(&file).contains("[[Bridge Watch]]"));
@@ -1352,6 +1369,9 @@ fn the_pane_with_the_keyboard_answers_its_keys() {
         shell.read_app(|app| [app.world_page.reader.form, app.lookup.reader.form])
     };
     let open_form = |shell: &mut Shell, host: usize| {
+        if host == 1 {
+            shell.edit_fields();
+        }
         shell.click(Query::under(notes[host].1, "Add field"));
         shell.click(Query::menu("Edit text fields"));
     };
@@ -1724,6 +1744,61 @@ fn a_note_is_one_page() {
     assert!(views.compact.0 > views.minimum.0 && views.desktop.0 == NOTE_MEASURE);
     assert!(!views.compact.1 && views.desktop.1, "{views:?}");
     assert!(views.full_4k.0 == NOTE_MEASURE && views.full_4k.1);
+}
+
+/// A person in Lookup: the name, who they are, and the first words, before any control that
+/// changes them. A taller window shows more of the text.
+#[test]
+fn a_person_in_lookup_starts_with_words() {
+    let views = harness::layouts("lookup-person", Seed::World, |shell| {
+        shell.flat_note("Places/Emberfall.md", "splat_type: location", "");
+        shell.flat_note("Watch.md", "splat_type: organization", "");
+        let body =
+            "Asks for papers, then for wine.\n\n".to_owned() + &"Keeps a list.\n\n".repeat(40);
+        let person = shell.flat_note(
+            "NPCs/Lady Isaura Venn.md",
+            "splat_type: npc\nsplat_occupation: gate captain\nsplat_status: alive\n\
+             splat_in: '[[Emberfall]]'\nsplat_part_of: ['[[Watch]]']",
+            &body,
+        );
+        shell.reload_index(Some(person));
+        shell.show_page(Page::Sessions);
+        shell.press("ctrl-k");
+        shell.insert_text("Isaura");
+        shell.settle();
+        shell.capture_layout("lookup-person");
+        let large = Type::Name.line_px();
+        let name = |words: &str, at: gpui::Bounds<gpui::Pixels>| {
+            words == "Lady Isaura Venn" && at.size.height >= large && at.left() > px(400.)
+        };
+        // The list has the name too, further to the top. The header is under it.
+        let names = shell
+            .texts()
+            .into_iter()
+            .filter(|(words, at)| name(words, *at));
+        let name = names.map(|(_, at)| at).max_by_key(|at| at.top()).unwrap();
+        let first = shell.text_bounds(|words| words.starts_with("Asks for papers"));
+        let below = first.expect("the first words").top() - name.top();
+        let lines = shell
+            .visible_words()
+            .filter(|words| words == "Keeps a list.");
+        let lines = lines.count();
+        shell.edit_fields();
+        shell.capture_layout("lookup-person-fields");
+        shell.expect_unclipped("Done");
+        shell.expect_unclipped("Add field");
+        (below, lines)
+    });
+    let below = views.map(|view| view.0);
+    assert!(
+        below.minimum < px(140.) && below.compact < px(140.) && below.full_4k <= below.minimum,
+        "the words start under the facts: {views:?}"
+    );
+    let lines = views.map(|view| view.1);
+    assert!(
+        lines.minimum < lines.compact && lines.compact < lines.desktop,
+        "a taller window shows more of the note: {views:?}"
+    );
 }
 
 #[test]
@@ -2475,6 +2550,7 @@ fn a_typed_name_has_one_answer_in_each_picker() {
 
     shell.show_page(Page::Sessions);
     look_up(&mut shell, "Rook");
+    shell.edit_fields();
     shell.click("Change Place");
     typed_names(
         &mut shell,
@@ -2482,7 +2558,7 @@ fn a_typed_name_has_one_answer_in_each_picker() {
         &file,
         PLACE,
     );
-    shell.press("escape");
+    shell.click("Close Lookup");
 
     // The form for another type has the same rule as the list.
     shell.show_page(Page::World);
@@ -3248,6 +3324,7 @@ fn the_world_draft_link_opens_its_reader() {
     shell.reload_index(Some(watch));
     shell.show_note(ferry);
     look_up(&mut shell, "Garrow Watch");
+    shell.edit_fields();
     shell.choose_menu("id:lookup-world-add-field", "Relationships");
     shell.type_text("Waits for");
     shell.click("Close Lookup");
@@ -3309,13 +3386,14 @@ fn world_log_and_inline_fields_in_lookup() {
     look_up(&mut shell, "Garrow Watch");
     shell.expect_no_target("Edit Garrow Watch", "Inline values only");
     let path = campaign.path.join("Factions/Garrow Watch.md");
+    shell.edit_fields();
     shell.choose_menu("Add field", "Relationships");
     shell.type_text("Guards");
     shell.press("escape");
     shell.expect_contains("Give each relationship a name");
-    // Past Link a note and Add field, to the first button of the message.
+    // Past Link a note, Add field and Done, to the first button of the message.
     shell.click("Relationships");
-    shell.press("tab tab tab escape");
+    shell.press("tab tab tab tab escape");
     assert!(shell.lookup_open(), "the message is a part of its field");
     shell.click("Discard relationships");
     shell.expect_no_target("Discard relationships", "discard closes the field");
@@ -3923,6 +4001,7 @@ fn world_part_of_safety() {
     assert_eq!(read_note(&rook_path), rook_before);
     shell.reload_index(Some(rook));
     look_up(&mut shell, "Rook");
+    shell.edit_fields();
     shell.choose_menu("id:lookup-world-change-part_of", "Remove Old Guard");
     let saved = read_note(&rook_path);
     assert!(
@@ -4138,14 +4217,14 @@ fn find_reads_the_title_and_the_values_of_a_note() {
             above && at.left() >= view.left() && !buttons.contains(&&**words)
         });
         let head: std::collections::BTreeSet<_> = head.map(|(words, _)| words).collect();
-        for words in [
-            "Captain Pell",
-            "NPC",
-            "alive",
-            "watch captain",
-            "Emberfall Watch",
-        ] {
+        for words in ["alive", "watch captain", "Emberfall Watch"] {
             assert!(head.contains(words), "{words} among {head:?}");
+        }
+        // Lookup keeps the name and the type over the text that scrolls.
+        for words in ["Captain Pell", "NPC"] {
+            assert_eq!(head.contains(words), !lookup, "{words} among {head:?}");
+            assert!(shell.finds(&find, words), "Lookup {lookup}: {words}");
+            assert_eq!(shell.marks_miss(words), None, "Lookup {lookup}");
         }
         assert_eq!(
             shell.not_found(&find, &scroll, &head),
@@ -4315,9 +4394,10 @@ fn a_search_excerpt_keeps_its_occurrence_in_world() {
         let mut shell = world("world-search-passage", default_size());
         let body = format!(
             "## Quay\n\nA vesperbell rings.\n\n{}## Quay\n\nA vesperbell rings.\n\n{}",
-            "Beside the road.\n\n".repeat(70),
+            "Beside the wall.\n\n".repeat(70),
             "After the crossing.\n\n".repeat(60)
-        );
+        ) + "A lanternfish.\n\n"
+            + &"Past the ford.\n\n".repeat(40);
         let expected = body.rfind("vesperbell").unwrap();
         let id = shell.flat_note("Road.md", "splat_type: location", &body);
         shell.reload_index(Some(id));
@@ -4327,8 +4407,76 @@ fn a_search_excerpt_keeps_its_occurrence_in_world() {
             shell.click("Search the world");
         }
         shell.insert_text("vesperbell");
+        if lookup {
+            // The first match is on the first screen, so the note opens at its top. A match
+            // further down comes to the name, which stays. The mark waits for the DM.
+            let (first, far) = (body.find("vesperbell"), body.find("lanternfish"));
+            let campaign = shell.campaign().id;
+            for (words, at, moves) in [("lanternfish", far, true), ("vesperbell", first, false)] {
+                shell.press("ctrl-k");
+                shell.replace_in(crate::lookup::SEARCH_NAME, words);
+                shell.wait(std::time::Duration::from_secs(5));
+                let (offset, marked) = shell.update(|root, window, cx| {
+                    let reader = &mut root.pages.lookup.jump;
+                    let marked = reader.editor(campaign, id, window, cx).marked(cx);
+                    (reader.scroll(id).offset().y, marked)
+                });
+                assert_eq!(offset < px(-200.), moves, "{words}: {offset:?}");
+                assert_eq!(marked.map(|marked| marked.start), at, "{words}");
+                let name = shell.unique_text(|text, at| text == "Road" && at.left() > px(700.));
+                assert!(name.is_some(), "{words}: the name stays in view");
+            }
+            let marked = |shell: &mut Shell| {
+                shell.update(|root, window, cx| {
+                    let reader = root.pages.lookup.jump.editor(campaign, id, window, cx);
+                    reader.marked(cx).map(|marked| marked.start)
+                })
+            };
+            let find = |shell: &mut Shell, words: &str| {
+                shell.press("ctrl-k");
+                shell.replace_in(crate::lookup::SEARCH_NAME, words);
+                shell.settle();
+            };
+            find(&mut shell, "lanternfish");
+            shell.update(|root, window, cx| {
+                let reader = root.pages.lookup.jump.editor(campaign, id, window, cx);
+                reader.set_caret(0, window, cx);
+            });
+            assert_eq!(marked(&mut shell), far, "the caret can move");
+            find(&mut shell, "Road");
+            assert_eq!(marked(&mut shell), None, "the name matches, not the text");
+            // The controls of the fields are far above the passage. They come into view.
+            find(&mut shell, "lanternfish");
+            shell.edit_fields();
+            let first = shell.expect_unclipped("Change type");
+            let focused = crate::gui::kit::probe::focused().map(|(at, _)| at);
+            assert_eq!(focused, Some(first), "the first control has the keyboard");
+            shell.press("escape");
+            assert_eq!(marked(&mut shell), far, "and the text did not change");
+            shell.update(|root, window, cx| {
+                let reader = root.pages.lookup.jump.editor(campaign, id, window, cx);
+                reader.focus(window, cx);
+            });
+            shell.insert_text("x");
+            assert_eq!(marked(&mut shell), None, "an edit ends the mark");
+            shell.press("ctrl-z");
+            find(&mut shell, "vesperbell");
+        }
         if !lookup {
             shell.press("enter");
+            let marked = |shell: &mut Shell| {
+                let campaign = shell.campaign().id;
+                shell.update(|root, window, cx| {
+                    let reader = root.pages.world.jump.editor(campaign, id, window, cx);
+                    reader.marked(cx).is_some()
+                })
+            };
+            assert!(marked(&mut shell), "World marks the match");
+            for (words, marks) in [("Road", false), ("vesperbell", true)] {
+                shell.replace_in("Search the world", words);
+                shell.press("enter");
+                assert_eq!(marked(&mut shell), marks, "{words}");
+            }
         }
         shell.click(if lookup {
             "id:lookup-world-sections"

@@ -1186,6 +1186,11 @@ impl Lookup {
             self.show_typed(Showing::Entry(at), target.is_some());
             let id = index.items[at].entry.id;
             self.reader.show_passage(Some(id), target.clone());
+            if target.is_none() && index.items[at].in_world() {
+                // The name matches, so the note opens without the mark of an earlier search.
+                self.visits.restore(self.index_campaign(), id, 0);
+                self.here.seen.passage = 0;
+            }
             self.jump_to(target);
         }
         self.here.highlight = Some(row);
