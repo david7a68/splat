@@ -5086,12 +5086,23 @@ fn world_file_commands() {
         focused.contains(&shell.expect_unclipped(&row(id)).center()),
         "Rename returns the focus ring to its own row"
     );
-    // From the page, F2 names the open note. From Lookup beside it, F2 does nothing.
-    shell.update(|root, window, cx| window.focus(&root.focus, cx));
+    // From its text, F2 names the open note. From Lookup beside it, F2 does nothing.
+    let campaign = shell.campaign().id;
+    let writes = shell.update(|root, window, cx| {
+        let editor = root.pages.world.jump.editor(campaign, id, window, cx);
+        editor.focus(window, cx);
+        root.pages.world.jump.writing(window, cx)
+    });
+    assert_eq!(writes, Some((campaign, id)), "the keyboard is in the text");
     shell.press("f2");
     shell.expect_contains("Rename “Aryn”");
-    shell.press("escape ctrl-k f2");
-    shell.expect_no_target("New name", "the keyboard is in Lookup");
+    shell.press("escape");
+    shell.click(&row(id));
+    shell.press("ctrl-k");
+    let page = shell.update(|root, window, cx| root.focus.contains_focused(window, cx));
+    assert!(shell.lookup_open() && !page, "the keyboard is in Lookup");
+    shell.press("f2");
+    shell.expect_no_target("New name", "F2 in Lookup");
     shell.press("escape");
     let root = shell.campaign().path;
     let path = root.join("NPCs/Aryn.md");

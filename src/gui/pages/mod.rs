@@ -161,8 +161,11 @@ pub(crate) fn rename_key(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
+    // A card of a canvas beside the session has no name here.
+    let on_card = canvas::board_focus(root);
     if !super::keys::renames(event, cx)
         || root.modal_open(window, cx)
+        || on_card.is_some_and(|board| board.contains_focused(window, cx))
         || !root.focus.contains_focused(window, cx)
     {
         return;

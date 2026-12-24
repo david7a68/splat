@@ -1032,6 +1032,8 @@ fn a_party_made_by_hand() {
     shell.click("Party");
     shell.expect_words("No characters yet");
     shell.capture("party__12-no-party-yet__960x640");
+    let add = shell.expect_unclipped("id:party-empty-add").center();
+    shell.hint_at(add, "New character (Ctrl+N)");
     shell.block_campaign_drafts();
     shell.press("ctrl-n");
     shell.type_text("Ana Brightwater");
