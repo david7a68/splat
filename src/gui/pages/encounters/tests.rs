@@ -143,7 +143,7 @@ fn a_draft_resumes_its_fight_and_waits_for_another() {
         let row = &ledger.rows[ledger.row_of(&format!("run:{}", path.display())).unwrap()];
         assert!(
             row.detail
-                .starts_with(&format!("Duplicate identity: {short} · ")),
+                .starts_with(&format!("Two files have this fight: {short} · ")),
             "{}",
             row.detail
         );
@@ -843,6 +843,15 @@ fn a_new_encounter_is_built_saved_and_removed() {
     shell.type_text("Ashfall Crossing");
     assert_eq!(shell.draft_name(), Some("Ashfall Crossing".to_owned()));
     shell.capture("encounter-build__02-new-encounter__1200x800");
+    let before = roster_len(&mut shell);
+    shell.key_down("enter");
+    shell.repeat_key("enter");
+    shell.key_up("enter");
+    assert_eq!(
+        roster_len(&mut shell),
+        before,
+        "holding Enter from the name added a creature"
+    );
     shell.click("id:participant-party");
     assert!(shown(&mut shell, "Party in roster"));
     shell.capture("encounter-build__02b-party-source__1200x800");
@@ -902,7 +911,7 @@ fn a_new_encounter_is_built_saved_and_removed() {
         })
         .collect::<Vec<_>>()
     });
-    shell.press("down down");
+    shell.press("down");
     shell.press("shift-f10");
     shell.expect_bounds("Open in Lookup", "the active result’s menu");
     shell.press("escape enter");
@@ -3278,6 +3287,34 @@ fn a_creature_deleted_outside_splat_refuses_start_and_save() {
             reload(&mut shell);
         }
     }
+    shell.click("id:encounter-back");
+    let neighbour = cultist.with_file_name("Cinder Wolf.md");
+    let other = std::fs::read_to_string(&neighbour).unwrap();
+    std::fs::write(
+        &neighbour,
+        other.replace("Cinder Wolf", "Ember Cultist Guard"),
+    )
+    .unwrap();
+    reload(&mut shell);
+    shell.click("New encounter");
+    shell.type_in("Find a creature or party member", "Ember Cultist");
+    shell.expect_unclipped("Add Ember Cultist Guard");
+    shell.click(Query::child("encounter-results", "row-0", "Ember Cultist"));
+    shell.expect_unclipped("Stat block for Ember Cultist");
+    std::fs::remove_file(&cultist).unwrap();
+    shell.update_and_notify(|root| root.app.encounters.reload());
+    shell.settle();
+    shell.expect_contains("This creature is no longer in the list.");
+    shell.expect_no_target("id:finder-add", "a removed result cannot add its neighbour");
+    shell.press("escape");
+    shell.expect_unclipped("Find a creature or party member");
+    shell.expect_unclipped("Add Ember Cultist Guard");
+    assert!(
+        !shell
+            .roster_lines()
+            .iter()
+            .any(|row| row.name == "Ember Cultist Guard")
+    );
 }
 
 /// The same open draft with and without Lookup.
@@ -3412,6 +3449,243 @@ fn editor_layout(name: &str, roster: Roster) {
         (lookup.minimum.adds, lookup.narrow.adds, lookup.compact.adds),
         (0, 0, 0)
     );
+}
+
+/// Compare a creature without losing the roster or typing the search again.
+#[test]
+fn creature_finder_layout() {
+    const SEARCH: &str = "Find a creature or party member";
+    let sizes = crate::gui::harness::layouts("creature-finder", Seed::Campaign, |shell| {
+        ready(shell);
+        shell.type_in("New encounter", "Watchtower siege");
+        shell.replace_in(
+            "Read-aloud and notes",
+            concat!(
+                "The tower leans over the river.\nA bell tolls twice.\n",
+                "The gate is open.\nFresh tracks lead inside.\n",
+                "The bridge is slippery.\nA scout waits by the door.\n",
+                "The archers have cover.\nThe stairs are rotten.\n",
+                "The key hangs on a nail.\nThe roof is open to the sky.\n",
+                "The captain knows the password.\nThe ferryman can help."
+            ),
+        );
+        for name in [
+            "Guard",
+            "Wolf",
+            "Scout",
+            "Bandit",
+            "Goblin Warrior",
+            "Goblin Boss",
+        ] {
+            shell.replace_in(SEARCH, name);
+            shell.click(&format!("Add {name}"));
+        }
+        shell.click("Clear creature search");
+        let adds = shell.whole_rows("add:");
+        shell.replace_in(SEARCH, "goblin");
+        shell.settle();
+        let wide = shell.size().width >= px(1920.);
+        let pinned = shell.expect_unclipped("Pinned difficulty");
+        let search = shell.expect_unclipped(SEARCH);
+        shell.capture_layout("creature-finder");
+        shell.expect_contains("1 in roster");
+        let preview = shell.expect_text("After add · XP 650 · Low".into());
+        let mark = shell.expect_unclipped("Marked creature");
+        assert!(preview.bottom() < mark.bottom() && preview.right() < mark.right());
+        shell.expect_contains("Small fey");
+        let title = "Stat block for Goblin Boss";
+        let origin = wide.then(|| shell.expect_unclipped(title).origin);
+        if let Some(origin) = origin {
+            assert!(origin.x > search.right());
+        } else {
+            shell.expect_no_target(title, "results wait for a press");
+        }
+        shell.press("down");
+        shell.expect_contains("After add · XP 475");
+        if let Some(origin) = origin {
+            assert_eq!(
+                shell
+                    .expect_unclipped("Stat block for Goblin Minion")
+                    .origin,
+                origin
+            );
+            shell.type_then_press_unsettled("", "down up up enter");
+            let added = shell.roster_lines().pop().unwrap();
+            assert_eq!((added.name.as_str(), added.count), ("Goblin Boss", 2));
+            assert_eq!(shell.expect_unclipped(title).origin, origin);
+            shell.expect_contains("After add · XP 850");
+            assert!(roster_difficulty(shell).contains("650"));
+            shell.press("enter enter");
+        } else {
+            shell.expect_unclipped(SEARCH);
+            shell.click(Query::child("encounter-results", "row-0", "Goblin Boss"));
+            shell.expect_unclipped(title);
+            shell.expect_unclipped("Results");
+            assert_eq!(shell.expect_unclipped("Pinned difficulty"), pinned);
+            shell.capture_layout("creature-finder-read");
+            shell.press("escape");
+            shell.expect_target(SEARCH, "Escape from Results closes only the reader");
+            shell.click(Query::child("encounter-results", "row-0", "Goblin Boss"));
+            let name = shell.bounds(title).unwrap().center();
+            shell.click_at(name);
+            shell.press("escape");
+            shell.expect_target(SEARCH, "Escape closes the stat block");
+            shell.expect_unclipped(SEARCH);
+            shell.press("ctrl-a ctrl-c");
+            shell.expect_clipboard("goblin", "Escape returns the search and keyboard");
+            shell.press("up enter enter enter");
+        }
+        shell.expect_contains("4 in roster");
+        let boss = shell.roster_lines().pop().unwrap();
+        assert_eq!((boss.name.as_str(), boss.count), ("Goblin Boss", 4));
+        shell.press("ctrl-a ctrl-c");
+        shell.expect_clipboard("goblin", "Enter keeps the search active");
+        if shell.size() == size(px(960.), px(640.)) {
+            shell.click("Filter by CR");
+            shell.expect_unclipped("Filter CR 1");
+            shell.capture_layout("creature-finder-cr");
+            shell.click("Filter CR 1");
+            shell.press("escape");
+            shell.expect_unclipped("Remove filter CR 1");
+            shell.click("Filter by Type");
+            shell.expect_unclipped("Filter Type: Fey");
+            shell.capture_layout("creature-finder-type");
+            shell.click("Filter Type: Fey");
+            shell.press("escape");
+            shell.expect_unclipped("Remove filter Type: Fey");
+            shell.expect_unclipped("Add Goblin Boss");
+            shell.expect_no_target("Add Goblin Minion", "CR excludes the minion");
+            shell.click("Clear filters");
+            shell.expect_unclipped("Add Goblin Minion");
+        }
+        shell.replace_in(SEARCH, "zzzzzzzzzzzzzz");
+        shell.expect_no_target(title, "no block for an empty search result");
+        shell.click(&format!("id:roster-read:{}", boss.key));
+        shell.expect_unclipped(title);
+        shell.click("Results");
+        shell.press("ctrl-a ctrl-c");
+        shell.expect_clipboard("zzzzzzzzzzzzzz", "the roster leaves the query in place");
+        if shell.size() == size(px(1200.), px(800.)) {
+            shell.replace_in(SEARCH, "goblin");
+            let before = roster_difficulty(shell);
+            shell.press("down enter");
+            assert_ne!(roster_difficulty(shell), before);
+            let after = shell.roster_lines().pop().unwrap();
+            assert_eq!(after.name, "Goblin Minion");
+            shell.click("Undo add Goblin Minion");
+            assert_eq!(roster_difficulty(shell), before);
+            assert!(!shell.roster_lines().iter().any(|row| row.key == after.key));
+            assert_eq!(
+                shell.read_app(|app| app.encounters.search.clone()),
+                "goblin"
+            );
+            shell.click(SEARCH);
+            shell.press("enter");
+            assert_eq!(shell.roster_lines().pop().unwrap().name, "Goblin Minion");
+            shell.click("Undo add Goblin Minion");
+            shell.click(Query::child("encounter-results", "row-0", "Goblin Boss"));
+            let heading = shell.expect_unclipped(title);
+            let edge = |x| gpui::point(x, heading.top() + px(14.));
+            shell.drag(
+                edge(heading.left() + px(1.)),
+                edge(heading.right() - px(1.)),
+            );
+            shell.press("ctrl-c");
+            shell.expect_clipboard("Goblin Boss", "the stat block owns the selection");
+            shell.expect_focus("id:finder-back");
+            shell.press("escape");
+            shell.expect_unclipped(SEARCH);
+            shell.click(Query::child("encounter-results", "row-0", "Goblin Boss"));
+            shell.click("Add Goblin Boss from stat block");
+            assert_eq!(shell.roster_lines().last().unwrap().count, 5);
+            shell.press("ctrl-a ctrl-c");
+            shell.expect_clipboard("goblin", "Add returns to the search");
+        }
+        if shell.size() == size(px(1920.), px(1080.)) {
+            shell.replace_in(SEARCH, "goblin");
+            shell.click(Query::child("encounter-results", "row-1", "Goblin Minion"));
+            shell.press("enter");
+            assert_eq!(shell.roster_lines().last().unwrap().name, "Goblin Minion");
+            shell.replace_in(SEARCH, "dragon");
+            let found = shell.update_app(|app| {
+                app.encounters
+                    .results(Roster::Encounter, &Default::default())
+            });
+            let name = &found.rows.last().unwrap().name;
+            let add = format!("Add {name}");
+            shell.expect_no_target(&add, "the last dragon starts out of view");
+            let list = shell.expect_unclipped("Results");
+            shell.scroll(
+                list.center(),
+                gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-6000.))),
+                Default::default(),
+            );
+            shell.settle();
+            shell.expect_unclipped(&add);
+            shell.click(&add);
+            shell.expect_unclipped(&format!("Stat block for {name}"));
+            shell.press("enter");
+            let twice = shell.roster_lines().pop().unwrap();
+            assert_eq!((&twice.name, twice.count), (name, 2));
+
+            let notes = "Read-aloud and notes";
+            shell.replace_in(notes, &"Hold the bridge.\n".repeat(40));
+            shell.press("ctrl-end");
+            let place = |shell: &mut Shell| {
+                shell.read_root_window(|root, window, cx| {
+                    let key = root.app.encounters.open.draft.as_ref().unwrap().key;
+                    let note = &root.pages.encounters.notes[&key];
+                    assert!(note.focused(window, cx));
+                    (note.caret(cx), note.scroll(cx).offset().y)
+                })
+            };
+            let before = place(shell);
+            assert!(before.1 < px(0.));
+            for width in [Some(640.), None] {
+                shell.update(|_, _, cx| {
+                    crate::gui::kit::edge::set_column_width(
+                        crate::gui::kit::edge::ADD.key(),
+                        width,
+                        cx,
+                    );
+                    cx.notify();
+                });
+                assert_eq!(shell.has_target("Roster column"), width.is_none());
+                assert_eq!(place(shell).0, before.0);
+                assert!(place(shell).1 < px(0.), "the editor stays scrolled");
+                if width.is_some() {
+                    shell.replace_in(SEARCH, "goblin");
+                    shell.click(Query::child("encounter-results", "row-0", "Goblin Boss"));
+                    shell.expect_unclipped("Results");
+                    shell.click(notes);
+                    shell.press("ctrl-end");
+                    assert_eq!(place(shell).0, before.0);
+                }
+            }
+            for in_notes in [true, false] {
+                shell.resize(1200., 800.);
+                shell.click(Query::child("encounter-results", "row-0", "Goblin Boss"));
+                shell.expect_unclipped("id:finder-back");
+                shell.expect_no_target(SEARCH, "the explicit reader replaces the results");
+                if in_notes {
+                    shell.click(notes);
+                    shell.press("ctrl-end");
+                }
+                shell.resize(1920., 1080.);
+                shell.expect_unclipped(SEARCH);
+                shell.expect_unclipped(title);
+                if in_notes {
+                    assert_eq!(place(shell).0, before.0);
+                } else {
+                    shell.press("ctrl-a ctrl-c");
+                    shell.expect_clipboard("goblin", "the search takes over from Results");
+                }
+            }
+        }
+        (adds, search.size.width)
+    });
+    assert!(sizes.minimum.0 < sizes.narrow.0 && sizes.desktop.0 < sizes.tall.0);
+    assert!(sizes.minimum.1 < sizes.compact.1 && sizes.desktop.1 < sizes.full_4k.1);
 }
 
 /// Each larger window shows more of the encounter, also beside Lookup.
@@ -3705,6 +3979,14 @@ pub(crate) fn add_rook_to_new_encounter(shell: &mut Shell, name: &str) -> String
 fn an_npc_is_found_and_added_by_its_name() {
     let mut shell = Shell::new("npc-in-encounter", Seed::Campaign);
     let text = add_rook_to_new_encounter(&mut shell, "Rook's ambush");
+    let rows = shell.roster_names().unwrap();
+    shell.press("end");
+    let mark = shell.expect_unclipped("Marked creature");
+    shell.press("enter ctrl-a ctrl-c");
+    shell.expect_clipboard("Rook Ambry", "a refused add keeps the search");
+    shell.expect_contains("In roster");
+    assert_eq!(shell.expect_unclipped("Marked creature"), mark);
+    assert_eq!(shell.roster_names().unwrap(), rows);
     let campaign = shell.campaign();
     shell.press("ctrl-k");
     shell.expect_index();

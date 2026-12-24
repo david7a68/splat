@@ -3,6 +3,7 @@ use crate::gui::kit::{v_flex, wrapping_row};
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div, px,
 };
+use splat_content::content::creature_filter::{Facet, Filter};
 use theme::{L, S};
 
 mod layouts;
@@ -55,6 +56,7 @@ pub(crate) struct Gallery {
     pub name: String,
     pub remember: bool,
     pub sync: bool,
+    filter: Filter,
     pub tab: usize,
     pub kind: Option<&'static str>,
     pub dialog: bool,
@@ -441,6 +443,24 @@ fn controls<V: Host>(
             *value = !*value;
         })
     };
+    let values = || {
+        std::sync::Arc::new(std::collections::BTreeMap::from([
+            (Facet::Challenge, vec![("1/4".into(), 3), ("1".into(), 2)]),
+            (Facet::Type, vec![("Fey".into(), 3), ("Dragon".into(), 2)]),
+            (Facet::Size, vec![("Small".into(), 5)]),
+        ]))
+    };
+    let filter = kit::FilterBar::with_shortcuts(
+        "g-filter",
+        &gallery.filter,
+        values,
+        &[Facet::Challenge, Facet::Type],
+        window,
+        cx,
+    )
+    .on_change(kit::on_edit(cx, |root: &mut V, filter: &Filter| {
+        root.gallery_mut().filter = filter.clone()
+    }));
     let choices = row()
         .child(
             // A popup blocks pane steps. For actions that stay beside a selection,
@@ -474,6 +494,7 @@ fn controls<V: Host>(
                 })),
             ),
         )
+        .child(filter)
         .child(
             kit::Checkbox::new("g-remember", "Remember my sign-in", gallery.remember)
                 .on_click(toggle(|g| &mut g.remember)),

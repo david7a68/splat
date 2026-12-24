@@ -2412,11 +2412,11 @@ fn a_saved_fight_opens_beside_the_draft_and_history_writes_nothing() {
     desk.page.read_runs_again(&active);
     let runs = desk.runs();
     assert_eq!(runs.len(), 2, "{runs:?}");
-    assert!(runs[1].contains("Duplicate identity:"), "{runs:?}");
+    assert!(runs[1].contains("Two files have this fight:"), "{runs:?}");
     for (row, file) in runs.iter().zip([&path, &copy]) {
         let short = file.strip_prefix(&active.path).unwrap().display();
         assert!(
-            row.contains(&format!("Duplicate identity: {short} · ")),
+            row.contains(&format!("Two files have this fight: {short} · ")),
             "{row}"
         );
         assert_eq!(row.matches(".json").count(), 1, "{row}");
@@ -2597,10 +2597,10 @@ fn a_move_of_the_runs_takes_only_the_files_the_dm_reviewed() {
     assert!(desk.page.folder_unsaved(CombatFolder::Runs) && path.exists());
     assert!(words(&mut desk).contains("Resolve duplicate run IDs"));
     desk.page.read_runs_again(&active);
-    assert!(desk.runs()[0].contains("Duplicate identity:"));
+    assert!(desk.runs()[0].contains("Two files have this fight:"));
     fs::remove_file(&twin).unwrap();
     desk.page.read_runs_again(&active);
-    assert!(!desk.runs()[0].contains("Duplicate identity:"));
+    assert!(!desk.runs()[0].contains("Two files have this fight:"));
     run.campaign = active.id;
     run.name = "Changed".into();
     let changed = serde_json::to_vec(&run).unwrap();
