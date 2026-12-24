@@ -450,13 +450,10 @@ fn fight_rows(heading: &'static str, rows: &[FightLine], window: &Window) -> Div
         .ceil()
         .min(PANEL_MIN_WIDTH * 0.45);
     let rows = rows.iter().map(|row| {
-        let word = |(at, (words, color)): (usize, &(String, crate::design::Color))| {
-            let dot = (at > 0).then(|| div().text_color(c.muted).child(" · "));
-            let words = kit::text(Type::Small, theme::color(*color), words.clone());
-            kit::flex_row().children(dot).child(words)
-        };
-        let rest = kit::flex_row().flex_wrap().items_baseline();
-        let rest = rest.children(row.rest.iter().enumerate().map(word));
+        let rest = row.rest.iter();
+        let rest =
+            rest.map(|(words, color)| kit::text(Type::Small, theme::color(*color), words.clone()));
+        let rest = kit::fact::dotted_facts(rest);
         let temporary = row.temp.clone();
         let values = kit::flex_row()
             .flex_wrap()

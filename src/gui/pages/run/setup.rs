@@ -288,14 +288,11 @@ fn row(
         window.focus(&focus, cx);
     }
     let label = kit::focus::stop(label, id("row"), Some(focus), kit::focus::Ring::Border);
-    let mut line = kit::flex_row().flex_wrap().items_center().gap_x(theme::XS);
-    for (at, (words, color)) in detail.into_iter().enumerate() {
-        line = line
-            .when(at > 0, |line| line.child(kit::secondary_text("·")))
-            .child(kit::text(Type::Small, color, words));
-    }
-    let detail = line
+    let detail = detail.into_iter();
+    let detail = detail.map(|(words, color)| kit::text(Type::Small, color, words));
+    let detail = div()
         .id(id("detail"))
+        .child(kit::fact::dotted_facts(detail))
         .px(theme::S)
         .pb(theme::XS)
         .cursor_pointer()

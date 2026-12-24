@@ -83,15 +83,6 @@ fn small(words: impl Into<SharedString>) -> AnyElement {
     kit::secondary_text(words).into_any_element()
 }
 
-fn dotted(parts: Vec<AnyElement>) -> AnyElement {
-    let line = kit::flex_row().flex_wrap().items_baseline().gap_x(XS);
-    let parts = parts.into_iter().enumerate();
-    let line = parts.fold(line, |line, (at, part)| {
-        line.children((at > 0).then(|| small("·"))).child(part)
-    });
-    line.into_any_element()
-}
-
 pub(crate) fn in_notes() -> AnyElement {
     let saved = colors().document.saved;
     kit::status(&kit::Status::new(icons::OK, "In notes", saved)).into_any_element()
@@ -613,7 +604,7 @@ impl Line {
             let under = |part| div().pl(LEAD).child(part);
             let second = match self.second.len() {
                 0 | 1 => self.second.pop(),
-                _ => Some(dotted(self.second)),
+                _ => Some(kit::fact::dotted_facts(self.second).into_any_element()),
             };
             kit::v_flex()
                 .w_full()
@@ -1280,7 +1271,7 @@ fn fight_block(
         .on_click(go(cx, PlanAct::OpenEventOnTimeline(key.to_owned())));
     let links = [log.into_any_element(), whole.into_any_element()];
     let links = links.into_iter().chain([line.into_any_element()]);
-    let links = dotted(links.collect());
+    let links = kit::fact::dotted_facts(links);
     // A third of the reader's measure.
     let fits = (theme::READER_MEASURE / 3. / Type::Small.line_px()) as usize;
     let entries = fight.log.iter().take(fits).enumerate().filter(|_| open);

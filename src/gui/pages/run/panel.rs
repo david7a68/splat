@@ -386,15 +386,12 @@ fn linked_sheet(
     let state = run.row_sync_word(index);
     let status = state.map_or_else(known, super::roster::sync_status);
     let age = splat_party::party::record_age(record);
-    let facts = kit::flex_row()
-        .flex_wrap()
-        .flex_1()
-        .min_w_0()
-        .items_center()
-        .child(kit::status(&status))
-        .child(kit::secondary_text(format!(
-            " · Last read {age} · HP from this fight"
-        )));
+    let facts = [
+        kit::status(&status).into_any_element(),
+        kit::secondary_text(format!("Last read {age}")).into_any_element(),
+        kit::secondary_text("HP from this fight").into_any_element(),
+    ];
+    let facts = kit::fact::dotted_facts(facts).flex_1();
     let art = run.row_art(&root.ctx, p);
     let name = &record.definition.splat_name;
     let art = art.map(|path| kit::portrait(Some(path.as_path()), name, theme::XXL));

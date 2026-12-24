@@ -1593,6 +1593,21 @@ fn a_linked_player_plays_from_the_sheet() {
     shell.wait_until("the party's sheets", |root| {
         !root.app.party.reader.sheets.is_empty()
     });
+    // In a narrow window the facts under the tabs wrap, and no line of them starts with a dot.
+    shell.click(PLAYER);
+    shell.resize(960.0, 640.0);
+    let texts = shell.texts();
+    let fact = |start: &str| {
+        let mut texts = texts.iter();
+        let found = texts.find(|(words, _)| words.contains(start));
+        found.unwrap_or_else(|| panic!("no {start:?} among {texts:?}"))
+    };
+    let (own, wrapped) = fact("HP from this fight");
+    assert!(!own.trim_start().starts_with('·'), "{own:?} at {wrapped:?}");
+    let above = fact("Last read").1;
+    assert!(above.bottom() <= wrapped.top(), "{above:?} {wrapped:?}");
+    shell.capture("run-sync-states__07-facts-of-the-sheet__960x640");
+    shell.resize(1200.0, 1600.0);
     shell.update_app(|app| app.encounters.simulate_connection());
     shell.click_through(&["Fight menu", "Start combat sync"]);
     shell.update_app(|app| {
