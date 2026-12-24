@@ -3093,7 +3093,7 @@ fn a_move_of_the_runs_takes_only_the_files_the_dm_reviewed() {
     let active = desk.active.clone();
     let source = path.parent().unwrap().to_owned();
     let bytes = fs::read(&path).unwrap();
-    let mut run = splat_campaign::encounter_run::read_saved(&path, active.id).unwrap();
+    let mut run = splat_combat::encounter_run::read_saved(&path, active.id).unwrap();
     run.campaign = Uuid::new_v4();
     let foreign = serde_json::to_vec(&run).unwrap();
     fs::write(source.join("other.json"), &foreign).unwrap();
