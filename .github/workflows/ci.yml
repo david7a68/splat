@@ -42,7 +42,7 @@ jobs:
           cmd-format: devenv shell -- {0}
           key: ${{ hashFiles('devenv.*', 'nix/**') }}
           cache-bin: false
-          save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/pull/1405/merge' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Check formatting and run Clippy
         run: devenv shell -- check
