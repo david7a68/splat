@@ -632,6 +632,13 @@ impl Shell {
         self.after_action();
     }
 
+    /// One input as the platform sends it, with the one frame that it asks for. The other inputs
+    /// settle, and that hides a frame that is wrong.
+    pub(crate) fn input_frame(&mut self, input: PlatformInput) {
+        self.cx.simulate_platform_input(self.window, input);
+        self.cx.run_until_parked();
+    }
+
     /// One frame that an animation asked for, `time` after the last.
     pub(crate) fn display_frame(&mut self, time: Duration) {
         self.cx.advance_clock(time);
