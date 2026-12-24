@@ -415,9 +415,7 @@ impl Draw {
                             .into_any_element(),
                         false => self.paragraph(at, p, window, cx),
                     })
-                    .when(spaced, |body| {
-                        body.pb(self.spacing).child(kit::gap(p.after))
-                    })
+                    .when(spaced, |body| body.pb(self.spacing + p.after))
                     .when(written, |body| {
                         let words = p.words.line * lines as f32;
                         let body = body.min_h(p.before + words + p.after);

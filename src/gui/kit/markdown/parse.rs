@@ -741,6 +741,15 @@ impl Reader<'_> {
         true
     }
 
+    fn line_above_is_empty(&self, at: usize) -> bool {
+        let line = self.note[..at]
+            .rfind('\n')
+            .map_or("", |end| &self.note[..end]);
+        line.rsplit('\n')
+            .next()
+            .is_some_and(|line| line.trim().is_empty())
+    }
+
     fn gap_after_listed(&mut self, gap: Pixels) {
         if !self.written()
             && let Some(Block::Paragraph(paragraph)) = self.out.blocks.last_mut()
@@ -981,8 +990,9 @@ impl Reader<'_> {
             }
             Tag::Item => {
                 self.flush();
-                if self.tile() {
-                    self.gap_after_listed(Pixels::ZERO);
+                // In a note, the items on lines next to each other stand as in the editor.
+                if self.tile() || self.page() && !self.line_above_is_empty(range.start) {
+                    self.gap_after_listed(-self.line_gap());
                 } else if self.lists.len() > 1 {
                     self.gap_after_listed(XS);
                 }
