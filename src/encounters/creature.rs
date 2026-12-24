@@ -314,7 +314,23 @@ impl Encounters {
         let form = self.open.creature.as_ref()?;
         form.disk.change.as_ref()?;
         let what = ("creature", form.fields.name.as_str());
-        form.disk.view(&form.text().unwrap_or_default(), what)
+        if let Ok(text) = form.text() {
+            return form.disk.view(&text, what);
+        }
+        // An invalid number can prevent the whole note from being written.
+        let mut view = form.disk.view(&form.source, what)?;
+        let fields = &form.fields;
+        for (label, words) in [
+            ("Name", &fields.name),
+            ("Hit points", &fields.hp),
+            ("Armor class", &fields.armor_class),
+            ("Initiative", &fields.initiative),
+            ("CR", &fields.cr),
+            ("Text", &fields.body),
+        ] {
+            view.keep_field(None, label, words);
+        }
+        Some(view)
     }
 
     fn open_creature(&mut self, form: CreatureDraft) {

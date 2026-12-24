@@ -167,6 +167,7 @@ impl Conflict {
             lose,
             differences: text.map_or_else(Vec::new, |text| differences(draft, text)),
             draft: draft.to_owned(),
+            unfinished: String::new(),
             disk: text.map(|text| (change.path.clone(), text.to_owned())),
         })
     }
@@ -190,10 +191,26 @@ pub struct DiskView {
     pub lose: String,
     pub differences: Vec<(String, String)>,
     pub draft: String,
+    // These words belong on the clipboard, outside the source comparison and the file.
+    unfinished: String,
     pub disk: Option<(String, String)>,
 }
 
 impl DiskView {
+    pub(super) fn keep_field(&mut self, row: Option<usize>, label: &str, words: &str) {
+        if self.unfinished.is_empty() {
+            self.unfinished.push_str("\nUnfinished fields\n");
+        }
+        if let Some(at) = row {
+            self.unfinished.push_str(&format!("Row {} · ", at + 1));
+        }
+        self.unfinished.push_str(&format!("{label} — {words}\n"));
+    }
+
+    pub fn copy_text(&self) -> String {
+        self.draft.clone() + &self.unfinished
+    }
+
     /// The two files side by side. Rows that name one creature in two forms match.
     pub fn compare(text: [&str; 2]) -> design::Aligned {
         let row_key = row_keys(text);

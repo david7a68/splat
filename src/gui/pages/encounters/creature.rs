@@ -206,7 +206,7 @@ pub(super) fn disk(
     let warn = |words: &String| kit::Message::new(kit::Tone::Warning, words.clone());
     let (last, facts) = disk.facts.split_last().expect("a fact");
     let choices = warn(last)
-        .copy_draft(format!("{id}-copy"), disk.draft.clone())
+        .copy_draft(format!("{id}-copy"), disk.copy_text())
         .draft_choices(
             (name_id(format!("{id}-keep")), disk.keep),
             (name_id(format!("{id}-lose")), disk.lose.clone()),

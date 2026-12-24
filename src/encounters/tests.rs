@@ -2126,6 +2126,12 @@ fn a_creature_form_keeps_the_note_and_meets_its_file() {
     assert_eq!(desk.text("Moved.md"), outside);
     let view = desk.page.creature_disk().unwrap();
     assert_eq!(view.disk.unwrap().0, "Moved.md");
+    let fields = desk.page.creature_mut().unwrap().fields.clone();
+    desk.page.creature_mut().unwrap().fields.hp = "3d".into();
+    desk.page.creature_mut().unwrap().fields.body = "Wait for the signal.".into();
+    let copy = desk.page.creature_disk().unwrap().copy_text();
+    assert!(copy.contains("Hit points — 3d") && copy.contains("Text — Wait for the signal."));
+    desk.page.creature_mut().unwrap().fields = fields;
     desk.page.keep_creature();
     desk.remove("Moved.md");
     desk.page.save_creature();

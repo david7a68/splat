@@ -13,6 +13,23 @@ use splat_content::content::creature_filter::{Choices, FactIndex, Filter, choice
 use splat_content::dice::Random;
 use std::collections::HashMap;
 
+/// A table on its way to results that the DM can take.
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct Roll {
+    pub table: String,
+    pub times: u32,
+    /// The rejected words of the count.
+    pub wrong: Option<String>,
+    pub results: Vec<(i64, String)>,
+    /// The saved roll that the results replace, and its place.
+    pub replace: Option<(usize, String)>,
+}
+
+/// The number in a draft, or the exact words that the stepper rejected.
+pub fn quantity(typed: &str) -> Option<Result<i64, String>> {
+    serde_json::from_str(typed).ok()
+}
+
 pub const MOST_TABLES: usize = 4;
 
 pub const NO_SEPARATOR: &str =

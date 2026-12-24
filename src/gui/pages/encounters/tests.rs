@@ -3203,6 +3203,32 @@ fn a_changed_file_shows_the_draft_beside_it() {
     }
     shell.capture("encounter-conflict__04-kept-both__1200x800");
 
+    // An outside paragraph takes over Loot while a reward is still in the field.
+    let mut shell = Shell::new("copy-pending-loot", Seed::Campaign);
+    ready(&mut shell);
+    open_encounter(&mut shell, "Shrine of Cinders");
+    let path = shell.note("Encounters/Shrine of Cinders.md");
+    let saved = std::fs::read_to_string(&path).unwrap();
+    shell.type_in("Add loot to the encounter", "An ivory token");
+    shell.click("Increase loot quantity");
+    shell.click("Back to encounters");
+    let outside = saved + "\n## Loot\n\nIn the chest:\n- 30 gp\n";
+    splat_campaign::file_batch::outside::write(&path, outside.as_bytes()).unwrap();
+    shell.click("Resume Shrine of Cinders");
+    shell.click_through(&["Overwrite with my draft", "Replace file"]);
+    assert!(shell.has_text(|s| s.contains("cannot safely separate Loot from notes")));
+    shell.click("Copy my draft");
+    let copied = shell.clipboard_text().unwrap();
+    assert!(
+        copied.contains("Loot, not added — An ivory token"),
+        "{copied}"
+    );
+    assert!(copied.contains("Loot quantity — 2"), "{copied}");
+    assert!(copied.contains("## Roster") && !copied.contains("In the chest:"));
+    shell.click("Use disk version");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), outside);
+    assert!(!shell.encounter_dirty());
+
     // The unfinished effect and its member stay together through a change of count.
     let mut shell = Shell::new("group-outside-count", Seed::Groups);
     ready(&mut shell);
@@ -3222,6 +3248,12 @@ fn a_changed_file_shows_the_draft_beside_it() {
     assert_ne!(outside, original);
     splat_campaign::file_batch::outside::write(&path, outside.as_bytes()).unwrap();
     shell.click("Resume Rival Team");
+    shell.click("Copy my draft");
+    let copied = shell.clipboard_text().unwrap();
+    assert!(
+        copied.contains("Row 1") && copied.contains("Other effect — A silver mark"),
+        "{copied}"
+    );
     shell.click_through(&["Overwrite with my draft", "Replace file"]);
     assert_eq!(
         shell

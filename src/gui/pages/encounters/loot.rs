@@ -7,7 +7,7 @@ use kit::WithTooltip as _;
 use splat_content::content::creature_filter::{Facet, Filter};
 use splat_content::content::loot::{Loot, MAX_ROLLS, SEPARATOR};
 use splat_content_ui::lookup::card::Destination;
-use splat_encounters_ui::loot_editor::{self, Catalogue, MAX_QTY, Mode, Reward, Search};
+use splat_encounters_ui::loot_editor::{self, Catalogue, MAX_QTY, Mode, Reward, Roll, Search};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -29,18 +29,6 @@ pub(crate) struct State {
     roll: Option<Roll>,
     find_table: Option<String>,
     reason: Option<String>,
-}
-
-/// A table on its way to results that the DM can take.
-#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
-struct Roll {
-    table: String,
-    times: u32,
-    /// The rejected words of the count.
-    wrong: Option<String>,
-    results: Vec<(i64, String)>,
-    /// The saved roll that the results replace, and its place.
-    replace: Option<(usize, String)>,
 }
 
 /// What the DM typed or rolled and did not add yet. The draft keeps it under these names.
@@ -115,8 +103,7 @@ impl List {
     /// How many of the typed item, or the words that the stepper rejected.
     fn quantity(&self, root: &SplatRoot) -> Result<i64, String> {
         let kept = root.app.encounters.typed(&self.key, QUANTITY);
-        kept.and_then(|kept| serde_json::from_str(kept).ok())
-            .unwrap_or(Ok(1))
+        kept.and_then(loot_editor::quantity).unwrap_or(Ok(1))
     }
 
     fn typed(&self, root: &SplatRoot) -> String {

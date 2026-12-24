@@ -372,6 +372,26 @@ impl Kind for Team {
 /// The rolled loot of a list, as typed words that hold nothing: they wait in the local draft.
 pub const ROLL: &str = "roll";
 
+fn unfinished_label(field: &str) -> String {
+    if let Some(at) = field
+        .strip_prefix("loot line ")
+        .and_then(|s| s.parse::<usize>().ok())
+    {
+        return format!("Loot line {}", at + 1);
+    }
+    match field {
+        "loot" => "Loot, not added".into(),
+        "name" => "Display name".into(),
+        "effect" => "Other effect".into(),
+        "hp" => "Starting HP".into(),
+        "temporary_hp" => "Temp HP".into(),
+        _ => STATS.iter().find(|s| s.key == field).map_or_else(
+            || design::reader::human_label(field),
+            |s| s.label.to_owned(),
+        ),
+    }
+}
+
 pub(super) fn is_roll(typed: &str) -> bool {
     typed.rsplit(':').next() == Some(ROLL)
 }
@@ -640,12 +660,43 @@ impl<M: Kind> Doc<M> {
         )
     }
 
+    fn copy_fields(&self, view: &mut DiskView) {
+        for (key, field) in self.typed_fields(None) {
+            let Some(words) = self.typed(key, field) else {
+                continue;
+            };
+            let (label, words): (String, String) = match field {
+                ROLL => {
+                    // The roll itself has no typed words. Its count may have some.
+                    let Some(wrong) = serde_json::from_str::<crate::loot_editor::Roll>(words)
+                        .ok()
+                        .and_then(|roll| roll.wrong)
+                    else {
+                        continue;
+                    };
+                    ("Loot rolls".into(), wrong)
+                }
+                "quantity" => {
+                    let count = match crate::loot_editor::quantity(words) {
+                        Some(Ok(n)) => n.to_string(),
+                        Some(Err(wrong)) => wrong,
+                        None => words.to_owned(),
+                    };
+                    ("Loot quantity".into(), count)
+                }
+                _ => (unfinished_label(field), words.to_owned()),
+            };
+            view.keep_field(edit::index(&self.rows, key), &label, &words);
+        }
+    }
+
     pub(super) fn disk_view(&self, snapshot: &Snapshot) -> Option<DiskView> {
         self.disk.change.as_ref()?;
         let mut view = self.disk.view(
             &self.text(snapshot).unwrap_or_default(),
             (M::WHAT, &self.now.name),
         )?;
+        self.copy_fields(&mut view);
         if view.disk.is_some() {
             let group = M::WHAT == "group";
             let rows = if group { "members" } else { "roster" };
