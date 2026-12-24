@@ -812,7 +812,8 @@ fn starter_grid_layout() {
             line(shell, "Brannoch"),
             line(shell, "The tide is turning."),
         ];
-        let insight = words_in(shell, "party").contains("Ins");
+        let first = shell.read_app(|app| app.party.reader.members[0].name.clone());
+        let insight = shell.has_target(&format!("{first} Ins"));
 
         write_screen(shell, NARROW);
         shell.capture_layout("screen-party-source");

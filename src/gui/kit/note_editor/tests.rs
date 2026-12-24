@@ -1549,27 +1549,19 @@ fn the_caret_stays_in_view() {
 /// Opening a block for writing keeps its look and moves nothing below it.
 #[test]
 fn a_block_opens_in_place() {
-    let mut bench = Bench::over(Shell::sized("note-in-place", Seed::World, 1200., 1080.));
-    bench.expect_index();
-    bench.size.set((640., 960.));
-    let rows = |bench: &mut Bench| {
-        let mut rows = bench.texts();
-        rows.retain(|(words, _)| {
-            ["Later", "The end of the night.", "Wolf"].contains(&words.as_str())
-        });
-        rows
-    };
-    let cases = [
-        (
-            Some(ProseSize::Large),
-            ["17-large-at-rest", "18-large-open"],
-        ),
-        (None, ["01-at-rest", "02-open"]),
-    ];
-    for (tile, [at_rest, open]) in cases {
+    let opened = |tile: Option<ProseSize>, [at_rest, open]: [&str; 2]| {
+        let mut bench = Bench::over(Shell::sized("note-in-place", Seed::World, 1200., 1080.));
+        bench.expect_index();
+        bench.size.set((640., 960.));
         bench.tile.set(tile);
         bench.load(NOTE);
-        bench.click("Next control");
+        let rows = |bench: &mut Bench| {
+            let mut rows = bench.texts();
+            rows.retain(|(words, _)| {
+                ["Later", "The end of the night.", "Wolf"].contains(&words.as_str())
+            });
+            rows
+        };
         let rest = rows(&mut bench);
         assert_eq!(rest.len(), 3);
         let same = |now: Vec<(String, gpui::Bounds<Pixels>)>, open: &str| {
@@ -1611,7 +1603,13 @@ fn a_block_opens_in_place() {
         let (was, now) = (rest[1].1, bench.at(later));
         assert!(rest[1].0 == "Later" && (was.left() - now.x).abs() <= px(1.));
         bench.capture(&format!("note-editor__{open}__1200x1080"));
-    }
+        bench
+    };
+    drop(opened(
+        Some(ProseSize::Large),
+        ["17-large-at-rest", "18-large-open"],
+    ));
+    let mut bench = opened(None, ["01-at-rest", "02-open"]);
     bench.press("ctrl-e");
     bench.capture("note-editor__03-source__1200x1080");
     bench.screen_reader();

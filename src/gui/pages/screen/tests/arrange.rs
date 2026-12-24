@@ -766,11 +766,14 @@ fn section_in_each_state(
     let inside = "The ferry takes two silver.";
     std::fs::write(folder.join("Toll.md"), format!("# Toll\n\n{inside}\n")).unwrap();
     shell.reload_index(None);
-    let note = format!("## The north wall\n\n{lines}## What happened\n\n![[Toll]]\n\n{lines}");
-    load_session(&mut shell, &note);
+    // At 130% a line can end between two pixels of the screen.
+    let one_line = |height: Pixels| (height - line).abs() < px(1.);
+    load_session(&mut shell, "## What happened\n\n![[Toll]]\n");
     let embedded = shell.text_bounds(|text| text == inside);
-    let embedded = embedded.map(|at| at.size.height);
-    assert_eq!(embedded, Some(line), "the words of a note inside this one");
+    let embedded = embedded.expect("a note inside this one").size.height;
+    assert!(one_line(embedded), "{embedded:?} for {line:?}");
+    let note = format!("## The north wall\n\n{lines}## What happened\n\n{lines}");
+    load_session(&mut shell, &note);
     let name = "The north wall";
     // The file has other sections now, so the tile asks for one.
     shell.choose_menu("Choose section", name);
@@ -803,7 +806,8 @@ fn section_in_each_state(
     assert!(words_in(&mut shell, "fight").contains(name), "in Arrange");
     // The top edge of the tile can cut the first step.
     let heights = play[0][1..].iter().map(|(_, at)| at.size.height);
-    assert_eq!(heights.reduce(Pixels::min), Some(line), "one line");
+    let least = heights.reduce(Pixels::min).expect("a whole step");
+    assert!(one_line(least), "{least:?} for {line:?}");
 
     // The words that are open for writing move no other words.
     shell.click("Done");
