@@ -1112,7 +1112,15 @@ fn grid(
     let gesture = grid.gesture.clone();
     let reveal = grid.reveal.take();
     let titles = arranging.then(|| std::rc::Rc::new(destinations(root, &shown.grid)));
-    root.pages.screen.section = planner::section_name(root);
+    let section = planner::section_name(root);
+    let sessions = &mut root.app.sessions;
+    let session = sessions.on_screen().session();
+    let session = session.and_then(|id| sessions.gv_name_of(id));
+    // The bar over the grid has the name of the session.
+    root.pages.screen.section = section.map(|section| match Some(&section) == session.as_ref() {
+        true => "Whole note".to_owned(),
+        false => section,
+    });
     let mut tiles = Vec::with_capacity(laid.len());
     let mut rects = Vec::with_capacity(laid.len());
     for (number, ((key, tile), rect)) in laid.into_iter().enumerate() {

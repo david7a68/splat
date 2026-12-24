@@ -1,5 +1,5 @@
 use super::reveal::Align;
-use crate::gui::theme::{FOCUS_WIDTH, RADIUS_CONTROL, colors};
+use crate::gui::theme::{FOCUS_WIDTH, RADIUS_CONTROL, XS, colors};
 use gpui::{
     App, Bounds, Div, ElementId, FocusHandle, InteractiveElement, IntoElement, ParentElement,
     Pixels, Stateful, Styled, WeakFocusHandle, Window,
@@ -65,6 +65,8 @@ pub(crate) fn type_ahead<S: AsRef<str>>(
 pub enum Ring {
     Border,
     OnAccent,
+    /// On a control whose icon or words start at its own edge. The ring starts before them.
+    TextEdge,
     Edge,
     None,
 }
@@ -72,11 +74,11 @@ pub enum Ring {
 impl Ring {
     pub(super) fn stroke(self) -> Div {
         let c = colors();
-        stroke(if self == Self::OnAccent {
-            c.on_accent
-        } else {
-            c.focus
-        })
+        match self {
+            Self::OnAccent => stroke(c.on_accent),
+            Self::TextEdge => stroke(c.focus).w_auto().left(-XS).right_0(),
+            _ => stroke(c.focus),
+        }
     }
 }
 
@@ -274,7 +276,7 @@ where
         element = element.child(ask_to_be_seen());
     }
     match ring {
-        Ring::Border | Ring::OnAccent => element.child(ring.stroke()),
+        Ring::Border | Ring::OnAccent | Ring::TextEdge => element.child(ring.stroke()),
         Ring::Edge => element.focus_visible(|s| s.border_color(colors().focus)),
         Ring::None => element,
     }

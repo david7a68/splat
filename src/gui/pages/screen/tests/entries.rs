@@ -483,6 +483,11 @@ fn rolls_in_a_pin_follow_the_file() {
     shell.capture("screen-preview__01-pinned-member__1920x1080");
     shell.click("Arrange");
     shell.expect_tile_text("pins", " · from the open fight", "the arranged tile");
+    let tile = tile_box(&mut shell, "pins");
+    let texts = shell.texts().into_iter();
+    let names =
+        texts.filter(|(text, at)| text == "Iselle Marrowind" && tile.contains(&at.center()));
+    assert_eq!(names.count(), 1, "the title is the name");
     shell.capture("screen-preview__02-arranged-member__1920x1080");
     shell.press("escape");
     shell.click("Open in Party");

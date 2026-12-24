@@ -225,7 +225,8 @@ pub(super) fn view(room: &mut Room, pin: &Pin) -> View {
     };
     let words = match pin.entry.resolve(&index) {
         Resolved::One(one) if room.arranging => {
-            return View::body(Body::Content(preview(&index, one.at(), room)));
+            // The title of the tile, or its tab, is the name.
+            return View::body(Body::Content(preview(&index, one.at(), false, room)));
         }
         Resolved::One(one) => {
             let open = open_out(room.root, key, pin, room.cx);
@@ -270,12 +271,14 @@ pub(super) fn view(room: &mut Room, pin: &Pin) -> View {
     View::body(Body::Fills(column)).warned(words)
 }
 
-pub(super) fn preview(index: &ContentIndex, at: usize, room: &Room) -> AnyElement {
+pub(super) fn preview(index: &ContentIndex, at: usize, named: bool, room: &Room) -> AnyElement {
     let item = &index.items[at];
     let mut column = kit::v_flex().w_full().gap(XS);
     if let Some(crate::lookup::card::Card::Object(card)) = index.card(&index.object_at(at, None)) {
-        let name = kit::text::one_line(Type::Strong, colors().text, card.name.clone());
-        column = column.child(name);
+        if named {
+            let name = kit::text::one_line(Type::Strong, colors().text, card.name.clone());
+            column = column.child(name);
+        }
         if let Some(facts) = party::member_preview(room.root, item.entry.id) {
             return column
                 .children(facts.into_iter().map(kit::secondary_text))

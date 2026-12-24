@@ -193,7 +193,8 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
     }
     assert!(taken.contains(&true) && taken.contains(&false));
 
-    // The open fight has one line. A second plan of its encounter stays a plan to the results.
+    // The open fight has one line, with its round and the way back. A second plan of its encounter
+    // stays a plan to the results.
     add_to_plan(&mut shell, &[SHRINE]);
     for step in ["setup", "fight", "results"] {
         shell.update_and_notify(|root| {
@@ -204,8 +205,7 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
                 _ => {}
             }
         });
-        let back = shell.has_target(&format!("Back to {step} for {SHRINE}"));
-        assert_eq!(back, step == "setup", "{step}");
+        shell.expect_unclipped(&format!("Back to {step} for {SHRINE}"));
         shell.expect_unclipped(&format!("Start fight for {SHRINE}"));
         shell.expect_tile_text(TILE, "Low · 4 × Ember Cultist", step);
     }
@@ -214,8 +214,8 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
     change_note_outside(&mut shell, |_, file| {
         file.replace("[[", "").replace("]]", "")
     });
-    let ended = [SHRINE, RUN].map(|name| format!("Read fight: {name}"));
-    assert_eq!(rows(&mut shell), ended);
+    let fights = [SHRINE, SHRINE, RUN].map(|name| format!("Read fight: {name}"));
+    assert_eq!(rows(&mut shell), fights, "the open one first");
 }
 
 /// From where the DM can start a fight on the DM screen: three acts of the tile, the bar, its menu
