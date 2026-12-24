@@ -470,6 +470,9 @@ impl SplatRoot {
         let Command::Take(_, why) = command else {
             unreachable!()
         };
+        if matches!(site, Trackers) && why.is_none() {
+            pages::trackers::show_changed(self, &step.owner);
+        }
         // A visible owner already shows the reason.
         why.filter(|_| covered || !site.location(self, &step).1)
     }

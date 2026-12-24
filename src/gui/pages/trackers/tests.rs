@@ -1073,6 +1073,22 @@ fn a_notice_from_its_mark_to_done() {
     shell.expect_no_target("Roll Rival Track", "the filter hides the Bell");
     shell.click("id:trackers-show-due");
     shell.expect_focus("Roll Rival Track");
+    // After the last name the keyboard goes on, and no dead button stands over the results.
+    let rolled = |shell: &mut Shell| shell.read_app(|app| app.trackers.due_rows[0].rolls[0].key.2);
+    for _ in rolled(&mut shell)..3 {
+        shell.click("Roll Rival Track");
+    }
+    shell.expect_no_target("Roll Rival Track", "each name has its roll");
+    let next = shell.read_app(|app| app.trackers.due_rows[0].rolls[1].label.clone());
+    shell.expect_focus(&next);
+    shell.capture("trackers__04b-all-rolled__960x640");
+    // A key that takes back a roll of a hidden notice shows the notice.
+    shell.type_in("Find a tracker", "favor");
+    shell.expect_no_target("Done: Bell", "the filter hides the Bell");
+    // Tab goes past the button in the search field, where Ctrl+Z belongs to the words.
+    shell.press("tab tab ctrl-z");
+    assert_eq!(rolled(&mut shell), 2);
+    shell.expect_unclipped("Roll Rival Track");
 
     // Two tables with one heading: each button names its place and its die.
     let root = shell.campaign().path;
@@ -1440,6 +1456,11 @@ fn tracker_panel_layout() {
             assert!(shell.has_text(|words| words.starts_with("Gold: ") && words.contains(wrong)));
             shell.expect_unclipped("Set value: Rations");
             shell.expect_unclipped("History of Rations");
+            // The number stands beside its buttons, as in a tracker with several lines.
+            let [number, buy] =
+                ["Set value: Rations", "Buy"].map(|part| shell.expect_unclipped(part));
+            assert!((number.center().y - buy.center().y).abs() < px(4.));
+            assert!(buy.right() < number.left() && number.left() - buy.right() < px(80.));
             press_in_place(shell, "Buy", 1);
             shell.expect_unclipped("id:trackers-show-due");
             shell.capture_step("tracker-panel__hidden");
