@@ -392,12 +392,13 @@ fn page_of(
 fn open_shown(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     cx.notify();
     let panel = root.app.lookup.open;
+    let shown = root.app.lookup.visit();
     open_page(root, cx);
     if root.app.lookup.open {
         return;
     }
     if panel {
-        root.places.left_lookup();
+        root.places.left_lookup(shown);
     }
     match root.app.page {
         crate::Page::World => root.pages.world.jump.find.focus_reader(window, cx),

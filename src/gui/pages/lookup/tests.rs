@@ -401,6 +401,21 @@ press alt-right              | [storm notes] Acid Arrow, no row, entry",
         assert_eq!((shell.page(), shell.lookup_open()), (page, true), "{name}");
         assert_eq!(shell.lookup_query(), name);
     }
+    // Back shows the entry of that visit, not the entry that Lookup showed after it.
+    let shown = |shell: &mut Shell| (shell.lookup_entry_name(), shell.lookup_query());
+    let seen = |name: &str| (Some(name.to_owned()), name.to_owned());
+    shell.press("ctrl-k");
+    shell.type_text("Rook Ambry");
+    shell.click("id:lookup-open");
+    shell.press("ctrl-k");
+    shell.type_text("Cinder Wolf");
+    assert_eq!(shown(&mut shell), seen("Cinder Wolf"));
+    shell.click("Close Lookup");
+    shell.press("alt-left");
+    assert_eq!((shell.page(), shell.lookup_open()), (page, true));
+    assert_eq!(shown(&mut shell), seen("Rook Ambry"));
+    shell.update_and_notify(|root| root.app.lookup.go(crate::history::Step::Back));
+    assert_eq!(shown(&mut shell), seen("Cinder Wolf"));
 }
 
 /// Take each step of a table, and compare what the DM sees after it.
