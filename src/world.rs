@@ -1042,11 +1042,19 @@ fn campaign_template<'a>(index: &'a ContentIndex, kind: &WorldType) -> Option<&'
     if kind.is_none() {
         return None;
     }
-    index
-        .world_lists
-        .templates
-        .get(&type_label(kind).to_ascii_lowercase())
-        .map(String::as_str)
+    let templates = &index.world_lists.templates;
+    templates.get(&template_name(kind)).map(String::as_str)
+}
+
+/// The name of the template for this type, in lower case.
+pub(crate) fn template_name(kind: &WorldType) -> String {
+    type_label(kind).to_ascii_lowercase()
+}
+
+/// The new notes of a type that this campaign has of its own start from the template `name`.
+pub fn is_own_template(index: &ContentIndex, name: &str) -> bool {
+    let names = &index.world_lists.own_templates;
+    names.contains(&name.to_ascii_lowercase())
 }
 
 pub fn template_hint(index: &ContentIndex, kind: &WorldType) -> Option<String> {

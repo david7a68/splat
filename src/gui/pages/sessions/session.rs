@@ -393,7 +393,7 @@ pub(super) fn record_control(
         kit::menu::open_popup(RECORD_POPUP, window, cx);
     }
     let open = kit::menu::is_open(&RECORD_POPUP.into(), window, cx);
-    let question = open.then(|| record_question(root, window, cx));
+    let question = open.then(|| record_question(root, cx));
     let blocked = root.app.sessions.record_blocked(&root.app.processing);
     let settings = blocked.is_some().then(|| {
         let link = kit::Link::new("record-settings", "Recording settings");
@@ -446,11 +446,8 @@ fn record_line(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<gpui::Div> {
     )
 }
 
-fn record_question(
-    root: &mut SplatRoot,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> Option<gpui::Div> {
+/// The first control has the keyboard, and it records nothing: Enter twice on Record is safe.
+fn record_question(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<gpui::Div> {
     let settings = &root.app.processing;
     let sessions = &mut root.app.sessions;
     let request = sessions.record_request(settings)?;
@@ -506,15 +503,10 @@ fn record_question(
             Some(_) => "Switch and record",
             None => "Start recording",
         };
-        let focus = kit::focus::own_handle(&"record-start".into(), window, cx);
-        if request.switch_from.is_none() {
-            kit::menu::starts_at(&focus, window, cx);
-        }
         let session = request.session;
         message = message.action(
             kit::Button::primary("record-start", label)
                 .density(Density::Read)
-                .focus_handle(&focus)
                 .on_click(answer(request, session, cx)),
         );
     }
