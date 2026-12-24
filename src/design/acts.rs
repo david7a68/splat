@@ -370,6 +370,13 @@ impl<W: ?Sized> Acts<W> {
         }
     }
 
+    /// Take the button off each result that has it.
+    pub fn withdraw_all(&mut self, label: &str) {
+        for act in &mut self.here {
+            act.offers.retain(|(other, _)| other != label);
+        }
+    }
+
     /// One more button on the result of `object`. The same label again replaces it.
     pub fn offer_on(
         &mut self,

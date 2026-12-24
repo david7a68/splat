@@ -254,6 +254,8 @@ pub struct Sessions {
     ended: std::collections::HashSet<(Uuid, Uuid)>,
     /// The World notes from before the last play that began, for what the evening made.
     before_play: Option<Rc<evening::Before>>,
+    /// The newest session, as the results last knew it.
+    newest: Option<Uuid>,
     /// Play that waited in a session that the DM deleted. The Undo of the delete takes it back,
     /// and play of another session ends it.
     deleted_play: Option<play::Resume>,
@@ -336,6 +338,7 @@ impl Sessions {
         self.move_run_here(book);
         self.follow_run_that_stays(book);
         self.follow_left();
+        self.follow_newest();
         self.poll_recordings(ctx);
         for draft in self.drafts_mut() {
             if draft.autosaves() {

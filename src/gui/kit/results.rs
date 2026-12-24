@@ -75,13 +75,21 @@ pub(super) fn hide(window: &mut Window, cx: &mut App) {
     window.refresh();
 }
 
-/// The DM sees the words that they write: a move of a caret under the line closes the line.
+/// How much of the end of `column` the line stands over, once the frame is laid out.
+pub(super) fn over(column: Bounds<Pixels>, window: &Window, cx: &App) -> Pixels {
+    let shown = layer::get(window, cx).and_then(|layers| layers.results.shown.as_ref());
+    let line = shown.filter(|line| line.place.intersects(&column));
+    line.map_or(px(0.), |line| column.bottom() - line.place.top())
+}
+
+/// The DM sees the words that they write: a move of a caret under the line closes the line. A
+/// scroll moves the caret only up or down.
 pub(super) fn caret_at(at: Bounds<Pixels>, window: &Window, cx: &mut App) {
     let shown = &mut layer::of(window, cx).results.shown;
     let Some(line) = shown.as_mut().filter(|line| line.place.intersects(&at)) else {
         return;
     };
-    if line.caret.replace(at).is_some_and(|last| last != at) {
+    if (line.caret.replace(at)).is_some_and(|last| last.left() != at.left()) {
         *shown = None;
         super::refresh_next_frame(window);
     }
@@ -343,7 +351,7 @@ impl Overlay {
                     .fit()
                     .results(),
             )
-            .child(super::on_paint(|place, window, cx| {
+            .child(super::on_prepaint(|place, window, cx| {
                 if let Some(shown) = &mut layer::of(window, cx).results.shown {
                     shown.place = place;
                 }

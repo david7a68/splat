@@ -11,6 +11,7 @@ use std::collections::HashSet;
 use std::ops::Range;
 
 const PEOPLE: &str = "People and places";
+const NEXT: &str = "Prepare the next session";
 
 /// The World notes that the campaign had when the play of `session` began.
 pub(super) struct Before {
@@ -67,6 +68,14 @@ fn unwritten<'a>(happened: &str, events: impl Iterator<Item = &'a Event>) -> Vec
         });
     }
     left
+}
+
+/// The events of the session that the words of What happened have.
+pub(super) fn written(book: &Book, session: Uuid, happened: &str) -> Vec<String> {
+    let left = unwritten(happened, events(book, session));
+    let left: HashSet<&str> = left.iter().map(|event| event.id.as_str()).collect();
+    let written = events(book, session).filter(|event| !left.contains(event.id.as_str()));
+    written.map(|event| event.id.clone()).collect()
 }
 
 /// `2 events and 1 new note`.
@@ -184,18 +193,29 @@ impl Sessions {
         let write = move |sessions: &mut Self| sessions.write_what_happened(session);
         self.acts.offer_on(play::PLAY, "Write what happened", write);
         if at == 0 {
-            let next = Self::gv_start_new_session;
             self.acts
-                .offer_on(play::PLAY, "Prepare the next session", next);
+                .offer_on(play::PLAY, NEXT, Self::gv_start_new_session);
         }
     }
 
-    /// The DM pressed the offer. It goes when the note has it all.
+    /// Only the newest session leads to the next one: a newer session, made or found, ends the step.
+    pub(super) fn follow_newest(&mut self) {
+        let newest = self.notes.first().map(|note| note.id);
+        if std::mem::replace(&mut self.newest, newest) != newest {
+            self.acts.withdraw_all(NEXT);
+        }
+    }
+
+    /// The DM pressed the offer. It goes when the note has it all, and the new result has the step
+    /// that comes after it.
     pub fn take_evening(&mut self, evening: &Evening, book: &Book, index: Option<&ContentIndex>) {
         match self.add_evening(evening, book, index) {
             Ok(()) => {
                 let label = button(evening).unwrap_or_default();
                 self.acts.withdraw(play::PLAY, &label);
+                if self.place_of(evening.session) == Some(0) {
+                    self.acts.offer(NEXT, Self::gv_start_new_session);
+                }
             }
             Err(why) => self.acts.refuse(why),
         }

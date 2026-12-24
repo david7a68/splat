@@ -783,7 +783,7 @@ impl Draw<'_> {
             }
         }
         if event.run.is_none() {
-            let linked = self.rows.linked.contains(&key);
+            let in_note = self.rows.in_note.contains(&key);
             let link = crate::timeline::reference(event, shape.days[at]);
             let name = label.clone();
             let add = on(cx, move |sessions, _, _| {
@@ -791,9 +791,9 @@ impl Draw<'_> {
             });
             if matches!(event.kind, Kind::Day | Kind::Travel) {
                 let item = kit::MenuItem::new("Add to notes").icon(icons::ADD);
-                let item = item.blocked(linked.then_some("Already in the notes."));
+                let item = item.blocked(in_note.then_some("Already in the notes."));
                 items.push(item.on_click(add));
-            } else if linked {
+            } else if in_note {
                 actions.push(in_notes());
             } else {
                 let button = action(format!("plan-add-notes-{key}"), "Add to notes");

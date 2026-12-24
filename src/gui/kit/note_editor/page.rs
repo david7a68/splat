@@ -1,6 +1,7 @@
 //! The place of the text on screen. What stands above it can scroll with it as one page: then the
 //! line that the DM types or reads keeps its place while something above it changes its height.
 use super::state::{NoteState, Reveal, Target, target};
+use crate::gui::kit::results;
 use crate::gui::theme::Type;
 use gpui::{App, Bounds, Pixels, Window, point, px};
 
@@ -164,11 +165,14 @@ impl NoteState {
         if let (Some(Reveal::Nearest), Some(caret)) = (reveal, caret) {
             let (line, by) = (self.size.line(Type::Prose), place - drawn);
             let over = column.top() - (caret.top() - line + by);
-            let under = caret.bottom() + line + by - column.bottom();
+            // The words that an act wrote stand clear of the result that says so.
+            let bar = results::over(column, window, cx);
+            let under = caret.bottom() + line + by - column.bottom() + bar;
             place += if over > px(0.) {
                 over
             } else {
-                -under.max(px(0.))
+                // In a low column the line itself stays in view.
+                -under.clamp(px(0.), -over)
             };
         }
         let place = place.clamp(lowest, highest);
