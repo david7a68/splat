@@ -189,6 +189,12 @@ pub fn xp(text: &str) -> Option<u64> {
     cell.xp().or_else(|| Some(cell.rating()?.xp))
 }
 
+/// The proficiency bonus of a creature with this rating cell. A printed one comes before the rules.
+pub fn proficiency(text: &str) -> Option<i64> {
+    let cell = Cell::read(text);
+    cell.pb().or_else(|| Some(cell.rating()?.pb))
+}
+
 /// The cell with the award and the bonus that the rules give, where it prints none.
 pub fn complete(text: &str) -> String {
     let cell = Cell::read(text);

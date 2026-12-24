@@ -456,7 +456,7 @@ impl Library {
         let repaired = self.view.section == Section::Unreadable;
         self.set_loaded(Some(loaded));
         let Some(at) = open.and_then(|(owner, path)| self.file_at(owner, &path)) else {
-            self.draft.clear();
+            self.start_draft("");
             self.source = false;
             return;
         };
@@ -516,8 +516,9 @@ impl Library {
     }
 
     pub fn dirty(&self) -> bool {
+        let refused = !self.fields.refused.is_empty();
         self.open_note()
-            .is_some_and(|note| *note.text != *self.draft.as_str())
+            .is_some_and(|note| refused || *note.text != *self.draft.as_str())
     }
 
     /// The name and the place of the unsaved entry.
@@ -584,8 +585,8 @@ impl Library {
         let Some(note) = self.note(at).cloned() else {
             return;
         };
-        if *note.text != *self.draft.as_str() {
-            self.draft.replace(note.text.to_string());
+        if !self.fields.refused.is_empty() || *note.text != *self.draft.as_str() {
+            self.start_draft(note.text.to_string());
         }
         self.obsidian = match (&note.owner, note.owner.root()) {
             (Owner::Campaign(_), _) => true,

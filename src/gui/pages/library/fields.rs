@@ -11,10 +11,12 @@ use gpui::{
 use splat::content::{form, layout::Flag};
 use std::sync::Arc;
 
-const REFUSED: &str =
-    "A table cannot hold these words. The entry still has the last ones that fit.";
+const REFUSED: &str = "A table cannot hold these words. Change them to save.";
+const FIXED: &str = "The form cannot change this value. Change it in the Markdown.";
 const SCORES: &str =
     "The modifier and the saving throw follow a new score. Change one of them in the Markdown.";
+const KEPT: &str = "The modifier or the saving throw does not come from the old score, so it stays. \
+    Change it in the Markdown.";
 /// The room that a value needs beside another one.
 const FIELD: Pixels = px(168.);
 /// The least width of the words beside the values.
@@ -45,11 +47,13 @@ fn value(
     let id = format!("library-field-{label}");
     let input = kit::TextField::new(named(id.clone()), shown.to_owned())
         .focus(focus)
+        .disabled(field.fixed)
         .on_change(kit::on_edit(cx, move |root, words: &str| {
             root.app.library.set_field(label, words);
         }));
     if field.choices.is_empty() {
-        return input.field(label, warning, None);
+        let help = field.fixed.then(|| FIXED.into());
+        return input.field(label, warning, help);
     }
     let input = input.name(label).warning(warning.clone());
     let button = kit::Button::quiet(named(format!("{id}-suggest")), "")
@@ -92,6 +96,8 @@ fn values(library: &Library, focus: Option<&'static str>, cx: &mut Context<Splat
     let scores = rest.iter().take_while(|field| score(field)).count();
     let (scores, last) = rest.split_at(scores);
     let (first, last) = (lines(first), lines(last));
+    let kept = scores.iter().any(|field| library.score_keeps(field.label));
+    let help = if kept { KEPT } else { SCORES };
     let scores = scores
         .iter()
         .map(|field| value(field).pb(XS).flex_1().min_w_0());
@@ -99,7 +105,7 @@ fn values(library: &Library, focus: Option<&'static str>, cx: &mut Context<Splat
         .w_full()
         .child(first)
         .child(kit::flex_row().w_full().gap_x(S).children(scores))
-        .child(div().pb(L).child(kit::help(SCORES)))
+        .child(div().pb(L).child(kit::help(help)))
         .child(last)
 }
 
