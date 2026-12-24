@@ -1933,9 +1933,10 @@ the editor, the act of the reader in Lookup and World is **Add to <name>**, whic
 Library and the row menus have both. The dialog asks how many and shows up to six encounters: the open one,
 the planned ones, the drafts, then the others in Ready. A draft of a planned one keeps its place. The first
 one has the keyboard. The search finds the rest. **New encounter** opens the editor with the party and the
-creature, and the keyboard is in the name. The creature goes in the draft of the encounter as one row. Splat
-writes no file: the DM saves in the editor. The result has **Undo**, which takes out only that row and refuses
-if it changed. It has **Open encounter** too while the encounter is not on screen. The number beside **Start
+creature, and the keyboard is in the name. The creature goes in the draft of the encounter as a click in the
+search of the editor adds it: it counts up the last row when that row is this creature with no changes, else it
+is a new row. Splat writes no file: the DM saves in the editor. The result has **Undo**, which takes back only
+that count or row and refuses if the row changed. It has **Open encounter** too while the encounter is not on screen. The number beside **Start
 fight** is for all these acts. In the reader of the Library with an open draft, it is beside **Add to <name>**,
 the first act that uses it. An NPC joins only once.
 

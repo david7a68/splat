@@ -91,15 +91,7 @@ impl Stat {
 
 impl Encounters {
     pub fn change(&mut self, key: &str, edit: impl FnOnce(&mut Overrides)) {
-        self.edit_row(key, |row| {
-            if let Ok(mut values) = Overrides::parse(&row.overrides) {
-                let before = values.clone();
-                edit(&mut values);
-                if values != before {
-                    row.overrides = values.to_mapping();
-                }
-            }
-        });
+        self.edit_row(key, |row| row.change(edit));
     }
 
     /// `None` leaves the stat as the creature has it. An `Err` is what the DM typed so far.

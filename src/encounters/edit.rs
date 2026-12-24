@@ -1,7 +1,15 @@
 //! Edits of the open encounter and groups. Every row act leaves one result with Undo, which
 //! refuses when the row changed since, or when its table was read again.
 
+use super::doc::counts_up;
 use super::*;
+
+/// The place of a row is an object of its own beside the row: a move changes no word of the row.
+const PLACE: &str = "place of ";
+
+fn place_of(row: &str) -> String {
+    format!("{PLACE}{row}")
+}
 
 /// The roster of the open encounter, or the members of a group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -194,32 +202,45 @@ impl Encounters {
     /// The row is gone with the act that made it: no step of it can work.
     fn row_gone(&mut self, table: Table, row: &str) {
         if let Some(key) = self.result_owner(Owner::Rows(table)) {
-            self.open.row_acts.end(format!("{key}:{row}"));
+            for object in [row.to_owned(), place_of(row)] {
+                self.open.row_acts.end(format!("{key}:{object}"));
+            }
         }
     }
 
-    fn unrecorded_edit(&mut self) {
+    /// An edit that no act records. The keys do not go back past it.
+    pub(super) fn unrecorded_edit(&mut self) {
         self.open.row_acts.end_steps();
         self.acts.end_steps();
     }
 
     pub(super) fn edit_row(&mut self, key: &str, edit: impl FnOnce(&mut Row)) {
+        if self.write_row(key, edit) {
+            self.unrecorded_edit();
+        }
+    }
+
+    /// The change of an act that leaves its own step, so the older steps stay for the keys.
+    pub(super) fn write_row(&mut self, key: &str, edit: impl FnOnce(&mut Row)) -> bool {
         let Some(table) = self.table_of(key) else {
-            return;
+            return false;
         };
         let Some((rows, _)) = self.rows_mut(table) else {
-            return;
+            return false;
         };
         let Some(row) = rows.iter_mut().find(|row| row.key == key) else {
-            return;
+            return false;
         };
         let before = row.clone();
         edit(row);
-        if *row != before {
-            self.unrecorded_edit();
-            self.row_changed(Owner::Rows(table), key);
-            self.include_sides(&self.sides());
+        if *row == before {
+            return false;
         }
+        for object in [key, &place_of(key)] {
+            self.row_changed(Owner::Rows(table), object);
+        }
+        self.include_sides(&self.sides());
+        true
     }
 
     /// Give each side of the encounter's rows its entry. The answer is what `from` added.
@@ -367,7 +388,9 @@ impl Encounters {
         };
         let before = rows.clone();
         edit(rows);
-        let kept = |row: &Row| row.key != object && before.contains(row) && rows.contains(row);
+        let moved = object.strip_prefix(PLACE).map(str::to_owned);
+        let changed = moved.as_deref().unwrap_or(object).to_owned();
+        let kept = |row: &Row| row.key != changed && before.contains(row) && rows.contains(row);
         let made: Vec<_> = rows.iter().filter(|row| !kept(row)).cloned().collect();
         let was = before.iter().enumerate().filter(|(_, row)| !kept(row));
         let was: Vec<_> = was
@@ -382,8 +405,17 @@ impl Encounters {
             .collect();
         let brought = self.include_sides(from);
         self.close_lost_row();
+        if moved.is_none() {
+            self.row_changed(Owner::Rows(table), &place_of(object));
+        }
         self.row_done(Owner::Rows(table), object, words, label, move |world| {
             let (rows, typed) = world.rows_mut(table)?;
+            if let (Some(key), [(place, _)]) = (&moved, was.as_slice()) {
+                // A move changed the place alone. The row keeps what it has now.
+                let row = rows.remove(index(rows, key)?);
+                place.restore(rows, row);
+                return Some(());
+            }
             let mine = |row: &Row| was.iter().any(|(_, old)| old.key == row.key);
             let as_made =
                 |row: &Row| rows.contains(row) && (mine(row) || !half_typed(typed, &row.key));
@@ -536,7 +568,8 @@ impl Encounters {
         self.row_focus = Some(key.to_owned());
         let name = self.row_title(key);
         let said = (format!("Moved “{name}”."), format!("Undo move {name}"));
-        self.row_act(table, key, said, &Sides::default(), |rows| {
+        // The row stays as it is, so the result of its last change keeps its Undo.
+        self.row_act(table, &place_of(key), said, &Sides::default(), |rows| {
             let row = rows.remove(from);
             rows.insert(to, row);
         });
@@ -659,17 +692,10 @@ impl Encounters {
                 .filter(|name| !name.is_empty())
                 .map_or_else(String::new, |name| format!(" to {name}")),
         };
-        let rows = self.rows(table);
-        // The next Save puts the copy in this row: it cannot take one more.
-        let copy = self.copy_target();
-        let copying = |row: &Row| matches!(&copy, Some(CopyTo::Row(key)) if *key == row.key);
-        let id = new.creature.as_ref().and_then(|creature| creature.id);
-        let last = rows.last().filter(|last| {
-            more && !copying(last)
-                && !self.row_unfinished(&last.key)
-                && last.number() + new.number() <= content::encounter_group::MAX_COUNT
-                && id.is_some_and(|id| last.takes_one_more(id, &snapshot.catalogue))
-        });
+        let copy = self.open.copying_row();
+        let waits = |key: &str| copy == Some(key) || self.row_unfinished(key);
+        let last = more.then(|| counts_up(self.rows(table), &new, &snapshot.catalogue, waits));
+        let last = last.flatten();
         let label = format!("Undo add {name}");
         let Some(last) = last else {
             let many = match new.number() {

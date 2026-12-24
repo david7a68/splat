@@ -912,6 +912,8 @@ fn a_file_changed_outside_keeps_both_versions_until_the_dm_chooses() {
         let name = desk.page.open.title().unwrap().1;
         desk.page.back();
         assert!(desk.page.editor(id).is_none(), "the clean editor closed");
+        desk.rename(path, "Moved.md");
+        desk.read();
         assert_eq!(desk.undo(&format!("Undo discard of {name}")), None);
         assert_eq!(desk.undo("Undo remove Scout"), None);
         let row = desk.page.row(&key).unwrap();
@@ -919,7 +921,12 @@ fn a_file_changed_outside_keeps_both_versions_until_the_dm_chooses() {
             Overrides::parse(&row.overrides).unwrap().note.as_deref(),
             Some("In ambush")
         );
-        assert_eq!(desk.text(path), outside);
+        assert_eq!(desk.text("Moved.md"), outside);
+        desk.page.disk_choice(id, true);
+        assert!(
+            desk.text("Moved.md").contains("In ambush"),
+            "{editor:?}: one Overwrite is enough after a move"
+        );
     }
 
     for editor in EDITORS {
@@ -1613,9 +1620,11 @@ fn a_draft_keeps_its_place_in_the_plan() {
         [format!("{} · Draft", plan[0]), plan[1].clone()]
     );
 
+    let bridge = note_id(&other).unwrap();
+    desk.page.add_to_encounter(Some(bridge), scout, 1).unwrap();
     desk.page.new_from_plan(Some(session));
     desk.draft().name = "Ford".into();
-    let ford = desk.draft().id;
+    let (ford, ford_key) = (desk.draft().id, desk.draft().key.to_string());
     desk.page.add_to_encounter(Some(ford), scout, 1).unwrap();
     desk.page.offer_visit(ford);
     let result = desk.page.acts.newest_first().next().unwrap();
@@ -1623,6 +1632,16 @@ fn a_draft_keeps_its_place_in_the_plan() {
     open(&mut desk.page);
     assert!(desk.page.save(), "{:?}", desk.page.fault());
     assert!(desk.plan_asks().0.is_some(), "the plan gets its link");
+    let adds = |desk: &Desk| {
+        let mut acts = desk.page.acts.newest_first();
+        acts.any(|act| act.object.starts_with(&ford_key))
+    };
+    assert!(adds(&desk), "the open draft can still lose the row");
+    desk.page.back();
+    assert!(!adds(&desk), "no Undo is left that can only refuse");
+    let mut left = desk.page.acts.newest_first();
+    let bridge = left.any(|act| act.words.contains("“Bridge”"));
+    assert!(bridge, "the draft that still waits keeps its result");
 }
 
 #[test]
@@ -1833,6 +1852,85 @@ fn undo_puts_back_only_what_its_act_left() {
         (desk.keys(), desk.page.typed(&guard, ROLL)),
         (vec![guard.clone()], None)
     );
+
+    // A move changes the place and not the row: the result of the split keeps its Undo.
+    let mut desk = Desk::arena();
+    let (scout, before) = (desk.keys()[0].clone(), desk.keys());
+    desk.page.set_count(&scout, &Ok(4));
+    let made = desk.page.change_one(&scout).unwrap();
+    desk.page.move_row(&made, &RowMove::Down);
+    assert_eq!(desk.undo("Undo split Scout"), None);
+    assert_eq!(
+        (desk.keys(), desk.page.row(&scout).unwrap().number()),
+        (before, 4)
+    );
+    assert!(
+        desk.page.open.row_acts.is_empty(),
+        "the move went with its row"
+    );
+
+    // Each reward is a step for Ctrl+Z, and so is the act before them.
+    desk.page.duplicate_row(&scout);
+    for reward in ["A bell", "A key"] {
+        let words = format!("Added “{reward}” to loot.");
+        let undo = "Undo add loot";
+        assert!(
+            desk.page
+                .change_loot(&scout, None, vec![reward.into()], words, undo)
+        );
+    }
+    for (left, rows) in [(1, 3), (0, 3), (0, 2)] {
+        let step = desk
+            .page
+            .open
+            .row_acts
+            .next(false)
+            .expect("a step for Ctrl+Z")
+            .id;
+        let undone = acts::undo(&mut desk.page, |page| &mut page.open.row_acts, step);
+        assert_eq!(undone, None);
+        assert_eq!(
+            (desk.page.loot(&scout).len(), desk.keys().len()),
+            (left, rows)
+        );
+    }
+
+    // Undo of a move looks at the place alone. The row has another count since.
+    let mut desk = Desk::arena();
+    let id = desk.scout;
+    desk.draft().add_to = None;
+    desk.page.add_creature(Roster::Encounter, id, true);
+    desk.page.add_creature(Roster::Encounter, id, false);
+    let (rows, added) = (desk.keys(), desk.keys()[2].clone());
+    desk.page.move_row(&added, &RowMove::Up);
+    assert_eq!(desk.undo("Undo add Scout"), None);
+    let step = desk.page.open.row_acts.next(false).unwrap().id;
+    let undone = acts::undo(&mut desk.page, |page| &mut page.open.row_acts, step);
+    assert_eq!((undone, desk.keys()), (None, rows));
+    assert_eq!(desk.page.row(&added).unwrap().number(), 1);
+    // A reader counts the row up: the editor's button for it could only refuse.
+    let arena = desk.draft().id;
+    desk.page.add_creature(Roster::Encounter, id, false);
+    desk.page.add_to_encounter(Some(arena), id, 1).unwrap();
+    assert_eq!(desk.page.row(&added).unwrap().number(), 3);
+    assert_eq!(desk.page.open.row_acts.newest_first().count(), 0);
+
+    // One more counts up a plain row, as the search of the editor does. A changed row stays.
+    let mut desk = Desk::arena();
+    let id = desk.draft().id;
+    for (more, number) in [(3, 3), (2, 5)] {
+        desk.page
+            .add_to_encounter(Some(id), desk.scout, more)
+            .unwrap();
+        assert_eq!(desk.keys().len(), 3);
+        assert_eq!(desk.page.row(&desk.keys()[2]).unwrap().number(), number);
+    }
+    let added = desk.keys()[2].clone();
+    assert_eq!(desk.undo("Undo add Scout"), None);
+    assert_eq!(desk.page.row(&added).unwrap().number(), 3);
+    desk.page.toggle_condition(&added, "Prone");
+    desk.page.add_to_encounter(Some(id), desk.scout, 1).unwrap();
+    assert_eq!(desk.keys().len(), 4, "a changed row takes no more");
 }
 
 #[test]
