@@ -117,7 +117,7 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
     assert!(same, "an unchanged frame reads no plan");
 
     // A name or a row reads here. It starts nothing.
-    shell.press("alt-4 down down down down enter");
+    shell.press("alt-5 down down down down enter");
     shell.expect_entry(GROUP_GOBLINS, "Enter reads the group");
     let link = link_of("continue-");
     shell.click(&link);
@@ -142,7 +142,7 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
     shell.settle();
     let why = "the roster that Start uses";
     shell.expect_tile_text(TILE, "Draft · XP 800 · Low · 4 × Ember Cultist", why);
-    shell.press("alt-4 down down down tab tab enter");
+    shell.press("alt-5 down down down tab tab enter");
     let open = shell.read_run(|run| run.name.clone());
     assert_eq!((shell.page(), &*open), (Page::Run, SHRINE), "Start fight");
     shell.click("DM screen");
@@ -152,7 +152,7 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
         with_plan(root, |_, _, _, plan| plan.blocked.map(str::to_owned)).flatten()
     });
     let blocked = blocked.expect("why no fight can start");
-    shell.press("alt-4 down tab tab enter");
+    shell.press("alt-5 down tab tab enter");
     assert_eq!(shell.page(), Page::Screen, "a blocked fight starts nothing");
     assert!(footer_words(&mut shell).contains(&blocked), "and says why");
     // While the tile has the room, no second line is cut: not beside a blocked button with its
@@ -358,7 +358,7 @@ fn a_fight_from_the_screen_takes_its_session_in_play() {
         // The other session is open in Prep, and the DM looks at a later section of this one.
         look(&mut shell);
         shell.choose_menu("Sections", "Open threads");
-        shell.press("alt-5 enter");
+        shell.press("alt-3 enter");
         assert!(footer_words(&mut shell).contains(earlier));
         fight_by(&mut shell, way);
         assert_eq!(now(&mut shell), (Page::Run, session), "{way}");
@@ -544,7 +544,7 @@ fn a_group_joins_the_open_fight_and_the_keyboard_keeps_its_line() {
     shell.expect_absent(&added, "and its line goes");
 
     // A line before the keyboard's line goes. Enter still acts on its own line.
-    shell.press("alt-4 down down down down down");
+    shell.press("alt-5 down down down down down");
     shell.expect_row(4, "the last group");
     let unlink = |shell: &mut Shell, name: &str| {
         change_note_outside(shell, |_, file| {

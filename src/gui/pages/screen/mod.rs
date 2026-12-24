@@ -64,7 +64,8 @@ pub(crate) struct Loaded {
 
 struct Pinned {
     from: (crate::Page, crate::design::memo::Revision),
-    chose: Option<String>,
+    /// The words of an act that changed no tile, and the tile that `Show` goes to.
+    chose: Option<(String, Option<TileKey>)>,
 }
 
 #[derive(Default)]
@@ -155,7 +156,17 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
         select_tab(root, &tile, tab, window, cx);
     }
     settings::open_draft(root, window, cx);
+    if let Some(tile) = root.app.screen.show.take()
+        && let Some(campaign) = root.app.campaigns.active_id()
+    {
+        root.show_page(crate::Page::Screen, cx);
+        show_grid(root, campaign, &tile.grid);
+        arrange::focus(root, &tile, window, cx);
+    }
 }
+
+/// The button of a pin's result, on another page.
+const SHOW: &str = "Show";
 
 fn shows_kept_tab(root: &SplatRoot, key: &TileKey) -> bool {
     let campaign = root.app.campaigns.active_id();
@@ -697,7 +708,7 @@ fn start_fight(
     };
     root.pages.screen.pinned = Some(Pinned {
         from: (page, root.app.screen.revision()),
-        chose: Some(started),
+        chose: Some((started, None)),
     });
     Ok(())
 }
@@ -793,7 +804,11 @@ fn unreadable(
         message = message.action(link.keyboard(focus, None, None));
     }
     let temporary = kit::Button::secondary("screen-temporary", "Use the built-in screen for now")
-        .on_click(kit::clicked(cx, |root| root.app.screen.use_temporary()));
+        .on_click(kit::clicked(cx, |root| {
+            root.app.screen.use_temporary();
+            // This is another screen, so it starts at its top.
+            root.pages.screen.loaded().grids.clear();
+        }));
     div()
         .pt(S)
         .max_w(theme::READER_MEASURE)
@@ -855,7 +870,18 @@ pub(crate) fn pin_footer(
     let pinned = &mut root.pages.screen.pinned;
     pinned.take_if(|pinned| pinned.from != now);
     let lines = match &pinned.as_ref()?.chose {
-        Some(words) => vec![kit::secondary_text(words.clone()).into_any_element()],
+        Some((words, tile)) => {
+            let show = tile.clone().map(|tile| {
+                let show = kit::Button::quiet("pin-show", SHOW).density(theme::Density::Read);
+                show.on_click(kit::clicked(cx, move |root| {
+                    root.app.screen.show = Some(tile.clone());
+                }))
+            });
+            let line = kit::wrapping_row()
+                .gap(S)
+                .child(kit::secondary_text(words.clone()));
+            vec![line.children(show).into_any_element()]
+        }
         None => screen_acts(root, cx),
     };
     if lines.is_empty() {
@@ -915,6 +941,12 @@ fn footer(
     Some(kit::target(footer, name).into_any_element())
 }
 
+/// In play a page with no room for the columns has the tiles in one column. Arrange keeps the grid.
+fn stacks(width: Pixels, arranging: bool) -> bool {
+    !arranging && width < px(screen::MIN_GRID_WIDTH)
+}
+
+/// The tiles are in reading order.
 fn tile_layout<T>(
     tiles: Vec<(T, Place)>,
     width: Pixels,
@@ -922,6 +954,14 @@ fn tile_layout<T>(
     arranging: bool,
 ) -> (Vec<(T, Rect)>, f32) {
     let (mut laid, mut height) = screen::lay(tiles, f32::from(width), row_height, GAP);
+    if stacks(width, arranging) {
+        height = 0.;
+        for (_, rect) in &mut laid {
+            (rect.x, rect.y, rect.width) = (0., height, width.into());
+            height += tile::height(rect.height, false) + GAP;
+        }
+        height -= GAP;
+    }
     for (_, rect) in &mut laid {
         rect.height = tile::height(rect.height, arranging);
         height = height.max(rect.y + rect.height);
@@ -936,8 +976,11 @@ fn grid(
     cx: &mut Context<SplatRoot>,
 ) -> (AnyElement, AnyElement) {
     let width = room_width(root, window, cx);
-    let grid_width = width.max(px(screen::MIN_GRID_WIDTH));
     let arranging = root.pages.screen.arranging;
+    let grid_width = match arranging {
+        true => width.max(px(screen::MIN_GRID_WIDTH)),
+        false => width,
+    };
     if arranging {
         let room = viewport::Room::of(root, window, cx);
         let results = room.results(root.app.screen.acts.newest_first().count());
@@ -988,20 +1031,16 @@ fn grid(
     let section = (!arranging).then(|| planner::section_name(root)).flatten();
     root.pages.screen.section = section;
     let mut tiles = Vec::with_capacity(laid.len());
+    let mut rects = Vec::with_capacity(laid.len());
     for (number, ((key, tile), rect)) in laid.into_iter().enumerate() {
         let revealed = reveal.as_ref() == Some(&tile.id);
-        let kind = selected(root, key, tile).map(|tab| &tab.kind);
-        let kind = kind.filter(|_| !arranging && !revealed);
-        let least = viewport::least_part(kind, gauge.column);
-        let reading = viewport::reading_area(rect, width, handle.offset().x, least);
-        let rect = if arranging { rect } else { reading };
+        rects.push((tile.id.clone(), rect));
         let slot = tile::Slot {
             shown: &shown,
             key,
             tile,
             number: number + 1,
             rect,
-            reading,
             headings: &headings,
             titles: titles.as_ref(),
         };
@@ -1023,7 +1062,8 @@ fn grid(
     let content = if arranging || root.app.screen.temporary() {
         content
     } else {
-        placement::drop_area(root, &shown, content, height.max(row_height), cx)
+        let stack = stacks(width, arranging).then_some(rects);
+        placement::drop_area(root, &shown, content, height.max(row_height), stack, cx)
     };
     let padded = div()
         .w(grid_width + XS + L)

@@ -1790,7 +1790,7 @@ The first match opens as the DM types, and Up and Down open a result as they rea
 the history. A press or Enter closes the list and gives the keyboard to the reader. Enter also waits for a
 search that is not ready. A closed list has `Show <N> results`; a list of one has a down arrow beside
 Search, so that its row can still be dragged. An open note that an edit took out of the results stays, with
-`Outside these results`. The row menu has what the reader offers for the same entry: `Open in <page>`, `Pin…`,
+`Outside these results`. The row menu has what the reader offers for the same entry: `Open in <page>`, `Pin to DM screen…`,
 `Add to fight` during a fight, `Copy link`, and `Add to <name>` for the open encounter or group. `Add to fight`
 waits while several files have the id of the creature, and its reason names them. The menu leaves the mark on
 the open row, and Ctrl+C copies the marked row. A
@@ -3831,26 +3831,29 @@ one session that every tile reads:
 
 ### Grids
 
-- A grid has 12 columns with `L` between tiles. Its rows share one **row height** from 48 to 120 px in steps of
-  4. A tile has a column, a row and a span of whole cells (`screen::Place`), and no two tiles of a grid share a
-  cell.
+- A grid has 12 columns with `L` between tiles. Its rows share one **row height** from 48 to 400 px in steps of
+  4. A tile has a column, a row and a span of whole cells (`screen::Place`), and
+  no two tiles of a grid share a cell.
 - A tile is as tall as its rows and the gaps between them. It never grows with its content: its body scrolls
   inside it. A tile one short row high borrows from the gap under it for one whole `Read` control.
-- **Compact grid.** The columns share the width down to 720 px (`MIN_GRID_WIDTH`). Below that, all 12 columns
-  keep their place and the grid scrolls in both directions. The play bar, warnings and grid controls stay
-  outside the scroll. A wide tile wraps its text to the part of the tile in view.
+- **Compact grid.** The columns share the width down to 720 px (`MIN_GRID_WIDTH`). Below that, for example beside
+  a panel, Play shows the tiles in one column in reading order, each with the width of the page and its own
+  height (`stacks`). The page scrolls only down. A drag of a pin then offers a tab on each tile; the map has the
+  other places. Arrange keeps the 12 columns and scrolls in both directions, because it shows where the tiles
+  are. The play bar, warnings and grid controls stay outside the scroll.
 - Each grid keeps its own position, and `Done` gives back the one from before Arrange. That position moves only
   when it shows no part of the tile that had the keyboard last, or not the title of one that Arrange added.
   Bring a tile into view when it gets the keyboard, when the DM adds it, and after a move or resize by key. An
   open side panel keeps the active tile in view. When the panel closes, the earlier position returns unless the
   DM moved the grid.
 - In Play the wheel moves the innermost column with room in that direction, then the grid. Alt+wheel pans over
-  any tile, and Alt+Shift+wheel pans sideways. Alt+Up and Alt+Down pan vertically, Alt+PageUp and Alt+PageDown
-  sideways. In Arrange a plain wheel moves the grid. A narrow grid shows the sideways gesture and keys in the
-  band.
+  any tile, and Alt+Up and Alt+Down pan too. In Arrange a plain wheel moves the grid, and Alt+Shift+wheel,
+  Alt+PageUp and Alt+PageDown pan a narrow one sideways.
 - Keep a chosen row height on this computer for all campaigns. `Automatic` clears it. Without a choice, the used
-  rows of each layout fit the window (`fit_rows`), and a grid scrolls only when they do not fit at 48 px. An
-  empty grid counts the starter's seven rows. The rows leave room for the fight strip and one line of results,
+  rows of each layout fit the window (`fit_rows`), and a grid scrolls only when they do not fit at 48 px. In a
+  window with room for more, a row stops at 120 px or where the starter's seven rows fill the window, whichever
+  is taller. So the starter fills a 4K screen, and a grid of few rows leaves room free. An empty grid counts the
+  starter's seven rows. The rows leave room for the fight strip and one line of results,
   so a result moves no tile; in Play an older result takes one more line. Arrange holds the count of rows from
   its start, so that a change of one tile leaves the others as they are. `Done` fits them again.
 - **A new tile or pin goes where the DM sees it** (`placement::best`). Pin and `Add tile` ask the same function.
@@ -3925,15 +3928,15 @@ write names its target and changes the newest valid layout; a target that is gon
 - `DM screen.json` in the campaign's root holds the grids, tile positions and tabs in order. Each tab has an id,
   a kind and its settings. Splat reads version 2 only; for another version it names the version and leaves the
   file alone.
-- Without a file, show one grid, `Table`: Party above Fights and groups at the left, Current section above a
-  tile with `What happened` and `Rolls` in the middle, and Lookup at the right. Save it at the first layout
-  change or pin.
+- Without a file, show one grid, `Table`: Party above Fights and groups at the left, Current section over the
+  whole height in the middle, and a tile with `What happened` and `Rolls` above Lookup at the right. The DM reads
+  from Current section, so it has the most room. Save the grid at the first layout change or pin.
 - Splat writes the whole file, one line for each tile, and only while the file holds the bytes it read.
   Otherwise it keeps the file and says `Your last change was not saved.` An outside change is read while the
   page shows.
 - A file with a fault stops only the DM screen. The page says `Splat cannot read line 3 of DM screen.json.`,
   then the parser's words in `Small`, then the next step, with `Open the folder` and
-  `Use the built-in screen for now`. `Arrange` waits with `Fix DM screen.json to arrange tiles.` The file needs
+  `Use the built-in screen for now`, which starts at its top. `Arrange` waits with `Fix DM screen.json to arrange tiles.` The file needs
   one grid or more, an id for each grid, tile and tab that no neighbour has, and tiles that do not overlap; the
   fault names what is wrong. Splat never replaces a file that it cannot read.
 - Keep each field, tab and tile that this Splat does not know through every write. An unknown kind shows
@@ -3985,7 +3988,7 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 | Current section | The section's words; `Current section` in Arrange and with no section | 3 × 2 | 4 × 5 |
 | Section | The heading's words | 3 × 2 | 4 × 5 |
 | Entry | The entry's name | 3 × 2 | 4 × 6 |
-| Lookup | `Lookup` | 4 × 6 | 4 × 8 |
+| Lookup | `Lookup` | 4 × 4 | 4 × 8 |
 | Party | `Party` | 2 × 2 | 4 × 3 |
 | Encounters | `Fights and groups` | 3 × 2 | 4 × 4 |
 | Run | `Fight` | 2 × 1 | 3 × 2 |
@@ -4083,7 +4086,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 
 ### Placing a reference
 
-- Pin from Lookup, World, Library or the Session outline. A map of the grid shows each place as a button; its
+- Pin from Lookup, World, Library or the Session outline: with `Pin…` at the entry, or with
+  `Pin to DM screen…` in the menu of a row (`placement::pin_command`). A map of the grid shows each place as a button; its
   menu chooses another grid without a change of the grid in play. Name the entry above it and the place in words
   (`Below Clues`).
 - The centre of a tile adds a tab, an edge splits the tile when each part fits its tabs, and a free area adds a
@@ -4091,12 +4095,14 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - When a tile holds the pin already, its centre offers **Select existing tab**. Choose a free area for a second
   copy.
 - Arrows move by position, Page Up and Page Down visit each place in order, and Enter, a double-click or **Pin
-  here** pins. Escape goes back without a write. A drag of an entry over the grid in Play adds a tab over a
+  here** pins. Escape goes back without a write. On the DM screen the hint of `Pin…` says that it can be
+  dragged, and a drag selects no words of the reader. A drag of an entry over the grid in Play adds a tab over a
   tile's whole area, and a tile over a free one.
 - A pin to a section needs one heading of that name, checked again at the pin. When the layout changed, say
   `The grid changed. Refresh the map and choose again.`
-- On the DM screen, bring the chosen tile into view. On another page, name the entry, the grid and a neighbour
-  tab.
+- On the DM screen, bring the chosen tile into view. On another page, the result says
+  `Pinned “Aboleth” to the DM screen, with “Party” in Table.` with **Show**, which goes to that tile, and Undo.
+  For an entry that the tile had, it says `“Aboleth” is on the DM screen, with “Party” in Table.`
 - Name a tile by its shown tab and the number of others (`Fight +2`). Number tiles whose names repeat.
 
 ### Tile tabs

@@ -826,7 +826,7 @@ fn result_commands(
     {
         let label = match file.heading {
             Some(_) => "Pin section…",
-            None => placement::PIN,
+            None => placement::PIN_MENU,
         };
         let pin = kit::RowCommand::menu(label, {
             let file = file.clone();
