@@ -38,7 +38,7 @@ pub(crate) use splat_combat::encounter_run::CarryHp;
 #[cfg(test)]
 use splat_combat::encounter_run::Changes;
 pub use splat_combat::encounter_run::{
-    AddedFrom, Carry, FightRow, MAX_PARTICIPANTS, Participant, Phase,
+    AddedFrom, Carry, FightRow, MAX_PARTICIPANTS, Participant, PartyNow, Phase,
 };
 pub use splat_combat::encounter_run::{FightSummary, fight_summary, party_at_end};
 use splat_combat::encounter_run::{Recovery, SheetShadow, read_saved_bytes};
@@ -330,6 +330,7 @@ pub enum Panel {
 pub const MAX_FROM_SHEET: &str =
     "Maximum HP comes from the D&D Beyond sheet while sync is on. Stop sync to change it here.";
 const REST_LOG: &str = "Party HP is full after the long rest.";
+const AFTER_REST: &str = "Party HP changed after the long rest.";
 const END_STEP: &str = "end fight";
 pub const NEXT_STEP: &str = "next turn";
 const CONTINUE_STEP: &str = "continue fight";
@@ -639,33 +640,42 @@ impl Run {
         }
     }
 
-    pub fn rest_saved_setup(&mut self, order: u64) {
-        if self.state.phase != Phase::Setup || order <= self.rest_order {
+    /// A long rest came after the DM saved this setup: the players start with the HP that Party
+    /// shows now, as in a new setup.
+    pub fn rest_saved_setup(&mut self, party: &PartyNow) {
+        if self.state.phase != Phase::Setup || party.rest_order <= self.rest_order {
             return;
         }
-        let rows = self.rows().iter().enumerate();
-        let rows = rows.filter(|(_, p)| is_player(p) && p.max_hp.is_some());
-        let rows = rows.map(|(index, p)| CarriedRow {
-            take: CarryHp::Both,
-            index,
-            sheet: hp_of(p),
-            now: (p.max_hp, 0),
+        let players = self.rows().iter().enumerate();
+        let players = players.filter(|(_, p)| is_player(p) && p.max_hp.is_some());
+        let rows = players.filter_map(|(index, p)| {
+            let now = match party.hp.get(&p.definition.id) {
+                Some((hp, temp)) => (p.max_hp.min(Some(*hp)), *temp),
+                None if party.full => (p.max_hp, 0),
+                None => return None,
+            };
+            Some(CarriedRow {
+                take: CarryHp::Both,
+                index,
+                sheet: hp_of(p),
+                now,
+            })
         });
-        let rows: Vec<_> = rows.collect();
-        let full = |row: &CarriedRow| {
+        let rows: Vec<_> = rows.filter(|row| row.now != row.sheet).collect();
+        let rested = |row: &CarriedRow| {
             let mut p = self.rows()[row.index].clone();
             p.set_hp(row.now.0);
-            p.temporary_hp = 0;
+            p.temporary_hp = row.now.1;
             (row.index, p)
         };
-        let full = rows.iter().map(full).collect();
-        self.party_hp("full HP after long rest", REST_LOG.into(), full);
+        let rested = rows.iter().map(rested).collect();
+        self.party_hp("HP after long rest", AFTER_REST.into(), rested);
         self.carried = CarriedHp {
             saved: true,
             rows,
             ..CarriedHp::default()
         };
-        self.rest_order = order;
+        self.rest_order = party.rest_order;
         self.changed();
     }
 
@@ -4437,15 +4447,20 @@ mod tests {
             choices.any(|(words, _)| words == "Use the saved HP")
         };
         let note = |run: &Run| run.notes().first().map(|note| note.words.clone());
+        let rested = |rest_order| PartyNow {
+            rest_order,
+            full: true,
+            ..PartyNow::default()
+        };
         let campaign = stored(&mut setup, dir.path());
         let mut run = close_and_reopen(&mut setup, campaign);
-        run.rest_saved_setup(1);
+        run.rest_saved_setup(&rested(1));
         // The third row is no hero.
         let full = [(Some(20), 0), (Some(20), 0), saved[2]];
-        assert_eq!((hp(&run), run.last_log().as_str()), (full, REST_LOG));
+        assert_eq!((hp(&run), run.last_log().as_str()), (full, AFTER_REST));
         assert!(offered(&run));
         let kept = "Guard 1 at 3/20 with 2 temporary HP and Guard 2 at 5/20.";
-        assert_eq!(note(&run), Some(format!("{REST_LOG} Saved: {kept}")));
+        assert_eq!(note(&run), Some(format!("{AFTER_REST} Saved: {kept}")));
         run.fix(Fix::UseSheets);
         assert_eq!((hp(&run), offered(&run)), (saved, false));
         assert!(run.last_log().ends_with(kept));
@@ -4461,16 +4476,26 @@ mod tests {
         );
         // The rest's order is saved: the same rest never comes twice, and none in a fight.
         let mut run = close_and_reopen(&mut run, campaign);
-        run.rest_saved_setup(1);
+        run.rest_saved_setup(&rested(1));
         assert_eq!(health(&run, 0), (Some(1), 0));
         begin(&mut run);
-        run.rest_saved_setup(2);
+        run.rest_saved_setup(&rested(2));
         assert_eq!(health(&run, 0), (Some(1), 0));
         let mut setup = super::tests::run();
         linked(&mut setup, 0, "42");
         setup.remember_rest(3);
-        setup.rest_saved_setup(3);
+        setup.rest_saved_setup(&rested(3));
         assert_eq!(health(&setup, 0), (Some(17), 3));
+        // After a rest of an older session the page has no full HP for all.
+        let member = setup.row(0).definition.id;
+        setup.rest_saved_setup(&PartyNow {
+            rest_order: 4,
+            full: false,
+            hp: [(member, (12, 1))].into(),
+        });
+        assert_eq!(health(&setup, 0), (Some(12), 1));
+        let saved = "Saved: Guard 1 at 17/20 with 3 temporary HP.";
+        assert_eq!(note(&setup), Some(format!("{AFTER_REST} {saved}")));
     }
 
     fn hero(id: Uuid) -> Entry {

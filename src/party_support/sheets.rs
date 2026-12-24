@@ -13,7 +13,7 @@ use serde_json::Value;
 pub use splat::character::list as array;
 use splat::character::{self, EntitySnapshot};
 use splat::content::dice_text::{ABILITIES, D20, DamagePart, OnSave, RollLink, plain_dice};
-use splat_combat::encounter_run::{Carry, FightRow, effect::Condition};
+use splat_combat::encounter_run::{Carry, FightRow, PartyNow, effect::Condition};
 use splat_content::combat::Pool;
 use splat_content::memo::Memo;
 use std::cell::RefCell;
@@ -297,6 +297,15 @@ impl Party {
             if !self.own.is_empty() {
                 self.reader.glances_changed();
             }
+        }
+    }
+
+    /// Read it after `set_tonight`.
+    pub fn now(&self) -> PartyNow {
+        PartyNow {
+            rest_order: self.history.as_ref().map_or(0, |all| all.rest_order),
+            full: self.tonight().is_some_and(|tonight| tonight.rest.is_some()),
+            hp: self.hp_now(),
         }
     }
 

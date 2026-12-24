@@ -572,15 +572,15 @@ impl Splat {
         let tonight = read(self.timeline.party_state(session));
         self.party.set_history(history);
         let carry = self.party.set_tonight(tonight);
+        let now = self.party.now();
         if let Some(run) = self.encounters.run_mut() {
             if switched {
                 run.switch_setup_session(carry.as_ref());
             }
-            if let Some(carry) = &carry {
-                run.remember_rest(carry.rest_order);
-            }
+            run.remember_rest(now.rest_order);
         }
         self.encounters.carry = carry;
+        self.encounters.party_now = now;
     }
 
     /// The page, unless it waits for a campaign.

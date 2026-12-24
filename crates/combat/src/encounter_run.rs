@@ -1081,6 +1081,17 @@ pub struct Carry {
     pub missing: Vec<String>,
 }
 
+/// What Party shows for the session on the page. A setup that was saved before the newest long rest
+/// starts with it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PartyNow {
+    /// The order of that rest. It can be in an older session.
+    pub rest_order: u64,
+    /// The session itself has a long rest. It fills a player that Party does not have.
+    pub full: bool,
+    pub hp: BTreeMap<Uuid, (i64, i64)>,
+}
+
 pub struct FightSummary {
     pub id: Uuid,
     pub ended: bool,

@@ -37,9 +37,14 @@ pub struct Own {
 
 /// Something gave the member HP after `then`. An event that went, such as a deleted fight, is no
 /// newer event. An order can come again, so the same order of another event is newer.
+/// A rest is no newer than itself: its order can grow while it waits.
 pub(super) fn newer(last: Option<HpEvent>, then: Option<HpEvent>) -> bool {
     let order = then.map(|then| then.order);
-    last != then && last.is_some_and(|last| Some(last.order) >= order)
+    last != then
+        && last.is_some_and(|last| {
+            let same = then.is_some_and(|then| then.id == last.id);
+            !(same && last.hp.is_none()) && Some(last.order) >= order
+        })
 }
 
 /// By campaign and member.
@@ -142,18 +147,25 @@ impl Party {
 
     /// The HP and temporary HP that this page gives the next fight.
     pub(super) fn own_hp(&self) -> BTreeMap<Uuid, (i64, i64)> {
+        let set = |member: &Uuid| {
+            let own = [Health::Hp, Health::Temp].map(|value| self.own(*member, value));
+            let mut own = own.into_iter().flatten();
+            own.any(|own| own.value.is_some() || self.held(*member))
+        };
+        let mut all = self.hp_now();
+        all.retain(|member, _| set(member));
+        all
+    }
+
+    /// The HP and temporary HP that the page shows for each member.
+    pub(super) fn hp_now(&self) -> BTreeMap<Uuid, (i64, i64)> {
         let none = BTreeMap::new();
         let sheets = self.reader.members.iter();
         let sheets = sheets.filter_map(|member| self.sheet(&member.id));
         let sheets = sheets.map(|r| (r.definition.splat_id, self.sheet_hp(&none, r)));
         let by_hand = self.by_hand.members().iter();
         let by_hand = by_hand.map(|member| (member.id, self.by_hand_hp(&none, member)));
-        let set = |member| {
-            let own = [Health::Hp, Health::Temp].map(|value| self.own(member, value));
-            let mut own = own.into_iter().flatten();
-            own.any(|own| own.value.is_some() || self.held(member))
-        };
-        let all = sheets.chain(by_hand).filter(|(member, _)| set(*member));
+        let all = sheets.chain(by_hand);
         all.filter_map(|(member, now)| Some((member, (now.hp?, now.temp))))
             .collect()
     }

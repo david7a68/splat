@@ -152,6 +152,7 @@ pub struct Encounters {
     runs_known: Option<Uuid>,
     run_facts: Revised<RunFacts>,
     pub carry: Option<crate::encounter_run::Carry>,
+    pub party_now: crate::encounter_run::PartyNow,
     history_shown: Option<Uuid>,
     history_blocked: Option<&'static str>,
     continue_key: Option<(u64, Option<Uuid>, Option<Uuid>, bool)>,
