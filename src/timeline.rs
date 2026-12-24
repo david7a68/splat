@@ -24,9 +24,11 @@ use splat_content::{file_fault::FileFault, recovery};
 use splat_content_ui::note_draft::SaveDeadline;
 use splat_content_ui::requests::Ask;
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
+    rc::Rc,
     sync::{Arc, OnceLock},
     time::{Duration, SystemTime},
 };
@@ -163,6 +165,7 @@ pub fn fixture_event() -> Event {
 
 const CHECK_DISK_EVERY: f64 = 1.0;
 const FILE_CHANGED: &str = "Timeline.md changed on disk. Splat left the file as it is.";
+const EVENT_GONE: &str = "The event is no longer in the Timeline.";
 const EVENT_CHANGED: &str = "This event changed. Splat left it as it is.";
 const WHOLE_FILE: &str = "";
 
@@ -177,12 +180,22 @@ enum Presence {
     Gone(Arc<formats::Removed>),
 }
 
+/// The words that the DM types in a new event belong to its add, so one Undo takes both.
+struct NewEvent {
+    add: ResultOrder,
+    state: Rc<RefCell<Presence>>,
+    typed: bool,
+}
+
 #[derive(Default)]
 pub struct Book {
     /// Its objects are the events' ids.
     pub acts: Acts<Book>,
     /// Only deleted events have no live row for their session and play order.
     removed: HashMap<String, Arc<formats::Removed>>,
+    newest_add: Option<NewEvent>,
+    /// The event that Rename opened, and its title before that.
+    renaming: Option<(String, String)>,
     /// The Timelines that were open before, with their acts.
     shelved: HashMap<PathBuf, Book>,
     /// The last event requested by a link, a change or its Undo, even off the page.
@@ -1176,16 +1189,90 @@ impl Book {
         self.events_mut().iter_mut().find(|event| event.id == id)
     }
 
-    /// Change an event as typed: its last act ends, and no Undo is kept.
+    /// Change an event as typed: its last act ends, and no Undo is kept. In a new event the words
+    /// go with its add.
     pub fn edit_event(&mut self, id: &str, edit: impl FnOnce(&mut Event)) -> bool {
         let Some(at) = self.position(id) else {
             return false;
         };
+        let (was, label) = (self.story.pieces[at].clone(), self.label(at));
+        self.type_in(at, edit);
+        if self
+            .renaming
+            .as_ref()
+            .is_none_or(|(renamed, _)| renamed != id)
+        {
+            self.typed_in_new(at, &was, &label);
+        }
+        true
+    }
+
+    /// The next words of the title are one act, which `end_rename` records.
+    pub fn start_rename(&mut self, id: &str) {
+        self.renaming = self
+            .position(id)
+            .map(|at| (id.to_owned(), self.events[at].title.clone()));
+    }
+
+    /// The DM left the title of this event.
+    pub fn end_rename(&mut self, id: &str) {
+        let renaming = self.renaming.take_if(|(renamed, _)| renamed == id);
+        let (Some((_, mut before)), Some(at)) = (renaming, self.position(id)) else {
+            return;
+        };
+        let mut after = self.events[at].title.clone();
+        if before == after {
+            return;
+        }
+        let mut old = self.events[at].clone();
+        old.title.clone_from(&before);
+        let (old, new) = (old.label(self.made_shape().days[at]), self.label(at));
+        let words = format!("Renamed “{old}” to “{new}”.");
+        let owner = id.to_owned();
+        self.swap_event(owner.clone(), words, format!("rename {new}"), move |book| {
+            let at = book.position(&owner).ok_or(EVENT_GONE)?;
+            if book.events[at].title != after {
+                return Err(EVENT_CHANGED.into());
+            }
+            std::mem::swap(&mut before, &mut after);
+            book.type_in(at, |event| event.title.clone_from(&after));
+            Ok(())
+        });
+    }
+
+    /// Another act with an Undo ends this. So does an outside change: `was` is not as the add left it.
+    fn typed_in_new(&mut self, at: usize, was: &formats::Piece, label: &str) {
+        let now = &self.story.pieces[at];
+        let Some(new) = &mut self.newest_add else {
+            return;
+        };
+        if new.add != ResultOrder::latest_with_undo() || now == was {
+            return;
+        }
+        if let Presence::Here(left) = &mut *new.state.borrow_mut()
+            && **left == *was
+        {
+            **left = now.clone();
+            new.typed = true;
+        } else {
+            return;
+        }
+        let (add, renamed) = (new.add, self.label(at));
+        self.acts.rename(add, label, &renamed);
+    }
+
+    /// The DM typed in the event after this add.
+    pub fn typed_since(&self, add: ResultOrder) -> bool {
+        let new = self.newest_add.as_ref();
+        new.is_some_and(|new| new.add == add && new.typed)
+    }
+
+    fn type_in(&mut self, at: usize, edit: impl FnOnce(&mut Event)) {
         let before = self.events[at].clone();
         edit(&mut self.events[at]);
         let after = &self.events[at];
         if *after == before {
-            return true;
+            return;
         }
         let mut other = after.clone();
         other.title.clone_from(&before.title);
@@ -1198,7 +1285,7 @@ impl Book {
         }
         if other != before {
             self.touch();
-            return true;
+            return;
         }
         if before.title != after.title {
             self.names.forget();
@@ -1206,11 +1293,10 @@ impl Book {
         self.any.revise(Self::next);
         self.words_edited.push(at);
         self.story.edit(at, after, &self.session_links);
-        self.acts.changed(id);
+        self.acts.changed(&before.id);
         self.noted_edit();
         let day = self.made_shape().days[at];
         self.follow_link_title(at, day);
-        true
     }
 
     /// Replace the words of a field, while it still holds `before`.
@@ -1253,9 +1339,7 @@ impl Book {
 
     /// The place of an event that still is as its act left it.
     fn as_left(&self, piece: &formats::Piece) -> Result<usize, &'static str> {
-        let at = self
-            .position(&piece.event.id)
-            .ok_or("The event is no longer in the Timeline.")?;
+        let at = self.position(&piece.event.id).ok_or(EVENT_GONE)?;
         (self.story.pieces[at] == *piece)
             .then_some(at)
             .ok_or(EVENT_CHANGED)
@@ -1484,28 +1568,31 @@ impl Book {
         let restores = (after.event.restores && session.is_some())
             .then(|| fights_that_keep_hp(&self.events, session, saved_runs));
         let words = added_message(&label, to, restores);
-        self.swap_presence(
-            words,
-            format!("add {label}"),
-            Presence::Here(Box::new(after)),
-            Some(source),
-        );
-        self.acts.of(id).map(|act| act.id)
+        let state = Rc::new(RefCell::new(Presence::Here(Box::new(after))));
+        self.swap_presence(words, format!("add {label}"), state.clone(), Some(source));
+        let add = self.acts.of(id)?.id;
+        self.newest_add = Some(NewEvent {
+            add,
+            state,
+            typed: false,
+        });
+        Some(add)
     }
 
     fn swap_presence(
         &mut self,
         words: String,
         label: String,
-        mut state: Presence,
+        state: Rc<RefCell<Presence>>,
         added: Option<Addition>,
     ) {
-        let piece = match &state {
-            Presence::Here(piece) => &**piece,
-            Presence::Gone(removed) => &removed.piece,
+        let id = match &*state.borrow() {
+            Presence::Here(piece) => piece.event.id.clone(),
+            Presence::Gone(removed) => removed.piece.event.id.clone(),
         };
-        self.swap_event(piece.event.id.clone(), words, label, move |book| {
-            state = match &state {
+        self.swap_event(id, words, label, move |book| {
+            let mut state = state.borrow_mut();
+            *state = match &*state {
                 Presence::Here(piece) => {
                     if let Some(why) = book.delete_blocked(&piece.event.id) {
                         return Err(why.into());
@@ -1676,7 +1763,7 @@ impl Book {
         self.swap_presence(
             words,
             format!("delete {label}"),
-            Presence::Gone(removed),
+            Rc::new(RefCell::new(Presence::Gone(removed))),
             None,
         );
         for &(note, ref label) in offered {
@@ -2963,6 +3050,55 @@ mod tests {
         campaign.write(&added);
         assert!(!book.undo(redo), "the id is already in use");
         assert_eq!(book.events().len(), 2);
+
+        // The words typed in a new event go and come back with it, until another act starts.
+        let typed = campaign.book().text();
+        let id = book.add(Kind::Travel, None);
+        let add = book.record_added(&id, Some("Session 4"), SavedRuns::none());
+        book.edit_event(&id, |event| event.title = "To the sea".into());
+        book.save();
+        book.edit_event(&id, |event| event.duration = "3 days".into());
+        assert!(book.typed_since(add.unwrap()));
+        let named = book.acts.next(false).unwrap();
+        assert_eq!(named.label, "Added “To the sea” to Session 4.");
+        assert!(book.undo(named.id));
+        book.save();
+        assert_eq!(campaign.read(), typed);
+        assert!(book.undo(named.id));
+        let sea = get(&book, &id);
+        assert_eq!((&*sea.title, &*sea.duration), ("To the sea", "3 days"));
+        book.edit_event(&id, |event| event.place = "Low Quay".into());
+        assert!(book.undo(named.id) && book.undo(named.id));
+        assert_eq!(get(&book, &id).place, "Low Quay");
+        book.save();
+        campaign.replace("To the sea", "To the lake");
+        book.reload();
+        book.edit_event(&id, |event| event.notes = "It rains.".into());
+        assert!(!book.undo(named.id), "the words of the sync stay");
+
+        // A rename is one act, and its Undo keeps the words typed later.
+        book.start_rename(&id);
+        for title in ["The", "The long road"] {
+            book.edit_event(&id, |event| event.title = title.into());
+        }
+        book.end_rename(&id);
+        book.edit_event(&id, |event| event.notes = "It snows.".into());
+        let rename = book.acts.next(false).unwrap();
+        assert_eq!(rename.label, "Renamed “To the lake” to “The long road”.");
+        for title in ["To the lake", "The long road"] {
+            assert!(book.undo(rename.id));
+            let road = get(&book, &id);
+            assert_eq!((&*road.title, &*road.notes), (title, "It snows."));
+        }
+        book.edit_event(&id, |event| event.title.push('s'));
+        assert!(!book.undo(rename.id), "a later title stays");
+
+        let id = book.add(Kind::Travel, None);
+        let add = book.record_added(&id, None, SavedRuns::none()).unwrap();
+        book.set_kind(&id, Kind::Event);
+        book.edit_event(&id, |event| event.title = "Later words".into());
+        assert!(!book.undo(add), "another act came between");
+        assert_eq!(get(&book, &id).title, "Later words");
 
         campaign.write(STORY);
         let mut book = campaign.book();

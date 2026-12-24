@@ -400,6 +400,18 @@ impl<W: ?Sized> Acts<W> {
         true
     }
 
+    /// The object of this act has another name now. The label of its Undo ends with the name.
+    pub fn rename(&mut self, id: ResultOrder, old: &str, new: &str) {
+        if let Some(act) = self.here.iter_mut().find(|act| act.id == id) {
+            let quoted = |name: &str| format!("“{name}”");
+            act.words = act.words.replacen(&quoted(old), &quoted(new), 1);
+            act.undo = act.undo.take().map(|undo| match undo.strip_suffix(old) {
+                Some(verb) => format!("{verb}{new}"),
+                None => undo,
+            });
+        }
+    }
+
     /// Take the button off the result of `object`.
     pub fn withdraw(&mut self, object: &str, label: &str) {
         if let Some(act) = self.here.iter_mut().find(|act| act.object == object) {
@@ -661,6 +673,19 @@ mod tests {
                 Ok(())
             },
         );
+    }
+
+    #[test]
+    fn a_new_name_goes_to_the_end_of_the_undo_label() {
+        let mut world = World::default();
+        remove(&mut world, "U");
+        let id = world.acts.newest_first().next().unwrap().id;
+        for (old, new) in [("U", "Um"), ("Um", "Umber")] {
+            world.acts.rename(id, old, new);
+        }
+        let act = world.acts.newest_first().next().unwrap();
+        let words = (&*act.words, act.undo.as_deref());
+        assert_eq!(words, ("Removed “Umber”.", Some("Undo remove Umber")));
     }
 
     #[test]

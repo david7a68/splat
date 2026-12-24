@@ -240,7 +240,11 @@ fn events_are_added_edited_moved_and_deleted() {
     shell.update(super::focus_list);
     shell.press("f2");
     shell.expect_focus("Title");
+    shell.type_text("Rest at the ford");
     shell.press("enter");
+    shell.expect_words("Renamed “Rest at the mill” to “Rest at the ford”.");
+    shell.press("ctrl-z");
+    assert_eq!(event(&mut shell, &rest.id).title, "Rest at the mill");
     shell.update(super::focus_list);
     shell.press("shift-f10 enter");
     let link = shell.read(|root| super::event_reference(root, &rest.id));
@@ -1243,7 +1247,8 @@ fn insert_after_the_same_event_by_mouse_menu_or_key() {
         }
         shell.type_text("X");
         shell.press("enter ctrl-z");
-        shell.expect_contains("This event changed. Splat left it as it is.");
+        assert_eq!(ids(&mut shell), original, "the title goes with the event");
+        shell.press("ctrl-shift-z");
         shell.press("ctrl-s");
         let saved = on_disk(&file(&mut shell), &new);
         assert_eq!(

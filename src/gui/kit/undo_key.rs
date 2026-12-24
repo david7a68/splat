@@ -71,16 +71,22 @@ impl Site {
             {
                 (Sessions.name(), true)
             }
-            On(Timeline) => (
-                Timeline.name(),
-                app.page == Timeline
-                    || (app.lookup.on_trackers() || app.page == Screen)
-                        && app.trackers.shows_event(id)
-                    || plan && !group && app.timeline.shows_act(owner, session)
-                    || app.page == Sessions && !plan && app.sessions.event_act == Some(id)
+            On(Timeline) => {
+                let plan = plan && !group && app.timeline.shows_act(owner, session);
+                let on_page = app.page == Timeline;
+                // The words typed in the event go with it, so its form must show them.
+                let words = !app.timeline.typed_since(id)
+                    || plan && app.sessions.open_plan_row() == Some(owner);
+                let act = (app.lookup.on_trackers() || app.page == Screen)
+                    && app.trackers.shows_event(id)
+                    || plan
+                    || app.page == Sessions
+                        && !app.sessions.agenda_open()
+                        && app.sessions.event_act == Some(id)
                     || app.page == Party && app.shows_rest(&crate::rests::AskedIn::Party, id)
-                    || app.page == Screen && pages::screen::shows_rest(root, id),
-            ),
+                    || app.page == Screen && pages::screen::shows_rest(root, id);
+                (Timeline.name(), on_page || act && words)
+            }
             On(Sessions) => {
                 let here = (app.page == Sessions || root.notes_beside())
                     && app.sessions.shown_owners()(owner);

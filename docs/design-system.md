@@ -4060,7 +4060,12 @@ clears it. A journey of more than 31 checks must be split.
 **Order and delete.** **Move up** and **Move down** (Alt+Up, Alt+Down) or **Place after** change the
 order. While filters hide the next event, the act waits and says so. A delete keeps a link in the notes and
 lists the notes that link the event. Each act on an event has one result with an Undo. It acts only while the
-event, or for a move the order, is as the act left it.
+event, or for a move the order, is as the act left it. Two acts go with later words:
+
+- The words typed in a new event belong to its add, until another act with an Undo starts. One Ctrl+Z takes the event with
+  its words, and Redo brings both back. On a page that does not show the open event, the key names the act first.
+- A rename with F2 or **Rename…** is one act. Its Undo needs only the title to be as the rename left it, and keeps
+  the other words.
 
 **Rename.** After a new title, the form offers to update links that show the old label. A link to a day
 with the right title but a different day number gets the same offer, even after a restart. Links with the

@@ -562,6 +562,7 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
                 .timeline_page
                 .open_match(renamed.clone(), &root.app.timeline);
             root.app.timeline_page.focus_title = true;
+            root.app.timeline.start_rename(&renamed);
             cx.notify();
         }),
         kit::RowCommand::keyed(

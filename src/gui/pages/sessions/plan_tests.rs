@@ -802,6 +802,17 @@ fn plan_rows_change_their_order() {
     shell.undo_to_note(&removed, "Ctrl+Z leaves an act to its own Undo");
     let events = shell.event_count();
     shell.click_through(&["Rest", "Add long rest to Timeline"]);
+    // The plan shows no notes of a closed event, so the key names an add that would take them.
+    let rest = timeline_events(shell).last().unwrap().id.clone();
+    shell.update_app(|app| {
+        app.timeline
+            .edit_event(&rest, |event| event.notes = "We camp.".into());
+        assert_eq!(app.sessions.open_plan_row(), None);
+    });
+    shell.press("ctrl-z");
+    shell.expect_contains("Timeline · ");
+    shell.expect_contains("Press again to undo.");
+    assert_eq!(shell.event_count(), events + 1);
     shell.click_through(&["id:nav-Timeline", "id:nav-Session"]);
     assert_eq!(read(), without);
     shell.click_through(&["Recent actions", "Undo remove Goblin Wave"]);
