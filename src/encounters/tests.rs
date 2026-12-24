@@ -3211,6 +3211,7 @@ fn the_words_of_a_dm_find_what_the_dm_means() {
     for (name, rating) in [
         ("Zorvath King", "20 (XP 25000; PB +6)"),
         ("Zorvath Shade", ""),
+        ("Zorvath Whelp", "1/2 (XP 100; PB +2)"),
     ] {
         creature(desk.dir.path(), name);
         let file = format!("{name}.md");
@@ -3218,8 +3219,8 @@ fn the_words_of_a_dm_find_what_the_dm_means() {
         desk.write(&file, &text);
     }
     desk.read();
-    let mut found = |challenge| {
-        desk.page.search = "zorvath".to_owned();
+    let mut found = |words: &str, challenge| {
+        desk.page.search = words.to_owned();
         let filter = Filter {
             challenge,
             ..Filter::default()
@@ -3228,9 +3229,15 @@ fn the_words_of_a_dm_find_what_the_dm_means() {
         let names = found.rows.iter().map(|row| row.name.clone());
         names.collect::<Vec<_>>()
     };
-    assert_eq!(found((None, None)), ["Zorvath King", "Zorvath Shade"]);
-    assert_eq!(found((None, Some(1.))), ["Zorvath Shade"]);
-    assert_eq!(found((Some(20.), Some(20.))), ["Zorvath King"]);
+    // Of names that match equally well, the lower rating comes first. A better match still wins.
+    let all = ["Zorvath Whelp", "Zorvath King", "Zorvath Shade"];
+    assert_eq!(found("3 zorvath", (None, None)), all);
+    assert_eq!(found("zorvath king", (None, None))[0], "Zorvath King");
+    assert_eq!(
+        found("zorvath", (None, Some(1.))),
+        ["Zorvath Whelp", "Zorvath Shade"]
+    );
+    assert_eq!(found("zorvath", (Some(20.), Some(20.))), ["Zorvath King"]);
 }
 
 /// The first search after a read, an outside edit or a save finds the new words, and only the

@@ -121,7 +121,9 @@ pub const SEARCHES: &[Search] = &[
     row("spy", "LK", &["Spy"]).never(&["Club"]),
     // Words that the DM has not finished.
     row("cr", "LK", &["CR 3"]),
-    row("dragon a", "LFK", &["Adult Black Dragon"]),
+    row("dragon a", "LK", &["Adult Black Dragon"]),
+    // The finder of an encounter gives the lower CR first.
+    row("dragon a", "F", &["Adult Brass Dragon"]),
     row("\"delayed blast", "LK", &["Delayed Blast Fireball"]),
     // A kind is a word.
     row("monster ooze", "LFK", &["Black Pudding"]),

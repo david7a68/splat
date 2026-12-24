@@ -279,7 +279,7 @@ impl Splat {
                 root.app.page = Page::Library;
                 root.app.library.open_left(&file);
             });
-            let lock = Lock::Always;
+            let lock = Lock::Switch;
             Work { lock, ..work }
         });
         let open = self.copy_dialog.iter().filter(|dialog| dialog.changed());

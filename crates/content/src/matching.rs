@@ -38,6 +38,11 @@ impl Rank {
         Self { typo: true, tier }
     }
 
+    /// The name says it, and not only a fact.
+    pub fn is_in_name(self) -> bool {
+        self.tier < if self.typo { 4 } else { 10 }
+    }
+
     /// The name or a whole word of a fact says it, and not only the text.
     pub fn is_near(self) -> bool {
         self.tier < if self.typo { 4 } else { 11 }
